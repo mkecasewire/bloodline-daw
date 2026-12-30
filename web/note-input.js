@@ -221,13 +221,14 @@ function sameDevices(a, b) {
  * - `onNote({ type, pitch, velocity, time, channel, source, deviceId })`: called on note-on (`'on'`) and note-off (`'off'`).
  * - `onControl({ type, value, time, channel, source, deviceId, down? })`: called for `'sustain'`, `'pitchBend'`,
  *   `'modulation'` and `'pressure'`. Pressure of single keys counts as that of the hardest pressed one.
+ * - `onPressure({ pitch, value, channel, deviceId })`: how hard one key is pressed, or all of the channel without a `pitch`.
  * - `onRelease(deviceId)`: called when an input is disconnected or all its keys and controls are released together.
  * - `onDevices(devices)`: called when MIDI connects and whenever connected MIDI inputs change.
  * - `onProblem(text)`: called with a plain-English explanation when Web MIDI is unavailable or refused.
  * - `taken(deviceId, data)`: whether a note-on is for something else, such as a pad that launches a clip.
  * - `onKeyboard({ enabled, octave, velocity })`: called when computer keyboard settings change.
  */
-export function createNoteInput({ context, onNote, onControl, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
+export function createNoteInput({ context, onNote, onControl, onPressure, onRelease, onDevices, onProblem, onKeyboard, taken = () => false } = {}) {
   const win = typeof globalThis.window !== 'undefined' ? globalThis.window : null
   const doc = typeof globalThis.document !== 'undefined' ? globalThis.document : null
 
@@ -378,12 +379,14 @@ export function createNoteInput({ context, onNote, onControl, onRelease, onDevic
       case 'pressure':
         // Remember the device even if the wheel moved before the first note.
         channelState(deviceId, channel)
+        if (parsed.kind === 'pressure') onPressure?.({ value: parsed.value, channel, deviceId })
         emitControl({ type: parsed.kind, value: parsed.value, time, channel, source: 'midi', deviceId })
         break
       case 'keyPressure': {
         const state = channelState(deviceId, channel)
         if (!state.pressed.has(parsed.pitch)) return
         state.keyPressures.set(parsed.pitch, parsed.value)
+        onPressure?.({ pitch: parsed.pitch, value: parsed.value, channel, deviceId })
         pressHardest(state, time, channel, deviceId)
         break
       }

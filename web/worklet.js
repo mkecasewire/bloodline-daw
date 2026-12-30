@@ -48,6 +48,9 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    // The track whose keys repeat.
+    this.repeating = 0
+    this.repeats = false
     // How many outlets of the engine are on.
     this.outlets = 0
     this.port.onmessage = ({ data }) => {
@@ -160,6 +163,20 @@ class Player extends AudioWorkletProcessor {
         if (this.turned === message.track) x.bl_note_key(handle, message.pitch, message.velocity, message.on)
         else this.key(message.track, message.pitch, message.velocity, message.on)
         return
+      case 'repeat':
+        x.bl_repeat(handle, message.step)
+        this.repeats = message.step > 0
+        return
+      case 'repeatKey': {
+        const { track, pitch, velocity, on } = message
+        if (on) this.repeating = track
+        // What still sounds of it ends now.
+        if (x.bl_repeat_key(handle, pitch, velocity, on)) this.hit(track, [[0, pitch, 0]])
+        return
+      }
+      case 'repeatPress':
+        x.bl_repeat_press(handle, message.pitch, message.pressure)
+        return
       case 'noteEffects':
         // Keys that came before this message still go the old way.
         this.turn(1)
@@ -210,10 +227,25 @@ class Player extends AudioWorkletProcessor {
     this.report()
   }
 
-  /** Starts or ends a note of an instrument, here or in the companion. */
-  key(track, pitch, velocity, on) {
-    if (this.played?.track === track) this.played.stream.note(pitch, velocity, on)
-    else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
+  /** Plays what repeating keys do in the next block, and tells the page when that is heard. */
+  hit(track, rows) {
+    if (!rows.length) return
+    const { x, handle } = this.engine
+    for (const [frame, pitch, velocity] of rows) {
+      // Effects on notes work block by block.
+      if (this.turned === track) x.bl_note_key(handle, pitch, velocity, velocity > 0)
+      else this.key(track, pitch, velocity, velocity > 0, frame)
+    }
+    const late = currentFrame + x.bl_latency(handle)
+    this.port.postMessage({ type: 'hits', track, hits: rows.map(([frame, pitch, velocity]) => ({ pitch, velocity, time: (late + frame) / sampleRate })) })
+  }
+
+  /** Starts or ends a note of an instrument, here or in the companion, at a frame of the next block. */
+  key(track, pitch, velocity, on, frame = 0) {
+    if (this.played?.track === track) this.played.stream.note(pitch, velocity, on, frame)
+    else if (frame) {
+      if (this.engine.x.bl_live_at(this.engine.handle, frame, track, pitch, velocity, on)) this.quiet = false
+    } else if (this.engine.x.bl_live(this.engine.handle, track, pitch, velocity, on)) this.quiet = false
   }
 
   /** Has the instrument play what the effects make of the keys. */
@@ -360,6 +392,7 @@ class Player extends AudioWorkletProcessor {
       }
       if (this.launches.length) this.launch()
       this.heard.give(input)
+      if (this.repeats) this.hit(this.repeating, this.engine.hits(left.length))
       this.turn(left.length)
       if (this.played) {
         const { x, handle } = this.engine

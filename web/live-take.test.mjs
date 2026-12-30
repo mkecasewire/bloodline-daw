@@ -79,3 +79,13 @@ test('what was played is handed over to store within a third of a second, with h
   await new Promise((resolve) => setTimeout(resolve, 330))
   assert.deepEqual(kept, [])
 })
+
+test('hits of a held key that repeats are marked, also in what is stored', async () => {
+  const { take, sent, kept } = rig()
+  await take.begin(Promise.resolve({ frame: 0, latency: 0 }))
+  for (const [type, time] of [['on', 1], ['off', 1.5]]) take.note({ type, pitch: 42, velocity: 0.5, time, track: 1, repeats: true })
+  assert.deepEqual(sent, ['1000 42 0.5 true true', '1500 42 0.5 false true'])
+  await new Promise((done) => setTimeout(done, 300))
+  assert.deepEqual(kept[0][0], [[1, 1, 170, 0.5], [0, 1.5, 170, 0.5]])
+  take.end()
+})

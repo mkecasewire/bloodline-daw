@@ -1,0 +1,84 @@
+/// Drives the line for repeating keys, and records what they play.
+namespace app
+
+priv fn asked_step(mut r: Rig) -> f64 {
+    let x = r.m.effects[r.m.effects.len() - 1]
+    assert x.0 == 243
+    x.1
+}
+
+test "the panel, the number keys and a controller set how fast held keys repeat" {
+    let r = Rig.new()
+    let song = r.m.song.save()
+    r.key(0, 51.0)
+    assert !r.m.effects.view_of().any({ e => e.0 == 243 })
+    r.click_on(0, "Keyboard: play an instrument")
+    r.click_on(0, "Repeat")
+    assert asked_step(mut r) == 0.25
+    r.click_on(0, "1/32")
+    assert asked_step(mut r) == 0.125
+    r.click_on(0, "Triplet")
+    assert (asked_step(mut r) - 1.0 / 12.0).abs() < 1.0e-12
+    r.click_on(0, "Dotted")
+    assert asked_step(mut r) == 0.1875
+    // Keys 1 to 5 are the rates, 6 and 7 the feel, and 8 switches it off and on.
+    r.key(0, 49.0)
+    assert asked_step(mut r) == 1.5
+    r.key(0, 55.0)
+    assert asked_step(mut r) == 1.0
+    r.key(0, 53.0)
+    assert asked_step(mut r) == 0.0625
+    r.key(0, 56.0)
+    assert asked_step(mut r) == 0.0
+    // The pads work with the panel closed too, and then the status bar tells.
+    r.key(0, 27.0)
+    for (kind, step) in [(11u32, 0.0625f64), (13, 0.0625), (12, 0.125)] { assert r.m.control_gesture(4, kind, 0, 0.0) && asked_step(mut r) == step }
+    assert status_text(r.m).contains("1/32") && r.m.song.save() == song
+}
+
+test "a take keeps repeated hits exactly on their lines, also in a fast loop and off the grid of the lanes" {
+    let (r, id) = keyed(120.0)
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    r.m.rec.on_grid = true
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    // Triplets of 1/64 around the end of the loop, half a frame late or early, and one of the count-in.
+    assert r.m.take_note(-0.25, 42, 0.5, true, true) && r.m.take_note(-0.2, 42, 0.0, false, true)
+    for k in 94..99u64 {
+        let at = k.to_f64() / 48.0 + if k % 2 == 0 { -0.00001 } else { 0.00001 }
+        assert r.m.take_note(at, 42, 0.5, true, true) && r.m.take_note(at + 0.01, 42, 0.0, false, true)
+    }
+    for _ in 0..5 { pass(mut r, 0.5) }
+    r.m.record()
+    let .Some(kept) = r.m.song.clip_notes(r.m.picked[0]) else { assert false; return }
+    let want = [94.0f64 / 24.0, 95.0 / 24.0, 4.0, 4.0 + 1.0 / 24.0, 4.0 + 2.0 / 24.0]
+    assert kept.len() == 5 && r.m.song.track(id).is_some()
+    for i in 0..5u64 { assert (kept[i].start - want[i]).abs() < 1.0e-9 }
+}
+
+test "what was just played keeps the lines of its repeats" {
+    let (r, id) = keyed(120.0)
+    let events: Vec<f64> = []
+    for k in 0..6u64 {
+        // A pitch from 128 on is that of a hit. Dotted sixteenths.
+        let at = k.to_f64() * 0.1875 + 0.00001
+        for x in [1.0f64, at, 128.0 + 38.0, 0.5, 0.0, at + 0.05, 128.0 + 38.0, 0.0] { events.push(x) }
+    }
+    assert r.m.keep_played(id, true, 8.0, 0.0, 120.0, events)
+    let .Some(kept) = r.m.song.clip_notes(r.m.picked[0]) else { assert false; return }
+    assert [n.start for n in kept] == [0.0, 0.375, 0.75, 1.125, 1.5, 1.875] && kept[0].pitch == 38
+}
+
+test "a hit in a cell lies on the grid from the cell's beginning, and bad values are refused" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert !app_take_repeat(0, 0.0, 60, 0.5, true) && !app_take_repeat(h, 0.0, 60, 0.5, true) && !app_take_repeat(h, std.f64.NAN, 200, 0.5, true)
+    let _ = close_surface(h)
+    let r = Rig.empty()
+    r.m.cell_take = CellTake { stage: .Running, keys: .Some(Place { row: 0, track: 1 }), dur: 4.0, bpm: 90.0 }
+    for k in 0..4u64 {
+        let at = k.to_f64() * 60.0 / 90.0 / 3.0 + 0.00001
+        assert r.m.take_note(at, 42, 0.5, true, true) && r.m.take_note(at + 0.05, 42, 0.0, false, true)
+    }
+    let kept = taken_notes(r.m, 4.0, true)
+    for i in 0..4u64 { assert (kept[i].start - i.to_f64() / 3.0).abs() < 1.0e-9 }
+}
