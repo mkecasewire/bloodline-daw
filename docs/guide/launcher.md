@@ -197,7 +197,7 @@ If something in the song would be replaced, Bloodline asks first. Choose **Add t
 **Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
 is not saved with the project.
 
-Moves of the [crossfader](#fade-between-two-sides) go into its automation lane, without turning on **Write**.
+Moves of the crossfader go into its automation lane, without turning on **Write**.
 
 What cells and rows did by themselves is written down too. The tempos of rows are not: the clips come at the tempo of the
 song, on the same beats. The bottom line says so when you start.
