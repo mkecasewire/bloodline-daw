@@ -133,9 +133,9 @@ pub fn Vocoder.advance(mut v: Vocoder, input: Track, mut out: Track) -> bool {
     let b = Track.at(input, from - v.hop())
     Fft.analyse(mut v.fft, input.left[b..b + n], input.right[b..b + n], v.window, mut v.before)
     v.turn_peaks()
-    Fft.synthesise(mut v.fft, v.made)
+    Fft.synthesise_neg(mut v.fft, v.made)
     let at = v.grid.centre(v.u, v.grid.length) - v.n / 2
-    Overlap.add(mut v.overlap, at, v.fft.re, v.fft.im, v.window, v.weights)
+    Overlap.add_neg(mut v.overlap, at, v.fft.re, v.fft.im, v.window, v.weights)
     v.u += 1
     Overlap.take(mut v.overlap, v.grid.centre(v.u, v.grid.length) - v.n / 2, mut out)
     true
@@ -144,7 +144,19 @@ pub fn Vocoder.advance(mut v: Vocoder, input: Track, mut out: Track) -> bool {
 /// Fills `made` with `now`, each peak and the bins around it turned to carry on from the previous frame.
 priv fn Vocoder.turn_peaks(mut v: Vocoder) {
     let bins = v.power.len()
-    for k in 0..bins { v.power[k] = Spectrum.power(v.now, k) }
+    let k: u64 = 0
+    while k + 4 <= bins {
+        let lr = std.simd.f32x4.load_slice(v.now.lr, k)
+        let li = std.simd.f32x4.load_slice(v.now.li, k)
+        let rr = std.simd.f32x4.load_slice(v.now.rr, k)
+        let ri = std.simd.f32x4.load_slice(v.now.ri, k)
+        std.simd.f32x4.store_slice(lr * lr + li * li + rr * rr + ri * ri, mut v.power, k)
+        k += 4
+    }
+    while k < bins {
+        v.power[k] = Spectrum.power(v.now, k)
+        k += 1
+    }
     let peak = v.next_peak(0)
     let from: u64 = 0
     while peak < bins {
@@ -215,14 +227,38 @@ priv fn Vocoder.turn_for(v: Vocoder, k: u64) -> (f32, f32) {
 
 /// How much louder bins `from..to` must be to make up for frames that disagree.
 priv fn Vocoder.lost_level(v: Vocoder, from: u64, to: u64) -> f32 {
-    let (re, im, a, b) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
-    for j in from..to {
+    let vr = std.simd.f32x4.splat(0.0)
+    let vi = std.simd.f32x4.splat(0.0)
+    let va = std.simd.f32x4.splat(0.0)
+    let vb = std.simd.f32x4.splat(0.0)
+    let j = from
+    while j + 4 <= to {
+        let mlr = std.simd.f32x4.load_slice(v.made.lr, j)
+        let mli = std.simd.f32x4.load_slice(v.made.li, j)
+        let mrr = std.simd.f32x4.load_slice(v.made.rr, j)
+        let mri = std.simd.f32x4.load_slice(v.made.ri, j)
+        let blr = std.simd.f32x4.load_slice(v.before.lr, j)
+        let bli = std.simd.f32x4.load_slice(v.before.li, j)
+        let brr = std.simd.f32x4.load_slice(v.before.rr, j)
+        let bri = std.simd.f32x4.load_slice(v.before.ri, j)
+        vr = vr + (mlr * blr + mli * bli) + (mrr * brr + mri * bri)
+        vi = vi + (mli * blr - mlr * bli) + (mri * brr - mrr * bri)
+        va = va + (mlr * mlr + mli * mli) + (mrr * mrr + mri * mri)
+        vb = vb + (blr * blr + bli * bli) + (brr * brr + bri * bri)
+        j += 4
+    }
+    let re = std.simd.f32x4.reduce_add(vr)
+    let im = std.simd.f32x4.reduce_add(vi)
+    let a = std.simd.f32x4.reduce_add(va)
+    let b = std.simd.f32x4.reduce_add(vb)
+    while j < to {
         re += v.made.lr[j] * v.before.lr[j] + v.made.li[j] * v.before.li[j]
         re += v.made.rr[j] * v.before.rr[j] + v.made.ri[j] * v.before.ri[j]
         im += v.made.li[j] * v.before.lr[j] - v.made.lr[j] * v.before.li[j]
         im += v.made.ri[j] * v.before.rr[j] - v.made.rr[j] * v.before.ri[j]
         a += Spectrum.power(v.made, j)
         b += Spectrum.power(v.before, j)
+        j += 1
     }
     if !(a * b > 0.0) { return 1.0 }
     let agree = std.f32.min(1.0, std.f32.sqrt((re * re + im * im) / (a * b))) * 64.0
@@ -232,10 +268,25 @@ priv fn Vocoder.lost_level(v: Vocoder, from: u64, to: u64) -> f32 {
 
 /// Copies bins `from..to` turned by a unit complex number.
 pub fn Spectrum.turn_into(s: Spectrum, mut out: Spectrum, from: u64, to: u64, re: f32, im: f32) {
-    for k in from..to {
+    let vr = std.simd.f32x4.splat(re)
+    let vi = std.simd.f32x4.splat(im)
+    let k = from
+    while k + 4 <= to {
+        let lr = std.simd.f32x4.load_slice(s.lr, k)
+        let li = std.simd.f32x4.load_slice(s.li, k)
+        let rr = std.simd.f32x4.load_slice(s.rr, k)
+        let ri = std.simd.f32x4.load_slice(s.ri, k)
+        std.simd.f32x4.store_slice(lr * vr - li * vi, mut out.lr, k)
+        std.simd.f32x4.store_slice(lr * vi + li * vr, mut out.li, k)
+        std.simd.f32x4.store_slice(rr * vr - ri * vi, mut out.rr, k)
+        std.simd.f32x4.store_slice(rr * vi + ri * vr, mut out.ri, k)
+        k += 4
+    }
+    while k < to {
         out.lr[k] = s.lr[k] * re - s.li[k] * im
         out.li[k] = s.lr[k] * im + s.li[k] * re
         out.rr[k] = s.rr[k] * re - s.ri[k] * im
         out.ri[k] = s.rr[k] * im + s.ri[k] * re
+        k += 1
     }
 }
