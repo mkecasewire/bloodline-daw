@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull, warp } from './wasm.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, mixPlan, planSamples, planSeconds, pull, warp } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -67,6 +67,14 @@ test('the last note counts for the length, but not in a plan without material', 
   const small = words.slice(0, 26)
   small[14] = small[15] = small[16] = 0
   assert.equal(planSeconds(Float64Array.from(small)), 0)
+})
+
+test('the recordings of cells are loaded for playing, but an export leaves the cells out', () => {
+  const song = plan(clip(7, 2, 1.5))
+  const words = Float64Array.from([...song, 0, 10, 20, 9, 0, 1, 1, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0])
+  words[19] = 2
+  assert.deepEqual([planSamples(words), planSeconds(words)], [[7, 9], 3.5])
+  assert.deepEqual(mixPlan(words), mixPlan(song))
 })
 
 test('effects are drained in order with their arguments', () => {
