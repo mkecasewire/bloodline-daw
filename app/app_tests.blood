@@ -3384,7 +3384,7 @@ priv fn instrument_rig(kind: u32) -> Rig {
 test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
     for (kind, index) in [
         (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
-        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A), (catalog.CHOIR, catalog.VOICES_BREATH),
     ] {
         let r = instrument_rig(kind)
         let id = edited(r)
@@ -3405,8 +3405,9 @@ test "each instrument takes a preset and a drag in one undo step each at 1280 by
         let .Some(p) = catalog.param(kind, index) else { assert false; return }
         let (x, y, w, h) = r.control(p.name)
         assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
-        // The number under the picture of a recording is dragged up, the others to the right.
-        if kind == catalog.SAMPLER { r.drag(0, (x + w / 2.0, y + 8.0), (x + w / 2.0, y - 300.0)) } else { r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0)) }
+        // The number under the picture of a recording is dragged up, and Voices has knobs, which turn upwards. The others go to the right.
+        let from = y + if kind == catalog.SAMPLER { 8.0 } else { 23.0 }
+        r.drag(0, (x + w / 2.0, from), if kind == catalog.SAMPLER || kind == catalog.CHOIR { (x + w / 2.0, y - 300.0) } else { (x + w + 200.0, from) })
         assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
         r.key(CTRL, 122.0)
         assert r.m.song.save() == first
@@ -3571,6 +3572,25 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "C#4") == .Some(61.0)
     assert parse_setting(p, "61") == .Some(61.0)
     assert parse_setting(p, "H4").is_none()
+}
+
+test "the voices show their vowels by letter, and say what waits for the steps" {
+    let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
+    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
+    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    let r = instrument_rig(catalog.CHOIR)
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
+    while r.controls("Vowel steps").is_empty() { r.press_button("More") }
+    r.tab_to("Vowel steps")
+    for _ in 0..3 { r.key(0, UP_KEY) }
+    assert r.has_control_value("Vowel steps", "\u{1}slider\u{1}43\u{1}1/2 beat")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
+    assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
+    // Four of the eight vowels take part.
+    assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
 }
 
 pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {

@@ -51,10 +51,40 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose under **Model**.
   Drag a knob up or down, or turn the wheel over it. Hold Shift for fine changes, double-click to
   reset, and click the number to type one. Under **Ring**, drag the squares in the picture.
+  **Voices** and **Winds and brass** have the same knobs.
+- **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel. Drag **Grains** on the picture to where they should come from,
   and the small square beside it to spread them. Short lines show the grains as they play. **Start** and
   **End** bound the part they stay in while **Loop** is on.
+- **Voices** sings, from a quiet choir to a talking robot. See below.
+
+## Shape how a note begins and ends
+
+Under **Envelope**, Strings, Voices, and Winds and brass draw the level of a note as a curve. In Strings the box is called **Ring**.
+
+- **Attack** is the time from silence to the loudest level. Drag the first square sideways.
+- **Decay** is the time to fall to the level of a held note, and **Sustain** is that level. Drag the second square sideways and up or down.
+- **Release** is the time to fade after you let the key go, at the thin upright line. Drag the last square sideways.
+
+Each time has the same scale as its slider, so 2 ms and 10 s can be seen together: twice as wide is much more than twice as long. The
+numbers are below the picture; click one to type it. The curve moves along when automation changes a time.
+
+## Play winds and brass
+
+Click the name of the sound for flutes, a clarinet, saxophones, a trumpet, a trombone and more. The last two are whole sections.
+The sounds are calculated, not recorded.
+
+- **Breath** is how hard the player blows. Harder is louder and brighter. How hard you strike a key adds to it, by as much as
+  **Velocity** says.
+- **Let a held note swell.** Press the key harder, or use a breath controller. With **Wheel** on **Breath** the modulation wheel
+  does it too. Otherwise the wheel adds vibrato. You can also draw a curve for **Breath** in [automation](automation.md).
+- **Play a line with slurs.** Set **Voices** to 1 and hold each key until the next one sounds. The player then goes to the new pitch
+  without a new start, in the time of **Slur**. With more voices you can play chords.
+- **Tension** is how firmly the lips hold. **Bore** changes the shape of the tube: from open to stopped for the flute, straight to conical
+  for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
+- Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
+- **Width** spreads the players of a section from side to side.
 
 ## Make a synth wide or let it move
 
@@ -72,6 +102,32 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Let voices sing
+
+Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
+
+1. Start with a sound such as **Choir ah**, **Low men**, **One singer** or **Robot choir**.
+2. Set **Vowel** from **A** over **E**, **I** and **O** to **U**. Between two letters the mouth is in between.
+   Double-click the value to type a letter.
+3. **Deep to high** makes the throat shorter: 0 is a deep bass, 1 a man, 2 a woman and 3 a child. The notes stay the same.
+4. **Singers** puts up to eight on every note. Beside it, **Detune**, **Timing** and **Timbre** set how much they
+   differ, and **Width** how far apart they stand. A new number of singers is heard from the next note on.
+5. **Robotic** takes away vibrato, drift and late starts and makes the voice buzz.
+
+**Breath** goes from a clear voice to a whisper. Each singer’s vibrato begins after **Delay**. **Start** below
+zero begins with breath a little under the note, and above zero with a hard front.
+With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
+
+There are four ways to move the vowel:
+
+- Draw it: right-click **Vowel** and choose **Show automation lane**.
+- With your touch: **To vowel** beside **Velocity** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
+- With the modulation wheel: **Wheel to vowel** does the same. The wheel then adds less vibrato.
+- In time with the song: under **Vowel steps**, turn **Length** to the length of a step, then set the number of **Steps** and the vowel of each. The
+  steps begin again with every note. Try **Marching vowels** and **Talking machine**.
+
+**Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
 
 ## Play a recording
 

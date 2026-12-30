@@ -14,6 +14,8 @@ import { textFaults, watchText } from './text.mjs'
 const audio = { name: 'Drums', about: 'Clip at' }
 const notes = { name: 'Melody', about: 'Clip at' }
 const undo = { press: 'z', modifiers: 2 }
+// This opens the chord track too. The song has no notes to find chords in.
+const chord = ['Chord at the start marker…', { click: 'Suggested: C' }]
 const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add effect${on}: ${name}`], after: [undo] })
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
 // The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
@@ -73,9 +75,9 @@ export const PANELS = [
   panel('new beat', audio, 'New beat from this loop…'),
   panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
-  { name: 'chord', open: ['Chord at the start marker…', { click: 'Suggested: C' }], after: [undo, 'Show or hide the chord track'] },
-  { name: 'chord track', open: ['Find the chords'], after: [undo, 'Show or hide the chord track'] },
-  { name: 'move notes to the chords', open: ['Find the chords', notes, 'Move notes to the chords…'], after: [undo, 'Show or hide the chord track'] },
+  { name: 'chord', open: chord, after: [undo, 'Show or hide the chord track'] },
+  { name: 'chord track', open: [...chord, { press: 'Escape' }], after: [undo, 'Show or hide the chord track'] },
+  { name: 'move notes to the chords', open: [...chord, { press: 'Escape' }, notes, 'Move notes to the chords…'], after: [undo, 'Show or hide the chord track'] },
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
   panel('backing voices', audio, 'Add backing voices…'),
@@ -97,15 +99,15 @@ export const PANELS = [
   panel('change notes', notes, 'Edit notes', 'Change notes…'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
-  morePages('Strings'),
+  ...['Strings', 'Voices', 'Winds and brass'].map((name) => morePages(name)),
   morePages('Sampler'),
   morePages('Granular'),
   { name: 'instrument Sampler with a recording', open: [...instrument('Sampler').open, { click: 'Choose file' }, { click: 'Lead' }] },
   { name: 'instrument Granular with a recording', open: [...instrument('Granular').open, { click: 'Choose file' }, { click: 'Lead' }] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Pitch and harmony', 'Shifter', 'Resonators', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur'].map((name) => effect(name)),
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -402,7 +404,7 @@ export function collectControls() {
     const inCanvas = !!el.closest('#access') || inOverlay
     const layer = panelEl ? 'dialog' : inOverlay ? 'overlay' : inCanvas ? 'canvas' : 'page'
     const container = inCanvas && (
-      label === 'Arrangement' ||
+      label === 'Arrangement' || label === 'Chord track' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
       /^(Track|Return|Strip) \d+\./.test(desc) ||

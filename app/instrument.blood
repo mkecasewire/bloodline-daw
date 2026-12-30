@@ -123,10 +123,17 @@ priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
     .Some(catalog.Preset { name, values })
 }
 
+/// Whether two lists of settings are the same sound, in whatever key.
+pub fn same_settings(kind: u32, a: [f64], b: [f64]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] && !names_key(kind, i) { return false } }
+    true
+}
+
 // Derive the selection so opening a project, undo and redo all show the right name.
 priv fn current_sound(x: session.Device) -> Option<u32> {
     for index in 0..sound_count(x.kind) {
-        if sound(x.kind, index) is .Some(p) && p.values == x.params { return .Some(index) }
+        if sound(x.kind, index) is .Some(p) && same_settings(x.kind, p.values, x.params) { return .Some(index) }
     }
     .None
 }
@@ -154,7 +161,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
         return
     }
     for i in 0..p.values.len() {
-        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] {
+        if m.song.device(id) is .Some(x) && x.params[i] != p.values[i] && !names_key(kind, i) {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
     }
@@ -295,7 +302,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else if x.kind == catalog.CHOIR { m.section_count(choir_sections()) } else if x.kind == catalog.WINDS { m.section_count(winds_sections()) } else { rows_of(total, page_size(m, x.kind)) }
     if has_sample_view(x.kind) { pages = m.sample_pages(x.kind) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -317,7 +324,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         }
     }
     if has_sample_view(x.kind) { draw_sample_view(mut v, m, d, x); return }
-    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
+    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else if x.kind == catalog.CHOIR { draw_choir(mut v, m, d, x) } else if x.kind == catalog.WINDS { draw_winds(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 
 // Below the width of five columns the synth uses the same paged controls as FM.

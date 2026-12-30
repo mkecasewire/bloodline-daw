@@ -254,3 +254,19 @@ test "the host keeps the height of the instrument panel" {
     assert app_instrument_height(h, -1.0) == 340.0 && app_instrument_height(h, 1.0e30) == 340.0 && app_instrument_height(0, 1.0) < 0.0
     assert app_instrument_height(h, std.f64.NAN) == 340.0
 }
+
+test "the curve of an envelope goes through its points, and falls fast at first unless the instrument falls evenly" {
+    let line = [(10.0f64, 90.0f64), (30.0, 10.0), (70.0, 50.0), (100.0, 50.0), (140.0, 90.0)]
+    for straight in [false, true] {
+        for (x, y) in line { assert std.f64.abs(envelope_height(line, straight, x) - y) < 1e-6 }
+        let curve = envelope_curve(line, straight)
+        for p in line { assert curve.contains(p) }
+        for i in 1..curve.len() { assert curve[i].0 >= curve[i - 1].0 }
+        // Halfway, the straight fall is halfway down.
+        let (decay, release) = (envelope_height(line, straight, 50.0), envelope_height(line, straight, 120.0))
+        assert if straight { decay == 30.0 && release == 70.0 } else { decay > 40.0 && release > 80.0 }
+    }
+    // Times of nothing leave steps, not gaps.
+    let steps = [(10.0f64, 90.0f64), (10.0, 10.0), (10.0, 50.0), (50.0, 50.0), (50.0, 90.0)]
+    assert envelope_height(steps, false, 30.0) == 50.0 && envelope_curve(steps, false).len() == 5
+}

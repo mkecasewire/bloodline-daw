@@ -32,6 +32,8 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// A lane of the step effect: its levels, or what the steps move.
+    Pattern { id: u32, ways: bool }
     /// The steps in the panel of a motion.
     Steps
     /// The strip above the note editor, and that above an instrument.
@@ -94,6 +96,7 @@ pub enum Grab {
     Device { id: u32 }
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
+    Pattern { id: u32, ways: bool }
     Steps
     /// A chord by its first beat, one of its ends, and the line beside them.
     Chord { beat: f64 }
