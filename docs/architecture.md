@@ -26,7 +26,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
-| `notes/`, `repair/` | pure Blood packages, not connected yet | note editing, clean-up |
+| `notes/` | pure Blood package, not connected yet | note editing |
+| `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -86,7 +87,7 @@ lane   (4)   what, index, param, point_count                               × la
 point  (2)   at_s, value                                                   × point_count
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n steps      until the notes of cells
 cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
-cell   (10)  track_index, row_id, id, sample_id, offset_s, dur_s, gain, fade_in_s, fade_out_s, once   × cell_count
+cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
@@ -124,8 +125,11 @@ The clip table holds audio clips only. Notes are sent placed, cut at the end of 
 by start within a track.
 
 Cells are those of the clip launcher, on ordinary tracks, at most one for each row and track. An id of 0 is a Stop, whose
-other values are 0. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
-A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur_s` its length in beats, `gain` 1 and both
+other values are 0, with `speed` 1. Track, row and cell ids share one id space. A window lasts at least 20 ms and a sixteenth of a beat.
+`dur` is in beats if `in_beats` is 1, for notes and for audio that follows the tempo, and otherwise in seconds. `speed` is that of
+a clip. `once` is 0 to repeat, 1 to end, and 2 to repeat a sample that was made to go on from its end to its beginning, which
+then gets no fades at its cuts.
+A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
 An export leaves the cells and their notes out (`mixPlan`).
@@ -165,7 +169,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 21, and versions 1 to 20 still open. The number must rise with every new stored field, because
+- Saved files have version 22, and versions 1 to 21 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -313,7 +317,11 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   sends it to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the project does
   not name. Another id ends the worker. Exports wait until nothing is missing. Project files leave stretched audio out.
 - When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
-- A cell of the launcher cannot take such a clip, and tracks sent as a file arrive without their stretched audio.
+- A cell of the launcher has `tempo` and `pitch` too. One that repeats needs its window as a loop: `Stretch.from` and `dur` name
+  it, and `web/stretch-loop.js` stretches it with itself before and after and blends the last 20 ms into what comes before its
+  beginning. Clips inside that window play the loop too, so a captured performance needs nothing new. A cell that plays once
+  needs the whole sample, like a clip. Saved files have both from version 18 on. `set_cell_tempo` and `set_cell_pitch` set them.
+- Tracks sent as a file arrive without their stretched audio.
 
 ## Clip launcher in `session`
 
@@ -508,8 +516,9 @@ cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then
   fades out in 5 ms. A switch in the middle of a fade lets the last value die away, so there is never a third source.
 - A cell of notes plays through the track's instrument, and counts its cycles in beats. Every switch, and every end of a
   cycle, lets go of the notes that sound; drum hits ring out. Notes played live go on.
-- An edit of its notes and a change of tempo keep such a cell playing at the same beat of its cycle. Another length starts it
-  again.
+- An edit of its notes and a change of tempo keep a cell of notes, or of audio that follows the tempo, playing at the same beat
+  of its cycle. Another length starts it again. Another sample under the same id, such as its stretched audio, takes over in
+  3 ms at the same place. `Launcher.began` says where the cycle began, which can be before frame 0 after a slower tempo.
 - The notes that a track has in the song are silent while a cell plays there. Back starts long ones late, as a seek does.
 - A play, a seek and a stop return every track to the song. A loop wraps the song only, and the cells run on.
 - A new plan keeps what is playing, by id. A cell with another recording or window starts again at the swap, unless either is
@@ -567,7 +576,7 @@ app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player st
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
-app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones; 0 when nothing is missing, otherwise 4
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones, and the beginning and length of a loop in seconds, length 0 for the whole sample; 0 when nothing is missing, otherwise 6
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
 app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
 app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
@@ -702,12 +711,12 @@ delay from playing a sound to recording it, `190` hear the input through the tra
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
 `app_launched`. 155 to 157 are kept for the launcher.
 
-Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops), `114` looks again with
-`app_beats_hints` (−1 when the panel is closed); see [The Beats panel](#the-beats-panel).
+Beats: `112` finds the beats of the clip with id arg, `113` plays it with clicks from second arg on (negative stops),
+`114` looks again with `app_beats_hints` (−1 when the panel is closed); see [The Beats panel](#the-beats-panel).
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
-**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
+**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After, 3 what a repair removed: Before minus After).
 
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
@@ -1144,6 +1153,25 @@ that the clip plays and 10 seconds after it. It keeps what rings on above −80 
 it where it is cut. Under 50 ms counts as nothing, so a loop keeps its length. If the clip gets longer, its fade-out is applied
 before the effect as well, because the clip's own then lies at the new end.
 
+### Clean up a clip
+
+`app/cleanup.blood` holds the "Clean up…" panel, `web/repair-worker.js` its worker, and `repair.wasm` the repairs:
+
+```
+repair_new(rate: u32, stereo: bool, frames: u32) -> u64          0 if refused; close every other handle
+repair_feed(handle: u64, left: [f32], right: [f32]) -> bool      the next piece; right is empty for mono
+repair_start(handle: u64, kind: u32, amount: f32, from: u32, to: u32) -> bool    false if there is nothing to repair
+repair_step(handle: u64, frames: u32) -> f64                     works on; the part done, 1 at the end, -1 for a bad handle
+repair_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool
+repair_close(handle: u64) -> bool
+```
+
+The kinds are 0 noise, 1 hum, 2 clicks and 3 pauses. Noise is learned from the frames `from` to `to`, or from a place the
+repair finds if they are equal. For pauses the amount moves the threshold from -80 to -30 dBFS. The size of the steps does
+not change the result. The settings of the job hold the name of the new recording, the kind, the amount, and the marked
+place in seconds of the clip. The worker repairs only the part the clip plays, so the new recording starts at its offset
+0 and lasts as long as the clip. The wasm holds the audio twice: 440 MB for ten minutes in stereo at 48 kHz.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
@@ -1234,8 +1262,8 @@ the room beside the fader's place, and semitones for a pitch. How they work is f
 so an envelope with values outside these stays in the list of what was left out.
 
 Scenes become the rows of the launcher, and the clips in `Track.slots` its cells (`ableton/scenes.blood`, `Builder.launcher`).
-A cell plays its recording as it is, so a warped one gets a source at the tempo of the set, with silence after the recording
-where the loop goes on. An empty slot becomes a Stop, only on tracks that have a clip in some scene and in scenes that hold
+A warped cell follows the tempo by itself or gets a straightened source, as a clip does. A loop that goes on after its recording
+gets a source with silence there. An empty slot becomes a Stop, only on tracks that have a clip in some scene and in scenes that hold
 one. A song without clips in the arrangement opens with the launcher. That clips in slots have the form of those in the
 arrangement is a guess.
 
