@@ -1,0 +1,308 @@
+namespace engine
+
+// A half-scale clip goes straight to main and also through a half-level return.
+// The send from the silent track comes first in the file and last in routing order.
+// The stored source and main gains are zero, so both lanes must take precedence.
+priv fn automated_mix() -> Vec<f64> {
+    [
+        2.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 2.0,
+        1.0, 1.0, 1.0, 0.0, 4.0, 8.0, 0.0,
+        11.0, 0.0, 0.25, 1.0, 0.0, 3.0,
+        12.0, 1.0, 0.0, 1.0, 0.0, 3.0,
+        13.0, 0.5, 0.0, 1.0, 2.0, 3.0,
+        21.0, 1.0, 2.0, 0.125,
+        22.0, 0.0, 2.0, 0.0,
+        0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0,
+        0.0, 0.0, 0.0,
+        // Source volume and pan, main volume, send level.
+        0.0, 0.0, 0.0, 2.0,
+        0.0, 0.0, 1.0, 2.0,
+        0.0, 3.0, 0.0, 2.0,
+        2.0, 1.0, 0.0, 2.0,
+        128.0 / RATE, 0.25, 640.0 / RATE, 0.75,
+        768.0 / RATE, -1.0, 1024.0 / RATE, 1.0,
+        192.0 / RATE, 0.5, 704.0 / RATE, 0.25,
+        128.0 / RATE, 0.25, 384.0 / RATE, 1.0,
+    ]
+}
+
+priv fn play_automated(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    e
+}
+
+test "volume, main, pan and post-fader send follow their ramps and hold both ends" {
+    let e = play_automated(automated_mix())
+    let (l, r) = render(mut e, 1152, 7)
+    for i in 0..l.len() {
+        // The first sample takes one step. The 64th arrives at the end value.
+        let frame = (i + 1).to_f64()
+        let gain = 0.25 + 0.5 * std.f64.clamp((frame - 128.0) / 512.0, 0.0, 1.0)
+        let main = 0.5 - 0.25 * std.f64.clamp((frame - 192.0) / 512.0, 0.0, 1.0)
+        let send = 0.25 + 0.75 * std.f64.clamp((frame - 128.0) / 256.0, 0.0, 1.0)
+        let level = 0.5 * gain * (1.0 + 0.5 * send) * main * std.f64.sqrt(2.0)
+        // Equal-power pan at step boundaries, straight lines in each channel between them.
+        let start = (i - i % 64).to_f64()
+        let a = std.f64.clamp((start - 768.0) / 256.0, 0.0, 1.0) * std.f64.PI / 2.0
+        let b = std.f64.clamp((start + 64.0 - 768.0) / 256.0, 0.0, 1.0) * std.f64.PI / 2.0
+        let t = (frame - start) / 64.0
+        assert near(l[i], (level * ((1.0 - t) * std.f64.cos(a) + t * std.f64.cos(b))).to_f32())
+        assert near(r[i], (level * ((1.0 - t) * std.f64.sin(a) + t * std.f64.sin(b))).to_f32())
+    }
+}
+
+// Times are timeline frames. Use one unity track so its lane can be read straight from the output.
+priv fn volume_curve(points: [(f64, f64)]) -> Vec<f64> {
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    words[17] = 1.0
+    words[18] = points.len().to_f64()
+    words.append_copy([0.0, 0.0, 0.0, points.len().to_f64()])
+    for (frame, gain) in points { words.append_copy([frame / RATE, gain]) }
+    words
+}
+
+test "two points at one time spread a jump over exactly the step containing it" {
+    for jump in [333.0f64, 384.0] {
+        // Before the jump approach 0.5. From the jump onwards hold 1.0.
+        let words = volume_curve([(0.0, 0.0), (jump, 0.5), (jump, 1.0), (512.0, 1.0)])
+        let e = play_automated(words)
+        let (l, r) = render(mut e, 513, 128)
+        assert l == r
+        for i in 0..l.len() {
+            let frame = (i + 1).to_f64()
+            let start = 0.5 * 320.0 / jump
+            let gain = if frame <= 320.0 { 0.5 * frame / jump }
+                else { start + (1.0 - start) * std.num.min(1.0, (frame - 320.0) / 64.0) }
+            assert near(l[i], (0.5 * gain).to_f32())
+        }
+    }
+}
+
+test "a seek in either direction lands inside the volume ramp at the new frame" {
+    let e = play_automated(volume_curve([(256.0, 0.125), (4352.0, 0.875)]))
+    let _ = render(mut e, 173, 64)
+    for landing in [3501u64, 1191] {
+        assert e.seek(landing.to_f64() / RATE)
+        // At 8 kHz the departing clip fades for 40 frames before the new one starts.
+        let _ = render(mut e, 40, 7)
+        let (l, r) = render(mut e, 190, 7)
+        assert l == r
+        for i in 0..l.len() {
+            let gain = 0.125 + 0.75 * (landing + i + 1 - 256).to_f64() / 4096.0
+            let fade = std.num.min(1.0, i.to_f64() / 40.0)
+            assert near(l[i], (0.5 * gain * fade).to_f32())
+        }
+    }
+}
+
+test "automation repeats on a loop off the step grid with identical samples for every block size" {
+    let words = automated_mix()
+    words[4] = 1.0
+    words[5] = 101.0 / RATE
+    words[6] = 1188.0 / RATE
+    let e = play_automated(words)
+    let (l, r) = render(mut e, 5200, 4096)
+    assert !silent(l) && !silent(r)
+    assert l[1188..2275] == l[2275..3362] && r[1188..2275] == r[2275..3362]
+    for block in [1u64, 7, 64, 128] {
+        let other = play_automated(words)
+        let (a, b) = render(mut other, l.len(), block)
+        assert a == l && b == r
+    }
+}
+
+test "a short plan keeps the lanes in charge while mute still silences the source and its send" {
+    let words = automated_mix()
+    let reference = play_automated(words)
+    let changed = play_automated(words)
+    let (l, r) = render(mut reference, 1152, 64)
+    let _ = render(mut changed, 231, 64)
+    // Change every stored value under a lane in the middle of a step.
+    words[14] = 0.0
+    words[15] = 0.0
+    words[17] = 0.0
+    words[18] = 0.0
+    words[7] = 1.5
+    words[21] = 2.0
+    words[22] = 0.9
+    words[45] = 0.8
+    assert changed.set_plan(words[0..46]) == PLAN_OK
+    let (a, b) = render(mut changed, 200, 7)
+    for i in 0..a.len() {
+        assert near(a[i], l[231 + i])
+        assert near(b[i], r[231 + i])
+    }
+    words[23] = 0.0
+    assert changed.set_plan(words[0..46]) == PLAN_OK
+    let (down, muted) = render(mut changed, 600, 128)
+    assert silent(down[80..]) && silent(muted[80..])
+    words[23] = 1.0
+    assert changed.set_plan(words[0..46]) == PLAN_OK
+    let (back_l, back_r) = render(mut changed, 121, 64)
+    assert near(back_l[120], l[1151]) && near(back_r[120], r[1151])
+    assert back_r[120] > 0.1
+}
+
+// A continuous balance control and a switch on a stereo effect, plus a synth
+// level. The stored positions intentionally differ from the curves.
+priv fn automated_devices() -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20_000, 60)]),
+        [(2.0, 0.0, catalog.SYNTH), (3.0, 0.0, catalog.STEREO_TOOL)])
+    words[17] = 3.0
+    words[18] = 6.0
+    words.append_copy([
+        1.0, 1.0, catalog.ST_INVERT_L.to_f64(), 2.0,
+        1.0, 0.0, catalog.SYNTH_LEVEL.to_f64(), 2.0,
+        1.0, 1.0, catalog.ST_BALANCE.to_f64(), 2.0,
+        0.0, 0.0, 512.0 / RATE, 1.0,
+        0.0, 0.125, 1024.0 / RATE, 0.375,
+        0.0, -100.0, 1024.0 / RATE, 100.0,
+    ])
+    words
+}
+
+test "effects and instruments use step ends and their own glides even for one-frame blocks" {
+    let e = open()
+    assert e.set_plan(automated_devices()) == PLAN_OK && e.play(0.0)
+    let (l, r) = render(mut e, 1536, 1)
+    let other = open()
+    assert other.set_plan(automated_devices()) == PLAN_OK && other.play(0.0)
+    let (a, b) = render(mut other, 1536, 4096)
+    assert a == l && b == r
+    let .Some(s) = synth.Instrument.new(catalog.SYNTH, RATE.to_f32()) else { assert false; return }
+    let .Some(d) = fx.Device.new(catalog.STEREO_TOOL, RATE.to_f32()) else { assert false; return }
+    for step in 1..=24u64 {
+        let t = std.num.min(1.0, step.to_f64() / 16.0)
+        assert s.set(catalog.SYNTH_LEVEL, 0.125 + 0.25 * t)
+        assert d.set(catalog.ST_BALANCE.to_u32(), -100.0 + 200.0 * t)
+        assert d.set(catalog.ST_INVERT_L.to_u32(), if step < 4 { 0.0 } else { 1.0 })
+        if step == 1 { assert s.note_on(60, 0.8f32.to_f64()) }
+        let x: [f32; 64] = [0.0; 64]
+        let y: [f32; 64] = [0.0; 64]
+        assert s.render(mut x, mut y, [], [])
+        d.process(mut x, mut y)
+        let start = (step - 1) * 64
+        for k in 0..64u64 {
+            assert near(l[start + k], x[k])
+            assert near(r[start + k], y[k])
+        }
+    }
+    assert loudest(l) > 0.01 && loudest(r) > 0.01
+}
+
+test "stopped seeks and ringing tails read at the stationary playhead" {
+    let e = open()
+    assert e.set_plan(automated_devices()) == PLAN_OK
+    assert e.seek(256.0 / RATE)
+    assert e.units[0].values[catalog.ST_BALANCE] == -50.0
+    assert e.units[0].values[catalog.ST_INVERT_L] == 1.0
+    assert e.players[0].values[catalog.SYNTH_LEVEL.to_u64()] == 0.1875
+    let (silent_l, _) = render(mut e, 500, 17)
+    assert silent(silent_l)
+    assert e.units[0].values[catalog.ST_BALANCE] == -50.0
+    assert e.play(0.0)
+    let _ = render(mut e, 384, 7)
+    e.stop()
+    let _ = render(mut e, 117, 7)
+    assert e.is_ringing() && e.position() == 384.0 / RATE
+    assert e.units[0].values[catalog.ST_BALANCE] == -25.0
+    assert e.seek(768.0 / RATE)
+    let _ = render(mut e, 256, 128)
+    assert e.units[0].values[catalog.ST_BALANCE] == 50.0
+    assert e.players[0].values[catalog.SYNTH_LEVEL.to_u64()] == 0.3125
+}
+
+test "a new whole plan without lanes restores the stored controls" {
+    let words = automated_devices()
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 521, 7)
+    let params = settings_at(2)
+    let tool = params + catalog.param_count(catalog.SYNTH).to_u64()
+    words[params + catalog.SYNTH_LEVEL.to_u64()] = 0.0
+    words[tool + catalog.ST_BALANCE] = 20.0
+    words[13] = 2.0
+    words[17] = 0.0
+    words[18] = 0.0
+    assert e.set_plan(words[..words.len() - 24]) == PLAN_OK
+    let (l, r) = render(mut e, 400, 1)
+    assert e.units[0].values[catalog.ST_BALANCE] == 20.0
+    assert e.units[0].values[catalog.ST_INVERT_L] == 0.0
+    assert silent(l[300..]) && silent(r[300..])
+}
+
+test "automation and a pending plan with new controls allocate nothing in render" {
+    let e = open()
+    let w = automated_devices()
+    assert e.set_plan(w) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 17, 1)
+    let l: [f32; 128] = [0.0; 128]
+    let r: [f32; 128] = [0.0; 128]
+    // Changing the effect id starts a dip. A short plan updates the waiting plan.
+    w[32] = 4.0
+    w[13] = 2.0
+    assert e.set_plan(w) == PLAN_OK
+    w[14] = 0.0
+    w[16] = 0.0
+    w[17] = 0.0
+    w[18] = 0.0
+    assert e.set_plan(w[..w.len() - 29]) == PLAN_OK
+    let before = std.perf.heap_allocs()
+    for _ in 0..10 { assert e.render(mut l, mut r) == 128 }
+    assert std.perf.heap_allocs() == before
+    assert e.units[e.current.slots[1]].values[catalog.ST_BALANCE] == 100.0
+    assert e.players[e.current.players[0]].values[catalog.SYNTH_LEVEL.to_u64()] == 0.375
+}
+
+test "a launch between timeline boundaries keeps the cell table and the volume lane in time" {
+    let curve = volume_curve([(0.0, 0.25), (8000.0, 0.75)])
+    let words = with_cells(curve, [cell(0.0, 10.0, 20.0, 3.0, 6000.0)])
+    let reference: Vec<f32> = []
+    for block in [4096u64, 64, 7, 1] {
+        let e = stage_engine(words)
+        assert e.play(0.0)
+        let _ = render(mut e, 103, block)
+        assert send(mut e, 1, GO, 20, 1)[0] == 3897.0
+        let (l, r) = render(mut e, 4813, block)
+        assert l == r
+        if block == 4096 { reference = l.clone() } else { assert l == reference }
+        // First the positive clip, then the negative cell after the 3 ms swap.
+        for k in 0..l.len() {
+            if k >= 3897 && k < 3921 { continue }
+            let level = 0.25 + 0.5 * (k + 104).to_f64() / 8000.0
+            let source = if k < 3897 { 0.5 } else { -0.5 }
+            assert near(l[k], (source * level).to_f32())
+        }
+    }
+}
+
+test "the count does not move automation ahead of a start inside a ramp" {
+    let words = volume_curve([(0.0, 0.25), (8000.0, 0.75)])
+    let direct = play_automated(words)
+    let counted = play_automated(words)
+    direct.stop()
+    let _ = render(mut direct, 40, 7)
+    let at = 523.0 / RATE
+    assert direct.play(at)
+    assert counted.count_in(at, 1) == 4000
+    let _ = render(mut counted, 4000, 37)
+    let (l, r) = render(mut direct, 1300, 4096)
+    let (a, b) = render(mut counted, 1300, 7)
+    assert a == l && b == r && !silent(a)
+}
+
+test "refusing an automation edit leaves the active ramp unchanged" {
+    let words = volume_curve([(100.0, 0.25), (1900.0, 0.75)])
+    let e = play_automated(words)
+    let reference = play_automated(words)
+    let _ = render(mut e, 247, 37)
+    let _ = render(mut reference, 247, 37)
+    words[words.len() - 1] = std.f64.NAN
+    assert e.set_plan(words) == PLAN_AUTOMATION
+    let (l, r) = render(mut e, 2000, 7)
+    let (a, b) = render(mut reference, 2000, 128)
+    assert l == a && r == b
+}
