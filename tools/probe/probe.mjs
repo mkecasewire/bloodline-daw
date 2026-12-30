@@ -22,11 +22,12 @@ const plug = () => HOW === 'server' ? sh('pulseaudio --start --exit-idle-time=-1
 const p = await open('http://127.0.0.1:4199/')
 console.log(p.log.at(-1))
 await p.run('make("a")'); await delay(1500)
-await p.run('(say("policy", navigator.getAutoplayPolicy?.("audiocontext"), navigator.getAutoplayPolicy?.(a)), look())')
-await p.click(300, 300); await p.run('(say("click", navigator.getAutoplayPolicy?.(a)), a.resume().then(() => say("again resumed"), e => say("again", e.message)), 1)'); await delay(3000); await p.run('look()')
-await p.run('say("plug")'); console.log(plug()); await delay(process.argv[3] ?? 8000); await p.run('(say("maxch", a.destination.maxChannelCount), look())')
-await p.run('make("c")'); await delay(3000); await p.run('look()')
-await p.run('say("unplug")'); console.log(sh('pactl unload-module module-null-sink')); await delay(5000); await p.run('(say("maxch", a.destination.maxChannelCount), look())')
-await p.run('say("plug again")'); console.log(sh('pactl load-module module-null-sink sink_name=phones')); await delay(6000); await p.run('look()')
+await p.click(300, 300); await p.run('(a.resume(), 1)'); await delay(3000)
+await p.run('say("plug")'); console.log(plug())
+for (let i = 0; i < 6; i++) { await delay(500); await p.run('say("maxch", a.destination.maxChannelCount, a.state)') }
+if (HOW === 'server') { await p.run('(say("close"), a.close().then(() => say("closed")), make("b"), 1)'); await delay(4000); await p.run('look()') }
+else { await p.run('(say("suspend"), a.suspend().then(() => (say("suspended"), a.resume())).then(() => say("resumed")), 1)'); await delay(4000); await p.run('look()')
+  await p.run('(say("close first"), a.close().then(() => (say("closed"), make("b"))), 1)'); await delay(4000); await p.run('look()') }
+await p.run('(globalThis.c = new AudioContext({ sampleRate: 48000 }), c.resume().then(() => say("other rate runs")), 1)'); await delay(3000); await p.run('look()')
 console.log((await p.run('log')).join('\n'))
 await p.close(); server.close(); sh('pulseaudio --kill')
