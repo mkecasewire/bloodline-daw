@@ -167,6 +167,8 @@ pub struct Session {
     priv tried: Option<(u32, Vec<notes.Note>)> = .None
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
+    // See `name_setting`.
+    priv named: Vec<(Control, str)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
     priv wrote: u64 = 0
     // See `carries` and `take_left_behind`.
@@ -211,6 +213,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.redos.clear()
     s.base = .None
     s.renders.clear()
+    s.named.clear()
     s.stretches.clear()
     s.making = .None
     s.tried = .None
