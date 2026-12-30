@@ -112,6 +112,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
             d.samples = [renamed(sources, id) for id in d.samples]
             d.key = renamed(rows, d.key)
         }
+        rename_followed(mut made, rows)
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {

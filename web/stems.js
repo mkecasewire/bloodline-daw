@@ -10,6 +10,8 @@ const HEADER_WORDS = 20
 const MAX_TRACKS = 256
 const GROUP = 1
 const RETURN = 2
+/** The shape of a motion that follows the sound of a track. */
+const FOLLOW = 7
 // -100 dB. What rings on below this is cut from the end of a whole song, as in the mix.
 const SILENCE = 1e-5
 // The switch of a compressor to hear what it follows.
@@ -245,7 +247,7 @@ function readSong(plan, named) {
   const names = new Map(named.map(({ id, name }) => [id, name]))
 
   const tracks = rows(words[8], 6).map((row) => (
-    { row, name: names.get(row[0]) ?? 'Track', group: null, devices: [], sends: [], clips: [], notes: [] }))
+    { row, name: names.get(row[0]) ?? 'Track', group: null, devices: [], follows: [], sends: [], clips: [], notes: [] }))
   for (const track of tracks) track.group = tracks[track.row[5]] ?? null
   const devices = rows(words[9], 6).map((row) => ({ row }))
   for (const device of devices) device.params = take(device.row[4])
@@ -269,7 +271,14 @@ function readSong(plan, named) {
   const changes = changesAt(words)
   while (at < changes) {
     const row = take(8)
-    motions.push({ row, target: [tracks, devices, sends][row[0]][row[1]], steps: take(row[7]) })
+    // With 3 a device moves from the start of each note.
+    const target = [tracks, devices, sends, devices][row[0]][row[1]]
+    const steps = take(row[7])
+    // The track whose sound moves it.
+    const key = row[3] === FOLLOW ? tracks[Math.floor(row[6] / 2)] : null
+    motions.push({ row, target, steps, key })
+    const strip = row[0] ? tracks[target.row[1]] : target
+    if (key && strip) strip.follows.push(key)
   }
   return { head: words.slice(0, HEADER_WORDS), tracks, lanes, motions, changes: words.slice(changes) }
 }
@@ -286,7 +295,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
-  const places = [tracks, devices, sends].map((list) => new Map(list.map((x, i) => [x, i])))
+  const places = [tracks, devices, sends, devices].map((list) => new Map(list.map((x, i) => [x, i])))
   const [place] = places
   const outOf = (track) => {
     const { row, group } = track
@@ -312,7 +321,9 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
     ...notes.flat(),
     ...kept.map(({ row, target }) => [row[0], places[row[0]].get(target), row[2], row[3]]),
     ...kept.map(({ points }) => points),
-    ...motions.filter(known).flatMap(({ row, target, steps }) => [[row[0], places[row[0]].get(target), ...row.subarray(2)], steps]),
+    ...motions.filter(known).flatMap(({ row, target, steps, key }) => [
+      [row[0], places[row[0]].get(target), ...row.subarray(2, 6), key ? 2 * place.get(key) + (row[6] % 2) : row[6], row[7]], steps,
+    ]),
     changes,
   ]
   const sum = (list, count) => list.reduce((total, x) => total + count(x), 0)
@@ -362,7 +373,7 @@ function sources({ tracks }, bus) {
 }
 
 /**
- * Finds what the effects follow that `playing` is heard through. `extra` has to play too, and `away` are those of them
+ * Finds what the effects and motions follow that `playing` is heard through. `extra` has to play too, and `away` are those of them
  * to keep from being heard. `uneven` names the tracks and groups that follow something this file cannot hold whole.
  */
 function followed(song, playing, bus) {
@@ -374,7 +385,7 @@ function followed(song, playing, bus) {
   // Grows on the way: what is followed may follow something itself.
   const queue = [...active]
   for (const strip of queue) {
-    for (const { key } of strip.devices) {
+    for (const key of [...strip.devices.map((device) => device.key), ...strip.follows]) {
       if (!key || extra.has(key)) continue
       for (const track of sources(song, key)) {
         if (playing.includes(track)) continue

@@ -266,6 +266,8 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
             t.instrument = .None
             t.effects = []
             t.frozen = .None
+            let ids = [(x.id, if x.id == s.p.tracks[i].id { t.id } else { x.id }) for x in s.p.tracks]
+            rename_followed(mut t, ids)
             renew_parts(mut s.p, mut t)
             track = t.id
             s.p.tracks.insert(i + 1, move t) catch { NotFound { .. } => { s.p = before; return [] } }
@@ -310,11 +312,18 @@ priv fn followed(p: Project, track: u32) -> Vec<u32> {
     let next: u64 = 0
     while next < found.len() {
         let .Some(i) = track_index(p, found[next]) else { break }
+        let keys = [d.key for d in p.tracks[i].effects if d.on && d.key != 0]
+        for d in track_devices(p.tracks[i]) { if d.on { add_followed(mut keys, d.motions) } }
+        if next > 0 {
+            // The level of what is followed may move with others. That of the track itself is not in its render.
+            add_followed(mut keys, p.tracks[i].motions)
+            for x in p.tracks[i].sends { add_followed(mut keys, x.motions) }
+        }
         next += 1
-        for d in p.tracks[i].effects {
-            if !d.on || d.key == 0 || has(found, d.key) { continue }
-            found.push(d.key)
-            for id in sources(p, d.key) { if !has(found, id) { found.push(id) } }
+        for key in keys {
+            if has(found, key) { continue }
+            found.push(key)
+            for id in sources(p, key) { if !has(found, id) { found.push(id) } }
         }
     }
     found.drop_front(1)
@@ -344,6 +353,7 @@ priv fn key_song(p: Project, track: u32) -> Project {
         if !level {
             t.gain = 1.0
             t.pan = 0.0
+            t.motions = []
             t.lanes.retain { l => l.target != 0 }
         }
         made.tracks.push(move t)
@@ -371,6 +381,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
         for d in mut x.effects { d.key = renamed(rows, d.key) }
+        rename_followed(mut x, rows)
         renew_parts(mut song, mut x)
         tracks.push(move x)
     }

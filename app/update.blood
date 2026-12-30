@@ -258,6 +258,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenMotion { of, x, y } => m.open_motion(of, x, y)
         .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
         .StopMotion { of } => { let _ = m.song.clear_motion(of) }
+        .CopyMotion { of } => m.copied_motion = m.song.motion(of).map({ move x => x.to_owned() })
+        .PasteMotion { of } => if m.pasted_motion(of) is .Some(to) { let _ = m.set_motion(of, to) }
+        .OpenFollowed { of, x, y } => m.menu = .Followed { of, x, y }
+        .FollowTrack { of, track, x, y } => {
+            if m.song.motion(of) is .Some(now) { let _ = m.set_motion(of, session.Motion { track, ..now.to_owned() }) }
+            m.menu = .Motion { of, x, y }
+        }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)

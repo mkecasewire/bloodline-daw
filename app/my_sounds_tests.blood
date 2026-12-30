@@ -223,3 +223,36 @@ test "a list with damaged zones is refused" {
         assert !r.m.load_sounds(std.bytes.of_str(std.json.encode(b)), false) && r.m.own.book.sounds.len() == 1
     }
 }
+
+test "a sound keeps its motions, but not what follows a track of the song" {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    let drums = r.m.song.add_track("Drums") ?? 0
+    let cutoff = session.Control { track, target: synth(r).id, param: catalog.SYNTH_CUTOFF }
+    let level = session.Control { param: catalog.SYNTH_LEVEL, ..cutoff }
+    let wobble = session.Motion { param: 0, shape: catalog.DRAWN, beats: 1.0, depth: 0.5, points: [0.0, 1.0, 1.0, -1.0], notes: true }
+    assert r.m.song.set_motion(cutoff, wobble)
+    assert r.m.song.set_motion(level, session.Motion { param: 0, shape: catalog.FOLLOW, beats: 1.0, depth: -0.5, track: drums })
+    r.redraw()
+    save_as(mut r, "Wobble", false)
+    let kept = r.m.own.book.sounds[0].devices[0].motions.clone()
+    assert kept == [session.Motion { param: catalog.SYNTH_CUTOFF, ..wobble.clone() }] && r.m.sound_label(synth(r)) == "Wobble"
+    let json = std.json.encode(r.m.own.book)
+    let other = synth_rig()
+    assert other.m.load_sounds(std.bytes.of_str(json), false)
+    assert other.m.sound_label(synth(other)) == "Bass"
+    // What moved before the sound came is still again.
+    let at = session.Control { track: other.m.song.project().tracks[0].id, target: synth(other).id, param: catalog.SYNTH_RESONANCE }
+    assert other.m.song.set_motion(at, session.Motion { shape: 0, ..wobble.clone() })
+    let before = other.m.song.save()
+    other.redraw()
+    press_on(mut other, "Bass", 0)
+    press_on(mut other, "Wobble", 0)
+    assert synth(other).motions == kept && other.m.sound_label(synth(other)) == "Wobble"
+    let _ = other.m.song.undo()
+    assert other.m.song.save() == before
+    // Damaged motions: too deep, a setting that is not there, twice the same, following a track.
+    for (a, b) in [("\"depth\":0.5", "\"depth\":1.5"), ("\"param\":${catalog.SYNTH_CUTOFF}", "\"param\":99"), ("\"track\":0", "\"track\":1")] {
+        assert json.contains(a) && !other.m.load_sounds(std.bytes.of_str(json.replace(a, b)), false)
+    }
+}

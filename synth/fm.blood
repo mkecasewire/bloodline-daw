@@ -87,14 +87,18 @@ priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values) {
     f.voices[slot].trigger_custom(patch, hz.to_f32(), 1.0, 0.0)
 }
 
-priv fn fm_tick(mut f: Fm, notes: Notes, values: Values) {
-    let ratios = fm_ratios(values, 0.0)
+priv fn fm_tick(mut f: Fm, notes: Notes, mut values: Values) {
+    let shared = fm_ratios(values, 0.0)
+    let alone = !values.moves.is_empty()
     for k in 0..f.voices.len() {
         if !notes.slots[k].used { continue }
+        values.enter(FM, notes.slots[k].pitch, notes.ages[k])
+        let ratios = if alone { fm_ratios(values, 0.0) } else { shared }
         let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k].algo)
         let bend = notes.slots[k].bend(values)
         f.voices[k].set_ratios(if bend == 0.0 { ratios } else { fm_ratios(values, bend) })
         f.voices[k].set_op_levels(levels)
+        values.leave()
     }
 }
 

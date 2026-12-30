@@ -93,7 +93,7 @@ note count (1)  notes of each track, in track order                        × tr
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
 point  (2)   at_s, value                                                   × point_count
-motion (8+n) what, index, param, shape, beats, depth, seed, n, n steps      until the notes of cells
+motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
 cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
 ------------ whole - 1 words, only if the tempo or signature changes; never with cells ------------
@@ -159,8 +159,10 @@ plugins get there. While any cell plays, they give way to the live mix, which ha
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
 A motion moves one control along its slider by `depth` times its shape, around the stored value or that of the control's lane,
-in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `steps` are
-values from -1 to 1. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
+in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `values` are
+the steps of shape 5, attack and release in seconds of shape 7, and pairs of place and value for the points of shape 8. Shape 7
+follows the sound of a track, before its fader: `seed` is twice its row, and one more to take it after its effects. `what` 3 is
+a setting of an instrument, as 1, whose rounds start with each note. The motions have no count in the header: they fill the space between the points and the notes of cells. Their
 place in a round is that of the song, and in a stopped song it runs on from the playhead. A level or pan turns a jump into a
 slope over the 10 ms before it. The formulas are in `catalog/motion.blood`, for the app too. A plan without material may have
 other motions than the one before. [The design](design/modulators.md) has the reasons.
@@ -187,7 +189,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 24, and versions 1 to 23 still open. The number must rise with every new stored field, because
+- Saved files have version 25, and versions 1 to 24 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -207,6 +209,8 @@ Groups, sends and keys together may not go round in a circle (code 8).
 - Motions are controls that move by themselves. `Device.motions`, `Send.motions`, `Track.motions` (volume and pan) and
   `Project.main_motions` hold them, sorted by `param`. `set_motion` starts or changes one and `clear_motion` ends it. They go
   with what they move when it is copied, moved or deleted. A project holds up to 512.
+- `follow_choices` lists the tracks a motion can follow, without those that would send sound round in a circle. A motion ends
+  with the track it follows. `can_start_with_notes` says whether a setting can move from the start of each note.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
@@ -930,7 +934,9 @@ changed, hides the lanes of controls that are gone and adds up the heights, whic
 a track by its place. The lanes of the main track lie above its row and take room from the others.
 
 `app/motions.blood` has the panel of a control that moves by itself, opened from the same menu as its lane. The slider keeps the
-setting's own value, and `Model.swing` has the ends of the swing and where it is at the playhead.
+setting's own value, and `Model.swing` has the ends of the swing and where it is at the playhead. Only the engine knows where a setting is that follows
+a sound or starts with notes, so the app shows no place for it. `Model.moved` gives a whole device as it is now, for the curve
+of the equaliser.
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.

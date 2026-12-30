@@ -157,12 +157,15 @@ fn Analog.start(mut a: Analog, slot: u64, n: Note, v: Values) {
 }
 
 /// Moves each voice's pitch and cutoff on to the tick that begins now.
-fn Analog.tick(mut a: Analog, notes: Notes, v: Values) {
+fn Analog.tick(mut a: Analog, notes: Notes, mut v: Values) {
     if notes.active() { a.tail = TAIL } else { a.tail -= 1 }
     a.aim_shared(v, false)
-    let turn = v.now(SYNTH_LFO_RATE) * a.steps().to_f64() / a.rate
     for i in 0..a.tones.len() {
-        if notes.slots[i].used { move_tone(mut a.tones[i], notes.slots[i], v, a.sweep, turn, a.rate) }
+        if !notes.slots[i].used { continue }
+        v.enter(SYNTH, notes.slots[i].pitch, notes.ages[i])
+        let turn = v.now(SYNTH_LFO_RATE) * a.steps().to_f64() / a.rate
+        move_tone(mut a.tones[i], notes.slots[i], v, a.sweep, turn, a.rate)
+        v.leave()
     }
 }
 

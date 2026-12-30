@@ -241,6 +241,8 @@ priv fn automate(mut e: Engine, frames: u32) {
     if !is_moving(e.current.plan) { return }
     let end = if e.playing { e.pos + frames.to_u64() } else { e.pos }
     let clock = e.clock() + frames.to_u64()
+    if e.listened > 0 { move_levels(mut e.current.plan.followers, e.listened.to_f64() / e.rate) }
+    e.listened = 0
     read_controls(mut e.current.plan, end, clock, e.rate)
     let last_track = NO_UNIT
     for k in 0..e.current.plan.lanes.len() {

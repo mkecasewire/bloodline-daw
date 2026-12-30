@@ -205,11 +205,12 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
-        s.press(pitch, velocity, live, i.values)
+        s.press(pitch, velocity, live, mut i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
     let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
+    i.values.enter(i.kind, pitch, 0)
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
     n.live = live
@@ -220,6 +221,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     for d in mut i.drums { drum_start(mut d, slot, n, i.values) }
     for w in mut i.tables { wavetable_start(mut w, slot, n, i.values) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values) }
+    i.values.leave()
     true
 }
 
@@ -279,13 +281,15 @@ priv fn Instrument.settle(mut i: Instrument) {
 }
 
 /// Velocity sensitivity and level as they are now.
-priv fn Instrument.loudness(i: Instrument) -> (f64, f64) {
-    if i.kind == FM { return (i.values.now(FM_VELOCITY), i.values.now(FM_LEVEL)) }
-    if i.kind == DRUMS || i.kind == WAVETABLE || i.kind == SAMPLED { return (0.0, 1.0) }
-    if i.kind == SYNTH {
-        (i.values.now(SYNTH_VELOCITY), i.values.now(SYNTH_LEVEL))
+priv fn Instrument.loudness(i: Instrument) -> (f64, f64) { loudness_of(i.kind, i.values) }
+
+priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
+    if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
+    if kind == DRUMS || kind == WAVETABLE || kind == SAMPLED { return (0.0, 1.0) }
+    if kind == SYNTH {
+        (values.now(SYNTH_VELOCITY), values.now(SYNTH_LEVEL))
     } else {
-        (i.values.now(SAMPLER_VELOCITY), i.values.now(SAMPLER_LEVEL))
+        (values.now(SAMPLER_VELOCITY), values.now(SAMPLER_LEVEL))
     }
 }
 
@@ -419,20 +423,20 @@ priv fn Instrument.tick(mut i: Instrument) {
     i.values.tick()
     if i.values.wheels.moving() { i.values.wheels.advance() }
     if i.values.written.moving() { i.values.written.advance() }
-    for w in mut i.tables { wavetable_tick(mut w, i.notes, i.values) }
-    for s in mut i.sampled { s.tick(i.values) }
-    let (sensitivity, level) = i.loudness()
+    for age in mut i.notes.ages { age += 1 }
+    for w in mut i.tables { wavetable_tick(mut w, i.notes, mut i.values) }
+    for s in mut i.sampled { s.tick(mut i.values) }
     for f in mut i.fm {
-        i.notes.tick(sensitivity, level, TICK.to_f64())
-        fm_tick(mut f, i.notes, i.values)
+        aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64())
+        fm_tick(mut f, i.notes, mut i.values)
     }
     for a in mut i.analogs {
-        i.notes.tick(sensitivity, level, a.steps().to_f64())
-        a.tick(i.notes, i.values)
+        aim_gains(mut i.notes, mut i.values, i.kind, a.steps().to_f64())
+        a.tick(i.notes, mut i.values)
     }
     for s in mut i.samplers {
-        i.notes.tick(sensitivity, level, TICK.to_f64())
-        s.tick(i.notes, i.values)
+        aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64())
+        s.tick(i.notes, mut i.values)
     }
 }
 
