@@ -1,0 +1,314 @@
+/// The REAPER import preview. Paths are labels used only to match recordings offered by the user.
+namespace app;
+
+/// A read-only preview until the user chooses Import.
+pub struct ReaperImport {
+    pub name: str
+    pub set: reaper.Set
+    pub found: Vec<bool>
+    pub page: u64 = 0
+    pub importing: bool = false
+}
+
+/// Actions of the project picker and the import summary.
+@derive(Copy, Eq)
+pub enum ReaperMsg { Choose, Add { folder: bool }, Page { page: u64 }, Build }
+
+priv fn reaper_command(mut m: Model, msg: ReaperMsg) {
+    if msg is .Choose { m.ask(151, 0.0); return }
+    let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return }
+    if !x.importing {
+        match msg {
+            .Page { page } => x.page = page
+            .Add { folder } => m.ask(152, if folder { 1.0 } else { 0.0 })
+            .Build => {
+                if m.taking() { m.notice = stop_first("import a project"); return }
+                stop(mut m, 0.0)
+                x.importing = true
+                m.ask(153, 0.0)
+            }
+            _ => {}
+        }
+    }
+    m.reaper = .Some(x)
+    m.menu = .Reaper
+}
+
+/// Validates the project before asking the host to match any audio.
+pub fn Model.open_reaper(mut m: Model, name: str, data: [u8]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("import a project"); return false }
+    let set = reaper.read(data) catch { reaper.Refused { reason } => {
+        m.notice = "Cannot import $name. $reason."
+        return false
+    } }
+    if !reaper_fits(set) {
+        m.notice = "This project needs too many tracks or clips for Bloodline."
+        return false
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.notice = ""
+    for warning in reaper_limits(set) { set.left_out.push(warning.clone()) }
+    let found = [false for _ in set.files]
+    m.reaper = .Some(ReaperImport { name: name.clone(), set, found })
+    m.menu = .Reaper
+    true
+}
+
+/// Requested paths, in the order used by the file flags and sample ids.
+pub fn Model.reaper_needs(m: Model) -> str {
+    if m.reaper is .Some(x) { std.json.encode([f.path.clone() for f in x.set.files]) } else { "" }
+}
+
+/// Updates only the open preview. Rejected lists leave it untouched.
+pub fn Model.reaper_found(mut m: Model, found: [u8]) -> bool {
+    if !(m.menu is .Reaper) { return false }
+    let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return false }
+    let ok = found.len() == x.found.len()
+    if ok {
+        x.found = [f != 0 for f in found]
+        // The host can return to the preview if one of the recordings could not be staged.
+        x.importing = false
+    }
+    m.reaper = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Commit only the preview that is still open after decoding. Escape cancels a pending import.
+pub fn Model.build_reaper(mut m: Model, ids: [u32]) -> bool {
+    if !(m.menu is .Reaper) { return false }
+    let .Some(x) = std.mem.replace(mut m.reaper, .None) else { return false }
+    if !x.importing || !place_reaper(mut m, x, ids) {
+        x.importing = false
+        m.reaper = .Some(x)
+        m.stale = true
+        return false
+    }
+    m.menu = .None
+    m.stale = true
+    true
+}
+
+priv fn draw_reaper(mut v: ui.View<Msg>, m: Model, x: ReaperImport) {
+    let count = x.set.files.len()
+    let missing = [i for i in 0..count if !x.found[i]].len()
+    let total = count + x.set.left_out.len()
+    let size = std.f64.clamp(std.f64.floor((m.h - 210.0) / 20.0), 1.0, 18.0).to_u64()
+    let pages = std.num.max(1, (total + size - 1) / size)
+    let page = std.num.min(x.page, pages - 1)
+    let start = page * size
+    let end = std.num.min(total, start + size)
+    let w = std.f64.clamp(m.w - 40.0, 510.0, 680.0)
+    let h = 172.0 + std.num.min(size, total).to_f64() * 20.0
+    let clips = 0u64
+    for t in x.set.tracks { clips += t.clips.len() }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("rpp", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm, ${x.set.numerator}/${x.set.denominator}", 16.0, 33.0, w - 32.0, 16.0, DIM_TEXT, small)
+            write(mut v, "${count - missing} found, $missing missing, ${x.set.left_out.len()} import notes", 16.0, 54.0, w - 32.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            for i in start..end {
+                let y = 79.0 + (i - start).to_f64() * 20.0
+                let label = if i >= count { "Note" } else if x.found[i] { "Found" } else { "Missing" }
+                let text = if i >= count { x.set.left_out[i - count].clone() } else { x.set.files[i].path.clone() }
+                write(mut v, label, 16.0, y, 62.0, 16.0, DIM_TEXT, small)
+                write(mut v, text, 83.0, y, w - 99.0, 16.0, TEXT, small)
+            }
+            if pages > 1 { write(mut v, "Page ${page + 1} of $pages", 16.0, h - 89.0, 160.0, 16.0, DIM_TEXT, small) }
+            let warning = if x.importing { "Reading the recordings. Press Escape to cancel." }
+                else { "Import replaces the open project. Undo cannot restore it. Missing recordings are skipped." }
+            write(mut v, warning, 16.0, h - 62.0, w - 32.0, 18.0, TEXT, small)
+            if pages > 1 {
+                let pad = ui.Insets { left: 170.0, top: (h - 94.0).to_f32(), right: 0.0, bottom: 0.0 }
+                v.row("pages", ui.Box { pad, gap: 6.0 }) { mut v =>
+                    if page > 0 { button(mut v, "prev", "Previous", .Plain, 80.0, 23.0, false, Msg.Reaper { msg: .Page { page: page - 1 } }) }
+                    if page + 1 < pages { button(mut v, "next", "Next", .Plain, 80.0, 23.0, false, Msg.Reaper { msg: .Page { page: page + 1 } }) }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 39.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("actions", ui.Box { pad, gap: 8.0, w: .Fill, h: .Fill }) { mut v =>
+                if !x.importing && missing > 0 {
+                    button(mut v, "add", "Add recordings", .Plain, 118.0, 26.0, false, Msg.Reaper { msg: .Add { folder: false } })
+                    button(mut v, "folder", "Choose folder…", .Plain, 120.0, 26.0, false, Msg.Reaper { msg: .Add { folder: true } })
+                }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if !x.importing { button(mut v, "import", "Import", .On, 90.0, 26.0, false, Msg.Reaper { msg: .Build }) }
+            }
+        }
+    }
+}
+
+/// Opens a preview from UTF-8 project text. A refusal explains what went wrong.
+@export("app_reaper_open")
+pub fn app_reaper_open(handle: u64, name: [u8], data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_reaper(text, data)
+}
+
+/// Writes the file paths of the open REAPER project as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_reaper_needs")
+pub fn app_reaper_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.reaper_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the REAPER project have been found: one number per file, 0 for missing.
+@export("app_reaper_found")
+pub fn app_reaper_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.reaper_found(found)
+}
+
+/// Replaces the project with the REAPER project. `ids` holds the sample made from each recording, 0 where there is none.
+@export("app_reaper_build")
+pub fn app_reaper_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_reaper(ids)
+}
+
+// A REAPER folder may have audio of its own. It needs one extra track in the group.
+priv fn reaper_fits(set: reaper.Set) -> bool {
+    let rows = set.tracks.len()
+    let clips = 0u64
+    for i in 0..set.tracks.len() {
+        let t = set.tracks[i]
+        if t.parent is .Some(k) && (k >= i || !set.tracks[k].folder) { return false }
+        if t.folder && !t.clips.is_empty() { rows += 1 }
+        clips += t.clips.len()
+        for c in t.clips { if c.file >= set.files.len() { return false } }
+    }
+    rows <= session.MAX_TRACKS && clips <= session.MAX_CLIPS
+}
+
+priv fn reaper_limits(set: reaper.Set) -> Vec<str> {
+    let notes: Vec<str> = []
+    if !set.markers.is_empty() { notes.push("Markers and regions.") }
+    if set.bpm < session.MIN_BPM || set.bpm > session.MAX_BPM { notes.push("Tempo is limited to 20–400 BPM.") }
+    if set.loop_start < 0.0 || set.loop_end > session.MAX_BEATS || ((set.loop_on || set.loop_end > set.loop_start)
+        && set.loop_end - set.loop_start < session.MIN_LOOP) { notes.push("The loop is outside the supported range.") }
+    let adjusted = false
+    let muted = false
+    let folder_audio = false
+    let limits = false
+    let levels = set.master_gain < 0.0 || set.master_gain > session.MAX_GAIN
+    for t in set.tracks {
+        if t.folder && !t.clips.is_empty() { folder_audio = true }
+        if t.gain > session.MAX_GAIN { levels = true }
+        for c in t.clips {
+            if c.rate != 1.0 || c.semitones != 0.0 { adjusted = true }
+            if c.mute { muted = true }
+            if c.gain > session.MAX_GAIN { levels = true }
+            if c.start > session.MAX_BEATS || c.dur < session.MIN_CLIP_S { limits = true }
+        }
+    }
+    if adjusted { notes.push("Changes to playback rate and pitch. Clips use the original audio.") }
+    if muted { notes.push("Muted items are imported with zero gain.") }
+    if levels { notes.push("Levels outside Bloodline’s range are limited.") }
+    if limits { notes.push("Items outside the timeline or shorter than a millisecond.") }
+    if !set.files.is_empty() { notes.push("Clips are trimmed where they overlap or extend beyond their recordings.") }
+    if folder_audio { notes.push("Audio on a folder goes on a separate track inside it.") }
+    notes
+}
+
+// PEAKCOL uses a native colour. Treat the low byte as red and match the closest workbench colour.
+priv fn reaper_colour(raw: u32, row: u64) -> u32 {
+    if raw == 0 { return row.to_u32() % session.PALETTE_SIZE }
+    let best = 0u32
+    let distance = std.i32.MAX
+    for i in 0..TRACK_COLOURS.len() {
+        let rgb = TRACK_COLOURS[i]
+        let r = (raw & 255).to_i32() - (rgb >> 16).to_i32()
+        let g = ((raw >> 8) & 255).to_i32() - ((rgb >> 8) & 255).to_i32()
+        let b = ((raw >> 16) & 255).to_i32() - (rgb & 255).to_i32()
+        let delta = r * r + g * g + b * b
+        if delta < distance { distance = delta; best = i.to_u32() }
+    }
+    best
+}
+
+// arrange makes only ordinary tracks. Insert each folder above its first child in file order.
+// Parents always come first, so every group is ready by the time its members arrive.
+priv fn reaper_groups(mut song: session.Session, set: reaper.Set) -> bool {
+    let groups = Vec.filled(set.tracks.len(), 0u32)
+    let row = 0u64
+    for i in 0..set.tracks.len() {
+        let t = set.tracks[i]
+        let parent = if t.parent is .Some(k) { groups[k] } else { 0u32 }
+        if t.folder {
+            let .Some(id) = song.add_group(if t.name.trim().is_empty() { "Group" } else { t.name.clone() }) else { return false }
+            groups[i] = id
+            if parent == 0 { song.reorder_track(id, row) } else { song.set_track_group(id, parent) }
+            song.set_track_colour(id, reaper_colour(t.colour, i))
+            if t.gain != 1.0 { song.set_track_gain(id, t.gain) }
+            if t.pan != 0.0 { song.set_track_pan(id, t.pan) }
+            if t.mute { song.set_track_mute(id, true) }
+            if t.solo { song.set_track_solo(id, true) }
+            row += 1
+            if t.clips.is_empty() { continue }
+            parent = id
+        }
+        if parent != 0 {
+            let id = song.project().tracks[row].id
+            if !song.set_track_group(id, parent) { return false }
+        }
+        row += 1
+    }
+    true
+}
+
+priv fn place_reaper(mut m: Model, x: ReaperImport, ids: [u32]) -> bool {
+    if m.taking() || ids.len() != x.set.files.len() || !reaper_fits(x.set) { return false }
+    for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let tracks: Vec<session.Track> = []
+    let clips: Vec<session.Clip> = []
+    for i in 0..x.set.tracks.len() {
+        let t = x.set.tracks[i]
+        if t.folder && t.clips.is_empty() { continue }
+        let id = tracks.len().to_u32()
+        let colour = reaper_colour(t.colour, i)
+        // The group's controls already apply to the folder's own audio.
+        if t.folder {
+            tracks.push(session.Track { id, name: "${t.name} audio", colour, gain: 1.0, pan: 0.0, mute: false, solo: false })
+        } else {
+            tracks.push(session.Track { id, name: t.name.clone(), colour, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo })
+        }
+        for c in t.clips {
+            let sample = ids[c.file]
+            if sample == 0 { continue }
+            clips.push(session.Clip {
+                id: 0, track: id, sample, name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
+                gain: if c.mute { 0.0 } else { c.gain }, fade_in: c.fade_in, fade_out: c.fade_out
+            })
+        }
+    }
+    // As for Live, check all inputs and limits before resetting. Undo then returns to an empty song.
+    if !m.song.reset(ids) { return false }
+    m.reset_view()
+    m.song.begin()
+    m.song.set_name(x.name)
+    m.song.set_bpm(x.set.bpm)
+    m.song.set_beats_per_bar(x.set.beats_per_bar)
+    if m.song.set_loop(x.set.loop_start, x.set.loop_end) { m.song.set_loop_on(x.set.loop_on) }
+    m.song.set_master_gain(x.set.master_gain)
+    if !m.song.arrange(move tracks, move clips) || !reaper_groups(mut m.song, x.set) {
+        m.song.cancel()
+        return false
+    }
+    m.song.commit()
+    m.fit()
+    true
+}

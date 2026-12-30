@@ -54,10 +54,23 @@ priv fn same_chain(a: [Device], b: [Device]) -> bool {
     [(d.id, d.kind) for d in a if d.on] == [(d.id, d.kind) for d in b if d.on]
 }
 
-// Gives copied devices ids of their own.
-priv fn renew_devices(mut p: Project, mut t: Track) {
-    if t.instrument is .Some(d) { t.instrument = .Some(Device { id: new_id(mut p), ..d.clone() }) }
-    for d in mut t.effects { d.id = new_id(mut p) }
+// Gives the sends and devices of a copied track ids of their own, which its lanes follow.
+priv fn renew_parts(mut p: Project, mut t: Track) {
+    let ids: Vec<(u32, u32)> = []
+    for x in mut t.sends {
+        ids.push((x.id, new_id(mut p)))
+        x.id = ids[ids.len() - 1].1
+    }
+    if t.instrument is .Some(d) {
+        let id = new_id(mut p)
+        ids.push((d.id, id))
+        t.instrument = .Some(Device { id, ..d.clone() })
+    }
+    for d in mut t.effects {
+        ids.push((d.id, new_id(mut p)))
+        d.id = ids[ids.len() - 1].1
+    }
+    for l in mut t.lanes { l.target = renamed(ids, l.target) }
 }
 
 /// The device with this id, on any track or the main track.
@@ -115,13 +128,14 @@ pub fn Session.add_effect(mut s: Session, track: u32, kind: u32, at: u64) -> Opt
     insert_effect(mut s, track, at, move d, move before)
 }
 
-/// Copies an effect with its settings to place `at` in the chain of a track, or of the main track for 0.
+/// Copies an effect with its settings and automation to place `at` in the chain of a track, or of the main track for 0.
 /// `.None` if it is not an effect, for an unknown track, or when there is no room.
 pub fn Session.copy_effect(mut s: Session, id: u32, track: u32, at: u64) -> Option<u32> {
     if find_effect(s.p, id).is_none() { return .None }
     let before = s.p.clone()
     let new = new_id(mut s.p)
     let d = if s.device(id) is .Some(x) { Device { id: new, ..x.to_owned() } } else { return .None }
+    copy_lanes(mut s.p, id, new, track)
     insert_effect(mut s, track, at, move d, move before)
 }
 
