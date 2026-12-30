@@ -133,6 +133,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MenuKey => menu_key(mut m)
         .UseTempo { bpm } => m.use_tempo(bpm)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
+        .Ripple { edit } => ripple_time(mut m, edit)
         .Duplicate => {
             if m.range is .Some(r) {
                 let made = m.song.duplicate_range(r.tracks, r.from, r.to)
