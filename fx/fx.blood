@@ -49,8 +49,10 @@ pub const ROOM: u32 = catalog.ROOM
 pub const DUCKER: u32 = catalog.DUCKER
 /// Gives the sound the shape of a voice, its key. Without one the sound passes through.
 pub const VOCODER: u32 = catalog.VOCODER
+/// Echo with tape age, ducking, blur, reverse and freeze.
+pub const ECHO: u32 = catalog.ECHO
 /// Every kind, in menu order.
-pub const KINDS: [u32; 21] = catalog.EFFECTS
+pub const KINDS: [u32; 22] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -89,6 +91,7 @@ priv enum Unit {
     Multiband(multiband.Device)
     Ducker(Ducker)
     Vocoder(vocoder.Device)
+    Echo(Echo)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -143,6 +146,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
             .Vocoder(move u)
         }
+        catalog.ECHO => .Echo(new_echo(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -262,6 +266,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             d.unit = .Vocoder(move u)
             return accepted
         }
+        .Echo(u) => {
+            echo_set(mut u, i, value, snap)
+            d.unit = .Echo(move u)
+        }
     }
     true
 }
@@ -287,6 +295,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
         .Ducker(u) => {
             ducker_set_tempo(mut u, bpm)
             d.unit = .Ducker(move u)
+        }
+        .Echo(u) => {
+            echo_set_tempo(mut u, bpm, snap)
+            d.unit = .Echo(move u)
         }
         other => {
             d.unit = move other
@@ -398,6 +410,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Ducker(move u)
         }
         .Vocoder(u) => { d.unit = .Vocoder(move u) }
+        .Echo(u) => {
+            echo_process(mut u, mut left, mut right)
+            d.unit = .Echo(move u)
+        }
     }
 }
 
@@ -515,6 +531,10 @@ pub fn Device.reset(mut d: Device) {
         .Vocoder(u) => {
             u.reset()
             d.unit = .Vocoder(move u)
+        }
+        .Echo(u) => {
+            echo_reset(mut u)
+            d.unit = .Echo(move u)
         }
     }
 }

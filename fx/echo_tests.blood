@@ -1,0 +1,259 @@
+namespace fx
+
+priv fn echo_clean(rate: f64, ms_l: f64, ms_r: f64, fb: f64, mix: f64) -> Device {
+    device(ECHO, rate.to_f32(), [
+        (catalog.ECHO_TIME_L, ms_l),
+        (catalog.ECHO_TIME_R, ms_r),
+        (catalog.ECHO_FEEDBACK, fb),
+        (catalog.ECHO_AGE, 0.0),
+        (catalog.ECHO_DUCK, 0.0),
+        (catalog.ECHO_LOW_CUT, catalog.LOW_CUT_OFF),
+        (catalog.ECHO_HIGH_CUT, catalog.HIGH_CUT_OFF),
+        (catalog.ECHO_BLUR, 0.0),
+        (catalog.ECHO_REVERSE, 0.0),
+        (catalog.ECHO_FREEZE, 0.0),
+        (catalog.ECHO_WOW, 0.0),
+        (catalog.ECHO_FLUTTER, 0.0),
+        (catalog.ECHO_SOFTEN, 0.0),
+        (catalog.ECHO_NOISE, 0.0),
+        (catalog.ECHO_SATURATION, 0.0),
+        (catalog.ECHO_MIX, mix),
+    ])
+}
+
+priv fn echo_find_peaks(xs: [f32], thresh: f32) -> Vec<(u64, f32)> {
+    let found: Vec<(u64, f32)> = []
+    for i in 0..xs.len() {
+        if xs[i].abs() > thresh { found.push((i, xs[i])) }
+    }
+    found
+}
+
+priv fn echo_rms(xs: [f32]) -> f64 {
+    if xs.is_empty() { return 0.0 }
+    let sum = 0.0f64
+    for x in xs {
+        let v = x.to_f64()
+        sum += v * v
+    }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+priv fn echo_all_finite(xs: [f32]) -> bool {
+    for x in xs { if !x.is_finite() { return false } }
+    true
+}
+
+test "echo places ten echoes to the exact sample at 44.1, 48 and 96 kHz" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = echo_clean(rate, 50.0, 75.0, 75.0, 100.0)
+        let gap_l = std.f64.round(0.050 * rate).to_u64()
+        let gap_r = std.f64.round(0.075 * rate).to_u64()
+        let total = 10 * gap_r + 256
+        let (l, r) = both(mut d, impulse(total))
+        let pl = echo_find_peaks(l[0..(10 * gap_l + 64)], 1.0e-3)
+        let pr = echo_find_peaks(r[0..(10 * gap_r + 64)], 1.0e-3)
+        assert pl.len() == 10
+        assert pr.len() == 10
+        let expected_amp = 1.0f64
+        for k in 0..10u64 {
+            assert pl[k].0 == (k + 1) * gap_l
+            assert pr[k].0 == (k + 1) * gap_r
+            assert (pl[k].1.to_f64() - expected_amp).abs() < 1.0e-4
+            assert (pr[k].1.to_f64() - expected_amp).abs() < 1.0e-4
+            expected_amp *= 0.75
+        }
+    }
+}
+
+test "echo tempo sync supports dotted and triplet subdivisions" {
+    let rate = 48_000.0f64
+    let d = echo_clean(rate, 50.0, 50.0, 0.0, 100.0)
+    assert d.set_tempo(120.0)
+    assert d.set(catalog.ECHO_SYNC.to_u32(), 1.0)
+    // Division 6 = 1/8D (0.75 beats -> 375 ms at 120 BPM = 18000 frames)
+    // Division 4 = 1/8T (1/3 beat -> 166.67 ms at 120 BPM = 8000 frames)
+    assert d.set(catalog.ECHO_DIV_L.to_u32(), 6.0)
+    assert d.set(catalog.ECHO_DIV_R.to_u32(), 4.0)
+    let (l, r) = both(mut d, impulse(20_000))
+    let pl = echo_find_peaks(l, 0.5)
+    let pr = echo_find_peaks(r, 0.5)
+    assert pl.len() == 1 && pl[0].0 == 18_000
+    assert pr.len() == 1 && pr[0].0 == 8_000
+}
+
+test "echo ping-pong alternates repeats between left and right" {
+    let d = echo_clean(48_000.0, 50.0, 50.0, 50.0, 100.0)
+    assert d.set(catalog.ECHO_PING_PONG.to_u32(), 1.0)
+    let left = silence(12_000)
+    let right = impulse(12_000)
+    play(mut d, mut left, mut right, 128)
+    let pl = echo_find_peaks(left, 0.01)
+    let pr = echo_find_peaks(right, 0.01)
+    assert pl.len() == 2 && pl[0].0 == 2400 && pl[1].0 == 7200
+    assert pr.len() == 2 && pr[0].0 == 4800 && pr[1].0 == 9600
+}
+
+test "echo feedback at 110% stays finite and bounded for a full minute" {
+    let d = echo_clean(48_000.0, 100.0, 100.0, catalog.ECHO_MAX_FEEDBACK, 100.0)
+    let total = 48_000u64 * 60
+    let block = 4096u64
+    let left = silence(block)
+    let right = silence(block)
+    left[0] = 0.8
+    right[0] = -0.8
+    let max_seen = 0.0f32
+    let done = 0u64
+    while done < total {
+        let n = std.num.min(block, total - done)
+        d.process(mut left[0..n], mut right[0..n])
+        for i in 0..n {
+            assert left[i].is_finite() && right[i].is_finite()
+            max_seen = std.num.max(max_seen, std.num.max(left[i].abs(), right[i].abs()))
+        }
+        std.slice.fill(mut left, 0.0)
+        std.slice.fill(mut right, 0.0)
+        done += n
+    }
+    assert max_seen > 0.5 && max_seen < 2.0
+}
+
+test "echo ducking lowers echoes against a known level and swells back in the gap" {
+    // Compare duck=0 vs duck=100 on the same steady echo + dry burst.
+    let dry_len = 24_000u64
+    let gap_len = 48_000u64
+    let make_sig = {
+        let s = silence(dry_len + gap_len)
+        for i in 0..dry_len { s[i] = 0.5 * std.f32.sin((i.to_f64() * TAU * 440.0 / 48_000.0).to_f32()) }
+        s
+    }
+    let d_off = echo_clean(48_000.0, 100.0, 100.0, 80.0, 100.0)
+    let d_on = echo_clean(48_000.0, 100.0, 100.0, 80.0, 100.0)
+    assert d_on.set(catalog.ECHO_DUCK.to_u32(), 100.0)
+
+    let l_off = make_sig.clone()
+    let r_off = make_sig.clone()
+    let l_on = make_sig.clone()
+    let r_on = make_sig.clone()
+    play(mut d_off, mut l_off, mut r_off, 128)
+    play(mut d_on, mut l_on, mut r_on, 128)
+
+    // While dry tone is playing (frames 12000..22000), echoes should be strongly attenuated (> 10 dB).
+    let rms_off_during = echo_rms(l_off[12_000..22_000])
+    let rms_on_during = echo_rms(l_on[12_000..22_000])
+    assert rms_off_during > 0.1
+    assert rms_on_during < rms_off_during * 0.3
+
+    // Later in the gap (frames 56000..66000, ~0.7 s after dry ends), ducking has recovered near full level.
+    let rms_off_gap = echo_rms(l_off[56_000..66_000])
+    let rms_on_gap = echo_rms(l_on[56_000..66_000])
+    assert rms_off_gap > 0.05
+    assert rms_on_gap > rms_off_gap * 0.8
+}
+
+test "echo time change while sounding works cleanly in glide and crossfade modes" {
+    for mode in [catalog.ECHO_MODE_GLIDE, catalog.ECHO_MODE_CROSSFADE] {
+        let d = echo_clean(48_000.0, 200.0, 200.0, 65.0, 100.0)
+        assert d.set(catalog.ECHO_TIME_MODE.to_u32(), mode.to_f64())
+        let tone = sine(24_000, 220.0, 0.5, 48_000.0)
+        let left = tone.clone()
+        let right = tone.clone()
+        play(mut d, mut left[0..8000], mut right[0..8000], 128)
+        assert d.set(catalog.ECHO_TIME_L.to_u32(), 80.0)
+        assert d.set(catalog.ECHO_TIME_R.to_u32(), 320.0)
+        play(mut d, mut left[8000..], mut right[8000..], 128)
+        assert echo_all_finite(left) && echo_all_finite(right)
+        assert peak(left) < 2.0 && peak(right) < 2.0
+    }
+}
+
+test "echo mix at 0 passes input unchanged" {
+    let d = device(ECHO, RATE, [(catalog.ECHO_MIX, 0.0), (catalog.ECHO_AGE, 100.0), (catalog.ECHO_BLUR, 100.0)])
+    let src = sine(2048, 330.0, 0.4, 48_000.0)
+    let left = src.clone()
+    let right = src.clone()
+    play(mut d, mut left, mut right, 128)
+    assert left == src && right == src
+}
+
+test "echo freeze holds audio without decaying away" {
+    let d = echo_clean(48_000.0, 50.0, 50.0, 40.0, 100.0)
+    let sig = sine(4800, 440.0, 0.5, 48_000.0)
+    let left = silence(48_000)
+    let right = silence(48_000)
+    for i in 0..4800u64 { left[i] = sig[i]; right[i] = sig[i] }
+    play(mut d, mut left[0..3000], mut right[0..3000], 128)
+    assert d.set(catalog.ECHO_FREEZE.to_u32(), 1.0)
+    play(mut d, mut left[3000..], mut right[3000..], 128)
+    let early = echo_rms(left[10_000..15_000])
+    let late = echo_rms(left[40_000..45_000])
+    assert early > 0.1
+    assert late > early * 0.85 && late < early * 1.15
+}
+
+test "echo handles age, blur, reverse and all six presets without non-finite output" {
+    let d = device(ECHO, RATE, [
+        (catalog.ECHO_TIME_L, 120.0),
+        (catalog.ECHO_TIME_R, 180.0),
+        (catalog.ECHO_FEEDBACK, 70.0),
+        (catalog.ECHO_AGE, 80.0),
+        (catalog.ECHO_BLUR, 70.0),
+        (catalog.ECHO_REVERSE, 1.0),
+        (catalog.ECHO_MIX, 100.0),
+    ])
+    let (l, r) = both(mut d, impulse(24_000))
+    assert echo_all_finite(l) && echo_all_finite(r)
+    assert peak(l) > 0.05 && peak(r) > 0.05
+
+    for p_idx in 0..catalog.preset_count(ECHO) {
+        let .Some(patch) = catalog.preset(ECHO, p_idx) else { assert false; return }
+        let pd = Device.new(ECHO, RATE) ?? { assert false; return }
+        for j in 0..patch.values.len() { assert pd.set(j.to_u32(), patch.values[j]) }
+        let (pl, pr) = both(mut pd, impulse(12_000))
+        assert echo_all_finite(pl) && echo_all_finite(pr)
+    }
+}
+
+test "echo survives 10 seconds of full-level noise at extreme settings across block sizes" {
+    let d = device(ECHO, RATE, [
+        (catalog.ECHO_TIME_L, 2000.0),
+        (catalog.ECHO_TIME_R, 1.0),
+        (catalog.ECHO_FEEDBACK, catalog.ECHO_MAX_FEEDBACK),
+        (catalog.ECHO_PING_PONG, 1.0),
+        (catalog.ECHO_AGE, 100.0),
+        (catalog.ECHO_DUCK, 100.0),
+        (catalog.ECHO_MIX, 100.0),
+        (catalog.ECHO_LOW_CUT, 2000.0),
+        (catalog.ECHO_HIGH_CUT, 200.0),
+        (catalog.ECHO_BLUR, 100.0),
+        (catalog.ECHO_REVERSE, 1.0),
+        (catalog.ECHO_FREEZE, 0.0),
+        (catalog.ECHO_WOW, 100.0),
+        (catalog.ECHO_FLUTTER, 100.0),
+        (catalog.ECHO_SOFTEN, 100.0),
+        (catalog.ECHO_NOISE, 100.0),
+        (catalog.ECHO_SATURATION, 100.0),
+    ])
+    let seed = 0x1234_5678_9ABC_DEF0u64
+    let left = silence(4096)
+    let right = silence(4096)
+    let sizes = [1u64, 7, 64, 128, 511, 4096]
+    let done = 0u64
+    let total = 48_000u64 * 10
+    let si = 0u64
+    while done < total {
+        let n = std.num.min(sizes[si % sizes.len()], total - done)
+        si += 1
+        for i in 0..n {
+            left[i] = echo_noise_sample(mut seed)
+            right[i] = echo_noise_sample(mut seed)
+        }
+        d.process(mut left[0..n], mut right[0..n])
+        for i in 0..n {
+            assert left[i].is_finite() && right[i].is_finite()
+            assert left[i].abs() < 3.0 && right[i].abs() < 3.0
+        }
+        done += n
+    }
+    assert done == total
+}

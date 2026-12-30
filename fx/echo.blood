@@ -1,0 +1,631 @@
+/// Tape-inspired stereo echo with independent left/right times (ms or tempo-synced), ping-pong,
+/// saturating feedback above 100%, age character (wow, flutter, softening, hiss, saturation),
+/// dry-signal ducking, feedback low/high cuts, allpass blur, reversed grains, freeze and selectable
+/// time-change behavior (tape glide or crossfade).
+///
+/// Pre-allocates all delay and diffusion buffers in `new_echo`; `echo_process` allocates nothing.
+namespace fx
+
+priv const ECHO_MAX_S: f64 = catalog.ECHO_MAX_S
+priv const ECHO_MOD_MARGIN_S: f64 = 0.025
+priv const ECHO_FLAT_Q: f32 = 0.7071
+priv const ECHO_GLIDE_TAU_S: f64 = 0.08
+priv const ECHO_DUCK_ATT_S: f64 = 0.005
+priv const ECHO_DUCK_REL_S: f64 = 0.18
+priv const ECHO_DUCK_SENS: f32 = 12.0
+priv const ECHO_NOISE_GAIN: f32 = 0.0008
+priv const ECHO_DIFFUSER_G: f32 = 0.62
+
+/// One Schroeder allpass delay line used for feedback blur.
+priv struct EchoAllpass {
+    ring: Vec<f32>
+    pos: u64 = 0
+}
+
+priv fn new_echo_allpass(ms: f64, rate: f64) -> EchoAllpass {
+    let n = std.num.max(16u64, frames_in(ms * 0.001, rate))
+    EchoAllpass { ring: Vec.filled(n, 0.0), pos: 0 }
+}
+
+@inline
+priv fn echo_allpass_step(mut a: EchoAllpass, x: f32, g: f32) -> f32 {
+    let n = a.ring.len()
+    let d = a.ring[a.pos]
+    let y = -g * x + d
+    a.ring[a.pos] = audio.denorm_guard(x + g * y)
+    a.pos = if a.pos + 1 == n { 0 } else { a.pos + 1 }
+    y
+}
+
+priv fn echo_allpass_reset(mut a: EchoAllpass) {
+    std.slice.fill(mut a.ring, 0.0)
+    a.pos = 0
+}
+
+/// Deterministic xorshift64 noise sample in `[-1.0, 1.0]`.
+@inline
+priv fn echo_noise_sample(mut state: u64) -> f32 {
+    let x = if state == 0 { 0x9E37_79B9_7F4A_7C15u64 } else { state }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    state = x
+    ((x >> 40).to_f32() / 16_777_216.0) * 2.0 - 1.0
+}
+
+/// Safe hyperbolic tangent for smooth saturation.
+@inline
+priv fn echo_tanh(x: f32) -> f32 {
+    let c = std.num.clamp(x, -10.0, 10.0).to_f64()
+    let e = std.f64.exp(2.0 * c)
+    ((e - 1.0) / (e + 1.0)).to_f32()
+}
+
+/// C1-continuous soft knee: exact identity inside `[-1, 1]`, smoothly bounded in `[-1.5, 1.5]`.
+@inline
+priv fn echo_soft_knee(x: f32) -> f32 {
+    if x > 1.0 {
+        1.0 + 0.5 * echo_tanh(x - 1.0)
+    } else if x < -1.0 {
+        -1.0 - 0.5 * echo_tanh(-x - 1.0)
+    } else {
+        x
+    }
+}
+
+/// Reads from a circular buffer at fractional distance `delay_f` behind `pos` using linear interpolation.
+@inline
+priv fn echo_read_ring(buf: [f32], pos: u64, delay_f: f64, size: u64) -> f32 {
+    let max_d = (size - 3).to_f64()
+    let d = std.num.clamp(delay_f, 1.0, max_d)
+    let i0 = std.f64.floor(d).to_u64()
+    let frac = (d - i0.to_f64()).to_f32()
+    let a = buf[back(pos, i0, size)]
+    let b = buf[back(pos, i0 + 1, size)]
+    a + (b - a) * frac
+}
+
+priv struct Echo {
+    rate: f64
+    bpm: f64 = DEFAULT_BPM
+    max_delay: u64
+    buf_l: Vec<f32>
+    buf_r: Vec<f32>
+    pos: u64 = 0
+    frame: u64 = 0
+
+    // Raw time parameters for recomputing targets when sync or tempo changes.
+    time_ms_l: f64 = 375.0
+    time_ms_r: f64 = 375.0
+    sync: bool = false
+    div_l: u32 = 5
+    div_r: u32 = 5
+    time_mode: u32 = catalog.ECHO_MODE_GLIDE
+
+    // Tape-glide delay cursors (in frames) and crossfade taps (in whole frames).
+    cur_l: f64 = 18_000.0
+    cur_r: f64 = 18_000.0
+    want_l: f64 = 18_000.0
+    want_r: f64 = 18_000.0
+    tap_l: Tap
+    tap_r: Tap
+
+    // Glided parameters.
+    feedback: Glide
+    cross: Glide
+    age: Glide
+    duck: Glide
+    mix: Glide
+    low_cut: Glide
+    high_cut: Glide
+    around_low: Glide
+    around_high: Glide
+    blur: Glide
+    reverse: Glide
+    freeze: Glide
+    wow: Glide
+    flutter: Glide
+    soften: Glide
+    noise: Glide
+    sat: Glide
+
+    // Loop filters.
+    low_l: audio.CytomicSvf
+    low_r: audio.CytomicSvf
+    high_l: audio.CytomicSvf
+    high_r: audio.CytomicSvf
+
+    // One-pole softening low-pass states inside the feedback loop.
+    soft_l: f32 = 0.0
+    soft_r: f32 = 0.0
+
+    // Tape hiss PRNG and gentle tone filter states.
+    rng: u64 = 0x9E37_79B9_7F4A_7C15u64
+    hiss_l: f32 = 0.0
+    hiss_r: f32 = 0.0
+
+    // LFO phases for wow and flutter (0..1).
+    wow_phase_l: f64 = 0.0
+    wow_phase_r: f64 = 0.25
+    flut_phase_l: f64 = 0.0
+    flut_phase_r: f64 = 0.37
+
+    // Ducking envelope state.
+    duck_env: f32 = 0.0
+
+    // Reversed-echo Hann-windowed grain phases and anchors.
+    rev_p_l: f64 = 0.0
+    rev_p_r: f64 = 0.0
+    rev_anchor_la: u64 = 0
+    rev_anchor_lb: u64 = 0
+    rev_anchor_ra: u64 = 0
+    rev_anchor_rb: u64 = 0
+    rev_half_armed_l: bool = true
+    rev_half_armed_r: bool = true
+
+    // Allpass blur diffusers (2 per channel).
+    ap_l0: EchoAllpass
+    ap_l1: EchoAllpass
+    ap_r0: EchoAllpass
+    ap_r1: EchoAllpass
+}
+
+priv fn new_echo(rate: f64) -> Echo {
+    let max_delay = frames_in(ECHO_MAX_S, rate)
+    let margin = frames_in(ECHO_MOD_MARGIN_S, rate)
+    // Reserve 2x max_delay so reversed grains reading backwards never collide with the write head.
+    let size = 2 * max_delay + margin + 8
+    let still = audio.CytomicSvf {}
+    let init_delay = std.num.clamp(frames_in(0.375, rate).to_f64(), 1.0, max_delay.to_f64())
+    Echo {
+        rate
+        max_delay
+        buf_l: Vec.filled(size, 0.0)
+        buf_r: Vec.filled(size, 0.0)
+        cur_l: init_delay
+        cur_r: init_delay
+        want_l: init_delay
+        want_r: init_delay
+        tap_l: Tap { now: init_delay.to_u64(), next: init_delay.to_u64(), want: init_delay.to_u64() }
+        tap_r: Tap { now: init_delay.to_u64(), next: init_delay.to_u64(), want: init_delay.to_u64() }
+        feedback: Glide {}
+        cross: Glide {}
+        age: Glide {}
+        duck: Glide {}
+        mix: Glide {}
+        low_cut: Glide {}
+        high_cut: Glide {}
+        around_low: Glide {}
+        around_high: Glide {}
+        blur: Glide {}
+        reverse: Glide {}
+        freeze: Glide {}
+        wow: Glide {}
+        flutter: Glide {}
+        soften: Glide {}
+        noise: Glide {}
+        sat: Glide {}
+        low_l: still
+        low_r: still
+        high_l: still
+        high_r: still
+        ap_l0: new_echo_allpass(11.3, rate)
+        ap_l1: new_echo_allpass(23.7, rate)
+        ap_r0: new_echo_allpass(13.1, rate)
+        ap_r1: new_echo_allpass(27.3, rate)
+    }
+}
+
+priv fn Echo.target_frames(e: Echo, ms: f64, div: u32) -> f64 {
+    let seconds = if e.sync {
+        let safe_bpm = std.num.clamp(e.bpm, MIN_BPM, MAX_BPM)
+        catalog.echo_div_beats(div) * 60.0 / safe_bpm
+    } else {
+        ms * 0.001
+    }
+    std.num.clamp(std.f64.round(seconds * e.rate), 1.0, e.max_delay.to_f64())
+}
+
+priv fn Echo.update_times(mut e: Echo, snap: bool) {
+    let wl = e.target_frames(e.time_ms_l, e.div_l)
+    let wr = e.target_frames(e.time_ms_r, e.div_r)
+    e.want_l = wl
+    e.want_r = wr
+    tap_to(mut e.tap_l, wl.to_u64(), snap)
+    tap_to(mut e.tap_r, wr.to_u64(), snap)
+    if snap {
+        e.cur_l = wl
+        e.cur_r = wr
+    }
+}
+
+priv fn Echo.tune(mut e: Echo) {
+    let rate = e.rate.to_f32()
+    let low = e.low_cut.now.to_f32()
+    let high = e.high_cut.now.to_f32()
+    e.low_l.set_params_at_sr(low, ECHO_FLAT_Q, rate)
+    e.low_r.set_params_at_sr(low, ECHO_FLAT_Q, rate)
+    e.high_l.set_params_at_sr(high, ECHO_FLAT_Q, rate)
+    e.high_r.set_params_at_sr(high, ECHO_FLAT_Q, rate)
+}
+
+priv fn echo_set(mut e: Echo, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, e.rate) }
+    match index {
+        catalog.ECHO_TIME_L => {
+            e.time_ms_l = value
+            e.update_times(snap)
+        }
+        catalog.ECHO_TIME_R => {
+            e.time_ms_r = value
+            e.update_times(snap)
+        }
+        catalog.ECHO_SYNC => {
+            e.sync = value >= 0.5
+            e.update_times(snap)
+        }
+        catalog.ECHO_DIV_L => {
+            e.div_l = value.to_u32()
+            e.update_times(snap)
+        }
+        catalog.ECHO_DIV_R => {
+            e.div_r = value.to_u32()
+            e.update_times(snap)
+        }
+        catalog.ECHO_FEEDBACK => glide_to(mut e.feedback, value / 100.0, n)
+        catalog.ECHO_PING_PONG => glide_to(mut e.cross, value, n)
+        catalog.ECHO_AGE => glide_to(mut e.age, value / 100.0, n)
+        catalog.ECHO_DUCK => glide_to(mut e.duck, value / 100.0, n)
+        catalog.ECHO_MIX => glide_to(mut e.mix, value / 100.0, n)
+        catalog.ECHO_LOW_CUT => {
+            glide_to(mut e.low_cut, value, n)
+            glide_to(mut e.around_low, if value == catalog.LOW_CUT_OFF { 1.0 } else { 0.0 }, n)
+        }
+        catalog.ECHO_HIGH_CUT => {
+            glide_to(mut e.high_cut, value, n)
+            glide_to(mut e.around_high, if value == catalog.HIGH_CUT_OFF { 1.0 } else { 0.0 }, n)
+        }
+        catalog.ECHO_BLUR => glide_to(mut e.blur, value / 100.0, n)
+        catalog.ECHO_REVERSE => glide_to(mut e.reverse, value, n)
+        catalog.ECHO_FREEZE => glide_to(mut e.freeze, value, n)
+        catalog.ECHO_TIME_MODE => e.time_mode = value.to_u32()
+        catalog.ECHO_WOW => glide_to(mut e.wow, value / 100.0, n)
+        catalog.ECHO_FLUTTER => glide_to(mut e.flutter, value / 100.0, n)
+        catalog.ECHO_SOFTEN => glide_to(mut e.soften, value / 100.0, n)
+        catalog.ECHO_NOISE => glide_to(mut e.noise, value / 100.0, n)
+        _ => glide_to(mut e.sat, value / 100.0, n)
+    }
+    e.tune()
+}
+
+priv fn echo_set_tempo(mut e: Echo, bpm: f64, snap: bool) {
+    e.bpm = bpm
+    if e.sync { e.update_times(snap) }
+}
+
+priv fn echo_reset(mut e: Echo) {
+    std.slice.fill(mut e.buf_l, 0.0)
+    std.slice.fill(mut e.buf_r, 0.0)
+    e.pos = 0
+    e.frame = 0
+    e.update_times(true)
+    glide_to(mut e.feedback, e.feedback.target, 0)
+    glide_to(mut e.cross, e.cross.target, 0)
+    glide_to(mut e.age, e.age.target, 0)
+    glide_to(mut e.duck, e.duck.target, 0)
+    glide_to(mut e.mix, e.mix.target, 0)
+    glide_to(mut e.low_cut, e.low_cut.target, 0)
+    glide_to(mut e.high_cut, e.high_cut.target, 0)
+    glide_to(mut e.around_low, e.around_low.target, 0)
+    glide_to(mut e.around_high, e.around_high.target, 0)
+    glide_to(mut e.blur, e.blur.target, 0)
+    glide_to(mut e.reverse, e.reverse.target, 0)
+    glide_to(mut e.freeze, e.freeze.target, 0)
+    glide_to(mut e.wow, e.wow.target, 0)
+    glide_to(mut e.flutter, e.flutter.target, 0)
+    glide_to(mut e.soften, e.soften.target, 0)
+    glide_to(mut e.noise, e.noise.target, 0)
+    glide_to(mut e.sat, e.sat.target, 0)
+    let still = audio.CytomicSvf {}
+    e.low_l = still
+    e.low_r = still
+    e.high_l = still
+    e.high_r = still
+    e.soft_l = 0.0
+    e.soft_r = 0.0
+    e.rng = 0x9E37_79B9_7F4A_7C15u64
+    e.hiss_l = 0.0
+    e.hiss_r = 0.0
+    e.wow_phase_l = 0.0
+    e.wow_phase_r = 0.25
+    e.flut_phase_l = 0.0
+    e.flut_phase_r = 0.37
+    e.duck_env = 0.0
+    e.rev_p_l = 0.0
+    e.rev_p_r = 0.0
+    e.rev_anchor_la = 0
+    e.rev_anchor_lb = 0
+    e.rev_anchor_ra = 0
+    e.rev_anchor_rb = 0
+    e.rev_half_armed_l = true
+    e.rev_half_armed_r = true
+    echo_allpass_reset(mut e.ap_l0)
+    echo_allpass_reset(mut e.ap_l1)
+    echo_allpass_reset(mut e.ap_r0)
+    echo_allpass_reset(mut e.ap_r1)
+    e.tune()
+}
+
+priv fn echo_process(mut e: Echo, mut left: [f32], mut right: [f32]) {
+    let size = e.buf_l.len()
+    let rate = e.rate
+    let fade = frames_in(TAP_FADE_S, rate)
+    let slew_coeff = 1.0 - std.f64.exp(-1.0 / (ECHO_GLIDE_TAU_S * rate))
+    let att_coeff = (1.0 - std.f64.exp(-1.0 / (ECHO_DUCK_ATT_S * rate))).to_f32()
+    let rel_coeff = (1.0 - std.f64.exp(-1.0 / (ECHO_DUCK_REL_S * rate))).to_f32()
+    let hiss_alpha = (1.0 - std.f64.exp(-TAU_F64 * 5500.0 / rate)).to_f32()
+    let wow_inc_l = 0.45 / rate
+    let wow_inc_r = 0.41 / rate
+    let flut_inc_l = 5.8 / rate
+    let flut_inc_r = 6.3 / rate
+    let wow_max_frames = 0.006 * rate
+    let flut_max_frames = 0.0012 * rate
+    let min_grain = std.num.max(16.0, 0.02 * rate)
+
+    for i in 0..left.len() {
+        if e.low_cut.left > 0 || e.high_cut.left > 0 {
+            let _ = glide_next(mut e.low_cut)
+            let _ = glide_next(mut e.high_cut)
+            e.tune()
+        }
+
+        let fb_raw = glide_next(mut e.feedback).to_f32()
+        let cross = glide_next(mut e.cross).to_f32()
+        let age = glide_next(mut e.age)
+        let duck = glide_next(mut e.duck).to_f32()
+        let mix = glide_next(mut e.mix).to_f32()
+        let around_low = glide_next(mut e.around_low).to_f32()
+        let around_high = glide_next(mut e.around_high).to_f32()
+        let blur = glide_next(mut e.blur).to_f32()
+        let rev_amt = glide_next(mut e.reverse).to_f32()
+        let freeze = glide_next(mut e.freeze).to_f32()
+        let wow_p = glide_next(mut e.wow)
+        let flut_p = glide_next(mut e.flutter)
+        let soft_p = glide_next(mut e.soften)
+        let noise_p = glide_next(mut e.noise)
+        let sat_p = glide_next(mut e.sat)
+
+        // Effective age controls combining the macro and Page 2 individual knobs.
+        let eff_wow = std.num.clamp(wow_p + age * 0.55, 0.0, 1.0)
+        let eff_flut = std.num.clamp(flut_p + age * 0.50, 0.0, 1.0)
+        let eff_soft = std.num.clamp(soft_p + age * 0.70, 0.0, 1.0)
+        let eff_noise = std.num.clamp(noise_p + age * 0.35, 0.0, 1.0).to_f32()
+        let eff_sat = std.num.clamp(sat_p + age * 0.65, 0.0, 1.0).to_f32()
+
+        // Wow and flutter LFOs (advance continuously to avoid phase jumps).
+        let mod_l: f64 = if eff_wow > 0.0 || eff_flut > 0.0 {
+            let wl = std.f64.sin(TAU_F64 * e.wow_phase_l) * wow_max_frames * eff_wow
+            let fl = std.f64.sin(TAU_F64 * e.flut_phase_l) * flut_max_frames * eff_flut
+            wl + fl
+        } else {
+            0.0
+        }
+        let mod_r: f64 = if eff_wow > 0.0 || eff_flut > 0.0 {
+            let wr = std.f64.sin(TAU_F64 * e.wow_phase_r) * wow_max_frames * eff_wow
+            let fr = std.f64.sin(TAU_F64 * e.flut_phase_r) * flut_max_frames * eff_flut
+            wr + fr
+        } else {
+            0.0
+        }
+        e.wow_phase_l += wow_inc_l
+        if e.wow_phase_l >= 1.0 { e.wow_phase_l -= 1.0 }
+        e.wow_phase_r += wow_inc_r
+        if e.wow_phase_r >= 1.0 { e.wow_phase_r -= 1.0 }
+        e.flut_phase_l += flut_inc_l
+        if e.flut_phase_l >= 1.0 { e.flut_phase_l -= 1.0 }
+        e.flut_phase_r += flut_inc_r
+        if e.flut_phase_r >= 1.0 { e.flut_phase_r -= 1.0 }
+
+        // Read forward echo from the delay ring using either tape glide or dual-tap crossfade.
+        let echo_l: f32 = 0.0
+        let echo_r: f32 = 0.0
+        if e.time_mode == catalog.ECHO_MODE_CROSSFADE {
+            let blend_l = tap_blend(mut e.tap_l, fade)
+            let blend_r = tap_blend(mut e.tap_r, fade)
+            if mod_l == 0.0 && e.tap_l.left == 0 {
+                echo_l = e.buf_l[back(e.pos, e.tap_l.now, size)]
+            } else {
+                echo_l = echo_read_ring(e.buf_l, e.pos, e.tap_l.now.to_f64() + mod_l, size)
+                if e.tap_l.left > 0 {
+                    let b = echo_read_ring(e.buf_l, e.pos, e.tap_l.next.to_f64() + mod_l, size)
+                    echo_l = mixed(echo_l, b, blend_l)
+                }
+            }
+            if mod_r == 0.0 && e.tap_r.left == 0 {
+                echo_r = e.buf_r[back(e.pos, e.tap_r.now, size)]
+            } else {
+                echo_r = echo_read_ring(e.buf_r, e.pos, e.tap_r.now.to_f64() + mod_r, size)
+                if e.tap_r.left > 0 {
+                    let b = echo_read_ring(e.buf_r, e.pos, e.tap_r.next.to_f64() + mod_r, size)
+                    echo_r = mixed(echo_r, b, blend_r)
+                }
+            }
+            if e.tap_l.left > 0 { tap_advance(mut e.tap_l) }
+            if e.tap_r.left > 0 { tap_advance(mut e.tap_r) }
+            e.cur_l = e.tap_l.now.to_f64()
+            e.cur_r = e.tap_r.now.to_f64()
+        } else {
+            let diff_l = e.want_l - e.cur_l
+            if std.f64.abs(diff_l) < 0.001 {
+                e.cur_l = e.want_l
+            } else {
+                e.cur_l += slew_coeff * diff_l
+            }
+            let diff_r = e.want_r - e.cur_r
+            if std.f64.abs(diff_r) < 0.001 {
+                e.cur_r = e.want_r
+            } else {
+                e.cur_r += slew_coeff * diff_r
+            }
+            echo_l = echo_read_ring(e.buf_l, e.pos, e.cur_l + mod_l, size)
+            echo_r = echo_read_ring(e.buf_r, e.pos, e.cur_r + mod_r, size)
+            e.tap_l = Tap { now: e.cur_l.to_u64(), next: e.want_l.to_u64(), want: e.want_l.to_u64() }
+            e.tap_r = Tap { now: e.cur_r.to_u64(), next: e.want_r.to_u64(), want: e.want_r.to_u64() }
+        }
+
+        // Reversed echoes: two Hann-windowed grains spaced by half a period (sum identically to 1.0).
+        let g_len_l = std.num.clamp(e.cur_l, min_grain, e.max_delay.to_f64())
+        let g_len_r = std.num.clamp(e.cur_r, min_grain, e.max_delay.to_f64())
+        let inc_l = 1.0 / g_len_l
+        let inc_r = 1.0 / g_len_r
+        if rev_amt > 0.0 {
+            let pa_l = e.rev_p_l
+            let pb_l = pa_l + 0.5
+            if pb_l >= 1.0 { pb_l -= 1.0 }
+            let wa_l = (0.5 * (1.0 - std.f64.cos(TAU_F64 * pa_l))).to_f32()
+            let wb_l = 1.0 - wa_l
+            let rev_l = wa_l * echo_read_ring(e.buf_l, e.rev_anchor_la, 1.0 + pa_l * g_len_l, size)
+                + wb_l * echo_read_ring(e.buf_l, e.rev_anchor_lb, 1.0 + pb_l * g_len_l, size)
+
+            let pa_r = e.rev_p_r
+            let pb_r = pa_r + 0.5
+            if pb_r >= 1.0 { pb_r -= 1.0 }
+            let wa_r = (0.5 * (1.0 - std.f64.cos(TAU_F64 * pa_r))).to_f32()
+            let wb_r = 1.0 - wa_r
+            let rev_r = wa_r * echo_read_ring(e.buf_r, e.rev_anchor_ra, 1.0 + pa_r * g_len_r, size)
+                + wb_r * echo_read_ring(e.buf_r, e.rev_anchor_rb, 1.0 + pb_r * g_len_r, size)
+
+            echo_l = mixed(echo_l, rev_l, rev_amt)
+            echo_r = mixed(echo_r, rev_r, rev_amt)
+        }
+        e.rev_p_l += inc_l
+        if e.rev_p_l >= 1.0 {
+            e.rev_p_l -= 1.0
+            e.rev_anchor_la = e.pos
+            e.rev_half_armed_l = true
+        } else if e.rev_half_armed_l && e.rev_p_l >= 0.5 {
+            e.rev_anchor_lb = e.pos
+            e.rev_half_armed_l = false
+        }
+        e.rev_p_r += inc_r
+        if e.rev_p_r >= 1.0 {
+            e.rev_p_r -= 1.0
+            e.rev_anchor_ra = e.pos
+            e.rev_half_armed_r = true
+        } else if e.rev_half_armed_r && e.rev_p_r >= 0.5 {
+            e.rev_anchor_rb = e.pos
+            e.rev_half_armed_r = false
+        }
+
+        // Dry input and ducking envelope follower.
+        let l = left[i]
+        let r = right[i]
+        let env_in = std.num.max(l.abs(), r.abs())
+        let duck_c = if env_in > e.duck_env { att_coeff } else { rel_coeff }
+        e.duck_env = audio.denorm_guard(e.duck_env + duck_c * (env_in - e.duck_env))
+        let duck_gain: f32 = if duck > 0.0 {
+            1.0 / (1.0 + duck * e.duck_env * ECHO_DUCK_SENS)
+        } else {
+            1.0
+        }
+
+        // Feedback path processing: low/high cuts -> softening -> blur -> saturation -> noise.
+        // Bypass loop shaping while frozen so the buffer circulates without decaying or adding hiss.
+        let active_fb: f32 = mixed(fb_raw, 1.0, freeze)
+        let wet_fb_l = echo_l
+        let wet_fb_r = echo_r
+
+        let filt_l: f32 = if freeze < 1.0 {
+            let ll = mixed(e.low_l.step(.HighPass, wet_fb_l), wet_fb_l, around_low)
+            let hl = mixed(e.high_l.step(.LowPass, ll), ll, around_high)
+            mixed(hl, wet_fb_l, freeze)
+        } else {
+            wet_fb_l
+        }
+        let filt_r: f32 = if freeze < 1.0 {
+            let lr = mixed(e.low_r.step(.HighPass, wet_fb_r), wet_fb_r, around_low)
+            let hr = mixed(e.high_r.step(.LowPass, lr), lr, around_high)
+            mixed(hr, wet_fb_r, freeze)
+        } else {
+            wet_fb_r
+        }
+
+        // One-pole high-frequency softening (20 kHz down to 1.8 kHz).
+        let soft_l_out = filt_l
+        let soft_r_out = filt_r
+        if eff_soft > 0.0 && freeze < 1.0 {
+            let cut_hz = 20_000.0 * std.f64.exp(eff_soft * std.f64.ln(1800.0 / 20_000.0))
+            let a = (1.0 - std.f64.exp(-TAU_F64 * cut_hz / rate)).to_f32()
+            e.soft_l = audio.denorm_guard(e.soft_l + a * (filt_l - e.soft_l))
+            e.soft_r = audio.denorm_guard(e.soft_r + a * (filt_r - e.soft_r))
+            let s_mix = (eff_soft.to_f32()) * (1.0 - freeze)
+            soft_l_out = mixed(filt_l, e.soft_l, s_mix)
+            soft_r_out = mixed(filt_r, e.soft_r, s_mix)
+        }
+
+        // Allpass diffusion blur inside the feedback loop.
+        let again_l = soft_l_out
+        let again_r = soft_r_out
+        if blur > 0.0 && freeze < 1.0 {
+            let g = ECHO_DIFFUSER_G * blur
+            let bl = echo_allpass_step(mut e.ap_l1, echo_allpass_step(mut e.ap_l0, soft_l_out, g), g)
+            let br = echo_allpass_step(mut e.ap_r1, echo_allpass_step(mut e.ap_r0, soft_r_out, g), g)
+            let b_mix = blur * (1.0 - freeze)
+            again_l = mixed(soft_l_out, bl, b_mix)
+            again_r = mixed(soft_r_out, br, b_mix)
+        }
+
+        // Tape saturation and smooth soft-knee limiting (keeps >100% feedback bounded and musical).
+        let fb_l = again_l * active_fb
+        let fb_r = again_r * active_fb
+        if eff_sat > 0.0 && freeze < 1.0 {
+            let drive = 1.0 + eff_sat * 3.5
+            let norm = 1.0 / echo_tanh(drive)
+            let sat_l = echo_tanh(fb_l * drive) * norm
+            let sat_r = echo_tanh(fb_r * drive) * norm
+            let s_amt = eff_sat * (1.0 - freeze)
+            fb_l = mixed(fb_l, sat_l, s_amt)
+            fb_r = mixed(fb_r, sat_r, s_amt)
+        }
+        fb_l = echo_soft_knee(fb_l)
+        fb_r = echo_soft_knee(fb_r)
+
+        // Subtle filtered tape hiss when noise or age is raised and not frozen.
+        let hiss_add_l: f32 = 0.0
+        let hiss_add_r: f32 = 0.0
+        if eff_noise > 0.0 && freeze < 1.0 {
+            let nl = echo_noise_sample(mut e.rng)
+            let nr = echo_noise_sample(mut e.rng)
+            e.hiss_l = audio.denorm_guard(e.hiss_l + hiss_alpha * (nl - e.hiss_l))
+            e.hiss_r = audio.denorm_guard(e.hiss_r + hiss_alpha * (nr - e.hiss_r))
+            let g_n = eff_noise * ECHO_NOISE_GAIN * (1.0 - freeze)
+            hiss_add_l = e.hiss_l * g_n
+            hiss_add_r = e.hiss_r * g_n
+        }
+
+        let in_l = within(l, LOUDEST) * (1.0 - freeze)
+        let in_r = within(r, LOUDEST) * (1.0 - freeze)
+        let to_l = mixed(in_l, 0.5 * (in_l + in_r), cross) + mixed(fb_l, fb_r, cross) + hiss_add_l
+        let to_r = mixed(in_r, 0.0, cross) + mixed(fb_r, fb_l, cross) + hiss_add_r
+
+        e.buf_l[e.pos] = audio.denorm_guard(within(echo_soft_knee(to_l), LOUDEST))
+        e.buf_r[e.pos] = audio.denorm_guard(within(echo_soft_knee(to_r), LOUDEST))
+        e.pos = if e.pos + 1 == size { 0 } else { e.pos + 1 }
+
+        if mix == 0.0 {
+            left[i] = l
+            right[i] = r
+        } else {
+            left[i] = mixed(l, echo_l * duck_gain, mix)
+            right[i] = mixed(r, echo_r * duck_gain, mix)
+        }
+
+        e.frame += 1
+        if e.frame % 64 == 0 {
+            e.low_l.flush_denorm()
+            e.low_r.flush_denorm()
+            e.high_l.flush_denorm()
+            e.high_r.flush_denorm()
+        }
+    }
+}
