@@ -12,6 +12,7 @@ priv const ECHO_FLAT_Q: f32 = 0.7071
 priv const ECHO_GLIDE_TAU_S: f64 = 0.08
 priv const ECHO_DUCK_ATT_S: f64 = 0.005
 priv const ECHO_DUCK_REL_S: f64 = 0.18
+priv const ECHO_HISS_REL_S: f64 = 0.25
 priv const ECHO_DUCK_SENS: f32 = 12.0
 priv const ECHO_NOISE_GAIN: f32 = 0.0008
 priv const ECHO_DIFFUSER_G: f32 = 0.62
@@ -139,10 +140,11 @@ priv struct Echo {
     soft_l: f32 = 0.0
     soft_r: f32 = 0.0
 
-    // Tape hiss PRNG and gentle tone filter states.
+    // Tape hiss PRNG, gentle tone filter states and input envelope follower.
     rng: u64 = 0x9E37_79B9_7F4A_7C15u64
     hiss_l: f32 = 0.0
     hiss_r: f32 = 0.0
+    hiss_env: f32 = 0.0
 
     // LFO phases for wow and flutter (0..1).
     wow_phase_l: f64 = 0.0
@@ -219,7 +221,10 @@ priv fn new_echo(rate: f64) -> Echo {
 priv fn Echo.target_frames(e: Echo, ms: f64, div: u32) -> f64 {
     let seconds = if e.sync {
         let safe_bpm = std.num.clamp(e.bpm, MIN_BPM, MAX_BPM)
-        catalog.echo_div_beats(div) * 60.0 / safe_bpm
+        // Halve synced divisions longer than the buffer so slow tempos stay on the beat.
+        let s = catalog.echo_div_beats(div) * 60.0 / safe_bpm
+        while s > ECHO_MAX_S { s *= 0.5 }
+        s
     } else {
         ms * 0.001
     }
@@ -336,6 +341,7 @@ priv fn echo_reset(mut e: Echo) {
     e.rng = 0x9E37_79B9_7F4A_7C15u64
     e.hiss_l = 0.0
     e.hiss_r = 0.0
+    e.hiss_env = 0.0
     e.wow_phase_l = 0.0
     e.wow_phase_r = 0.25
     e.flut_phase_l = 0.0
@@ -363,6 +369,7 @@ priv fn echo_process(mut e: Echo, mut left: [f32], mut right: [f32]) {
     let slew_coeff = 1.0 - std.f64.exp(-1.0 / (ECHO_GLIDE_TAU_S * rate))
     let att_coeff = (1.0 - std.f64.exp(-1.0 / (ECHO_DUCK_ATT_S * rate))).to_f32()
     let rel_coeff = (1.0 - std.f64.exp(-1.0 / (ECHO_DUCK_REL_S * rate))).to_f32()
+    let hiss_rel_coeff = (1.0 - std.f64.exp(-1.0 / (ECHO_HISS_REL_S * rate))).to_f32()
     let hiss_alpha = (1.0 - std.f64.exp(-TAU_F64 * 5500.0 / rate)).to_f32()
     let wow_inc_l = 0.45 / rate
     let wow_inc_r = 0.41 / rate
@@ -523,6 +530,8 @@ priv fn echo_process(mut e: Echo, mut left: [f32], mut right: [f32]) {
         let env_in = std.num.max(l.abs(), r.abs())
         let duck_c = if env_in > e.duck_env { att_coeff } else { rel_coeff }
         e.duck_env = audio.denorm_guard(e.duck_env + duck_c * (env_in - e.duck_env))
+        let hiss_c = if env_in > e.hiss_env { att_coeff } else { hiss_rel_coeff }
+        e.hiss_env = audio.denorm_guard(e.hiss_env + hiss_c * (env_in - e.hiss_env))
         let duck_gain: f32 = if duck > 0.0 {
             1.0 / (1.0 + duck * e.duck_env * ECHO_DUCK_SENS)
         } else {
@@ -576,13 +585,14 @@ priv fn echo_process(mut e: Echo, mut left: [f32], mut right: [f32]) {
         }
 
         // Tape saturation and smooth soft-knee limiting (keeps >100% feedback bounded and musical).
+        // Scale by 1 / drive so quiet signals pass at unity gain and only Feedback decides decay.
         let fb_l = again_l * active_fb
         let fb_r = again_r * active_fb
         if eff_sat > 0.0 && freeze < 1.0 {
             let drive = 1.0 + eff_sat * 3.5
-            let norm = 1.0 / echo_tanh(drive)
-            let sat_l = echo_tanh(fb_l * drive) * norm
-            let sat_r = echo_tanh(fb_r * drive) * norm
+            let inv_drive = 1.0 / drive
+            let sat_l = echo_tanh(fb_l * drive) * inv_drive
+            let sat_r = echo_tanh(fb_r * drive) * inv_drive
             let s_amt = eff_sat * (1.0 - freeze)
             fb_l = mixed(fb_l, sat_l, s_amt)
             fb_r = mixed(fb_r, sat_r, s_amt)
@@ -590,15 +600,16 @@ priv fn echo_process(mut e: Echo, mut left: [f32], mut right: [f32]) {
         fb_l = echo_soft_knee(fb_l)
         fb_r = echo_soft_knee(fb_r)
 
-        // Subtle filtered tape hiss when noise or age is raised and not frozen.
+        // Subtle filtered tape hiss when noise or age is raised, following the input so silence rests.
         let hiss_add_l: f32 = 0.0
         let hiss_add_r: f32 = 0.0
-        if eff_noise > 0.0 && freeze < 1.0 {
+        if eff_noise > 0.0 && freeze < 1.0 && e.hiss_env > 0.0 {
             let nl = echo_noise_sample(mut e.rng)
             let nr = echo_noise_sample(mut e.rng)
             e.hiss_l = audio.denorm_guard(e.hiss_l + hiss_alpha * (nl - e.hiss_l))
             e.hiss_r = audio.denorm_guard(e.hiss_r + hiss_alpha * (nr - e.hiss_r))
-            let g_n = eff_noise * ECHO_NOISE_GAIN * (1.0 - freeze)
+            let hiss_gate = std.num.min(e.hiss_env * 4.0, 1.0)
+            let g_n = eff_noise * ECHO_NOISE_GAIN * hiss_gate * (1.0 - freeze)
             hiss_add_l = e.hiss_l * g_n
             hiss_add_r = e.hiss_r * g_n
         }

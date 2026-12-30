@@ -257,3 +257,99 @@ test "echo survives 10 seconds of full-level noise at extreme settings across bl
     }
     assert done == total
 }
+
+test "echo tempo sync halves divisions longer than the buffer at slow tempos" {
+    let rate = 48_000.0f64
+    // 1 bar at 100 bpm = 2.4 s -> halved to 1.2 s (57600 frames)
+    // 1/2 at 50 bpm = 2.4 s -> halved to 1.2 s (57600 frames)
+    let cases = [
+        (100.0f64, 11u32, 57_600u64),
+        (50.0f64, 10u32, 57_600u64),
+        (50.0f64, 11u32, 57_600u64),
+        (40.0f64, 9u32, 54_000u64),
+    ]
+    for c in cases {
+        let d = echo_clean(rate, 50.0, 50.0, 0.0, 100.0)
+        assert d.set_tempo(c.0)
+        assert d.set(catalog.ECHO_SYNC.to_u32(), 1.0)
+        assert d.set(catalog.ECHO_DIV_L.to_u32(), c.1.to_f64())
+        assert d.set(catalog.ECHO_DIV_R.to_u32(), c.1.to_f64())
+        let (l, r) = both(mut d, impulse(c.2 + 128))
+        let pl = echo_find_peaks(l, 0.5)
+        let pr = echo_find_peaks(r, 0.5)
+        assert pl.len() == 1 && pl[0].0 == c.2
+        assert pr.len() == 1 && pr[0].0 == c.2
+    }
+}
+
+priv fn echo_peak_after_seconds(mut d: Device, seconds: u64, block: u64) -> f32 {
+    let left = silence(block)
+    let right = silence(block)
+    let max_seen = 0.0f32
+    let left_frames = seconds * 48_000
+    while left_frames > 0 {
+        let n = std.num.min(block, left_frames)
+        std.slice.fill(mut left[0..n], 0.0)
+        std.slice.fill(mut right[0..n], 0.0)
+        d.process(mut left[0..n], mut right[0..n])
+        for i in 0..n {
+            max_seen = std.num.max(max_seen, std.num.max(left[i].abs(), right[i].abs()))
+        }
+        left_frames -= n
+    }
+    max_seen
+}
+
+test "echo every preset decays after sound ends with age at 0, 50 and 100 percent" {
+    let ages = [0.0f64, 50.0, 100.0]
+    let block = 4096u64
+    let burst = sine(4800, 440.0, 0.6, 48_000.0)
+    for p_idx in 0..catalog.preset_count(ECHO) {
+        let .Some(patch) = catalog.preset(ECHO, p_idx) else { assert false; return }
+        for age in ages {
+            let d = Device.new(ECHO, RATE) ?? { assert false; return }
+            for j in 0..patch.values.len() { assert d.set(j.to_u32(), patch.values[j]) }
+            assert d.set(catalog.ECHO_AGE.to_u32(), age)
+            let bl = burst.clone()
+            let br = burst.clone()
+            play(mut d, mut bl, mut br, 128)
+            let early = echo_peak_after_seconds(mut d, 2, block)
+            let _ = echo_peak_after_seconds(mut d, 16, block)
+            let late = echo_peak_after_seconds(mut d, 2, block)
+            assert early > 1.0e-3
+            assert late < early * 0.1
+        }
+    }
+}
+
+test "echo default and every preset fall below quiet threshold after silence" {
+    let quiet: f32 = 1.0e-5
+    let block = 4096u64
+    let burst = sine(4800, 440.0, 0.5, 48_000.0)
+    let count = catalog.preset_count(ECHO)
+    // Check index 0 as default, then all factory presets.
+    for idx in 0..(count + 1) {
+        let d = Device.new(ECHO, RATE) ?? { assert false; return }
+        if idx > 0 {
+            let .Some(patch) = catalog.preset(ECHO, idx - 1) else { assert false; return }
+            for j in 0..patch.values.len() { assert d.set(j.to_u32(), patch.values[j]) }
+        }
+        // Pure silence from start must stay below QUIET.
+        let idle = echo_peak_after_seconds(mut d, 2, block)
+        assert idle < quiet
+
+        // After a burst, output must eventually fall below QUIET (allow up to 45 s for long blurred tails).
+        let bl = burst.clone()
+        let br = burst.clone()
+        play(mut d, mut bl, mut br, 128)
+        let rested = false
+        for _ in 0..45u64 {
+            if echo_peak_after_seconds(mut d, 1, block) < quiet {
+                rested = true
+                break
+            }
+        }
+        assert rested
+    }
+}
+
