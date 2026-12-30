@@ -118,6 +118,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
             else if m.live_play.on { m.use_keys(false) }
+            else if m.chord_pads.on { m.use_pads(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
@@ -483,6 +484,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
+        .ChordPads { msg: asked } => m.on_pads(asked)
         .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)

@@ -546,6 +546,7 @@ const CALLS = {
     app_press_keys: ['h', 'text'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
+    app_chord_pad: ['h', 'id', 'channel'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
     app_live_midi: ['h', 'text'],

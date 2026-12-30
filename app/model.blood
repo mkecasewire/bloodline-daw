@@ -15,6 +15,8 @@ pub enum Area {
     Detail
     File { sample: u32 }
     Builtin { index: u64 }
+    /// A pad that plays a chord.
+    ChordPad { index: u64 }
     Head { id: u32 }
     /// The triangle that folds a track.
     Fold { id: u32 }
@@ -66,6 +68,7 @@ pub enum Grab {
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
     Builtin { index: u64 }
+    ChordPad { index: u64 }
     /// A cell of the launcher on its way into the song.
     Cell { row: u32, track: u32 }
     Lane
@@ -245,6 +248,7 @@ pub enum Msg {
     StepFile { down: bool }
     /// For the built-in sounds; see `on_builtin`.
     Builtin { msg: BuiltinMsg }
+    ChordPads { msg: PadsMsg }
     TogglePreview
     Listen { action: ListenAction }
     Web { action: WebAction }
@@ -665,6 +669,7 @@ pub struct Model {
     /// How many clips and cells wait for their stretched audio.
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
+    pub chord_pads: ChordPads = ChordPads {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}
     pub access: Access = Access {}

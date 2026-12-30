@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with the pointer, the
+  number keys or a MIDI keyboard, at once, strummed or in a rhythm, and drag a pad onto a track to write it. [Chord pads](app)
+  Read more in [Play an instrument](playing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

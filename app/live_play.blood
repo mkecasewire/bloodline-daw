@@ -73,6 +73,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
 
 /// Switches the computer keys between notes and shortcuts.
 pub fn Model.use_keys(mut m: Model, on: bool) {
+    if on && m.chord_pads.on { m.use_pads(false) }
     m.live_play.on = on
     m.ask(USE_KEYS, if on { 1.0 } else { 0.0 })
 }
@@ -90,10 +91,15 @@ pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
-    let chosen: Option<u32> = if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
+// The chosen track, if an instrument can be on it.
+priv fn track_to_play(m: Model) -> Option<u32> {
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
+}
+
+/// What the hand plays now, or why nothing sounds.
+pub fn Model.live_words(m: Model) -> str {
     let sounds = m.live_track()
-    let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
+    if track_to_play(m) is .Some(id) && m.song.track(id) is .Some(t) {
         if t.frozen.is_some() { "“${t.name}” is frozen." }
         else if sounds == 0 { "“${t.name}” has no instrument." }
         else if t.mute { "“${t.name}” is muted." }
@@ -101,6 +107,24 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
         else if t.instrument is .Some(d) && !m.outlet_problem(d).is_empty() { m.outlet_problem(d) }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }
+}
+
+/// Offers what is missing for a sound at the right end of a panel that is `w` wide.
+pub fn draw_sound_button(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let chosen = track_to_play(m)
+    if m.live_track() == 0 {
+        let pad = ui.Insets { left: w.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
+        v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
+            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
+            else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
+        }
+    }
+}
+
+priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
+    let sounds = m.live_track()
+    let text = m.live_words()
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     draw_piano(mut v, x)
     let small = ui.Font.sized(11.0, 0)
@@ -110,14 +134,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, PLAY_H - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
     }
-    if sounds == 0 {
-        let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
-        v.stack("sound", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if chosen is .Some(id) && !m.song.frozen_tracks(id).is_empty() { button(mut v, "unfreeze", "Unfreeze", .On, 80.0, 22.0, false, Msg.Render { msg: .Unfreeze { id } }) }
-            else if chosen is .Some(id) { button(mut v, "choose", "Choose one", .On, 80.0, 22.0, false, Msg.Instrument { msg: .Open { track: id } }) }
-            else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
-        }
-    }
+    draw_sound_button(mut v, m, PLAY_W)
     let pad = ui.Insets { left: 16.0, top: (PLAY_H - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
         if !x.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }

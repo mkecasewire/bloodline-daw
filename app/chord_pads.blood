@@ -1,0 +1,393 @@
+/// Chord pads: twelve pads that each play a chord, seven of the song's key and five borrowed ones. See "Chord pads" in
+/// docs/architecture.md. The host plays them (`web/chord-pads.js`); nothing of the panel is in the project.
+namespace app;
+
+/// How many pads there are.
+pub const PAD_COUNT: u64 = 12
+/// How many of them are in the key.
+pub const OWN_PADS: u64 = 7
+priv const USE_PADS: u32 = 246
+// The number of a pad, counted from 1, holds it; 0 lets go. From 100 on it plays for a moment.
+priv const PLAY_PAD: u32 = 247
+priv const TAP: f64 = 100.0
+
+priv const CHORD_PADS_W: f64 = 468.0
+priv const CHORD_PADS_H: f64 = 212.0
+priv const CHANGE_H: f64 = 100.0
+priv const CHORD_PAD_W: f64 = 60.0
+priv const CHORD_PAD_H: f64 = 44.0
+priv const PAD_GAP: f64 = 4.0
+priv const PADS_Y: f64 = 40.0
+priv const PAD_KEYS: [str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
+priv const PAD_WAYS: [(str, f64); 5] = [("At once", 60.0), ("Strummed", 72.0), ("Every beat", 76.0), ("Twice a beat", 84.0), ("Off the beat", 82.0)]
+// The next two stand in `web/chord-pads.js` as well.
+priv const STRUM_S: f64 = 0.03
+priv const RHYTHM: [(f64, f64); 5] = [(0.0, 0.0), (0.0, 0.0), (1.0, 0.0), (0.5, 0.0), (1.0, 0.5)]
+priv const TURNS: [(str, str); 5] = [("Nearest", "Nearest notes"), ("Root", "Root at the bottom"), ("1st", "First inversion"), ("2nd", "Second inversion"), ("3rd", "Third inversion")]
+priv const WIDTHS: [str; 3] = ["Close", "Open", "Wide"]
+priv const BASSES: [str; 3] = ["None", "Root", "Fifth"]
+// Chords from outside a key that often follow its own: steps above the tonic and a place in `session.CHORD_KINDS`. The first
+// five that the key does not have itself are used.
+priv const BORROWED: [[(u32, u32); 10]; 2] = [
+    [(7, 8), (5, 1), (8, 0), (10, 0), (4, 8), (3, 0), (2, 0), (5, 0), (7, 0), (0, 0)]
+    [(7, 8), (5, 0), (7, 0), (1, 0), (0, 0), (8, 0), (10, 0), (3, 0), (5, 1), (4, 0)],
+]
+
+/// How one pad plays its chord.
+@derive(Copy, Eq)
+pub struct PadShape {
+    /// A place in `session.CHORD_KINDS` instead of the kind that the key gives.
+    pub kind: Option<u32> = .None
+    /// 0 for the notes nearest to those of the other pads, otherwise one more than the inversion.
+    pub turn: u32 = 0
+    /// 0 for close together, 1 for open, 2 for wide.
+    pub wide: u32 = 0
+    /// The note below the chord: 0 for none, 1 for the root, 2 for the fifth.
+    pub bass: u32 = 0
+}
+
+/// What the pads are set to.
+pub struct ChordPads {
+    pub on: bool = false
+    pub shapes: [PadShape; 12] = [PadShape {}; 12]
+    /// A place in `PAD_WAYS`.
+    pub way: u32 = 0
+    /// The pad that was played last, which the lower part of the panel changes.
+    pub at: u64 = 0
+    pub changing: bool = false
+    pub held: [bool; 12] = [false; 12]
+    // The key of a song without one, as it was when the panel opened, so that playing does not move the pads.
+    priv guess: session.SongKey = session.SongKey { tonic: 0, scale: 0 }
+    // The pointer holds a pad.
+    priv pressed: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum PadsMsg {
+    Toggle
+    /// Plays a pad for a moment, from the keyboard or a screen reader.
+    Tap { index: u64 }
+    Way { way: u32 }
+    /// Shows or hides the settings of the chosen pad.
+    Change
+    Shape { shape: PadShape }
+    /// Writes the chord of the chosen pad at the start marker.
+    Write
+}
+
+/// Opens or closes the panel. The keys of the computer play one thing at a time.
+pub fn Model.use_pads(mut m: Model, on: bool) {
+    if on && m.live_play.on { m.use_keys(false) }
+    if on { m.chord_pads.guess = m.song.chord_key() }
+    m.chord_pads.on = on
+    m.chord_pads.pressed = false
+    m.ask(USE_PADS, if on { 1.0 } else { 0.0 })
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_pads(mut m: Model, msg: PadsMsg) {
+    match msg {
+        .Toggle => m.use_pads(!m.chord_pads.on)
+        .Tap { index } => if m.chord_pads.on && index < PAD_COUNT {
+            m.chord_pads.at = index
+            m.ask(PLAY_PAD, TAP + index.to_f64() + 1.0)
+        }
+        .Way { way } => if way.to_u64() < PAD_WAYS.len { m.chord_pads.way = way }
+        .Change => m.chord_pads.changing = !m.chord_pads.changing
+        .Shape { shape } => m.chord_pads.shapes[m.chord_pads.at] = shape
+        .Write => {
+            let id = m.live_track()
+            m.write_pad(m.chord_pads.at, if id == 0 { .None } else { .Some(id) }, m.marker)
+        }
+    }
+}
+
+/// The key that the pads are in.
+pub fn Model.pads_key(m: Model) -> session.SongKey { m.song.song_key() ?? m.chord_pads.guess }
+
+/// The chords of all pads in order.
+pub fn Model.pad_chords(m: Model) -> Vec<session.SongChord> {
+    let key = m.pads_key()
+    let all = session.key_chords(key, 0.0)
+    for (step, kind) in BORROWED[if session.is_minor(key) { 1u64 } else { 0u64 }] {
+        let root = (key.tonic + step) % 12
+        if all.len() < PAD_COUNT && !all.view_of().any({ c => c.root == root && c.kind == kind }) {
+            all.push(session.SongChord { beat: 0.0, length: 1.0, root, kind, bass: root })
+        }
+    }
+    for i in 0..all.len() { if m.chord_pads.shapes[i].kind is .Some(kind) { all[i].kind = kind } }
+    all
+}
+
+/// The keys that a pad plays, from low to high: at most six.
+pub fn pad_pitches(c: session.SongChord, shape: PadShape) -> Vec<i32> {
+    // The first of these is a bass.
+    let near = c.pitches()
+    if near.len() < 3 { return [] }
+    let out = near[1..].to_vec()
+    if shape.turn > 0 {
+        let steps = [(p - c.root.to_i32()) % 12 for p in out]
+        steps.sort()
+        let first = std.num.min(shape.turn.to_u64() - 1, steps.len() - 1)
+        // The lowest note goes to the octave below middle C, and each of the others above the one before it.
+        let last = 47
+        for i in 0..steps.len() {
+            let pitch = last + 1
+            while (pitch - c.root.to_i32() - steps[(first + i) % steps.len()]) % 12 != 0 { pitch += 1 }
+            // Not muddy, and not higher than need be.
+            if i == 0 && pitch < 52 { pitch += 12 }
+            out[i] = pitch
+            last = pitch
+        }
+    }
+    if shape.wide > 0 { for i in 0..out.len() { if i % 2 == 1 { out[i] += 12 } } }
+    if shape.wide > 1 { out[0] -= 12 }
+    out.sort()
+    if shape.bass > 0 {
+        let fifth = [7i32, 6, 8].find_index({ x => c.has(c.root.to_i32() + x) })
+        let class = (c.root.to_i32() + if shape.bass == 2 && fifth is .Some(i) { [7i32, 6, 8][i] } else { 0 }) % 12
+        let low = 36 + class
+        while low >= out[0] { low -= 12 }
+        let all: Vec<i32> = [low]
+        for p in out { all.push(p) }
+        return all
+    }
+    out
+}
+
+/// The name of a pad's chord, with the bass note if that is another one than the root.
+pub fn Model.pad_name(m: Model, index: u64) -> str {
+    let c = m.pad_chords()[index]
+    if m.chord_pads.shapes[index].bass == 2 {
+        c.bass = (pad_pitches(c, m.chord_pads.shapes[index])[0] % 12).to_u32()
+    }
+    c.text()
+}
+
+/// Whether a point lies on the panel.
+pub fn Model.over_pads(m: Model, x: f64, y: f64) -> bool {
+    let (left, top) = m.pads_place()
+    m.chord_pads.on && x >= left && x < left + CHORD_PADS_W && y >= top && y < top + m.pads_h()
+}
+
+priv fn Model.pads_h(m: Model) -> f64 { CHORD_PADS_H + if m.chord_pads.changing { CHANGE_H } else { 0.0 } }
+
+priv fn Model.pads_place(m: Model) -> (f64, f64) {
+    (std.f64.max(0.0, (m.w - CHORD_PADS_W) / 2.0), std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - m.pads_h() - 8.0))
+}
+
+/// The pointer went down on a pad.
+pub fn Model.press_chord_pad(mut m: Model, index: u64) {
+    if !m.chord_pads.on || index >= PAD_COUNT { return }
+    m.chord_pads.at = index
+    m.chord_pads.pressed = true
+    m.ask(PLAY_PAD, index.to_f64() + 1.0)
+}
+
+/// The pointer let go, or took the pad somewhere else.
+pub fn Model.lift_chord_pad(mut m: Model) {
+    if !m.chord_pads.pressed { return }
+    m.chord_pads.pressed = false
+    m.ask(PLAY_PAD, 0.0)
+}
+
+// The track under a dragged pad if it can play notes, and the beat.
+priv fn Model.pad_drop(m: Model, d: Drag) -> (Option<u32>, f64) {
+    let track = m.track_at(d.at.y)
+    let plays = track is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none()
+    (if plays { track } else { .None }, std.f64.max(0.0, m.snapped(m.beat_at(d.at.x), d.at.alt)))
+}
+
+/// Ends a drag of a pad: on the lanes it becomes a clip.
+pub fn Model.drop_pad(mut m: Model, d: Drag, index: u64) {
+    if m.over_pads(d.at.x, d.at.y) || !m.on_lanes(d.at.x, d.at.y) { return }
+    let (track, beat) = m.pad_drop(d)
+    m.write_pad(index, track, beat)
+}
+
+// The notes of a pad for some beats, played the way the panel says.
+priv fn Model.pad_notes(m: Model, index: u64, beats: f64, bpm: f64) -> Vec<notes.Note> {
+    let keys = pad_pitches(m.pad_chords()[index], m.chord_pads.shapes[index])
+    let (step, first) = RHYTHM[m.chord_pads.way.to_u64()]
+    let out: Vec<notes.Note> = []
+    if step == 0.0 {
+        let late = if m.chord_pads.way == 1 { std.f64.min(STRUM_S * bpm / 60.0, beats / 12.0) } else { 0.0 }
+        for i in 0..keys.len() {
+            let start = late * i.to_f64()
+            out.push(notes.Note { start, length: beats - start, pitch: keys[i], velocity: 0.8 })
+        }
+        return out
+    }
+    let at = first
+    while at < beats - 0.01 {
+        for pitch in keys { out.push(notes.Note { start: at, length: std.f64.min(step * 0.8, beats - at), pitch, velocity: 0.8 }) }
+        at += step
+    }
+    out
+}
+
+// Writes a bar of a pad as a clip: on a track, or on a new one with a synth.
+priv fn Model.write_pad(mut m: Model, index: u64, track: Option<u32>, beat: f64) {
+    if m.taking() { m.notice = stop_first("write a chord"); return }
+    let beats = m.bars().at(beat)
+    let xs = m.pad_notes(index, beats, m.bpm().at(beat))
+    let name = m.pad_name(index)
+    m.song.begin()
+    let on: Option<u32> = if track.is_some() { track } else { m.song.add_track("Chords") }
+    if on is .Some(id) && (track.is_some() || m.song.set_instrument(id, catalog.SYNTH).is_some())
+        && m.song.add_note_clip(id, name, beat, beats, xs) is .Some(clip) {
+        m.song.commit()
+        if track.is_none() { m.heights.remove(id) }
+        choose_track(mut m, id)
+        m.picked = [clip]
+        m.on_track = false
+        m.reveal_picked()
+        return
+    }
+    m.song.cancel()
+    m.notice = "The chord does not fit there."
+}
+
+/// Outlines where a dragged pad will land.
+pub fn draw_pad_drop(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.drag else { return }
+    let index = if d.grab is .ChordPad { index } { index } else { return }
+    if !d.moved || m.over_pads(d.at.x, d.at.y) || !m.on_lanes(d.at.x, d.at.y) { return }
+    let (track, beat) = m.pad_drop(d)
+    // Without an instrument there, a new track comes below the others.
+    let tracks = m.song.project().tracks.len()
+    let row = if track.is_some() { std.num.max(0, m.row_at(d.at.y)).to_u64() } else { tracks }
+    let top = m.lanes_y() + std.f64.max(0.0, m.row_y(row))
+    let tall = std.f64.min(m.lanes_y() + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
+    let from = std.f64.max(0.0, m.x_of(beat))
+    let to = std.f64.min(m.timeline_w(), m.x_of(beat + m.bars().at(beat)))
+    if tall <= 0.0 || to <= from { return }
+    block(mut v, m.timeline_x() + from, top, to - from, tall, rgb(ON).with_alpha(0.35))
+    write(mut v, m.pad_name(index), m.timeline_x() + from + 6.0, top + 3.0, std.f64.max(0.0, to - from - 8.0), 14.0, TEXT, ui.Font.sized(11.0, 0))
+}
+
+/// Draws the panel at the bottom of the lanes. Everything around it stays in use.
+pub fn draw_chord_pads(mut v: ui.View<Msg>, m: Model) {
+    if !m.chord_pads.on { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let (x, y) = m.pads_place()
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("chord-pads", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(CHORD_PADS_W), h: px(m.pads_h()), style: frame }) { mut v => draw_pads_panel(mut v, m) }
+    }
+}
+
+priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
+    let x = m.chord_pads
+    let silent = m.live_track() == 0
+    let small = ui.Font.sized(11.0, 0)
+    let key = "Chords of ${key_words(m.pads_key())}"
+    write(mut v, key, 12.0, 13.0, 190.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, m.live_words(), 206.0, 14.0, CHORD_PADS_W - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
+    let chords = m.pad_chords()
+    for i in 0..chords.len() {
+        let own = i < OWN_PADS
+        let column = if own { i } else { i - OWN_PADS }
+        let left = 12.0 + column.to_f64() * (CHORD_PAD_W + PAD_GAP)
+        let top = PADS_Y + if own { 0.0 } else { CHORD_PAD_H + PAD_GAP }
+        draw_chord_pad(mut v, m, i, left, top)
+    }
+    write(mut v, "Borrowed from", 338.0, PADS_Y + CHORD_PAD_H + 12.0, 120.0, 14.0, DIM_TEXT, small)
+    write(mut v, "other keys", 338.0, PADS_Y + CHORD_PAD_H + 26.0, 120.0, 14.0, DIM_TEXT, small)
+    draw_sound_button(mut v, m, CHORD_PADS_W)
+    let pad = ui.Insets { left: 12.0, top: (PADS_Y + 2.0 * CHORD_PAD_H + PAD_GAP + 10.0).to_f32(), right: 12.0, bottom: 0.0 }
+    v.col("settings", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad }) { mut v =>
+        v.row("ways", ui.Box { h: px(21.0), gap: 2.0 }) { mut v => for i in 0..PAD_WAYS.len { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+            let (text, w) = PAD_WAYS[i]
+            pad_choice(mut v, "Play the chord: $text", text, x.way.to_u64() == i, w, .Way { way: i.to_u32() })
+        } } }
+        if x.changing { draw_shape(mut v, x.shapes[x.at]) }
+        v.space()
+        v.row("foot", ui.Box { h: px(34.0), gap: 8.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { mut v =>
+            value_button(mut v, "change", "Change the chosen pad", "Change ${m.pad_name(x.at)}", if x.changing { .On } else { .Plain }, 104.0, 24.0, ui.Font.aligned(12.0, 0, .Center), Msg.ChordPads { msg: .Change })
+            button(mut v, "write", "Write as notes", .Plain, 92.0, 24.0, false, Msg.ChordPads { msg: .Write })
+            v.space()
+            if m.last.some && !m.taking() { button(mut v, "keep", "Keep what I just played", .Plain, 140.0, 24.0, false, Msg.KeepPlayed { act: .Ask }) }
+            else if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
+            button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.ChordPads { msg: .Toggle })
+        }
+    }
+}
+
+priv fn draw_chord_pad(mut v: ui.View<Msg>, m: Model, index: u64, left: f64, top: f64) {
+    let held = m.chord_pads.held[index]
+    let chosen = m.chord_pads.at == index
+    let name = m.pad_name(index)
+    let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at("pad", index, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.stack("face", ui.Box { w: px(CHORD_PAD_W), h: px(CHORD_PAD_H) }) { mut v =>
+            block(mut v, 0.0, 0.0, CHORD_PAD_W, CHORD_PAD_H, rgb(if chosen { ON } else { BUTTON_EDGE }))
+            let edge = if chosen { 2.0 } else { 1.0 }
+            block(mut v, edge, edge, CHORD_PAD_W - 2.0 * edge, CHORD_PAD_H - 2.0 * edge, rgb(if held { ON } else { WHITE }))
+            write(mut v, PAD_KEYS[index], 5.0, 4.0, 14.0, 13.0, if held { WHITE } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+            write(mut v, name, 1.0, 19.0, CHORD_PAD_W - 2.0, 17.0, if held { WHITE } else { TEXT }, ui.Font.aligned(if name.len() > 6 { 11.0 } else { 13.0 }, ui.FACE_SEMIBOLD, .Center))
+            let clear = invisible(mut v)
+            v.button_box("press", "Pad ${index + 1}: $name", .Fill, .Fill, clear, Msg.ChordPads { msg: .Tap { index } })
+            v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${if index < OWN_PADS { "In the key" } else { "Borrowed" }}. Key ${PAD_KEYS[index]}")
+            v.on_input(|move e| { pointer(m, e, .ChordPad { index }) })
+        }
+    }
+}
+
+// One of several choices in a row.
+priv fn pad_choice(mut v: ui.View<Msg>, label: str, text: str, on: bool, w: f64, move msg: PadsMsg) {
+    value_button(mut v, "choice", label, text, if on { .On } else { .Plain }, w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.ChordPads { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn draw_shape(mut v: ui.View<Msg>, s: PadShape) {
+    let row = ui.Box { h: px(21.0), gap: 2.0 }
+    for half in 0..2u64 { v.row_ix(half, row) { mut v =>
+        pad_title(mut v, if half == 0 { "Kind" } else { "" })
+        if half == 0 { v.col("own", ui.Box { w: .Hug }) { mut v => pad_choice(mut v, "Kind of the key", "Key", s.kind.is_none(), 33.0, .Shape { shape: PadShape { kind: .None, ..s } }) } }
+        for i in half * 10..half * 10 + 10 { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+            let text = if i == 0 { "major" } else { session.CHORD_KINDS[i] }
+            pad_choice(mut v, "Kind $text", text, s.kind == .Some(i.to_u32()), kind_width(i), .Shape { shape: PadShape { kind: .Some(i.to_u32()), ..s } })
+        } }
+    } }
+    v.row("turns", row) { mut v =>
+        pad_title(mut v, "Order")
+        for i in 0..TURNS.len { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+            pad_choice(mut v, TURNS[i].1, TURNS[i].0, s.turn.to_u64() == i, if i == 0 { 58.0 } else { 38.0 }, .Shape { shape: PadShape { turn: i.to_u32(), ..s } })
+        } }
+    }
+    v.row("widths", row) { mut v =>
+        pad_title(mut v, "Width")
+        for i in 0..WIDTHS.len { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+            pad_choice(mut v, "Width: ${WIDTHS[i]}", WIDTHS[i], s.wide.to_u64() == i, 46.0, .Shape { shape: PadShape { wide: i.to_u32(), ..s } })
+        } }
+        v.col("between", ui.Box { w: px(14.0) }) { _ => () }
+        v.col("bass", ui.Box { w: .Hug }) { mut v => pad_title(mut v, "Bass") }
+        for i in 0..BASSES.len { v.col_ix(10 + i, ui.Box { w: .Hug }) { mut v =>
+            pad_choice(mut v, "Bass: ${BASSES[i]}", BASSES[i], s.bass.to_u64() == i, 46.0, .Shape { shape: PadShape { bass: i.to_u32(), ..s } })
+        } }
+    }
+}
+
+priv fn pad_title(mut v: ui.View<Msg>, text: str) {
+    let style = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0) })
+    v.text_box("title", text, px(40.0), px(16.0), style)
+}
+
+/// A pad went down or up, by whatever plays it. Going down returns what to play: one more than the way to play it, plus 128 times
+/// each key, which is 128 times more for each next one. 0 for nothing.
+@export("app_chord_pad")
+pub fn app_chord_pad(handle: u64, pad: u32, on: bool) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let index = pad.to_u64()
+    if index >= PAD_COUNT || (on && !s.model.chord_pads.on) { return 0.0 }
+    s.model.chord_pads.held[index] = on
+    s.model.stale = true
+    if !on { return 0.0 }
+    s.model.chord_pads.at = index
+    let (sum, place) = (s.model.chord_pads.way.to_f64() + 1.0, 128.0f64)
+    for p in pad_pitches(s.model.pad_chords()[index], s.model.chord_pads.shapes[index]) { sum += p.to_f64() * place; place *= 128.0 }
+    sum
+}

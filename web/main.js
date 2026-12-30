@@ -32,6 +32,7 @@ import { createIdeas } from './ideas.js'
 import { createChordSound } from './chord-sound.js'
 import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
+import { toAudioTime } from './note-input.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { lastBackup, openBackup } from './backup-panel.js'
@@ -172,6 +173,8 @@ const EFFECT = {
   clicks: 194,
   soundNote: 193,
   hearChord: 245,
+  usePads: 246,
+  playPad: 247,
   chooseRecordings: 240,
   zoneJob: 243,
   saveZones: 244,
@@ -699,6 +702,8 @@ clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
+// When it was there, on the audio clock.
+let songSeen = 0
 const finish = createFinish({
   context: audio.context,
   sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
@@ -839,6 +844,17 @@ const livePlay = createLivePlay({
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
+  },
+  chord(pad, on) {
+    const packed = ui.exports.app_chord_pad(ui.handle, pad, on)
+    ui.wake()
+    return packed
+  },
+  song() {
+    // What is heard now, on the clock of the notes, so that a recording has the chords on the beat.
+    const second = Math.max(0, songPosition + (songPlaying ? toAudioTime(audio.context) - songSeen : 0))
+    const [beat = 0, bpm = 120] = pull(ui.exports, Float64Array, (...out) => ui.exports.app_song_place(ui.handle, second, ...out))
+    return { playing: songPlaying, beat, bpm }
   },
   taken: controls.takes,
   onKeys({ octave, velocity }) {
@@ -1360,6 +1376,10 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.usePads: return livePlay.usePads(!!argument)
+    case EFFECT.playPad:
+      audio.resume()
+      return livePlay.playPad(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
@@ -1840,6 +1860,7 @@ function onState(state) {
   songPlaying = playing
   refreshReload()
   songPosition = position
+  songSeen = time
   // The sound is heard a little after it is made.
   film.follow({ position, playing, at: performance.now() }, () => (audio.opened() ? outputDelay(audio.opened()) : 0))
   lastPlayed.song({ time, position, playing })

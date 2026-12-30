@@ -323,6 +323,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Detail => m.grab_detail(t.x, t.y)
                 .File { sample } => .File { sample }
                 .Builtin { index } => .Builtin { index }
+                .ChordPad { index } => .ChordPad { index }
                 .Head { id } => m.grab_head(id, t.y)
                 .Fold { id } => .Fold { id }
                 .Knob { knob } => .Knob { knob }
