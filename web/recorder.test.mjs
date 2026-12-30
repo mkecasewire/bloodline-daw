@@ -522,7 +522,7 @@ test('a silence that may be intended is reported as such', async () => {
   render(BLOCK * 400)
   await recorder.stop()
   assert.equal(problems.length, 1)
-  assert.match(problems[0][0], /completely silent for about 0.2 seconds 1.1 seconds into .* If that was not you/)
+  assert.match(problems[0][0], /completely silent for about 0.2 seconds, 1.1 seconds into .* If that was not you/)
 })
 
 for (const [name, event, text] of [
