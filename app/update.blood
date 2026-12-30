@@ -97,6 +97,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.menu = .None
             m.show_lane(of, mut cmds)
         }
+        .MySound { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_my_sound(move asked, mut cmds)
+            m.prune()
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }

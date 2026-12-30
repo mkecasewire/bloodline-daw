@@ -65,7 +65,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Sound { index } => {
             let .Some(x) = m.song.device(d.device) else { return }
             let kind = x.kind
-            if current_sound(x.to_owned()).is_none() {
+            if m.sound_place(x.to_owned()).is_none() {
                 m.menu = .Instrument { menu: .Confirm { kind, index } }
             } else { apply_sound(mut m, d, kind, index) }
         }
@@ -157,19 +157,20 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
         }
         .Sounds { first } => {
             let .Some(x) = m.song.device(d.device) else { return }
-            let selected = current_sound(x.to_owned())
-            let count = sound_count(kind)
+            let dev = x.to_owned()
+            let selected = m.sound_place(dev)
+            let count = m.sound_total(dev)
             let end = std.num.min(first + 10, count)
-            let rows = end - first + (if first > 0 { 1 } else { 0 }) + (if end < count { 1 } else { 0 })
+            let rows = 2 + end - first + (if first > 0 { 1 } else { 0 }) + (if end < count { 1 } else { 0 })
             let anchor = if !d.instrument { m.w - 222.0 } else if voice_grid(m, kind) { left } else { left + 248.0 }
             panel(mut v, m, anchor, y, 210.0, rows.to_f64() * ITEM_H) { mut v =>
                 if first > 0 { item(mut v, "earlier", "Earlier sounds", 210.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: first - 10 } } }) }
                 for index in first..end { v.col_ix(index.to_u64(), ui.Box {}) { mut v =>
-                    if sound(kind, index) is .Some(p) {
-                        item(mut v, "sound", p.name, 210.0, selected == .Some(index), Msg.Instrument { msg: .Sound { index } })
-                    }
+                    let (name, chosen) = m.sound_at(dev, index)
+                    item(mut v, "sound", name, 210.0, selected == .Some(index), move chosen)
                 } }
                 if end < count { item(mut v, "more", "More sounds", 210.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: end } } }) }
+                sound_commands(mut v, "Save sound…", false, 210.0)
             }
         }
     }
@@ -209,7 +210,7 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
         if m.song.device(d.device) is .Some(x) && voice_grid(m, x.kind) {
-            voice_strip(mut v, x.to_owned())
+            voice_strip(mut v, m, x.to_owned())
             if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
         }
     }
@@ -222,19 +223,20 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     }
     let x = dev.to_owned()
     if voice_grid(m, x.kind) { draw_voice(mut v, m, d, x); return }
-    let selected = current_sound(x)
-    let count = sound_count(x.kind)
-    let here = selected ?? 0
-    let name = if selected.is_some() && sound(x.kind, here) is .Some(p) { p.name } else { "Modified" }
+    let count = m.sound_total(x)
+    let here = m.sound_place(x) ?? 0
+    let name = m.sound_label(x)
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     let pages = rows_of(total, page_size(m, x.kind))
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
-        button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, Msg.Instrument { msg: .Sound { index: (here + count - 1) % count } })
+        let (_, prev) = m.sound_at(x, (here + count - 1) % count)
+        button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, move prev)
         button(mut v, "sound", name, .Field, 154.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
-        button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, Msg.Instrument { msg: .Sound { index: (here + 1) % count } })
+        let (_, next) = m.sound_at(x, (here + 1) % count)
+        button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, move next)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
         if pages > 1 {
             button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
@@ -252,11 +254,10 @@ priv fn voice_grid(m: Model, kind: u32) -> bool { (kind == catalog.SYNTH || kind
 
 priv fn voice_row(m: Model) -> f64 { if m.dock_h() == DOCK_H { CELL_H } else { 31.0 } }
 
-priv fn voice_strip(mut v: ui.View<Msg>, x: session.Device) {
-    let selected = current_sound(x)
-    let here = selected ?? 0
-    let count = sound_count(x.kind)
-    let name = if selected.is_some() && sound(x.kind, here) is .Some(p) { p.name } else { "Modified" }
+priv fn voice_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let here = m.sound_place(x) ?? 0
+    let count = m.sound_total(x)
+    let name = m.sound_label(x)
     v.col("controls", ui.Box { pad: ui.Insets.all(8.0), h: .Fill, gap: 6.0 }) { mut v =>
         v.row("kind", ui.Box { h: px(23.0), gap: 6.0 }) { mut v =>
             button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Plain, 142.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -267,8 +268,10 @@ priv fn voice_strip(mut v: ui.View<Msg>, x: session.Device) {
         }
         button(mut v, "sound", name, .Field, 192.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         v.row("step", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
-            button(mut v, "prev", "Previous", .Plain, 94.0, 23.0, false, Msg.Instrument { msg: .Sound { index: (here + count - 1) % count } })
-            button(mut v, "next", "Next", .Plain, 94.0, 23.0, false, Msg.Instrument { msg: .Sound { index: (here + 1) % count } })
+            let (_, prev) = m.sound_at(x, (here + count - 1) % count)
+            button(mut v, "prev", "Previous", .Plain, 94.0, 23.0, false, move prev)
+            let (_, next) = m.sound_at(x, (here + 1) % count)
+            button(mut v, "next", "Next", .Plain, 94.0, 23.0, false, move next)
         }
         if x.kind == catalog.SYNTH {
             let pulse = x.params[0] == 1.0 || x.params[1] == 1.0

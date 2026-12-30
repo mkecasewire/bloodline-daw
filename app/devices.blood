@@ -488,8 +488,9 @@ priv fn draw_chain(mut v: ui.View<Msg>, m: Model, d: Dock, chain: [session.Devic
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
-        v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-            write(mut v, "Chain ${chain.len()} / ${session.MAX_EFFECTS}", 9.0, 10.0, 120.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            write(mut v, "Chain ${chain.len()} / ${session.MAX_EFFECTS}", 9.0, 10.0, 74.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            button(mut v, "sounds", "Chains", .Plain, 54.0, 23.0, false, Msg.Open { menu: .MySounds { view: .List { chain: true, first: 0 } } })
             button(mut v, "add", "+ Add", .Plain, 54.0, 23.0, false, Msg.Open { menu: .AddEffect })
             v.describe(0, "Add an effect")
         }
@@ -561,6 +562,8 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             button(mut v, "on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
             button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
         }
+        // An effect with built-in sounds has them in the same list, above.
+        if catalog.preset_count(x.kind) == 0 { effect_sound(mut v, m, x) }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     draw_fields(mut v, m, d, x)
