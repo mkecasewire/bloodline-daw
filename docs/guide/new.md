@@ -48,6 +48,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Turn what is open with the knobs of your controller.** Turn eight knobs once, and from then on they move the main settings of the
   instrument or effect in front of you. Numbers in the panel show which knob does what.
   [Knobs of a controller follow the open panel…](app) Read more in [Play an instrument](playing.md).
+- **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with the pointer, the
+  number keys or a MIDI keyboard, at once, strummed or in a rhythm, and drag a pad onto a track to write it. [Chord pads](app)
+  Read more in [Play an instrument](playing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

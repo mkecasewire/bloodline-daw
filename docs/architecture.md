@@ -838,6 +838,18 @@ While one does (`bl_mixes_live`), these are mixed live, and what reaches such a 
   third gap adds two blocks to the way, up to 24.
 - Lanes of the plugins go along, read where the sound left the timeline.
 
+### Chord pads
+
+`app/chord_pads.blood` has the panel: twelve pads with the seven chords of the song's key (`session.key_chords`) and five borrowed ones.
+A pad's kind, order, width and bass, and the way to play, belong to the panel and not to the project. Without a key in the song, the pads keep
+the likeliest one of when the panel opened.
+
+`web/chord-pads.js` plays them, inside `web/live-play.js`. Request 246 opens or closes the pads for the number keys and for MIDI keyboards, whose
+white keys are the chords of the key and black ones the borrowed chords. Request 247 is the pointer: the number of a pad from 1 holds it,
+0 lets go, and 100 more plays it for a moment. All of these ask `app_chord_pad` for the keys and send ordinary played notes, so the
+recorder, "Keep what I just played", step entry and the effects on notes know nothing of pads. What holds a pad remembers the keys it began, and ends
+those. A rhythm starts chords on the beats that are heard, so a recording has them on the grid.
+
 ### Hearing the input
 
 `bl_input` gives the sound of an input to the next `bl_render`, which adds it to the track that `bl_hear` chose for that
@@ -1172,6 +1184,7 @@ app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that tr
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
+app_chord_pad(h, pad: u32, on: bool) -> f64      a chord pad (from 0) went down or up; going down returns its way to play from 1, plus 128 times each key, each next one 128 times more
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
 app_live_fingers(h) -> bool                      whether the instrument played by hand bends each note on its own
 app_finger_mode(h, mode: u32) -> bool            how fingers of a MIDI keyboard are told apart: 0 found by themselves, 1 always, 2 never; request `260` hands over a new choice

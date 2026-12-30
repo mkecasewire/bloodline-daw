@@ -215,6 +215,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "MIDI keyboard: find fingers that bend their own note (MPE)", msg: .Live { msg: .Fingers { mode: 0 } } },
         Command { name: "MIDI keyboard: always bend each note on its own (MPE)", msg: .Live { msg: .Fingers { mode: 1 } } },
         Command { name: "MIDI keyboard: bend all notes together", msg: .Live { msg: .Fingers { mode: 2 } } },
+        Command { name: "Chord pads", msg: .ChordPads { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Video", msg: .Video },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },

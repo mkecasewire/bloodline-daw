@@ -50,6 +50,28 @@ Bloodline tries to reconnect when you reload if the browser still allows access.
 Use Chrome, Edge or Firefox for MIDI. Safari does not support it. Firefox may first ask to add a
 permission for this site: allow that, and then MIDI itself.
 
+## Play chords with one key
+
+Open the project menu and choose **Play and write › Chord pads**. Hold a pad, and its chord sounds on the selected track.
+The seven pads at the top have the chords of the song's key. The five below are borrowed from other keys, for a surprise.
+Choose the key with **Key of the song…** in the command search (**Ctrl+K**). Without one, the pads use the key that fits your notes best.
+
+| To play | Use |
+| --- | --- |
+| The chords of the key | **1** to **7**, or the white keys of a MIDI keyboard from C to B |
+| The borrowed chords | **8**, **9**, **0**, **-** and **=**, or the black keys |
+
+While the panel is open, a MIDI keyboard plays only pads. Close it with **Close** or **Esc** to play single notes again.
+
+- **At once** starts all notes together, and **Strummed** one shortly after the other. **Every beat**, **Twice a beat** and **Off the beat**
+  repeat the chord in time with the song while you hold the pad.
+- **Change** opens the settings of the pad you played last: the **Kind** of chord, the **Order** of its notes, how wide apart they are,
+  and a **Bass** note below. **Nearest** keeps all pads close to each other, so changes sound smooth.
+- Drag a pad onto a track with an instrument to write one bar of it. Elsewhere on the lanes it gets a new track with a synth.
+  **Write as notes** does the same at the start marker.
+
+Chords record like other notes, and **Keep what I just played** knows them too. The settings of the pads are not saved with the song.
+
 ## Turn the sound with your knobs
 
 If your keyboard or controller has knobs, they can move whatever is open, without assigning each one.

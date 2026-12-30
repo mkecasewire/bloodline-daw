@@ -163,6 +163,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Detail => m.grab_detail(t.x, t.y)
         .File { sample } => .File { sample }
         .Builtin { index } => .Builtin { index }
+        .ChordPad { index } => .ChordPad { index }
         .Head { id } => m.grab_head(id, t.y)
         .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
@@ -225,7 +226,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
         copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
-        at: t, entered: !(grab is .File { .. } | .Builtin { .. })
+        at: t, entered: !(grab is .File { .. } | .Builtin { .. } | .ChordPad { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: if grab is .InstrumentEdge { m.editor_h() } else { m.notes_h() }, end: m.end()
         steps: if grab is .Steps { m.open_steps() } else if grab is .Pattern { id, ways } { m.pattern_steps(id, ways) } else if grab is .NotePattern { m.open_pattern(t) } else { [] }
     })
@@ -236,6 +237,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
+        .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .Pattern { .. } | .NotePattern | .Steps => drag_to(mut m, t)
@@ -280,6 +282,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
 priv fn apply(mut m: Model, d: Drag, t: Touch) {
     let by = m.beat_at(t.x) - d.beat
     match d.grab {
+        .ChordPad { .. } => if !m.over_pads(t.x, t.y) { m.lift_chord_pad() }
         .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else if !clip_to_sampler(m, d, t) { move_clips(mut m, d, clip, t) }
         .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {
@@ -452,7 +455,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     let .Some(d) = m.drag else { return (m.left, m.top) }
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
-        .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .Cell { .. } => (true, true)
+        .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .ChordPad { .. } | .Cell { .. } => (true, true)
         .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
@@ -618,6 +621,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
 priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    if d.grab is .ChordPad { .. } { m.lift_chord_pad() }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
@@ -640,6 +644,7 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Cell { .. } { m.reveal_picked() }
         if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
         if d.grab is .Builtin { index } { m.drop_builtin(d, index) }
+        if d.grab is .ChordPad { index } { m.drop_pad(d, index) }
         return
     }
     m.song.cancel()
@@ -713,6 +718,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     m.song.cancel()
+    if d.grab is .ChordPad { .. } { m.lift_chord_pad() }
     m.drop_moves()
     m.picked = d.picked
     if d.grab is .Chord { .. } | .ChordEdge { .. } { m.chords.picked = m.chords.held.clone() }
