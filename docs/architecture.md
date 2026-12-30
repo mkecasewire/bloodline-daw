@@ -901,6 +901,21 @@ map `[0, 0, dur, dur * ratio]`. The panel and worker enforce the same limits. Pi
 `ratio * 2^(semitones / 12)` must be between 0.25 and 4, and neither end of the map can exceed 200 million
 frames. The new recording starts at offset zero and the clip keeps its position in the song.
 
+### Web effects on a clip
+
+`app/plugins.blood` lists the five approved DaisySP effects for one audio clip. These use the clip tool
+panel and requests 67–69. They run independently of VST3 and the live device chain. Changing a setting
+cancels the old job. Apply keeps the source and adds an ordinary recording with no plugin dependency.
+
+`web/effects/collection.js` fixes the revision, sizes, SHA-256 digests, parameters and math imports.
+`web/effects/worker.js` fetches only the selected local module. The shared runner in `web/web-effects.js`
+checks the bytes before compilation, validates settings and audio and stops a worker after five seconds
+without progress. The approved binaries have a fixed two-page memory and a different interface from
+Faust, so the runner uses `web/effects/daisy.js` for compilation and rendering. Each channel starts
+with a fresh instance at the clip boundary and ends at the end of the clip, including the resonator.
+A timeout, a different file or unsafe output fails the job before Apply can import a recording.
+The [collection notes](design/web-plugins-collection.md) give the exact build recipe and credits.
+
 ## Finishing a mix
 
 "Finish for release" (`app/finish.blood`) works on what an export would hold, and leaves the project alone.
