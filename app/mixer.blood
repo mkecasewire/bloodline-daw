@@ -339,7 +339,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                         2 => "Return"
                         _ => two_digits([x.id for x in p.tracks[0..ix + 1] if x.kind == session.TRACK].len())
                     }
-                    if narrow { write(mut v, t.name, 3.0, 5.0, w - 5.0, 14.0, TEXT, ui.Font.sized(10.0, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
+                    if narrow { write(mut v, t.name, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
                     else {
                         title(mut v, t.name, "", w, chosen)
                         v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
