@@ -36,6 +36,8 @@ pub enum Area {
     Pattern { id: u32, ways: bool }
     /// The steps in the panel of a motion.
     Steps
+    /// The grid of the step pattern.
+    NotePattern
     /// The strip above the note editor.
     NotesEdge
     /// The line with the chords.
@@ -92,6 +94,7 @@ pub enum Grab {
     Band { id: u32, band: u64 }
     Pattern { id: u32, ways: bool }
     Steps
+    NotePattern
     /// A chord by its first beat, one of its ends, and the line beside them.
     Chord { beat: f64 }
     ChordEdge { beat: f64, right: bool }
@@ -144,7 +147,7 @@ pub struct Drag {
     pub heights: Map<u32, Height>
     pub notes_h: f64 = 0.0
     pub end: f64
-    /// The steps of a motion as drawn so far.
+    /// The steps of a motion or a pattern as drawn so far.
     pub steps: Vec<f64> = []
 }
 
