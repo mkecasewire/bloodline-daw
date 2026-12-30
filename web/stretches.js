@@ -53,8 +53,8 @@ export function stretchRows(words) {
 // How long the engine keeps audio that the project no longer uses: a cell of the launcher plays its old window to the end.
 const KEEP_MS = 30000
 
-const progressKey = ({ source, change: { speed, semitones, from, dur, loop } }) =>
-  `stretch:${source}:${speed}:${semitones}:${from}:${dur}:${loop ? 1 : 0}`
+const progressKey = ({ sourceKey, source, change: { speed, semitones, from, dur, loop } }) =>
+  `stretch:${sourceKey}:${source}:${speed}:${semitones}:${from}:${dur}:${loop ? 1 : 0}`
 
 /**
  * `app` has `ready()`, the ids of the stretched audio in the project, and `next()`, what to make as
@@ -123,6 +123,7 @@ export function createStretches({
   }
 
   function dropJobLru(job) {
+    if (!job.key) return
     const prefix = `${job.key}#`
     for (const [cKey, entry] of [...chunkLru.entries()]) {
       if (cKey.startsWith(prefix)) {
@@ -420,9 +421,37 @@ export function createStretches({
     }
   }
 
+  async function fingerprintSource(job) {
+    const n = job.sourceFrames
+    const take = Math.min(64, n)
+    const spots = n <= take * 3 ? [0] : [0, Math.floor(n / 2), n - take]
+    let h = 0x811c9dc5
+    const mix = (x) => {
+      h = Math.imul(h ^ (x | 0), 0x01000193) >>> 0
+    }
+    mix(job.rate)
+    mix(job.sides)
+    mix(n)
+    const view = new Float32Array(1)
+    const bits = new Int32Array(view.buffer)
+    for (const at of spots) {
+      const len = n <= take * 3 ? n : take
+      const part = await sourceSlice(job, at, len)
+      for (const side of part) {
+        for (let i = 0; i < side.length; i++) {
+          view[0] = side[i]
+          mix(bits[0])
+        }
+      }
+    }
+    const song = store.song?.()
+    return `${song ?? ''}:${h.toString(16).padStart(8, '0')}`
+  }
+
   async function open(job) {
     const module = await wasm()
     job.module = module
+    let sourceKey = null
     if (store.sampleInfo && store.sampleRange) {
       const info = await store.sampleInfo(job.source)
       if (!info) throw Error('its recording is missing from storage')
@@ -431,6 +460,10 @@ export function createStretches({
       job.sides = info.channels
       job.partStart = start
       job.sourceFrames = count
+      if (info.key !== undefined) {
+        const song = store.song?.()
+        sourceKey = song !== undefined ? `${song}:${info.key}` : info.key
+      }
       if (info.format === 'flac') {
         // Unpack FLAC once for the lifetime of this job rather than per step.
         const sample = await store.sample(job.source)
@@ -458,6 +491,11 @@ export function createStretches({
         ? sample.channels.map((data) => data.slice(start, start + count))
         : sample.channels
     }
+    if (gone(job)) return
+    if (sourceKey === null) sourceKey = await fingerprintSource(job)
+    if (gone(job)) return
+    job.key = progressKey({ sourceKey, source: job.source, change: job.change })
+    jobByKey.set(job.key, job)
     job.opened = true
     if (job.change.loop) return
     // As stretch.wasm counts them.
@@ -544,7 +582,8 @@ export function createStretches({
     const { frames } = job
     const earlyBytes = frames * sides * 4
     const earlyFits = !cache || earlyBytes <= maxBytes
-    if (!job.early && !ended && earlyFits && frames > LONG_S * rate && !job.covered && rate === audio.sampleRate?.()) {
+    const hasLargeEarly = [...jobs.values()].some((other) => other !== job && other.early && other.frames * other.sides * 4 > maxBytes)
+    if (!job.early && !ended && (earlyFits || !hasLargeEarly) && frames > LONG_S * rate && !job.covered && rate === audio.sampleRate?.()) {
       job.early = true
       startEarly(job)
     }
@@ -619,12 +658,13 @@ export function createStretches({
       part.forEach((data, side) => channels[side].set(data, a))
     }
     const fadeLen = Math.round(CATCHUP_FADE_S * rate)
-    for (let at = 0; at < frames; at += FILL) {
+    const fillStep = cache ? STEP : FILL
+    for (let at = 0; at < frames; at += fillStep) {
       await breathe()
       if (gone(job) || job.finished) return
       for (const [a, b] of missing(job)) {
         const start = Math.max(a, at)
-        const stop = Math.min(b, at + FILL)
+        const stop = Math.min(b, at + fillStep)
         if (stop <= start) continue
         const fill = await resampleSlice(job, start, stop - start)
         if (gone(job) || job.finished) return
@@ -666,19 +706,43 @@ export function createStretches({
     const { id, rate, sides, frames } = job
     job.finished = true
     job.partChannels = null
-    // If the store supports chunked writes, avoid ever assembling the full recording in RAM.
-    if (store.putSampleChunks && !job.started) {
-      await store.putSampleChunks(id, {
+    const dropKey = () => {
+      if (job.key && jobByKey.get(job.key) === job) jobByKey.delete(job.key)
+      dropJobLru(job)
+    }
+    // If the store supports chunked writes, avoid assembling a second full recording in RAM.
+    if (store.putSampleChunks) {
+      jobs.delete(id)
+      // Name the audio in the project before writing to the store, so an autosave during the write keeps it.
+      if (!app.done(id, frames)) {
+        dropKey()
+        if (cache?.dropChunks && job.key) cache.dropChunks(job.key).catch(() => {})
+        return forgetAudio(id)
+      }
+      known.add(id)
+      if (job.started) {
+        if (audio.sampleRate?.() !== rate) {
+          audio.dropSample(id)
+          fresh.delete(id)
+        } else if (job.catchupTail && job.catchupAt !== undefined) {
+          audio.patch(id, job.catchupAt, job.catchupTail)
+          job.catchupTail = null
+          job.catchupAt = undefined
+        }
+      }
+      const stored = await store.putSampleChunks(id, {
         rate, sides, frames, chunkFrames: CHUNK_FRAMES,
         readChunk: (idx) => loadChunk(job, idx),
       })
-      if (gone(job)) return
-      jobs.delete(id)
-      jobByKey.delete(job.key)
-      dropJobLru(job)
-      if (!app.done(id, frames)) return forgetAudio(id)
-      known.add(id)
-      if (cache?.dropChunks) cache.dropChunks(job.key).catch(() => {})
+      dropKey()
+      if (stored === false && !store.has(id)) {
+        app.drop(id)
+        known.delete(id)
+        if (cache?.dropChunks && job.key) cache.dropChunks(job.key).catch(() => {})
+        return forgetAudio(id)
+      }
+      fresh.delete(id)
+      if (cache?.dropChunks && job.key) cache.dropChunks(job.key).catch(() => {})
       await audio.provide(id)
       sync()
       return
@@ -691,14 +755,13 @@ export function createStretches({
     await audio.provide(id)
     if (gone(job)) return
     jobs.delete(id)
-    jobByKey.delete(job.key)
-    dropJobLru(job)
+    dropKey()
     if (!app.done(id, frames)) return forgetAudio(id)
     known.add(id)
     // Now that the project names it: a save forgets audio that it does not.
     store.putSample(id, whole).finally(() => {
       fresh.delete(id)
-      if (cache?.dropChunks) cache.dropChunks(job.key).catch(() => {})
+      if (cache?.dropChunks && job.key) cache.dropChunks(job.key).catch(() => {})
     })
     // The page may be in the background, where nothing else asks for more.
     sync()
@@ -712,7 +775,7 @@ export function createStretches({
     endRun(job)
     job.partChannels = null
     jobs.delete(job.id)
-    jobByKey.delete(job.key)
+    if (job.key && jobByKey.get(job.key) === job) jobByKey.delete(job.key)
     dropJobLru(job)
     forgetAudio(job.id)
   }
@@ -736,14 +799,13 @@ export function createStretches({
       if (!jobs.has(id)) {
         const change = { speed, semitones, from, dur, loop: !!dur && !part }
         const job = {
-          id, source: sample, change, key: progressKey({ source: sample, change }),
+          id, source: sample, change, key: null,
           done: [], tails: new Map(), blended: new Set(), persistedChunks: new Set(),
           frames: 0, rate: 0, sides: 0, partStart: 0, sourceFrames: 0,
           partChannels: null, opened: false, persistFailed: false,
           run: null, catchupTail: null, catchupAt: undefined,
         }
         jobs.set(id, job)
-        jobByKey.set(job.key, job)
       }
       Object.assign(jobs.get(id), { at, wait, covered })
     }

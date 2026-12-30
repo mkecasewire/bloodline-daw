@@ -487,3 +487,310 @@ test('end-to-end with real openStore and openRenders on a 5-min stereo recording
   assert.ok(report.maxPutBytesMB <= 4.0, `expected <= 4 MB per put, got ${report.maxPutBytesMB} MB`)
   console.log('E2E 5-min stereo stats:', report)
 })
+
+test('autosave during putSampleChunks preserves the finished audio', async () => {
+  const savedIDB = globalThis.indexedDB
+  const savedNav = globalThis.navigator
+  const { indexedDB, dbs } = makeMockIndexedDB()
+  globalThis.indexedDB = indexedDB
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { locks: { async request(_n, _o, take) { return take() } } },
+    configurable: true,
+  })
+  try {
+    const rate = 48000
+    const frames = PIECE + 4096
+    const src = new Float32Array(frames).fill(0.25)
+    const messages = []
+    const store = await openStore((m) => messages.push(m))
+    const projectJson = (renders) => new TextEncoder().encode(JSON.stringify({ samples: [{ id: 1 }], renders }))
+    await store.putSample(1, { rate, channels: [src] })
+    await store.saveProject(projectJson([]))
+
+    let renderIds = []
+    const ready = []
+    const rows = [{
+      id: 100, sample: 1, speed: 1.0, semitones: 0,
+      from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
+    }]
+    let savePromise
+    const origPutSampleChunks = store.putSampleChunks
+    const wrappedStore = {
+      ...store,
+      putSampleChunks(id, opts) {
+        const p = origPutSampleChunks.call(store, id, opts)
+        // Simulate an autosave firing immediately while putSampleChunks is in flight.
+        savePromise = store.saveProject(projectJson(renderIds.map((r) => ({ id: r }))))
+        return p
+      },
+    }
+    const provided = []
+    const stretches = createStretches({
+      app: {
+        ready: () => ready,
+        next: () => rows,
+        started() {},
+        done: (id) => {
+          rows.length = 0
+          ready.push(id)
+          renderIds = [id]
+          return true
+        },
+        drop() {},
+      },
+      store: wrappedStore,
+      audio: { sampleRate: () => rate, provide: async (id) => { provided.push(id) }, dropSample() {}, patch() {} },
+      report: (m) => messages.push(m),
+      later: () => {},
+      room: () => 1,
+      wasm: async () => null,
+      work: () => ({ step: async (ch) => ch.map((c) => c.slice()), stop() {} }),
+    })
+
+    await stretches.settled()
+    await savePromise
+    assert.equal(store.has(100), true, 'finished audio must stay registered in store after autosave')
+    const kept = await store.sample(100)
+    assert.ok(kept, 'finished audio must still be readable from store after autosave')
+    assert.equal(kept.channels[0].length, frames)
+    assert.ok(Math.abs(kept.channels[0][0] - 0.25) < 1e-6)
+    assert.ok(Math.abs(kept.channels[0][frames - 1] - 0.25) < 1e-6)
+    assert.ok(provided.includes(100))
+    assert.ok(dbs.get('bloodline').stores.get('samples').size > 0)
+    assert.deepEqual(messages, [])
+  } finally {
+    globalThis.indexedDB = savedIDB
+    Object.defineProperty(globalThis, 'navigator', { value: savedNav, configurable: true })
+  }
+})
+
+test('full disk during putSampleChunks keeps finished audio playable in unsaved', async () => {
+  const savedIDB = globalThis.indexedDB
+  const savedNav = globalThis.navigator
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { locks: { async request(_n, _o, take) { return take() } } },
+    configurable: true,
+  })
+  try {
+    const rate = 48000
+    // Directly verify openStore on a DB where samples.put throws QuotaExceededError.
+    const quota = makeMockIndexedDB()
+    const origOpen = quota.indexedDB.open.bind(quota.indexedDB)
+    let blockSamplePut = false
+    quota.indexedDB.open = (...args) => {
+      const req = origOpen(...args)
+      const origSuccess = () => req.onsuccess
+      Object.defineProperty(req, 'onsuccess', {
+        set(fn) {
+          this._on = (ev) => {
+            const dbRef = req.result
+            const baseTx = dbRef.transaction.bind(dbRef)
+            dbRef.transaction = (names, mode) => {
+              const tx = baseTx(names, mode)
+              const baseStore = tx.objectStore.bind(tx)
+              tx.objectStore = (n) => {
+                const s = baseStore(n)
+                if (!blockSamplePut || mode !== 'readwrite' || n !== 'samples') return s
+                return {
+                  ...s,
+                  put: () => {
+                    const err = Object.assign(new Error('Quota exceeded'), { name: 'QuotaExceededError' })
+                    tx.error = err
+                    const r = { result: undefined, error: err, onsuccess: null, onerror: null }
+                    queueMicrotask(() => { r.onerror?.({ target: r }); tx.onabort?.({ target: tx }) })
+                    return r
+                  },
+                }
+              }
+              return tx
+            }
+            fn(ev)
+          }
+        },
+        get() { return this._on ?? origSuccess() },
+      })
+      return req
+    }
+    globalThis.indexedDB = quota.indexedDB
+    const qMessages = []
+    const qStore = await openStore((m) => qMessages.push(m))
+    blockSamplePut = true
+    for (const [id, frames, value] of [[301, 4096, 0.35], [302, PIECE + 4096, 0.7]]) {
+      const ok = await qStore.putSampleChunks(id, {
+        rate,
+        sides: 1,
+        frames,
+        chunkFrames: 1 << 16,
+        readChunk: async (idx) => {
+          const start = idx * (1 << 16)
+          const len = Math.min(1 << 16, frames - start)
+          return [new Float32Array(len).fill(value)]
+        },
+      })
+      assert.equal(ok, true, `sample ${id} should remain available in unsaved`)
+      assert.equal(qStore.has(id), true, `store.has(${id}) should be true after quota failure`)
+      const playable = await qStore.sample(id)
+      assert.ok(playable, `store.sample(${id}) should return playable audio after quota failure`)
+      assert.equal(playable.channels[0].length, frames)
+      assert.ok(Math.abs(playable.channels[0][0] - value) < 1e-6)
+      assert.ok(Math.abs(playable.channels[0][frames - 1] - value) < 1e-6)
+    }
+    assert.ok(qMessages.length >= 2, 'quota failures should be reported')
+  } finally {
+    globalThis.indexedDB = savedIDB
+    Object.defineProperty(globalThis, 'navigator', { value: savedNav, configurable: true })
+  }
+})
+
+test('progress from song A does not leak into song B with the same sample id and length', async () => {
+  const rate = 48000
+  const frames = 655360 // 10 chunks of 65536
+  const songAData = new Float32Array(frames).fill(0.5)
+  const songBData = new Float32Array(frames).fill(-0.5)
+
+  const progress = new Map()
+  const chunks = new Map()
+  const cache = {
+    getProgress: async (k) => progress.get(k),
+    putProgress: async (k, v) => { progress.set(k, v); return true },
+    getChunk: async (k, idx) => chunks.get(`${k}#${idx}`),
+    putChunk: async (k, idx, ch) => { chunks.set(`${k}#${idx}`, ch.map((c) => c.slice())); return true },
+    dropChunks: async (k) => {
+      progress.delete(k)
+      for (const ck of [...chunks.keys()]) if (ck.startsWith(`${k}#`)) chunks.delete(ck)
+    },
+  }
+
+  // Start song A with sample id 1 and stop halfway (after 5 steps).
+  let stepsA = 0
+  let resolveStopA
+  const stopA = new Promise((r) => { resolveStopA = r })
+  const rowsA = [{
+    id: 100, sample: 1, speed: 1.0, semitones: 0,
+    from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
+  }]
+  const stretchesA = createStretches({
+    app: { ready: () => [], next: () => rowsA, started() {}, done: () => true, drop() {} },
+    store: {
+      song: () => 1,
+      has: () => true,
+      sampleInfo: async () => ({ rate, channels: 1, frames, key: 'audio:1:1' }),
+      sampleRange: async (_id, from, count) => ({ rate, channels: [songAData.slice(from, from + count)] }),
+      sample: async () => ({ rate, channels: [songAData] }),
+      putSampleChunks: async () => true,
+    },
+    cache,
+    audio: { sampleRate: () => rate, provide: async () => {}, dropSample() {}, patch() {} },
+    report: assert.fail,
+    later: () => {},
+    room: () => 1,
+    wasm: async () => null,
+    work: () => ({
+      step: async (ch) => {
+        stepsA++
+        if (stepsA === 5) {
+          rowsA.length = 0
+          resolveStopA()
+        }
+        return ch.map((c) => c.slice())
+      },
+      stop() {},
+    }),
+  })
+  stretchesA.sync()
+  await stopA
+  stretchesA.forget()
+  assert.ok(progress.size >= 1, 'song A saved partial progress')
+  assert.ok(chunks.size >= 1, 'song A saved partial chunks')
+
+  // Open song B with the exact same sample id (1) and exact same frame length (655360).
+  const outB = new Float32Array(frames)
+  const rowsB = [{
+    id: 100, sample: 1, speed: 1.0, semitones: 0,
+    from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
+  }]
+  const stretchesB = createStretches({
+    app: { ready: () => [], next: () => rowsB, started() {}, done: () => { rowsB.length = 0; return true }, drop() {} },
+    store: {
+      song: () => 2,
+      has: () => true,
+      sampleInfo: async () => ({ rate, channels: 1, frames, key: 'audio:2:1:1' }),
+      sampleRange: async (_id, from, count) => ({ rate, channels: [songBData.slice(from, from + count)] }),
+      sample: async () => ({ rate, channels: [songBData] }),
+      putSampleChunks: async (_id, { chunkFrames, readChunk }) => {
+        for (let at = 0, idx = 0; at < frames; at += chunkFrames, idx++) {
+          const ch = await readChunk(idx)
+          outB.set(ch[0], at)
+        }
+        return true
+      },
+    },
+    cache,
+    audio: { sampleRate: () => rate, provide: async () => {}, dropSample() {}, patch() {} },
+    report: assert.fail,
+    later: () => {},
+    room: () => 1,
+    wasm: async () => null,
+    work: () => ({ step: async (ch) => ch.map((c) => c.slice()), stop() {} }),
+  })
+  await stretchesB.settled()
+
+  let fromSongA = 0
+  for (let i = 0; i < outB.length; i++) if (outB[i] > 0) fromSongA++
+  assert.equal(fromSongA, 0, `song B must contain ZERO frames from song A, got ${fromSongA}`)
+})
+
+test('a 5-minute recording larger than maxBytes still calls started early before finishing', async () => {
+  const rate = 48000
+  const frames = rate * 60 * 5 // ~115 MB stereo, much larger than 16 MB maxBytes
+  let startedBeforeDone = false
+  let doneCalled = false
+  const rows = [{
+    id: 500, sample: 1, speed: 1.0, semitones: 0,
+    from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, heard: 1, silent: 0,
+  }]
+  const stretches = createStretches({
+    app: {
+      ready: () => [],
+      next: () => rows,
+      started: (id, total) => {
+        assert.equal(id, 500)
+        assert.equal(total, frames)
+        if (!doneCalled) startedBeforeDone = true
+      },
+      done: () => { doneCalled = true; rows.length = 0; return true },
+      drop() {},
+    },
+    store: {
+      has: () => true,
+      sampleInfo: async () => ({ rate, channels: 2, frames, key: 'audio:1:1' }),
+      sampleRange: async (_id, _from, count) => ({ rate, channels: [new Float32Array(count), new Float32Array(count)] }),
+      sample: async () => { throw Error('whole sample should not be read') },
+      putSampleChunks: async () => true,
+    },
+    cache: {
+      getProgress: async () => undefined,
+      putProgress: async () => true,
+      getChunk: async () => undefined,
+      putChunk: async () => true,
+      dropChunks: async () => {},
+    },
+    maxBytes: 16 * 1024 * 1024,
+    audio: { sampleRate: () => rate, provide: async () => {}, dropSample() {}, patch() {} },
+    report: assert.fail,
+    later: () => {},
+    room: () => 1,
+    wasm: async () => null,
+    work: () => ({
+      step: async (ch) => {
+        await new Promise((r) => setTimeout(r, 1))
+        return ch.map((c) => c.slice())
+      },
+      stop() {},
+    }),
+  })
+  await stretches.settled()
+  assert.equal(doneCalled, true)
+  assert.equal(startedBeforeDone, true, '5-min recording must call started() before done()')
+})
+

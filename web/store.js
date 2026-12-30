@@ -1134,48 +1134,59 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     cutOff: () => cut,
 
     /** Stage a sample from chunks without assembling the whole recording in memory. */
-    putSampleChunks: (id, { rate, sides, frames, chunkFrames, readChunk }) => enqueue(async () => {
-      if (!writable || !db) {
-        const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
-        unsaved.set(id, { rate, channels })
-        return
-      }
-      if (frames <= PIECE) {
-        const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+    putSampleChunks(id, { rate, sides, frames, chunkFrames, readChunk }) {
+      const mine = turn
+      return enqueue(async () => {
+        if (mine !== turn) return false
+        if (!writable || !db) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          unsaved.set(id, { rate, channels })
+          return true
+        }
+        if (frames <= PIECE) {
+          const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+          try {
+            const key = await write((next, versions, projects, samples) => stage(next, samples, id, { rate, channels }))
+            unsaved.delete(id)
+            converter?.schedule([key])
+          } catch (error) {
+            unsaved.set(id, { rate, channels })
+            report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          }
+          return true
+        }
+        const key = audioKey({ revision: history.revision + 1 }, id)
+        const written = []
         try {
-          const key = await write((next, versions, projects, samples) => stage(next, samples, id, { rate, channels }))
-          unsaved.delete(id)
-          converter?.schedule([key])
-        } catch (error) {
-          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
-        }
-        return
-      }
-      const key = audioKey({ revision: history.revision + 1 }, id)
-      const written = []
-      try {
-        for (let at = 0; at < frames; at += PIECE) {
-          const piece = await assemblePiece(sides, frames, chunkFrames, readChunk, at, Math.min(PIECE, frames - at))
-          await transaction(db, 'readwrite', (_, samples) => {
-            samples.put(piece, [key, at])
+          for (let at = 0; at < frames; at += PIECE) {
+            const piece = await assemblePiece(sides, frames, chunkFrames, readChunk, at, Math.min(PIECE, frames - at))
+            await transaction(db, 'readwrite', (_, samples) => {
+              samples.put(piece, [key, at])
+            })
+            written.push(at)
+          }
+          await write((next, versions, projects, samples) => {
+            samples.put({ rate, frames, count: sides }, key)
+            next.staged.set(id, key)
+            return key
           })
-          written.push(at)
+          unsaved.delete(id)
+          return true
+        } catch (error) {
+          if (written.length) {
+            await transaction(db, 'readwrite', (_, samples) => {
+              for (const at of written) samples.delete([key, at])
+            }).catch(() => {})
+          }
+          try {
+            const channels = await assemblePiece(sides, frames, chunkFrames, readChunk, 0, frames)
+            unsaved.set(id, { rate, channels })
+          } catch {}
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+          return unsaved.has(id)
         }
-        await write((next, versions, projects, samples) => {
-          samples.put({ rate, frames, count: sides }, key)
-          next.staged.set(id, key)
-          return key
-        })
-        unsaved.delete(id)
-      } catch (error) {
-        if (written.length) {
-          await transaction(db, 'readwrite', (_, samples) => {
-            for (const at of written) samples.delete([key, at])
-          }).catch(() => {})
-        }
-        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
-      }
-    }),
+      })
+    },
 
     writable: () => writable,
     protect() { writable = false },
