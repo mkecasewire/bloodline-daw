@@ -293,12 +293,12 @@ priv fn Model.grid_action(mut m: Model) {
     }
 }
 
-priv fn Model.place_at(m: Model, p: GridPos) -> Option<Place> {
+pub fn Model.place_at(m: Model, p: GridPos) -> Option<Place> {
     if !m.launch.grid.valid(p) { return .None }
     .Some(Place { row: m.launch.grid.rows[p.row].id, track: m.launch.grid.tracks[p.col].id })
 }
 
-priv fn Model.cursor_place(m: Model) -> Option<Place> { m.place_at(m.launch.grid.cursor) }
+pub fn Model.cursor_place(m: Model) -> Option<Place> { m.place_at(m.launch.grid.cursor) }
 
 /// The id of the clip in a cell.
 pub fn Model.clip_at(m: Model, p: Option<Place>) -> Option<u32> {
@@ -332,7 +332,7 @@ priv fn Model.launch_row(mut m: Model, row: u32) {
 // Filling cells
 
 // Asks first when there is something in the cell.
-priv fn Model.ask_fill(mut m: Model, what: Filling, to: Place) {
+pub fn Model.ask_fill(mut m: Model, what: Filling, to: Place) {
     if m.song.cell(to.row, to.track).is_none() { m.fill_cell(what, to); return }
     m.launch.filling = .Some((what, to))
     m.menu = .ReplaceCell
@@ -377,17 +377,28 @@ pub fn Model.drop_in_grid(mut m: Model, sample: u32, x: f64, y: f64) {
     if m.launch.grid.drop_source(x - FILES_W, y - BAR_H, sample, false) { m.grid_action() } else { let _ = m.drop_beside(sample, x, y) }
 }
 
-// One undo step. False if the file does not fit, or the point is on a button.
-priv fn Model.drop_beside(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
+// The row and the track beside the cells that a point means, `.None` for a new one. `.None` for a point on a button.
+pub fn Model.beside_cell(m: Model, x: f64, y: f64) -> Option<(Option<u32>, Option<u32>)> {
     let gx = x - FILES_W - GRID_LEFT
     let gy = y - BAR_H - GRID_TOP
-    if gy < 0.0 || y - BAR_H >= m.launch.grid.h - GRID_BOTTOM { return false }
-    let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { return false }
+    if gy < 0.0 || y - BAR_H >= m.launch.grid.h - GRID_BOTTOM { return .None }
     let col = m.launch.grid.first_col + (std.f64.max(0.0, gx) / GRID_TRACK).to_u64()
     let row = m.launch.grid.first_row + (gy / m.launch.grid.row_h()).to_u64()
+    let line: Option<u32> = if row < m.launch.grid.rows.len() { .Some(m.launch.grid.rows[row].id) } else { .None }
+    let track: Option<u32> = if col < m.launch.grid.tracks.len() { .Some(m.launch.grid.tracks[col].id) } else { .None }
+    .Some((line, track))
+}
+
+priv fn Model.drop_beside(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
+    if m.beside_cell(x, y) is .Some((row, track)) { m.fill_beside(sample, row, track) } else { false }
+}
+
+// Fills a cell, in a new row or track for `.None`, as one undo step. False if the file does not fit.
+pub fn Model.fill_beside(mut m: Model, sample: u32, row: Option<u32>, col: Option<u32>) -> bool {
+    let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { return false }
     m.song.begin()
-    let track: Option<u32> = if col < m.launch.grid.tracks.len() { .Some(m.launch.grid.tracks[col].id) } else { m.song.add_track(name) }
-    let line: Option<u32> = if row < m.launch.grid.rows.len() { .Some(m.launch.grid.rows[row].id) } else { m.new_row() }
+    let track: Option<u32> = if col.is_some() { col } else { m.song.add_track(name) }
+    let line: Option<u32> = if row.is_some() { row } else { m.new_row() }
     let place: Option<Place> = if track is .Some(t) && line is .Some(r) { .Some(Place { row: r, track: t }) } else { .None }
     let ok = place is .Some(p) && m.song.set_cell_sample(p.row, p.track, sample).is_some()
     if !ok {
@@ -518,7 +529,7 @@ pub fn launcher_id() -> ui.Id {
 
 /// Outlines the cell a dragged file would go to. Painted on a layer over everything.
 pub fn draw_drop(mut v: ui.View<Msg>, m: Model) {
-    if !(m.drag is .Some(d) && d.moved && d.grab is .File { .. } && m.on_grid_area(d.at.x, d.at.y)) { return }
+    if !(m.drag is .Some(d) && d.moved && d.grab is .File { .. } | .Builtin { .. } && m.on_grid_area(d.at.x, d.at.y)) { return }
     let g = m.launch.grid
     let .Some(d) = m.drag else { return }
     let .Some(h) = g.hit(d.at.x - FILES_W, d.at.y - BAR_H) else { return }
