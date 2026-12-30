@@ -48,6 +48,16 @@ pub fn Spectrum.power(s: Spectrum, k: u64) -> f32 {
     s.lr[k] * s.lr[k] + s.li[k] * s.li[k] + s.rr[k] * s.rr[k] + s.ri[k] * s.ri[k]
 }
 
+/// Silences bins `from..to`.
+pub fn Spectrum.clear(mut s: Spectrum, from: u64, to: u64) {
+    for k in from..to {
+        s.lr[k] = 0.0
+        s.li[k] = 0.0
+        s.rr[k] = 0.0
+        s.ri[k] = 0.0
+    }
+}
+
 /// Periodic Hann window.
 priv fn hann(n: u64) -> Vec<f32> {
     Vec.from_fn(n) { i => (0.5 - 0.5 * std.f64.cos(std.f64.TAU * i.to_f64() / n.to_f64())).to_f32() }
