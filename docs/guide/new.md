@@ -11,16 +11,36 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   decide. Clips, automation and tempo go along on all tracks. [Order of the parts…](app) Read more in [The arrangement](arrangement.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
+- **Open sheet music.** Bring in a score from MuseScore, Sibelius, Finale or Dorico as MusicXML: each part becomes a track that plays,
+  with repeats and endings, loudness and pedal. [Import sheet music…](app) Read more in [Files and formats](files.md).
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
   larger with them; choose the size of the interface in the preferences instead. [Preferences: Appearance](app)
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
-- **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
-  the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
 - **Play from the clip you click.** Clicking the name of a clip now also moves the start marker to its beginning, so **Space** plays from
   there. To split a clip, click it first and then place the marker inside it. Read more in [The arrangement](arrangement.md).
-- **See the sound in more plugins.** Windows of plugins whose analyser stood still now show what they hear. This needs the newest companion.
-  On Windows, **Space** plays and pauses the song from a plugin's window too. While its window is open, a plugin stays with the playhead, also right after you turned a knob.
+- **See and drag the envelope of a note.** Voices, Winds and brass, and Strings draw attack, decay, sustain and release as a curve. Drag its
+  squares to change them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Turn knobs on Strings, Voices, and Winds and brass.** Drag a knob up or down, or turn the wheel over it. In the
+  Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
+  the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
+- **Turn any instrument into a sampled one.** A heavy synth, a plugin or a synth on your desk becomes recordings that play on every
+  computer. [Make a sampled copy of the instrument…](app) Read more in [Instruments](instruments.md).
+- **Play SF3 files and more of SFZ.** Compressed SoundFonts load like SF2 files. SFZ instruments now fade between soft and loud
+  recordings, play the sounds of the pedal, and have more filters and up to 32 sliders. An instrument that is already in a song sounds
+  as before until you choose its file again. Read more in [SF2 and SFZ instruments](soundfonts.md).
+- **See the sound in more plugins.** Windows of plugins whose analyser stood still or moved slowly now show what they hear, and
+  smoothly. This needs the newest companion. On Windows, **Space** plays and pauses the song from a plugin's window too. While its window
+  is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
+- **Strum chords and play like a person.** The new effect on notes **Human touch** spreads the notes of a chord up, down or in turn, and
+  makes small differences in time, strength and length, the same each time the song plays.
+  Read more in [Writing notes](notes.md).
+- **Play rhythms and melodies in steps.** Hold a chord and **Step pattern** plays it in up to 32 steps with rests, ties, accents and
+  rolls, before any instrument. Start from one of twelve patterns or draw your own: choose **+ Add**, then **Step pattern** under
+  **Notes**. [Effects of the track](app) Read more in [Play and record](playing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
@@ -52,9 +72,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).
-- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
-  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
-  [Writing notes](notes.md).
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
   sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Click **FX** on a
   track, then **+ Add**. Read more in [Mixing](mixing.md).
