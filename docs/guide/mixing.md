@@ -183,6 +183,8 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Live tuning** | Correct the pitch of one voice, also while you sing. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,

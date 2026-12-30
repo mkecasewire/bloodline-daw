@@ -319,8 +319,8 @@ priv fn effect_group(kind: u32) -> str {
     match kind {
         catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB | catalog.LIMITER => ""
         catalog.GATE | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DUCKER | catalog.DYNAMIC_EQ => "Loudness"
-        catalog.SATURATOR | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH => "Colour"
-        catalog.CHORUS | catalog.FLANGER | catalog.PHASER => "Movement"
+        catalog.SATURATOR | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH | catalog.FILTER => "Colour"
+        catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.TREMOLO => "Movement"
         catalog.ROOM | catalog.STEREO_TOOL | catalog.VOCODER | catalog.DE_ESSER | catalog.LIVE_TUNE => "Space and voice"
         _ => "More"
     }
@@ -354,7 +354,7 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
             let x = FILES_W + GRID_LEFT + (std.u64.saturating_sub(g.cursor.col, g.first_col)).to_f64() * GRID_TRACK + 48.0
             (x, BAR_H + GRID_TOP + (std.u64.saturating_sub(g.cursor.row, g.first_row)).to_f64() * g.row_h() + 24.0, 180.0, 0.0)
         }
-        .AddEffect => (145.0, m.h - STATUS_H - m.dock_h(), 160.0, 0.0)
+        .AddEffect => (145.0, m.h - m.status_h() - m.dock_h(), 160.0, 0.0)
         _ => (if m.bar_w() < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 180.0, 0.0)
     }
 }
