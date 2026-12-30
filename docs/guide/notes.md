@@ -31,7 +31,7 @@ clip** makes a new track too. A clip over selected time replaces what was there 
 | --- | --- |
 | Move a note | Drag it. Up and down changes the pitch. |
 | Make it longer or shorter | Drag its right end. |
-| Copy it | Hold **Ctrl** and drag it. |
+| Copy it | Hold **Ctrl** and drag it, or see Copy and paste below. |
 | Make it louder or softer | Drag its column in the **Velocity** strip up or down. |
 | Remove it | Click it with **Select** on and press **Delete**. |
 | Select several | Choose **Select** and drag a box around them, or **Shift+click** each one. |
@@ -41,10 +41,28 @@ Notes snap to the grid shown beside **Draw**. Hold **Alt** to ignore it. **Quant
 notes that are off the grid towards it, and shows the result before you choose **Apply**.
 Switch on **Scale** to keep new notes in the key you choose.
 
+Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
+
+## Copy and paste
+
+1. Select the notes and press **Ctrl+C**, or **Ctrl+X** to cut them.
+2. To paste into another note clip, click the name strip of that clip above.
+3. Click the ruler over the notes where the first one should go, then press **Ctrl+V**.
+
+While the song plays, notes arrive at the playhead instead. If the dashed start marker is not in
+view, they arrive at the left of the grid. Notes that would start after the end of the clip are left
+out.
+
+## See several clips at once
+
+**Shift+click** the name strips of several note clips. The notes of one can be changed; those of the
+others are pale. Choose the clip to change under **Clips in view**.
+
+**+ New note clip** adds a clip on the same track, at the start marker.
+
 ## Close and open it again
 
 Press **Esc** or choose **Close**. To open the notes again, double-click the clip, or select it
 and press **Enter**. **Undo** takes back one change at a time.
 
-Each clip has its own notes: changing a copy leaves the original alone. Notes can't be cut or
-pasted yet.
+Each clip has its own notes: changing a copy leaves the original alone.
