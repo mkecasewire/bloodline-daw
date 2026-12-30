@@ -98,7 +98,7 @@ test "plugins that make no sense are refused" {
     let rev = s.revision()
     assert s.add_plugin(99, ID, "A", "", 0).is_none() && s.copy_effect(a, 99, 0).is_none()
     assert s.add_plugin(1, "", "A", "", 0).is_none() && s.add_plugin(1, "1 2", "A", "", 0).is_none()
-    assert !s.set_plugin_state(a, "no base64") && !s.set_plugin_state(1, "QUJD") && !s.set_plugin_state(a, "QUJD".repeat(1100000))
+    assert !s.set_plugin_state(a, "no base64") && !s.set_plugin_state(1, "QUJD") && !s.set_plugin_state(a, "QUJD".repeat(MAX_PLUGIN_TEXT / 4 + 1))
     assert !s.set_render(a, 5, 1.0) && !s.set_render(a, FIRST_RENDER, std.f64.NAN) && !s.set_render(99, FIRST_RENDER, 1.0)
     assert s.revision() == rev
     assert load_reason(mut s, s.save().replace(ID, "../plugin")) == "invalid plugin"
@@ -108,7 +108,7 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":27", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":$VERSION", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
@@ -318,7 +318,7 @@ test "malformed imports and damaged replacement data cannot change the project" 
 test "version 10 VST3 tracks still play with their original id and state" {
     let (s, a, _) = plugged()
     assert s.set_plugin_state(a, "QUJD")
-    let old = s.save().replace("\"version\":27", "\"version\":10")
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":10")
         .replace(",\"vst2\":false,\"instrument\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
     assert !old.contains("vst2")
     let copy = Session.new()
@@ -335,7 +335,7 @@ test "the settings limit includes Main, original VST2 chunks and working VST3 se
     assert id != 0
     let rev = s.revision()
     assert !s.set_plugin_state(id, "AQID") && s.revision() == rev
-    assert s.device(id) is .Some(d) && d.plugin is .Some(x) && x.state == half && x.active_state().is_empty()
+    assert s.device(id) is .Some(d) && d.plugin is .Some(x) && s.settings(x.state) == half && x.active_state().is_empty()
 }
 
 test "a VST3 instrument gets the notes of its track, and its sound stands in for them and the audio clips" {
@@ -461,7 +461,7 @@ test "automation of a plugin's setting goes to the host in seconds, with the plu
     let knob = Control { track, target: id, param: 4000000000 }
     assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
     // Only the plugin knows where its knob is.
-    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None
     let before = planned(s)
     s.name_setting(knob, "Cutoff")
     assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])

@@ -14,9 +14,11 @@ test "every kind of effect is copied to another chain with its settings and moti
         let s = fixture()
         let id = s.add_effect(1, kind, 0) ?? 0
         assert id != 0
-        let of = Control { track: 1, target: id, param: 0 }
+        // The room itself cannot move, only its levels.
+        let param = if kind == catalog.ROOM { catalog.ROOM_WET } else { 0 }
+        let of = Control { track: 1, target: id, param }
         if catalog.param(kind, 0) is .Some(p) { assert s.set_device_param(id, 0, p.max) }
-        if s.can_swing(of) { assert s.set_motion(of, Motion { param: 0, shape: 1, beats: 2.0, depth: 0.5 }) }
+        if s.can_swing(of) { assert s.set_motion(of, Motion { param, shape: 1, beats: 2.0, depth: 0.5 }) }
         if catalog.takes_key(kind) { assert s.set_device_key(id, 2, true) }
         let made = s.add_track("C") ?? 0
         let placed = s.paste_effects(s.copy_effects([id]), made, 0)
@@ -155,4 +157,26 @@ test "A and B hold recordings and the settings of plugins" {
     // A copy brings both.
     let copy = s.paste_effects(s.copy_effects([id]), 1, 0).ids[0]
     assert s.switch_settings(copy) && s.device(copy) is .Some(f) && f.plugin is .Some(y) && y.state == "AAAA"
+}
+
+test "long settings of a plugin stay with A, B and a copy" {
+    let s = Session.new()
+    let track = s.add_track("T") ?? 0
+    let id = s.add_plugin(track, ID, "Verb", "Maker", 0) ?? 0
+    let (one, two) = ("QUJD".repeat(1000), "REVG".repeat(1000))
+    assert s.set_plugin_state(id, one) && s.switch_settings(id) && s.set_plugin_state(id, two)
+    let held = s.copy_effects([id])
+    assert s.remove_device(id)
+    // Nothing of the steps that had them is left.
+    s.undos.clear()
+    for i in 0..3 { s.set_name("Song $i") }
+    assert s.texts.is_empty()
+    let copy = s.paste_effects(held, track, 0).ids[0]
+    for i in 0..3 { s.set_name("Later $i") }
+    s.undos.clear()
+    s.set_name("Last")
+    assert s.texts.len() == 2 && !s.save().contains(one) && s.save().contains(two)
+    assert s.device(copy) is .Some(d) && d.plugin is .Some(x) && s.settings(x.state) == two
+    assert s.switch_settings(copy) && s.device(copy) is .Some(e) && e.plugin is .Some(y) && s.settings(y.state) == one
+    assert s.save().contains(one) && !s.save().contains(two)
 }

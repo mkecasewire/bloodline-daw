@@ -256,7 +256,14 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
             draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w)
             draw_readout(mut v, m, "${t.name} level", .Volume { id }, w)
             v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 7.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                let half = std.f64.floor((w - 17.0) / 2.0)
+                // A track that can record has a third button.
+                let count = if t.kind == session.TRACK { 3.0 } else { 2.0 }
+                let half = std.f64.floor((w - 13.0 - 2.0 * count) / count)
+                if t.kind == session.TRACK {
+                    let armed = m.is_armed(id)
+                    button(mut v, "arm", "R", if armed { .Record } else { .Plain }, half, 23.0, false, Msg.Arm { id })
+                    v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
+                }
                 button(mut v, "mute", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, false, Msg.ToggleMute { id })
                 v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
                 if sends {

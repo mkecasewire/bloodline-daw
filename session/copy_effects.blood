@@ -20,14 +20,20 @@ pub struct Placed { pub ids: Vec<u32>, pub cut_off: u64 = 0 }
 /// Takes copies of effects, in the order of their chain. Ids of anything else are left out.
 pub fn Session.copy_effects(s: Session, ids: [u32]) -> Vec<EffectCopy> {
     let all: Vec<EffectCopy> = []
-    for t in s.p.tracks { for d in t.effects { if has(ids, d.id) { all.push(copy_of(s.p, d, t.id, t.lanes)) } } }
-    for d in s.p.main_effects { if has(ids, d.id) { all.push(copy_of(s.p, d, 0, s.p.main_lanes)) } }
+    for t in s.p.tracks { for d in t.effects { if has(ids, d.id) { all.push(copy_of(s, d, t.id, t.lanes)) } } }
+    for d in s.p.main_effects { if has(ids, d.id) { all.push(copy_of(s, d, 0, s.p.main_lanes)) } }
     all
 }
 
-priv fn copy_of(p: Project, d: Device, from: u32, lanes: Vec<Lane>) -> EffectCopy {
-    let other = if p.others.find_index({ x => x.device == d.id }) is .Some(i) { Option.Some(p.others[i].clone()) } else { Option<Other>.None }
-    EffectCopy { device: d.clone(), lanes: [l.clone() for l in lanes if l.target == d.id], other, from }
+priv fn copy_of(s: Session, d: Device, from: u32, lanes: Vec<Lane>) -> EffectCopy {
+    // With long settings in place, because the session may forget them before the copy is pasted.
+    let other: Option<Other> = .None
+    if other_of(s.p, d.id) is .Some(x) {
+        let own = x.clone()
+        own.kept.plugin = whole_text(s.texts, own.kept.plugin)
+        other = .Some(move own)
+    }
+    EffectCopy { device: Device { plugin: s.whole_plugin(d), ..d.clone() }, lanes: [l.clone() for l in lanes if l.target == d.id], other, from }
 }
 
 /// Puts copies into the chain of a track, or of the main track for 0, from place `at` on. Effects on notes go in front of

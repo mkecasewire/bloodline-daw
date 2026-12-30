@@ -16,6 +16,8 @@ priv struct Note {
     reach: u64
     pitch: u32
     velocity: f32
+    /// Whether and how strongly it plays in a round; see `notes.plays`.
+    odds: u64
 }
 
 /// One instrument, its settings and the keys it holds.
@@ -62,14 +64,15 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
         let reach = 0u64
         for _ in 0..count {
             let w = words[all.len() * NOTE_WORDS..]
-            let .Some(pitch) = whole(w[2], 127) else { return .None }
+            let .Some(odds) = whole(w[2], notes.MAX_ODDS) else { return .None }
+            if !notes.valid_odds(odds) { return .None }
             if !in_range(w[0], latest, MAX_SECONDS) || !in_range(w[1], w[0], MAX_SECONDS) { return .None }
             if !in_range(w[3], 0.0, 1.0) { return .None }
             latest = w[0]
             let start = to_frame(w[0], rate)
             let end = std.num.max(start + 1, to_frame(w[1], rate))
             reach = std.num.max(reach, end)
-            all.push(Note { start, end, reach, pitch: pitch.to_u32(), velocity: w[3].to_f32() })
+            all.push(Note { start, end, reach, pitch: notes.odds_key(odds), velocity: w[3].to_f32(), odds })
         }
         rows.push(all.len())
     }
@@ -172,9 +175,9 @@ fn Player.find_samples(mut p: Player, pool: [Sample]) {
     }
 }
 
-priv fn Player.press(mut p: Player, n: Note) {
+priv fn Player.press(mut p: Player, n: Note, round: u64) {
     let key = n.pitch.to_u64()
-    let _ = p.instrument.note_on(n.pitch, n.velocity.to_f64())
+    let _ = p.instrument.note_on(n.pitch, notes.strength_in(n.odds, n.velocity.to_f64(), round))
     p.ends[key] = n.end
     p.find_soonest()
 }
@@ -248,26 +251,28 @@ priv fn drain_one(mut players: Vec<Player>) {
 
 /// Compares the held keys with the notes under the playhead, after anything that moved either. A key with a note there
 /// takes its end, any other is released. `late` also starts notes there of at least `long` frames.
+/// Notes that do not play in this `round` do not count.
 /// A note that starts on this very frame is not under the playhead yet: it starts as usual.
-priv fn Player.compare(mut p: Player, notes: [Note], now: u64, late: bool, long: u64) {
+priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u64, round: u64) {
     if p.soonest == NEVER && !late { return }
     if p.stale { p.drain() }
     let seen = [false; 128]
     let under: [Option<u64>; 128] = [.None; 128]
-    let i = first_note(notes, now)
-    while i > 0 && notes[i - 1].reach > now {
+    let i = first_note(xs, now)
+    while i > 0 && xs[i - 1].reach > now {
         i -= 1
+        if !notes.plays(xs[i].odds, round) { continue }
         // The last note to start on a key is the one that holds it.
-        let key = notes[i].pitch.to_u64()
+        let key = xs[i].pitch.to_u64()
         if seen[key] { continue }
         seen[key] = true
-        if notes[i].end > now { under[key] = .Some(i) }
+        if xs[i].end > now { under[key] = .Some(i) }
     }
     for key in 0..128u64 {
         if under[key] is .Some(row) {
-            let n = notes[row]
+            let n = xs[row]
             if p.ends[key] > 0 { p.ends[key] = n.end }
-            else if late && n.end - n.start >= long { p.press(n) }
+            else if late && n.end - n.start >= long { p.press(n, round) }
         } else if p.ends[key] > 0 {
             p.let_go(key)
         }
@@ -276,12 +281,12 @@ priv fn Player.compare(mut p: Player, notes: [Note], now: u64, late: bool, long:
 }
 
 /// The first note that starts at `now` or later.
-priv fn first_note(notes: [Note], now: u64) -> u64 {
+priv fn first_note(xs: [Note], now: u64) -> u64 {
     let lo = 0u64
-    let hi = notes.len()
+    let hi = xs.len()
     while lo < hi {
         let mid = lo + (hi - lo) / 2
-        if notes[mid].start < now { lo = mid + 1 } else { hi = mid }
+        if xs[mid].start < now { lo = mid + 1 } else { hi = mid }
     }
     lo
 }
@@ -289,19 +294,21 @@ priv fn first_note(notes: [Note], now: u64) -> u64 {
 /// Adds the frames from `pos` on, with every note on its exact frame. A key's end comes before its next start.
 /// `leaving` starts no notes, because a stop or a seek is on its way.
 priv fn Player.play(
-    mut p: Player, notes: [Note], pos: u64, leaving: bool, pool: [Sample], mut left: [f32], mut right: [f32],
+    mut p: Player, xs: [Note], pos: u64, round: u64, leaving: bool, pool: [Sample], mut left: [f32], mut right: [f32],
 ) {
     let end = pos + left.len()
     let now = pos
-    let next = if leaving { notes.len() } else { first_note(notes, pos) }
+    let next = if leaving { xs.len() } else { first_note(xs, pos) }
     while now < end {
-        while next < notes.len() && notes[next].start == now {
-            if p.stale { p.drain() }
-            p.press(notes[next])
+        while next < xs.len() && xs[next].start == now {
+            if notes.plays(xs[next].odds, round) {
+                if p.stale { p.drain() }
+                p.press(xs[next], round)
+            }
             next += 1
         }
         let to = std.num.min(end, p.soonest)
-        if next < notes.len() { to = std.num.min(to, notes[next].start) }
+        if next < xs.len() { to = std.num.min(to, xs[next].start) }
         p.sound(pool, mut left[now - pos..to - pos], mut right[now - pos..to - pos])
         now = to
         p.release_due(now)
@@ -354,14 +361,14 @@ fn Engine.play_strip(mut e: Engine, i: u64, n: u64) {
     let leaving = e.jump is .Some(_)
     // Between the song and a cell, and at the end of a cycle, the held keys are let go.
     let turned = e.take_turned(i)
-    if turned { e.players[slot].compare([], 0, false, 0) }
-    let (notes, pos) = notes_now(e.current, e.grid, i, e.pos)
+    if turned { e.players[slot].compare([], 0, false, 0, 0) }
+    let (xs, pos, round) = notes_now(e.current, e.grid, i, e.pos, e.round)
     // A cell begins at its beginning and runs on while the song goes round, so it has nothing to catch up with.
     let landed = (e.landed || turned) && e.on_song(i)
     if e.moved || landed || woke {
-        e.players[slot].compare(notes, pos, (landed || woke) && !leaving, to_frame(LATE_S, e.rate))
+        e.players[slot].compare(xs, pos, (landed || woke) && !leaving, to_frame(LATE_S, e.rate), round)
     }
-    e.players[slot].play(notes, pos, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    e.players[slot].play(xs, pos, round, leaving, e.samples, mut e.mix_l[0..n], mut e.mix_r[0..n])
 }
 
 /// Silences the instrument of a muted strip; its last 5 ms run unheard.

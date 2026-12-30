@@ -48,8 +48,8 @@ pub fn Session.switch_settings(mut s: Session, id: u32) -> bool {
     let made = Other { device: id, shows_b: if old is .Some(x) { !x.shows_b } else { true }, kept: now.clone() }
     let before = s.p.clone()
     exchange(mut s.p, next, made)
-    if !keeps_frozen(s.p, before) || plugin_text(s.p) > MAX_PLUGIN_TEXT {
-        s.refused = plugin_text(s.p) <= MAX_PLUGIN_TEXT
+    if !keeps_frozen(s.p, before) || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT {
+        s.refused = plugin_text(s.texts, s.p) <= MAX_PLUGIN_TEXT
         s.p = before
         return false
     }

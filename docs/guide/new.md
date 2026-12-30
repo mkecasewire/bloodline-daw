@@ -7,10 +7,34 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
+  Read more in [Files and formats](files.md).
+- **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
+  notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
+- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
+  window then follows its lanes. Read more in [Automation](automation.md).
+- **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.
+  [Groove…](app) Read more in [Writing notes](notes.md).
+- **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
+  the first. [Line up](app)
+- **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
+  Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
+- **Build one good take from several.** Record with the loop on, then drag over the best part of each take. Select the clip
+  first. [Show or hide takes](app) Read more in [Record notes and sound](recording.md).
+- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
+  [Choose track to record](app) Read more in [Recording](recording.md).
+- **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.
+  [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Shape automation faster.** Drag with Shift over a lane, then copy, turn, stretch or replace that part with a wave or a ramp.
+  Read more in [Automation](automation.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
   and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.
+  Read more in [From Ableton Live](ableton.md).
+- **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of VST3 plugins
+  come along, and so do Echo, Drum Buss and the movement of Auto Filter. Read more in [From Ableton Live](ableton.md).
 - **Hear Ableton racks with several chains.** The import makes a group or sends of them, and macros move what they moved in Live.
   Read more in [From Ableton Live](ableton.md).
 - **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live.
@@ -23,7 +47,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   come along. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Compare two settings.** Press **A** and **B** on any effect or instrument while the song plays.
   Read more in [Mixing](mixing.md).
-- **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
+- **Bring in a whole folder of sounds.** Drop a folder on the page.
   [Import a folder…](app) Read more in [Files and formats](files.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.
   [Preferences: Controllers](app)

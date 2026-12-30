@@ -1,7 +1,7 @@
 namespace app;
 
 // The lane of a control and the top of its curve in the window.
-priv fn Rig.lane_top(r: Rig, of: session.Control) -> f64 {
+fn Rig.lane_top(r: Rig, of: session.Control) -> f64 {
     let row = r.m.song.project().tracks.find_index({ t => t.id == of.track }) ?? 0
     let y = LANES_Y + r.m.row_y(row) + r.m.height(of.track)
     for i in r.m.autos_of(of.track) {

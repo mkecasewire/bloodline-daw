@@ -158,7 +158,7 @@ test "a VST3 instrument gets the notes that the lanes make" {
 test "an arpeggiator of an older file gets the settings that are new" {
     let (s, id) = held_chord()
     let new = std.text.join(["${x.default}" for x in catalog.params(catalog.NOTE_ARPEGGIATOR)[9..]], ",")
-    let old = s.save().replace("\"version\":27", "\"version\":26").replace(",$new]", "]")
+    let old = s.save().replace("\"version\":$VERSION", "\"version\":31").replace(",$new]", "]")
     assert old.len() < s.save().len() - 20
     let t = Session.new()
     t.load(std.bytes.of_str(old))?

@@ -233,12 +233,21 @@ test('a count gives the context frame where the song starts, even inside a block
 test('invalid counts return -1 without wrapping the beat count or starting playback', () => {
   const p = loaded()
   globalThis.currentFrame = BLOCK
-  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, 0], [0, 1.5], [0, 2 ** 32 + 1]]) {
+  for (const [at, beats] of [[NaN, 1], [-1, 1], [0, -1], [0, 1.5], [0, 2 ** 32 + 1]]) {
     p.send({ type: 'count', at, beats, seq: 8 })
     assert.ok(p.render(1)[0].every((x) => x === 0))
     assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: -1, latency: 0 })
     posted = []
   }
+})
+
+test('without a count-in the song begins at the next frame', () => {
+  const p = loaded()
+  globalThis.currentFrame = 3 * BLOCK
+  p.send({ type: 'count', at: 0, beats: 0, seq: 8 })
+  const [left] = p.render(1)
+  assert.deepEqual(posted[0], { type: 'count', seq: 8, frame: 3 * BLOCK + 1, latency: 0 })
+  assert.deepEqual([...left.subarray(0, 3)], [0, 0.5, 0.5])
 })
 
 test('a stop before the next process cancels the pending count', () => {
@@ -434,7 +443,7 @@ test('the input is heard through its track only when asked, and silence follows 
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]
   assert.equal(p.render(10, voice)[0][BLOCK - 1], 0)
   assert.deepEqual(posted, [])
-  p.send({ type: 'hear', track: 1 })
+  p.send({ type: 'hear', inputs: [{ track: 1, left: 0, right: 1 }] })
   // Mono is heard on both sides, stereo as it is.
   assert.deepEqual(p.render(10, voice).map((side) => side[BLOCK - 1]), [0.25, 0.25])
   const stereo = () => [new Float32Array(BLOCK).fill(0.25), new Float32Array(BLOCK).fill(-0.5)]
@@ -445,7 +454,7 @@ test('the input is heard through its track only when asked, and silence follows 
   // The input goes and comes back.
   assert.deepEqual([...p.render(1)[0]], Array(BLOCK).fill(0))
   assert.equal(p.render(1, voice)[0][0], 0.25)
-  p.send({ type: 'hear', track: 0 })
+  p.send({ type: 'hear', inputs: [] })
   p.render(10, voice)
   assert.deepEqual([...p.render(1, voice)[0]], Array(BLOCK).fill(0))
   p.render(100, voice)
@@ -546,4 +555,54 @@ test('keys played by hand go through the effects on notes, and end when those go
   turned.send({ type: 'noteEffects', track: 1, words: new Float64Array(0) })
   press(plain, 60, false)
   assert.deepEqual(turned.render(20), plain.render(20))
+})
+
+test('Room keeps the old recording while a replacement loads and passes missing audio through', () => {
+  const p = loaded()
+  const setRoom = (serial, id) => {
+    const words = Float64Array.from([
+      ...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1,
+      0, 100, 0, 0, 0, 0, 0, 100, 3, id, ...PLAN.slice(26),
+    ])
+    words.set([1, 9, 1], 9)
+    p.send({ type: 'plan', words, serial, waitForRooms: true })
+  }
+  const upload = (serial, id, level) => {
+    p.send({ type: 'begin', id, channels: 1, frames: 1 })
+    p.send({ type: 'write', id, at: 0, parts: [Float32Array.of(level)] })
+    p.send({ type: 'roomsReady', serial })
+  }
+  setRoom(1, 6)
+  upload(1, 6, 0.5)
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const output = () => p.render(16)[0][127]
+  assert.equal(output(), 0.25)
+  setRoom(2, 7)
+  p.send({ type: 'roomsReady', serial: 1 })
+  assert.equal(output(), 0.25)
+  upload(2, 7, -0.25)
+  assert.equal(output(), -0.125)
+  setRoom(3, 8)
+  p.send({ type: 'roomsReady', serial: 3 })
+  assert.equal(output(), 0.5)
+})
+
+test('an export has the room from its first frame', async () => {
+  const { Engine } = await import('./engine.js')
+  const { renderMix } = await import('./wav.js')
+  const words = Float64Array.from([...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1, 0, 100, 0, 0, 0, 0, 0, 100, 3, 6, ...PLAN.slice(26)])
+  words.set([1, 9, 1], 9)
+  const module = new WebAssembly.Module(wasm)
+  const mix = async (level) => {
+    const engine = new Engine(module, RATE)
+    engine.begin(5, 1, RATE)
+    for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [Float32Array.from({ length: 16000 }, (_, i) => 0.4 * Math.sin(i / 9))])
+    engine.begin(6, 1, 1)
+    engine.write(6, 0, [Float32Array.of(level)])
+    const { blocks } = await renderMix(engine, words, RATE)
+    return blocks[0].left ?? blocks[0][0]
+  }
+  const [half, full] = [await mix(0.5), await mix(1)]
+  assert.ok(full.some((x) => Math.abs(x) > 0.1))
+  assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
 })
