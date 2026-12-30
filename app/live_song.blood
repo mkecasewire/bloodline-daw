@@ -11,6 +11,8 @@ pub struct LiveReport {
 // The end of a clip is within this many beats of a note that begins there.
 priv const NEAR: f64 = 0.000001
 priv const NAMES: u64 = 3
+/// The words about a plugin that is missing, after its name.
+pub const KEPT_PLUGIN: str = "on this computer. Its place and settings are kept"
 priv const NAME_LENGTH: u64 = 24
 
 priv struct Builder {
@@ -252,8 +254,8 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             match how {
                 .Ready => tell_of(mut b.plugins_came, "$name${if x.on { "" } else { ", switched off" }}", on)
                 .Waits => tell_of(mut b.plugins_changed, "$name plays once the companion is connected and has it", on)
-                .Missing => tell_of(mut b.plugins, "$name is not on this computer. Its place and settings are kept", on)
-                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version on this computer. Its place and settings are kept", on)
+                .Missing => tell_of(mut b.plugins, "$name is not $KEPT_PLUGIN", on)
+                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version $KEPT_PLUGIN", on)
                 .Replaced => tell_of(mut b.plugins_changed, "$name became its VST3 version, with its settings", on)
                 .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with Live", on)
             }
@@ -408,8 +410,9 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
         kept.truncate(session.MAX_ROWS)
     }
     for k in kept {
-        let name = if k < set.scenes.len() { set.scenes[k].trim().clone() } else { "" }
-        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name } })
+        let name = if k < set.scenes.len() { set.scenes[k].name.trim().clone() } else { "" }
+        let (tempo, follow): (f64, Option<ableton.Follow>) = if k < set.scenes.len() { (set.scenes[k].tempo, set.scenes[k].follow) } else { (0.0, .None) }
+        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name }, tempo, then: then_of(follow) })
     }
     for (i, devices) in placed {
         let t: view ableton.Track = set.tracks[i]
@@ -419,6 +422,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             if k < t.slots.len() && b.cell(t.slots[k].held, devices, ids) is .Some(clip) {
                 filled.push(k)
                 b.cells += 1
+                clip.then = then_of(t.slots[k].follow)
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
                 if t.slots[k].held is .Notes { .. } { b.song.note_cells.push(move made) } else { b.song.cells.push(move made) }
             }
@@ -431,6 +435,24 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             }
         }
     }
+}
+
+priv fn step_of(x: ableton.Step) -> u32 {
+    match x {
+        .Stay => session.STAY
+        .Stop => session.STOP
+        .Next => session.NEXT
+        .Previous => session.PREVIOUS
+        .First => session.FIRST
+        .Last => session.LAST
+        .Other => session.OTHER
+    }
+}
+
+// What follows a clip or scene of the set, in the words of the launcher.
+priv fn then_of(follow: Option<ableton.Follow>) -> Option<session.Then> {
+    let .Some(f) = follow else { return .None }
+    .Some(session.Then { after: f.after, rounds: f.rounds, first: step_of(f.first), second: step_of(f.second), chance: f.chance })
 }
 
 fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {

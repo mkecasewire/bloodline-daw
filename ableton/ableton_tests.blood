@@ -126,6 +126,28 @@ test "every change of speed between warp markers is kept" {
     for i in 0..6 { assert near(map[i], want[i]) }
 }
 
+test "warp markers in one place count once" {
+    // The last two are all that some clips have. They are 395 beats a minute apart, or too far from any tempo.
+    let cases: Vec<(str, f64)> = [
+        (markers([("0", "0"), ("35.44204162717142", "95.99999973984349"), ("35.44204166666667", "96")]), 162.5185)
+        (markers([("35.44204162717142", "95.99999973984349"), ("35.44204166666667", "96")]), 395.2183)
+        (markers([("1", "4"), ("1", "4.00000003")]), 120.0)
+        (markers([("1", "4"), ("1.00000003", "4.0000003")]), 120.0)
+    ]
+    for (points, tempo) in cases {
+        let s = set_of(audio_track(clip(("0", "4"), ("4", "8", "0"), "false", "true", "$points${sample("a.wav", "4410000")}"), ""))
+        assert s.left_out.is_empty() && s.tracks[0].clips.len() == 1 && (s.tracks[0].clips[0].tempo - tempo).abs() < 0.01
+    }
+    // Backwards is damage.
+    let back = clip(("0", "4"), ("4", "8", "0"), "false", "true", "${markers([("1", "0"), ("0.5", "1")])}${sample("a.wav", "4410000")}")
+    assert says(set_of(audio_track(back, "")), "1 clip whose audio or timing")
+}
+
+test "a clip without length is named" {
+    let c = clip(("4", "4.0000001"), ("0", "4", "0"), "false", "false", sample("a.wav", "44100"))
+    assert says(set_of(audio_track(c, "")), "1 audio clip shorter than")
+}
+
 test "a file already at the song's tempo is not converted" {
     let m = markers([("0.5", "0"), ("1", "1")])
     let c = clip(("0", "4"), ("0", "4", "0"), "false", "true", "$m${sample("a.wav", "441000")}")

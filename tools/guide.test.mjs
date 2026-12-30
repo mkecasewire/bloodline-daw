@@ -33,6 +33,14 @@ test('every guide page and screenshot is in the offline index and all local link
   assert.deepEqual(ids.slice().sort(), files.map(file => 'guide-' + file.slice(0, -3)).sort())
   const links = Array.from(html.matchAll(/href="#([^"]+)"/g), m => m[1])
   assert.deepEqual(new Set(links), new Set(ids))
+  const known = readFileSync(new URL('../app/commands.blood', import.meta.url), 'utf8')
+  const commands = Array.from(html.matchAll(/class="command">([^<]+)</g), m => m[1])
+  assert.ok(commands.length)
+  for (const name of commands) assert.ok(known.includes(`Command { name: "${name}"`), 'no command is called ' + name)
+  const news = html.match(/<article id="guide-new".*?<\/article>/s)[0]
+  const titles = Array.from(news.matchAll(/<li><strong>([^<]+)\.<\/strong> /g), m => m[1])
+  assert.equal(titles.length, news.match(/<li>/g).length, 'an entry does not begin with a bold sentence')
+  assert.equal(new Set(titles).size, titles.length)
   for (const image of readdirSync(guide).filter(name => name.endsWith('.png'))) {
     assert.ok(html.includes('src="data:image/png;base64,' + readFileSync(join(guide, image), 'base64') + '"'))
   }
@@ -45,7 +53,7 @@ test('wrapped text, lists, tables and links use known elements with escaped cont
   writeFileSync(join(guide, 'README.md'), [
     '# A & B', '## Setup', '**Two\nlines** and `<audio>`.', '- drums\n  and bass\n- keys',
     '1. press\n   play\n2. stop', '| Key | Action |\n| --- | --- |\n| **A** | [Help](Help.md) |',
-    '[More](https://example.org/?a=1&b=2)',
+    '[More](https://example.org/?a=1&b=2)', '[Mix & match](app)',
   ].join('\r\n\r\n'))
   writeFileSync(join(guide, 'Help.md'), '# Help')
   const html = build()
@@ -55,6 +63,7 @@ test('wrapped text, lists, tables and links use known elements with escaped cont
     '<ul><li>drums and bass</li><li>keys</li></ul>', '<ol><li>press play</li><li>stop</li></ol>',
     '<th>Key</th> <th>Action</th>', '<td><strong>A</strong></td> <td><a href="#guide-Help">Help</a></td>',
     '<a href="https://example.org/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">More</a>',
+    '<button type="button" class="command">Mix &amp; match</button>',
   ]) assert.ok(html.includes(expected), expected)
 })
 
