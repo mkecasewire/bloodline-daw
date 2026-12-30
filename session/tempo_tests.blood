@@ -151,6 +151,8 @@ test "lines and snapping begin again with every signature" {
     let m = bars()
     let every_bar = m.lines(6.0, 26.0, |beats| (beats.to_f64(), 2.0 * beats.to_f64()))
     assert every_bar == [(4.0, false), (8.0, true), (11.0, false), (14.0, true), (17.0, true), (24.0, false)]
+    // A song that was told to play from far beyond its end still draws.
+    assert m.lines(1e19, 1e19 + 4096.0, |beats| (0.25, beats.to_f64())).is_empty()
     let l = Lines { grid: .Bar, meter: m }
     assert [l.near(b) for b in [5.9f64, 6.1, 9.4, 15.9, 20.6]] == [4.0, 8.0, 8.0, 17.0, 24.0]
     assert l.before(16.0) == 14.0 && l.after(14.5) == 17.0 && l.before(8.0) == 8.0 && l.after(8.0) == 8.0 && l.step(20.0) == 7.0
