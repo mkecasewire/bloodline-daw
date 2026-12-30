@@ -19,10 +19,11 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/` | pure Blood package | effects |
-| `synth/` | pure Blood package, not connected to the engine yet | instruments |
+| `synth/` | pure Blood package | instruments |
+| `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
-| `flac/`, `midi/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
+| `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
@@ -223,6 +224,8 @@ app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
+app_midi_import(h, name: [u8], file: [u8], x: f32, y: f32) -> bool     adds its parts as tracks where it was dropped; negative x at the start marker
+app_midi_file(h, mut out: [u8]) -> u32           the MIDI file made last; bytes needed, writes only if `out` is large enough
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
@@ -259,6 +262,8 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner. `10` is kept for the
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins,
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
@@ -299,7 +304,7 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 
 ## The note editor
 
-`app/roll.blood` and `app/roll_view.blood` hold the piano grid. It is **not connected to clips yet**, so nothing opens it.
+`app/roll.blood` and `app/roll_view.blood` hold the piano grid, and `app/notes_panel.blood` joins it to one note clip.
 `Roll` keeps the view, the selection and a copy of one list of `notes.Note`, but no project state:
 
 - `Roll.show(list, start, offset, dur)` shows the list of a clip at beat `start` that is a window of `dur` beats on it from
@@ -308,6 +313,12 @@ On load, samples keep the ids in the saved project, so the host can feed the eng
 - `Roll.take()` gives the new list once after each gesture, key or typed value that changed it: one undo step. A drag
   shows its result before that. To take it back, the caller shows the older list.
 - `Roll.wheel`, `Roll.hint` and `Roll.cursor` answer `app_wheel`, the status bar and `app_cursor`.
+
+`Model.notes` is the open panel; it takes the place of the detail, the effects and the recording panel, and the mixer hides
+it. `on_notes` hands what `take` returns to `Session.set_clip_notes`. `sync_notes` runs after every message and before
+every frame: it shows the clip again when the project changed in any other way, follows the selection to another note clip,
+and closes the panel when its clip is gone or another panel has opened. `new_notes` makes a clip, and a synth if the track
+has no instrument, as one undo step.
 
 Its keys work only while the grid or the velocity lane has the focus, so the arrows and Delete still act on clips
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
@@ -383,6 +394,18 @@ twice, at 23 MB a minute each at 48 kHz.
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
 changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
 cleared when the browser runs out of space.
+## MIDI files
+
+`app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.
+
+- Every part with notes becomes a track with a synth, or the drum machine for channel 10, and one clip in whole bars, at −6 dB. A
+  project without clips takes over the tempo and meter at the first note. Otherwise the notes follow the song's tempo. All of it
+  is one undo step, and the status bar lists what was left out: tempo changes, pedals, bends and so on.
+- The drum machine has the keys 36 to 51. The second kick, crash and ride of General MIDI go to the first ones; other drums
+  keep their note but are silent.
+- An export holds the notes as they are heard: cut at the end of their clip and without muted notes. Drum machines use
+  channel 10 and the other tracks share the remaining 15.
+- `midi/` takes 200,000 events, so a file holds just under 100,000 notes, half of what a project may have.
 
 ## Settings
 

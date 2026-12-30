@@ -16,6 +16,7 @@ Click **?** at the top right for a quick reminder. On a Mac, use **Command** for
 | Alt+T | Add an empty track. |
 | Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
 | Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
+| Enter | Open the notes of the selected note clip. |
 | Delete or Backspace | Remove the selected clips, audio in the selected time range or the selected track. |
 | Ctrl+Z | Undo. |
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
@@ -25,6 +26,20 @@ Click a track name on the right to select the track. Click a clip's name strip t
 the clip. **Shift+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
 Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
 a clip to ignore snapping.
+
+## Write notes
+
+These work after you click in the note grid. See [Writing notes](notes.md).
+
+| Keys | What happens |
+| --- | --- |
+| D | Draw: click or drag to add notes. |
+| V | Select: drag a box around notes. |
+| Arrows | Move the selected notes by a grid step or a semitone. |
+| Shift+Left or Shift+Right | Make the selected notes shorter or longer. |
+| Ctrl+D | Copy the selected notes to right after them. |
+| Ctrl+A | Select all notes of the clip. |
+| Delete or Backspace | Remove the selected notes. |
 
 ## Find your place
 
