@@ -47,6 +47,8 @@ pub struct Recorder {
     pub notes: Option<session.PlayedNotes> = .None
     /// The wheels of the take under way.
     pub turned: Vec<Turned> = []
+    /// The fingers of the take under way, on a keyboard that tells them apart.
+    pub touched: Vec<Touched> = []
     /// When the take's first beat sounded, on the UI clock.
     pub began: u64 = 0
     pub input: u32 = INPUT_CLOSED
@@ -202,7 +204,7 @@ pub fn Model.record(mut m: Model) {
     m.follow_paused = false
     let x = m.x_of(from)
     if x < 0.0 || x >= m.timeline_w() { m.left = from }
-    m.ask(COUNT_IN, (m.rec.bars * m.bars().at(m.rec.from)).to_f64())
+    m.ask(COUNT_IN, m.rec.bars.to_f64() * m.bars().at(m.rec.from))
     m.ask_notes()
     if loops { m.ask(TAKE_LOOP, session.beats_to_seconds(b, m.bpm())) }
     m.ask(RECORD, at)
@@ -330,9 +332,9 @@ pub fn Model.take_text(m: Model) -> str {
         .Idle => ""
         .CountIn => {
             if m.rec.bars == 0 { return "Recording to $name…" }
-            let beats = (m.rec.bars * m.bars().at(m.rec.from)).to_f64()
+            let beats = m.rec.bars.to_f64() * m.bars().at(m.rec.from)
             let gone = (m.clock.now - m.rec.since).to_f64() / 1000000000.0 * m.bpm().at(m.rec.from) / 60.0
-            let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, beats).to_u32()
+            let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, std.num.max(1.0, std.f64.ceil(beats))).to_u32()
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
         .Running => {

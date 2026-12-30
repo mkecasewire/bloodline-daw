@@ -97,3 +97,68 @@ test('an arpeggio with more notes than a plan may have plays in part', () => {
   assert.equal(plan[16], 200000)
   assert.equal(new Engine(engineModule, RATE).plan(plan), 0)
 })
+
+// A step as `catalog.PatternStep.packed` writes it.
+const step = (note, { octave = 0, velocity = 100, length = 10, tie = false, chance = 100, roll = 1 } = {}) =>
+  (((((note * 7 + octave + 3) * 100 + velocity - 1) * 20 + length - 1) * 2 + Number(tie)) * 100 + chance - 1) * 4 + roll - 1
+
+test('a step pattern played by hand starts and ends its notes where the clip does', () => {
+  const [ALL, NEXT] = [9, 10]
+  const steps = [
+    step(1, { length: 20 }), step(NEXT, { chance: 60, roll: 3 }), step(0), step(ALL, { velocity: 60, length: 20 }), step(NEXT, { tie: true, length: 5 }),
+    step(3, { octave: 1, roll: 4, chance: 80 }), step(NEXT, { octave: -1, length: 15 }),
+  ]
+  // Seven steps forwards and at random, with swing.
+  for (const direction of [0, 3]) {
+    const app = openApp()
+    const song = app.json()
+    song.project.bpm = [{ beat: 0, bpm: 120, ramp: false }, { beat: 4, bpm: 90, ramp: false }]
+    song.notes = [{ id: 1, notes: CHORD.flatMap((key) => [0, 8, key, 0.8, 0]) }]
+    song.project.tracks = [{
+      id: 1, name: 'Keys', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], lanes: [],
+      instrument: effect(2, 107, [0.5, 0.5, 0, 4, 0.3]),
+      effects: [effect(3, 209, [7, 4, 0, 0.2, direction, 0, 5, ...Array.from({ length: 32 }, (_, i) => steps[i % 7])])],
+    }]
+    song.project.clips = [{ id: 5, track: 1, sample: 1, name: 'Chord', start: 0, offset: 0, dur: 8, gain: 1, fade_in: 0, fade_out: 0, tempo: 60 }]
+    song.project.next_id = 9
+    assert.ok(app.load(song))
+    app.press(300, 150)
+    const plan = app.plan()
+    const notes = planNotes(plan)
+    assert.ok(notes.length > 20)
+    // The same song gives the same notes every time.
+    const again = openApp()
+    assert.ok(again.load(app.json()))
+    assert.deepEqual(planNotes(again.plan()), notes)
+
+    const engine = new Engine(engineModule, RATE)
+    assert.equal(engine.plan(plan), 0)
+    assert.deepEqual(engine.noteEffects(app.words()), [])
+    for (const key of [...CHORD].reverse()) engine.x.bl_note_key(engine.handle, key, 0.8, true)
+    engine.x.bl_play(engine.handle, 0)
+    const length = 2 + (4 * 60) / 90
+    const open = new Map()
+    const got = []
+    const end = (pitch, at) => { if (open.has(pitch)) got.push([...open.get(pitch), at]); open.delete(pitch) }
+    for (let at = 0; at / RATE < length - 0.01; at += BLOCK) {
+      for (const [pitch, velocity] of engine.keys(BLOCK)) {
+        end(pitch, at / RATE)
+        if (velocity) open.set(pitch, [at / RATE, pitch, velocity])
+      }
+      engine.render(BLOCK)
+    }
+    // Letting go ends what is left.
+    for (const key of CHORD) engine.x.bl_note_key(engine.handle, key, 0, false)
+    for (const [pitch] of engine.keys(BLOCK)) end(pitch, length)
+    assert.equal(open.size, 0)
+    const inOrder = (a, b) => a[0] - b[0] || a[1] - b[1]
+    // Notes in one block come in the order of the block; both lists go by block and key.
+    const want = notes.map(([start, stop, pitch, velocity]) => [Math.floor((start * RATE + 0.01) / BLOCK) * BLOCK / RATE, pitch, velocity, stop]).sort(inOrder)
+    got.sort(inOrder)
+    assert.deepEqual(got.map(([at, pitch]) => [at, pitch]), want.map(([at, pitch]) => [at, pitch]))
+    for (const [i, [, pitch, velocity, stop]] of want.entries()) {
+      assert.ok(Math.abs(got[i][2] - velocity) < 1e-9)
+      assert.ok(Math.abs(stop - got[i][3]) < BLOCK / RATE + 0.0001, `note ${i} (${pitch}) ends at ${got[i][3]} for ${stop}`)
+    }
+  }
+})

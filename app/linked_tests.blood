@@ -1,0 +1,52 @@
+/// Drives the commands of linked clips in the whole interface.
+namespace app
+
+priv fn notes_at(r: Rig, id: u32) -> u64 { if r.m.song.clip_notes(id) is .Some(xs) { xs.len() } else { 99 } }
+
+// One note clip, chosen, on a track of its own.
+priv fn one_riff() -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Bass") ?? 0
+    let id = r.m.song.add_note_clip(track, "Riff", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]) ?? 0
+    r.m.picked = [id]
+    r.redraw()
+    (r, id)
+}
+
+test "duplicate linked from the menu and by its key, then one copy is made independent" {
+    let (r, id) = one_riff()
+    r.m.menu = .Lane { x: 400.0, y: 60.0 }
+    r.redraw()
+    assert !r.listed("Make independent")
+    r.press_button("Duplicate linked")
+    let second = r.m.picked[0]
+    assert second != id && r.m.has_link([id]) && r.m.has_link([second])
+    r.run("Duplicate linked")
+    let third = r.m.picked[0]
+    assert r.m.song.set_clip_notes(third, []) && notes_at(r, id) == 0 && notes_at(r, second) == 0
+    assert r.m.song.clip(id) is .Some(c) && r.m.clip_label(c).contains("note clip with linked copies on")
+    r.key(CTRL, 122.0)
+    assert notes_at(r, id) == 1 && notes_at(r, third) == 1
+    r.m.picked = [second]
+    r.m.menu = .Lane { x: 400.0, y: 60.0 }
+    r.redraw()
+    r.press_button("Make independent")
+    assert !r.m.has_link([second]) && r.m.has_link([third]) && r.m.notice == "It now changes on its own."
+}
+
+test "a linked copy in the launcher changes with the song until its cell is made independent" {
+    let (r, id) = one_riff()
+    r.run("Copy linked to launcher")
+    let p = r.m.song.project()
+    let cell = if p.cells[0].clip is .Some(x) { x.id } else { 0 }
+    assert r.m.has_link([cell]) && r.m.song.set_clip_notes(id, []) && notes_at(r, cell) == 0
+    r.run("Copy to launcher")
+    assert r.m.song.project().cells.len() == 2 && r.m.song.project().cells[1].clip is .Some(y) && !r.m.has_link([y.id])
+    r.key(0, 103.0)
+    r.redraw()
+    r.m.launch.grid.cursor = GridPos { row: 0, col: r.m.launch.grid.tracks.len() - 1 }
+    r.redraw()
+    assert r.m.launch.open && r.m.launch.grid.cells.view_of().any({ c => c.id == cell && c.linked })
+    r.run("Launcher: Make the cell independent")
+    assert !r.m.has_link([cell]) && r.m.song.set_clip_notes(cell, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]) && notes_at(r, id) == 0
+}
