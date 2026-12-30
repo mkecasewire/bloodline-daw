@@ -615,7 +615,10 @@ pub fn Model.new(w: f64, h: f64) -> Model {
 /// Queues a request to the host; the numbers are in docs/architecture.md.
 pub fn Model.ask(mut m: Model, effect: u32, arg: f64) { m.effects.push((effect, arg)) }
 
-pub fn Model.bpm(m: Model) -> view session.Tempo { m.song.project().bpm }
+pub fn Model.bpm(m: Model) -> view session.Tempo {
+    // While a friend's tracks are tried at their tempo.
+    if m.swap.trying { m.swap.tempo } else { m.song.project().bpm }
+}
 
 /// The tempo change in force at the start marker, which the tempo field shows and edits.
 pub fn Model.tempo_here(m: Model) -> session.TempoPoint { m.bpm().change(m.marker) }
