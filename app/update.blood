@@ -555,6 +555,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
+            m.ask(PREFERENCES, 0.0)
+            m.ask(FIND_COMPANION, 0.0)
             m.ask(FIND_COMPANION, 1.0)
         }
         .GetCompanion => {

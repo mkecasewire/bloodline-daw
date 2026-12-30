@@ -173,13 +173,13 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
     match p.companion {
         .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
         .Missing => {
-            note(mut v, "The Bloodline Companion was not found. It is a small Windows program", 38.0)
-            note(mut v, "that runs your plugins for Bloodline. It shows up here once it runs.", 56.0)
-            note(mut v, "Download it and open it yourself once. After that, start it here.", 82.0)
+            note(mut v, "The Bloodline Companion App is not running. It is a small Windows", 38.0)
+            note(mut v, "program that runs your VST3 plugins. It shows up here once it runs.", 56.0)
+            note(mut v, "First time? Click Download… and open the file yourself once.", 82.0)
             note(mut v, "If your browser asks about opening or reaching apps, allow it.", 100.0)
             placed(mut v, "look", TEXT_X, 126.0) { mut v =>
                 v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                    button(mut v, "start", "Start the companion", .On, 150.0, 26.0, false, Msg.StartCompanion)
+                    button(mut v, "start", "Launch companion", .On, 150.0, 26.0, false, Msg.StartCompanion)
                     button(mut v, "get", "Download…", .Plain, 100.0, 26.0, false, Msg.GetCompanion)
                     button(mut v, "press", "Look again", .Plain, 100.0, 26.0, false, Msg.Preferences { page: .Plugins })
                 }
@@ -279,6 +279,9 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
     m.stale = true
     true
 }
+
+/// Whether the companion runs and is paired with this page.
+pub fn Model.companion_here(m: Model) -> bool { m.prefs.companion is .Ready | .Scanning }
 
 /// The six digits that were typed, or none if it is anything else. Spaces between them are fine.
 pub fn code_number(text: str) -> Option<f64> {

@@ -7,9 +7,10 @@ plugins installed on your Windows computer, run **Bloodline Companion** on that 
 
 ## Connect the companion
 
-1. Click the project name in Bloodline and choose **Preferences**, then **Plugins**.
-   Click **Download…**, save **BloodlineCompanion.exe** from the page that opens and open it.
-   After this first time, **Start the companion** opens it. If you move the file, open it
+1. Click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
+   is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
+   **Download…** there, save **BloodlineCompanion.exe** from the page that opens and open it.
+   After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
    once yourself again. Windows may say that it doesn’t know the program, because it isn’t signed.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
