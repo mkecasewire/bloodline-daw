@@ -80,7 +80,7 @@ Pick the best part of each take and let them play as one.
 2. Drag over a part of a lane. This take now plays there. Bloodline cuts the clip and adds a short crossfade, so
    that you hear no click.
 3. Drag the edge between two parts to move it. Hold **Alt** to ignore the grid.
-4. Click a part to select it and press **Up** or **Down** to go through its takes. Double-click a lane to play its
+4. Click a part to select it and press **Ctrl+Up** or **Ctrl+Down** to go through its takes. Double-click a lane to play its
    take in the whole part.
 
 **Listen** beside a lane plays that take from start to end, in time with the song. Click it again, or stop the song, to

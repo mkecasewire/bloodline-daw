@@ -1,0 +1,29 @@
+/// The video of a song through the functions that the page calls.
+namespace app
+
+priv fn film_text(n: u32, out: [u8]) -> str { std.text.from_utf8_slice(out[0..n.to_u64()]) ?? "?" }
+
+test "the page puts a video into the song, moves it and takes it out" {
+    let h = open_surface(1280.0, 720.0, false)
+    let out = Vec.filled<u8>(500, 0)
+    assert film_text(app_video(h, mut out), out) == "" && !app_video_start(h, std.bytes.of_str("2.1.1"))
+    assert app_video_put(h, std.bytes.of_str("Film.mp4"), 1000.0)
+    assert film_text(app_video(h, mut out), out).contains("Film.mp4") && film_text(app_video(h, mut out), out).contains("1.1.1")
+    // Bar 3 is beat 8, which is 4 seconds at 120 bpm.
+    assert app_video_start(h, std.bytes.of_str("3.1.1"))
+    assert film_text(app_video(h, mut out), out).contains("\"at\":4") && film_text(app_video(h, mut out), out).contains("3.1.1")
+    // Another file keeps the place.
+    assert app_video_put(h, std.bytes.of_str("Film 2.mp4"), 2000.0) && film_text(app_video(h, mut out), out).contains("3.1.1")
+    assert !app_video_start(h, std.bytes.of_str("soon")) && !app_video_put(h, std.bytes.of_str("x"), std.f64.NAN)
+    // Back to the start marker.
+    assert app_video_start(h, []) && film_text(app_video(h, mut out), out).contains("1.1.1")
+    assert app_video_put(h, [], 0.0) && film_text(app_video(h, mut out), out) == "" && !app_video_put(h, [], 0.0)
+    assert !app_video_sound(h, 1) && !app_video_put(0, [1], 0.0) && !app_video_start(0, [])
+}
+
+test "the command asks the page for the video" {
+    let r = Rig.new()
+    r.m.effects.clear()
+    r.run("Video")
+    assert r.m.effects.view_of().any({ x => x.0 == SHOW_VIDEO })
+}

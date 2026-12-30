@@ -1,0 +1,925 @@
+/// Maps DAWproject XML to and from plain data structures.
+namespace dawproject
+
+/// Track kind constants.
+pub const TRACK: u32 = 0
+pub const GROUP: u32 = 1
+pub const RETURN: u32 = 2
+pub const MASTER: u32 = 3
+
+priv const MAX_TRACKS: u64 = 256
+priv const MAX_CLIPS: u64 = 10000
+priv const MAX_NOTES: u64 = 200000
+priv const MAX_MARKERS: u64 = 1000
+priv const MAX_CHANGES: u64 = 1000
+priv const MAX_SENDS: u64 = 1024
+priv const MIN_BPM: f64 = 20.0
+priv const MAX_BPM: f64 = 400.0
+priv const MAX_GAIN: f64 = 4.0
+
+/// A tempo change on the timeline.
+@derive(Copy, Eq, Show)
+pub struct TempoChange {
+    pub beat: f64
+    pub bpm: f64
+    pub ramp: bool = false
+}
+
+/// A time signature change on the timeline.
+@derive(Copy, Eq, Show)
+pub struct TimeSigChange {
+    pub beat: f64
+    pub numerator: u32
+    pub denominator: u32
+}
+
+/// A song marker.
+@derive(Eq, Show)
+pub struct Marker {
+    pub beat: f64
+    pub name: str
+    pub colour: str = ""
+}
+
+/// A send from a track or group to a return channel.
+@derive(Copy, Eq, Show)
+pub struct Send {
+    pub to: u64
+    pub gain: f64
+    pub pre: bool = false
+}
+
+/// A single MIDI/instrument note.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub time: f64
+    pub duration: f64
+    pub channel: u32 = 0
+    pub key: u32
+    pub vel: f64 = 0.8
+}
+
+/// An audio clip placed on a track.
+@derive(Eq, Show)
+pub struct AudioClip {
+    pub name: str
+    pub file: str
+    pub start: f64
+    pub offset: f64 = 0.0
+    pub dur: f64
+    pub gain: f64 = 1.0
+    pub fade_in: f64 = 0.0
+    pub fade_out: f64 = 0.0
+    pub sample_rate: u32 = 48000
+    pub channels: u32 = 2
+    pub file_dur: f64 = 0.0
+}
+
+/// A note clip placed on a track.
+@derive(Eq, Show)
+pub struct NoteClip {
+    pub name: str
+    pub start: f64
+    pub offset: f64 = 0.0
+    pub dur: f64
+    pub notes: Vec<Note> = []
+}
+
+/// A track, group, return, or master channel.
+@derive(Eq, Show)
+pub struct Track {
+    pub id: str
+    pub name: str
+    pub colour: str = ""
+    pub kind: u32 = 0
+    pub parent: Option<u64> = .None
+    pub gain: f64 = 1.0
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    pub sends: Vec<Send> = []
+    pub audio_clips: Vec<AudioClip> = []
+    pub note_clips: Vec<NoteClip> = []
+}
+
+/// A parsed or exportable DAWproject song.
+@derive(Eq, Show)
+pub struct Project {
+    pub version: str = "1.0"
+    pub app_name: str = "Bloodline"
+    pub app_version: str = "1.0"
+    pub title: str = "Untitled"
+    pub bpm: f64 = 120.0
+    pub numerator: u32 = 4
+    pub denominator: u32 = 4
+    pub tempos: Vec<TempoChange> = []
+    pub signatures: Vec<TimeSigChange> = []
+    pub tracks: Vec<Track> = []
+    pub markers: Vec<Marker> = []
+    /// Plain-English descriptions of anything that could not be imported.
+    pub left_out: Vec<str> = []
+}
+
+priv struct PendingSend {
+    from: u64
+    dest_id: str
+    gain: f64
+    pre: bool
+}
+
+priv struct Reader {
+    doc: Doc
+    project: Project
+    id_map: Vec<(str, u64)> = []
+    pending_sends: Vec<PendingSend> = []
+    clip_count: u64 = 0
+    note_count: u64 = 0
+    plugin_count: u64 = 0
+    automation_count: u64 = 0
+    warp_count: u64 = 0
+    video_count: u64 = 0
+    external_audio_count: u64 = 0
+    disabled_clip_count: u64 = 0
+    clip_gain_auto_count: u64 = 0
+    scene_count: u64 = 0
+    vca_count: u64 = 0
+    bad_path_count: u64 = 0
+    other_count: u64 = 0
+}
+
+priv fn clamp_bpm(bpm: f64) -> f64 {
+    if !bpm.is_finite() { return 120.0 }
+    std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
+}
+
+priv fn clamp_gain(g: f64) -> f64 {
+    if !g.is_finite() { return 1.0 }
+    std.f64.clamp(g, 0.0, MAX_GAIN)
+}
+
+priv fn clamp_pan(p: f64) -> f64 {
+    if !p.is_finite() { return 0.0 }
+    std.f64.clamp(p, -1.0, 1.0)
+}
+
+priv fn parse_num(text: str) -> Option<f64> {
+    if text.is_empty() { return .None }
+    let v = std.num.parse_f64(text) catch { std.Malformed => return .None }
+    if v.is_finite() { .Some(v) } else { .None }
+}
+
+priv fn parse_u32_val(text: str) -> Option<u32> {
+    let .Some(v) = parse_num(text) else { return .None }
+    if v < 0.0 || v > 4294967295.0 || std.f64.floor(v) != v { return .None }
+    .Some(v.to_u32())
+}
+
+priv fn unit_to_linear(value: f64, unit: str) -> f64 {
+    if unit == "decibel" {
+        if value <= -120.0 { 0.0 } else { std.f64.pow(10.0, value / 20.0) }
+    } else if unit == "percent" {
+        value / 100.0
+    } else {
+        value
+    }
+}
+
+priv fn pan_to_signed(value: f64, unit: str, min_s: str, max_s: str) -> f64 {
+    if unit == "normalized" {
+        return clamp_pan(value * 2.0 - 1.0)
+    }
+    if parse_num(min_s) == .Some(-1.0) && parse_num(max_s) == .Some(1.0) {
+        return clamp_pan(value)
+    }
+    if parse_num(min_s) == .Some(0.0) && parse_num(max_s) == .Some(1.0) {
+        return clamp_pan(value * 2.0 - 1.0)
+    }
+    clamp_pan(value)
+}
+
+/// Returns true when an archive path is safe (relative, no `..`, no backslashes, no leading slash, no control chars).
+pub fn is_safe_archive_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 1024 { return false }
+    if path.starts_with("/") || path.starts_with("\\") { return false }
+    if path.contains("\\") || path.contains(":") { return false }
+    for b in std.bytes.of_str(path) {
+        if b < 32 || b == 127 { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { return false }
+    }
+    true
+}
+
+priv fn beats_to_seconds_at(bpm: f64, beats: f64) -> f64 {
+    beats * 60.0 / clamp_bpm(bpm)
+}
+
+priv fn seconds_to_beats_at(bpm: f64, seconds: f64) -> f64 {
+    seconds * clamp_bpm(bpm) / 60.0
+}
+
+priv fn lookup_track(r: Reader, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    for pair in r.id_map {
+        if pair.0 == id { return .Some(pair.1) }
+    }
+    .None
+}
+
+priv fn register_id(mut r: Reader, id: str, idx: u64) {
+    if !id.is_empty() {
+        r.id_map.push((id.clone(), idx))
+    }
+}
+
+priv fn add_left_out_summary(mut r: Reader) {
+    if r.plugin_count > 0 {
+        r.project.left_out.push("${r.plugin_count} plugin or built-in device(s) skipped.")
+    }
+    if r.automation_count > 0 {
+        r.project.left_out.push("${r.automation_count} automation lane(s) for unknown parameters skipped.")
+    }
+    if r.clip_gain_auto_count > 0 {
+        r.project.left_out.push("${r.clip_gain_auto_count} clip(s) had varying gain automation; kept starting gain.")
+    }
+    if r.warp_count > 0 {
+        r.project.left_out.push("${r.warp_count} warped audio clip(s); audio imported without time-warping.")
+    }
+    if r.video_count > 0 {
+        r.project.left_out.push("${r.video_count} video clip(s) skipped.")
+    }
+    if r.external_audio_count > 0 {
+        r.project.left_out.push("${r.external_audio_count} external audio reference(s) skipped.")
+    }
+    if r.bad_path_count > 0 {
+        r.project.left_out.push("${r.bad_path_count} audio clip(s) had unsafe file paths and were skipped.")
+    }
+    if r.disabled_clip_count > 0 {
+        r.project.left_out.push("${r.disabled_clip_count} disabled clip(s) skipped.")
+    }
+    if r.scene_count > 0 {
+        r.project.left_out.push("${r.scene_count} launcher scene(s) skipped.")
+    }
+    if r.vca_count > 0 {
+        r.project.left_out.push("${r.vca_count} VCA channel(s) skipped.")
+    }
+    if r.other_count > 0 {
+        r.project.left_out.push("${r.other_count} unsupported element(s) skipped.")
+    }
+}
+
+priv fn read_channel_into(mut r: Reader, ch: u32, idx: u64) fails { Refused } {
+    if ch == 0 { return }
+    let ch_id = r.doc.attr(ch, "id")?
+    register_id(mut r, ch_id, idx)
+    let role = r.doc.attr(ch, "role")?
+    if role == "submix" && r.project.tracks[idx].kind == TRACK {
+        r.project.tracks[idx].kind = GROUP
+    } else if role == "effect" {
+        r.project.tracks[idx].kind = RETURN
+    } else if role == "master" {
+        r.project.tracks[idx].kind = MASTER
+    } else if role == "vca" {
+        r.vca_count += 1
+    }
+    let solo = r.doc.attr(ch, "solo")?
+    if solo == "true" { r.project.tracks[idx].solo = true }
+
+    let devices = r.doc.child(ch, "Devices")
+    if devices != 0 {
+        let d = r.doc.first(devices)
+        while d != 0 {
+            r.plugin_count += 1
+            d = r.doc.next(d)
+        }
+    }
+
+    let mute = r.doc.child(ch, "Mute")
+    if mute != 0 && r.doc.attr(mute, "value")? == "true" {
+        r.project.tracks[idx].mute = true
+    }
+
+    let pan = r.doc.child(ch, "Pan")
+    if pan != 0 {
+        let pv = r.doc.attr(pan, "value")?
+        let pu = r.doc.attr(pan, "unit")?
+        let pmin = r.doc.attr(pan, "min")?
+        let pmax = r.doc.attr(pan, "max")?
+        if parse_num(pv) is .Some(v) {
+            r.project.tracks[idx].pan = pan_to_signed(v, pu, pmin, pmax)
+        }
+    }
+
+    let vol = r.doc.child(ch, "Volume")
+    if vol != 0 {
+        let vv = r.doc.attr(vol, "value")?
+        let vu = r.doc.attr(vol, "unit")?
+        if parse_num(vv) is .Some(v) {
+            r.project.tracks[idx].gain = clamp_gain(unit_to_linear(v, vu))
+        }
+    }
+
+    let sends = r.doc.child(ch, "Sends")
+    if sends != 0 {
+        for s in r.doc.all(sends, "Send") {
+            let dest = r.doc.attr(s, "destination")?
+            let stype = r.doc.attr(s, "type")?
+            let enable = r.doc.child(s, "Enable")
+            if enable != 0 && r.doc.attr(enable, "value")? == "false" { continue }
+            let svol = r.doc.child(s, "Volume")
+            let sg: f64 = 1.0
+            if svol != 0 {
+                let sv = r.doc.attr(svol, "value")?
+                let su = r.doc.attr(svol, "unit")?
+                if parse_num(sv) is .Some(v) { sg = clamp_gain(unit_to_linear(v, su)) }
+            }
+            if !dest.is_empty() {
+                r.pending_sends.push(PendingSend { from: idx, dest_id: dest, gain: sg, pre: stype == "pre" })
+            }
+        }
+    }
+}
+
+priv fn read_track(mut r: Reader, n: u32, parent: Option<u64>) fails { Refused } {
+    if r.project.tracks.len() >= MAX_TRACKS {
+        fail refuse("This DAWproject file has too many tracks (limit is 256).")
+    }
+    let id = r.doc.attr(n, "id")?
+    let name = r.doc.attr(n, "name")?
+    let colour = r.doc.attr(n, "color")?
+    let ct = r.doc.attr(n, "contentType")?
+    let has_child_tracks = r.doc.child(n, "Track") != 0
+    let kind = if ct.contains("tracks") || has_child_tracks { GROUP } else { TRACK }
+    let idx = r.project.tracks.len()
+    r.project.tracks.push(Track {
+        id: id.clone()
+        name: if name.is_empty() { "Track ${idx + 1}" } else { name }
+        colour
+        kind
+        parent
+    })
+    register_id(mut r, id, idx)
+    let ch = r.doc.child(n, "Channel")
+    read_channel_into(mut r, ch, idx)?
+    for child in r.doc.all(n, "Track") {
+        read_track(mut r, child, .Some(idx))?
+    }
+}
+
+priv fn read_points_gain(r: Reader, pts: u32) -> (f64, bool) fails { Refused } {
+    let unit = r.doc.attr(pts, "unit")?
+    let first: Option<f64> = .None
+    let varied = false
+    let c = r.doc.first(pts)
+    while c != 0 {
+        if r.doc.is(c, "RealPoint") {
+            let val_s = r.doc.attr(c, "value")?
+            if parse_num(val_s) is .Some(v) {
+                let lin = clamp_gain(unit_to_linear(v, unit))
+                if first is .Some(f) {
+                    if std.f64.abs(lin - f) > 0.0001 { varied = true }
+                } else {
+                    first = .Some(lin)
+                }
+            }
+        }
+        c = r.doc.next(c)
+    }
+    (first ?? 1.0, varied)
+}
+
+priv fn read_audio_node(mut r: Reader, node: u32, parent_unit: str) -> Option<(str, u32, u32, f64)> fails { Refused } {
+    let file_el = r.doc.child(node, "File")
+    if file_el == 0 { return .None }
+    if r.doc.attr(file_el, "external")? == "true" {
+        r.external_audio_count += 1
+        return .None
+    }
+    let path = r.doc.attr(file_el, "path")?
+    if !is_safe_archive_path(path) {
+        r.bad_path_count += 1
+        return .None
+    }
+    let sr = parse_u32_val(r.doc.attr(node, "sampleRate")?) ?? 48000
+    let ch = parse_u32_val(r.doc.attr(node, "channels")?) ?? 2
+    let dur = parse_num(r.doc.attr(node, "duration")?) ?? 0.0
+    let tu = r.doc.attr(node, "timeUnit")?
+    let unit = if tu.is_empty() { parent_unit } else { tu }
+    let file_dur = if unit == "beats" { beats_to_seconds_at(r.project.bpm, dur) } else { dur }
+    .Some((path, sr, ch, std.f64.max(0.0, file_dur)))
+}
+
+priv fn read_clip(mut r: Reader, clip_node: u32, track_idx: u64, parent_unit: str) fails { Refused } {
+    if r.clip_count >= MAX_CLIPS {
+        fail refuse("This DAWproject file has too many clips (limit is 10000).")
+    }
+    let enable = r.doc.attr(clip_node, "enable")?
+    if enable == "false" {
+        r.disabled_clip_count += 1
+        return
+    }
+    let name = r.doc.attr(clip_node, "name")?
+    let time_val = parse_num(r.doc.attr(clip_node, "time")?) ?? 0.0
+    let start_beat = if parent_unit == "seconds" { seconds_to_beats_at(r.project.bpm, time_val) } else { time_val }
+    if start_beat < 0.0 { start_beat = 0.0 }
+
+    let dur_opt = parse_num(r.doc.attr(clip_node, "duration")?)
+    let dur_beats = if dur_opt is .Some(d) {
+        std.f64.max(0.0, if parent_unit == "seconds" { seconds_to_beats_at(r.project.bpm, d) } else { d })
+    } else { 0.0 }
+
+    let ctu = r.doc.attr(clip_node, "contentTimeUnit")?
+    let content_unit = if ctu.is_empty() { "seconds" } else { ctu }
+    let play_start = parse_num(r.doc.attr(clip_node, "playStart")?) ?? 0.0
+    let play_stop = parse_num(r.doc.attr(clip_node, "playStop")?)
+    let offset_s = if content_unit == "beats" { beats_to_seconds_at(r.project.bpm, play_start) } else { play_start }
+    if offset_s < 0.0 { offset_s = 0.0 }
+
+    let ftu = r.doc.attr(clip_node, "fadeTimeUnit")?
+    let fade_unit = if ftu.is_empty() { "seconds" } else { ftu }
+    let fi_raw = parse_num(r.doc.attr(clip_node, "fadeInTime")?) ?? 0.0
+    let fo_raw = parse_num(r.doc.attr(clip_node, "fadeOutTime")?) ?? 0.0
+    let fade_in = std.f64.max(0.0, if fade_unit == "beats" { beats_to_seconds_at(r.project.bpm, fi_raw) } else { fi_raw })
+    let fade_out = std.f64.max(0.0, if fade_unit == "beats" { beats_to_seconds_at(r.project.bpm, fo_raw) } else { fo_raw })
+
+    let child = r.doc.first(clip_node)
+    if child == 0 { return }
+
+    let gain: f64 = 1.0
+    let found_audio: Option<(str, u32, u32, f64)> = .None
+    let found_notes: Option<Vec<Note>> = .None
+
+    if r.doc.is(child, "Audio") {
+        found_audio = read_audio_node(mut r, child, content_unit)?
+    } else if r.doc.is(child, "Warps") {
+        r.warp_count += 1
+        let inner = r.doc.child(child, "Audio")
+        if inner != 0 { found_audio = read_audio_node(mut r, inner, content_unit)? }
+    } else if r.doc.is(child, "Video") {
+        r.video_count += 1
+        return
+    } else if r.doc.is(child, "Notes") {
+        found_notes = .Some(read_notes_list(mut r, child, content_unit)?)
+    } else if r.doc.is(child, "Lanes") {
+        let ltu = r.doc.attr(child, "timeUnit")?
+        let lane_unit = if ltu.is_empty() { content_unit } else { ltu }
+        let item = r.doc.first(child)
+        while item != 0 {
+            if r.doc.is(item, "Audio") {
+                found_audio = read_audio_node(mut r, item, lane_unit)?
+            } else if r.doc.is(item, "Warps") {
+                r.warp_count += 1
+                let inner = r.doc.child(item, "Audio")
+                if inner != 0 { found_audio = read_audio_node(mut r, inner, lane_unit)? }
+            } else if r.doc.is(item, "Notes") {
+                found_notes = .Some(read_notes_list(mut r, item, lane_unit)?)
+            } else if r.doc.is(item, "Video") {
+                r.video_count += 1
+            } else if r.doc.is(item, "Points") {
+                let target = r.doc.child(item, "Target")
+                let expr = if target != 0 { r.doc.attr(target, "expression")? } else { "" }
+                if expr == "gain" {
+                    let (g, varied) = read_points_gain(r, item)?
+                    gain = g
+                    if varied { r.clip_gain_auto_count += 1 }
+                } else {
+                    r.automation_count += 1
+                }
+            }
+            item = r.doc.next(item)
+        }
+    } else if r.doc.is(child, "Points") {
+        let target = r.doc.child(child, "Target")
+        let expr = if target != 0 { r.doc.attr(target, "expression")? } else { "" }
+        if expr == "gain" {
+            let (g, varied) = read_points_gain(r, child)?
+            gain = g
+            if varied { r.clip_gain_auto_count += 1 }
+        } else {
+            r.automation_count += 1
+        }
+    } else {
+        r.other_count += 1
+        return
+    }
+
+    if found_audio is .Some((file, sample_rate, channels, file_dur)) {
+        let dur_s = if play_stop is .Some(ps) {
+            let ps_s = if content_unit == "beats" { beats_to_seconds_at(r.project.bpm, ps) } else { ps }
+            std.f64.max(0.001, ps_s - offset_s)
+        } else if dur_beats > 0.0 {
+            beats_to_seconds_at(r.project.bpm, dur_beats)
+        } else if file_dur > offset_s {
+            file_dur - offset_s
+        } else {
+            0.001
+        }
+        r.project.tracks[track_idx].audio_clips.push(AudioClip {
+            name: if name.is_empty() { file.clone() } else { name }
+            file
+            start: start_beat
+            offset: offset_s
+            dur: dur_s
+            gain
+            fade_in
+            fade_out
+            sample_rate
+            channels
+            file_dur
+        })
+        r.clip_count += 1
+    } else if found_notes is .Some(notes) {
+        let offset_b = if content_unit == "seconds" { seconds_to_beats_at(r.project.bpm, play_start) } else { play_start }
+        let dur_b = if dur_beats > 0.0 { dur_beats } else { 4.0 }
+        r.project.tracks[track_idx].note_clips.push(NoteClip {
+            name: if name.is_empty() { "Notes" } else { name }
+            start: start_beat
+            offset: std.f64.max(0.0, offset_b)
+            dur: std.f64.max(0.001, dur_b)
+            notes
+        })
+        r.clip_count += 1
+    }
+}
+
+priv fn read_notes_list(mut r: Reader, node: u32, unit: str) -> Vec<Note> fails { Refused } {
+    let out: Vec<Note> = []
+    let ntu = r.doc.attr(node, "timeUnit")?
+    let eff_unit = if ntu.is_empty() { unit } else { ntu }
+    for n in r.doc.all(node, "Note") {
+        if r.note_count >= MAX_NOTES {
+            fail refuse("This DAWproject file has too many notes.")
+        }
+        let t_raw = parse_num(r.doc.attr(n, "time")?) ?? 0.0
+        let d_raw = parse_num(r.doc.attr(n, "duration")?) ?? 0.25
+        let key = parse_u32_val(r.doc.attr(n, "key")?) ?? 60
+        let channel = parse_u32_val(r.doc.attr(n, "channel")?) ?? 0
+        let vel = std.f64.clamp(parse_num(r.doc.attr(n, "vel")?) ?? 0.8, 0.0, 1.0)
+        let t = std.f64.max(0.0, if eff_unit == "seconds" { seconds_to_beats_at(r.project.bpm, t_raw) } else { t_raw })
+        let d = std.f64.max(0.001, if eff_unit == "seconds" { seconds_to_beats_at(r.project.bpm, d_raw) } else { d_raw })
+        if key <= 127 {
+            out.push(Note { time: t, duration: d, channel, key, vel })
+            r.note_count += 1
+        }
+    }
+    out
+}
+
+priv fn read_lanes(mut r: Reader, lanes: u32, inherited_track: Option<u64>, inherited_unit: str) fails { Refused } {
+    if lanes == 0 { return }
+    let tid = r.doc.attr(lanes, "track")?
+    let track_opt = if !tid.is_empty() { lookup_track(r, tid) } else { inherited_track }
+    let tu = r.doc.attr(lanes, "timeUnit")?
+    let unit = if tu.is_empty() { inherited_unit } else { tu }
+
+    let c = r.doc.first(lanes)
+    while c != 0 {
+        if r.doc.is(c, "Lanes") {
+            read_lanes(mut r, c, track_opt, unit)?
+        } else if r.doc.is(c, "Clips") {
+            let ctid = r.doc.attr(c, "track")?
+            let ctrack = if !ctid.is_empty() { lookup_track(r, ctid) } else { track_opt }
+            let ctu = r.doc.attr(c, "timeUnit")?
+            let cunit = if ctu.is_empty() { unit } else { ctu }
+            if ctrack is .Some(tidx) {
+                for clip_el in r.doc.all(c, "Clip") {
+                    read_clip(mut r, clip_el, tidx, cunit)?
+                }
+            }
+        } else if r.doc.is(c, "Points") {
+            r.automation_count += 1
+        } else if r.doc.is(c, "Video") {
+            r.video_count += 1
+        } else if r.doc.is(c, "Warps") {
+            r.warp_count += 1
+        } else if r.doc.is(c, "markers") {
+            read_markers(mut r, c)?
+        } else if r.doc.is(c, "Notes") {
+            let ntid = r.doc.attr(c, "track")?
+            let ntrack = if !ntid.is_empty() { lookup_track(r, ntid) } else { track_opt }
+            if ntrack is .Some(tidx) {
+                let notes = read_notes_list(mut r, c, unit)?
+                if !notes.is_empty() {
+                    let dur: f64 = 4.0
+                    for n in notes { dur = std.f64.max(dur, n.time + n.duration) }
+                    r.project.tracks[tidx].note_clips.push(NoteClip {
+                        name: "Notes"
+                        start: 0.0
+                        offset: 0.0
+                        dur
+                        notes
+                    })
+                }
+            }
+        }
+        c = r.doc.next(c)
+    }
+}
+
+priv fn read_markers(mut r: Reader, node: u32) fails { Refused } {
+    if node == 0 { return }
+    let tu = r.doc.attr(node, "timeUnit")?
+    for m in r.doc.all(node, "Marker") {
+        if r.project.markers.len() >= MAX_MARKERS {
+            fail refuse("This DAWproject file has too many markers (limit is 1000).")
+        }
+        let t_raw = parse_num(r.doc.attr(m, "time")?) ?? 0.0
+        let beat = std.f64.max(0.0, if tu == "seconds" { seconds_to_beats_at(r.project.bpm, t_raw) } else { t_raw })
+        let name = r.doc.attr(m, "name")?
+        let colour = r.doc.attr(m, "color")?
+        r.project.markers.push(Marker {
+            beat
+            name: if name.is_empty() { "Marker" } else { name }
+            colour
+        })
+    }
+}
+
+/// Reads a `project.xml` byte slice into a `Project`, reporting unsupported features in `left_out`.
+pub fn read_project(xml: [u8]) -> Project fails { Refused } {
+    let doc = parse_xml(xml)?
+    let root = doc.child(0, "Project")
+    if root == 0 { fail refuse("This XML file is not a DAWproject file (missing <Project>).") }
+    let version = doc.attr(root, "version")?
+    if version != "1.0" {
+        fail refuse("Unsupported DAWproject version \"${version}\". Only version 1.0 is supported.")
+    }
+
+    let r = Reader { doc, project: Project { version } }
+
+    let app = r.doc.child(root, "Application")
+    if app != 0 {
+        r.project.app_name = r.doc.attr(app, "name")?
+        r.project.app_version = r.doc.attr(app, "version")?
+    }
+
+    let transport = r.doc.child(root, "Transport")
+    if transport != 0 {
+        let tempo = r.doc.child(transport, "Tempo")
+        if tempo != 0 {
+            if parse_num(r.doc.attr(tempo, "value")?) is .Some(bpm) {
+                r.project.bpm = clamp_bpm(bpm)
+            }
+        }
+        let ts = r.doc.child(transport, "TimeSignature")
+        if ts != 0 {
+            if parse_u32_val(r.doc.attr(ts, "numerator")?) is .Some(num) && num >= 1 && num <= 16 {
+                r.project.numerator = num
+            }
+            if parse_u32_val(r.doc.attr(ts, "denominator")?) is .Some(den) && (den == 1 || den == 2 || den == 4 || den == 8 || den == 16) {
+                r.project.denominator = den
+            }
+        }
+    }
+
+    let structure = r.doc.child(root, "Structure")
+    if structure != 0 {
+        let c = r.doc.first(structure)
+        while c != 0 {
+            if r.doc.is(c, "Track") {
+                read_track(mut r, c, .None)?
+            } else if r.doc.is(c, "Channel") {
+                let role = r.doc.attr(c, "role")?
+                let ch_id = r.doc.attr(c, "id")?
+                let ch_name = r.doc.attr(c, "name")?
+                let ch_col = r.doc.attr(c, "color")?
+                let kind = if role == "effect" { RETURN } else if role == "master" { MASTER } else if role == "submix" { GROUP } else { TRACK }
+                if role == "vca" {
+                    r.vca_count += 1
+                } else if r.project.tracks.len() < MAX_TRACKS {
+                    let idx = r.project.tracks.len()
+                    r.project.tracks.push(Track {
+                        id: ch_id.clone()
+                        name: if ch_name.is_empty() { "Channel ${idx + 1}" } else { ch_name }
+                        colour: ch_col
+                        kind
+                    })
+                    read_channel_into(mut r, c, idx)?
+                }
+            }
+            c = r.doc.next(c)
+        }
+    }
+
+    // Resolve sends after all channels/tracks are registered.
+    for ps in r.pending_sends {
+        if r.project.tracks[ps.from].sends.len() >= MAX_SENDS { break }
+        if lookup_track(r, ps.dest_id) is .Some(dest_idx) {
+            r.project.tracks[ps.from].sends.push(Send { to: dest_idx, gain: ps.gain, pre: ps.pre })
+        }
+    }
+
+    let arr = r.doc.child(root, "Arrangement")
+    if arr != 0 {
+        read_lanes(mut r, r.doc.child(arr, "Lanes"), .None, "beats")?
+        read_markers(mut r, r.doc.child(arr, "Markers"))?
+        let ta = r.doc.child(arr, "TempoAutomation")
+        if ta != 0 {
+            for pt in r.doc.all(ta, "RealPoint") {
+                if r.project.tempos.len() >= MAX_CHANGES { break }
+                if parse_num(r.doc.attr(pt, "time")?) is .Some(beat) && parse_num(r.doc.attr(pt, "value")?) is .Some(bpm) {
+                    let ramp = r.doc.attr(pt, "interpolation")? == "linear"
+                    r.project.tempos.push(TempoChange { beat: std.f64.max(0.0, beat), bpm: clamp_bpm(bpm), ramp })
+                }
+            }
+        }
+        let tsa = r.doc.child(arr, "TimeSignatureAutomation")
+        if tsa != 0 {
+            for pt in r.doc.all(tsa, "TimeSignaturePoint") {
+                if r.project.signatures.len() >= MAX_CHANGES { break }
+                let b_opt = parse_num(r.doc.attr(pt, "time")?)
+                let n_opt = parse_u32_val(r.doc.attr(pt, "numerator")?)
+                let d_opt = parse_u32_val(r.doc.attr(pt, "denominator")?)
+                if b_opt is .Some(beat) && n_opt is .Some(num) && d_opt is .Some(den) && num >= 1 && num <= 16 && den >= 1 && den <= 16 {
+                    r.project.signatures.push(TimeSigChange { beat: std.f64.max(0.0, beat), numerator: num, denominator: den })
+                }
+            }
+        }
+    }
+
+    let scenes = r.doc.child(root, "Scenes")
+    if scenes != 0 {
+        for _ in r.doc.all(scenes, "Scene") { r.scene_count += 1 }
+    }
+
+    add_left_out_summary(mut r)
+    r.project
+}
+
+/// Reads the title from `metadata.xml`, returning an empty string when absent.
+pub fn read_metadata_title(xml: [u8]) -> str fails { Refused } {
+    let doc = parse_xml(xml)?
+    let root = doc.child(0, "MetaData")
+    if root == 0 { return "" }
+    let title = doc.child(root, "Title")
+    if title == 0 { return "" }
+    doc.text_content(title)?
+}
+
+priv fn write_channel_xml(mut out: str, p: Project, idx: u64, ch_id: str, dest_id: str, indent: str) {
+    let t = p.tracks[idx]
+    let role = if t.kind == GROUP { "submix" } else if t.kind == RETURN { "effect" } else if t.kind == MASTER { "master" } else { "regular" }
+    let dest_attr = if !dest_id.is_empty() && t.kind != MASTER { " destination=\"${escape_xml(dest_id)}\"" } else { "" }
+    let solo_attr = if t.solo { " solo=\"true\"" } else { " solo=\"false\"" }
+    out.push("${indent}<Channel id=\"${escape_xml(ch_id)}\" name=\"${escape_xml(t.name)}\" role=\"${role}\" audioChannels=\"2\"${dest_attr}${solo_attr}>\n")
+    // Strict Project.xsd sequence: Devices, Mute, Pan, Sends, Volume.
+    out.push("${indent}  <Mute value=\"${if t.mute { "true" } else { "false" }}\"/>\n")
+    let pan_norm = std.f64.clamp((t.pan + 1.0) * 0.5, 0.0, 1.0)
+    out.push("${indent}  <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"${pan_norm}\"/>\n")
+    if !t.sends.is_empty() {
+        out.push("${indent}  <Sends>\n")
+        for s in t.sends {
+            if s.to < p.tracks.len() {
+                let stype = if s.pre { "pre" } else { "post" }
+                out.push("${indent}    <Send destination=\"ch_${s.to}\" type=\"${stype}\">\n")
+                out.push("${indent}      <Volume min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(s.gain)}\"/>\n")
+                out.push("${indent}    </Send>\n")
+            }
+        }
+        out.push("${indent}  </Sends>\n")
+    }
+    out.push("${indent}  <Volume min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"${clamp_gain(t.gain)}\"/>\n")
+    out.push("${indent}</Channel>\n")
+}
+
+priv fn write_track_xml(mut out: str, p: Project, idx: u64, master_id: str, indent: str) {
+    let t = p.tracks[idx]
+    let dest_id = if t.parent is .Some(pi) && pi < p.tracks.len() { "ch_${pi}" } else { master_id }
+    let ct = if t.kind == GROUP {
+        "tracks"
+    } else if !t.audio_clips.is_empty() && !t.note_clips.is_empty() {
+        "audio notes"
+    } else if !t.note_clips.is_empty() {
+        "notes"
+    } else {
+        "audio"
+    }
+    let col_attr = if !t.colour.is_empty() { " color=\"${escape_xml(t.colour)}\"" } else { "" }
+    out.push("${indent}<Track id=\"tr_${idx}\" name=\"${escape_xml(t.name)}\"${col_attr} contentType=\"${ct}\" loaded=\"true\">\n")
+    write_channel_xml(mut out, p, idx, "ch_${idx}", dest_id, "${indent}  ")
+    for ci in 0..p.tracks.len() {
+        if p.tracks[ci].parent == .Some(idx) && p.tracks[ci].kind != RETURN && p.tracks[ci].kind != MASTER {
+            write_track_xml(mut out, p, ci, master_id, "${indent}  ")
+        }
+    }
+    out.push("${indent}</Track>\n")
+}
+
+/// Serializes a `Project` into DAWproject 1.0 `project.xml` valid against `Project.xsd`.
+pub fn write_project(p: Project) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    out.push("<Project version=\"1.0\">\n")
+    out.push("  <Application name=\"${escape_xml(p.app_name)}\" version=\"${escape_xml(p.app_version)}\"/>\n")
+
+    out.push("  <Transport>\n")
+    out.push("    <Tempo id=\"tempo_p\" min=\"${MIN_BPM}\" max=\"${MAX_BPM}\" unit=\"bpm\" value=\"${clamp_bpm(p.bpm)}\"/>\n")
+    out.push("    <TimeSignature id=\"ts_p\" numerator=\"${p.numerator}\" denominator=\"${p.denominator}\"/>\n")
+    out.push("  </Transport>\n")
+
+    let master_id = "ch_master"
+    let has_master = for idx in 0..p.tracks.len() {
+        if p.tracks[idx].kind == MASTER {
+            master_id = "ch_${idx}"
+            break true
+        }
+    } else { false }
+
+    out.push("  <Structure>\n")
+    if !has_master {
+        out.push("    <Channel id=\"ch_master\" name=\"Master\" role=\"master\" audioChannels=\"2\">\n")
+        out.push("      <Volume min=\"0\" max=\"${MAX_GAIN}\" unit=\"linear\" value=\"1.0\"/>\n")
+        out.push("    </Channel>\n")
+    }
+    for idx in 0..p.tracks.len() {
+        let t = p.tracks[idx]
+        if t.kind == MASTER || t.kind == RETURN {
+            write_channel_xml(mut out, p, idx, "ch_${idx}", master_id, "    ")
+        } else if t.parent.is_none() {
+            write_track_xml(mut out, p, idx, master_id, "    ")
+        }
+    }
+    out.push("  </Structure>\n")
+
+    out.push("  <Arrangement id=\"arr_1\">\n")
+    out.push("    <Lanes timeUnit=\"beats\">\n")
+    for idx in 0..p.tracks.len() {
+        let t = p.tracks[idx]
+        if t.kind != TRACK || (t.audio_clips.is_empty() && t.note_clips.is_empty()) { continue }
+        out.push("      <Clips track=\"tr_${idx}\" timeUnit=\"beats\">\n")
+        for c in t.audio_clips {
+            let dur_beats = seconds_to_beats_at(p.bpm, c.dur)
+            let play_stop = c.offset + c.dur
+            let file_dur = if c.file_dur > 0.0 { c.file_dur } else { play_stop }
+            out.push("        <Clip name=\"${escape_xml(c.name)}\" time=\"${c.start}\" duration=\"${dur_beats}\" contentTimeUnit=\"seconds\" playStart=\"${c.offset}\" playStop=\"${play_stop}\" fadeTimeUnit=\"seconds\" fadeInTime=\"${c.fade_in}\" fadeOutTime=\"${c.fade_out}\" enable=\"true\">\n")
+            if std.f64.abs(c.gain - 1.0) > 0.000001 {
+                out.push("          <Lanes timeUnit=\"seconds\">\n")
+                out.push("            <Audio channels=\"${c.channels}\" sampleRate=\"${c.sample_rate}\" duration=\"${file_dur}\">\n")
+                out.push("              <File path=\"${escape_xml(c.file)}\" external=\"false\"/>\n")
+                out.push("            </Audio>\n")
+                out.push("            <Points unit=\"linear\">\n")
+                out.push("              <Target expression=\"gain\"/>\n")
+                out.push("              <RealPoint time=\"0\" value=\"${clamp_gain(c.gain)}\" interpolation=\"hold\"/>\n")
+                out.push("            </Points>\n")
+                out.push("          </Lanes>\n")
+            } else {
+                out.push("          <Audio channels=\"${c.channels}\" sampleRate=\"${c.sample_rate}\" duration=\"${file_dur}\">\n")
+                out.push("            <File path=\"${escape_xml(c.file)}\" external=\"false\"/>\n")
+                out.push("          </Audio>\n")
+            }
+            out.push("        </Clip>\n")
+        }
+        for nc in t.note_clips {
+            out.push("        <Clip name=\"${escape_xml(nc.name)}\" time=\"${nc.start}\" duration=\"${nc.dur}\" contentTimeUnit=\"beats\" playStart=\"${nc.offset}\" playStop=\"${nc.offset + nc.dur}\" enable=\"true\">\n")
+            out.push("          <Notes timeUnit=\"beats\">\n")
+            for n in nc.notes {
+                out.push("            <Note time=\"${n.time}\" duration=\"${n.duration}\" channel=\"${n.channel}\" key=\"${n.key}\" vel=\"${n.vel}\"/>\n")
+            }
+            out.push("          </Notes>\n")
+            out.push("        </Clip>\n")
+        }
+        out.push("      </Clips>\n")
+    }
+    out.push("    </Lanes>\n")
+
+    if !p.markers.is_empty() {
+        out.push("    <Markers timeUnit=\"beats\">\n")
+        for m in p.markers {
+            let col_attr = if !m.colour.is_empty() { " color=\"${escape_xml(m.colour)}\"" } else { "" }
+            out.push("      <Marker name=\"${escape_xml(m.name)}\"${col_attr} time=\"${m.beat}\"/>\n")
+        }
+        out.push("    </Markers>\n")
+    }
+
+    if !p.tempos.is_empty() {
+        out.push("    <TempoAutomation timeUnit=\"beats\" unit=\"bpm\">\n")
+        out.push("      <Target parameter=\"tempo_p\"/>\n")
+        for pt in p.tempos {
+            let interp = if pt.ramp { "linear" } else { "hold" }
+            out.push("      <RealPoint time=\"${pt.beat}\" value=\"${clamp_bpm(pt.bpm)}\" interpolation=\"${interp}\"/>\n")
+        }
+        out.push("    </TempoAutomation>\n")
+    }
+
+    if !p.signatures.is_empty() {
+        out.push("    <TimeSignatureAutomation timeUnit=\"beats\">\n")
+        out.push("      <Target parameter=\"ts_p\"/>\n")
+        for pt in p.signatures {
+            out.push("      <TimeSignaturePoint time=\"${pt.beat}\" numerator=\"${pt.numerator}\" denominator=\"${pt.denominator}\"/>\n")
+        }
+        out.push("    </TimeSignatureAutomation>\n")
+    }
+
+    out.push("  </Arrangement>\n")
+    out.push("</Project>\n")
+    out
+}
+
+/// Serializes `metadata.xml` valid against `MetaData.xsd`.
+pub fn write_metadata(title: str, comment: str) -> str {
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MetaData>\n"
+    if !title.is_empty() { out.push("  <Title>${escape_xml(title)}</Title>\n") }
+    if !comment.is_empty() { out.push("  <Comment>${escape_xml(comment)}</Comment>\n") }
+    out.push("</MetaData>\n")
+    out
+}

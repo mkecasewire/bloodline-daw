@@ -1,7 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
 import { connectBeats } from './beats.js'
-import { start } from './blood-ui/host.js'
+import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
@@ -27,12 +27,14 @@ import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpack
 import { createLiveSets, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
+import { createFilm } from './film.js'
 import { createFinish } from './master.js'
 import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems, createSession } from './problems.js'
 import { watchSound } from './devices.js'
+import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -110,6 +112,7 @@ const EFFECT = {
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
+  keepKeys: 230,
   findHits: 133,
   stopHits: 134,
   hearIdea: 55,
@@ -125,6 +128,7 @@ const EFFECT = {
   leaveLate: 191,
   soundNote: 193,
   tuner: 90,
+  video: 80,
   drumSteps: 121,
   trimClip: 100,
   checkMix: 130,
@@ -451,6 +455,35 @@ function storageProblem(error) {
 
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
+const film = createFilm({
+  app: {
+    read: () => JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_video(ui.handle, ptr, length))) || 'null'),
+    put: (name, size) => changeVideo('app_video_put', name, size),
+    start: (place) => changeVideo('app_video_start', place),
+    sound: (id) => ui.exports.app_video_sound(ui.handle, id),
+  },
+  files: openVideos(),
+  settings,
+  enqueue,
+  async importSound(name, sample, place) {
+    const id = await importSample(name, sample)
+    if (!place(id)) {
+      ui.exports.app_import_cancel(ui.handle, id)
+      throw Error('There is no room for the sound of the video in the project')
+    }
+    await store.putSample(id, sample)
+    ui.wake()
+  },
+  report: show,
+  status,
+  onDone: () => surface.focus({ preventScroll: true }),
+})
+
+function changeVideo(name, text, ...rest) {
+  const changed = lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports[name](ui.handle, ptr, length, ...rest))
+  ui.wake()
+  return !!changed
+}
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
 let alignWorker = null
@@ -708,6 +741,18 @@ document.addEventListener('visibilitychange', () => {
   } else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
+// Before the listeners of the interface and the piano: the preferences may be waiting for the new keys of a command.
+addEventListener('keydown', (event) => {
+  if (!ui || appFailed || !ui.exports.app_press_keys(ui.handle, 0, 0)) return
+  // These still go through the page and press what has the focus, such as "Remove".
+  if (event.key === 'Tab' || event.key === 'Enter') return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const text = event.repeat ? '' : keyText(event)
+  if (!text) return
+  lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports.app_press_keys(ui.handle, ptr, length))
+  ui.wake()
+}, { capture: true })
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -738,6 +783,9 @@ try {
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
+  const keys = settings.get('shortcuts')
+  if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
+  listenForKeys()
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
@@ -774,6 +822,7 @@ let noteEffects = ''
 function onFrame() {
   if (!ui || appFailed) return
   try {
+    announce()
     update()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
@@ -810,6 +859,7 @@ function update() {
   problems.step('edit')
   revision = now
   steps.changed()
+  film.changed()
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
@@ -822,6 +872,17 @@ function update() {
   saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
+}
+
+/** Tells the host which keys the app wants instead of the browser. */
+function listenForKeys() {
+  ui.listenFor(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_shortcuts(ui.handle, ptr, length))))
+}
+
+/** Reads out what the app wants to tell those who do not see it. */
+function announce() {
+  const text = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_spoken(ui.handle, ptr, length))
+  if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
 /** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
@@ -950,6 +1011,9 @@ function perform(effect, argument) {
       return audio.measure(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
+    case EFFECT.keepKeys:
+      settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
+      return listenForKeys()
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.chooseFile:
@@ -973,6 +1037,7 @@ function perform(effect, argument) {
       stretches.forget()
       audio.dropSamples()
       return store.clear()
+    case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.checkMix: return startCheck()
@@ -1192,6 +1257,8 @@ function pluginCalls() {
       woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_settings(ui.handle, device, ptr, length))),
     texts: (device, setting, all) =>
       woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_texts(ui.handle, device, setting, ptr, length))),
+    writes: () => !!ui.exports.app_plugin_writes(ui.handle),
+    turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
@@ -1405,6 +1472,8 @@ function onState({ position, playing, mixing = false, peaks, measured, latency, 
   songPlaying = playing
   refreshReload()
   songPosition = position
+  // The sound is heard a little after it is made.
+  film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
   problems.playing(playing && audio.running() && !document.hidden && !activeExport)
@@ -1461,7 +1530,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, importMidi, importFile,
+  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2692,20 +2761,6 @@ projectPicker.addEventListener('change', () => {
 addEventListener('keydown', () => {
   if (ui && document.activeElement === document.body) surface.focus({ preventScroll: true })
 }, { capture: true })
-
-// Taken here, before the browser's own save and open dialogs, so that they also work while typing.
-addEventListener(
-  'keydown',
-  (event) => {
-    const key = event.key.toLowerCase()
-    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || (key !== 's' && key !== 'o')) return
-    event.preventDefault()
-    if (!ui || event.repeat) return
-    if (key === 's') saveCopy()
-    else projectPicker.click()
-  },
-  { capture: true },
-)
 
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
