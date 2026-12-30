@@ -678,7 +678,7 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
 sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
-The ducker and the grain cloud take the beat of the sound that reaches them, also when that is late.
+The ducker, the grain cloud and the step effect take the beat of the sound that reaches them, also when that is late.
 What chance decides about a grain comes from the place in the song where it starts. A cloud that is frozen before there was any
 sound records four seconds first, live and in an export. A stop silences a frozen cloud and keeps the moment it caught.
 A vowel held by the vocoder fades after a stop and is gone at the next start.
