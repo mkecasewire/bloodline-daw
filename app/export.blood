@@ -58,6 +58,8 @@ pub enum ExportAct {
     /// Save the song as a DAWproject archive.
     Dawproject { on: bool }
     ToggleDawprojectInstruments
+    Ableton
+    ToggleAbletonSound
     ToggleEffects
     ToggleGroups
     Start
@@ -85,6 +87,10 @@ pub struct ExportState {
     pub stems: bool = false
     /// Save as a DAWproject archive instead of audio files.
     pub dawproject: bool = false
+    /// Show the Live set options.
+    pub ableton: bool = false
+    /// Include rendered copies of tracks with notes.
+    pub ableton_sound: bool = false
     /// Export instrument tracks as audio beside their notes in DAWproject.
     pub dawproject_instruments: bool = false
     /// Leaves the effects out of the tracks.
@@ -211,6 +217,7 @@ pub fn Model.open_export(mut m: Model) {
         m.export_ui.key.set("")
         m.export_ui.titled = name.clone()
     }
+    m.export_ui.ableton = false
     m.export_ui.details = false
     m.export_ui.film_s = 0.0
     m.export_ui.film_note = ""
@@ -322,6 +329,11 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 else { m.menu = .None; m.notice = "Name the parts of the song first, with Shift+M at the start marker." }
             }
         }
+        .Ableton => {
+            m.open_export()
+            clear_export_result(mut m.export_ui)
+            m.export_ui.ableton = true
+        }
         .WithFilm => {
             if m.song.project().video.is_none() {
                 m.notice = "The song has no video yet. Drop one on the page."
@@ -337,6 +349,12 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         .Close => { m.menu = .None }
         .Start => {
             m.menu = .Export
+            if m.export_ui.ableton {
+                m.export_ui.run = .Running
+                m.export_ui.note = "Preparing Live set…"
+                m.ask(EXPORT_ABLETON, if m.export_ui.ableton_sound { 1.0 } else { 0.0 })
+                return
+            }
             if m.export_ui.dawproject {
                 m.export_ui.run = .Running
                 m.export_ui.progress = 0.0
@@ -402,6 +420,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 }
                 .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
                 .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
+                .ToggleAbletonSound => { m.export_ui.ableton_sound = !m.export_ui.ableton_sound }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
@@ -705,6 +724,7 @@ priv fn format_db(db: f64, unit: str) -> str {
 /// Draws the export dialog.
 pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
+    if e.ableton { draw_ableton_export(mut v, m); return }
     if e.details { draw_details(mut v, m); return }
     let running = e.is_running()
     let eff_range = m.export_effective_range()
@@ -957,6 +977,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             // Action buttons
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if !running { button(mut v, "live", "Ableton Live…", .Plain, 116.0, 26.0, false, Msg.ExportAct { act: .Ableton }) }
                 v.space()
                 if running {
                     button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })

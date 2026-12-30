@@ -154,3 +154,13 @@ test "a song with a video can be exported with its picture" {
     assert r.m.menu is .Export && r.m.export_is_film()
     app_export_film(0, 1.0, [])
 }
+
+test "the Live set uses the whole arrangement and its own sound choice" {
+    let r = dialog()
+    r.m.on_export(.Ableton)
+    assert r.m.menu is .Export && r.m.export_ui.ableton
+    r.m.on_export(.ToggleAbletonSound)
+    r.m.effects.clear()
+    r.m.on_export(.Start)
+    assert r.m.effects == [(EXPORT_ABLETON, 1.0)]
+}

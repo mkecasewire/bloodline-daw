@@ -190,6 +190,28 @@ export async function exportStems(
     return { file, name: `${fileName(saved.project.name)} stems.zip`, gain, count: stems.length, missing: missing.size, uneven, bare, plugins, frozen }
   }
 }
+/** Make individual 32-bit WAVs for the muted copies beside MIDI tracks in a Live set. */
+export function liveStems({ module, rate, plan, saved, sample, signal }) {
+  const base = Math.round(planSeconds(plan) * rate)
+  if (!wholePlan(plan) || !(base > 0)) throw Error('The recording needs the whole song.')
+  const song = readSong(plan, saved.project.tracks)
+  for (const track of song.tracks) track.row[3] = 1
+  const stems = listStems(song, lateTracks(song, () => new Engine(module, rate)), { effects: true, groups: false })
+  const renderer = createRenderer({ module, rate, bits: 32, from: 0, base, stop: base, rings: true, sample, signal, lean: true })
+  return async (id) => {
+    const stem = stems.find((s) => s.id === id)
+    if (!stem) throw Error('Could not find a track for the Live set.')
+    const one = { track: stem.track, words: stem.plan() }
+    const { frames: end, missing } = await renderer.scan(one, () => {})
+    const frames = Math.max(base, end)
+    if (missing.length) throw Error(`Recording missing on “${stem.track}”`)
+    if (frames * 8 + 44 >= MAX_ZIP_BYTES) throw Error(TOO_LARGE)
+    const parts = []
+    await renderer.write(one, { frames, gain: 1 }, () => {}, (part) => parts.push(new Blob([part])))
+    return { blob: new Blob(parts, { type: 'audio/wav' }), frames, rate }
+  }
+}
+
 /** How many bytes of recordings a plan makes the engine hold, from the frames that the project knows. */
 function weights(saved, rate, frames) {
   const known = new Map([...(saved.samples ?? []), ...(saved.renders ?? [])].map(({ id, frames, rate: own = rate, channels = 2 }) => [id, (frames * rate / own) * 4 * channels]))
@@ -563,7 +585,7 @@ function listStems(song, late, { effects, groups }) {
     // The number keeps equal names apart.
     const file = `${String(i + 1).padStart(digits, '0')} ${fileName(track.name)}.wav`
     stems.push({
-      track: track.name,
+      id: track.row[0], track: track.name,
       kind,
       uneven,
       file: kind === GROUP ? `Groups/${file}` : file,
