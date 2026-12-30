@@ -8,7 +8,7 @@ Finish a mix to even out its tone and adjust its loudness. You get a separate
 ## Choose a goal
 
 Stop recording first. Click the project name at the top left and choose
-**Finish for release…**. This works on the whole mix. Check for missing audio
+**Finish and share › Finish for release…**. This works on the whole mix. Check for missing audio
 before you start. Missing recordings will be silent in the file.
 
 | Goal | At 100% Amount |

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0">
+  <Application name="Bloodline" version="1.0"/>
+  <Transport>
+    <Tempo id="tempo_p" min="20.0" max="400.0" unit="bpm" value="128.0"/>
+    <TimeSignature id="ts_p" numerator="3" denominator="4"/>
+  </Transport>
+  <Structure>
+    <Channel id="ch_master" name="Master" role="master" audioChannels="2">
+      <Volume min="0" max="4.0" unit="linear" value="1.0"/>
+    </Channel>
+    <Track id="tr_0" name="Drums" color="#ff6600" contentType="tracks" loaded="true">
+      <Channel id="ch_0" name="Drums" role="submix" audioChannels="2" destination="ch_master" solo="false">
+        <Mute value="false"/>
+        <Pan min="0" max="1" unit="normalized" value="0.375"/>
+        <Volume min="0" max="4.0" unit="linear" value="0.85"/>
+      </Channel>
+      <Track id="tr_1" name="Kick &amp; &quot;Sub&quot;" color="#00aa88" contentType="audio" loaded="true">
+        <Channel id="ch_1" name="Kick &amp; &quot;Sub&quot;" role="regular" audioChannels="2" destination="ch_0" solo="true">
+          <Mute value="true"/>
+          <Pan min="0" max="1" unit="normalized" value="0.75"/>
+          <Sends>
+            <Send destination="ch_3" type="pre">
+              <Volume min="0" max="4.0" unit="linear" value="0.4"/>
+            </Send>
+          </Sends>
+          <Volume min="0" max="4.0" unit="linear" value="0.75"/>
+        </Channel>
+      </Track>
+    </Track>
+    <Track id="tr_2" name="Keys" color="#2457a6" contentType="notes" loaded="true">
+      <Channel id="ch_2" name="Keys" role="regular" audioChannels="2" destination="ch_master" solo="false">
+        <Mute value="false"/>
+        <Pan min="0" max="1" unit="normalized" value="0.5"/>
+        <Volume min="0" max="4.0" unit="linear" value="1.0"/>
+      </Channel>
+    </Track>
+    <Channel id="ch_3" name="Reverb" role="effect" audioChannels="2" destination="ch_master" solo="false">
+      <Mute value="false"/>
+      <Pan min="0" max="1" unit="normalized" value="0.5"/>
+      <Volume min="0" max="4.0" unit="linear" value="0.6"/>
+    </Channel>
+  </Structure>
+  <Arrangement id="arr_1">
+    <Lanes timeUnit="beats">
+      <Clips track="tr_1" timeUnit="beats">
+        <Clip name="Kick Loop" time="4.0" duration="4.266666666666667" contentTimeUnit="seconds" playStart="0.5" playStop="2.5" fadeTimeUnit="seconds" fadeInTime="0.05" fadeOutTime="0.1" enable="true">
+          <Lanes timeUnit="seconds">
+            <Audio channels="2" sampleRate="48000" duration="4.0">
+              <File path="audio/kick.wav" external="false"/>
+            </Audio>
+            <Points unit="linear">
+              <Target expression="gain"/>
+              <RealPoint time="0" value="0.5" interpolation="hold"/>
+            </Points>
+          </Lanes>
+        </Clip>
+        <Clip name="Unity Clip" time="8.0" duration="2.1333333333333333" contentTimeUnit="seconds" playStart="0.0" playStop="1.0" fadeTimeUnit="seconds" fadeInTime="0.0" fadeOutTime="0.0" enable="true">
+          <Audio channels="1" sampleRate="44100" duration="1.0">
+            <File path="audio/clap.wav" external="false"/>
+          </Audio>
+        </Clip>
+      </Clips>
+      <Clips track="tr_2" timeUnit="beats">
+        <Clip name="Chords" time="0.0" duration="4.0" contentTimeUnit="beats" playStart="0.0" playStop="4.0" enable="true">
+          <Notes timeUnit="beats">
+            <Note time="0.0" duration="2.0" channel="0" key="60" vel="0.75"/>
+            <Note time="0.0" duration="2.0" channel="0" key="64" vel="0.65"/>
+          </Notes>
+        </Clip>
+      </Clips>
+    </Lanes>
+    <Markers timeUnit="beats">
+      <Marker name="Intro" color="#aaaaaa" time="0.0"/>
+      <Marker name="Chorus &amp; Drop" color="#ff0000" time="16.0"/>
+    </Markers>
+    <TempoAutomation timeUnit="beats" unit="bpm">
+      <Target parameter="tempo_p"/>
+      <RealPoint time="0.0" value="128.0" interpolation="hold"/>
+      <RealPoint time="8.0" value="140.0" interpolation="linear"/>
+    </TempoAutomation>
+    <TimeSignatureAutomation timeUnit="beats">
+      <Target parameter="ts_p"/>
+      <TimeSignaturePoint time="0.0" numerator="3" denominator="4"/>
+      <TimeSignaturePoint time="12.0" numerator="4" denominator="4"/>
+    </TimeSignatureAutomation>
+  </Arrangement>
+</Project>

@@ -1,0 +1,744 @@
+/// Translations, locale number/date formatting, and bidirectional decimal parsing.
+namespace app;
+
+/// Languages known to Bloodline. English is the source language and fallback.
+@derive(Copy, Eq)
+pub enum Language { En, De, Es }
+
+/// Returns the language for a numeric code (0 En, 1 De, 2 Es).
+pub fn language_from_code(code: u32) -> Option<Language> {
+    match code {
+        0 => .Some(.En)
+        1 => .Some(.De)
+        2 => .Some(.Es)
+        _ => .None
+    }
+}
+
+/// Returns the numeric code for a language used by `app_language`.
+pub fn language_to_code(lang: Language) -> u32 {
+    match lang { .En => 0, .De => 1, .Es => 2 }
+}
+
+/// Returns the BCP 47 tag for a language.
+pub fn language_tag(lang: Language) -> str {
+    match lang { .En => "en", .De => "de", .Es => "es" }
+}
+
+/// Returns the language's own name.
+pub fn language_name(lang: Language) -> str {
+    match lang { .En => "English", .De => "Deutsch", .Es => "Español" }
+}
+
+/// Whether a native speaker has reviewed this language's translations.
+pub fn language_reviewed(lang: Language) -> bool {
+    match lang { .En => true, .De => false, .Es => false }
+}
+
+/// Returns the selector label, marking unreviewed languages.
+pub fn language_label(lang: Language) -> str {
+    match lang {
+        .En => "English"
+        .De => "Deutsch (ungeprüft)"
+        .Es => "Español (sin revisar)"
+    }
+}
+
+/// All supported languages in selector order.
+pub fn all_languages() -> Vec<Language> { [.En, .De, .Es] }
+
+/// Looks up a string by meaning key, falling back to English if missing.
+pub fn tr(lang: Language, key: str) -> str {
+    let found = match lang {
+        .En => en_text(key)
+        .De => de_text(key)
+        .Es => es_text(key)
+    }
+    if found is .Some(text) { return text }
+    en_text(key) ?? key
+}
+
+/// Whether a language defines its own entry for `key` without falling back.
+pub fn tr_has(lang: Language, key: str) -> bool {
+    match lang {
+        .En => en_text(key).is_some()
+        .De => de_text(key).is_some()
+        .Es => es_text(key).is_some()
+    }
+}
+
+/// Translates `key` and replaces `{0}` with `a`.
+pub fn tr1(lang: Language, key: str, a: str) -> str {
+    replace_placeholder(tr(lang, key), "{0}", a)
+}
+
+/// Translates `key` and replaces `{0}` and `{1}`, allowing languages to reorder them.
+pub fn tr2(lang: Language, key: str, a: str, b: str) -> str {
+    let step = replace_placeholder(tr(lang, key), "{0}", a)
+    replace_placeholder(step, "{1}", b)
+}
+
+/// Picks the singular or plural translation key for `n` in `lang`.
+pub fn plural_key(lang: Language, n: u64, one_key: str, other_key: str) -> str {
+    match lang {
+        .En | .De | .Es => if n == 1 { one_key.clone() } else { other_key.clone() }
+    }
+}
+
+/// Formats a count with the right plural form for `lang`.
+pub fn tr_count(lang: Language, n: u64, one_key: str, other_key: str) -> str {
+    tr1(lang, plural_key(lang, n, one_key, other_key), "$n")
+}
+
+priv fn replace_placeholder(template: str, token: str, value: str) -> str {
+    std.text.join(template.split(token), value)
+}
+
+/// Returns the decimal separator for `lang`.
+pub fn decimal_sep(lang: Language) -> str {
+    match lang { .En => ".", .De | .Es => "," }
+}
+
+/// Formats a number with fixed decimal places using the language's decimal separator.
+pub fn fmt_decimal(lang: Language, value: f64, decimals: u8) -> str {
+    if !value.is_finite() { return "0" }
+    let text = std.text.fmt_f64_fixed(value, decimals.to_u64())
+    if lang is .En { text } else { std.text.replace_ascii_byte(text, 46u8, 44u8) }
+}
+
+/// Formats a number with up to `decimals` places and no trailing zeros, using the language's separator.
+pub fn fmt_decimal_trimmed(lang: Language, value: f64, decimals: u8) -> str {
+    if !value.is_finite() { return "0" }
+    let text = short_number(value, decimals)
+    if lang is .En { text } else { std.text.replace_ascii_byte(text, 46u8, 44u8) }
+}
+
+/// Formats a calendar date in the language's usual order.
+pub fn fmt_date(lang: Language, year: u32, month: u32, day: u32) -> str {
+    let y = pad_u32(year, 4)
+    let m = pad_u32(month, 2)
+    let d = pad_u32(day, 2)
+    match lang {
+        .En => "$y-$m-$d"
+        .De => "$d.$m.$y"
+        .Es => "$d/$m/$y"
+    }
+}
+
+priv fn pad_u32(n: u32, width: u64) -> str {
+    let s = "$n"
+    let out: str = ""
+    let need = if width > s.len() { width - s.len() } else { 0 }
+    for _ in 0..need { out.push_byte(48) }
+    out.push(s)
+    out
+}
+
+/// Parses a decimal number typed with either `.` or `,`. Never traps.
+pub fn parse_locale_f64(text: str) -> Option<f64> {
+    let bytes = std.bytes.of_str(text)
+    if bytes.is_empty() || bytes.len() > 64 { return .None }
+    let start: u64 = 0
+    while start < bytes.len() && is_ascii_space(bytes[start]) { start += 1 }
+    let end = bytes.len()
+    while end > start && is_ascii_space(bytes[end - 1]) { end -= 1 }
+    if start >= end { return .None }
+
+    let neg = false
+    if bytes[start] == 45 { neg = true; start += 1 } else if bytes[start] == 43 { start += 1 }
+    if start >= end { return .None }
+
+    // Decide which character is the decimal separator when both appear: the rightmost one wins.
+    let last_dot: Option<u64> = .None
+    let last_comma: Option<u64> = .None
+    let dot_count: u64 = 0
+    let comma_count: u64 = 0
+    for i in start..end {
+        let b = bytes[i]
+        if b == 46 { last_dot = .Some(i); dot_count += 1 }
+        else if b == 44 { last_comma = .Some(i); comma_count += 1 }
+        else if b < 48 || b > 57 { return .None }
+    }
+    let dec_pos: Option<u64> = match (last_dot, last_comma) {
+        (.Some(d), .Some(c)) => if d > c {
+            if dot_count > 1 { return .None }
+            .Some(d)
+        } else {
+            if comma_count > 1 { return .None }
+            .Some(c)
+        }
+        (.Some(d), .None) => if dot_count > 1 { return .None } else { .Some(d) }
+        (.None, .Some(c)) => if comma_count > 1 { return .None } else { .Some(c) }
+        (.None, .None) => .None
+    }
+
+    let whole: f64 = 0.0
+    let frac: f64 = 0.0
+    let scale: f64 = 1.0
+    let digits: u64 = 0
+    let in_frac = false
+    for i in start..end {
+        let b = bytes[i]
+        if dec_pos is .Some(p) && i == p { in_frac = true; continue }
+        if b == 46 || b == 44 { continue }
+        let d = (b - 48).to_f64()
+        digits += 1
+        if in_frac {
+            scale *= 10.0
+            if scale.is_finite() { frac += d / scale }
+        } else {
+            whole = whole * 10.0 + d
+            if !whole.is_finite() { return .None }
+        }
+    }
+    if digits == 0 { return .None }
+    let value = whole + frac
+    if !value.is_finite() { return .None }
+    .Some(if neg { -value } else { value })
+}
+
+priv fn is_ascii_space(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 13 }
+
+/// Changes the active interface language without modifying the song.
+pub fn Model.set_language(mut m: Model, code: u32) -> bool {
+    let .Some(lang) = language_from_code(code) else { return false }
+    m.prefs.lang = lang
+    m.stale = true
+    true
+}
+
+/// Every canonical translation key owned by `app`.
+pub fn all_text_keys() -> Vec<str> { [
+    "bar.project_menu"
+    "bar.project_name"
+    "bar.saved"
+    "bar.saving"
+    "bar.not_saved"
+    "bar.undo"
+    "bar.redo"
+    "bar.tempo"
+    "bar.tempo_label"
+    "bar.tap"
+    "bar.tap_hint"
+    "bar.beats_per_bar"
+    "bar.play"
+    "bar.pause"
+    "bar.stop_label"
+    "bar.loop"
+    "bar.record"
+    "bar.stop_recording"
+    "bar.follow"
+    "bar.follow_off"
+    "bar.follow_centred"
+    "bar.follow_pages"
+    "bar.companion_on"
+    "bar.companion"
+    "bar.companion_launch"
+    "bar.companion_connected"
+    "bar.companion_hint"
+    "bar.grid"
+    "bar.snap"
+    "bar.import_audio"
+    "bar.export"
+    "bar.launcher"
+    "bar.live_play"
+    "bar.mixer"
+    "bar.preferences"
+    "grid.off"
+    "grid.bar"
+    "grid.adaptive"
+    "prefs.title"
+    "prefs.close"
+    "prefs.page.audio"
+    "prefs.page.appearance"
+    "prefs.page.keyboard"
+    "prefs.page.files"
+    "prefs.page.plugins"
+    "prefs.page.controllers"
+    "prefs.page.sync"
+    "prefs.audio.heading"
+    "prefs.audio.fixed_1"
+    "prefs.audio.fixed_2"
+    "prefs.audio.hidden_1"
+    "prefs.audio.hidden_2"
+    "prefs.audio.hidden_3"
+    "prefs.audio.show_devices"
+    "prefs.audio.default_output"
+    "prefs.appearance.colours"
+    "prefs.appearance.size"
+    "prefs.appearance.language"
+    "prefs.appearance.language_note"
+    "prefs.appearance.unreviewed"
+    "prefs.appearance.note"
+    "prefs.theme.light"
+    "prefs.theme.dark"
+    "prefs.theme.contrast"
+    "prefs.theme.system"
+    "prefs.files.heading"
+    "prefs.files.unknown_used"
+    "prefs.files.used"
+    "prefs.files.used_of"
+    "prefs.files.kept"
+    "prefs.files.may_clear"
+    "prefs.files.refused"
+    "prefs.files.keep_button"
+    "prefs.plugins.heading"
+    "prefs.plugins.looking"
+    "prefs.plugins.missing_1"
+    "prefs.plugins.missing_2"
+    "prefs.plugins.missing_3"
+    "prefs.plugins.missing_4"
+    "prefs.plugins.not_here"
+    "prefs.plugins.still_play"
+    "prefs.plugins.launch"
+    "prefs.plugins.download"
+    "prefs.plugins.look_again"
+    "prefs.plugins.unpaired"
+    "prefs.plugins.show_code"
+    "prefs.plugins.asking"
+    "prefs.plugins.code_label"
+    "prefs.plugins.pair"
+    "prefs.plugins.new_code"
+    "prefs.plugins.found_one"
+    "prefs.plugins.found_other"
+    "prefs.plugins.still_looking"
+    "prefs.plugins.add_hint"
+    "prefs.plugins.failed"
+    "prefs.plugins.and_more"
+    "prefs.plugins.scan"
+    "prefs.plugins.missing_plugins"
+    "prefs.plugins.earlier_choices"
+    "menu.project"
+    "menu.clip"
+    "menu.track"
+    "menu.cell"
+    "menu.effects"
+    "menu.not_now"
+    "menu.opens_more"
+    "menu.group.project"
+    "menu.group.play_write"
+    "menu.group.import"
+    "menu.group.finish_share"
+    "menu.group.edit"
+    "menu.group.sound"
+    "menu.group.edit_audio"
+    "menu.group.time"
+    "menu.group.notes"
+    "menu.group.takes"
+    "menu.group.send_delay"
+    "menu.group.freeze_flatten"
+    "menu.group.export"
+    "menu.group.row_track"
+    "menu.group.loudness"
+    "menu.group.colour"
+    "menu.group.movement"
+    "menu.group.space_voice"
+    "menu.group.more"
+    "menu.track_count_one"
+    "menu.track_count_other"
+    "fmt.order_pair"
+] }
+
+priv fn en_text(key: str) -> Option<str> {
+    match key {
+        "bar.project_menu" => .Some("Project menu")
+        "bar.project_name" => .Some("Project name")
+        "bar.saved" => .Some("Saved")
+        "bar.saving" => .Some("Saving")
+        "bar.not_saved" => .Some("Not saved")
+        "bar.undo" => .Some("Undo")
+        "bar.redo" => .Some("Redo")
+        "bar.tempo" => .Some("Tempo")
+        "bar.tempo_label" => .Some("Tempo, beats per minute")
+        "bar.tap" => .Some("Tap")
+        "bar.tap_hint" => .Some("Click in time with the music to set the tempo.")
+        "bar.beats_per_bar" => .Some("Beats per bar")
+        "bar.play" => .Some("Play")
+        "bar.pause" => .Some("Pause")
+        "bar.stop_label" => .Some("Stop and return to the start marker")
+        "bar.loop" => .Some("Loop")
+        "bar.record" => .Some("Record")
+        "bar.stop_recording" => .Some("Stop recording")
+        "bar.follow" => .Some("Follow the playhead")
+        "bar.follow_off" => .Some("Off")
+        "bar.follow_centred" => .Some("Centred")
+        "bar.follow_pages" => .Some("By pages")
+        "bar.companion_on" => .Some("Companion on")
+        "bar.companion" => .Some("Companion")
+        "bar.companion_launch" => .Some("Launch Bloodline Companion App")
+        "bar.companion_connected" => .Some("The Bloodline Companion App is connected.")
+        "bar.companion_hint" => .Some("Runs your VST3 plugins. If you don't have it yet, this shows where to get it.")
+        "bar.grid" => .Some("Grid")
+        "bar.snap" => .Some("Snap")
+        "bar.import_audio" => .Some("Import audio")
+        "bar.export" => .Some("Export\u{2026}")
+        "bar.launcher" => .Some("Launch")
+        "bar.live_play" => .Some("Keyboard: play an instrument")
+        "bar.mixer" => .Some("Mixer")
+        "bar.preferences" => .Some("Open preferences")
+        "grid.off" => .Some("Off")
+        "grid.bar" => .Some("1 bar")
+        "grid.adaptive" => .Some("Adaptive")
+        "prefs.title" => .Some("Preferences")
+        "prefs.close" => .Some("Close")
+        "prefs.page.audio" => .Some("Audio")
+        "prefs.page.appearance" => .Some("Appearance")
+        "prefs.page.keyboard" => .Some("Keyboard")
+        "prefs.page.files" => .Some("Files")
+        "prefs.page.plugins" => .Some("Plugins")
+        "prefs.page.controllers" => .Some("Controllers")
+        "prefs.page.sync" => .Some("Sync")
+        "prefs.audio.heading" => .Some("Play sound through")
+        "prefs.audio.fixed_1" => .Some("This browser does not let a page choose the output.")
+        "prefs.audio.fixed_2" => .Some("Sound goes to the device chosen in your computer's sound settings.")
+        "prefs.audio.hidden_1" => .Some("Sound goes to the device chosen in your computer's sound settings.")
+        "prefs.audio.hidden_2" => .Some("To list your devices, the browser asks to use the microphone.")
+        "prefs.audio.hidden_3" => .Some("Bloodline does not record: it lets go of the microphone at once.")
+        "prefs.audio.show_devices" => .Some("Show my devices")
+        "prefs.audio.default_output" => .Some("The computer's default output")
+        "prefs.appearance.colours" => .Some("Colours")
+        "prefs.appearance.size" => .Some("Size of the interface")
+        "prefs.appearance.language" => .Some("Language")
+        "prefs.appearance.language_note" => .Some("Changes apply immediately and are saved in this browser.")
+        "prefs.appearance.unreviewed" => .Some("This translation has not been reviewed by a native speaker yet.")
+        "prefs.appearance.note" => .Some("These belong to you and this browser, not to the song.")
+        "prefs.theme.light" => .Some("Light")
+        "prefs.theme.dark" => .Some("Dark")
+        "prefs.theme.contrast" => .Some("High contrast")
+        "prefs.theme.system" => .Some("The same as this computer")
+        "prefs.files.heading" => .Some("Storage in this browser")
+        "prefs.files.unknown_used" => .Some("This browser does not say how much is used.")
+        "prefs.files.used" => .Some("{0} used.")
+        "prefs.files.used_of" => .Some("{0} used of about {1} the browser allows.")
+        "prefs.files.kept" => .Some("The browser keeps your song and its audio until you delete them.")
+        "prefs.files.may_clear" => .Some("The browser may clear your song and its audio when space runs low.")
+        "prefs.files.refused" => .Some("It said no this time. Browsers often agree once you use a site more.")
+        "prefs.files.keep_button" => .Some("Ask the browser to keep them")
+        "prefs.plugins.heading" => .Some("VST3 plugins on this computer")
+        "prefs.plugins.looking" => .Some("Looking for the Bloodline Companion...")
+        "prefs.plugins.missing_1" => .Some("The Bloodline Companion App is not running. It is a small program")
+        "prefs.plugins.missing_2" => .Some("that runs your VST3 plugins. It shows up here once it runs.")
+        "prefs.plugins.missing_3" => .Some("First time? Click Download\u{2026} and open the file yourself once.")
+        "prefs.plugins.missing_4" => .Some("If your browser asks about opening or reaching apps, allow it.")
+        "prefs.plugins.not_here" => .Some("The companion does not run on {0} yet.")
+        "prefs.plugins.still_play" => .Some("Songs that use plugins still play what was stored.")
+        "prefs.plugins.launch" => .Some("Launch companion")
+        "prefs.plugins.download" => .Some("Download\u{2026}")
+        "prefs.plugins.look_again" => .Some("Look again")
+        "prefs.plugins.unpaired" => .Some("The companion is running. Pair it once, so that only Bloodline can use it.")
+        "prefs.plugins.show_code" => .Some("Show a code")
+        "prefs.plugins.asking" => .Some("Type the six digits from the companion's window.")
+        "prefs.plugins.code_label" => .Some("Code")
+        "prefs.plugins.pair" => .Some("Pair")
+        "prefs.plugins.new_code" => .Some("Show a new code")
+        "prefs.plugins.found_one" => .Some("1 plugin found.")
+        "prefs.plugins.found_other" => .Some("{0} plugins found.")
+        "prefs.plugins.still_looking" => .Some("{0} Still looking...")
+        "prefs.plugins.add_hint" => .Some("Add one to a track with FX, + Add, VST3 plugin.")
+        "prefs.plugins.failed" => .Some("These files could not be opened:")
+        "prefs.plugins.and_more" => .Some("and {0} more")
+        "prefs.plugins.scan" => .Some("Look for new plugins")
+        "prefs.plugins.missing_plugins" => .Some("Missing plugins\u{2026}")
+        "prefs.plugins.earlier_choices" => .Some("Earlier choices\u{2026}")
+        "menu.project" => .Some("Project menu")
+        "menu.clip" => .Some("Clip menu")
+        "menu.track" => .Some("Track menu")
+        "menu.cell" => .Some("Cell menu")
+        "menu.effects" => .Some("Effects")
+        "menu.not_now" => .Some("Not now. {0}")
+        "menu.opens_more" => .Some("Opens more entries")
+        "menu.group.project" => .Some("Project")
+        "menu.group.play_write" => .Some("Play and write")
+        "menu.group.import" => .Some("Import")
+        "menu.group.finish_share" => .Some("Finish and share")
+        "menu.group.edit" => .Some("Edit")
+        "menu.group.sound" => .Some("Sound")
+        "menu.group.edit_audio" => .Some("Edit audio")
+        "menu.group.time" => .Some("Time")
+        "menu.group.notes" => .Some("Notes")
+        "menu.group.takes" => .Some("Takes")
+        "menu.group.send_delay" => .Some("Send and delay")
+        "menu.group.freeze_flatten" => .Some("Freeze and flatten")
+        "menu.group.export" => .Some("Export")
+        "menu.group.row_track" => .Some("Row and track")
+        "menu.group.loudness" => .Some("Loudness")
+        "menu.group.colour" => .Some("Colour")
+        "menu.group.movement" => .Some("Movement")
+        "menu.group.space_voice" => .Some("Space and voice")
+        "menu.group.more" => .Some("More")
+        "menu.track_count_one" => .Some("{0} track")
+        "menu.track_count_other" => .Some("{0} tracks")
+        "fmt.order_pair" => .Some("{0} of {1}")
+        _ => .None
+    }
+}
+
+// Unreviewed German draft; a native speaker should read it before removing the marker.
+priv fn de_text(key: str) -> Option<str> {
+    match key {
+        "bar.project_menu" => .Some("Projektmenü")
+        "bar.project_name" => .Some("Projektname")
+        "bar.saved" => .Some("Gespeichert")
+        "bar.saving" => .Some("Speichert")
+        "bar.not_saved" => .Some("Ungespeichert")
+        "bar.undo" => .Some("Rückgängig")
+        "bar.redo" => .Some("Wiederholen")
+        "bar.tempo" => .Some("Tempo")
+        "bar.tempo_label" => .Some("Tempo, Schläge pro Minute")
+        "bar.tap" => .Some("Takt")
+        "bar.tap_hint" => .Some("Im Takt der Musik klicken, um das Tempo zu setzen.")
+        "bar.beats_per_bar" => .Some("Schläge pro Takt")
+        "bar.play" => .Some("Abspielen")
+        "bar.pause" => .Some("Pause")
+        "bar.stop_label" => .Some("Stoppen und zum Startmarker zurückspringen")
+        "bar.loop" => .Some("Schleife")
+        "bar.record" => .Some("Aufnehmen")
+        "bar.stop_recording" => .Some("Aufnahme stoppen")
+        "bar.follow" => .Some("Abspielposition folgen")
+        "bar.follow_off" => .Some("Aus")
+        "bar.follow_centred" => .Some("Zentriert")
+        "bar.follow_pages" => .Some("Seitenweise")
+        "bar.companion_on" => .Some("Companion aktiv")
+        "bar.companion" => .Some("Companion")
+        "bar.companion_launch" => .Some("Bloodline Companion starten")
+        "bar.companion_connected" => .Some("Die Bloodline Companion App ist verbunden.")
+        "bar.companion_hint" => .Some("Führt deine VST3-Plugins aus. Zeigt den Download, falls noch nicht vorhanden.")
+        "bar.grid" => .Some("Raster")
+        "bar.snap" => .Some("Einrasten")
+        "bar.import_audio" => .Some("Audio laden")
+        "bar.export" => .Some("Export\u{2026}")
+        "bar.launcher" => .Some("Start")
+        "bar.live_play" => .Some("Tastatur: Instrument spielen")
+        "bar.mixer" => .Some("Mixer")
+        "bar.preferences" => .Some("Einstellungen öffnen")
+        "grid.off" => .Some("Aus")
+        "grid.bar" => .Some("1 Takt")
+        "grid.adaptive" => .Some("Adaptiv")
+        "prefs.title" => .Some("Einstellungen")
+        "prefs.close" => .Some("Schließen")
+        "prefs.page.audio" => .Some("Audio")
+        "prefs.page.appearance" => .Some("Darstellung")
+        "prefs.page.keyboard" => .Some("Tastatur")
+        "prefs.page.files" => .Some("Dateien")
+        "prefs.page.plugins" => .Some("Plugins")
+        "prefs.page.controllers" => .Some("Controller")
+        "prefs.page.sync" => .Some("Sync")
+        "prefs.audio.heading" => .Some("Ton ausgeben über")
+        "prefs.audio.fixed_1" => .Some("Dieser Browser erlaubt keine Wahl des Ausgabegeräts.")
+        "prefs.audio.fixed_2" => .Some("Der Ton geht an das Gerät in den Systemeinstellungen.")
+        "prefs.audio.hidden_1" => .Some("Der Ton geht an das Gerät in den Systemeinstellungen.")
+        "prefs.audio.hidden_2" => .Some("Zum Auflisten fragt der Browser nach dem Mikrofon.")
+        "prefs.audio.hidden_3" => .Some("Bloodline nimmt nichts auf und gibt es sofort frei.")
+        "prefs.audio.show_devices" => .Some("Geräte anzeigen")
+        "prefs.audio.default_output" => .Some("Standardausgabe des Computers")
+        "prefs.appearance.colours" => .Some("Farben")
+        "prefs.appearance.size" => .Some("Größe der Oberfläche")
+        "prefs.appearance.language" => .Some("Sprache")
+        "prefs.appearance.language_note" => .Some("Änderungen gelten sofort und bleiben in diesem Browser gespeichert.")
+        "prefs.appearance.unreviewed" => .Some("Diese Übersetzung wurde noch nicht von Muttersprachlern geprüft.")
+        "prefs.appearance.note" => .Some("Diese gehören dir und diesem Browser, nicht zum Song.")
+        "prefs.theme.light" => .Some("Hell")
+        "prefs.theme.dark" => .Some("Dunkel")
+        "prefs.theme.contrast" => .Some("Hoher Kontrast")
+        "prefs.theme.system" => .Some("Wie dieser Computer")
+        "prefs.files.heading" => .Some("Speicher in diesem Browser")
+        "prefs.files.unknown_used" => .Some("Dieser Browser meldet nicht, wie viel belegt ist.")
+        "prefs.files.used" => .Some("{0} belegt.")
+        "prefs.files.used_of" => .Some("Von etwa {1} erlaubtem Speicher sind {0} belegt.")
+        "prefs.files.kept" => .Some("Der Browser behält Song und Audio, bis du sie löschst.")
+        "prefs.files.may_clear" => .Some("Der Browser darf Song und Audio bei Platzmangel löschen.")
+        "prefs.files.refused" => .Some("Diesmal abgelehnt. Browser stimmen oft nach häufigerer Nutzung zu.")
+        "prefs.files.keep_button" => .Some("Dauerhaft speichern anfragen")
+        "prefs.plugins.heading" => .Some("VST3-Plugins auf diesem Computer")
+        "prefs.plugins.looking" => .Some("Suche nach Bloodline Companion...")
+        "prefs.plugins.missing_1" => .Some("Die Bloodline Companion App läuft nicht. Sie ist ein kleines")
+        "prefs.plugins.missing_2" => .Some("Programm für deine VST3-Plugins und erscheint hier.")
+        "prefs.plugins.missing_3" => .Some("Neu hier? Klicke Download\u{2026} und öffne die Datei einmal.")
+        "prefs.plugins.missing_4" => .Some("Wenn der Browser nach dem Öffnen von Apps fragt, erlaube es.")
+        "prefs.plugins.not_here" => .Some("Der Companion läuft auf {0} noch nicht.")
+        "prefs.plugins.still_play" => .Some("Songs mit Plugins spielen weiter, was gespeichert wurde.")
+        "prefs.plugins.launch" => .Some("Companion starten")
+        "prefs.plugins.download" => .Some("Download\u{2026}")
+        "prefs.plugins.look_again" => .Some("Erneut suchen")
+        "prefs.plugins.unpaired" => .Some("Companion läuft. Einmal koppeln, damit nur Bloodline ihn nutzt.")
+        "prefs.plugins.show_code" => .Some("Code anzeigen")
+        "prefs.plugins.asking" => .Some("Gib die sechs Ziffern aus dem Companion-Fenster ein.")
+        "prefs.plugins.code_label" => .Some("Code")
+        "prefs.plugins.pair" => .Some("Koppeln")
+        "prefs.plugins.new_code" => .Some("Neuen Code zeigen")
+        "prefs.plugins.found_one" => .Some("1 Plugin gefunden.")
+        "prefs.plugins.found_other" => .Some("{0} Plugins gefunden.")
+        "prefs.plugins.still_looking" => .Some("{0} Suche läuft noch...")
+        "prefs.plugins.add_hint" => .Some("Auf einer Spur hinzufügen: FX, + Add, VST3-Plugin.")
+        "prefs.plugins.failed" => .Some("Diese Dateien konnten nicht geöffnet werden:")
+        "prefs.plugins.and_more" => .Some("und {0} weitere")
+        "prefs.plugins.scan" => .Some("Nach neuen Plugins suchen")
+        "prefs.plugins.missing_plugins" => .Some("Fehlende Plugins\u{2026}")
+        "prefs.plugins.earlier_choices" => .Some("Frühere Auswahl\u{2026}")
+        "menu.project" => .Some("Projektmenü")
+        "menu.clip" => .Some("Clip-Menü")
+        "menu.track" => .Some("Spurmenü")
+        "menu.cell" => .Some("Zellenmenü")
+        "menu.effects" => .Some("Effekte")
+        "menu.not_now" => .Some("Jetzt nicht. {0}")
+        "menu.opens_more" => .Some("Öffnet weitere Einträge")
+        "menu.group.project" => .Some("Projekt")
+        "menu.group.play_write" => .Some("Spielen und schreiben")
+        "menu.group.import" => .Some("Importieren")
+        "menu.group.finish_share" => .Some("Fertigstellen und teilen")
+        "menu.group.edit" => .Some("Bearbeiten")
+        "menu.group.sound" => .Some("Klang")
+        "menu.group.edit_audio" => .Some("Audio bearbeiten")
+        "menu.group.time" => .Some("Zeit")
+        "menu.group.notes" => .Some("Noten")
+        "menu.group.takes" => .Some("Takes")
+        "menu.group.send_delay" => .Some("Send und Verzögerung")
+        "menu.group.freeze_flatten" => .Some("Einfrieren und umwandeln")
+        "menu.group.export" => .Some("Export")
+        "menu.group.row_track" => .Some("Zeile und Spur")
+        "menu.group.loudness" => .Some("Lautheit")
+        "menu.group.colour" => .Some("Farbe")
+        "menu.group.movement" => .Some("Bewegung")
+        "menu.group.space_voice" => .Some("Raum und Stimme")
+        "menu.group.more" => .Some("Mehr")
+        "menu.track_count_one" => .Some("{0} Spur")
+        "menu.track_count_other" => .Some("{0} Spuren")
+        "fmt.order_pair" => .Some("{1}: {0}")
+        _ => .None
+    }
+}
+
+// Unreviewed Spanish draft; a native speaker should read it before removing the marker.
+priv fn es_text(key: str) -> Option<str> {
+    match key {
+        "bar.project_menu" => .Some("Menú del proyecto")
+        "bar.project_name" => .Some("Nombre del proyecto")
+        "bar.saved" => .Some("Guardado")
+        "bar.saving" => .Some("Guardando")
+        "bar.not_saved" => .Some("Sin guardar")
+        "bar.undo" => .Some("Deshacer")
+        "bar.redo" => .Some("Rehacer")
+        "bar.tempo" => .Some("Tempo")
+        "bar.tempo_label" => .Some("Tempo, pulsos por minuto")
+        "bar.tap" => .Some("Tap")
+        "bar.tap_hint" => .Some("Haz clic al ritmo de la música para fijar el tempo.")
+        "bar.beats_per_bar" => .Some("Pulsos por compás")
+        "bar.play" => .Some("Reproducir")
+        "bar.pause" => .Some("Pausa")
+        "bar.stop_label" => .Some("Detener y volver al marcador inicial")
+        "bar.loop" => .Some("Bucle")
+        "bar.record" => .Some("Grabar")
+        "bar.stop_recording" => .Some("Detener grabación")
+        "bar.follow" => .Some("Seguir el cursor")
+        "bar.follow_off" => .Some("No")
+        "bar.follow_centred" => .Some("Centrado")
+        "bar.follow_pages" => .Some("Por páginas")
+        "bar.companion_on" => .Some("Companion activo")
+        "bar.companion" => .Some("Companion")
+        "bar.companion_launch" => .Some("Abrir Bloodline Companion App")
+        "bar.companion_connected" => .Some("Bloodline Companion App está conectada.")
+        "bar.companion_hint" => .Some("Ejecuta tus plugins VST3. Si aún no la tienes, muestra dónde bajarla.")
+        "bar.grid" => .Some("Rejilla")
+        "bar.snap" => .Some("Ajuste")
+        "bar.import_audio" => .Some("Importar")
+        "bar.export" => .Some("Exportar\u{2026}")
+        "bar.launcher" => .Some("Lanzar")
+        "bar.live_play" => .Some("Teclado: tocar un instrumento")
+        "bar.mixer" => .Some("Mezcla")
+        "bar.preferences" => .Some("Abrir preferencias")
+        "grid.off" => .Some("No")
+        "grid.bar" => .Some("1 compás")
+        "grid.adaptive" => .Some("Adaptativa")
+        "prefs.title" => .Some("Preferencias")
+        "prefs.close" => .Some("Cerrar")
+        "prefs.page.audio" => .Some("Audio")
+        "prefs.page.appearance" => .Some("Apariencia")
+        "prefs.page.keyboard" => .Some("Teclado")
+        "prefs.page.files" => .Some("Archivos")
+        "prefs.page.plugins" => .Some("Plugins")
+        "prefs.page.controllers" => .Some("Controladores")
+        "prefs.page.sync" => .Some("Sincronía")
+        "prefs.audio.heading" => .Some("Reproducir sonido por")
+        "prefs.audio.fixed_1" => .Some("Este navegador no permite elegir la salida de audio.")
+        "prefs.audio.fixed_2" => .Some("El sonido va al dispositivo elegido en los ajustes del equipo.")
+        "prefs.audio.hidden_1" => .Some("El sonido va al dispositivo elegido en los ajustes del equipo.")
+        "prefs.audio.hidden_2" => .Some("Para listar tus dispositivos, el navegador pedirá usar el micrófono.")
+        "prefs.audio.hidden_3" => .Some("Bloodline no graba: libera el micrófono de inmediato.")
+        "prefs.audio.show_devices" => .Some("Mostrar dispositivos")
+        "prefs.audio.default_output" => .Some("Salida predeterminada del equipo")
+        "prefs.appearance.colours" => .Some("Colores")
+        "prefs.appearance.size" => .Some("Tamaño de la interfaz")
+        "prefs.appearance.language" => .Some("Idioma")
+        "prefs.appearance.language_note" => .Some("Los cambios se aplican al instante y se guardan en este navegador.")
+        "prefs.appearance.unreviewed" => .Some("Esta traducción aún no ha sido revisada por una persona nativa.")
+        "prefs.appearance.note" => .Some("Pertenecen a ti y a este navegador, no a la canción.")
+        "prefs.theme.light" => .Some("Claro")
+        "prefs.theme.dark" => .Some("Oscuro")
+        "prefs.theme.contrast" => .Some("Alto contraste")
+        "prefs.theme.system" => .Some("Igual que este equipo")
+        "prefs.files.heading" => .Some("Almacenamiento en el navegador")
+        "prefs.files.unknown_used" => .Some("Este navegador no indica cuánto espacio se usa.")
+        "prefs.files.used" => .Some("{0} usados.")
+        "prefs.files.used_of" => .Some("{0} usados de unos {1} permitidos por el navegador.")
+        "prefs.files.kept" => .Some("El navegador conserva la canción y el audio hasta que los borres.")
+        "prefs.files.may_clear" => .Some("El navegador podría borrar la canción y el audio si falta espacio.")
+        "prefs.files.refused" => .Some("Lo rechazó esta vez. Suele aceptar tras usar más el sitio.")
+        "prefs.files.keep_button" => .Some("Pedir al navegador que los guarde")
+        "prefs.plugins.heading" => .Some("Plugins VST3 en este equipo")
+        "prefs.plugins.looking" => .Some("Buscando Bloodline Companion...")
+        "prefs.plugins.missing_1" => .Some("Bloodline Companion App no está abierta. Es un programa pequeño")
+        "prefs.plugins.missing_2" => .Some("para tus plugins VST3 y aparecerá aquí al abrirse.")
+        "prefs.plugins.missing_3" => .Some("¿Primera vez? Pulsa Descargar\u{2026} y abre el archivo una vez.")
+        "prefs.plugins.missing_4" => .Some("Si el navegador pregunta por abrir aplicaciones, permítelo.")
+        "prefs.plugins.not_here" => .Some("El Companion aún no funciona en {0}.")
+        "prefs.plugins.still_play" => .Some("Las canciones con plugins siguen reproduciendo lo guardado.")
+        "prefs.plugins.launch" => .Some("Abrir Companion")
+        "prefs.plugins.download" => .Some("Descargar\u{2026}")
+        "prefs.plugins.look_again" => .Some("Buscar de nuevo")
+        "prefs.plugins.unpaired" => .Some("Companion está abierto. Vincúlalo una vez para que solo Bloodline lo use.")
+        "prefs.plugins.show_code" => .Some("Mostrar código")
+        "prefs.plugins.asking" => .Some("Escribe los seis dígitos de la ventana de Companion.")
+        "prefs.plugins.code_label" => .Some("Código")
+        "prefs.plugins.pair" => .Some("Vincular")
+        "prefs.plugins.new_code" => .Some("Mostrar otro código")
+        "prefs.plugins.found_one" => .Some("1 plugin encontrado.")
+        "prefs.plugins.found_other" => .Some("{0} plugins encontrados.")
+        "prefs.plugins.still_looking" => .Some("{0} Siguiendo la búsqueda...")
+        "prefs.plugins.add_hint" => .Some("Añade uno a una pista con FX, + Add, VST3 plugin.")
+        "prefs.plugins.failed" => .Some("Estos archivos no pudieron abrirse:")
+        "prefs.plugins.and_more" => .Some("y {0} más")
+        "prefs.plugins.scan" => .Some("Buscar plugins nuevos")
+        "prefs.plugins.missing_plugins" => .Some("Plugins faltantes\u{2026}")
+        "prefs.plugins.earlier_choices" => .Some("Elecciones previas\u{2026}")
+        "menu.project" => .Some("Menú del proyecto")
+        "menu.clip" => .Some("Menú del clip")
+        "menu.track" => .Some("Menú de pista")
+        "menu.cell" => .Some("Menú de celda")
+        "menu.effects" => .Some("Efectos")
+        "menu.not_now" => .Some("Ahora no. {0}")
+        "menu.opens_more" => .Some("Abre más opciones")
+        "menu.group.project" => .Some("Proyecto")
+        "menu.group.play_write" => .Some("Tocar y escribir")
+        "menu.group.import" => .Some("Importar")
+        "menu.group.finish_share" => .Some("Terminar y compartir")
+        "menu.group.edit" => .Some("Editar")
+        "menu.group.sound" => .Some("Sonido")
+        "menu.group.edit_audio" => .Some("Editar audio")
+        "menu.group.time" => .Some("Tiempo")
+        "menu.group.notes" => .Some("Notas")
+        "menu.group.takes" => .Some("Tomas")
+        "menu.group.send_delay" => .Some("Envío y retardo")
+        "menu.group.freeze_flatten" => .Some("Congelar y aplanar")
+        "menu.group.export" => .Some("Exportar")
+        "menu.group.row_track" => .Some("Fila y pista")
+        "menu.group.loudness" => .Some("Sonoridad")
+        "menu.group.colour" => .Some("Color")
+        "menu.group.movement" => .Some("Movimiento")
+        "menu.group.space_voice" => .Some("Espacio y voz")
+        "menu.group.more" => .Some("Más")
+        "menu.track_count_one" => .Some("{0} pista")
+        "menu.track_count_other" => .Some("{0} pistas")
+        "fmt.order_pair" => .Some("{1}: {0}")
+        _ => .None
+    }
+}

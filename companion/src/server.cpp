@@ -1,35 +1,17 @@
 #include "server.h"
 #include "files.h"
-#include <bcrypt.h>
-#include <ws2tcpip.h>
 #include <algorithm>
-#include <cstdio>
+#include <chrono>
 #include <map>
 #include <set>
 #include <sstream>
 #include <thread>
 
 /** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
-static const std::vector<std::string> ADDRESSES {};
+static const std::vector<std::string> ADDRESSES {"https://mkecasewire.github.io"};
 
-// ---- Random numbers and hashes
+// ---- Text
 
-static Bytes random_bytes (size_t count) {
-	Bytes bytes (count);
-	if (BCryptGenRandom (nullptr, bytes.data (), static_cast<ULONG> (count), BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ExitProcess (1);
-	return bytes;
-}
-static Bytes hash (LPCWSTR kind, size_t size, const std::string& text) {
-	Bytes result (size);
-	BCRYPT_ALG_HANDLE algorithm;
-	BCRYPT_HASH_HANDLE work;
-	if (BCryptOpenAlgorithmProvider (&algorithm, kind, nullptr, 0) || BCryptCreateHash (algorithm, &work, nullptr, 0, nullptr, 0, 0)) ExitProcess (1);
-	BCryptHashData (work, reinterpret_cast<PUCHAR> (const_cast<char*> (text.data ())), static_cast<ULONG> (text.size ()), 0);
-	BCryptFinishHash (work, result.data (), static_cast<ULONG> (size), 0);
-	BCryptDestroyHash (work);
-	BCryptCloseAlgorithmProvider (algorithm, 0);
-	return result;
-}
 static std::string hex (const Bytes& bytes) {
 	std::string text;
 	for (auto b : bytes) { text += "0123456789abcdef"[b >> 4]; text += "0123456789abcdef"[b & 15]; }
@@ -50,10 +32,11 @@ static std::string base64 (const Bytes& bytes) {
 
 /** Which pages may use the companion: the SHA-256 of each key, and the address it was given to. */
 class Pairing {
+	using Clock = std::chrono::steady_clock;
 public:
-	void start (const std::wstring& folder) {
-		file = folder + L"\\paired.txt";
-		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+	void start (const std::string& folder) {
+		file = folder + "/paired.txt";
+		if (FILE* from = open_file (file, "rb")) {
 			char key[65], origin[256];
 			while (fscanf (from, "%64s %255s", key, origin) == 2) known.insert ({key, origin});
 			fclose (from);
@@ -61,12 +44,12 @@ public:
 	}
 	bool knows (const std::string& key, const std::string& origin) {
 		std::lock_guard<std::mutex> guard (lock);
-		return key.size () == 64 && known.count ({hex (hash (BCRYPT_SHA256_ALGORITHM, 32, key)), origin});
+		return key.size () == 64 && known.count ({hex (sha256 (key)), origin});
 	}
 	/** A new code for one connection, or false while guessing is stopped. */
 	bool ask (const void* page) {
 		std::lock_guard<std::mutex> guard (lock);
-		if (GetTickCount64 () < closed_until) return false;
+		if (Clock::now () < closed_until) return false;
 		uint32_t number;
 		// Numbers past the last whole million would make some codes likelier than others.
 		do memcpy (&number, random_bytes (4).data (), 4); while (number >= 4294000000u);
@@ -82,13 +65,13 @@ public:
 		if (asking != page || code.empty ()) return "";
 		if (typed != code) {
 			// Counted across codes, so that asking for a new one does not give new tries.
-			if (++wrong >= 5) { wrong = 0; closed_until = GetTickCount64 () + 60000; code.clear (); }
+			if (++wrong >= 5) { wrong = 0; closed_until = Clock::now () + std::chrono::minutes (1); code.clear (); }
 			return "";
 		}
 		code.clear ();
 		wrong = 0;
 		auto key = hex (random_bytes (32));
-		known.insert ({hex (hash (BCRYPT_SHA256_ALGORITHM, 32, key)), origin});
+		known.insert ({hex (sha256 (key)), origin});
 		save ();
 		return key;
 	}
@@ -109,13 +92,13 @@ public:
 private:
 	std::mutex lock;
 	std::set<std::pair<std::string, std::string>> known;
-	std::wstring file;
+	std::string file;
 	std::string code;
 	const void* asking {nullptr};
 	int wrong {0};
-	ULONGLONG closed_until {0};
+	Clock::time_point closed_until {};
 	void save () {
-		if (FILE* to = _wfopen (file.c_str (), L"wb")) {
+		if (FILE* to = open_file (file, "wb")) {
 			for (auto& k : known) fprintf (to, "%s %s\n", k.first.c_str (), k.second.c_str ());
 			fclose (to);
 		}
@@ -128,9 +111,9 @@ private:
 class Consent {
 public:
 	enum State { UNASKED, ASKING, YES, NO };
-	void start (const std::wstring& folder) {
-		file = folder + L"\\sets.txt";
-		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+	void start (const std::string& folder) {
+		file = folder + "/sets.txt";
+		if (FILE* from = open_file (file, "rb")) {
 			char word[4] {};
 			auto length = fread (word, 1, 3, from);
 			fclose (from);
@@ -142,16 +125,16 @@ public:
 	void ask () { auto from = UNASKED; state.compare_exchange_strong (from, ASKING); }
 	void answer (bool yes) {
 		set (yes ? YES : NO);
-		if (FILE* to = _wfopen (file.c_str (), L"wb")) { fputs (yes ? "yes" : "no", to); fclose (to); }
+		if (FILE* to = open_file (file, "wb")) { fputs (yes ? "yes" : "no", to); fclose (to); }
 	}
 	void forget () {
 		set (UNASKED);
-		DeleteFileW (file.c_str ());
+		remove_file (file);
 	}
 
 private:
 	std::atomic<State> state {UNASKED};
-	std::wstring file;
+	std::string file;
 	void set (State next) { allow_sets (next == YES); state = next; }
 };
 
@@ -160,27 +143,27 @@ private:
 /** The folders that the user chose for pages, one a line. A page knows them by a number that does not tell where they are. */
 class Folders {
 public:
-	void start (const std::wstring& folder) {
-		file = folder + L"\\folders.txt";
-		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+	void start (const std::string& folder) {
+		file = folder + "/folders.txt";
+		if (FILE* from = open_file (file, "rb")) {
 			std::string text;
 			for (int c; (c = fgetc (from)) != EOF;) {
 				if (c != '\n') { text += static_cast<char> (c); continue; }
-				known[number (text)] = widen (text);
+				known[number (text)] = text;
 				text.clear ();
 			}
 			fclose (from);
 		}
 	}
 	/** Its path, or nothing if the user did not choose it or took it back. */
-	std::wstring find (const std::string& id) {
+	std::string find (const std::string& id) {
 		std::lock_guard<std::mutex> guard (lock);
 		auto found = known.find (id);
-		return found == known.end () ? L"" : found->second;
+		return found == known.end () ? "" : found->second;
 	}
-	std::string add (const std::wstring& folder) {
+	std::string add (const std::string& folder) {
 		std::lock_guard<std::mutex> guard (lock);
-		auto id = number (narrow (folder));
+		auto id = number (folder);
 		known[id] = folder;
 		save ();
 		return id;
@@ -201,12 +184,12 @@ public:
 
 private:
 	std::mutex lock;
-	std::map<std::string, std::wstring> known;
-	std::wstring file;
-	static std::string number (const std::string& path) { return hex (hash (BCRYPT_SHA256_ALGORITHM, 32, path)).substr (0, 32); }
+	std::map<std::string, std::string> known;
+	std::string file;
+	static std::string number (const std::string& path) { return hex (sha256 (path)).substr (0, 32); }
 	void save () {
-		if (FILE* to = _wfopen (file.c_str (), L"wb")) {
-			for (auto& k : known) fprintf (to, "%s\n", narrow (k.second).c_str ());
+		if (FILE* to = open_file (file, "wb")) {
+			for (auto& k : known) fprintf (to, "%s\n", k.second.c_str ());
 			fclose (to);
 		}
 	}
@@ -223,10 +206,10 @@ static std::atomic<uint32_t> last_plugin {0};
 
 class Page {
 public:
-	explicit Page (SOCKET socket) : socket (socket) {}
+	explicit Page (Socket socket) : socket (socket) {}
 	void run ();
 	void text (const std::string& message) { frame (1, message.data (), message.size ()); }
-	void end () { shutdown (socket, SD_BOTH); }
+	void end () { end_socket (socket); }
 	std::atomic<bool> paired {false};
 	int plugins () {
 		std::lock_guard<std::mutex> guard (lock);
@@ -234,7 +217,7 @@ public:
 	}
 
 private:
-	SOCKET socket;
+	Socket socket;
 	std::string origin;
 	std::mutex sending, lock;
 	std::map<uint32_t, std::shared_ptr<Child>> children;
@@ -243,8 +226,8 @@ private:
 	/** Whether the names in a folder are on their way. */
 	std::atomic<bool> listing {false};
 
-	bool give (const void* data, size_t size);
-	bool take (void* data, size_t size);
+	bool give (const void* data, size_t size) { return send_all (socket, data, size); }
+	bool take (void* data, size_t size) { return receive_all (socket, data, size); }
 	void frame (int kind, const void* data, size_t size);
 	/** 1 text, 2 binary, 0 when the page has gone or breaks the rules. */
 	int receive (Bytes& data);
@@ -278,27 +261,6 @@ static std::set<std::shared_ptr<Page>> pages;
 static std::mutex choice_lock;
 static std::weak_ptr<Page> choice_page;
 static std::string choice;
-
-bool Page::give (const void* data, size_t size) {
-	auto* at = static_cast<const char*> (data);
-	while (size) {
-		int done = send (socket, at, static_cast<int> (std::min<size_t> (size, 1u << 20)), 0);
-		if (done <= 0) return false;
-		at += done;
-		size -= static_cast<size_t> (done);
-	}
-	return true;
-}
-bool Page::take (void* data, size_t size) {
-	auto* at = static_cast<char*> (data);
-	while (size) {
-		int done = recv (socket, at, static_cast<int> (std::min<size_t> (size, 1u << 20)), 0);
-		if (done <= 0) return false;
-		at += done;
-		size -= static_cast<size_t> (done);
-	}
-	return true;
-}
 
 void Page::frame (int kind, const void* data, size_t size) {
 	unsigned char head[10] {static_cast<unsigned char> (0x80 | kind)};
@@ -346,9 +308,13 @@ int Page::receive (Bytes& data) {
 	}
 }
 
+static std::string lower_case (std::string text) {
+	std::transform (text.begin (), text.end (), text.begin (), [] (unsigned char c) { return static_cast<char> (tolower (c)); });
+	return text;
+}
+
 static std::string header (const std::string& request, const std::string& name) {
-	std::string lower = request;
-	std::transform (lower.begin (), lower.end (), lower.begin (), [] (unsigned char c) { return static_cast<char> (tolower (c)); });
+	auto lower = lower_case (request);
 	auto at = lower.find ("\r\n" + name + ":");
 	// Two of the same header could be read in two ways.
 	if (at == std::string::npos || lower.find ("\r\n" + name + ":", at + 1) != std::string::npos) return "";
@@ -379,25 +345,22 @@ bool Page::greet () {
 	}
 	origin = header (request, "origin");
 	auto key = header (request, "sec-websocket-key");
-	bool upgrade = _stricmp (header (request, "upgrade").c_str (), "websocket") == 0;
+	bool upgrade = lower_case (header (request, "upgrade")) == "websocket";
 	bool right = request.compare (0, 6, "GET / ") == 0 && header (request, "host") == "127.0.0.1:" + std::to_string (PORT) && allowed (origin);
 	if (!right || !upgrade || key.empty ()) {
 		std::string no = "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 		give (no.data (), no.size ());
 		return false;
 	}
-	auto accept = base64 (hash (BCRYPT_SHA1_ALGORITHM, 20, key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+	auto accept = base64 (sha1 (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
 	std::string yes = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n";
 	return give (yes.data (), yes.size ());
 }
 
 void Page::run () {
-	int on = 1;
-	DWORD patience = 5000, forever = 0;
-	setsockopt (socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<char*> (&on), sizeof on);
-	setsockopt (socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*> (&patience), sizeof patience);
+	set_patience (socket, 5000);
 	if (greet ()) {
-		setsockopt (socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*> (&forever), sizeof forever);
+		set_patience (socket, 0);
 		Bytes data;
 		for (int kind; (kind = receive (data)) != 0;) {
 			if (kind == 1) { request (std::string (data.begin (), data.end ())); continue; }
@@ -413,7 +376,7 @@ void Page::run () {
 	std::map<uint32_t, std::shared_ptr<Child>> left;
 	{ std::lock_guard<std::mutex> guard (lock); left.swap (children); }
 	for (auto& c : left) c.second->stop ();
-	shutdown (socket, SD_BOTH);
+	end ();
 }
 
 std::weak_ptr<Page> Page::self () {
@@ -438,7 +401,7 @@ void Page::look_for_sets (const std::string& re, bool stop) {
 		};
 		auto wanted = [&] { return !*ended && !weak.expired (); };
 		if (consent.get () == Consent::ASKING) send ("", false, ",\"asks\":true");
-		while (consent.get () == Consent::ASKING && wanted ()) Sleep (50);
+		while (consent.get () == Consent::ASKING && wanted ()) std::this_thread::sleep_for (std::chrono::milliseconds (50));
 		auto allowed = [] { return consent.get () == Consent::YES; };
 		if (allowed ()) find_sets ([&] (const std::string& files) { return wanted () && allowed () && (files.empty () || send (files, false)); });
 		send ("", true, allowed () || *ended ? "" : ",\"refused\":true");
@@ -489,7 +452,7 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	if (plugins () >= 64) return text (failure (re, "Too many plugins are open"));
 
 	uint32_t number = ++last_plugin;
-	std::wstring arguments = L"plugin " + std::to_wstring (number) + L" " + widen (re) + L" " + widen (id) + L" " + std::to_wstring (rate) + L" \"" + found.path + L"\"";
+	std::vector<std::string> arguments {"plugin", std::to_string (number), re, id, std::to_string (rate), found.path};
 	// The process may answer before this function returns, so it has to find itself in the list.
 	auto weak = self ();
 	std::lock_guard<std::mutex> guard (lock);
@@ -509,7 +472,7 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 			page->text (c->opened ? "{\"event\":\"gone\",\"plugin\":" + std::to_string (number) + "}" : failure (re, "The plugin crashed while it opened"));
 			changed ();
 		});
-	if (!child) return text (failure (re, "Windows could not start the plugin"));
+	if (!child) return text (failure (re, std::string (SYSTEM) + " could not start the plugin"));
 	children[number] = child;
 }
 
@@ -597,36 +560,28 @@ void Page::request (const std::string& message) {
 
 // ---- All pages
 
-bool start_server (Scanner& the_scanner, const std::wstring& folder, std::function<void ()> on_change) {
+bool start_server (Scanner& the_scanner, const std::string& folder, std::function<void ()> on_change) {
 	scanner = &the_scanner;
 	changed = std::move (on_change);
 	pairing.start (folder);
 	consent.start (folder);
 	folders.start (folder);
-	WSADATA data;
-	if (WSAStartup (MAKEWORD (2, 2), &data)) return false;
-	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
-	sockaddr_in address {};
-	address.sin_family = AF_INET;
-	address.sin_port = htons (PORT);
-	address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
-	int only = 1;
-	setsockopt (door, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<char*> (&only), sizeof only);
-	if (bind (door, reinterpret_cast<sockaddr*> (&address), sizeof address) || listen (door, 8)) return false;
+	Socket door = listen_at (PORT);
+	if (door == NO_SOCKET) return false;
 	std::thread ([door] {
 		for (;;) {
-			SOCKET next = accept (door, nullptr, nullptr);
-			if (next == INVALID_SOCKET) { Sleep (100); continue; }
+			Socket next = accept_from (door);
+			if (next == NO_SOCKET) { std::this_thread::sleep_for (std::chrono::milliseconds (100)); continue; }
 			auto page = std::make_shared<Page> (next);
 			{
 				std::lock_guard<std::mutex> guard (pages_lock);
-				if (pages.size () >= 16) { closesocket (next); continue; }
+				if (pages.size () >= 16) { close_socket (next); continue; }
 				pages.insert (page);
 			}
 			std::thread ([page, next] {
 				page->run ();
 				{ std::lock_guard<std::mutex> guard (pages_lock); pages.erase (page); }
-				closesocket (next);
+				close_socket (next);
 				changed ();
 			}).detach ();
 		}
@@ -644,7 +599,7 @@ Status status () {
 
 void answer_sets (bool yes) { consent.answer (yes); }
 
-bool answer_folder (const std::wstring& folder) {
+bool answer_folder (const std::string& folder) {
 	std::shared_ptr<Page> page;
 	std::string re;
 	{
@@ -654,12 +609,9 @@ bool answer_folder (const std::wstring& folder) {
 	}
 	// Without a page nobody asked for it any more.
 	if (!page || re.empty ()) return true;
-	auto path = folder;
-	if (path.size () == 3 && path[2] == L'\\') path.pop_back ();
-	if (path.empty ()) { page->text ("{\"re\":" + re + "}"); return true; }
-	if (!is_folder (path)) { page->text ("{\"re\":" + re + "}"); return false; }
-	auto name = path.substr (path.rfind (L'\\') + 1);
-	page->text ("{\"re\":" + re + ",\"folder\":{\"id\":\"" + folders.add (path) + "\",\"name\":" + quoted (narrow (name)) + "}}");
+	if (folder.empty ()) { page->text ("{\"re\":" + re + "}"); return true; }
+	if (!is_folder (folder)) { page->text ("{\"re\":" + re + "}"); return false; }
+	page->text ("{\"re\":" + re + ",\"folder\":{\"id\":\"" + folders.add (folder) + "\",\"name\":" + quoted (last_name (folder)) + "}}");
 	return true;
 }
 

@@ -10,22 +10,19 @@ import { renderMix } from '../web/wav.js'
 const read = (name) => readFile(new URL(`../dist/${name}.wasm`, import.meta.url))
 const RATE = 44100
 
-// The plan after the button of a template was pressed in an empty song.
-async function start(name) {
+// The plan of a new song that the host filled with a template. That the buttons ask for it is tested in app/.
+async function start(which) {
   const ui = await openWindow(await read('app'), 1280, 720, false)
-  let now = 0
-  const step = (...input) => ui.step(now += 20, ...input)
-  step()
-  const { rect: [x, y, w, h] } = step().controls.find((c) => c.name === name)
-  for (const kind of [3, 4, 5]) step(kind, 0, Math.round((x + w / 2) * 16), Math.round((y + h / 2) * 16))
+  ui.step(20)
+  assert.ok(ui.exports.app_template(ui.handle, which))
   const plan = pull(ui.exports, Float64Array, (p, n) => ui.exports.app_plan(ui.handle, 0, p, n))
   ui.close()
   return plan
 }
 
-for (const [name, tracks, sounds] of [['Beat', 2, true], ['Song', 7, true], ['Voice', 1, false], ['Loops', 6, false]]) {
+for (const [i, [name, tracks, sounds]] of [['Beat', 2, true], ['Song', 7, true], ['Voice', 1, false], ['Loops', 6, false]].entries()) {
   test(`the ${name} template plays below full scale`, async () => {
-    const plan = await start(name)
+    const plan = await start(i + 1)
     assert.equal(plan[8], tracks)
     const engine = new Engine(await WebAssembly.compile(await read('engine')), RATE)
     if (!sounds) {
