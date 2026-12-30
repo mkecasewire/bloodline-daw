@@ -1,57 +1,11 @@
-/// The vocoder's controls and starting sounds, in stored parameter order.
+/// The vocoder's controls and starting sounds, which `catalog` holds for the app too.
 namespace vocoder
 
-/// One control, with inclusive limits and a flag for whole-number choices.
-pub struct Param {
-    pub name: str
-    pub unit: str = ""
-    pub min: f64 = 0.0
-    pub max: f64 = 1.0
-    pub default: f64 = 0.0
-    pub whole: bool = false
-}
-
 /// Number of controls.
-pub const PARAM_COUNT: u32 = 11
+pub const PARAM_COUNT: u32 = catalog.VOC_PARAMS
 
 /// Describe a control or return none for an unknown index.
-pub fn param(index: u32) -> Option<Param> {
-    match index {
-        0 => .Some(Param { name: "Bands", min: 8.0, max: 32.0, default: 16.0, whole: true })
-        1 => .Some(Param { name: "Attack", unit: "ms", min: 0.1, max: 200.0, default: 4.0 })
-        2 => .Some(Param { name: "Release", unit: "ms", min: 5.0, max: 1000.0, default: 80.0 })
-        3 => .Some(Param { name: "Shift", unit: "semitones", min: -12.0, max: 12.0 })
-        4 => .Some(Param { name: "Sibilance", unit: "%", max: 100.0, default: 35.0 })
-        5 => .Some(Param { name: "Built-in carrier", whole: true })
-        6 => .Some(Param { name: "Root", unit: "MIDI", min: 24.0, max: 72.0, default: 45.0, whole: true })
-        7 => .Some(Param { name: "Chord", max: 3.0, default: 1.0, whole: true })
-        8 => .Some(Param { name: "Hold", whole: true })
-        9 => .Some(Param { name: "Mix", unit: "%", max: 100.0, default: 100.0 })
-        10 => .Some(Param { name: "Output", unit: "dB", min: -24.0, max: 18.0 })
-        _ => .None
-    }
-}
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.vocoder_param(index) }
 
 /// All controls for the interface.
-pub fn params() -> Vec<Param> {
-    let result: Vec<Param> = []
-    for i in 0..PARAM_COUNT {
-        if param(i) is .Some(p) { result.push(p.clone()) }
-    }
-    result
-}
-
-/// Six starting points, indexed like PRESETS.
-pub const NAMES: [str; 6] = [
-    "Clear speech", "Glass choir", "Low machine", "Bright wire", "Long vowels", "Small robot",
-]
-
-/// Apply a row in order. The first three use an external carrier and the last three use saws.
-pub const PRESETS: [[f64; 11]; 6] = [
-    [32.0, 1.0, 55.0, 0.0, 60.0, 0.0, 48.0, 0.0, 0.0, 100.0, 0.0],
-    [24.0, 12.0, 200.0, 3.0, 25.0, 0.0, 48.0, 0.0, 0.0, 90.0, 0.0],
-    [10.0, 4.0, 90.0, -5.0, 40.0, 0.0, 36.0, 3.0, 0.0, 100.0, 2.0],
-    [28.0, 2.0, 60.0, 1.0, 60.0, 1.0, 48.0, 0.0, 0.0, 100.0, 4.0],
-    [16.0, 20.0, 450.0, -2.0, 12.0, 1.0, 41.0, 2.0, 0.0, 100.0, 3.0],
-    [12.0, 1.0, 45.0, 6.0, 45.0, 1.0, 55.0, 3.0, 0.0, 100.0, 4.0],
-]
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.VOCODER) }

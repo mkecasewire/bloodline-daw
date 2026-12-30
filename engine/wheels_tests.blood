@@ -71,6 +71,18 @@ test "a seek lands in the middle of a bend, and taking the curve out brings the 
     assert (wheel_pitch(x) - 220.0).abs() < 0.2
 }
 
+test "a cell of notes plays in tune over a bend of the song, which is back with the song" {
+    let words = with_note_cells(wheel_words(catalog.SYNTH, [(0.0, 1.0)], []), [([0.0, 10.0, 20.0, 8.0, 0.0], [[0.0, 8.0, 57.0]])])
+    let e = wheel_player(catalog.SYNTH, [])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    for (k, action, id, hz) in [(1u32, GO, 20u32, 220.0f64), (2, BACK, 1, 246.94165)] {
+        let _ = send(mut e, k, action, id, 0)
+        let _ = render(mut e, 1024, 128)
+        let (l, _) = render(mut e, 4096, 128)
+        assert (wheel_pitch(l) - hz).abs() < 0.3
+    }
+}
+
 test "wheels off the range, twice or on a missing track are refused, and rendering them allocates nothing" {
     let e = wheel_player(catalog.SYNTH, [])
     for bad in [1.1f64, -1.1, std.f64.NAN, std.f64.INFINITY] { assert e.set_plan(wheel_words(catalog.SYNTH, [(0.0, bad)], [])) == PLAN_AUTOMATION }

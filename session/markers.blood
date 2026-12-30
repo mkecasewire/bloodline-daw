@@ -1,0 +1,113 @@
+/// The named parts of a song: a marker stands where a part begins, which lasts until the next one.
+namespace session
+
+/// Most markers in a project.
+pub const MAX_MARKERS: u64 = 1000
+
+/// Where a part of the song begins. Markers are in order of their beats, and no two share one.
+@derive(Eq, std.Json)
+pub struct Marker {
+    pub id: u32
+    pub beat: f64
+    pub name: str
+    /// A track colour.
+    pub colour: u32
+}
+
+/// Adds a marker, in a colour of its own while there are enough. `.None` for a blank name, an invalid beat or one that has
+/// a marker, and beyond `MAX_MARKERS`.
+pub fn Session.add_marker(mut s: Session, beat: f64, name: str) -> Option<u32> {
+    let .Some(clean) = clean_name(name) else { return .None }
+    if !is_free(s.p, beat, 0) { return .None }
+    let before = s.p.clone()
+    let colour = s.p.markers.len().to_u32() % PALETTE_SIZE
+    let id = new_id(mut s.p)
+    s.p.markers.push(Marker { id, beat, name: clean, colour })
+    sort_markers(mut s.p)
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Renames a marker. False for a blank name.
+pub fn Session.rename_marker(mut s: Session, id: u32, name: str) -> bool {
+    let .Some(i) = marker_index(s.p, id) else { return false }
+    let .Some(clean) = clean_name(name) else { return false }
+    let before = s.p.clone()
+    s.p.markers[i].name = clean
+    finish(mut s, move before)
+}
+
+/// Gives a marker one of the track colours.
+pub fn Session.set_marker_colour(mut s: Session, id: u32, colour: u32) -> bool {
+    let .Some(i) = marker_index(s.p, id) else { return false }
+    if colour >= PALETTE_SIZE { return false }
+    let before = s.p.clone()
+    s.p.markers[i].colour = colour
+    finish(mut s, move before)
+}
+
+/// Moves a marker, also past others. False for an invalid beat or one that has a marker.
+pub fn Session.move_marker(mut s: Session, id: u32, beat: f64) -> bool {
+    let .Some(i) = marker_index(s.p, id) else { return false }
+    if !is_free(s.p, beat, id) { return false }
+    let before = s.p.clone()
+    s.p.markers[i].beat = beat
+    sort_markers(mut s.p)
+    finish(mut s, move before)
+}
+
+/// Deletes a marker. The part before it then lasts longer.
+pub fn Session.delete_marker(mut s: Session, id: u32) -> bool {
+    if marker_index(s.p, id).is_none() { return false }
+    let before = s.p.clone()
+    s.p.markers.retain { x => x.id != id }
+    finish(mut s, move before)
+}
+
+/// The marker with this id.
+pub fn Session.marker(s: Session, id: u32) -> Option<view Marker> {
+    s.p.markers.get_view(marker_index(s.p, id) ?? std.u64.MAX)
+}
+
+priv fn marker_index(p: Project, id: u32) -> Option<u64> { p.markers.find_index { x => x.id == id } }
+
+// Whether a marker other than `but` may stand here.
+priv fn is_free(p: Project, beat: f64, but: u32) -> bool {
+    within(beat, 0.0, MAX_BEATS) && !p.markers.view_of().any({ x => x.id != but && std.f64.abs(x.beat - beat) <= TOUCH })
+}
+
+priv fn sort_markers(mut p: Project) {
+    p.markers.sort_by { a, b => if a.beat < b.beat { Ordering.Less } else if a.beat > b.beat { Ordering.Greater } else { Ordering.Equal } }
+}
+
+// Moves the markers along with `ripple`. Removed time takes its markers with it and repeated time brings copies.
+// False if one would leave the timeline.
+priv fn ripple_markers(mut p: Project, old: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    p.markers.clear()
+    for x in old.markers {
+        let inside = x.beat >= from && x.beat < to
+        if edit == .Remove && inside { continue }
+        p.markers.push(Marker { beat: edit.map_beat(x.beat, from, to), ..x.clone() })
+        if edit == .Repeat && inside {
+            let id = new_id(mut p)
+            p.markers.push(Marker { id, beat: to + (x.beat - from), ..x.clone() })
+        }
+    }
+    sort_markers(mut p)
+    // A cut can bring two together, but for rounding on the same beat.
+    let last = -1.0
+    p.markers.retain { x =>
+        let keep = x.beat > last + TOUCH
+        if keep { last = x.beat }
+        keep
+    }
+    p.markers.is_empty() || p.markers[p.markers.len() - 1].beat <= MAX_BEATS
+}
+
+priv fn check_markers(p: Project) fails { LoadError } {
+    check(p.markers.len() <= MAX_MARKERS, "too many markers")?
+    let last = -1.0
+    for x in p.markers {
+        check(valid_name(x.name) && x.colour < PALETTE_SIZE && within(x.beat, 0.0, MAX_BEATS) && x.beat > last, "invalid marker")?
+        last = x.beat
+    }
+}

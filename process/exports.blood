@@ -1,0 +1,39 @@
+/// The `process_*` WebAssembly exports. `web/process-worker.js` calls them.
+namespace process
+
+/// Starts a job, see `Job.new`. The handle, or 0 if refused.
+@export("process_new")
+pub fn process_new(kind: u32, rate: f32, bpm: f64, beat: f64) -> u64 {
+    match move Job.new(kind, rate, bpm, beat) {
+        .Some(j) => std.hot.box_new<Job>(move j)
+        .None => 0
+    }
+}
+
+/// Changes a setting before the first piece. False for a bad handle or value.
+@export("process_set")
+pub fn process_set(handle: u64, index: u32, value: f64) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return false }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    j.set(index, value)
+}
+
+/// How many frames late the output is.
+@export("process_latency")
+pub fn process_latency(handle: u64) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return 0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    j.latency()
+}
+
+/// Runs the next piece of up to 4096 frames in place. False for a bad handle or length.
+@export("process_run")
+pub fn process_run(handle: u64, mut left: [f32], mut right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return false }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    j.run(mut left, mut right)
+}
+
+/// Forgets a job.
+@export("process_close")
+pub fn process_close(handle: u64) -> bool { std.hot.try_box_drop<Job>(handle) }

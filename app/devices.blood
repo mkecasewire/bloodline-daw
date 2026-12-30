@@ -56,12 +56,12 @@ pub fn Model.dock_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
     }
-    if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H }
+    if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
 }
 
-priv fn band_height(m: Model) -> f64 { if m.h < DETAIL_MIN_H { 31.0 } else { CELL_H } }
+priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
-priv fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
+fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
 
 priv fn Model.chain_rows(m: Model) -> u64 {
     std.f64.floor((m.dock_h() - 1.0 - TABS_H - TITLE_H - CHAIN_FOOT_H) / DEVICE_H).to_u64()
@@ -142,7 +142,15 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Add { kind } => {
             let at = if d.device == 0 { 0 } else { d.row + 1 }
-            if m.song.add_effect(d.track, kind, at) is .Some(id) {
+            m.song.begin()
+            let made = m.song.add_effect(d.track, kind, at)
+            // The track itself is heard beside a return, so a return holds only what the effect makes of it.
+            if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
+                let params = catalog.params(kind)
+                for i in 0..params.len() { if params[i].name == "Mix" { m.song.set_device_param(id, i.to_u32(), params[i].max) } }
+            }
+            m.song.commit()
+            if made is .Some(id) {
                 m.pick_device(id)
                 focus_row(m, mut cmds)
             } else {
@@ -213,37 +221,15 @@ pub fn Model.setting(m: Model, id: u32, index: u32) -> Option<(catalog.Param, f6
     if catalog.param(d.kind, index) is .Some(p) { .Some((p, d.params[index.to_u64()])) } else { .None }
 }
 
-// Sliders. A frequency, a time or anything else that spans many octaves moves in octaves.
-
-priv fn log_floor(p: catalog.Param) -> f64 { if p.min > 0.0 { p.min } else { p.max / 1000.0 } }
-
-priv fn is_log(p: catalog.Param) -> bool {
-    if p.whole || p.min < 0.0 || p.unit == "bits" { return false }
-    p.unit == "Hz" || p.unit == "ms" || p.unit == "s" || (p.min > 0.0 && p.max / p.min >= 20.0)
-}
-
-// The start of a slider that stands for zero alone, on a scale in octaves.
-priv const ZERO_PART: f64 = 0.03
+// Sliders. `catalog` has their scale.
 
 /// Where a value lies on its slider, from 0 to 1.
-pub fn travel_of(p: catalog.Param, value: f64) -> f64 {
-    if !is_log(p) { return (value - p.min) / (p.max - p.min) }
-    let low = log_floor(p)
-    let zero = if p.min > 0.0 { 0.0 } else { ZERO_PART }
-    if value < low { return 0.0 }
-    zero + (1.0 - zero) * std.f64.log10(value / low) / std.f64.log10(p.max / low)
-}
+pub fn travel_of(p: catalog.Param, value: f64) -> f64 { p.slider().travel(value) }
 
 /// The value at a place on the slider, to three digits.
 pub fn value_at(p: catalog.Param, travel: f64) -> f64 {
-    let t = std.f64.clamp(travel, 0.0, 1.0)
-    if t == 1.0 { return p.max }
-    if t == 0.0 { return p.min }
-    if !is_log(p) { return std.f64.clamp(three_digits(p.min + t * (p.max - p.min)), p.min, p.max) }
-    let zero = if p.min > 0.0 { 0.0 } else { ZERO_PART }
-    if t < zero { return 0.0 }
-    let low = log_floor(p)
-    std.f64.clamp(three_digits(low * std.f64.pow(p.max / low, (t - zero) / (1.0 - zero))), p.min, p.max)
+    let x = p.slider().at(travel)
+    if x == p.min || x == p.max { x } else { std.f64.clamp(three_digits(x), p.min, p.max) }
 }
 
 priv fn three_digits(x: f64) -> f64 {
@@ -307,6 +293,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
+        else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else { [] }
     let i = value.to_u64()
@@ -553,6 +540,9 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             value_button(mut v, "sound", "Effect sound", name, .Field, 210.0, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         }
+        if x.kind == catalog.VOCODER && x.key == 0 && x.on {
+            line(mut v, "ask", "Choose the track with the voice.", 11.0, 0, TEXT)
+        }
         if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -594,10 +584,13 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
 priv const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
+// What an effect does without a track to follow.
+priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER { "No track" } else { "Its own sound" } }
+
 // What the effect follows, and whether it takes that before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Its own sound" }
-    line(mut v, "follows", "Follows", 11.0, 0, TEXT)
+    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { no_key(x.kind) }
+    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else { "Follows" }, 11.0, 0, TEXT)
     value_button(mut v, "key", "Track to follow", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
@@ -614,7 +607,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, "Its own sound")]
+    let names: Vec<(u32, str)> = [(0, no_key(x.kind))]
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
@@ -734,13 +727,14 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
+    let motion = m.song.motion(id, index)
     let led = m.song.lane(m.setting_control(id, index)).is_some()
     let bar = m.control_ink(.Some(m.setting_control(id, index)), FILL)
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if p.whole && p.max <= 20.0 {
             let choice_w = std.f64.min(w, if p.max == 1.0 || x.kind == catalog.MULTIBAND { 44.0 } else { 102.0 })
-            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
+            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
@@ -761,7 +755,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             })
             return
         }
-        let ink = if idle { BUTTON_EDGE } else if led { LINK } else { TEXT }
+        let ink = if idle { BUTTON_EDGE } else if led || motion.is_some() { LINK } else { TEXT }
         write(mut v, name, 0.0, 1.0, w * 0.55, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
@@ -772,7 +766,13 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, 0.0, 20.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 21.0, w - 2.0, 4.0, rgb(TROUGH))
         if idle { return }
-        block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar))
+        if motion is .Some(way) {
+            // How far it swings, and where it is now.
+            let from = std.f64.round(w * std.f64.max(0.0, travel_of(p, value) - way.depth))
+            let to = std.f64.round(w * std.f64.min(1.0, travel_of(p, value) + way.depth))
+            block(mut v, from, 20.0, to - from, 6.0, rgb(ON))
+            block(mut v, std.f64.clamp(std.f64.round(w * m.swung(way, p, value)) - 1.0, 0.0, w - 3.0), 16.0, 3.0, 14.0, rgb(RED))
+        } else { block(mut v, std.f64.min(at, zero), 20.0, std.f64.abs(at - zero), 6.0, rgb(bar)) }
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
