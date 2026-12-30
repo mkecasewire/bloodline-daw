@@ -1,0 +1,107 @@
+namespace transcribe
+
+// Generate the test signal in the rack at its native 48 kHz. Vary velocity,
+// tuning and decay, with overlapping tails and coincident attacks.
+priv fn kit_take(seed: u64) -> (Vec<f32>, Vec<f32>, Vec<(u64, Drum)>) {
+    let events: Vec<(u64, Drum)> = []
+    let rack = audio.HybridDrumRack.new()
+    let roles = [audio.PadRole.Kick, .Clap, .ClosedHat, .OpenHat, .Rim]
+    let kinds = [Drum.Kick, .Snare, .ClosedHat, .OpenHat, .Other]
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    let t = std.tape.fresh(seed)
+    for step in 0..20u64 {
+        let first = step % 5
+        for j in 0..5u64 {
+            if j == first || (step >= 5 && first < 2 && j == 2 + step % 2)
+                || (step >= 10 && first >= 2 && j == 0) {
+                events.push((l.len(), kinds[j]))
+                rack.trigger(roles[j], [], [], 0.55 + t.pick(45).to_f32() / 100.0,
+                    t.pick(5).to_f32() - 2.0, .None, 0.25 + 0.01 * t.pick(50).to_f32(), 0.5, 0.5, 0.0, t.pick(65536))
+            }
+        }
+        let gap = 5000 + t.pick(2500)
+        for _ in 0..gap {
+            let (x, y, _, _, _, _) = rack.step([], false)
+            l.push(x)
+            r.push(y)
+        }
+    }
+    (l, r, events)
+}
+
+@timeout(ms: 90000)
+test "drum rack singles and overlapping hits match by kind and time" {
+    let kinds = [Drum.Kick, .Snare, .ClosedHat, .OpenHat, .Other]
+    let expected: [u64; 5] = [0; 5]
+    let detected: [u64; 5] = [0; 5]
+    let correct: [u64; 5] = [0; 5]
+    for seed in 0..32u64 {
+        let (l, r, events) = kit_take(seed)
+        let .Some(take) = move Recording.new(48_000.0) else { assert false; return }
+        let at: u64 = 0
+        while at < l.len() {
+            let end = std.num.min(at + 193, l.len())
+            assert take.stereo(l[at..end], r[at..end])
+            at = end
+        }
+        let hits = drums(take, .None)
+        let used = Vec.filled(hits.len(), false)
+        for j in 0..5u64 {
+            for hit in hits {
+                if hit.kind == kinds[j] { detected[j] += 1 }
+                assert hit.strength > 0.0 && hit.strength <= 1.0
+            }
+            for (frame, kind) in events {
+                if kind != kinds[j] { continue }
+                expected[j] += 1
+                for i in 0..hits.len() {
+                    if !used[i] && hits[i].kind == kind && (hits[i].time - frame.to_f64() / 48000.0).abs() <= 0.05 {
+                        used[i] = true
+                        correct[j] += 1
+                        break
+                    }
+                }
+            }
+        }
+    }
+    for j in 0..5u64 { let _ = dbg((kinds[j], expected[j], detected[j], correct[j])) }
+    for j in 0..5u64 {
+        assert correct[j] * 20 >= expected[j] * 19
+        assert correct[j] * 20 >= detected[j] * 19
+    }
+}
+
+test "stationary noise and silence have no drum hits" {
+    for rate in [8000.0f32, 44100.0, 192000.0] {
+        let .Some(take) = move Recording.new(rate) else { assert false; return }
+        let x = Vec.filled<f32>(rate.to_u64(), 0.0)
+        assert take.mono(x)
+        assert drums(take, .None).is_empty()
+        let seed: u64 = 17
+        for s in mut x { s = audio.rng_bipolar(mut seed) }
+        assert take.mono(x)
+        assert drums(take, .None).is_empty()
+    }
+}
+
+test "a bass attack retains its off-grid time at every rate" {
+    for rate in [8000.0f32, 44_100.0, 48000.0, 96000.0, 192000.0] {
+        let .Some(take) = move Recording.new(rate) else { assert false; return }
+        let hz = rate.to_f64()
+        let n = (0.25 * hz).to_u64()
+        let data = Vec.filled<f32>(n, 0.0)
+        let start = (0.113 * hz).to_u64()
+        for i in start..n {
+            let t = (i - start).to_f64() / hz
+            data[i] = (std.f64.exp(-45.0 * t) * std.f64.sin(std.f64.TAU * 85.0 * t)).to_f32()
+        }
+        assert take.mono(data)
+        let seconds = drums(take, .None)
+        let beats = drums(take, .Some(131.0))
+        assert seconds.len() == 1 && beats.len() == 1
+        assert seconds[0].kind == Drum.Kick
+        assert (seconds[0].time - 0.113).abs() < 0.010
+        assert (beats[0].time - seconds[0].time * 131.0 / 60.0).abs() < 1.0e-10
+    }
+}
