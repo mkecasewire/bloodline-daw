@@ -658,6 +658,57 @@ test('a plugin that is no longer in the project is closed, also when another son
   assert.deepEqual([[...open.values()], log.status.get(6)], [['C'], STATUS.refused])
 })
 
+test('while a window is open, playing sound runs past its plugin in step, and the sound of the track stays', async () => {
+  let began = Date.now()
+  const playhead = { playing: false, get position() { return this.playing ? 0.5 + (Date.now() - began) / 1000 : 0.5 } }
+  const { tracks, log, heard } = rig({ rows: [{ device: 5 }, { device: 6, plugin: 'B' }], playhead })
+  const companion = fakeCompanion(64)
+  const { process } = companion
+  const seen = []
+  companion.process = function (n, block) {
+    if (n === 1) seen.push([block.at, block.at + block.left.length, playhead.position * RATE])
+    return process.call(this, n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const play = async (ms) => {
+    seen.length = 0
+    for (const until = Date.now() + ms; Date.now() < until; await wait(20)) tracks.watch()
+  }
+  playhead.playing = true
+  await play(100)
+  assert.equal(seen.length, 0)
+  tracks.show(5)
+  await wait(20)
+  began = Date.now()
+  await play(500)
+  assert.ok(seen.length > 5)
+  // It never runs far ahead, and each piece follows the one before.
+  assert.ok(seen.every(([, to, at]) => to - at < 0.2 * RATE), JSON.stringify(seen))
+  assert.ok(seen.slice(1).every(([from], i) => from === seen[i][1]))
+  assert.ok(seen.at(-1)[1] >= seen.at(-1)[2] && seen.at(-1)[1] > 0.9 * RATE)
+  assert.deepEqual([log.patches, log.reports], [[], []])
+  // A turned knob goes first and is heard.
+  companion.open_.get(1).gain = 2
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await play(300)
+  assert.ok(log.patches.length > 0)
+  // Nothing runs once the song has stopped or the window is closed.
+  playhead.playing = false
+  await tracks.settled()
+  close(heard(6)[12000], noise[12000] * 2)
+  await wait(50)
+  await play(60)
+  assert.equal(seen.length, 0)
+  playhead.playing = true
+  began = Date.now()
+  tracks.onEvent({ event: 'hidden', plugin: 1 })
+  await play(60)
+  assert.equal(seen.length, 0)
+})
+
 test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
   const kept = memory()
   const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })

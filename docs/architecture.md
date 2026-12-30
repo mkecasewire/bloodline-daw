@@ -1429,6 +1429,10 @@ The wheels of an instrument's clips are in `moves` too, as the settings `BEND` a
 same way. A wheel that the plugin has seen before gets its rest where the song no longer moves it (`movesOf`), because
 plugins do not keep wheels among their settings.
 
+A finished track plays from its sound, so its plugins get nothing while the song plays. While one of them shows its window, the
+track goes through them again just ahead of the playhead (`watch`), only for the meters in that window: what comes out is
+dropped. Any other work goes first.
+
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in
 memory twice, at 23 MB a minute each at 48 kHz. A plugin on the main track also needs a second copy of all audio in the
