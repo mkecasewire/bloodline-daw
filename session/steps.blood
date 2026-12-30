@@ -72,6 +72,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
+    if a.last_mix != b.last_mix && b.last_mix is .Some(x) && b.mixes.find_index({ y => y.id == x.id }) is .Some(i) { return step("Use mix “${b.mixes[i].name}”") }
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
@@ -89,6 +90,7 @@ priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.marke
 
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }
+    if a.chords != b.chords { return compare_chords(a.chords, b.chords) }
     if a.bpm != b.bpm {
         let (x, y) = (a.bpm.points(), b.bpm.points())
         if x.len() == 1 && y.len() == 1 { return step("Change the tempo to ${short(b.bpm.start())}") }
@@ -112,8 +114,18 @@ priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.video != b.video {
         return step(if a.video.is_none() { "Add a video" } else if b.video.is_none() { "Remove the video" } else { "Move the video" })
     }
+    if a.mixes != b.mixes { return step(compare_mixes(a.mixes, b.mixes)) }
     if a.others != b.others { return step("Match A and B") }
     step("Change the song")
+}
+
+priv fn compare_mixes(a: [Mix], b: [Mix]) -> str {
+    for x in b {
+        let .Some(i) = a.find_index({ y => y.id == x.id }) else { return "Keep mix “${x.name}”" }
+        if a[i].name != x.name { return "Rename mix “${a[i].name}” to “${x.name}”" }
+    }
+    for x in a { if !b.any({ y => y.id == x.id }) { return "Delete mix “${x.name}”" } }
+    "Change a mix"
 }
 
 priv fn short(x: f64) -> str {
@@ -214,7 +226,7 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
     from.append_move(gone.clone())
     let tails = [c.clone() for c in added if from.view_of().any({ x => is_tail(c, x) })]
     let fresh = [c.clone() for c in added if !tails.view_of().any({ t => t.id == c.id })]
-    if !moved.is_empty() && (a.markers != b.markers || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
+    if !moved.is_empty() && (a.markers != b.markers || a.chords != b.chords || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
         let first = moved[0].id
         let later = both.view_of().any({ x => x.1.id == first && x.1.start > x.0.start })
         return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
@@ -366,6 +378,7 @@ priv fn compare_chain(a: [Device], b: [Device], of: str) -> Option<str> {
 priv fn device_change(a: Device, b: Device, of: str) -> str {
     let what = device_word(b)
     if a.on != b.on { return if b.on { "Switch $what of $of on" } else { "Switch $what of $of off" } }
+    if b.kind == catalog.SAMPLED && a.zones() != b.zones() { return "Change the zones of $what on $of" }
     if a.params.len() == b.params.len() {
         let changed = [i for i in 0..b.params.len() if a.params[i] != b.params[i]]
         if changed.len() == 1 && catalog.param(b.kind, changed[0].to_u32()) is .Some(x) { return "Change ${x.name} of $what on $of" }

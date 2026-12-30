@@ -14,7 +14,7 @@ priv fn kit() -> (Session, u32) {
 
 priv fn all_of(s: Session, id: u32) -> Device { [d.clone() for d in all_devices(s.p) if d.id == id][0].clone() }
 
-priv fn at(id: u32, param: u32) -> Control { Control { track: 1, target: id, param } }
+priv fn pad_control(id: u32, param: u32) -> Control { Control { track: 1, target: id, param } }
 
 // One Undo takes the last change back, and one Redo brings it again.
 priv fn one_step(mut s: Session, before: str) {
@@ -30,9 +30,9 @@ test "two pads change places with their recordings, names and what moves them" {
     let new = all_of(s, id)
     assert new.params[26..39].to_vec() == old.params[0..13].to_vec() && new.params[0..13].to_vec() == old.params[26..39].to_vec()
     assert new.samples[17] == 1 && new.samples[1] == 0 && pad_name(new, 2) == "Boom" && pad_name(new, 0) == ""
-    assert s.lane(at(id, 5)).is_none() && s.lane(at(id, 31)).is_some()
-    assert s.motion(at(id, 1)).is_none() && s.motion(at(id, 27)).is_some()
-    assert s.mover(at(id, 7)).is_none() && s.mover(at(id, 33)).is_some()
+    assert s.lane(pad_control(id, 5)).is_none() && s.lane(pad_control(id, 31)).is_some()
+    assert s.motion(pad_control(id, 1)).is_none() && s.motion(pad_control(id, 27)).is_some()
+    assert s.mover(pad_control(id, 7)).is_none() && s.mover(pad_control(id, 33)).is_some()
     one_step(mut s, before)
     assert s.swap_pads(id, 2, 0) && s.save() == before
 }
@@ -43,8 +43,8 @@ test "a copied pad has everything of the other one but its macro" {
     assert s.copy_pad(id, 0, 15)
     let d = all_of(s, id)
     assert d.params[195..208].to_vec() == d.params[0..13].to_vec() && d.samples[121] == 1 && pad_name(d, 15) == "Boom" && pad_name(d, 0) == "Boom"
-    assert s.lane(at(id, 200)).is_some() && s.lane(at(id, 5)).is_some() && s.motion(at(id, 196)).is_some() && s.motion(at(id, 1)).is_some()
-    assert s.mover(at(id, 202)).is_none() && s.mover(at(id, 7)).is_some()
+    assert s.lane(pad_control(id, 200)).is_some() && s.lane(pad_control(id, 5)).is_some() && s.motion(pad_control(id, 196)).is_some() && s.motion(pad_control(id, 1)).is_some()
+    assert s.mover(pad_control(id, 202)).is_none() && s.mover(pad_control(id, 7)).is_some()
     one_step(mut s, before)
     // Copying again replaces what is there.
     let once = s.save()
@@ -58,7 +58,7 @@ test "a cleared pad is empty and nothing moves it, and the others stay" {
     let d = all_of(s, id)
     assert d.samples.view_of().all({ x => x == 0 }) && d.params[0..13].to_vec() == [6.0, 0.0, 0.0, 1.0, 8.0, 0.0, 0.7, 18000.0, 1.0, 0.0, 0.0, 1.0, 0.0]
     assert d.pad_names.is_empty() && d.motions.is_empty() && d.params[13..].to_vec() == old.params[13..].to_vec()
-    assert s.lane(at(id, 5)).is_none() && s.mover(at(id, 7)).is_none()
+    assert s.lane(pad_control(id, 5)).is_none() && s.mover(pad_control(id, 7)).is_none()
     one_step(mut s, before)
 }
 

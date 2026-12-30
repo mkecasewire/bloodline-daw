@@ -1,0 +1,244 @@
+/// An instrument from loose recordings: what their names say, and the keys and velocities that each one gets.
+namespace multisample
+
+/// What the name of a recording says about it.
+@derive(Copy, Eq, Show)
+pub struct Named {
+    pub key: Option<u8> = .None
+    /// The number of a layer or a velocity. Louder ones are higher.
+    pub layer: Option<u32> = .None
+    /// Which of several recordings of the same note it is.
+    pub turn: u32 = 0
+    /// A number that is a key if nothing else in the name is, as in `Piano_060_127`.
+    pub number: Option<u8> = .None
+    pub second: Option<u8> = .None
+}
+
+/// A recording on its way into an instrument.
+@derive(Copy, Eq, Show)
+pub struct Recorded {
+    pub named: Named = Named {}
+    /// The pitch that was heard in it, as a key with a fraction.
+    pub pitch: Option<f64> = .None
+}
+
+/// The lowest and highest key of a piano, between which a bare number can be a key.
+priv const FIRST_KEY: u32 = 21
+priv const LAST_KEY: u32 = 108
+/// Where recordings without any pitch begin, one key for each.
+priv const PLAIN_FROM: u64 = 36
+/// A higher number after `v` is a velocity and no count of layers.
+priv const MOST_LAYERS: u32 = 16
+priv const RELEASE_S: f64 = 0.3
+
+priv const DYNAMICS: [(str, u32); 14] = [
+    ("ppp", 1), ("pp", 2), ("p", 3), ("mp", 4), ("mf", 5), ("f", 6), ("ff", 7), ("fff", 8)
+    ("soft", 2), ("quiet", 2), ("medium", 4), ("med", 4), ("hard", 7), ("loud", 7)
+]
+
+priv fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+priv fn is_letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) }
+
+// The number that ends at the first other character, up to 9999.
+priv fn digits(s: str, from: u64) -> (u32, u64) {
+    let n: u32 = 0
+    let at = from
+    while at < s.len() && is_digit(s.byte(at)) && at < from + 4 { n = n * 10 + (s.byte(at) - 48).to_u32(); at += 1 }
+    (n, at)
+}
+
+// A name such as C3, F#2, Bb4, Cs3 or C-1 at a place, and where it ends.
+priv fn note_at(s: str, from: u64) -> Option<(u8, u64)> {
+    let step: i64 = match s.byte(from) | 32 { 99 => 0, 100 => 2, 101 => 4, 102 => 5, 103 => 7, 97 => 9, 98 => 11, _ => return .None }
+    if !is_letter(s.byte(from)) { return .None }
+    let at = from + 1
+    if at < s.len() {
+        if s.byte(at) == 35 || (s.byte(at) | 32) == 115 { step += 1; at += 1 } else if (s.byte(at) | 32) == 98 { step -= 1; at += 1 }
+        else if s.matches_at(at, "♯") { step += 1; at += 3 } else if s.matches_at(at, "♭") { step -= 1; at += 3 }
+    }
+    // A line between the letter and any other octave only parts them.
+    let below = at + 1 < s.len() && s.byte(at) == 45 && (s.byte(at + 1) == 49 || s.byte(at + 1) == 50)
+    if below { at += 1 }
+    if at >= s.len() || !is_digit(s.byte(at)) { return .None }
+    let octave = (s.byte(at) - 48).to_i64()
+    at += 1
+    if at < s.len() && is_digit(s.byte(at)) { return .None }
+    let key = 12 * ((if below { -octave } else { octave }) + 1) + step
+    if key < 0 || key > 127 { .None } else { .Some((key.to_u8(), at)) }
+}
+
+/// Reads the name of a file, with or without its ending: `Piano C#3 v2.wav` is key 49 in layer 2. C4 is key 60.
+pub fn read_name(file: str) -> Named {
+    let s = file.clone()
+    let dot = file.rfind(".") catch { NotFound => 0u64 }
+    if dot > 0 && file.len() - dot <= 5 { s = file[0..dot].clone() }
+    let out = Named {}
+    let at: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        if !is_digit(b) && !is_letter(b) { at += 1; continue }
+        // Here a word or a number begins.
+        if note_at(s, at) is .Some((key, end)) && (end == s.len() || !is_letter(s.byte(end)) || starts_mark(s, end)) {
+            out.key = .Some(key)
+            at = end
+            continue
+        }
+        let end = at
+        if is_digit(b) {
+            let (n, to) = digits(s, at)
+            if out.number.is_none() { if n >= FIRST_KEY && n <= LAST_KEY { out.number = .Some(n.to_u8()) } }
+            else if out.second.is_none() && n >= 1 && n <= 127 { out.second = .Some(n.to_u8()) }
+            at = to
+            continue
+        }
+        while end < s.len() && is_letter(s.byte(end)) { end += 1 }
+        let word = std.text.lower(s[at..end])
+        // The number of a word can stand behind a gap, as in `Velocity 3`.
+        let from = if end + 1 < s.len() && !is_digit(s.byte(end)) && is_digit(s.byte(end + 1)) { end + 1 } else { end }
+        let (n, to) = digits(s, from)
+        let close = to > from
+        if DYNAMICS.find_index({ d => d.0 == word }) is .Some(i) { out.layer = .Some(DYNAMICS[i].1); at = end; continue }
+        at = end
+        if !close { continue }
+        match word {
+            "v" | "vel" | "velocity" | "layer" | "dyn" => { out.layer = .Some(n); at = to }
+            "rr" | "round" | "robin" | "take" | "alt" => { out.turn = n; at = to }
+            "key" | "note" | "midi" | "n" | "k" => if n <= 127 { out.key = .Some(n.to_u8()); at = to }
+            _ => {}
+        }
+    }
+    out
+}
+
+// Whether a mark for the layer or the turn follows without a gap, as in `A0v12`.
+priv fn starts_mark(s: str, at: u64) -> bool {
+    for mark in ["v", "vel", "rr"] {
+        let end = at + mark.len()
+        if end < s.len() && std.text.lower(s[at..at + 1]) == mark[0..1] && s.is_char_boundary(end) && std.text.lower(s[at..end]) == mark && is_digit(s.byte(end)) { return true }
+    }
+    false
+}
+
+/// Reads the names of all recordings of one instrument. A bare number is a key only if every name without a key has one and
+/// they differ.
+pub fn read_names(files: [str]) -> Vec<Named> {
+    let out = [read_name(f) for f in files]
+    let bare = [n for n in out if n.key.is_none()]
+    let numbered = bare.len() > 1 && bare.view_of().all({ n => n.number.is_some() }) && bare.view_of().any({ n => n.number != bare[0].number })
+    if !numbered { return out }
+    for n in mut out {
+        if n.key.is_some() { continue }
+        n.key = n.number
+        if n.layer.is_none() && n.second is .Some(v) { n.layer = .Some(v.to_u32()) }
+    }
+    out
+}
+
+// Whether a word goes on at this place.
+priv fn goes_on(s: str, at: u64) -> bool { at < s.len() && (is_digit(s.byte(at)) || is_letter(s.byte(at)) || s.byte(at) >= 128) }
+
+/// What the names have in common at their beginning, for the name of the instrument. Empty if that is nothing.
+pub fn common_name(files: [str]) -> str {
+    if files.is_empty() { return "" }
+    let same = files[0].len()
+    for f in files {
+        let i: u64 = 0
+        while i < same && i < f.len() && f.byte(i) == files[0].byte(i) { i += 1 }
+        same = i
+    }
+    while same > 0 && !files[0].is_char_boundary(same) { same -= 1 }
+    let s = files[0]
+    // Only whole words, and not the note.
+    let end: u64 = 0
+    let at: u64 = 0
+    while at < same {
+        if !is_digit(s.byte(at)) && !is_letter(s.byte(at)) && s.byte(at) < 128 { at += 1; continue }
+        let to = at
+        while goes_on(s, to) { to += 1 }
+        if to > same || files.any({ f => goes_on(f, to) }) || note_at(s, at).is_some() || is_digit(s.byte(at)) { break }
+        // The last word of a single file is its ending.
+        if to == s.len() { break }
+        end = to
+        at = to
+    }
+    s[0..end].trim().replace("_", " ").clone()
+}
+
+/// The octaves by which names count differently from here, where C4 is key 60. `heard` has recordings whose name has a key
+/// and in which a pitch was found; they must all agree.
+pub fn octaves_off(heard: [Recorded]) -> i64 {
+    let off: Option<i64> = .None
+    for r in heard {
+        let .Some(key) = r.named.key else { continue }
+        let .Some(pitch) = r.pitch else { continue }
+        let n = std.f64.round((pitch - key.to_f64()) / 12.0)
+        if std.f64.abs(pitch - key.to_f64() - 12.0 * n) > 1.0 { return 0 }
+        if off is .Some(old) && old != n.to_i64() { return 0 }
+        off = .Some(n.to_i64())
+    }
+    off ?? 0
+}
+
+/// Zones that play every key and velocity, in the order of the recordings, whose number is their place in the list. The
+/// ranges meet half way between two pitches. Recordings of the same note and layer take turns.
+pub fn spread(list: [Recorded]) -> Vec<Zone> {
+    let zones: Vec<Zone> = []
+    let used = [false; 128]
+    for i in 0..list.len() {
+        let z = Zone { recording: i, loop_kind: .FromFile, amp: Envelope { release: RELEASE_S } }
+        if list[i].named.key is .Some(k) { z.root = k.to_f64() } else if list[i].pitch is .Some(p) {
+            z.root = std.f64.clamp(std.f64.round(p), 0.0, 127.0)
+            z.tune = std.f64.round((z.root - p) * 100.0)
+        } else { z.root = -1.0 }
+        if z.root >= 0.0 { used[z.root.to_u64()] = true }
+        zones.push(z)
+    }
+    // Without a pitch, the next free keys.
+    let next = PLAIN_FROM
+    for z in mut zones {
+        if z.root >= 0.0 { continue }
+        while next < 127 && used[next] { next += 1 }
+        z.root = next.to_f64()
+        used[next] = true
+    }
+    let layers: Vec<u32> = []
+    for r in list {
+        let n = r.named.layer ?? 0
+        if !layers.contains(n) { layers.push(n) }
+    }
+    std.slice.sort(mut layers)
+    if layers.is_empty() { return zones }
+    // Numbers beyond a count of layers are the loudest velocity of each.
+    let exact = layers[layers.len() - 1] > MOST_LAYERS && layers[layers.len() - 1] <= 127
+    let low: u64 = 0
+    for k in 0..layers.len() {
+        let last = k + 1 == layers.len()
+        let high = if last { 127u64 } else if exact { std.num.max(layers[k].to_u64(), low) } else { 127 * (k + 1) / layers.len() }
+        spread_layer(mut zones, list, layers[k], std.num.min(low, 127).to_u8(), high.to_u8())
+        low = high + 1
+    }
+    zones
+}
+
+priv fn spread_layer(mut zones: Vec<Zone>, list: [Recorded], layer: u32, low: u8, high: u8) {
+    let roots: Vec<u64> = []
+    for i in 0..list.len() {
+        if (list[i].named.layer ?? 0) == layer && !roots.contains(zones[i].root.to_u64()) { roots.push(zones[i].root.to_u64()) }
+    }
+    std.slice.sort(mut roots)
+    for k in 0..roots.len() {
+        let from = if k == 0 { 0 } else { (roots[k - 1] + roots[k]) / 2 + 1 }
+        let to = if k + 1 == roots.len() { 127 } else { (roots[k] + roots[k + 1]) / 2 }
+        let same = [i for i in 0..list.len() if (list[i].named.layer ?? 0) == layer && zones[i].root.to_u64() == roots[k]]
+        same.sort_by { a, b => list[a].named.turn.cmp(list[b].named.turn) }
+        for n in 0..same.len() {
+            let i = same[n]
+            zones[i].key_low = from.to_u8()
+            zones[i].key_high = to.to_u8()
+            zones[i].velocity_low = low
+            zones[i].velocity_high = high
+            zones[i].round_length = same.len()
+            zones[i].round_place = n
+        }
+    }
+}

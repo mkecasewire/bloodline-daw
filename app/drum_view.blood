@@ -75,19 +75,22 @@ fn Model.open_drums(m: Model) -> Option<(Dock, session.Device)> {
 }
 
 /// The width of what stands left of an instrument's settings: the pads of a drum machine, or the usual column.
-pub fn Model.strip_w(m: Model) -> f64 {
+pub fn Model.column_w(m: Model) -> f64 {
     let drums = m.dock is .Some(d) && d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.DRUMS
     if drums { 16.0 + 4.0 * pad_step(m) - PAD_GAP } else { FILES_W }
 }
 
-priv fn pad_step(m: Model) -> f64 { if m.w < WIDE_W { PAD_NARROW_W } else { std.f64.clamp(std.f64.floor(m.w * 0.07), PAD_LOW_W, PAD_HIGH_W) } }
+// Where the views, the comparison and the layers above the settings leave no room for wider pads.
+priv fn narrow_pads(m: Model) -> bool { m.w < 1010.0 }
+
+priv fn pad_step(m: Model) -> f64 { if narrow_pads(m) { PAD_NARROW_W } else { std.f64.clamp(std.f64.floor(m.w * 0.07), PAD_LOW_W, PAD_HIGH_W) } }
 
 priv fn pad_height(m: Model) -> f64 {
     std.f64.floor((m.editor_h() - 1.0 - TABS_H - PADS_TOP - 3.0 * PAD_GAP - PADS_FOOT_H - 11.0) / 4.0)
 }
 
 // The width for the chosen pad, between the margins.
-priv fn drum_room(m: Model) -> f64 { m.w - m.strip_w() - 24.0 }
+priv fn drum_room(m: Model) -> f64 { m.w - m.column_w() - 24.0 }
 
 // Whether the layers have room beside the sound.
 priv fn drum_whole(m: Model) -> bool { drum_room(m) >= section_w(PICTURE_LOW_W) + section_w(TONE_W) + section_w(LAYERS_W) + 2.0 * SECTION_GAP }
@@ -104,7 +107,7 @@ priv fn picture_h(m: Model) -> f64 { m.section_room() - 23.0 - NUMBERED_H - 12.0
 
 // The left edge of the strip of layers in the window, and its width.
 priv fn layers_place(m: Model) -> (f64, f64) {
-    let left = m.strip_w() + 12.0 + SECTION_PAD
+    let left = m.column_w() + 12.0 + SECTION_PAD
     if drum_whole(m) { (left + section_w(picture_w(m)) + section_w(TONE_W) + 2.0 * SECTION_GAP, LAYERS_W) }
     else { (left, std.f64.min(480.0, drum_room(m) - section_w(0.0))) }
 }
@@ -130,7 +133,7 @@ priv fn drum_spot(m: Model, x: f64, y: f64) -> Option<(u32, Option<u32>)> {
     let .Some((d, dev)) = m.open_drums() else { return .None }
     if !x.is_finite() || !y.is_finite() { return .None }
     let (step, high) = (pad_step(m), pad_height(m) + PAD_GAP)
-    if x < m.strip_w() {
+    if x < m.column_w() {
         if x < 8.0 || y < PADS_TOP || x >= 8.0 + 4.0 * step || y >= PADS_TOP + 4.0 * high { return .None }
         return .Some((((y - PADS_TOP) / high).to_u32() * 4 + ((x - 8.0) / step).to_u32(), .None))
     }
@@ -143,13 +146,13 @@ priv fn drum_spot(m: Model, x: f64, y: f64) -> Option<(u32, Option<u32>)> {
             if x >= left + at && x <= left + at + wide { return .Some((d.pad, .Some(layer))) }
         }
     }
-    let picture = m.strip_w() + 12.0
+    let picture = m.column_w() + 12.0
     if page == 0 && below >= -SECTION_TITLE_H && x >= picture && x < picture + section_w(picture_w(m)) { return .Some((d.pad, .Some(d.layer))) }
     .None
 }
 
 /// Whether a point of the window is on a pad, which a finger plays at once.
-pub fn Model.on_pad(m: Model, x: f64, y: f64) -> bool { x < m.strip_w() && drum_spot(m, x, y - m.dock_top() - 1.0 - TABS_H).is_some() }
+pub fn Model.on_pad(m: Model, x: f64, y: f64) -> bool { x < m.column_w() && drum_spot(m, x, y - m.dock_top() - 1.0 - TABS_H).is_some() }
 
 // Chooses the pad and layer under a point. False if there are none.
 fn Model.aim_drums(mut m: Model, x: f64, y: f64) -> bool {
@@ -258,7 +261,7 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
     let x = m.heard(stored)
     let names = m.pad_names(stored)
     let lit = m.lit_pads(d.track)
-    let w = m.strip_w()
+    let w = m.column_w()
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
         block(mut v, w - 1.0, 0.0, 1.0, m.editor_h(), rgb(RULE))
@@ -283,7 +286,7 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
                     }
                 }
                 // It is in the menu too.
-                if m.w >= WIDE_W {
+                if !narrow_pads(m) {
                     button(mut v, "own", "Own track", .Plain, 62.0, 21.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
                     v.describe(0, "Give this drum its own track")
                 }
@@ -427,7 +430,7 @@ priv fn drum_sound_box(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
     let (w, h) = (picture_w(m), picture_h(m))
     let id = x.samples[pad_slot(d)]
     v.row("source", ui.Box { w: px(w), h: px(23.0), gap: 6.0 }) { mut v =>
-        let left = m.strip_w() + 12.0 + SECTION_PAD
+        let left = m.column_w() + 12.0 + SECTION_PAD
         pad_choice(mut v, m, x, first, "", 84.0, 84.0, left, 23.0)
         button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 84.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
         v.describe(0, "Recording of layer ${d.layer + 1}")

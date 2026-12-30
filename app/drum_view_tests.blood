@@ -41,7 +41,7 @@ test "a click on a pad plays and chooses it, louder towards the top, and changes
     }
     assert loud[0] > 110.0 && loud[1] < 40.0 && loud[1] >= 1.0
     // A finger plays at once, instead of waiting for a scroll.
-    assert r.m.zone(x + 5.0, y + 5.0) == ZONE_PRESS && r.m.zone(r.m.strip_w() + 50.0, y + 5.0) == ZONE_HOLD
+    assert r.m.zone(x + 5.0, y + 5.0) == ZONE_PRESS && r.m.zone(r.m.column_w() + 50.0, y + 5.0) == ZONE_HOLD
     r.tab_to("Pad 9")
     r.key(0, 13.0)
     assert r.m.dock is .Some(d) && d.pad == 8 && struck(mut r) == [44.0 * 128.0 + 102.0, -1.0]
@@ -99,8 +99,8 @@ test "every setting of every pad can be reached and stays in the window" {
                     let .Some(p) = catalog.param(catalog.DRUMS, k) else { continue }
                     for (x, y, cw, ch) in r.controls(p.name) {
                         // One of the views has the name of a setting.
-                        if y < r.m.dock_top() || p.name == "Layers" && x < r.m.strip_w() { continue }
-                        assert x >= r.m.strip_w() && x + cw <= w && y + ch <= h - STATUS_H && cw >= 24.0 && ch >= 20.0
+                        if y < r.m.dock_top() || p.name == "Layers" && x < r.m.column_w() { continue }
+                        assert x >= r.m.column_w() && x + cw <= w && y + ch <= h - STATUS_H && cw >= 24.0 && ch >= 20.0
                         if !seen.contains(p.name) { seen.push(p.name.clone()) }
                     }
                 }
@@ -134,7 +134,7 @@ test "choices and switches of a pad set what they say" {
 test "the handles of the picture move the start and the length under the pointer" {
     let r = pads_rig(1280.0, 720.0)
     let before = r.m.song.save()
-    let left = r.m.strip_w() + 12.0 + SECTION_PAD
+    let left = r.m.column_w() + 12.0 + SECTION_PAD
     let top = r.m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 29.0
     let (w, h) = (picture_w(r.m), picture_h(r.m))
     r.drag(0, (left + 9.0, top + 10.0), (left + 9.0 + w / 4.0, top + 10.0))
@@ -231,7 +231,7 @@ test "several files dropped on a pad fill it and the pads after it, and a layer 
 test "a file from the list goes to the picture's layer, and beside the pads nothing happens" {
     let r = pads_rig(1280.0, 720.0)
     let before = r.m.song.save()
-    r.drag(0, (60.0, file(0.0)), (r.m.strip_w() + 100.0, r.m.h - STATUS_H - 60.0))
+    r.drag(0, (60.0, file(0.0)), (r.m.column_w() + 100.0, r.m.h - STATUS_H - 60.0))
     assert pads_device(r).samples[0] == 1
     one_step(mut r, before)
     let (x, y) = centre(r.control("Pan"))
