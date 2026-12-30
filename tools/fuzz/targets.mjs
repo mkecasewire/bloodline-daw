@@ -363,6 +363,7 @@ const CALLS = {
     app_plugin_sound: ['h', 'id', 'id', 'time'],
     app_plugin_status: ['h', 'id', 'channel'],
     app_input: ['h', 'channel'],
+    app_finish: ['h', 'channel', 'out64', 'text'],
     app_inputs: ['h', 'text', 'channel'],
     app_input_level: ['h', 'px'],
     app_take: ['h', 'id', 'time', 'time', 'channels'],

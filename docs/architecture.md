@@ -26,11 +26,12 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
+| `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, tunings |
+| `play/`, `process/`, `glitch/`, `organ/`, `dyneq/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, performance effects, organ and electric piano, a moving equaliser, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -294,6 +295,7 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
 app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 ```
@@ -327,6 +329,9 @@ Clip tool effects use **67** with argument **0** to start a job or **1** to appl
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
 
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
+
+Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
+the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -438,6 +443,25 @@ edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    firs
 clip plays is edited, and the new recording holds nothing else. Normalise has a panel. The others set `ToolPanel.at_once`:
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
+
+## Finishing a mix
+
+"Finish for release" (`app/finish.blood`) works on what an export would hold, and leaves the project alone.
+`web/master-worker.js` renders the plan with its own `engine.wasm` and hands the mix to `master.wasm`; ending the worker stops
+the work at any point. `master_run` is one long call, so the second step cannot tell its progress.
+
+```
+master_open(rate: f32, frames: u32) -> u64       stereo, up to 130,000,000 frames; 0 if refused
+master_feed(h, left: [f32], right: [f32]) -> bool    in order, until every declared frame is there
+master_run(h, target: u32, amount: f64) -> bool  once, targets as in effect 148; allocates, takes seconds
+master_report(h, mut out: [f64]) -> u32          10 numbers: LUFS, dBTP and reference LUFS before, the same after, goal LUFS, ceiling dBTP, LU missing or -1, 1 if reached
+master_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
+master_close(h) -> bool
+```
+
+`web/master.js` first compares the song's length with the computer's memory (48 bytes a frame, at most half of it) and refuses
+before starting. It keeps both versions in memory, not in storage, until the settings are changed, another project is
+opened or the page closes. For comparing, it turns down the louder one and plays both in step from the song's position.
 
 ## Importing an Ableton Live set
 
