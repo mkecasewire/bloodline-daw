@@ -1,0 +1,157 @@
+/// Folds the rows of the note editor and checks that writing works as it does with every key in view.
+namespace app;
+
+priv fn keys_of(r: Roll) -> str { std.text.join([pitch_text(p) for p in r.rows_shown], " ") }
+
+priv const UP: f64 = 63232.0
+priv const DOWN: f64 = 63233.0
+
+// Every gesture on a scale over an octave with Scale on, by where the keys are in this editor.
+priv fn after_gestures(folds: u64) -> str {
+    let keys: [i32; 8] = [60, 62, 64, 65, 67, 69, 71, 72]
+    let r = RollRig.with([roll_note(i.to_f64(), 0.5, keys[i]) for i in 0..8])
+    r.push("Scale")
+    for _ in 0..folds { r.push("Fold the keys") }
+    let out: Vec<str> = []
+    // Moves one, copies one, and moves a box of three by two steps.
+    r.drag(0, r.at(0.2, 60), r.at(8.2, 67))
+    r.drag(CTRL, r.at(1.2, 62), r.at(9.2, 69))
+    out.push(listed(r.d.now))
+    r.drag(0, r.at(1.9, 67), r.at(4.6, 64))
+    assert r.d.roll.chosen().len() == 3
+    r.drag(0, r.at(2.2, 64), r.at(2.2, 67))
+    out.push(listed(r.d.now))
+    r.key(0, UP)
+    r.key(0, DOWN)
+    r.key(0, UP)
+    r.key(0, 63235.0)
+    out.push(listed(r.d.now))
+    r.drag(0, r.at(5.6, 71), r.at(6.0, 71))
+    r.key(CTRL, 100.0)
+    r.key(CTRL, 99.0)
+    r.key(CTRL, 118.0)
+    out.push(listed(r.d.now))
+    r.key(0, 100.0)
+    r.drag(0, r.at(12.1, 67), r.at(13.4, 67))
+    r.key(0, 118.0)
+    r.twice(r.at(14.1, 62))
+    r.drag(0, column(12.0, 30.0), column(12.0, 40.0))
+    out.push(listed(r.d.now))
+    r.key(CTRL, 97.0)
+    r.key(0, DELETE)
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    out.push("${listed(r.d.now)} ${r.d.past.len()}")
+    std.text.join(out, "\n")
+}
+
+test "every gesture makes the same notes folded and unfolded" {
+    let open = after_gestures(0)
+    assert open.starts_with("D4:1+0.5") && open == after_gestures(1) && open == after_gestures(2)
+}
+
+test "a chord goes from row to row over the gaps, and no further than it can" {
+    let r = RollRig.with([roll_note(0.0, 1.0, 60), roll_note(0.0, 1.0, 64), roll_note(4.0, 1.0, 72), roll_note(5.0, 1.0, 79)])
+    r.push("Fold the keys")
+    assert keys_of(r.d.roll) == "C4 E4 C5 G5"
+    r.drag(0, r.at(1.5, 60), r.at(0.1, 64))
+    assert r.d.roll.chosen().len() == 2
+    r.key(0, UP)
+    assert listed(r.d.now) == "E4:0+1 C5:0+1 C5:4+1 G5:5+1"
+    // The row of C4 stays, so the way back is the same.
+    assert keys_of(r.d.roll) == "C4 E4 C5 G5"
+    r.key(0, UP)
+    r.key(0, UP)
+    assert listed(r.d.now) == "C5:0+1 G5:0+1 C5:4+1 G5:5+1"
+    // Dragged by the lower one to the lowest row; the pointer goes over what no longer has a note.
+    r.drag(0, r.at(0.5, 72), r.at(0.5, 60))
+    assert listed(r.d.now) == "C4:0+1 E4:0+1 C5:4+1 G5:5+1"
+}
+
+test "a new key gets a row in place, and an unused one goes with the next click" {
+    let r = RollRig.with([roll_note(0.0, 1.0, 60), roll_note(2.0, 1.0, 64), roll_note(4.0, 1.0, 67)])
+    r.push("Fold the keys")
+    let y = r.d.roll.y_of(64)
+    r.click(0, r.at(2.5, 64))
+    r.enter("Pitch", "F#2")
+    assert listed(r.d.now) == "C4:0+1 F#2:2+1 G4:4+1" && keys_of(r.d.roll) == "F#2 C4 E4 G4" && r.d.roll.y_of(64) == y
+    // Pasted keys that nothing used.
+    r.d.roll.copied = [roll_note(0.0, 1.0, 100), roll_note(1.0, 1.0, 21)]
+    r.key(CTRL, 118.0)
+    assert keys_of(r.d.roll) == "A0 F#2 C4 E4 G4 E7" && r.d.roll.y_of(64) == y
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert listed(r.d.now) == "C4:0+1 E4:2+1 G4:4+1" && keys_of(r.d.roll) == "A0 F#2 C4 E4 G4 E7"
+    // A press on another row takes them away under a pointer that stays on its row.
+    let p = r.at(0.5, 60)
+    r.click(0, p)
+    assert keys_of(r.d.roll) == "C4 E4 G4" && r.at(0.5, 60) == p && r.d.roll.chosen().len() == 1
+    // Beside the rows there is nothing to write on.
+    r.twice((p.0, GRID_Y + 3.0))
+    assert r.d.roll.notice.starts_with("Fold hides") && r.d.now.len() == 3 && !r.d.roll.drag.is_some()
+}
+
+test "128 used keys, none, and the keys of the scale" {
+    let r = RollRig.with([roll_note(p.to_f64() / 8.0, 0.125, p) for p in 0i32..128])
+    let top = r.d.roll.top
+    r.push("Fold the keys")
+    assert r.d.roll.rows_shown.len() == 128 && r.d.roll.top == top
+    let r = RollRig.with([])
+    r.push("Fold the keys")
+    // No key is used, so all have a row, also while the first note is made.
+    assert r.d.roll.rows_shown.len() == 128
+    r.twice(r.at(0.1, 66))
+    assert listed(r.d.now) == "F#4:0+0.25" && r.d.roll.rows_shown.len() == 128
+    r.click(0, r.at(3.0, 65))
+    assert keys_of(r.d.roll) == "F4 F#4"
+    r.click(0, r.at(3.0, 66))
+    assert keys_of(r.d.roll) == "F#4"
+    // The scale has its keys, and what is used besides.
+    r.push("Scale")
+    r.push("Fold the keys")
+    assert r.d.roll.fold is .Scale && r.d.roll.rows_shown.len() == 76 && !r.d.roll.hides(66) && r.d.roll.hides(63)
+    // Without a scale only the used ones are left.
+    r.push("Scale")
+    assert r.d.roll.fold is .Used && keys_of(r.d.roll) == "F#4"
+    r.push("Fold the keys")
+    assert r.d.roll.rows_shown.len() == 128
+}
+
+test "each track remembers its rows, and a drum machine begins with its pads" {
+    let (r, _, _) = two_clips()
+    r.pick("Fold the keys")
+    assert r.m.notes is .Some(n) && keys_of(n.roll) == "C4 E4"
+    // B has the other clip, and has not been folded.
+    let (x, _) = lane(13.0, 1.0)
+    r.click(0, x, LANES_Y + ROW_H + 7.0)
+    assert r.m.notes is .Some(n) && n.roll.rows_shown.len() == 128
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_instrument(b, catalog.DRUMS).is_some()
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.fold is .Used && n.roll.rows_shown.len() == 18 && n.roll.key_name(36) == "Kick"
+    r.pick("Fold the keys")
+    assert r.m.notes is .Some(n) && n.roll.fold is .Off
+    r.key(0, 27.0)
+    let (x, _) = lane(5.0, 0.0)
+    r.twice((x, LANES_Y + 7.0))
+    assert r.m.notes is .Some(n) && keys_of(n.roll) == "C4 E4"
+    r.key(0, 27.0)
+    let (x, _) = lane(13.0, 1.0)
+    r.twice((x, LANES_Y + ROW_H + 7.0))
+    assert r.m.notes is .Some(n) && n.roll.fold is .Off && n.roll.key_name(36) == "Kick"
+}
+
+test "a sampled kit shows the names of its sounds, an instrument with zones over several keys does not" {
+    let (r, _, _) = two_clips()
+    let a = r.m.song.project().tracks[0].id
+    let id = r.m.song.samples()[0].id
+    for (high, name) in [(37u8, "loop"), (40, "")] {
+        let zones: Vec<f64> = []
+        for (low, top) in [(36u8, 36u8), (37, high)] {
+            for w in multisample.zone_words(multisample.Zone { key_low: low, key_high: top }, 48000.0, .None) { zones.push(w) }
+        }
+        assert r.m.song.set_sampled(a, zones, [id]).is_some()
+        r.redraw()
+        assert r.m.notes is .Some(n) && n.roll.key_name(37) == name && n.roll.fold is .Off
+    }
+}

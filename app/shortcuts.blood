@@ -135,6 +135,11 @@ pub fn Model.bind_keys(mut m: Model) {
     m.shortcuts.now = [(c.keys.clone(), m.keys_of(c)) for c in all if !c.keys.is_empty()]
 }
 
+// Whether a number key still launches a row, because the person gave it to no command.
+priv fn row_key_free(m: Model, n: u32) -> bool {
+    !m.shortcuts.bound.view_of().any({ b => b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+}
+
 /// Listens for the shortcuts that make sense now.
 pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -147,6 +152,8 @@ pub fn hear_keys(mut v: ui.View<Msg>, m: Model) {
         if b.key is .Enter && !noted { continue }
         v.key(b.key, b.mods, Msg.Shortcut { at })
     }
+    if !m.launch.open || m.edit.is_some() { return }
+    for n in 0..10u32 { if row_key_free(m, n) { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Launcher { act: .RowKey { n } }) } }
 }
 
 /// The message of a shortcut. What is missing goes to the status bar.
@@ -348,6 +355,7 @@ pub fn app_shortcuts(handle: u64, mut out: [u8]) -> u32 {
         let held: u32 = (if b.mods.cmd { 1 } else { 0 }) + (if b.mods.shift { 2 } else { 0 }) + if b.mods.opt { 4 } else { 0 }
         lines.push("$held ${key_code(b.key)} ${match b.reach { .Song => "0", .Fields => "1", .Page => "2" }}")
     }
+    for n in 0..10u32 { if row_key_free(s.model, n) { lines.push("0 ${48 + n} 0") } }
     give(std.text.join(lines, "\n"), mut out)
 }
 

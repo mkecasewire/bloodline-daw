@@ -60,7 +60,7 @@ them the label `round`, which adds the package tests, the browsers, the sound ch
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave` and `ableton`; without one, all run for 10 seconds each.
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton` and `sampled`; without one, all run for 10 seconds each.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
@@ -135,3 +135,19 @@ opens and exports it, and then a second one from a template with the launcher, a
 The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed, exported, saved and opened again.
 After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.
+
+## Let a robot use the app
+
+After building, `node tools/restless.mjs --minutes 10 --seed 1` clicks, drags, types, drops files, undoes, saves and
+reloads at random in Chrome. It looks for errors, a page that hangs, undo and redo that end in another song, a saved copy
+or a reload that loses something, a song that the engine refuses, and sound that is not finite. Several can run at once
+with seeds far apart.
+
+- A failure is made shorter for up to four minutes and saved in `out/restless/` as a list to follow by hand, a picture, and
+  a file that repeats it: `node tools/restless.mjs out/restless/<name>.json`.
+- The same seed makes the same choices, but work that ends by itself can shift them on a slow machine.
+- Faults that lose or damage a song come first. Open an issue for what you do not fix, and add it to `KNOWN` in
+  `tools/restless.mjs`. Remove that line together with the fix.
+- New buttons and commands are found by themselves. A new kind of step goes in `tools/restless/whims.mjs` and
+  `tools/restless/hands.mjs`.
+- CI runs one minute with seed 1.

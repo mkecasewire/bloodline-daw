@@ -344,7 +344,9 @@ pub fn draw_live_report(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                     button(mut v, "down", "More", if top + shown == lines.len() { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: step })
                 }
                 v.space()
-                button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape)
+                let lost = m.lost_plugins().len()
+                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
+                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
             }
         }
     }

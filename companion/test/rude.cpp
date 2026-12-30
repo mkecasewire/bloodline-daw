@@ -1,6 +1,7 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
-// With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys.
+// With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
+// a third has a second input, and a fourth says where the song is.
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -187,7 +188,57 @@ private:
 	Course bend {7, 0.5}, modulation {8, 0};
 };
 
+/** Takes away what comes in at its second input, and says -1 when that is off. The second input has one channel in "Mono". */
+template <bool MONO> class Listener : public SingleComponentEffect {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Listener); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		addAudioInput (STR16 ("In"), SpeakerArr::kStereo);
+		addAudioInput (STR16 ("Side"), MONO ? SpeakerArr::kMono : SpeakerArr::kStereo, kAux, 0);
+		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
+		return result;
+	}
+	tresult PLUGIN_API setBusArrangements (SpeakerArrangement* in, int32 ins, SpeakerArrangement* out, int32 outs) override {
+		bool fits = ins == 2 && outs == 1 && in[0] == SpeakerArr::kStereo && in[1] == (MONO ? SpeakerArr::kMono : SpeakerArr::kStereo) && out[0] == SpeakerArr::kStereo;
+		return fits ? kResultTrue : kResultFalse;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		bool on = audioInputs[1]->isActive ();
+		for (int32 c = 0; c < 2; c++) for (int32 i = 0; i < data.numSamples; i++)
+			data.outputs[0].channelBuffers32[c][i] = on ? data.inputs[0].channelBuffers32[c][i] - data.inputs[1].channelBuffers32[MONO ? 0 : c][i] : -1;
+		return kResultOk;
+	}
+	tresult PLUGIN_API setState (IBStream*) override { return kResultOk; }
+	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
+};
+
+/** Left is the tempo / 1000, right the beat within the bar / 100. */
+class Clock : public SingleComponentEffect {
+public:
+	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Clock); }
+	tresult PLUGIN_API initialize (FUnknown* context) override {
+		tresult result = SingleComponentEffect::initialize (context);
+		addAudioInput (STR16 ("In"), SpeakerArr::kStereo);
+		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
+		return result;
+	}
+	tresult PLUGIN_API process (ProcessData& data) override {
+		auto& song = *data.processContext;
+		for (int32 i = 0; i < data.numSamples; i++) {
+			data.outputs[0].channelBuffers32[0][i] = static_cast<float> (song.tempo / 1000);
+			data.outputs[0].channelBuffers32[1][i] = static_cast<float> ((song.projectTimeMusic - song.barPositionMusic + i * song.tempo / 60 / song.sampleRate) / 100);
+		}
+		return kResultOk;
+	}
+	tresult PLUGIN_API setState (IBStream*) override { return kResultOk; }
+	tresult PLUGIN_API getState (IBStream* to) override { char none = 0; return to->write (&none, 1, nullptr); }
+};
+
 BEGIN_FACTORY_DEF ("Bloodline", "", "")
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B93), PClassInfo::kManyInstances, kVstAudioEffectClass, "Rude", 0, "Fx", "1.0.0", kVstVersionString, Rude::create)
 DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B94), PClassInfo::kManyInstances, kVstAudioEffectClass, "Keys", 0, "Instrument", "1.0.0", kVstVersionString, Keys::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B95), PClassInfo::kManyInstances, kVstAudioEffectClass, "Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<false>::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B96), PClassInfo::kManyInstances, kVstAudioEffectClass, "Mono Listener", 0, "Fx", "1.0.0", kVstVersionString, Listener<true>::create)
+DEF_CLASS2 (INLINE_UID (0x5A1D0C11, 0x3B7E4F02, 0x9C6A2D84, 0x71E05B97), PClassInfo::kManyInstances, kVstAudioEffectClass, "Clock", 0, "Fx", "1.0.0", kVstVersionString, Clock::create)
 END_FACTORY

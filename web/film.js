@@ -232,6 +232,9 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
 
   return {
     open, changed,
+    /** The file of the video, once it is there, and where the song has it, in seconds. */
+    file: () => file,
+    at: () => film?.at ?? 0,
     /** The command: shows or hides the window, or asks for a video. */
     toggle() {
       if (!film) return choose()

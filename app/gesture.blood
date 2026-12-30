@@ -348,6 +348,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
             m.set_knob(knob, match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
+                .Macro { .. } | .Way { .. } => at
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             })
         }
@@ -631,10 +632,15 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             sent
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
+        .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
+        .Way { .. } => m.set_way_end(knob, value)
     }
 }
 
-priv fn reset_value(knob: Knob) -> f64 { if knob is .Pan { .. } { 0.0 } else { 1.0 } }
+/// The value of a slider after a double click.
+pub fn reset_value(knob: Knob) -> f64 {
+    match knob { .Pan { .. } | .Macro { .. } => 0.0, .Way { high, .. } => if high { 1.0 } else { 0.0 }, _ => 1.0 }
+}
 
 /// A slider's value.
 pub fn Model.knob(m: Model, knob: Knob) -> f64 {
@@ -646,6 +652,8 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
         .Send { track, to } => m.send(track, to) ?? 0.0
         .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
+        .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
+        .Way { .. } => m.way_end(knob)
     }
 }
 
@@ -655,6 +663,8 @@ pub fn Model.nudge(mut m: Model, knob: Knob, up: bool) {
     let sign = if up { 1.0 } else { -1.0 }
     m.set_knob(knob, if knob is .Pan { .. } {
         std.f64.round(old * 20.0 + sign * 2.0) / 20.0
+    } else if knob is .Macro { .. } | .Way { .. } {
+        std.f64.clamp(std.f64.round(old * 50.0 + sign) / 50.0, 0.0, 1.0)
     } else if old < 0.001 {
         if up { 0.001 } else { 0.0 }
     } else {

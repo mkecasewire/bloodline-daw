@@ -145,6 +145,9 @@ struct Reader {
     curves: Map<str, u32> = Map.new<str, u32>()
     // The automation that settings get from the macro of a rack, by setting.
     driven: Map<u32, Vec<Point>> = Map.new<u32, Vec<Point>>()
+    // The macros of the racks on the track being read, and what they move, by setting.
+    knobs: Vec<RackMacro> = []
+    turned: Map<u32, Turned> = Map.new<u32, Turned>()
     // Settings of plugins that an automated macro moves.
     foreign_moves: u64 = 0
 }
