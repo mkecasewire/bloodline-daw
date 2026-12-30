@@ -1,0 +1,279 @@
+/// The panel "Takes": names, order and hiding of the takes of a clip, deleting them, building the best one, and how long its cuts blend.
+/// The marks for good and bad places are made here too, while the song plays, stands still or is recorded.
+namespace app;
+
+priv const TAKES_W: f64 = 452.0
+priv const TAKE_ROW_H: f64 = 24.0
+/// How many takes a page has.
+priv const TAKES_SHOWN: u64 = 8
+priv const DELETE_TAKES: str = "Delete takes"
+/// The lengths that a cut can blend over, in milliseconds.
+priv const BLENDS: [f64; 6] = [0.0, 5.0, 10.0, 30.0, 100.0, 300.0]
+
+/// The panel, and what waits for the host or for the end of a recording. None of it is saved.
+pub struct TakePanel {
+    pub open: bool = false
+    page: u64 = 0
+    // The takes that the running clip tool deletes.
+    gone: Vec<u32> = []
+    // The places marked during a recording: the round, its beats from and to, and whether they are good.
+    marked: Vec<(u32, f64, f64, bool)> = []
+}
+
+// The clip the panel is about: the selected one, if it has takes.
+priv fn Model.take_clip(m: Model) -> Option<session.Clip> {
+    if m.picked.is_empty() { return .None }
+    if m.song.clip(m.picked[0]) is .Some(c) && c.takes.is_some() { .Some(c.to_owned()) } else { .None }
+}
+
+/// The take before or after the one that a clip plays, in the order in which they show. `.None` at the ends.
+pub fn Model.near_take(m: Model, c: session.Clip, later: bool) -> Option<u32> {
+    let .Some(x) = c.takes else { return .None }
+    let all = m.song.shown_takes(c)
+    let .Some(i) = all.find_index({ t => t == x.take }) else { return .Some(all[0]) }
+    if later { if i + 1 < all.len() { .Some(all[i + 1]) } else { .None } } else if i > 0 { .Some(all[i - 1]) } else { .None }
+}
+
+/// Handles what the panel and its commands ask for.
+pub fn Model.on_take_panel(mut m: Model, msg: TakeMsg) {
+    if msg is .Ignore { return }
+    m.finish_edit()
+    m.notice = ""
+    match msg {
+        .Panel => { m.take_panel.open = !m.take_panel.open; return }
+        .Page { down } => { m.take_panel.page = if down { m.take_panel.page + 1 } else if m.take_panel.page > 0 { m.take_panel.page - 1 } else { 0 }; return }
+        .Mark { good } => { m.mark_place(good); return }
+        _ => ()
+    }
+    let .Some(c) = m.take_clip() else { m.notice = "Select a clip with several takes first."; return }
+    let all = m.song.shown_takes(c)
+    match msg {
+        .Best => if !m.song.use_best_takes(c.id) { m.notice = "Mark good or bad places of the takes first." } else { m.prune() }
+        .BestFirst => {
+            let scores = m.song.take_scores(c)
+            let next = all.clone()
+            // Equal ones stay in their order.
+            next.sort_by { a, b =>
+                let (x, y) = (scores[a.to_u64()], scores[b.to_u64()])
+                (y.0 - y.1).cmp(x.0 - x.1)
+            }
+            let _ = m.song.show_takes(c.id, next)
+        }
+        .Rename { take } => m.start_edit(.TakeName { clip: c.id, take })
+        .Move { take, down } => {
+            let .Some(i) = all.find_index({ t => t == take }) else { return }
+            let next = all.clone()
+            if if down { i + 1 >= all.len() } else { i == 0 } { return }
+            let j = if down { i + 1 } else { i - 1 }
+            next[i] = all[j]
+            next[j] = take
+            let _ = m.song.show_takes(c.id, next)
+        }
+        .Hide { take } => {
+            let next = [t for t in all if t != take]
+            if next.len() == all.len() { next.push(take) }
+            else if m.plays_take(c, take) { m.notice = "This take plays in the song. Choose another one there first."; return }
+            let _ = m.song.show_takes(c.id, next)
+        }
+        .Delete { take } => m.delete_takes(c, [take])
+        .DeleteHidden => m.delete_takes(c, m.hidden_takes(c))
+        .Blend { right, ms } => {
+            let .Some(other) = m.song.neighbour(c.id, right) else { return }
+            match m.song.crossfade(c.id, other, ms / 1000.0) {
+                .Done => ()
+                .Apart => m.notice = "Select a part that touches another one first."
+                .NoSound => m.notice = "There is no sound beyond this cut to blend with."
+                .Locked => m.notice = "Unfreeze the track first."
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn Model.hidden_takes(m: Model, c: session.Clip) -> Vec<u32> {
+    let shown = m.song.shown_takes(c)
+    let count = if c.takes is .Some(x) { x.count } else { 0 }
+    [t for t in 0..count if !shown.contains(t)]
+}
+
+// Whether a clip of the same recording plays a take.
+priv fn Model.plays_take(m: Model, c: session.Clip, take: u32) -> bool {
+    m.song.project().clips.view_of().any({ x => x.sample == c.sample && x.takes is .Some(y) && y.take == take })
+}
+
+// Notes are cut at once. Audio goes to a worker, whose result comes back through `finish_delete`.
+priv fn Model.delete_takes(mut m: Model, c: session.Clip, gone: Vec<u32>) {
+    let .Some(cut) = m.song.take_cut(c.id, gone) else { m.notice = "A take that plays in the song cannot be deleted. Choose another one there first."; return }
+    if m.song.holds_notes(c) { let _ = m.song.drop_takes(c.id, gone, .None); return }
+    let name = if m.song.sample(c.sample) is .Some(x) { x.name.clone() } else { "Takes" }
+    m.picked = [c.id]
+    m.take_panel.gone = gone.clone()
+    start_tool(mut m, .None, DELETE_TAKES, "{\"name\":${std.json.encode(name)},\"starts\":${std.json.encode(cut.starts)},\"long\":${cut.long}}")
+    m.tool.at_once = m.tool.clip != 0
+    m.notice = "Deleting…"
+}
+
+/// Moves the clips to the recording that a worker made without the deleted takes. `.None` if another tool made it.
+pub fn Model.finish_delete(mut m: Model, clip: u32, sample: u32) -> Option<bool> {
+    if !m.tool.request.starts_with("{\"tool\":\"$DELETE_TAKES\"") { return .None }
+    let gone = std.mem.replace(mut m.take_panel.gone, [])
+    .Some(m.song.drop_takes(clip, gone, .Some(sample)))
+}
+
+// Marks
+
+// The bar around a beat, but not beyond `from` and `to`.
+priv fn bar_around(m: Model, beat: f64, from: f64, to: f64) -> (f64, f64) {
+    let bar = std.f64.floor(m.bars().bars(beat) + 0.000001)
+    (std.f64.max(from, m.bars().beat_of(bar)), std.f64.min(to, m.bars().beat_of(bar + 1.0)))
+}
+
+// Marks the present bar of what is heard, or the selected part when nothing plays.
+priv fn Model.mark_place(mut m: Model, good: bool) {
+    let word = if good { "good" } else { "bad" }
+    if m.taking() {
+        let ready = m.rec.stage is .Running
+        let .Some((a, b)) = loop_of(m) else { m.notice = "Only a recording that goes round a loop has takes to mark."; return }
+        if !ready || m.rec.still { return }
+        let whole = elapsed(m)
+        let (round, into) = loop_spot(m, whole, whole)
+        let (from, to) = bar_around(m, a + into, a, b)
+        m.take_panel.marked.push((round.to_u32(), from, to, good))
+        m.notice = "Marked a bar of take ${round + 1} as $word."
+        return
+    }
+    let done = if m.clock.playing {
+        let at = m.playhead()
+        let (track, lane): (u32, Option<u32>) = if m.song.hears_take() is .Some((t, k)) { (t, .Some(k)) } else { (m.takes_track() ?? m.track ?? 0, .None) }
+        let (from, to) = bar_around(m, at, 0.0, session.MAX_BEATS)
+        m.song.mark_take(track, lane, from, to, good) && m.open_lanes(track)
+    } else if m.take_clip() is .Some(c) {
+        m.song.mark_take(c.track, .None, c.start, c.end(m.bpm()), good) && m.open_lanes(c.track)
+    } else { false }
+    if !done { m.notice = "Listen to a take, or select a part of one first." }
+}
+
+// The marks show only in the lanes.
+priv fn Model.open_lanes(mut m: Model, track: u32) -> bool {
+    if !m.shows_takes(track) && take_count(m, track) > 0 {
+        m.takes_open.retain { x => x != track }
+        m.takes_open.push(track)
+        if m.is_folded(track) { m.fold(track, false) }
+    }
+    true
+}
+
+/// Gives the clips of a recording that has just ended the marks made meanwhile, as one undo step.
+pub fn Model.keep_marks(mut m: Model, clips: [u32]) {
+    let all = std.mem.replace(mut m.take_panel.marked, [])
+    if all.is_empty() || clips.is_empty() { return }
+    m.song.begin()
+    for id in clips {
+        let .Some(c) = m.song.clip(id) else { continue }
+        let track = c.track
+        for (round, from, to, good) in all { let _ = m.song.mark_take(track, .Some(round), from, to, good) }
+    }
+    m.song.commit()
+}
+
+// Drawing
+
+priv fn ask_take(msg: TakeMsg) -> Msg { Msg.Takes { msg } }
+
+/// Draws the panel beside the main track. Everything around it stays in use.
+pub fn draw_take_panel(mut v: ui.View<Msg>, m: Model) {
+    if !m.take_panel.open { return }
+    let clip = m.take_clip()
+    let h = if clip is .Some(c) { 154.0 + std.num.min(TAKES_SHOWN, if c.takes is .Some(x) { x.count.to_u64() } else { 0 }).to_f64() * TAKE_ROW_H } else { 80.0 }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let left = std.f64.max(0.0, m.w - HEADS_W - TAKES_W - 10.0)
+    let pad = ui.Insets { left: left.to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("take-panel", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(TAKES_W), h: px(h), style: frame }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(ask_take(.Ignore))
+            v.decorative()
+            v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+                v.row("top", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    whole_line(mut v, "title", "Takes", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                    if clip.is_some() {
+                        button(mut v, "good", "Good", .Plain, 46.0, 24.0, false, ask_take(.Mark { good: true }))
+                        v.describe(0, "Marks the bar that plays, or the selected part")
+                        button(mut v, "bad", "Bad", .Plain, 40.0, 24.0, false, ask_take(.Mark { good: false }))
+                        v.describe(0, "Marks the bar that plays, or the selected part")
+                        button(mut v, "best", "Use the best", .On, 88.0, 24.0, false, ask_take(.Best))
+                        v.describe(0, "Plays the good places and leaves out the bad ones, with cuts at pauses")
+                    }
+                    button(mut v, "close", "Close", .Plain, 50.0, 24.0, false, ask_take(.Panel))
+                }
+                if clip is .Some(c) { take_rows(mut v, m, c) }
+                else { whole_line(mut v, "none", "Select a clip with several takes. Record with the loop on to make some.", 11.0, 0, TEXT) }
+            }
+        }
+    }
+}
+
+priv fn take_rows(mut v: ui.View<Msg>, m: Model, c: session.Clip) {
+    let shown = m.song.shown_takes(c)
+    let hidden = m.hidden_takes(c)
+    let scores = m.song.take_scores(c)
+    let all = shown.clone()
+    all.append_copy(hidden)
+    let pages = (all.len() + TAKES_SHOWN - 1) / TAKES_SHOWN
+    let page = std.num.min(m.take_panel.page, pages - 1)
+    let from = page * TAKES_SHOWN
+    v.col("list", ui.Box { h: px(std.num.min(TAKES_SHOWN, all.len()).to_f64() * TAKE_ROW_H) }) { mut v =>
+        for i in from..std.num.min(all.len(), from + TAKES_SHOWN) { take_row(mut v, m, c, all[i], i < shown.len(), scores[all[i].to_u64()]) }
+    }
+    v.row("all", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+        button(mut v, "sort", "Best first", .Plain, 74.0, 24.0, false, ask_take(.BestFirst))
+        v.describe(0, "Sorts the takes by how much of them is marked as good")
+        button(mut v, "drop", "Delete hidden", if hidden.is_empty() { .Off } else { .Plain }, 92.0, 24.0, false, ask_take(.DeleteHidden))
+        v.describe(if hidden.is_empty() { ui.DISABLED } else { 0 }, "Deletes all takes that are hidden")
+        v.space()
+        if pages > 1 {
+            button(mut v, "back", "Earlier", if page > 0 { .Plain } else { .Off }, 56.0, 24.0, false, ask_take(.Page { down: false }))
+            line(mut v, "page", "${page + 1} of $pages", 11.0, 0, TEXT)
+            button(mut v, "on", "More", if page + 1 < pages { .Plain } else { .Off }, 50.0, 24.0, false, ask_take(.Page { down: page + 1 < pages }))
+        }
+    }
+    let some = false
+    for right in [false, true] {
+        let .Some(other) = m.song.neighbour(c.id, right) else { continue }
+        // Only cuts between takes belong here.
+        if m.song.clip(other) is .Some(o) && o.takes.is_some() { () } else { continue }
+        some = true
+        let now = if right { c.cross_out } else { c.cross_in } * 1000.0
+        v.row(if right { "blend-end" } else { "blend-start" }, ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+            v.stack("name", ui.Box { w: px(142.0), h: px(15.0) }) { mut v => line(mut v, "text", if right { "Blend at its end, ms" } else { "Blend at its start, ms" }, 11.0, 0, TEXT) }
+            for i in 0..BLENDS.len() {
+                let ms = BLENDS[i]
+                let on = std.f64.abs(now - ms) < 0.5
+                v.stack_at("ms", i, ui.Box { w: px(42.0), h: px(22.0) }) { mut v =>
+                    let text = if ms == 0.0 { "None" } else { short_number(ms, 0) }
+                    value_button(mut v, "set", "${if right { "Blend at the end" } else { "Blend at the start" }}: ${if ms == 0.0 { "none" } else { "$text milliseconds" }}", text, if on { .On } else { .Plain }, 42.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_take(.Blend { right, ms }))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
+            }
+        }
+    }
+    if !some { whole_line(mut v, "no-cut", "Select a part beside another one to choose how long their cut blends.", 11.0, 0, DIM_TEXT) }
+}
+
+priv fn take_row(mut v: ui.View<Msg>, m: Model, c: session.Clip, take: u32, shown: bool, score: (f64, f64)) {
+    let name = m.song.take_name(c.sample, take)
+    v.row_ix(take.to_u64(), ui.Box { h: px(TAKE_ROW_H), gap: 4.0, align: .Center }) { mut v =>
+        if m.edit is .Some(e) && e.what == (Editing.TakeName { clip: c.id, take }) { edit_field(mut v, e, "Name of the take", 150.0, 22.0) } else {
+            value_button(mut v, "name", "Rename $name", name, if shown { .Field } else { .Plain }, 150.0, 22.0, ui.Font.sized(11.0, if m.plays_take(c, take) { ui.FACE_SEMIBOLD } else { 0 }), ask_take(.Rename { take }))
+        }
+        v.stack("score", ui.Box { w: px(98.0), h: px(15.0) }) { mut v =>
+            let unit = if m.song.holds_notes(c) { "beats" } else { "s" }
+            line(mut v, "text", if score.0 + score.1 == 0.0 { "" } else { "+${short_number(score.0, 1)} \u{2212}${short_number(score.1, 1)} $unit" }, 11.0, 0, DIM_TEXT)
+        }
+        value_button(mut v, "up", "Move $name up", "\u{2191}", if shown { .Plain } else { .Off }, 24.0, 22.0, ui.Font.aligned(12.0, 0, .Center), ask_take(.Move { take, down: false }))
+        value_button(mut v, "down", "Move $name down", "\u{2193}", if shown { .Plain } else { .Off }, 24.0, 22.0, ui.Font.aligned(12.0, 0, .Center), ask_take(.Move { take, down: true }))
+        value_button(mut v, "hide", if shown { "Hide $name" } else { "Show $name" }, if shown { "Hide" } else { "Show" }, .Plain, 46.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_take(.Hide { take }))
+        value_button(mut v, "delete", "Delete $name", "Delete", .Plain, 50.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_take(.Delete { take }))
+    }
+}

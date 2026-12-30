@@ -243,7 +243,14 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 66, and versions 1 to 65 still open. The number must rise with every new stored field, because
+- `session/take_marks.blood` keeps marks, names and the order of takes in `Project.take_books`, one for each recording or list of notes, not for each clip.
+  Marks count in the source, so splitting and moving need nothing. `finish` carries a book on when an edit makes a new list of notes; a file has only
+  the books in use. Lanes are places in `shown_takes`: `play_take` and `hear_take` count lanes, `choose_take` counts takes.
+- `Takes.first` says where the first round begins, and is missing in songs from before version 77. `Clip.only` is the part of its recording that a
+  clip can show after `keep_takes`; kept notes get a list of their own instead.
+- Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
+  `drop_takes` moves the clips there. The old recording stays while the history uses it.
+- Saved files have version 77, and versions 1 to 66 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is

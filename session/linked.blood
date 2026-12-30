@@ -38,6 +38,7 @@ priv fn follow_edit(c: Clip, was: Clip, now: Clip, notes: bool) -> Option<Clip> 
         x.offset = now.offset
         x.dur = now.dur
         x.takes = now.takes
+        x.only = now.only
         fit_fades(mut x)
     }
     if same_part(x, now) {

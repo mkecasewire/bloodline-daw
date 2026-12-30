@@ -94,7 +94,7 @@ priv fn place_take(mut s: Session, track: u32, beat: f64, sample: u32, offset: f
     let whole = Clip { id, track, sample, name, start, offset: from, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }
     let c = whole.clone()
     if takes is .Some(x) && offset >= 0.0 {
-        c.takes = takes
+        c.takes = .Some(Takes { first: .Some(offset), ..x })
         c.offset += before_take(c)
         c.dur = x.pass
     }

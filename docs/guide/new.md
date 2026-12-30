@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Mark the good takes.** Press **Y** or **N** while you listen or record, and the bar gets a mark for good or bad in its take. **Use the best**
+  builds one take from the marks, with cuts at pauses. Takes can be named, sorted, hidden and deleted.
+  [Names, order and cuts of takes](app) Read more in [Recording](recording.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
