@@ -429,7 +429,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
      * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
      * `PlayedStream`. There is one at a time.
      */
-    play(stream) {
+    playStream(stream) {
       endPlayed()
       played = { id: ++streams, track: stream.track }
       // The browser asks for as many blocks at once as its buffer holds, and none of those can wait for the companion.

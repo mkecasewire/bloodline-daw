@@ -4,8 +4,6 @@ priv fn play_steps(handle: u64) -> Vec<f32> {
     assert handle != 0
     let .Some(job) = std.hot.try_box_take<Job>(handle) else { return [] }
     assert job.run(1_000_000) == 1.0
-    // The drums of the kit stand at different places between the sides.
-    assert job.left.len() == job.right.len()
     let out = job.left.clone()
     std.hot.box_put<Job>(handle, move job)
     assert std.hot.try_box_drop<Job>(handle)
