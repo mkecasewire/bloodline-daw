@@ -462,6 +462,12 @@ priv fn assign_sample(mut m: Model, sample: u32) {
         let source = d.pad * catalog.PAD_PARAMS
         let layers = source + 11
         let count = if m.setting(d.device, layers) is .Some((_, n)) { n } else { 1.0 }
+        // A recording in place of a drum plays as it is: what tuned, placed and shortened the drum goes, unless it was set by hand.
+        if m.setting(d.device, source) is .Some((_, from)) && from != catalog.PAD_SAMPLE.to_f64() {
+            for (control, plain) in [(1u32, 0.0f64), (4, 8.0), (5, 0.0), (6, 0.7)] {
+                if m.setting(d.device, source + control) is .Some((p, now)) && now == p.default { m.song.set_device_param(d.device, source + control, plain) }
+            }
+        }
         ok = m.song.set_device_param(d.device, source, catalog.PAD_SAMPLE.to_f64())
             && m.song.set_device_param(d.device, layers, std.f64.max(count, (d.layer + 1).to_f64()))
     }
@@ -571,7 +577,9 @@ pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
         let source = x.params[at].to_u64()
         let name = if source >= drums.len() {
             if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
-        } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" } else { drums[source].clone() }
+        } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" }
+        // The noise of a snare around a high, short tone.
+        else if source == 1 && x.params[at + 1] >= 18.0 { "Stick" } else { drums[source].clone() }
         let before = [0u32 for s in seen if s == name].len()
         seen.push(name.clone())
         out.push(if before > 0 && source < drums.len() { "$name ${before + 1}" } else { name })
