@@ -442,6 +442,8 @@ pub enum Msg {
     Render { msg: RenderMsg }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
+    /// For the Meters panel and listening in mono; see `on_mix_view`.
+    MixView { msg: MixViewMsg }
     /// For the Notes panel; see `on_notepad`.
     Notepad { msg: NotepadMsg }
     /// For playing by hand; see `on_live`.
@@ -611,6 +613,7 @@ pub struct Model {
     pub ideas: Ideas = Ideas {}
     pub song_key: SongKeyPanel = SongKeyPanel {}
     pub notepad: Notepad = Notepad {}
+    pub mix_view: MixView = MixView {}
     pub finish: Finish = Finish {}
     pub match_song: MatchSong = MatchSong {}
     /// Audio being made to freeze or bounce.
@@ -670,6 +673,7 @@ pub fn Model.reset_view(mut m: Model) {
     cancel_align(mut m)
     close_ideas(mut m)
     reset_notepad(mut m)
+    reset_mix_view(mut m)
     m.clip_sound = ClipSound {}
     m.drop_finish()
     m.drop_match()

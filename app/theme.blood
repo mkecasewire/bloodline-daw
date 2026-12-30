@@ -91,6 +91,8 @@ pub const FILL: u32 = 0x55585B
 pub const METER: u32 = 0x3B3D3F
 pub const METER_LEVEL: u32 = 0x6CC07A
 pub const METER_PEAK: u32 = 0xF2F2F2
+/// A second sound on the dark ground of a meter, and the line of a goal.
+pub const METER_OTHER: u32 = 0xF0B45A
 
 /// Track colours, by palette index.
 pub const TRACK_COLOURS: [u32; 12] = [

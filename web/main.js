@@ -94,6 +94,8 @@ const EFFECT = {
   measure: 14,
   measureFile: 15,
   watch: 227,
+  viewMix: 232,
+  listenAs: 233,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -1225,6 +1227,10 @@ function perform(effect, argument) {
       return audio.measure(argument)
     case EFFECT.watch:
       return audio.watch(argument)
+    case EFFECT.viewMix:
+      return audio.view([...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_view_sources(ui.handle, ptr, length))], argument === 1)
+    case EFFECT.listenAs:
+      return audio.listenAs(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
     case EFFECT.keepKeys:
@@ -1726,7 +1732,7 @@ async function saveNow(force = false) {
 let heardPlaying = false
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -1755,6 +1761,7 @@ function onState(state) {
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
+  views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }

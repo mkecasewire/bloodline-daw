@@ -48,6 +48,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         }
         draw_lines(mut v, m)
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_notepad(mut v, m) }
+        draw_mix_view(mut v, m)
         draw_live(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_menu(mut v, m)
@@ -120,12 +121,14 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
         let left = if m.shows_news() { NEWS_X } else { 12.0 }
-        let right = if m.stretching > 0 { 338.0 } else { 188.0 }
+        let before_ears = if m.stretching > 0 { 338.0 } else { 188.0 }
+        let right = before_ears + m.ears_w()
         write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, 4.0, m.w - right - left, 15.0, DARK, font)
         if m.stretching > 0 { write(mut v, "Stretching ${counted(m.stretching, "clip")}", m.w - 322.0, 4.0, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         write(mut v, sound_text(m.host), m.w - 172.0, 4.0, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right))
         // Text painted after a control does not show.
         if m.shows_news() { news_buttons(mut v) }
+        draw_ears(mut v, m, before_ears)
     }
 }
 
