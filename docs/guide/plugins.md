@@ -3,15 +3,18 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your Windows computer, run **Bloodline Companion** on that computer.
+plugins installed on your computer, run **Bloodline Companion** on it. The companion is currently
+built for Windows only.
 
 ## Connect the companion
 
-1. Click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
+1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
-   **Download…** there, save **BloodlineCompanion.exe** from the page that opens and open it.
+   **Download…** there, save the file from the page that opens and open it.
    After that, the button opens it, and says **Companion on** once it is connected. If you move the file, open it
-   once yourself again. Windows may say that it doesn’t know the program, because it isn’t signed.
+   once yourself again. Your computer may warn that it doesn’t know the program, because it isn’t signed.
+   On macOS and Linux, **Preferences**, **Plugins** says the companion does not run there yet. Songs still
+   play stored plugin audio. If you built the companion yourself, click **Look again** there.
 2. If the browser asks, allow Bloodline to open the companion and to reach apps on
    this computer. If it stays missing, check that it’s running and click **Look again**.
 3. Click **Show a code**. Copy the six digits from the companion’s window into
@@ -91,5 +94,7 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 - While you play by hand or a launcher cell plays, a plugin does not hear the track it listens to.
 - A plugin can listen to one track only, also if it has more inputs.
-- VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the
+- VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
+- The companion is currently built for Windows only. On macOS and Linux, songs still play stored
+  plugin audio, and **Look again** finds a companion you built yourself.

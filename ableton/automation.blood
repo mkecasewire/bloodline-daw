@@ -7,10 +7,14 @@ priv const MAX_TARGETS: u64 = 256
 priv const FAR: f64 = 1000000.0
 // The largest distance between a curve and its straight pieces, as a part of its height.
 priv const BEND: f64 = 0.01
+// A bend of 1 in `session/bends.blood` grows by e this often.
+priv const BEND_RATE: f64 = 12.0
 
 /// A point of a curve. Between two points the value runs in a straight line; two at one time are a jump.
+/// The next `pieces` points may stand for one line that bends by `bend`, as `session.Point` has it, up to the point after them.
+/// Whoever changes the values otherwise than evenly leaves both at 0.
 @derive(Copy, Eq)
-pub struct Point { pub time: f64, pub value: f64 }
+pub struct Point { pub time: f64, pub value: f64, pub bend: f64 = 0.0, pub pieces: u32 = 0 }
 
 /// A curve inside a clip. `target` is `volume`, `pan`, `send 1` and so on for the track's mixer; `clip volume`,
 /// `clip transposition`, `clip grain size`, `clip flux` and `clip offset` for the clip; `controller 0` and so on for MIDI,
@@ -71,7 +75,12 @@ pub fn Reader.points(mut r: Reader, envelope: u32, from: f64) -> Vec<Point> {
         let p = Point { time, value: std.f64.clamp(raw, -1000000000.0, 1000000000.0) }
         if time > FAR || (last is .Some(b) && time < b.time) { continue }
         let way: Vec<Point> = []
-        if last is .Some(b) && bend is .Some(x) && time > b.time && p.value != b.value { x.split(b, p, 0.0, 1.0, 0, mut way) }
+        let whole = 0.0f64
+        if last is .Some(b) && bend is .Some(x) && time > b.time && p.value != b.value {
+            x.split(b, p, 0.0, 1.0, 0, mut way)
+            whole = x.as_ours() ?? 0.0
+        }
+        let (at, count) = (made.len(), way.len())
         way.push(p)
         bend = r.bend(node)
         for q in way {
@@ -89,6 +98,7 @@ pub fn Reader.points(mut r: Reader, envelope: u32, from: f64) -> Vec<Point> {
             r.points_read += 1
             made.push(q)
         }
+        if whole != 0.0 && at > 0 { made[at - 1].bend = whole; made[at - 1].pieces = count.to_u32() }
     }
     if made.is_empty() && last is .Some(b) { made.push(Point { time: from, value: b.value }) }
     made
@@ -113,6 +123,41 @@ fn Bend.at(b: Bend, t: f64) -> (f64, f64) {
     let one = 3.0 * u * u * t
     let two = 3.0 * u * t * t
     (one * b.x1 + two * b.x2 + t * t * t, one * b.y1 + two * b.y2 + t * t * t)
+}
+
+// The bend of a line of ours that stays within `BEND` of the curve everywhere. `.None` if there is none, as for one that bends
+// both ways.
+fn Bend.as_ours(b: Bend) -> Option<f64> {
+    // Begins with the line through the middle of the curve, and tries others beside it with ever smaller steps.
+    let (x, y) = b.at(0.5)
+    let best = 0.0f64
+    let least = b.off(0.0)
+    let step: f64 = if y < x { 0.25 } else { -0.25 }
+    for i in 1..5 {
+        let off = b.off(i.to_f64() * step)
+        if off < least { least = off; best = i.to_f64() * step }
+    }
+    step = 0.125
+    while step > 0.002 {
+        for bend in [best - step, best + step] {
+            let off = b.off(bend)
+            if off < least && bend.abs() <= 1.0 { least = off; best = bend }
+        }
+        step /= 2.0
+    }
+    if least <= BEND && best != 0.0 { .Some(best) } else { .None }
+}
+
+// The largest distance in height between the curve and a line of ours.
+fn Bend.off(b: Bend, bend: f64) -> f64 {
+    let most: f64 = 0.0
+    let rate = BEND_RATE * bend
+    for i in 1..24 {
+        let (x, y) = b.at(i.to_f64() / 24.0)
+        let ours = if rate == 0.0 { x } else { std.f64.expm1(rate * x) / std.f64.expm1(rate) }
+        most = std.f64.max(most, (ours - y).abs())
+    }
+    most
 }
 
 // Adds the points between `t0` and `t1` that keep straight pieces within `BEND` of the curve from `a` to `b`.
@@ -143,7 +188,9 @@ priv fn setting(text: str) -> Option<f64> {
 // The points for a setting of the track being read, each value kept between `low` and `high`.
 pub fn Reader.moves(mut r: Reader, setting: u32, low: f64, high: f64) -> Vec<Point> {
     let points = r.course(setting)
-    for p in mut points { p.value = std.f64.clamp(p.value, low, high) }
+    if !points.view_of().all({ p => p.value >= low && p.value <= high }) {
+        for p in mut points { p.value = std.f64.clamp(p.value, low, high); p.bend = 0.0; p.pieces = 0 }
+    }
     points
 }
 

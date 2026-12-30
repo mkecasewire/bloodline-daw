@@ -1,38 +1,12 @@
-// Bloodline's companion: a small window, the connection to the page, and one process for each plugin.
-#include "server.h"
-#include <ole2.h>
+// The start of the companion on Windows, and its own window.
+#include "system.h"
+#include "../companion.h"
 #include <shellapi.h>
-#include <shlobj.h>
 #include <shobjidl.h>
-#include <cstdio>
-
-std::string narrow (const std::wstring& text) {
-	std::string result (static_cast<size_t> (WideCharToMultiByte (CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), nullptr, 0, nullptr, nullptr)), 0);
-	WideCharToMultiByte (CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), &result[0], static_cast<int> (result.size ()), nullptr, nullptr);
-	return result;
-}
-std::wstring widen (const std::string& text) {
-	std::wstring result (static_cast<size_t> (MultiByteToWideChar (CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), nullptr, 0)), 0);
-	MultiByteToWideChar (CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), &result[0], static_cast<int> (result.size ()));
-	return result;
-}
-std::string quoted (const std::string& text) {
-	// Plugins may give names that are not valid UTF-8. The page would close the connection over one.
-	std::string result = "\"";
-	for (char c : narrow (widen (text))) {
-		if (c == '"' || c == '\\') result += '\\';
-		if (static_cast<unsigned char> (c) < 32) result += ' ';
-		else result += c;
-	}
-	return result + "\"";
-}
-std::string failure (const std::string& re, const std::string& why) { return "{\"re\":" + re + ",\"error\":" + quoted (why) + "}"; }
 
 static const wchar_t* const NAME = L"Bloodline Companion";
-static const UINT CHANGED = WM_APP + 1;
 static HWND window, message, code, sets, forget, folders;
 static HFONT plain, large;
-static bool log_codes;
 
 static void place () {
 	UINT dpi = GetDpiForWindow (window);
@@ -56,66 +30,49 @@ static void place () {
 	SetWindowPos (window, nullptr, 0, 0, size.right - size.left, size.bottom - size.top, SWP_NOMOVE | SWP_NOZORDER);
 }
 
-/** Has the user choose a folder of sounds. Empty if they do not. */
-static std::wstring choose_folder () {
-	std::wstring result;
+std::string choose_folder (const std::string& title) {
+	std::string result;
 	IFileOpenDialog* dialog = nullptr;
 	if (FAILED (CoCreateInstance (CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&dialog)))) return result;
 	FILEOPENDIALOGOPTIONS options = 0;
 	dialog->GetOptions (&options);
 	dialog->SetOptions (options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
-	dialog->SetTitle (L"Choose a folder of sounds that Bloodline may list and play");
+	dialog->SetTitle (widen (title).c_str ());
 	// The browser is in front, and a window behind it would not be seen.
 	SetWindowPos (window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 	SetForegroundWindow (window);
 	IShellItem* item = nullptr;
 	wchar_t* path = nullptr;
-	if (SUCCEEDED (dialog->Show (window)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = path;
+	if (SUCCEEDED (dialog->Show (window)) && SUCCEEDED (dialog->GetResult (&item)) && SUCCEEDED (item->GetDisplayName (SIGDN_FILESYSPATH, &path))) result = narrow (path);
 	CoTaskMemFree (path);
 	if (item) item->Release ();
 	dialog->Release ();
 	SetWindowPos (window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	// A whole drive is `D:`.
+	if (result.size () == 3 && result[2] == '\\') result.pop_back ();
 	return result;
 }
 
-static void refresh () {
-	static std::string shown;
-	auto now = status ();
-	std::wstring text = now.pages ? L"Bloodline is connected." : L"Waiting for Bloodline. Open it in your browser.";
-	if (now.plugins) text += L"\nPlugins open: " + std::to_wstring (now.plugins);
-	if (now.scanning) text += L"\nLooking for plugins\u2026";
-	if (!now.code.empty ()) text = L"Bloodline asks to use your plugins. If you just asked for this, type this code there:";
-	SetWindowTextW (message, text.c_str ());
+void show_status (const Shown& now) {
+	static std::string code_before;
+	SetWindowTextW (message, widen (now.message).c_str ());
 	SetWindowTextW (code, widen (now.code).c_str ());
-	if (now.code != shown) {
+	if (now.code != code_before) {
 		// The code has to be seen, so the window stays above the browser while there is one.
 		if (!now.code.empty ()) ShowWindow (window, SW_SHOWNOACTIVATE);
 		SetWindowPos (window, now.code.empty () ? HWND_NOTOPMOST : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-		if (log_codes && !now.code.empty ()) { printf ("code %s\n", now.code.c_str ()); fflush (stdout); }
-		shown = now.code;
+		code_before = now.code;
 	}
 	SendMessageW (sets, BM_SETCHECK, now.sets ? BST_CHECKED : BST_UNCHECKED, 0);
-	EnableWindow (folders, now.folders > 0);
-	static bool asking;
-	if (now.asks_for_sets && !asking) {
-		// Messages go on while the question is open, so this function runs again.
-		asking = true;
-		answer_sets (MessageBoxW (window, L"Bloodline wants to look for Ableton Live sets on all drives of this computer.\n\n"
-			L"The page in your browser can then see the names of all your sets and read them. Nothing is changed. "
-			L"You can switch this off again in the companion's window.\n\nAllow this?", NAME, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES);
-		asking = false;
-		refresh ();
-	} else if (now.asks_for_folder && !asking) {
-		asking = true;
-		if (!answer_folder (choose_folder ())) MessageBoxW (window, L"Bloodline can only use folders on the drives of this computer, not on a network.", NAME, MB_OK | MB_ICONINFORMATION);
-		asking = false;
-		refresh ();
-	}
+	EnableWindow (folders, now.folders);
 }
+bool ask_user (const std::string& question) {
+	return MessageBoxW (window, widen (question).c_str (), NAME, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
+}
+void tell_user (const std::string& text) { MessageBoxW (window, widen (text).c_str (), NAME, MB_OK | MB_ICONINFORMATION); }
 
 static LRESULT CALLBACK on_message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
 	switch (kind) {
-		case CHANGED: refresh (); return 0;
 		case WM_COMMAND:
 			if (reinterpret_cast<HWND> (second) == sets) { answer_sets (SendMessageW (sets, BM_GETCHECK, 0, 0) == BST_CHECKED); refresh (); }
 			if (reinterpret_cast<HWND> (second) == forget &&
@@ -151,19 +108,13 @@ static void register_address () {
 	put (root + L"\\shell\\open\\command", nullptr, L"\"" + std::wstring (path) + L"\" \"%1\"");
 }
 
-static int run_companion () {
+static int run_companion (bool log) {
 	CreateMutexW (nullptr, FALSE, L"BloodlineCompanion");
 	if (GetLastError () == ERROR_ALREADY_EXISTS) {
 		if (HWND other = FindWindowW (NAME, nullptr)) { ShowWindow (other, SW_RESTORE); SetForegroundWindow (other); }
 		return 0;
 	}
-	CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED);
-	wchar_t* local = nullptr;
-	SHGetKnownFolderPath (FOLDERID_LocalAppData, 0, nullptr, &local);
-	std::wstring folder = std::wstring (local ? local : L".") + L"\\" + NAME;
-	CoTaskMemFree (local);
-	CreateDirectoryW (folder.c_str (), nullptr);
-
+	start_main ();
 	WNDCLASSW kind {};
 	kind.lpfnWndProc = on_message;
 	kind.hInstance = GetModuleHandleW (nullptr);
@@ -179,22 +130,15 @@ static int run_companion () {
 	folders = CreateWindowW (L"BUTTON", L"Forget sound folders\u2026", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	place ();
 
-	static Scanner scanner;
-	auto changed = [] { PostMessageW (window, CHANGED, 0, 0); };
-	if (!start_server (scanner, folder, changed)) {
+	own_window = window;
+
+	if (!start_companion (log)) {
 		MessageBoxW (nullptr, L"Another program is using the connection that Bloodline needs (port 47813).", NAME, MB_ICONERROR);
 		return 1;
 	}
 	register_address ();
-	scanner.start (folder, [changed] { tell_pages ("{\"event\":\"scanned\"}"); changed (); });
-	refresh ();
 	ShowWindow (window, SW_SHOW);
-	MSG next;
-	while (GetMessageW (&next, nullptr, 0, 0) > 0) {
-		if (IsDialogMessageW (window, &next)) continue;
-		TranslateMessage (&next);
-		DispatchMessageW (&next);
-	}
+	run_main ();
 	return 0;
 }
 
@@ -209,14 +153,13 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t*, int) {
 		SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 		SetUnhandledExceptionFilter ([] (EXCEPTION_POINTERS*) -> LONG { TerminateProcess (GetCurrentProcess (), 3); return 0; });
 		Pipe pipe;
-		pipe.in = reinterpret_cast<HANDLE> (static_cast<uintptr_t> (_wcstoui64 (words[2], nullptr, 10)));
-		pipe.out = reinterpret_cast<HANDLE> (static_cast<uintptr_t> (_wcstoui64 (words[3], nullptr, 10)));
-		if (is (4, L"scan")) result = run_scan (pipe, words[5]);
-		else if (count == 10) result = run_plugin (pipe, wcstoul (words[5], nullptr, 10), narrow (words[6]), words[9], narrow (words[7]), wcstod (words[8], nullptr));
-		else result = 2;
+		pipe.in = static_cast<Stream> (_wcstoui64 (words[2], nullptr, 10));
+		pipe.out = static_cast<Stream> (_wcstoui64 (words[3], nullptr, 10));
+		std::vector<std::string> arguments;
+		for (int i = 4; i < count; i++) arguments.push_back (narrow (words[i]));
+		result = run_helper (pipe, arguments);
 	} else {
-		log_codes = is (1, L"--log");
-		result = run_companion ();
+		result = run_companion (is (1, L"--log"));
 	}
 	fflush (stdout);
 	// Some plugins crash while Windows unloads them. Everything is saved by now, so skip that.
