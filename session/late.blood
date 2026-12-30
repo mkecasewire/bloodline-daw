@@ -1,0 +1,56 @@
+/// Recordings that arrive after the edit that asked for them.
+namespace session
+
+/// Puts a recording on pads of a drum machine that wait for it: they play a recording but have none. That is no undo step.
+/// The steps of the history that wait for it get it as well, so undoing and repeating the edit that asked for it brings all of it.
+/// `asks` is shown the settings in each step, the oldest first, and says from which one on the pads wait, true, and from which
+/// one on they do not, false; `.None` goes on as before. False if nothing waits, and for an unknown or incomplete sample.
+pub fn Session.fill_pads(mut s: Session, id: u32, pads: [u32], sample: u32, asks: ([f64]) -> Option<bool>) -> bool {
+    if !(s.sample(sample) is .Some(x) && x.complete()) { return false }
+    let waits = false
+    let any = false
+    for p in mut s.undos { if fill_step(mut p, id, pads, sample, mut waits, asks) { any = true } }
+    if s.base.take() is .Some(b) {
+        if fill_step(mut b, id, pads, sample, mut waits, asks) { any = true }
+        s.base = .Some(move b)
+    }
+    let before = s.p.clone()
+    let now = fill_step(mut s.p, id, pads, sample, mut waits, asks)
+    for i in 0..s.redos.len() {
+        // The next one to repeat is the last.
+        let k = s.redos.len() - 1 - i
+        if fill_step(mut s.redos[k], id, pads, sample, mut waits, asks) { any = true }
+    }
+    if now { changed(mut s, before) }
+    now || any
+}
+
+priv fn fill_step(mut p: Project, id: u32, pads: [u32], sample: u32, mut waits: bool, asks: ([f64]) -> Option<bool>) -> bool {
+    let any = false
+    let found = false
+    change_device(mut p, id) { mut d =>
+        found = true
+        if d.kind != catalog.DRUMS { waits = false; return }
+        waits = asks(d.params) ?? waits
+        if waits && fill_slots(d.params.clone(), mut d.samples, pads, sample) { any = true }
+    }
+    if !found { waits = false }
+    // The other settings of a comparison wait by themselves.
+    for x in mut p.others {
+        if x.device == id && x.kept.samples.len() == catalog.sample_count(catalog.DRUMS).to_u64() && asks(x.kept.params) == .Some(true) {
+            if fill_slots(x.kept.params.clone(), mut x.kept.samples, pads, sample) { any = true }
+        }
+    }
+    any
+}
+
+priv fn fill_slots(params: [f64], mut samples: [u32], pads: [u32], sample: u32) -> bool {
+    let any = false
+    for pad in pads {
+        let slot = (pad * catalog.PAD_LAYERS).to_u64()
+        if pad >= catalog.DRUM_PADS || samples[slot] != 0 || params[(pad * catalog.PAD_PARAMS).to_u64()] != catalog.PAD_SAMPLE.to_f64() { continue }
+        samples[slot] = sample
+        any = true
+    }
+    any
+}

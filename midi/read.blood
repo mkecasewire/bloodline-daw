@@ -161,6 +161,7 @@ priv fn Reader.track(mut r: Reader, data: [u8]) fails { Error } {
         r.song.tracks.push(Track { channel, name: move name })
         return
     }
+    let joined = false
     for p in move parts {
         for q in mut p.pressed {
             while q.pop_front() is .Some(held) {
@@ -170,6 +171,8 @@ priv fn Reader.track(mut r: Reader, data: [u8]) fails { Error } {
         }
         r.count_text(name.len())?
         p.track.name = name.clone()
+        p.track.joined = joined
+        joined = true
         r.song.tracks.push(move p.track)
     }
 }

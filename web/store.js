@@ -17,6 +17,8 @@ const BACKUP_KEY = 'before-songs'
 const RESCUE_KEY = 'rescue'
 // In localStorage, for each song: the project of a page that closed before the database had it.
 const LEFT_KEY = 'bloodline.left'
+// In localStorage, for each song: the name of a set or project that is being imported while the song is open.
+const IMPORT_KEY = 'bloodline.import'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
@@ -424,6 +426,17 @@ function dropLeft(song) {
   try { localStorage.removeItem(leftKey(song)) } catch {}
 }
 
+const importKey = (song) => (song === FIRST ? IMPORT_KEY : `${IMPORT_KEY}:${song}`)
+
+/** The name of the import that ended with its page, once. */
+function takeCutImport(song) {
+  try {
+    const name = localStorage.getItem(importKey(song))
+    localStorage.removeItem(importKey(song))
+    return name ?? undefined
+  } catch {}
+}
+
 /**
  * Opens storage with the song `wanted`, or else the one used last. The optional clock returns milliseconds since the
  * epoch.
@@ -439,6 +452,10 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
   let last = now()
   let release = () => {}
   const unsaved = new Map()
+  // Audio of an import that has no song yet: `{ sample, kept }`, where `kept` says that a saved project has stored it.
+  const held = new Map()
+  // What the page before did not finish: the name of an import, and the ids of audio that its song lists but that was not stored.
+  let cut = { lost: [] }
   let asked = false
   // The samples of the open song that were compressed or cannot be.
   const checked = new Set()
@@ -494,12 +511,15 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     // What the last page left goes first, because it may need audio that was only staged. Without locks, another tab may
     // have saved something newer.
     const left = writable && navigator.locks && readLeft(id)
+    cut = { name: writable && navigator.locks ? takeCutImport(id) : undefined, lost: [] }
     if (left) {
+      const known = (current && savedSampleIds(current)) ?? new Set()
       // Not the moment to ask for lasting storage.
       const before = asked
       asked = true
       await save(left)
       asked = before
+      if (current === left) cut.lost = [...savedSampleIds(left)].filter((id) => !known.has(id) && !history.links.has(id))
     }
     // With an exclusive lock we can reclaim unfinished imports. Otherwise another
     // writer may still need them, so wait for an actual edit to check the revision.
@@ -630,7 +650,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     jobs = result.catch(() => {})
     return result
   }
-  const audioKey = ({ revision }, id) => (song === FIRST ? `audio:${revision}:${id}` : `audio:${song}:${revision}:${id}`)
+  const audioKey = ({ revision }, id, of = song) => (of === FIRST ? `audio:${revision}:${id}` : `audio:${of}:${revision}:${id}`)
   function stage(next, samples, id, sample) {
     const key = audioKey(next, id)
     putSample(samples, key, sample)
@@ -745,13 +765,21 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
       if (!listed) throw Error('Invalid sample list')
       const changed = !sameBytes(current, json)
       const first = !current
+      let taken = []
       if (changed || history.staged.size || unsaved.size) {
         const added = await write((next, versions, projects, samples) => {
           const links = new Map()
           const stagedKeys = []
+          taken = []
           for (const id of listed) {
+            const waiting = held.get(id)
+            let key
             if (unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
-            const key = next.staged.get(id) ?? next.links.get(id)
+            else if (waiting && !(waiting.kept && next.links.has(id))) {
+              key = audioKey(next, id)
+              taken.push([key, waiting])
+            }
+            key ??= next.staged.get(id) ?? next.links.get(id)
             if (key !== undefined) links.set(id, key)
             if (next.staged.has(id)) next.snapshot = undefined
           }
@@ -759,10 +787,14 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
           next.staged.clear()
           if (changed) next.snapshot = undefined
           projects.put(json, songKey(PROJECT_KEY, song))
-          return stagedKeys
+          // One after another, so that the browser copies only one at a time.
+          const put = (n) => { if (n < taken.length) putSample(samples, taken[n][0], taken[n][1].sample, () => put(n + 1)) }
+          put(0)
+          return stagedKeys.concat(taken.map(([key]) => key))
         }, undefined, json)
         current = json
         unsaved.clear()
+        for (const [, waiting] of taken) waiting.kept = true
         if (added.length) converter?.schedule(added)
         if (changed && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
       }
@@ -779,9 +811,16 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
 
   // While another project takes the place of this one, a closing page must not put this one back.
   let swaps = 0
+  // Counts the replacements. Audio that arrives during one still belongs to the project before, and waits here for `keepLate`.
+  let turn = 0
+  const arriving = new Map()
   function swap(job) {
     swaps++
-    return enqueue(job).finally(() => { swaps-- })
+    return enqueue(async () => {
+      const done = await job()
+      if (done !== false) turn++
+      return done
+    }).finally(() => { swaps-- })
   }
 
   // Save the outgoing project, then replace the bytes and links together.
@@ -833,9 +872,36 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
   /** Large audio takes seconds, and people go on working meanwhile: that stays in the song before, or in a version of this one. */
   async function keepLate(from, before, late) {
     if (!late || isBlank(late) || (before && sameBytes(late, before))) return
-    if (from === song) return write((next, versions) => { keep(next, versions, song, late, now()); next.snapshot = undefined }, undefined, current)
-    await transaction(db, 'readwrite', (projects) => {
+    // Its audio, with recordings that were made meanwhile.
+    const linkLate = (next, samples, old) => {
+      const links = new Map()
+      for (const id of savedAudioIds(late) ?? []) {
+        const sample = arriving.get(id)
+        const key = sample ? audioKey(next, id, from) : old(id)
+        if (sample) putSample(samples, key, sample)
+        if (key !== undefined) links.set(id, key)
+      }
+      return links
+    }
+    if (from === song) {
+      return write((next, versions, projects, samples) => {
+        keep(next, versions, song, late, now())
+        // The song was empty before, so it has no other audio.
+        next.versions[0].links = linkLate(next, samples, () => undefined)
+        next.snapshot = undefined
+      }, undefined, current)
+    }
+    await transaction(db, 'readwrite', (projects, samples) => {
       projects.put(late, songKey(PROJECT_KEY, from))
+      projects.get(songKey(HISTORY_KEY, from)).onsuccess = ({ target }) => {
+        const next = target.result
+        if (!next) return
+        next.revision++
+        next.links = linkLate(next, samples, (id) => next.staged.get(id) ?? next.links.get(id))
+        next.staged.clear()
+        next.snapshot = undefined
+        projects.put(next, songKey(HISTORY_KEY, from))
+      }
       projects.get(SONGS_KEY).onsuccess = ({ target }) => {
         const row = target.result?.songs.find((x) => x.id === from)
         if (!row) return
@@ -986,6 +1052,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
 
     /** Read a sample from the active project or preview a version without restoring it. */
     sample: async (id, version) => {
+      if (version === undefined && held.has(id)) return held.get(id).sample
       const record = await enqueue(() => {
         if (version === undefined && unsaved.has(id)) return unsaved.get(id)
         const key = version === undefined
@@ -1029,17 +1096,42 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
     /** An import is staged separately until the matching project is saved. */
-    putSample: (id, sample) => enqueue(async () => {
-      unsaved.set(id, sample)
-      if (!writable) return
-      try {
-        const key = await write((next, versions, projects, samples) => stage(next, samples, id, sample))
-        unsaved.delete(id)
-        converter?.schedule([key])
-      } catch (error) {
-        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
-      }
-    }),
+    putSample(id, sample) {
+      const mine = turn
+      if (swaps) arriving.set(id, sample)
+      return enqueue(async () => {
+        if (arriving.get(id) === sample) arriving.delete(id)
+        // Another project has taken the place of its own, where the same id may be other audio.
+        if (mine !== turn) return
+        unsaved.set(id, sample)
+        if (!writable) return
+        try {
+          const key = await write((next, versions, projects, samples) => stage(next, samples, id, sample))
+          unsaved.delete(id)
+          converter?.schedule([key])
+        } catch (error) {
+          report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
+        }
+      })
+    },
+
+    /**
+     * Audio that the app shows before it belongs to a song. It is read from memory, and stored in one go with the first saved
+     * project that lists it. So an import that is cut off leaves nothing. Ends with `letGo`.
+     */
+    hold(id, sample) { held.set(id, { sample, kept: false }) },
+    letGo(id) { held.delete(id) },
+
+    /** Remembers that an import is under way, for the next page if this one closes. Returns a function that ends it. */
+    importing(name) {
+      if (!writable) return () => {}
+      const key = importKey(song)
+      try { localStorage.setItem(key, name) } catch {}
+      return () => { try { localStorage.removeItem(key) } catch {} }
+    },
+
+    /** What the page before did not finish in this song: `{ name, lost }`, the import and the ids of audio that was not stored. */
+    cutOff: () => cut,
 
     /** Stage a sample from chunks without assembling the whole recording in memory. */
     putSampleChunks: (id, { rate, sides, frames, chunkFrames, readChunk }) => enqueue(async () => {
@@ -1202,7 +1294,7 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         return true
       }
       try {
-        const [from, before] = [song, current]
+        const [from, before, mine] = [song, current, writable]
         await change(async () => {
           await startSong()
           const audio = [...samples]
@@ -1227,7 +1319,8 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
           current = json
           unsaved.clear()
           last = now()
-          await keepLate(from, before, latest())
+          // Without the right to write, another tab has that song.
+          if (mine) await keepLate(from, before, latest())
           converter?.schedule(history.links.values())
         })
         dropLeft(song)

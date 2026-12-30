@@ -79,9 +79,9 @@ priv fn compressor_param(index: u32) -> Option<Param> {
         COMP_KNEE => .Some(knob("Knee", "dB", 0.0, 24.0, 6.0))
         COMP_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
         COMP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
-        COMP_KEY_LOW_CUT => .Some(knob("Key low cut", "Hz", LOW_CUT_OFF, 10_000.0, LOW_CUT_OFF))
-        COMP_KEY_HIGH_CUT => .Some(knob("Key high cut", "Hz", 50.0, HIGH_CUT_OFF, HIGH_CUT_OFF))
-        COMP_KEY_LISTEN => .Some(choice("Listen to key", 1.0, 0.0))
+        COMP_KEY_LOW_CUT => .Some(knob("Sidechain low cut", "Hz", LOW_CUT_OFF, 10_000.0, LOW_CUT_OFF))
+        COMP_KEY_HIGH_CUT => .Some(knob("Sidechain high cut", "Hz", 50.0, HIGH_CUT_OFF, HIGH_CUT_OFF))
+        COMP_KEY_LISTEN => .Some(choice("Listen to sidechain", 1.0, 0.0))
         _ => .None
     }
 }
