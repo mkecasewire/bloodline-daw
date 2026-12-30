@@ -54,7 +54,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
         .Control { of, x, y } => control_menu(mut v, m, of, x, y)
-        .Motion { of, x } => motion_panel(mut v, m, of, x)
+        .Motion { of, x, y } => motion_panel(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
         .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + 1).to_f64() * ITEM_H) { mut v =>

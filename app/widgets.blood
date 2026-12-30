@@ -205,18 +205,22 @@ pub fn group(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
     v.row(key, ui.Box { style: edge, w: .Hug, h: .Hug, gap: 1.0, pad: ui.Insets.all(1.0) }, body)
 }
 
+/// Where a value lies on a slider, from 0 to 1.
+pub fn slider_at(knob: Knob, value: f64) -> f64 { if knob is .Pan { .. } { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) } }
+
 /// A slider with its value written above it. Dragging, double-clicking and the arrow keys change it.
 pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w: f64) {
     let value = m.knob(knob)
     let pan = knob is .Pan { .. }
-    let at = if pan { (value + 1.0) / 2.0 } else { std.f64.min(1.0, level_at(value)) }
+    let at = slider_at(knob, value)
     let text = if pan { pan_text(value) } else { gain_text(value) }
     v.stack(key, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 16.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 17.0, w - 2.0, 4.0, rgb(TROUGH))
         let from = if pan { std.f64.min(at, 0.5) } else { 0.0 }
         let to = if pan { std.f64.max(at, 0.5) } else { at }
-        block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(m.control_ink(m.control_of(knob), FILL)))
+        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), slider_at(knob, x.now), slider_at(knob, x.high), w, 16.0) }
+        else { block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))
         knob_input(mut v, m, knob, label, text, .Knob { knob })
@@ -307,6 +311,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
+                .Steps => .Steps
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }

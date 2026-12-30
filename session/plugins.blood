@@ -379,7 +379,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
             let t = s.p.tracks[i].clone()
             if !has(from_here, t.id) { continue }
             let group = if has(from_here, t.group) { t.group } else { FIRST_RENDER }
-            let sends = [x for x in t.sends if x.to == track]
+            let sends = [x.clone() for x in t.sends if x.to == track]
             alone.tracks.push(Track { group, mute: !audible[i], solo: false, sends: move sends, ..t })
         }
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })

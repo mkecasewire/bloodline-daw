@@ -383,14 +383,11 @@ pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
 /// The menu of a control that can be automated.
 pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
     let has = m.song.lane(of).is_some()
-    let movable = m.song.device(of.target) is .Some(d) && session.can_move(d.kind)
-    let moves = m.song.motion(of.target, of.param).is_some()
-    let lines = if has { 2.0 } else { 1.0 } + if !movable { 0.0 } else if moves { 2.0 } else { 1.0 }
+    let lines = if has { 2.0 } else { 1.0 } + motion_lines(m, of)
     panel(mut v, m, x, y, 170.0, lines * ITEM_H) { mut v =>
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
         if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
-        if movable { item(mut v, "move", if moves { "Change how it moves…" } else { "Move by itself" }, 170.0, false, Msg.OpenMotion { of, x }) }
-        if moves { item(mut v, "stop", "Stop moving", 170.0, false, Msg.StopMotion { of }) }
+        motion_items(mut v, m, of, x, y, 170.0)
     }
 }
 
