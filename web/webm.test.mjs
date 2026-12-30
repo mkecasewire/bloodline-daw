@@ -5,6 +5,7 @@ import { ogg, uint } from './encode.js'
 import { join } from './file-tags.js'
 import { filmFile, readFilm } from './film-export.js'
 
+const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer())
 const text = (s) => new TextEncoder().encode(s)
 const field = (id, ...parts) => {
   const data = join(...parts)
@@ -34,7 +35,7 @@ test('unknown sizes, two clusters and a later video start for each codec', async
     const { frames, track } = await readFilm(out)
     assert.equal(track.codec, codec)
     assert.deepEqual(frames.map((f) => f.time), [100, 140, 180, 220])
-    assert.deepEqual(await Promise.all(frames.map(async (f) => (await out.slice(f.offset, f.end).bytes())[0])), [11, 12, 13, 14])
+    assert.deepEqual(await Promise.all(frames.map(async (f) => (await bytes(out.slice(f.offset, f.end)))[0])), [11, 12, 13, 14])
   }
 })
 
@@ -49,7 +50,7 @@ test('skip an element larger than 4 GiB without reading its contents', async () 
   const gap = 2 ** 32
   // A virtual Void element with a five-byte size and no physical storage.
   const small = recording('V_VP8', [Uint8Array.of(0xec, 9, 0, 0, 0, 0)])
-  const at = (await small.bytes()).indexOf(0xec) + 6
+  const at = (await bytes(small)).indexOf(0xec) + 6
   const file = {
     size: small.size + gap,
     slice(start, end) {
@@ -76,10 +77,27 @@ test('cut between keyframes keeps a flash and an Opus click together within 10 m
   const file = new Blob([picture.stdout])
   const out = await filmFile({ file, film: await readFilm(file), sound: new Blob([click.stdout]), start: 1.3 })
   const decoded = spawnSync('ffmpeg', ['-hide_banner', '-i', 'pipe:0', '-vf', 'signalstats,metadata=print:key=lavfi.signalstats.YAVG',
-    '-af', 'silencedetect=n=-30dB:d=0.2', '-f', 'null', '-'], { input: await out.bytes() })
+    '-af', 'silencedetect=n=-30dB:d=0.2', '-f', 'null', '-'], { input: await bytes(out) })
   const log = decoded.stderr.toString()
   assert.equal(decoded.status, 0, log)
   const flash = [...log.matchAll(/pts_time:([\d.]+)[^]*?YAVG=([\d.]+)/g)].find(([, , level]) => level > 150)
   const heard = /silence_end: ([\d.]+)/.exec(log)
   assert.ok(Math.abs(flash?.[1] - 0.7) < 0.01 && Math.abs(heard?.[1] - flash?.[1]) < 0.01, `flash ${flash?.[1]}, click ${heard?.[1]}`)
+})
+
+test('a range before the picture is refused and Stop interrupts copying', async () => {
+  const file = recording()
+  const film = await readFilm(file)
+  const audio = await sound()
+  const later = await filmFile({ file, film, sound: audio, start: -1, whole: true })
+  await assert.rejects(filmFile({ file: later, film: await readFilm(later), sound: audio, start: 0 }), /range/)
+  const stop = new AbortController()
+  let count = 0
+  const long = { ...film, frames: [film.frames[0], ...Array(2047).fill(film.frames[1])] }
+  const source = { slice(a, b) {
+    if (++count === 1) stop.abort()
+    return file.slice(a, b)
+  } }
+  await assert.rejects(filmFile({ file: source, film: long, sound: audio, start: 0, signal: stop.signal }), { name: 'AbortError' })
+  assert.ok(count > 0 && count < long.frames.length)
 })

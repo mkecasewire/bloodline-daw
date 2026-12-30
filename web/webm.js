@@ -1,6 +1,7 @@
 // WebM stores a track number and a time relative to the cluster before each picture.
 // Keep only that index and the decoder settings in memory. The pictures stay in the file.
 import { join } from './file-tags.js'
+import { breathe } from './wasm.js'
 
 const SEGMENT = 0x18538067, INFO = 0x1549a966, TRACKS = 0x1654ae6b, CLUSTER = 0x1f43b675
 const levelOne = new Set([INFO, TRACKS, CLUSTER, 0x114d9b74, 0x1c53bb6b, 0x1941a469, 0x1043a770, 0x1254c367])
@@ -105,6 +106,7 @@ async function cluster(read, parent, track, frames) {
     const head = await read(block.start, Math.min(11, block.end - block.start))
     const { value, width } = vint(head, 0)
     if (value !== track.number) continue
+    if (group?.some((x) => x.id === 0x75a1)) throw Error('Choose a WebM without extra picture layers such as transparency.')
     const offset = block.start + width + 3
     need(offset < block.end && frames.length < 5_000_000)
     const flags = head[width + 2]
@@ -241,7 +243,7 @@ export async function writeWebM({ file, film, sound, start, whole, tags = {}, si
   const { frames, track, seconds } = film
   const from = start * 1000
   const to = Math.min(seconds * 1000, whole ? Infinity : from + audio.ms)
-  if (!(to > Math.max(0, from))) throw Error('The video does not play in this range. Choose another range or turn off “With the video”.')
+  if (!(to > Math.max(0, from)) || !frames.some((f) => !f.flags && f.time < to)) throw Error('The video does not play in this range. Choose another range or turn off “With the video”.')
   // Decode from the preceding keyframe. Mark the pictures before the cut invisible.
   let first = 0, opening = 0
   for (let i = 0; i < frames.length; i++) {
@@ -283,24 +285,25 @@ export async function writeWebM({ file, film, sound, start, whole, tags = {}, si
       blocks.push(header(0xa0, prefix.length + 4 + data.size + tail.length), prefix, block, data, tail)
     } else blocks.push(header(0xa3, 4 + data.size), block, data)
   }
-  let a = 0
-  function soundUntil(limit) {
-    while (a < audio.packets.length && a * 20 < limit) {
+  let a = 0, i = first
+  while (a < audio.packets.length || i < frames.length) {
+    if ((a + i - first) % 1024 === 0) {
+      await breathe()
+      signal?.throwIfAborted()
+    }
+    const frame = frames[i]
+    const time = frame && frame.time < to ? Math.max(0, Math.round(frame.time - from)) : Infinity
+    if (a < audio.packets.length && a * 20 < time) {
       const packet = audio.packets[a]
       const padding = a === audio.packets.length - 1 ? audio.extra : 0
       add(a * 20, 2, padding ? 0 : 128, sound.slice(packet.offset, packet.end), padding)
       a++
-    }
+    } else if (time < Infinity) {
+      const flags = (frame.key ? 128 : 0) | (i < opening ? 8 : frame.flags)
+      add(time, 1, flags, file.slice(frame.offset, frame.end))
+      i++
+    } else break
   }
-  for (let i = first; i < frames.length; i++) {
-    const frame = frames[i]
-    if (frame.time >= to) break
-    const time = Math.max(0, Math.round(frame.time - from))
-    soundUntil(time)
-    const flags = (frame.key ? 128 : 0) | (i < opening ? 8 : frame.flags)
-    add(time, 1, flags, file.slice(frame.offset, frame.end))
-  }
-  soundUntil(Infinity)
   finish()
   const index = new Blob(cues)
   parts.push(header(0x1c53bb6b, index.size), index)
