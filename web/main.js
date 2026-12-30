@@ -4,6 +4,7 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
+import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
@@ -79,6 +80,9 @@ const EFFECT = {
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
+  hearBuiltin: 75,
+  hushBuiltin: 76,
+  placeBuiltin: 77,
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
@@ -255,12 +259,26 @@ const ideas = createIdeas({
   keep: store.putSample,
   report: show,
 })
+const builtin = createBuiltin({
+  ui: () => ui,
+  rate: () => audio.sampleRate(),
+  preview: () => audio.preview,
+  select: selectPreview,
+  importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  samples: () => JSON.parse(new TextDecoder().decode(projectJson(ui.handle))).samples,
+  read: (id) => store.sample(id),
+  report: show,
+  status,
+  make: createMaker(loadEngine),
+})
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onSound() {
@@ -487,6 +505,7 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (appFailed) return
+  if (builtin.onPreview(id, seconds, playing)) return
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   previewPlaying = playing
   refreshReload()
@@ -495,7 +514,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, ideas.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 function update() {
@@ -644,6 +663,9 @@ function perform(effect, argument) {
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
+    case EFFECT.hearBuiltin: return builtin.hear()
+    case EFFECT.hushBuiltin: return builtin.hush()
+    case EFFECT.placeBuiltin: return enqueue(() => builtin.place(argument))
     case EFFECT.addIdea: return ideas.add(enqueue)
     case EFFECT.finish:
       // The work needs much memory, so the project is stored first.

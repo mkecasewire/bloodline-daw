@@ -14,6 +14,7 @@ pub enum Area {
     Ruler
     Detail
     File { sample: u32 }
+    Builtin { index: u64 }
     Head { id: u32 }
     /// The triangle that folds a track.
     Fold { id: u32 }
@@ -48,6 +49,7 @@ pub enum Grab {
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
+    Builtin { index: u64 }
     Lane
     Ruler
     LoopBar
@@ -113,7 +115,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -180,6 +182,8 @@ pub enum Msg {
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
+    /// For the built-in sounds; see `on_builtin`.
+    Builtin { msg: BuiltinMsg }
     TogglePreview
     Listen { action: ListenAction }
     Web { action: WebAction }
@@ -342,6 +346,7 @@ pub struct Model {
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
     pub preview: Preview = Preview {}
+    pub builtin: Builtin = Builtin {}
     pub versions: Versions = Versions {}
     pub files_of: Option<u64>
     pub files_top: u64
@@ -453,6 +458,8 @@ pub fn Model.reset_view(mut m: Model) {
     close_ideas(mut m)
     m.drop_finish()
     m.own.goal = .None
+    if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
+    m.builtin.wishes.clear()
     m.render = .None
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
