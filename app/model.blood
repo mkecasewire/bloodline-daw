@@ -222,6 +222,8 @@ pub enum Msg {
     ScanPlugins
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
+    /// For the note editor; see `on_roll`.
+    Roll { msg: RollMsg }
     ToggleMixer
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
