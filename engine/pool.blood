@@ -78,6 +78,12 @@ priv fn sweep<T: std.Storable>(mut units: Vec<T>, mut a: Vec<u64>, mut b: Vec<u6
     for slot in mut c { if slot != NO_UNIT { slot = place[slot] } }
 }
 
+/// Whether an effect with these settings is as late as with those. One that is not gets a unit of its own.
+priv fn as_late(d: DeviceSpec, a: [f64], b: [f64]) -> bool {
+    for i in 0..d.count { if catalog.sets_delay(d.kind, i.to_u32()) && a[i] != b[i] { return false } }
+    true
+}
+
 /// Finds or makes the units of a new mix, without those that look ahead if `skips_late`, and marks the chains that differ from those of `old`.
 priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool, reaches: [Reach]) {
     let known = units.len()
@@ -86,7 +92,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
             m.slots.push(NO_UNIT)
             continue
         }
-        if units.find_index({ u => u.id == d.id && u.kind == d.kind }) is .Some(slot) {
+        if units.find_index({ u => u.id == d.id && u.kind == d.kind && as_late(d, u.values, m.plan.params[d.first..d.first + d.count]) }) is .Some(slot) {
             m.slots.push(if skips_late && units[slot].device.latency() > 0 { NO_UNIT } else { slot })
             continue
         }
@@ -100,6 +106,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
+        device.set_seed(d.id)
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
@@ -224,7 +231,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS {
+            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
