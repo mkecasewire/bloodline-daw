@@ -101,8 +101,8 @@ priv struct StruckVoice {
     /// Relative bowing/scraping weights per mode.
     bow_w: [f64; 48]
     mode_on: [bool; 48]
-    /// Number of active modes below Nyquist.
-    mode_count: u64 = 0
+    /// Frames to the next check for quiet modes, independent of the block size.
+    until_check: u64 = 64
     /// Tuned 2-pole resonator chamber (TPT state-variable filter state).
     res_s1: f64 = 0.0
     res_s2: f64 = 0.0
@@ -139,7 +139,7 @@ priv fn new_struck_voice() -> StruckVoice {
     }
 }
 
-/// Modal percussion instrument owning 12 polyphonic voices.
+/// Modal percussion instrument with 16 voices and room for their fading tails.
 pub struct Struck {
     priv rate: f64
     priv shape: u32 = 0
@@ -171,7 +171,7 @@ pub struct Struck {
 /// Builds a new `Struck` instrument at `rate` Hz with default parameters.
 pub fn Struck.new(rate: f64) -> Struck {
     let vs: Vec<StruckVoice> = []
-    for _ in 0..STRK_VOICES { vs.push(new_struck_voice()) }
+    for _ in 0..(2 * STRK_VOICES) { vs.push(new_struck_voice()) }
     Struck { rate, voices_arr: move vs }
 }
 
@@ -325,7 +325,6 @@ priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to
     // High decay parameter (0..1) accelerates decay of upper partials.
     let damp_exp = 0.35 + p.high_damp * 2.1 + (1.0 - p.material) * 1.1
 
-    let count = 0u64
     let norm_sum = 0.0f64
     let amps: [f64; 48] = [0.0; 48]
 
@@ -362,10 +361,9 @@ priv fn struck_excite(mut v: StruckVoice, p: StruckParams, velocity: f64, add_to
         amps[m] = m_amp
         v.bow_w[m] = pos_w * (1.0 / (1.0 + 0.12 * (ratio - 1.0) * (ratio - 1.0)))
         norm_sum += m_amp
-        count += 1
     }
 
-    v.mode_count = count
+    v.until_check = 64
     v.rel_active = false
     let scale = if norm_sum > 0.0 { (0.65 * vel_gain) / std.f64.sqrt(norm_sum) } else { 0.0 }
     // When bowing is high with soft mallet, soften initial strike slightly.
@@ -413,23 +411,23 @@ pub fn Struck.press(mut s: Struck, pitch: u32, place: f64, velocity: f64, live: 
         }
     }
 
-    // 2. Find an inactive voice, or steal the quietest/oldest one with a 5 ms fade.
-    let slot = STRK_VOICES
-    let steal_idx = 0u64
-    let steal_score = 1.0e30
+    // Leave the stolen voice in its slot for the 5 ms fade, as in Sampled.
+    let free: Option<u64> = .None
+    let sounding = 0u64
+    let quiet = 0u64
     for i in 0..s.voices_arr.len() {
-        if !s.voices_arr[i].active {
-            slot = i
-            break
-        }
-        let sc = s.voices_arr[i].level
-        if sc < steal_score {
-            steal_score = sc
-            steal_idx = i
+        let voice = s.voices_arr[i]
+        if !voice.active {
+            if free.is_none() { free = .Some(i) }
+        } else if !voice.fading {
+            if sounding == 0 || voice.level < s.voices_arr[quiet].level { quiet = i }
+            sounding += 1
         }
     }
-    if slot == STRK_VOICES {
-        slot = steal_idx
+    let .Some(slot) = free else { return false }
+    if sounding >= STRK_VOICES {
+        s.voices_arr[quiet].fading = true
+        s.voices_arr[quiet].held = false
     }
 
     let v = new_struck_voice()
@@ -548,7 +546,6 @@ pub fn Struck.fade_voice(mut s: Struck, voice: u64) {
 pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
     if left.len() != right.len() { return false }
     let gain = s.level * 0.60
-    if gain <= 0.0 { return true }
     let res_mix = s.resonator * 1.4
     let trem_inc = STRK_TAU * s.trem_rate / s.rate
     let env_dec = std.f64.exp(-1.0 / (0.04 * s.rate))
@@ -631,11 +628,22 @@ pub fn Struck.render(mut s: Struck, mut left: [f32], mut right: [f32]) -> bool {
                 let a = std.f64.abs(sample)
                 v.level = if a > v.level { a } else { v.level * env_dec }
             }
-        }
 
-        // Retire voices that have decayed to silence (below -100 dB) when not bowed.
-        if v.active && !v.fading && (!v.held || bow_drive <= 0.0) && v.level < 1.0e-5 {
-            v.active = false
+            // Check both parts of each oscillator well before either can stay subnormal.
+            v.until_check -= 1
+            if v.until_check == 0 {
+                v.until_check = 64
+                if bow_drive == 0.0 {
+                    for m in 0..STRK_MODES {
+                        if v.mode_on[m] && v.re[m].abs() + v.im[m].abs() < 1.0e-15 {
+                            v.mode_on[m] = false
+                            v.re[m] = 0.0
+                            v.im[m] = 0.0
+                        }
+                    }
+                    if !v.fading && v.level < 1.0e-5 { v.active = false }
+                }
+            }
         }
     }
     true

@@ -182,3 +182,43 @@ test "struck supports pitch bend, tuning, and multiple rates and block sizes" {
         }
     }
 }
+
+test "struck retires silent modes on a long low note and restores them on a new strike" {
+    let s = Struck.new(48_000.0)
+    assert s.press(33, 33.0, 0.8, true)
+    assert s.voices_arr[0].mode_on[20]
+    let l = Vec.filled(4096, 0.0f32)
+    let r = Vec.filled(4096, 0.0f32)
+    for _ in 0..47 { assert s.render(mut l, mut r) }
+    assert s.active()
+    assert !s.voices_arr[0].mode_on[20]
+    for m in 0..STRK_MODES {
+        let re = s.voices_arr[0].re[m]
+        let im = s.voices_arr[0].im[m]
+        assert re == 0.0 || re.abs() >= 1.0e-300
+        assert im == 0.0 || im.abs() >= 1.0e-300
+    }
+    assert s.press(33, 33.0, 0.8, true)
+    assert s.voices_arr[0].mode_on[20]
+}
+
+test "struck lets a muted note end" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    assert inst.set(15, 0.0)
+    assert inst.note_on(60, 0.8)
+    inst.note_off(60)
+    let (l, _) = struck_test_render(mut inst, 32_000)
+    assert struck_test_peak(l) == 0.0
+    assert !inst.active()
+}
+
+test "struck fades the quietest body over five milliseconds when all sixteen play" {
+    let inst = Instrument.new(STRUCK, 48_000.0) ?? panic_struck()
+    for key in 40..56u32 { assert inst.note_on(key, 0.5) }
+    let _ = struck_test_render(mut inst, 128)
+    assert inst.note_on(60, 0.8)
+    let _ = struck_test_render(mut inst, 239)
+    assert inst.voices() == 17
+    let _ = struck_test_render(mut inst, 2)
+    assert inst.voices() == 16
+}
