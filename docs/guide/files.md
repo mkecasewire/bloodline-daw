@@ -67,6 +67,10 @@ to open it, or type a name or a style, such as "house", above the list.
 - Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
   list. Loops in minor stay minor, and drums have no key.
 
+Try "djembe" for a bass stroke and a slap, or "noise" for clicks, crackle and room sounds.
+Search for "thunder" to find a swell and its matching impact. Place the end of the swell
+and the start of the impact on the same beat.
+
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 

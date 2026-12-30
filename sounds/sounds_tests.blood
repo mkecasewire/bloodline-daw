@@ -108,6 +108,18 @@ test "ids and names are unique and sets belong together" {
     assert loops >= 24 && SOUNDS.len() - loops >= 40
 }
 
+test "the extra hits follow the kit library and come with matching swells" {
+    assert SOUNDS[121].id == "guiro" && SOUNDS[122].id == "anchor-kick"
+    assert SOUNDS[271].id == "radio-static"
+    for i in 122..272u64 {
+        assert SOUNDS[i].timing.is_none()
+        if SOUNDS[i].category == .Impact {
+            assert SOUNDS[i + 1].category == .Riser
+            assert SOUNDS[i + 1].tags.contains(SOUNDS[i].tags)
+        }
+    }
+}
+
 test "loops last exactly their beats" {
     let cases = [
         ("attic-drums", 97.3f64, 44_100.0f64, 217_554u64), ("attic-drums", 120.0, 48_000.0, 192_000),
