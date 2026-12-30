@@ -12,6 +12,7 @@ import { available, encode } from './encode.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
+import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
@@ -71,6 +72,8 @@ const EFFECT = {
   pluginWindow: 48,
   hearNotes: 163,
   stopHearing: 164,
+  findHits: 133,
+  stopHits: 134,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -235,6 +238,7 @@ const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
+const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -624,6 +628,8 @@ function perform(effect, argument) {
       return settle(launch())
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
+    case EFFECT.findHits: return slicing.start(argument)
+    case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.addIdea: return ideas.add(enqueue)

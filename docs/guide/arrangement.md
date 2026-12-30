@@ -27,6 +27,17 @@ For a break in the middle, drag across the waveform and press **Delete**. The mu
 the gap stays in time. To repeat a section instead, select it and use the
 [duplicate shortcut](shortcuts.md).
 
+## Cut a loop at its hits
+
+Right-click one audio clip and choose **Cut at hits…**. The lines over the waveform show where it will be cut.
+
+- **Hits** cuts at each drum hit. **More hits** and **Fewer hits** change how quiet a hit may be.
+- **1/4** to **1/32** cut on the grid instead, or at a hit that lies close to a grid line.
+- **Move hits to the grid** tightens a loose loop: each hit starts exactly on its nearest line. Leave it off to keep the
+  loop sounding as it was.
+
+Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
+
 ## Blend two clips
 
 Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
