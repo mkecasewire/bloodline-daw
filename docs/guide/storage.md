@@ -26,6 +26,17 @@ replace the current song. Undo cannot bring it back, but **Earlier versions…**
 If there are no tracks left,
 Bloodline can clear the remaining audio without asking.
 
+## Go back several undo steps
+
+Rest the pointer on **Undo** or **Redo**, and the line at the bottom says what the button will do, for example "Undo: move 3 clips".
+
+1. Press **Ctrl+K** and choose **Undo steps…**. The newest of the last hundred steps is at the top.
+2. Rest the pointer on a step. A blue band shows where in the song it was.
+3. Click the step you want to go back to. The later ones stay in the list, marked as undone, and a click
+   on one goes forward again. They are gone when you next change something.
+
+You cannot go back while you record. The steps are forgotten when you close the page or open another song.
+
 ## Go back to an earlier version
 
 Bloodline keeps older versions of your work in this browser, about every ten minutes

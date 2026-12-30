@@ -74,6 +74,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
 - **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come before the
   fader, and a return can feed another return. [Track delay…](app) Read more in [Mixing](mixing.md).
+- **See what Undo will take back.** Rest the pointer on Undo, and the line at the bottom names the step. A list of the last hundred
+  steps takes you to any of them with one click, and forward again. [Undo steps…](app) Read more in [Saving and backups](storage.md).
 - **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.
   [Keep what I just played](app) Read more in [Record notes and sound](recording.md).
 - **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the

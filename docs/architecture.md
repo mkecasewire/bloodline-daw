@@ -225,6 +225,9 @@ Rows that a zone does not need are left out, so an instrument from before versio
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
   `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
+- `session/steps.blood` names undo steps by comparing the song before and after, so no edit has to say what it is and nothing is
+  kept for it. Names are made when shown: `next_step` for one, `steps` for all. A new field of the project falls under a general
+  name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
 - Saved files have version 53, and versions 1 to 52 still open. The number must rise with every new stored field, because
