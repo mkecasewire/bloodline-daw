@@ -25,13 +25,8 @@ pub const SOFT_HIGHS: u64 = 9
 pub const SOFT_ATTACK: u64 = 10
 /// How long it takes until it is back.
 pub const SOFT_RELEASE: u64 = 11
-/// Left and right together, or the middle and the sides each on their own.
+/// On: the middle and the sides each on their own. Off: left and right together.
 pub const SOFT_SIDES: u64 = 12
-
-/// The choices of `SOFT_HEAR`.
-pub const SOFT_SWITCH: [str; 2] = ["Off", "On"]
-/// The choices of `SOFT_SIDES`.
-pub const SOFT_PAIRS: [str; 2] = ["Left and right", "Middle and sides"]
 
 priv fn soften_param(index: u32) -> Option<Param> {
     match index.to_u64() {
@@ -47,7 +42,7 @@ priv fn soften_param(index: u32) -> Option<Param> {
         SOFT_HIGHS => .Some(knob("Highs", "%", 0.0, 200.0, 100.0))
         SOFT_ATTACK => .Some(knob("Attack", "ms", 1.0, 200.0, 10.0))
         SOFT_RELEASE => .Some(knob("Release", "ms", 10.0, 1000.0, 80.0))
-        SOFT_SIDES => .Some(choice("Listens to", 1.0, 0.0))
+        SOFT_SIDES => .Some(choice("Middle and sides", 1.0, 0.0))
         _ => .None
     }
 }

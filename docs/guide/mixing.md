@@ -275,7 +275,7 @@ clearer and more electric. If it is too much, turn down **Mix**.
    below 1.5 kHz, between, and above 6 kHz.
 5. If something wider should count too, raise **Widest peak**. **Attack** and **Release** set how fast it comes and goes.
 
-**Listens to** can treat the middle and the sides on their own, for a ringing that only one of them has. The effect needs about 50 ms to hear ahead.
+Switch **Middle and sides** on to treat them on their own, for a ringing that only one of them has. Off treats left and right together. The effect needs about 50 ms to hear ahead.
 The song stays in time, but switch it off while you play or sing through the track.
 
 ## Distort a part of the sound
