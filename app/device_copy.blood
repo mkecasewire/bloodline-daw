@@ -164,8 +164,8 @@ priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
         let ix = std.f64.floor(std.f64.max(0.0, x) / w).to_u64()
         return if ix < shown { .Some(m.song.project().tracks[m.desk_first + ix].id) } else { .None }
     }
-    if y < LANES_Y || x < m.timeline_x() { return .None }
-    let end = LANES_Y + m.lanes_h()
+    if y < m.lanes_y() || x < m.timeline_x() { return .None }
+    let end = m.lanes_y() + m.lanes_h()
     if y < end { m.track_at(y) } else if y < end + MAIN_H { .Some(0) } else { .None }
 }
 
@@ -199,12 +199,12 @@ pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
     if !(m.drag is .Some(d) && d.moved && d.grab is .Device { .. }) { return }
     let .Some(track) = m.desk.over else { return }
     let row = m.song.project().tracks.find_index({ t => t.id == track }) ?? 0
-    let end = LANES_Y + m.lanes_h()
+    let end = m.lanes_y() + m.lanes_h()
     let (x, y, w, bottom) = if m.mixer {
         if track == 0 { (m.w - MAIN_W, RULER_Y, MAIN_W, m.desk_end()) } else { (m.strip_x(row), RULER_Y, m.strips().1, m.desk_end()) }
     } else if track == 0 { (m.timeline_x(), end, m.w - m.timeline_x(), end + MAIN_H) } else {
-        let top = LANES_Y + m.row_y(row)
-        (m.timeline_x(), std.f64.max(LANES_Y, top), m.w - m.timeline_x(), std.f64.min(end, top + m.height(track)))
+        let top = m.lanes_y() + m.row_y(row)
+        (m.timeline_x(), std.f64.max(m.lanes_y(), top), m.w - m.timeline_x(), std.f64.min(end, top + m.height(track)))
     }
     if bottom <= y { return }
     block(mut v, x, y, w, bottom - y, rgb(ON).with_alpha(0.25))
