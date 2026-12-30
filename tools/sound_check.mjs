@@ -36,7 +36,7 @@ const songs = [
     lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -40 }, { beat: 1, value: -5 }] }],
   }] },
   { name: 'Glue that follows another track', project: { next_id: 100 }, tracks: [{ clips: [{ start: 0.5 }] }, {
-    effects: [{ id: 50, kind: 39, on: true, key: 1, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
+    effects: [{ id: 50, kind: 39, on: true, key: 100, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
   }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
