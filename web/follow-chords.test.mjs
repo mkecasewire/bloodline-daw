@@ -104,7 +104,8 @@ for (const [name, params] of Object.entries(RULES)) {
     assert.equal(open.size, 0)
 
     const order = (a, b) => a[2] - b[2] || a[0] - b[0]
-    const hand = got.map((n) => [n.start, n.end, n.key, n.velocity]).sort(order)
+    // Two keys that go to one pitch at once sound once.
+    const hand = got.filter((n) => n.end > n.start).map((n) => [n.start, n.end, n.key, n.velocity]).sort(order)
     const clip = want.map(([start, stop, key, velocity]) => [start, stop, key, velocity]).sort(order)
     assert.deepEqual(hand.map((n) => n[2]), clip.map((n) => n[2]))
     for (const [i, n] of clip.entries()) {

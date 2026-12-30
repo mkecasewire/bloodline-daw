@@ -11,6 +11,13 @@ priv fn note_effects(chain: [Device]) -> u64 { chain.find_index({ d => !catalog.
 // Whether a chain has an effect on notes that is on.
 priv fn changes_notes(chain: Vec<Device>) -> bool { chain.view_of().any({ d => d.on && catalog.is_note_effect(d.kind) }) }
 
+// Whether Which notes holds notes on a track, which then go on to the end of its last clip.
+priv fn holds_notes(t: Track) -> bool {
+    t.effects.view_of().any { d =>
+        d.on && d.kind == catalog.NOTE_PASS && (d.params[catalog.PASS_HOLD.to_u64()] > 0.0 || t.lanes.view_of().any({ l => l.target == d.id && l.param == catalog.PASS_HOLD }))
+    }
+}
+
 // Whether two chains change notes in the same way.
 priv fn same_notes(a: [Device], b: [Device]) -> bool {
     [(d.id, d.params.clone()) for d in a[0..note_effects(a)] if d.on] == [(d.id, d.params.clone()) for d in b[0..note_effects(b)] if d.on]
