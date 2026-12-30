@@ -1,0 +1,251 @@
+namespace repair
+
+priv struct Spectrum {
+    re: Vec<f32>
+    im: Vec<f32>
+}
+
+priv fn spectrum(n: u64) -> Spectrum {
+    Spectrum { re: Vec.filled(n, 0.0), im: Vec.filled(n, 0.0) }
+}
+
+/// Zero-pad the ends. The input slice starts at window index skip.
+priv fn analyse(mut bins: Spectrum, x: [f32], window: [f32], skip: u64) {
+    let n = window.len()
+    for i in 0..n {
+        bins.re[i] = if i >= skip && i - skip < x.len() { clean(x[i - skip]) * window[i] } else { 0.0 }
+        bins.im[i] = 0.0
+    }
+    audio.fft_radix2_inplace(mut bins.re, mut bins.im, n)
+}
+
+priv fn power(bins: Spectrum, k: u64) -> f64 {
+    if bins.re.is_empty() { return 0.0 }
+    let re = bins.re[k].to_f64()
+    let im = bins.im[k].to_f64()
+    re * re + im * im
+}
+
+/// Whether every channel holds exact zeros for longer than limit frames in a row.
+priv fn muted(s: Sample, start: u64, end: u64, limit: u64) -> bool {
+    let run: u64 = 0
+    for i in start..end {
+        run = if clean(s.left[i]) == 0.0 && (s.right.is_empty() || clean(s.right[i]) == 0.0) { run + 1 } else { 0 }
+        if run > limit { return true }
+    }
+    false
+}
+
+priv fn sine(n: u64) -> Vec<f32> {
+    let window = Vec.filled<f32>(n, 0.0)
+    for i in 0..n {
+        window[i] = std.f64.sin(std.f64.PI * (i.to_f64() + 0.5) / n.to_f64()).to_f32()
+    }
+    window
+}
+
+/// Add the power of every channel in one window's worth of frames.
+priv fn add_power(mut bins: Spectrum, mut sum: [f64], s: Sample, start: u64, end: u64, window: [f32], skip: u64) {
+    analyse(mut bins, s.left[start..end], window, skip)
+    for k in 0..sum.len() { sum[k] += power(bins, k) }
+    if s.right.is_empty() { return }
+    analyse(mut bins, s.right[start..end], window, skip)
+    for k in 0..sum.len() { sum[k] += power(bins, k) }
+}
+
+/// Whether narrow peaks hold most of the energy. Each band of 64 bins, about 300 Hz, compares
+/// its geometric mean with its mean, tilted so that rumble counts as smooth, and has a say
+/// in proportion to its energy. Measured: white, pink and brown noise 0.39 or more, chords 0.08 or less.
+priv fn tonal(s: Sample, start: u64, window: [f32]) -> bool {
+    let n = window.len()
+    let bins = spectrum(n)
+    let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
+    add_power(mut bins, mut powers, s, start, start + n, window, 0)
+    let energy: f64 = 0.0
+    let smooth: f64 = 0.0
+    for band in 0..n / 128 {
+        let raw: f64 = 0.0
+        let sum: f64 = 0.0
+        let logs: f64 = 0.0
+        for k in band * 64 + 1..=band * 64 + 64 {
+            let x = std.f64.max(powers[k] * k.to_f64() * k.to_f64(), 1.0e-30)
+            raw += powers[k]
+            sum += x
+            logs += std.f64.ln(x)
+        }
+        energy += raw
+        smooth += raw * std.f64.exp(logs / 64.0) * 64.0 / sum
+    }
+    smooth < 0.25 * energy
+}
+
+/// Most that the energy of the windows in a stretch of noise may differ, as a ratio (3 dB).
+/// Measured with the tilt below: white, pink and brown noise at 8000 to 192000 Hz typically
+/// spread by 0.3 to 1.7 dB, and by 4 dB at the very most.
+priv const STEADY: f64 = 2.0
+
+/// The quietest quarter second that is unbroken by digital silence, steady and not tonal.
+priv fn quietest(s: Sample, window: [f32]) -> Option<Span> {
+    let n = window.len()
+    let size = (s.rate / 4 + n - 1) / n
+    let long = n
+    while long * 2 <= size * n { long *= 2 }
+    let fine = sine(long)
+    let bins = spectrum(n)
+    let powers = Vec.filled<f64>(n / 2 + 1, 0.0)
+    let best: Option<Span> = .None
+    let least = std.f64.INFINITY
+    // Of the last quarter second, by window: energy, and energy tilted up by 6 dB an octave.
+    // The few lowest bins of rumble swing too much to judge steadiness by.
+    let raw = Vec.filled<f64>(size, 0.0)
+    let level = raw.clone()
+    let count: u64 = 0
+    for w in 0..s.left.len() / n {
+        let end = (w + 1) * n
+        if muted(s, end - n, end, n / 8) {
+            count = 0
+            continue
+        }
+        for x in mut powers { x = 0.0 }
+        add_power(mut bins, mut powers, s, end - n, end, window, 0)
+        raw[w % size] = 0.0
+        level[w % size] = 0.0
+        for k in 0..powers.len() {
+            raw[w % size] += powers[k]
+            level[w % size] += powers[k] * k.to_f64() * k.to_f64()
+        }
+        count += 1
+        if count < size { continue }
+        let energy: f64 = 0.0
+        let low = std.f64.INFINITY
+        let high: f64 = 0.0
+        for i in 0..size {
+            energy += raw[i]
+            low = std.f64.min(low, level[i])
+            high = std.f64.max(high, level[i])
+        }
+        let start = end - size * n
+        if energy < least && high <= STEADY * low && !tonal(s, start, fine) {
+            least = energy
+            best = .Some(Span { start, end })
+        }
+    }
+    best
+}
+
+/// Learn the mean power spectrum of a span in one pass, leaving out windows with digital silence.
+priv fn profile(s: Sample, span: Span, window: [f32]) -> Vec<f64> {
+    let n = window.len()
+    let bins = spectrum(n)
+    let sum = Vec.filled<f64>(n / 2 + 1, 0.0)
+    let weight: f64 = 0.0
+    let end = std.num.min(span.end, s.left.len())
+    let at = span.start
+    while at < end {
+        let stop = std.num.min(at + n, end)
+        if !muted(s, at, stop, n / 8) {
+            let skip = (n - (stop - at)) / 2
+            for i in skip..skip + (stop - at) {
+                weight += window[i].to_f64() * window[i].to_f64()
+            }
+            add_power(mut bins, mut sum, s, at, stop, window, skip)
+        }
+        at = stop
+    }
+    if weight > 0.0 {
+        for x in mut sum { x *= (n / 2).to_f64() / weight }
+    }
+    sum
+}
+
+/// Bins on either side that decide whether a frame holds a broadband onset.
+priv const REACH: u64 = 16
+
+/// Ephraim and Malah (1984), decision-directed prior SNR, with a Wiener gain.
+/// A gain floor and smoothing across neighbours limit isolated ringing bins. Where the
+/// neighbourhood jumps above its own recent level, the current frame counts for more, so
+/// onsets pass while hiss that only drifts above the profile does not.
+priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut recent: [f64], mut ratios: [f64], mut gain: [f32]) {
+    for k in 0..noise.len() {
+        ratios[k] = if noise[k] <= 1.0e-20 { 1.0 } else { (power(left, k) + power(right, k)) / noise[k] }
+    }
+    let sum: f64 = 0.0
+    // Capped so that one loud tone cannot open the bins around it.
+    for k in 0..REACH { sum += std.f64.min(ratios[k], 4.0) }
+    for k in 0..noise.len() {
+        if k + REACH < noise.len() { sum += std.f64.min(ratios[k + REACH], 4.0) }
+        if k > REACH { sum -= std.f64.min(ratios[k - REACH - 1], 4.0) }
+        let bins = std.num.min(k + REACH + 1, noise.len()) - std.num.max(k, REACH) + REACH
+        if noise[k] <= 1.0e-20 {
+            gain[k] = 1.0
+            continue
+        }
+        let ratio = ratios[k]
+        let around = sum / bins.to_f64()
+        let onset = std.f64.clamp(around - recent[k] - 0.75, 0.0, 1.0)
+        // Falls at once but rises slowly, so a burst barely moves it. The profile itself is 1.
+        recent[k] = std.f64.clamp(around, 1.0, recent[k] + 0.05)
+        let weight = std.f64.max(0.05, onset)
+        // In an onset, chance dips between the bins are part of it.
+        let now = std.f64.max(std.f64.max(ratio, onset * around) - 1.0, 0.0)
+        let snr = (1.0 - weight) * prior[k] + weight * now
+        let g = std.f64.max(0.16, snr / (snr + 1.0))
+        prior[k] = g * g * ratio
+        gain[k] = g.to_f32()
+    }
+}
+
+priv fn synthesise(mut bins: Spectrum, mut out: [f32], window: [f32], gain: [f32], mix: f32, skip: u64) {
+    let n = window.len()
+    for i in 0..n {
+        let k = std.num.min(i, n - i)
+        let a = gain[if k == 0 { k } else { k - 1 }]
+        let b = gain[std.num.min(k + 1, n / 2)]
+        let g = 1.0 + mix * (0.125 * (a + b) + 0.75 * gain[k] - 1.0)
+        bins.re[i] *= g
+        bins.im[i] *= g
+    }
+    audio.ifft_radix2_inplace(mut bins.re, mut bins.im, n)
+    for i in skip..std.num.min(n, skip + out.len()) {
+        out[i - skip] = clean(out[i - skip] + bins.re[i] * window[i])
+    }
+}
+
+/// Learns a selected noise-only span, or the quietest steady quarter second, then filters with one
+/// FFT of lookahead. Without a selection or such a stretch the take comes back unchanged.
+pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
+    if bypass(s, edit) { return s.clone() }
+    let n: u64 = 256
+    while n * 50 < s.rate { n *= 2 }
+    let hop = n / 2
+    let window = sine(n)
+    let span = if selected is .Some(chosen) { chosen } else if quietest(s, window) is .Some(found) { found } else { return copy_audio(s) }
+    let noise = profile(s, span, window)
+    if !noise.any({ x => x > 0.0 }) { return copy_audio(s) }
+    let stereo = !s.right.is_empty()
+    let left = spectrum(n)
+    let right = spectrum(if stereo { n } else { 0 })
+    let gain = Vec.filled<f32>(hop + 1, 0.0)
+    let prior = Vec.filled<f64>(hop + 1, 0.0)
+    let recent = Vec.filled<f64>(hop + 1, 1.0)
+    let ratios = prior.clone()
+    let out = Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
+    let mix = std.f32.min(edit.amount, 1.0)
+    // Sine windows overlap at half length. Their squares add to one, including at both ends.
+    let centre: u64 = 0
+    let at: u64 = 0
+    while at < s.left.len() {
+        at = block_end(at, edit.chunk, s.left.len())
+        while centre < at || (at == s.left.len() && centre < at + hop) {
+            let skip = if centre == 0 { hop } else { 0 }
+            let start = centre + skip - hop
+            analyse(mut left, s.left[start..], window, skip)
+            if stereo { analyse(mut right, s.right[start..], window, skip) }
+            mask(left, right, noise, mut prior, mut recent, mut ratios, mut gain)
+            synthesise(mut left, mut out.left[start..], window, gain, mix, skip)
+            if stereo { synthesise(mut right, mut out.right[start..], window, gain, mix, skip) }
+            centre += hop
+        }
+    }
+    out
+}

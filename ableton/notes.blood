@@ -69,19 +69,32 @@ pub fn Reader.note_track(mut r: Reader, mut track: Track, node: u32, events: u32
 
 pub fn Reader.notes(r: Reader, clip: u32, mut notes: Vec<Note>) {
     let windows = r.windows(clip)
+    for n in r.note_events(clip) {
+        if n.off { continue }
+        for w in windows {
+            if n.start < w.from || n.start >= w.from + w.length || notes.len() >= MAX_NOTES { continue }
+            let length = std.f64.min(n.length, w.from + w.length - n.start)
+            notes.push(Note { start: w.start + n.start - w.from, length, key: n.key, velocity: n.velocity })
+        }
+    }
+}
+
+// Every note of a clip as the set holds it, key by key.
+pub fn Reader.note_events(r: Reader, clip: u32) -> Vec<NoteEvent> {
+    let made: Vec<NoteEvent> = []
     for k in r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack") {
         let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
         for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
-            if r.doc.attr(n, "IsEnabled") == "false" { continue }
-            let at = number(r.doc.attr(n, "Time")) ?? 0.0
-            let length = number(r.doc.attr(n, "Duration")) ?? 0.0
-            let velocity = std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
-            for w in windows {
-                if at < w.from || at >= w.from + w.length || notes.len() >= 200000 { continue }
-                notes.push(Note { start: w.start + at - w.from, length: std.f64.min(length, w.from + w.length - at), key, velocity })
-            }
+            made.push(NoteEvent {
+                start: number(r.doc.attr(n, "Time")) ?? 0.0, length: number(r.doc.attr(n, "Duration")) ?? 0.0, key
+                velocity: std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
+                release: std.f64.clamp(number(r.doc.attr(n, "OffVelocity")) ?? 64.0, 0.0, 127.0)
+                chance: std.f64.clamp(number(r.doc.attr(n, "Probability")) ?? 1.0, 0.0, 1.0)
+                off: r.doc.attr(n, "IsEnabled") == "false"
+            })
         }
     }
+    made
 }
 
 // `.None` for any instrument other than one with a single recording that is not sliced, reversed or warped.
@@ -92,23 +105,16 @@ pub fn Reader.player(mut r: Reader, device: u32) -> Option<Player> {
     if parts.len() != 1 || mode > 1.0 || r.doc.on(device, "Player/Reverse/Manual") { return .None }
     let part = parts[0]
     if r.doc.on(part, "SampleWarpProperties/IsWarped") { return .None }
-    let sample = r.doc.child(part, "SampleRef")
-    let file = r.file(sample)?
-    let rate = r.doc.num(sample, "DefaultSampleRate") ?? 48000.0
-    let seconds = r.set.files[file].seconds
-    let from = std.f64.clamp((r.doc.num(part, "SampleStart") ?? 0.0) / rate, 0.0, seconds)
-    let to = std.f64.clamp((r.doc.num(part, "SampleEnd") ?? 0.0) / rate, from, seconds)
-    let cents = (r.doc.num(device, "Pitch/TransposeFine/Manual") ?? 0.0) + (r.doc.num(part, "Detune") ?? 0.0)
-    let tuning = (r.doc.num(device, "Pitch/TransposeKey/Manual") ?? 0.0) + cents / 100.0 - (r.doc.num(part, "RootKey") ?? 60.0)
-    // This volume is in decibels, unlike those of tracks and clips.
-    let level = std.f64.clamp(r.doc.num(device, "VolumeAndPan/Volume/Manual") ?? 0.0, -60.0, 36.0)
+    let file = r.file(r.doc.child(part, "SampleRef"))?
+    let (from, to) = r.span(part, r.set.files[file].seconds)
+    let tuning = r.transpose(device, part) - (r.doc.num(part, "RootKey") ?? 60.0)
     let volume = r.doc.num(part, "Volume") ?? 1.0
     .Some(Player {
         file, from, to
         tuning: std.f64.clamp(tuning, -200.0, 100.0)
-        gain: std.f64.exp2(level / 6.020599913279624) * volume
+        gain: r.level(device) * volume
         velocity: std.f64.clamp(r.doc.num(device, "VolumeAndPan/VolumeVelScale/Manual") ?? 0.0, 0.0, 1.0)
-        release: std.f64.clamp(r.doc.num(device, "VolumeAndPan/Envelope/ReleaseTime/Manual") ?? 0.0, 0.0, 60000.0) / 1000.0
+        release: r.time(r.doc.find(device, "VolumeAndPan/Envelope"), "ReleaseTime")
         whole: mode == 1.0
     })
 }

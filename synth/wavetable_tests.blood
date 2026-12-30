@@ -1,0 +1,162 @@
+namespace synth
+
+priv fn table_tone(bank: WaveBank, table: f64, pos: f64, warp: f64, hz: f64) -> Vec<f32> {
+    let o = WaveOsc {}
+    aim_wave(mut o, bank, table, pos, warp, hz / 48_000.0, true)
+    let out: Vec<f32> = Vec.with_capacity(16_384)
+    for _ in 0..16_384 { out.push(next_wave(mut o)) }
+    out
+}
+
+test "wavetable aliases stay below -80 dB through C8 at 48 kHz" {
+    let bank = new_wave_bank()
+    let worst = -200.0
+    for table in 0..20u64 {
+        for key in [45.0f64, 72.0, 84.0, 96.0, 100.0, 103.0, 108.0] {
+            let hz = hertz(key)
+            for warp in [0.0f64, 1.0, 2.0] {
+                let xs = table_tone(bank, table.to_f64(), 1.0, warp, hz)
+                assert peak(xs) > 0.01
+                let stray = worst_stray(xs, hz, 48_000.0, 24_000.0)
+                worst = std.num.max(worst, stray)
+            }
+        }
+    }
+    assert worst < -80.0
+}
+
+test "wavetable sweeps interpolate across cycle boundaries" {
+    let bank = new_wave_bank()
+    for table in 0..20u64 {
+        for other in 0..table { assert bank.cycles[table] != bank.cycles[other] }
+        let first = table_tone(bank, table.to_f64(), 0.0, 0.0, 440.0)
+        let last = table_tone(bank, table.to_f64(), 1.0, 0.0, 440.0)
+        assert first != last
+        let o = WaveOsc {}
+        let samples: Vec<f32> = []
+        for tick in 0..120u64 {
+            let position = tick.to_f64() / 119.0
+            aim_wave(mut o, bank, table.to_f64(), position, 0.0, 55.0 / 48_000.0, tick == 0)
+            for _ in 0..TICK { samples.push(next_wave(mut o)) }
+        }
+        assert largest_step(samples) < 0.08
+    }
+}
+
+test "wavetable recording follows the changing harmonics of a mono sound" {
+    let bank = new_wave_bank()
+    let recording = sine(240.0, 48_000.0, 800, 0.7)
+    for k in 400..800u64 { recording[k] = 0.3 + 0.5 * std.f64.cos(std.f64.TAU * k.to_f64() / 100.0).to_f32() }
+    assert record_cycles(mut bank, recording, 200)
+    for frame in 0..3u64 {
+        let out = table_tone(bank, 20.0, frame.to_f64() / 2.0, 0.0, 440.0)
+        let level = frame.to_f64() / 2.0
+        assert (level_at(out, 440.0, 48_000.0) - (1.0 - level)).abs() < 0.0001
+        assert (level_at(out, 880.0, 48_000.0) - level).abs() < 0.0001
+    }
+    assert !record_cycles(mut bank, recording, 0)
+    assert !record_cycles(mut bank, recording, std.u64.MAX)
+    assert !record_cycles(mut bank, recording, 801)
+    recording[600] = std.f32.NAN
+    assert !record_cycles(mut bank, recording, 200)
+    assert level_at(table_tone(bank, 20.0, 1.0, 0.0, 440.0), 880.0, 48_000.0) > 0.99
+}
+
+test "wavetable pitch jumps leave no old harmonics above Nyquist" {
+    let bank = new_wave_bank()
+    let o = WaveOsc {}
+    aim_wave(mut o, bank, 0.0, 1.0, 0.0, 0.001, true)
+    for _ in 0..TICK { let _ = next_wave(mut o) }
+    aim_wave(mut o, bank, 0.0, 1.0, 0.0, 0.5, false)
+    for _ in 0..TICK { assert next_wave(mut o) == 0.0 }
+}
+
+test "wavetable conversion handles DC and very large samples" {
+    let bank = new_wave_bank()
+    assert record_cycles(mut bank, [0.7, 0.7, 0.7, 0.7], 4)
+    assert peak(table_tone(bank, 20.0, 0.0, 0.0, 440.0)) == 0.0
+    let x = std.f32.MAX
+    assert record_cycles(mut bank, [x, 0.0, -x, 0.0], 4)
+    let out = table_tone(bank, 20.0, 0.0, 0.0, 440.0)
+    assert (level_at(out, 440.0, 48_000.0) - 1.0).abs() < 0.0001
+}
+
+test "an imported cycle plays at the selected pitch and cannot be changed during a note" {
+    let i = pure(WAVETABLE)
+    let recording = sine(480.0, 48_000.0, 200, 0.5)
+    assert i.record_wavetable(recording, 200)
+    assert i.note_on(69, 1.0)
+    assert !i.record_wavetable(recording, 100)
+    let xs = play(mut i, [], 9600)
+    assert level_at(xs, 880.0, 48_000.0) > 0.95
+    assert level_at(xs, 440.0, 48_000.0) < 0.001
+    i.silence()
+    let _ = play(mut i, [], 300)
+    // Only Nyquist energy. Never turn the round-off in the retained bins into a tone.
+    let alternating: [f32; 64] = [1.0; 64]
+    for k in 0..32u64 { alternating[2 * k] = -1.0 }
+    assert i.record_wavetable(alternating, 64)
+    assert i.note_on(69, 1.0)
+    assert peak(play(mut i, [], 4096)) == 0.0
+}
+
+test "both oscillators and the sub can sound at independent pitches" {
+    let i = pure(WAVETABLE)
+    set_all(mut i, [
+        (catalog.WT_TABLE_B, 20.0), (catalog.WT_TUNE_B, 700.0), (catalog.WT_MIX, 0.5), (catalog.WT_SUB, 0.4),
+    ])
+    assert i.note_on(69, 1.0)
+    let xs = play(mut i, [], 9600)
+    for hz in [220.0f64, 440.0, hertz(76.0)] { assert level_at(xs, hz, 48_000.0) > 0.35 }
+}
+
+priv fn routed_level(source: u32, tempo: f64, sync: f64) -> Vec<f32> {
+    let i = pure(WAVETABLE)
+    set_all(mut i, [
+        (catalog.WT_LEVEL, 0.5), (catalog.WT_SOURCE, source.to_f64()),
+        (catalog.WT_DESTINATION, catalog.WT_LEVEL.to_f64()), (catalog.WT_AMOUNT, 0.4),
+        (catalog.WT_BPM, tempo), (catalog.WT_SYNC, sync), (catalog.WT_SYNC_2, sync), (catalog.WT_SYNC_3, sync),
+        (catalog.WT_RATE, 2.0), (catalog.WT_RATE_2, 2.0), (catalog.WT_RATE_3, 2.0),
+        (catalog.WT_ATTACK_3, 0.01), (catalog.WT_SUSTAIN_2, 1.0), (catalog.WT_SUSTAIN_3, 1.0),
+    ])
+    assert i.note_on(69, 1.0)
+    play(mut i, [], 24000)
+}
+
+test "all six sources can drive level and all three LFOs follow the tempo" {
+    for source in 0..3u32 {
+        let xs = routed_level(source, 120.0, 0.0)
+        assert level_at(xs, 440.0, 48_000.0) > 0.89
+    }
+    for source in 3..6u32 {
+        let free = routed_level(source, 80.0, 0.0)
+        // One beat at 120 or half a beat at 60 has the same duration as a 2 Hz cycle.
+        assert free == routed_level(source, 120.0, 4.0)
+        assert free == routed_level(source, 60.0, 3.0)
+        assert peak(free[5000..7000]) > 0.88
+        assert peak(free[17000..19000]) < 0.13
+        assert free != routed_level(source, 60.0, 4.0)
+    }
+}
+
+/// Measure the held chord and its release separately for all five banks.
+priv fn check_sounds(start: u32, end: u32) {
+    for index in start..end {
+        let .Some(preset) = catalog.preset(WAVETABLE, index) else { assert false; return }
+        let i = make(WAVETABLE, 48_000.0)
+        for k in 0..preset.values.len() { assert i.set(k.to_u32(), preset.values[k]) }
+        for key in [48u32, 52, 55, 60] { assert i.note_on(key, 1.0) }
+        let chord = play(mut i, [], 48_000)
+        assert peak(chord) > 0.05 && peak(chord) < 1.0
+        i.release_all()
+        let tail = play(mut i, [], 4 * 48_000)
+        assert peak(tail) < 1.0 && !i.active()
+        assert tail[tail.len() - 1] == 0.0
+    }
+}
+
+test "wavetable bass sounds have headroom and release" { check_sounds(0, 6) }
+test "wavetable keys have headroom and release" { check_sounds(6, 12) }
+test "wavetable leads have headroom and release" { check_sounds(12, 18) }
+test "wavetable pads have headroom and release" { check_sounds(18, 24) }
+test "rhythmic wavetable sounds have headroom and release" { check_sounds(24, catalog.preset_count(WAVETABLE)) }

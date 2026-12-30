@@ -199,6 +199,27 @@ pub fn app_cursor(handle: u64) -> u32 {
     s.model.cursor()
 }
 
+/// The selected file, or zero. The host loads it only when the selection changes.
+@export("app_preview_sample")
+pub fn app_preview_sample(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.preview.sample
+}
+
+/// Reports the position in seconds of the current preview. Late reports for another file are ignored.
+@export("app_preview_state")
+pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if id == 0 || id != s.model.preview.sample || !position.is_finite() || position < 0.0 { return }
+    if s.model.song.sample(id) is .Some(x) {
+        s.model.preview.position = std.f64.min(position, x.seconds())
+        s.model.preview.playing = playing
+        s.model.stale = true
+    }
+}
+
 /// Tells the export dialog which compressed formats this browser can write: bit 0 Opus, bit 1 AAC.
 @export("app_export_formats")
 pub fn app_export_formats(handle: u64, mask: u32) {
@@ -238,4 +259,3 @@ pub fn app_export_state(
     let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
     s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
 }
-

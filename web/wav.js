@@ -1,13 +1,15 @@
 // Rendering, resampling, measuring and encoding audio exports (WAV 16/24/32f, FLAC, Opus, AAC).
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
-import { breathe, chunks, lend, mixPlan, planSamples, planSeconds, pull } from './wasm.js'
+import { alloc, breathe, chunks, lend, mixPlan, planSamples, planSeconds, pull } from './wasm.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
 const BLOCKS_PER_SLICE = 16
 const HEADER_PCM_BYTES = 44
 const HEADER_FLOAT_BYTES = 58
+// -100 dB. What rings on below this is cut from the end of a whole-song export.
+const SILENCE = 1e-5
 const MAX_WAV_BYTES = 0xffffffff
 const MAX_WAV24_FRAMES = Math.floor((MAX_WAV_BYTES - HEADER_PCM_BYTES) / 6)
 // Safety cap for non-WAV in-memory exports (about 4 hours at 48 kHz) and loop tail wraparound (5 minutes).
@@ -15,11 +17,18 @@ const MAX_EXPORT_FRAMES = 48000 * 3600 * 4
 const MAX_TAIL_SECONDS = 300
 const HEADER_WORDS = 20
 const TRACK_WORDS = 6
+const DEVICE_WORDS = 6
+const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const SINC_HALF = 32
 const SINC_TAPS = SINC_HALF * 2
 const SINC_PHASES = 1024
+const DITHER_SEED = 0x9e3779b9n
 const PREFS_KEY = 'bloodline.export'
+
+function clipsAt(plan) {
+  return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10] + plan[11] + plan[12] * SEND_WORDS
+}
 
 /** Matches `to_frame` in engine/plan.blood so range cut-offs land on the engine's exact clip frames. */
 function toFrame(seconds, rate) {
@@ -30,7 +39,7 @@ function clean(value) {
   return Number.isFinite(value) ? value : 0
 }
 
-/** Deterministic triangular (TPDF) dither in (-1, 1) LSB. */
+/** Deterministic triangular (TPDF) dither fallback in (-1, 1) LSB when `convert.Dither` is not passed. */
 function makeDither(seed = 0x9e3779b9) {
   let state = seed >>> 0
   const uniform = () => {
@@ -42,12 +51,44 @@ function makeDither(seed = 0x9e3779b9) {
   return () => uniform() - uniform()
 }
 
+/** Streaming `convert.Dither` session backed by `engine.wasm`'s `bl_dither_*` exports. */
+function openDither(x, rate, bits, maxBlock, mode = 1, seed = DITHER_SEED) {
+  const handle = x.bl_dither_open(rate, bits, mode, seed)
+  if (!handle) throw Error(`The ditherer refused ${rate} Hz at ${bits} bits`)
+  const bytes = maxBlock * 4
+  const inLPtr = alloc(x, bytes)
+  const inRPtr = alloc(x, bytes)
+  const outLPtr = alloc(x, bytes)
+  const outRPtr = alloc(x, bytes)
+  return {
+    process(left, right, gain) {
+      const n = left.length
+      const inL = new Float32Array(x.memory.buffer, inLPtr, n)
+      const inR = new Float32Array(x.memory.buffer, inRPtr, n)
+      for (let i = 0; i < n; i++) {
+        inL[i] = clean(left[i]) * gain
+        inR[i] = clean(right[i]) * gain
+      }
+      const res = x.bl_dither_process(handle, inLPtr, n, inRPtr, n, outLPtr, n, outRPtr, n)
+      if (res < 0) throw Error('The ditherer refused an audio block')
+      return [new Int32Array(x.memory.buffer, outLPtr, n), new Int32Array(x.memory.buffer, outRPtr, n)]
+    },
+    close() {
+      x.blood_free(inLPtr, bytes)
+      x.blood_free(inRPtr, bytes)
+      x.blood_free(outLPtr, bytes)
+      x.blood_free(outRPtr, bytes)
+      x.bl_dither_close(handle)
+    },
+  }
+}
+
 /** Copies a plan with metronome and loop off, removing clips that start at or after the range end. */
 function rangePlan(plan, endSec, endFrame, rate) {
   const words = mixPlan(plan)
-  const tracks = words[8]
   const clipCount = words[15]
-  const clipStart = HEADER_WORDS + tracks * TRACK_WORDS
+  const clipStart = clipsAt(words)
+  const afterClips = words.subarray(clipStart + clipCount * CLIP_WORDS)
   const cutoffFrame = Math.min(endFrame, toFrame(endSec, rate))
   const kept = []
   let tailEndFrame = endFrame
@@ -60,20 +101,29 @@ function rangePlan(plan, endSec, endFrame, rate) {
     tailEndFrame = Math.max(tailEndFrame, toFrame(startSec + durSec, rate))
   }
   if (kept.length === clipCount) return { plan: words, tailFrames: Math.max(0, tailEndFrame - endFrame) }
-  const out = new Float64Array(clipStart + kept.length * CLIP_WORDS + tracks)
+  const out = new Float64Array(clipStart + kept.length * CLIP_WORDS + afterClips.length)
   out.set(words.subarray(0, clipStart), 0)
   out[15] = kept.length
   for (let i = 0; i < kept.length; i++) out.set(kept[i], clipStart + i * CLIP_WORDS)
+  out.set(afterClips, clipStart + kept.length * CLIP_WORDS)
   return { plan: out, tailFrames: Math.max(0, tailEndFrame - endFrame) }
 }
 
 /**
- * Renders a whole arrangement or a chosen range. The engine must already hold its samples.
- * Calling `renderMix(engine, plan, rate)` with no options keeps the exact whole-song WAV behaviour.
+ * Renders a whole arrangement (letting effects ring out) or a chosen range. The engine must already hold its samples.
+ * Calling `renderMix(engine, plan, rate)` with no options matches whole-song export bit for bit.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
   const songEnd = planSeconds(plan)
-  const { startSec = 0, endSec = songEnd, foldTail = false, maxFrames = MAX_WAV24_FRAMES, onProgress, signal } = options
+  const {
+    startSec = 0,
+    endSec = songEnd,
+    ringOut = options.endSec === undefined && !options.foldTail,
+    foldTail = false,
+    maxFrames = MAX_WAV24_FRAMES,
+    onProgress,
+    signal,
+  } = options
   signal?.throwIfAborted()
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) {
     throw Error('There is nothing to export yet')
@@ -98,28 +148,54 @@ export async function renderMix(engine, plan, rate, options = {}) {
 
   const blocks = []
   let peak = 0
-  const totalFrames = frames + tailFrames
-  let rendered = 0
-  for (let at = 0; at < frames; at += BLOCK) {
+  let length = 0
+  // The end of the clips, or of the last sound after them when letting effects ring out.
+  let end = frames
+  const expectedTotal = frames + tailFrames
+
+  async function add(size) {
     signal?.throwIfAborted()
-    const n = Math.min(BLOCK, frames - at)
-    engine.render(n)
+    engine.render(size)
     const block = [engine.left.slice(), engine.right.slice()]
-    for (const data of block) for (const value of data) peak = Math.max(peak, Math.abs(value))
+    for (const data of block) {
+      for (let i = 0; i < size; i++) {
+        const level = Math.abs(data[i])
+        peak = Math.max(peak, level)
+        if (ringOut && level > SILENCE) end = Math.max(end, length + i + 1)
+      }
+    }
     blocks.push(block)
-    rendered += n
+    length += size
     if (blocks.length % BLOCKS_PER_SLICE === 0) {
-      onProgress?.(rendered / totalFrames)
+      onProgress?.(Math.min(0.99, length / Math.max(1, expectedTotal)))
       await breathe()
       signal?.throwIfAborted()
     }
   }
 
-  if (foldTail && tailFrames > 0) {
+  while (length < frames) await add(Math.min(BLOCK, frames - length))
+
+  if (ringOut && !foldTail) {
+    engine.x.bl_stop(engine.handle)
+    while (engine.x.bl_ringing?.(engine.handle) && length < maxFrames) await add(Math.min(BLOCK, maxFrames - length))
+    while (length > end) {
+      const last = blocks.pop()
+      length -= last[0].length
+      if (length < end) {
+        blocks.push(last.map((data) => data.slice(0, end - length)))
+        break
+      }
+    }
+    onProgress?.(1)
+    return { blocks, frames: end, peak }
+  }
+
+  if (foldTail) {
+    const maxTail = Math.round(MAX_TAIL_SECONDS * rate)
+    let k = 0
     let sliceCount = 0
-    for (let k = 0; k < tailFrames; k += BLOCK) {
+    const foldBlock = async (n) => {
       signal?.throwIfAborted()
-      const n = Math.min(BLOCK, tailFrames - k)
       engine.render(n)
       const left = engine.left
       const right = engine.right
@@ -130,17 +206,20 @@ export async function renderMix(engine, plan, rate, options = {}) {
         blocks[bi][0][fi] += left[i]
         blocks[bi][1][fi] += right[i]
       }
-      rendered += n
+      k += n
       if (++sliceCount % BLOCKS_PER_SLICE === 0) {
-        onProgress?.(rendered / totalFrames)
+        onProgress?.(Math.min(0.99, (frames + k) / Math.max(1, expectedTotal)))
         await breathe()
         signal?.throwIfAborted()
       }
     }
-    peak = 0
-    for (const [left, right] of blocks) {
-      for (let i = 0; i < left.length; i++) {
-        peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]))
+    while (k < tailFrames) await foldBlock(Math.min(BLOCK, tailFrames - k))
+    engine.x.bl_stop(engine.handle)
+    while (engine.x.bl_ringing?.(engine.handle) && k < maxTail) await foldBlock(Math.min(BLOCK, maxTail - k))
+    if (k > 0) {
+      peak = 0
+      for (const [left, right] of blocks) {
+        for (let i = 0; i < left.length; i++) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]))
       }
     }
   }
@@ -414,7 +493,7 @@ export function measureAudio(mix, rate, gain = 1) {
  * With default options (24-bit, normalize off), output matches the original `encodeWav` bit for bit.
  */
 export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
-  const { bits = 24, normalize = false, targetDb = -1, dither = true, onProgress, signal } = options
+  const { bits = 24, normalize = false, targetDb = -1, dither = true, wasm = null, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24 && bits !== 32) throw Error(`Unsupported WAV bit depth: ${bits}`)
   const frameBytes = 2 * (bits / 8)
@@ -477,27 +556,45 @@ export async function encodeWav({ blocks, frames, peak }, rate, options = {}) {
       }
     }
   } else if (bits === 16) {
+    const maxBlock = blocks.reduce((m, [l]) => Math.max(m, l.length), 1)
+    const ditherer = wasm?.bl_dither_open ? openDither(wasm, rate, 16, maxBlock, dither ? 1 : 0) : null
     const scale = 32767 * gain
     const nextDither = dither ? makeDither() : () => 0
-    for (let bi = 0; bi < blocks.length; bi++) {
-      signal?.throwIfAborted()
-      const [left, right] = blocks[bi]
-      const bytes = new Uint8Array(left.length * 4)
-      let to = 0
-      for (let i = 0; i < left.length; i++) {
-        for (const value of [left[i], right[i]]) {
-          const raw = Math.round(clean(value) * scale + nextDither())
-          const word = raw < -32768 ? -32768 : raw > 32767 ? 32767 : raw
-          bytes[to++] = word
-          bytes[to++] = word >> 8
+    try {
+      for (let bi = 0; bi < blocks.length; bi++) {
+        signal?.throwIfAborted()
+        const [left, right] = blocks[bi]
+        const bytes = new Uint8Array(left.length * 4)
+        let to = 0
+        if (ditherer) {
+          const [qL, qR] = ditherer.process(left, right, gain)
+          for (let i = 0; i < left.length; i++) {
+            const l = qL[i]
+            const r = qR[i]
+            bytes[to++] = l
+            bytes[to++] = l >> 8
+            bytes[to++] = r
+            bytes[to++] = r >> 8
+          }
+        } else {
+          for (let i = 0; i < left.length; i++) {
+            for (const value of [left[i], right[i]]) {
+              const raw = Math.round(clean(value) * scale + nextDither())
+              const word = raw < -32768 ? -32768 : raw > 32767 ? 32767 : raw
+              bytes[to++] = word
+              bytes[to++] = word >> 8
+            }
+          }
+        }
+        parts.push(bytes)
+        if (parts.length % BLOCKS_PER_SLICE === 0) {
+          onProgress?.((bi + 1) / totalBlocks)
+          await breathe()
+          signal?.throwIfAborted()
         }
       }
-      parts.push(bytes)
-      if (parts.length % BLOCKS_PER_SLICE === 0) {
-        onProgress?.((bi + 1) / totalBlocks)
-        await breathe()
-        signal?.throwIfAborted()
-      }
+    } finally {
+      ditherer?.close()
     }
   } else {
     // 32-bit IEEE float stereo WAV.
@@ -570,13 +667,15 @@ function headerFloat(frames, rate) {
   return new Uint8Array(view.buffer)
 }
 
-/** Encodes a stereo mix to FLAC (16-bit with TPDF dither, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
+/** Encodes a stereo mix to FLAC (16-bit with `convert.Dither`, or 24-bit) using `engine.wasm`'s `bl_flac_*` exports. */
 export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
   const { bits = 24, normalize = false, targetDb = -1, dither = true, onProgress, signal } = options
   signal?.throwIfAborted()
   if (bits !== 16 && bits !== 24) throw Error(`Unsupported FLAC bit depth: ${bits}`)
   const handle = x.bl_flac_open(rate, 2, bits)
   if (!handle) throw Error(`The FLAC encoder refused ${rate} Hz at ${bits} bits`)
+  const maxBlock = blocks.reduce((m, [l]) => Math.max(m, l.length), 1)
+  const ditherer = bits === 16 && x.bl_dither_open ? openDither(x, rate, 16, maxBlock, dither ? 1 : 0) : null
   try {
     const gain = exportGain(peak, { format: 'flac', bits, normalize, targetDb })
     const top = bits === 16 ? 32767 : 0x7fffff
@@ -591,11 +690,19 @@ export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
       const [left, right] = blocks[bi]
       const interleaved = new Int32Array(left.length * 2)
       let to = 0
-      for (let i = 0; i < left.length; i++) {
-        const lRaw = Math.round(clean(left[i]) * scale + nextDither())
-        interleaved[to++] = lRaw < min ? min : lRaw > top ? top : lRaw
-        const rRaw = Math.round(clean(right[i]) * scale + nextDither())
-        interleaved[to++] = rRaw < min ? min : rRaw > top ? top : rRaw
+      if (ditherer) {
+        const [qL, qR] = ditherer.process(left, right, gain)
+        for (let i = 0; i < left.length; i++) {
+          interleaved[to++] = qL[i]
+          interleaved[to++] = qR[i]
+        }
+      } else {
+        for (let i = 0; i < left.length; i++) {
+          const lRaw = Math.round(clean(left[i]) * scale + nextDither())
+          interleaved[to++] = lRaw < min ? min : lRaw > top ? top : lRaw
+          const rRaw = Math.round(clean(right[i]) * scale + nextDither())
+          interleaved[to++] = rRaw < min ? min : rRaw > top ? top : rRaw
+        }
       }
       const ok = lend(x, [interleaved], (ptr, length) => x.bl_flac_write(handle, ptr, length))
       if (!ok) throw Error('The FLAC encoder refused an audio block')
@@ -617,6 +724,7 @@ export async function encodeFlac(x, { blocks, peak }, rate, options = {}) {
     onProgress?.(1)
     return parts
   } finally {
+    ditherer?.close()
     x.bl_flac_close(handle)
   }
 }
@@ -718,17 +826,19 @@ export async function exportMix({
 
     onProgress(0.05, 'Rendering…')
     const maxFrames = format === 'wav' ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES)) / (2 * (bits / 8))) : MAX_EXPORT_FRAMES
-    const targetFrames = Math.max(1, Math.round((endSec - startSec) * targetRate))
-    if (targetFrames > maxFrames) throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
+    const baseTargetFrames = Math.max(1, Math.round((endSec - startSec) * targetRate))
+    if (baseTargetFrames > maxFrames) throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
     const rendered = await renderMix(engine, plan, projectRate, {
       startSec,
       endSec,
+      ringOut: range === 'song',
       foldTail,
       maxFrames: Math.max(maxFrames, Math.ceil((maxFrames * projectRate) / targetRate) + 1),
       onProgress: (p) => onProgress(0.05 + p * 0.45, 'Rendering…'),
       signal,
     })
 
+    const targetFrames = range === 'song' ? Math.max(1, Math.round((rendered.frames * targetRate) / projectRate)) : baseTargetFrames
     let prepared = rendered
     if (projectRate !== targetRate || (foldTail && rendered.frames !== targetFrames)) {
       onProgress(0.5, 'Resampling…')
@@ -750,6 +860,7 @@ export async function exportMix({
         bits,
         normalize,
         targetDb,
+        wasm: engine.x,
         onProgress: (p) => onProgress(0.65 + p * 0.35, 'Encoding WAV…'),
         signal,
       })

@@ -52,7 +52,19 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
     e.play(at_s)
 }
 
-/// Stops after a short fade.
+/// Click before playback and return the number of frames to wait, or zero on failure.
+@export("bl_count_in")
+pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.count_in(at_s, beats)
+}
+
+/// Frames from the timeline to output. The delay of a limiter is not made up for yet.
+@export("bl_latency")
+pub fn bl_latency(_handle: u64) -> u32 { 0 }
+
+/// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
@@ -91,6 +103,14 @@ pub fn bl_playing(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.is_playing()
+}
+
+/// Whether effects still sound after a stop.
+@export("bl_ringing")
+pub fn bl_ringing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_ringing()
 }
 
 /// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.
@@ -208,4 +228,30 @@ pub fn bl_flac_header(handle: u64, mut out: [u8]) -> u32 {
 /// Frees a FLAC encoder and its buffer.
 @export("bl_flac_close")
 pub fn bl_flac_close(handle: u64) -> bool { std.hot.try_box_drop<FlacState>(handle) }
+
+/// Opens a streaming `convert.Dither` for 16 or 24 bits (mode 0 round, 1 triangular, 2 shaped); 0 on failure.
+@export("bl_dither_open")
+pub fn bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64 {
+    let m: convert.DitherMode = match mode {
+        0 => .Round
+        1 => .Triangular
+        2 => .Shaped
+        _ => return 0
+    }
+    let .Some(d) = convert.Dither.new(rate, bits, m, seed) else { return 0 }
+    std.hot.box_new<convert.Dither>(move d)
+}
+
+/// Quantises float blocks into signed integers; returns -1 on bad handle or lengths, else frames beyond ±1.0.
+@export("bl_dither_process")
+pub fn bl_dither_process(handle: u64, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<convert.Dither>(handle) else { return -1 }
+    defer { std.hot.box_put<convert.Dither>(handle, move d) }
+    let .Some(clipped) = d.process(left, right, mut out_l, mut out_r) else { return -1 }
+    std.num.min(clipped, std.i32.MAX.to_u64()).to_i32()
+}
+
+/// Frees a ditherer.
+@export("bl_dither_close")
+pub fn bl_dither_close(handle: u64) -> bool { std.hot.try_box_drop<convert.Dither>(handle) }
 

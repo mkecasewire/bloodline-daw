@@ -433,15 +433,16 @@ test('every lossless format (WAV 16, 24, 32-bit float and FLAC 16, 24-bit) reads
   assert.equal(hotOut.clippedDb, 0)
 })
 
-test('16-bit WAV and FLAC apply triangular dither on low-level audio', async () => {
+test('16-bit WAV and FLAC apply triangular dither from convert on low-level audio and preserve silence', async () => {
   // A -86 dBFS sine (amplitude ~1.6 LSB at 16 bits): TPDF dither adds noise floor and removes harmonic distortion.
   const n = 16384
   const amp = 1.6 / 32767
   const sine = Float32Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * 1000 * i) / RATE))
   const mix = { blocks: [[sine, sine]], frames: n, peak: amp }
+  const x = instantiate(engineModule)
 
-  const dithered = decodeWav(await encodeWav(mix, RATE, { bits: 16, dither: true }))
-  const undithered = decodeWav(await encodeWav(mix, RATE, { bits: 16, dither: false }))
+  const dithered = decodeWav(await encodeWav(mix, RATE, { bits: 16, dither: true, wasm: x }))
+  const undithered = decodeWav(await encodeWav(mix, RATE, { bits: 16, dither: false, wasm: x }))
   // Dithered output differs from plain rounding and stays within 1.5 LSB of the input.
   let diffs = 0
   let maxErr = 0
@@ -452,13 +453,21 @@ test('16-bit WAV and FLAC apply triangular dither on low-level audio', async () 
   assert.ok(diffs > n / 4)
   assert.ok(maxErr <= 1.55 / 32767)
 
-  // FLAC 16-bit uses the exact same deterministic TPDF dither as WAV 16-bit.
-  const x = instantiate(engineModule)
+  // FLAC 16-bit uses the exact same convert.Dither stream as WAV 16-bit.
   const flac16 = decodeFlac(await encodeFlac(x, mix, RATE, { bits: 16, dither: true }))
   for (let i = 0; i < n; i++) {
     assert.ok(Math.abs(flac16.left[i] - dithered.left[i]) < 1e-9)
     assert.ok(Math.abs(flac16.right[i] - dithered.right[i]) < 1e-9)
   }
+
+  // convert.Dither preserves digital silence as exact 0.
+  const zero = new Float32Array(256)
+  const silent = decodeWav(await encodeWav({ blocks: [[zero, zero]], frames: 256, peak: 0 }, RATE, { bits: 16, dither: true, wasm: x }))
+  assert.ok(silent.left.every((v) => v === 0) && silent.right.every((v) => v === 0))
+
+  // Standalone encodeWav without wasm still applies JS TPDF dither cleanly.
+  const jsDither = decodeWav(await encodeWav(mix, RATE, { bits: 16, dither: true }))
+  assert.ok(jsDither.left.some((v, i) => v !== undithered.left[i]))
 })
 
 test('Opus and AAC exports produce valid Ogg and M4A containers and respect normalisation', async (t) => {
@@ -748,6 +757,27 @@ test('bl_flac_* exports refuse every invalid argument without trapping', () => {
   assert.equal(x.bl_flac_header(h, 0, 0), 42)
   assert.equal(x.bl_flac_close(h), 1)
   assert.equal(x.bl_flac_close(h), 0)
+
+  // bl_dither_* refuses bad rates, bits, modes, handles, and mismatched lengths without trapping.
+  assert.equal(x.bl_dither_open(1000, 16, 1, 1n), 0n)
+  assert.equal(x.bl_dither_open(48000, 32, 1, 1n), 0n)
+  assert.equal(x.bl_dither_open(48000, 16, 9, 1n), 0n)
+  assert.equal(x.bl_dither_process(0n, 0, 0, 0, 0, 0, 0, 0, 0), -1)
+  assert.equal(x.bl_dither_close(0n), 0)
+  const dh = x.bl_dither_open(48000, 16, 1, 7n)
+  assert.notEqual(dh, 0n)
+  assert.equal(
+    lend(x, [Float32Array.of(0.5, 2.0), Float32Array.of(-0.5), new Int32Array(2), new Int32Array(2)],
+      (a, an, b, bn, c, cn, d, dn) => x.bl_dither_process(dh, a, an, b, bn, c, cn, d, dn)),
+    -1,
+  )
+  assert.equal(
+    lend(x, [Float32Array.of(0.5, 2.0), Float32Array.of(-0.5, NaN), new Int32Array(2), new Int32Array(2)],
+      (a, an, b, bn, c, cn, d, dn) => x.bl_dither_process(dh, a, an, b, bn, c, cn, d, dn)),
+    1,
+  )
+  assert.equal(x.bl_dither_close(dh), 1)
+  assert.equal(x.bl_dither_close(dh), 0)
 })
 
 test('progress increases to 1, cancellation stops cleanly, and preferences and filenames behave safely', async () => {

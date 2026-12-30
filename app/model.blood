@@ -23,7 +23,7 @@ pub enum Area {
 
 /// A value set by a slider.
 @derive(Copy, Eq)
-pub enum Knob { Master, Volume { id: u32 }, Pan { id: u32 } }
+pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 } }
 
 /// What a press took hold of, or what the pointer is over.
 @derive(Copy, Eq)
@@ -95,10 +95,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Export }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Export }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Track { id: u32 }, Clip { id: u32, field: ClipField } }
+pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -133,6 +133,14 @@ pub enum Msg {
     Undo
     Redo
     Split
+    Copy { cut: bool }
+    Paste
+    SelectAll
+    MoveSelection { direction: ui.KeyIn, fine: bool }
+    Join
+    Rename
+    Context { area: Area, x: f64, y: f64 }
+    MenuKey
     Duplicate
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
@@ -142,6 +150,10 @@ pub enum Msg {
     AddTrack
     Fold { id: u32 }
     AddFile { sample: u32 }
+    StepFile { down: bool }
+    TogglePreview
+    ToggleAuto
+    RemoveUnused
     DuplicateTrack { id: u32 }
     DeleteTrack { id: u32 }
     Colour { id: u32, colour: u32 }
@@ -193,6 +205,7 @@ pub struct Model {
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
+    pub preview: Preview = Preview {}
     pub files_of: Option<u64>
     pub files_top: u64
     pub filter: ui.TextField
@@ -200,6 +213,8 @@ pub struct Model {
     pub snapping: bool
     /// The start marker, in beats.
     pub marker: f64
+    /// Local to this project and independent of undo.
+    pub clipboard: Option<session.Clipboard> = .None
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
@@ -248,6 +263,8 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
+    m.clipboard = .None
     m.picked.clear()
     m.range = .None
     m.track = .None
