@@ -4,10 +4,31 @@ import { start } from './blood-ui/host.js'
 import { load } from './blood-ui/render.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createProblems } from './problems.js'
+import { createOutput } from './output.js'
+import { openSettings } from './settings.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, preview: 20, stopPreview: 21, previewVolume: 22, dropFile: 23 }
+const EFFECT = {
+  play: 1,
+  stop: 2,
+  seek: 3,
+  chooseFiles: 4,
+  exportWav: 5,
+  demo: 6,
+  newProject: 7,
+  chooseLiveSet: 11,
+  chooseAudioFolder: 12,
+  buildLiveSet: 13,
+  preview: 20,
+  stopPreview: 21,
+  previewVolume: 22,
+  dropFile: 23,
+  preferences: 40,
+  allowOutputs: 41,
+  useOutput: 42,
+  keepStorage: 43,
+}
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -143,6 +164,13 @@ function storageProblem(error) {
   else problems.notice('page', error)
 }
 
+const output = createOutput({
+  media: navigator.mediaDevices,
+  context: audio.context,
+  settings: openSettings(),
+  onChange: sendOutputs,
+  report: show,
+})
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
   problems.playing(false)
@@ -178,6 +206,7 @@ try {
     show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
   }
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
+  settle(output.refresh())
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -255,15 +284,52 @@ function perform(effect, argument) {
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
+    case EFFECT.preferences:
+      settle(output.refresh())
+      return settle(sendStorage())
+    case EFFECT.allowOutputs:
+      return settle(output.allow())
+    case EFFECT.useOutput:
+      return settle(output.use(argument))
+    case EFFECT.keepStorage:
+      return settle(keepStorage())
   }
+}
+
+/** Reports what goes wrong in work that nothing waits for. */
+function settle(work) {
+  return work.catch((error) => {
+    if (error instanceof WebAssembly.RuntimeError) onAppError(error)
+    else show(error.message)
+  })
+}
+
+function sendOutputs({ state, chosen, names }) {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  const text = new TextEncoder().encode(names.join('\n'))
+  lend(exports, [text], (ptr, length) => exports.app_outputs(handle, state, chosen, ptr, length))
+  ui.wake()
+}
+
+// The numbers of `app_storage`.
+const KEPT = { no: 0, yes: 1, refused: 2, unknown: 3 }
+async function sendStorage(refused = false) {
+  const { storage } = navigator
+  const { usage = -1, quota = -1 } = (await storage?.estimate?.()) ?? {}
+  const kept = storage?.persisted ? ((await storage.persisted()) ? KEPT.yes : refused ? KEPT.refused : KEPT.no) : KEPT.unknown
+  if (appFailed) return
+  ui.exports.app_storage(ui.handle, usage, quota, kept)
+  ui.wake()
+}
+
+async function keepStorage() {
+  await sendStorage(!(await navigator.storage.persist()))
 }
 
 /** Imports, exports and the demo take a while and run one after another. */
 function enqueue(job) {
-  jobs = jobs.then(job).catch((error) => {
-    if (error instanceof WebAssembly.RuntimeError) onAppError(error)
-    else show(error.message)
-  })
+  jobs = settle(jobs.then(job))
 }
 
 function readPlan(material = 0) {
