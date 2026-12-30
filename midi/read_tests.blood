@@ -225,3 +225,34 @@ test "long queues of held keys release in order without losing ticks" {
         assert notes[i].length == count.to_f64() / 96.0
     }
 }
+
+test "a shared timeline spread over tracks is returned in time order" {
+    let file = smf_header(1, 2)
+    append_track(mut file, [
+        96, 0xff, 0x51, 3, 7, 0xa1, 0x20,
+        0, 0xff, 0x58, 4, 3, 2, 24, 8,
+        0, 0xff, 0x59, 2, 1, 0,
+        0, 0xff, 6, 1, 66,
+        0, 0xff, 5, 1, 98,
+        0, 0xff, 0x2f, 0,
+    ])
+    append_track(mut file, [
+        0, 0xff, 0x51, 3, 0x0f, 0x42, 0x40,
+        0, 0xff, 0x58, 4, 4, 2, 24, 8,
+        0, 0xff, 0x59, 2, 2, 0,
+        0, 0xff, 6, 1, 65,
+        0, 0xff, 5, 1, 97,
+        0, 0xff, 0x2f, 0,
+    ])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.song == Song {
+        tempos: [Tempo { beat: 0.0, bpm: 60.0 }, Tempo { beat: 1.0, bpm: 120.0 }]
+        signatures: [
+            Signature { beat: 0.0, numerator: 4, denominator: 4 }
+            Signature { beat: 1.0, numerator: 3, denominator: 4 }
+        ]
+        keys: [Key { beat: 0.0, sharps: 2, minor: false }, Key { beat: 1.0, sharps: 1, minor: false }]
+        markers: [Text { beat: 0.0, text: "A" }, Text { beat: 1.0, text: "B" }]
+        lyrics: [Text { beat: 0.0, text: "a" }, Text { beat: 1.0, text: "b" }]
+    }
+}

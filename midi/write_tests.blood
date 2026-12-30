@@ -42,7 +42,7 @@ test "a retrigger on a different track still ends the same channel's note" {
     assert file.repairs.contains(.Overlap)
     let .Ok(got) = read(file.bytes) else { assert false; return }
     assert got.song.tracks[0].notes[0] == second
-    assert got.song.tracks[1].notes[0] == Note { length: 1.0, ..first }
+    assert got.song.tracks[1].notes[0] == Note { length: 959.0 / 960.0, ..first }
 }
 
 test "simultaneous retriggers preserve the one tick minimum and release order" {
@@ -54,4 +54,66 @@ test "simultaneous retriggers preserve the one tick minimum and release order" {
     let .Ok(got) = read(file.bytes) else { assert false; return }
     assert got.song.tracks[0].notes[0] == Note { length: 1.0 / 960.0, ..first }
     assert got.song.tracks[0].notes[1] == second
+}
+
+test "events at one tick go out as releases, bank, program, controllers, then presses" {
+    let first = Note { start: 0.0, length: 1.0, pitch: 60, velocity: 90, release: 31 }
+    let song = Song {
+        tracks: [Track {
+            channel: 0
+            program: .Some(Program { beat: 0.0, number: 5 })
+            changes: [Program { beat: 1.0, number: 6 }]
+            notes: [first, Note { start: 1.0, ..first }]
+            controls: [
+                Control { beat: 0.0, number: 7, value: 100 }, Control { beat: 0.0, number: 0, value: 8 }
+                Control { beat: 0.0, number: 32, value: 2 }, Control { beat: 1.0, number: 64, value: 127 }
+                Control { beat: 1.0, number: 0, value: 9 }
+            ]
+        }]
+    }
+    let .Ok(file) = write(song) else { assert false; return }
+    // The channel events start after the header, the empty conductor, the track name and channel prefix.
+    let events: Vec<u8> = [
+        0, 0xb0, 0, 8, 0, 0xb0, 32, 2, 0, 0xc0, 5, 0, 0xb0, 7, 100, 0, 0x90, 60, 90,
+        0x87, 0x40, 0x80, 60, 31, 0, 0xb0, 0, 9, 0, 0xc0, 6, 0, 0xb0, 64, 127, 0, 0x90, 60, 90,
+        0x87, 0x40, 0x80, 60, 31,
+        0, 0xff, 0x2f, 0,
+    ]
+    assert file.bytes[43..].to_vec() == events
+    assert file.repairs.is_empty()
+}
+
+test "a note ends one tick before the next only when an earlier track plays it" {
+    let first = Note { start: 0.0, length: 1.0, pitch: 66, velocity: 55, release: 8 }
+    let second = Note { start: 1.0, ..first }
+    for (tracks, length) in [((second, first), 959.0f64 / 960.0), ((first, second), 1.0f64)] {
+        let song = Song { tracks: [Track { channel: 0, notes: [tracks.0] }, Track { channel: 0, notes: [tracks.1] }] }
+        let .Ok(file) = write(song) else { assert false; return }
+        assert file.repairs.is_empty()
+        let .Ok(got) = read(file.bytes) else { assert false; return }
+        for i in 0..2u64 {
+            let n = got.song.tracks[i].notes[0]
+            if n.start == 0.0 { assert n == Note { length, ..first } } else { assert n == second }
+        }
+    }
+}
+
+test "touching notes that fall between ticks stay touching without a repair" {
+    // Lengths of 47/384 beat are 117.5 ticks, so every other boundary is a tie.
+    for (top, bottom) in [(47.0f64, 384.0f64), (4.0f64, 7.0f64), (1.0f64, 7.0f64), (5.0f64, 384.0f64), (1.0f64, 640.0f64)] {
+        let song = Song { tracks: [Track { channel: 0 }] }
+        for i in 0..2000u64 {
+            song.tracks[0].notes.push(Note {
+                start: i.to_f64() * top / bottom, length: top / bottom, pitch: 60, velocity: 80
+            })
+        }
+        let .Ok(file) = write(song) else { assert false; return }
+        assert file.repairs.is_empty()
+        let .Ok(got) = read(file.bytes) else { assert false; return }
+        let notes = got.song.tracks[0].notes
+        for i in 1..notes.len() {
+            let end = std.f64.round((notes[i - 1].start + notes[i - 1].length) * 960.0)
+            assert end == std.f64.round(notes[i].start * 960.0)
+        }
+    }
 }

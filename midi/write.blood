@@ -13,6 +13,18 @@ priv enum Message {
     Lyric(u64)
 }
 
+// Order at one tick: releases, so a new pedal does not hold them; bank select, which only
+// takes effect at the next program change; everything else; then presses.
+priv fn Message.rank(m: Message) -> u8 {
+    let .Channel(status, number, _) = m else { return 2 }
+    match status & 0xf0 {
+        0x80 => 0
+        0xb0 => if number == 0 || number == 32 { 1 } else { 2 }
+        0x90 => 3
+        _ => 2
+    }
+}
+
 @derive(Copy)
 priv struct Scheduled { track: u64, tick: u64, message: Message }
 
@@ -38,7 +50,8 @@ priv struct Writer {
 priv fn ticks(beat: f64) -> u64 fails { Error } {
     let t = beat * PPQ.to_f64()
     if !(t >= 0.0 && t <= (MAX_EVENTS * MAX_DELTA).to_f64()) { fail .InvalidSong }
-    (t + 0.5).to_u64()
+    // The nudge sends ties up even when a sum of beats lands a hair below the half.
+    (t + 0.500001).to_u64()
 }
 
 priv fn Writer.reserve(mut w: Writer, count: u64, text: u64) fails { Error } {
@@ -102,10 +115,11 @@ priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
     for n in t.notes {
         if n.pitch > 127 || n.velocity == 0 || n.velocity > 127 || n.release > 127 { fail .InvalidSong }
         let start = ticks(n.start)?
-        let length = ticks(n.length)?
-        if length == 0 { w.repairs.push(.ShortNote) }
+        if ticks(n.length)? == 0 { w.repairs.push(.ShortNote) }
+        // Round the end itself, so a note that touches the next one still does.
+        let end = std.num.max(start + 1, ticks(n.start + n.length)?)
         w.notes.push(Span {
-            track, start, end: start + std.num.max(1, length), channel: ch
+            track, start, end, channel: ch
             pitch: n.pitch, velocity: n.velocity, release: n.release
         })
     }
@@ -113,26 +127,27 @@ priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
 
 // A pitch belongs to the channel even if two tracks address it. Walk backwards to
 // find each note's next onset. At identical onsets the one-tick minimum wins.
+// Players merge tracks in order, so a release must come a tick before an onset in an
+// earlier track, or it would end the new note.
 priv fn Writer.schedule_notes(mut w: Writer) {
     w.notes.sort_by { a, b => a.start.cmp(b.start) }
-    let next: Vec<u64> = Vec.filled(16 * 128, std.u64.MAX)
+    let next: Vec<(u64, u64)> = Vec.filled(16 * 128, (std.u64.MAX, std.u64.MAX))
     let i = w.notes.len()
     while i > 0 {
         i -= 1
         let n = w.notes[i]
         let key = n.channel.to_u64() * 128 + n.pitch.to_u64()
-        if n.end > next[key] {
-            w.notes[i].end = std.num.max(n.start + 1, next[key])
-            w.repairs.push(.Overlap)
-        }
-        next[key] = n.start
+        let (onset, track) = next[key]
+        if n.end > onset { w.repairs.push(.Overlap) }
+        let limit = if track < n.track { onset - 1 } else { onset }
+        w.notes[i].end = std.num.max(n.start + 1, std.num.min(n.end, limit))
+        next[key] = (n.start, n.track)
     }
-    // The stable sort below keeps each release ahead of a retrigger at that tick.
     for n in w.notes {
         w.events.push(Scheduled { track: n.track, tick: n.start, message: .Channel(0x90 + n.channel, n.pitch, n.velocity) })
         w.events.push(Scheduled { track: n.track, tick: n.end, message: .Channel(0x80 + n.channel, n.pitch, n.release) })
     }
-    w.events.sort_by { a, b => if a.track == b.track { a.tick.cmp(b.tick) } else { a.track.cmp(b.track) } }
+    w.events.sort_by { a, b => a.track.cmp(b.track).then(a.tick.cmp(b.tick)).then(a.message.rank().cmp(b.message.rank())) }
 }
 
 // SMF variable-length quantities have at most four groups of seven bits, high group first.
@@ -214,4 +229,5 @@ priv fn encode_song(song: Song) -> Encoded fails { Error } {
 }
 
 /// Writes format 1 at 960 ticks per quarter, reporting shortened overlaps and sub-tick notes.
+/// A note that runs up to the same pitch and channel in an earlier track ends one tick sooner, without a repair.
 pub fn write(song: Song) -> Result<Encoded, Error> { try encode_song(song) }

@@ -69,8 +69,9 @@ test "random songs return with all fields at MIDI resolution" (seed: u64) {
         assert decoded.repairs.is_empty()
         for track in mut song.tracks {
             for n in mut track.notes {
+                let end = std.f64.round((n.start + n.length) * 960.0)
+                n.length = (end - std.f64.round(n.start * 960.0)) / 960.0
                 n.start = on_grid(n.start)
-                n.length = on_grid(n.length)
             }
             for p in mut track.changes { p.beat = on_grid(p.beat) }
             for c in mut track.controls { c.beat = on_grid(c.beat) }
