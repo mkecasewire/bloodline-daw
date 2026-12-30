@@ -1,0 +1,106 @@
+/// Moving whole pads of a drum machine: all their settings, recordings and names, and what automates them.
+namespace session
+
+/// Exchanges two pads. The notes stay on their keys, and automation, motions and macros go with the sounds. One undo step.
+pub fn Session.swap_pads(mut s: Session, id: u32, a: u32, b: u32) -> bool {
+    if a == b { return pad_there(s, id, a) }
+    edit_pads(mut s, id, [a, b]) { mut p, track =>
+        change_device(mut p, id) { mut d =>
+            for (i, j) in places(a, b, catalog.PAD_PARAMS) {
+                let x = d.params[i]
+                d.params[i] = d.params[j]
+                d.params[j] = x
+            }
+            for (i, j) in places(a, b, catalog.PAD_LAYERS) {
+                let x = d.samples[i]
+                d.samples[i] = d.samples[j]
+                d.samples[j] = x
+            }
+            let (one, other) = (pad_name(d, a), pad_name(d, b))
+            name_pad(mut d, a, other)
+            name_pad(mut d, b, one)
+            for x in mut d.motions { x.param = swapped(x.param, a, b) }
+            d.motions.sort_by { x, y => x.param.cmp(y.param) }
+        }
+        for l in mut p.tracks[track].lanes { if l.target == id { l.param = swapped(l.param, a, b) } }
+        for m in mut p.tracks[track].macros { for x in mut m.moves { if x.target == id { x.param = swapped(x.param, a, b) } } }
+    }
+}
+
+/// Makes a pad the same as another, with copies of its automation and motions. What a macro moves stays where it is on the copy,
+/// because a macro may be full. One undo step.
+pub fn Session.copy_pad(mut s: Session, id: u32, from: u32, to: u32) -> bool {
+    if from == to { return pad_there(s, id, from) }
+    edit_pads(mut s, id, [from, to]) { mut p, track =>
+        free_pad(mut p, track, id, to)
+        change_device(mut p, id) { mut d =>
+            for (i, j) in places(from, to, catalog.PAD_PARAMS) { d.params[j] = d.params[i] }
+            for (i, j) in places(from, to, catalog.PAD_LAYERS) { d.samples[j] = d.samples[i] }
+            let name = pad_name(d, from)
+            name_pad(mut d, to, name)
+            for x in d.motions.clone() { if pad_at(x.param) == from { d.motions.push(Motion { param: swapped(x.param, from, to), ..x.clone() }) } }
+            d.motions.sort_by { x, y => x.param.cmp(y.param) }
+        }
+        for l in p.tracks[track].lanes.clone() {
+            if l.target == id && pad_at(l.param) == from { p.tracks[track].lanes.push(Lane { param: swapped(l.param, from, to), ..l.clone() }) }
+        }
+    }
+}
+
+/// Empties a pad: no recordings, name, automation or motions, and settings that play the next recording as it is. One undo step.
+pub fn Session.clear_pad(mut s: Session, id: u32, pad: u32) -> bool {
+    edit_pads(mut s, id, [pad]) { mut p, track =>
+        free_pad(mut p, track, id, pad)
+        change_device(mut p, id) { mut d =>
+            // The first pad has no tuning, place or group of its own.
+            let first = pad * catalog.PAD_PARAMS
+            for i in 0..catalog.PAD_PARAMS { if catalog.param(catalog.DRUMS, i) is .Some(x) { d.params[(first + i).to_u64()] = x.default } }
+            for (i, value) in [(0u32, catalog.PAD_SAMPLE.to_f64()), (4, 8.0), (6, 0.7)] { d.params[(first + i).to_u64()] = value }
+            for i in 0..catalog.PAD_LAYERS { d.samples[(pad * catalog.PAD_LAYERS + i).to_u64()] = 0 }
+            name_pad(mut d, pad, "")
+        }
+    }
+}
+
+/// Names a pad. A blank name gives it back the one of its drum or recording. False for an unknown pad.
+pub fn Session.rename_pad(mut s: Session, id: u32, pad: u32, name: str) -> bool {
+    let clean = clean_name(name) ?? ""
+    edit_pads(mut s, id, [pad], { mut p, _ => change_device(mut p, id, { mut d => name_pad(mut d, pad, clean) }) })
+}
+
+/// The name given to a pad, empty without one.
+pub fn pad_name(d: Device, pad: u32) -> str { d.pad_names.get_cloned(pad.to_u64()) ?? "" }
+
+priv fn name_pad(mut d: Device, pad: u32, name: str) {
+    if d.pad_names.is_empty() { d.pad_names = ["" for _ in 0..catalog.DRUM_PADS] }
+    d.pad_names[pad.to_u64()] = name.clone()
+    if d.pad_names.view_of().all({ x => x.is_empty() }) { d.pad_names = [] }
+}
+
+priv fn pad_there(s: Session, id: u32, pad: u32) -> bool { pad < catalog.DRUM_PADS && s.device(id) is .Some(d) && d.kind == catalog.DRUMS }
+
+priv fn edit_pads(mut s: Session, id: u32, pads: [u32], f: (mut Project, u64) -> ()) -> bool {
+    if !pads.all({ x => pad_there(s, id, x) }) { return false }
+    let track = s.p.tracks.find_index({ t => t.instrument is .Some(d) && d.id == id }) ?? return false
+    let before = s.p.clone()
+    f(mut s.p, track)
+    finish(mut s, move before)
+}
+
+priv fn pad_at(param: u32) -> u32 { param / catalog.PAD_PARAMS }
+
+// The number of a setting once these pads have changed places.
+priv fn swapped(param: u32, a: u32, b: u32) -> u32 {
+    let pad = pad_at(param)
+    (if pad == a { b } else if pad == b { a } else { pad }) * catalog.PAD_PARAMS + param % catalog.PAD_PARAMS
+}
+
+// The places of two pads in a list that has `each` for a pad.
+priv fn places(a: u32, b: u32, each: u32) -> Vec<(u64, u64)> { [((a * each + i).to_u64(), (b * each + i).to_u64()) for i in 0..each] }
+
+// Takes away what moves the settings of a pad.
+priv fn free_pad(mut p: Project, track: u64, id: u32, pad: u32) {
+    p.tracks[track].lanes.retain { l => l.target != id || pad_at(l.param) != pad }
+    for m in mut p.tracks[track].macros { m.moves.retain { x => x.target != id || pad_at(x.param) != pad } }
+    change_device(mut p, id, { mut d => d.motions.retain { x => pad_at(x.param) != pad } })
+}
