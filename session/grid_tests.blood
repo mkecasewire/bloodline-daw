@@ -171,7 +171,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":10", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":11", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
