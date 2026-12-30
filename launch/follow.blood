@@ -334,8 +334,7 @@ fn Launcher.paced_target(l: Launcher, p: Pace, beats: f64, whole_bars: bool) -> 
     let step = 60.0 * l.rate.to_f64() / p.bpm
     let frame = l.frame.to_f64()
     let beat = p.beat + (frame - p.at) / step
-    let last = std.f64.floor(beat / beats) * beats
-    let next = last + beats
+    let (last, next) = if whole_bars { let bar = std.f64.floor(beat / beats) * beats; (bar, bar + beats) } else { Bars { beat: 0.0, beats: l.clock.beats_per_bar }.lines(beat, false) }
     if l.changes() {
         let (a, b) = l.lines(beat, whole_bars)
         last = a

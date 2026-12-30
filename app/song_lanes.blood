@@ -42,12 +42,12 @@ pub fn Model.autos_of(m: Model, track: u32) -> Vec<u64> {
 }
 
 /// How high the lanes of an open track are together.
-pub fn Model.autos_h(m: Model, track: u32) -> f64 { m.autos.heights.get_cloned(track) ?? 0.0 }
+pub fn Model.autos_h(m: Model, track: u32) -> f64 { if m.reduced() { 0.0 } else { m.autos.heights.get_cloned(track) ?? 0.0 } }
 
 /// The height of the main track's lanes, which leaves room for the other tracks.
 pub fn Model.main_autos_h(m: Model) -> f64 {
     if m.autos.heights.is_empty() { return 0.0 }
-    std.f64.min(m.autos_h(0), std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - STATUS_H - 2.0 * ROW_H))
+    std.f64.min(m.autos_h(0), std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.detail_h() - m.status_h() - 2.0 * ROW_H))
 }
 
 // Controls
@@ -382,7 +382,7 @@ pub fn draw_autos(mut v: ui.View<Msg>, m: Model) {
 pub fn draw_track_autos(mut v: ui.View<Msg>, m: Model, track: u32, heads: bool) {
     for i in m.autos_of(track) {
         let l = m.autos.open[i].auto
-        v.stack_at("lane", l.id.to_u64(), ui.Box { w: .Fill, h: px(l.h) }) { mut v => if heads { draw_lane_head(mut v, l) } else { draw_lane(mut v, l) } }
+        v.stack_at("lane", l.id.to_u64(), ui.Box { w: .Fill, h: px(l.h) }) { mut v => if heads { draw_lane_head(mut v, l, m.heads_w()) } else { draw_lane(mut v, l) } }
     }
 }
 
@@ -398,13 +398,13 @@ pub fn draw_main_autos(mut v: ui.View<Msg>, m: Model, heads: bool) {
 pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
     for o in m.autos.open {
         if !m.autos.visible(o) || !o.auto.has_menu() { continue }
-        let y = LANES_Y + m.lanes_h()
-        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = LANES_Y + m.row_y(row) + m.height(o.of.track) + m.takes_h(o.of.track) }
+        let y = m.lanes_y() + m.lanes_h()
+        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = m.lanes_y() + m.row_y(row) + m.height(o.of.track) + m.takes_h(o.of.track) }
         for i in m.autos_of(o.of.track) {
             if m.autos.open[i].of == o.of { break }
             y += m.autos.open[i].auto.h
         }
-        draw_lane_menu(mut v, o.auto, TIMELINE_X, y, m.w, m.h)
+        draw_lane_menu(mut v, o.auto, m.timeline_x(), y, m.w, m.h)
     }
 }
 
