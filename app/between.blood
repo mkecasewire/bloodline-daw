@@ -8,6 +8,7 @@ priv const TAKE_TO: u32 = 247
 priv const MOST_LEAD: u32 = 4
 
 /// The choice to record only between two marks. None of it is saved.
+@derive(Copy)
 pub struct Between {
     pub on: bool = false
     /// How many bars the song plays before the first mark.
@@ -34,6 +35,7 @@ pub fn Model.on_between(mut m: Model, msg: BetweenMsg) {
         .Toggle => {
             m.rec.between.on = !m.rec.between.on
             if !m.rec.between.on { return }
+            m.show_recorder()
             m.hold_marks()
             if m.rec.between.marks.is_none() { m.notice = "Now drag across the lanes to select the part to record again." }
         }
