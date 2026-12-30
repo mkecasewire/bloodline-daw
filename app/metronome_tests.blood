@@ -47,7 +47,7 @@ test "while recording is chosen, the song has clicks from the start of a take to
     r.m.tell_clicks()
     assert heard_choice(r)
     r.m.effects.clear()
-    assert !r.m.take(0, 0.0, 0.0, 1, 0) && r.m.effects.contains((CLICKS, 0.0)) && !r.m.clicks.in_song
+    assert !r.m.take([], 0.0, 0.0, 1, 0) && r.m.effects.contains((CLICKS, 0.0)) && !r.m.clicks.in_song
 }
 
 test "the choices are read and restored, and damaged ones refused" {

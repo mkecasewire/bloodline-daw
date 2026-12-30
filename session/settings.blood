@@ -1,0 +1,113 @@
+/// Long settings of plugins. A song may have megabytes of them, and every edit and undo step copies the project, so a session
+/// holds each text once. In its project `Plugin.state` and `Plugin.replacement_state` then have a key made from the text, which
+/// begins with `#` and so is no base64. `Session.settings` gives the text, and a saved song has the texts themselves.
+namespace session
+
+priv const LONG_TEXT: u64 = 1024
+// The oldest undo steps are dropped while they and the project have more bytes of settings.
+priv const MAX_HISTORY_TEXT: u64 = 67108864
+
+/// The settings in base64 that `state`, from a plugin of this session, stands for.
+pub fn Session.settings(s: Session, state: str) -> view str from { s, state } { text_of(s.texts, state) }
+
+/// The plugin of a device of this session with its settings in place.
+pub fn Session.whole_plugin(s: Session, d: Device) -> Option<Plugin> {
+    let .Some(x) = d.plugin else { return .None }
+    .Some(Plugin { state: s.settings(x.state).to_owned(), replacement_state: s.settings(x.replacement_state).to_owned(), ..x.clone() })
+}
+
+priv fn text_of(texts: Vec<Text>, state: str) -> view str from { texts, state } {
+    if state.starts_with("#") { for x in texts { if x.key == state { return x.text } } }
+    state
+}
+
+priv struct Text {
+    key: str
+    text: str
+}
+
+priv fn text_key(mut s: Session, move text: str) -> str {
+    if text.len() < LONG_TEXT { return text }
+    // The same in every session, because `key_mark` and the stamps of the host stand for the settings.
+    let key = "#${std.hash.xxh64(std.bytes.of_str(text), 0)}"
+    while s.texts.find_index({ x => x.key == key }) is .Some(i) {
+        if s.texts[i].text == text { return key }
+        key.push("+")
+    }
+    s.texts.push(Text { key: key.clone(), text: move text })
+    key
+}
+
+// Takes the long settings out of the project.
+priv fn store_texts(mut s: Session) {
+    let p = std.mem.replace(mut s.p, empty_project())
+    for t in mut p.tracks {
+        for d in mut t.effects { store_text(mut s, mut d) }
+        if std.mem.replace(mut t.instrument, .None) is .Some(d) {
+            let own = move d
+            store_text(mut s, mut own)
+            t.instrument = .Some(move own)
+        }
+    }
+    for d in mut p.main_effects { store_text(mut s, mut d) }
+    s.p = p
+}
+
+priv fn store_text(mut s: Session, mut d: Device) {
+    if std.mem.replace(mut d.plugin, .None) is .Some(x) {
+        let own = move x
+        own.state = text_key(mut s, std.mem.replace(mut own.state, ""))
+        own.replacement_state = text_key(mut s, std.mem.replace(mut own.replacement_state, ""))
+        d.plugin = .Some(move own)
+    }
+}
+
+// The project with the texts in their places.
+priv fn with_texts(s: Session, p: Project) -> Project {
+    let whole = p.clone()
+    if s.texts.is_empty() { return whole }
+    for t in mut whole.tracks {
+        for d in mut t.effects { d.plugin = s.whole_plugin(d) }
+        if t.instrument.clone() is .Some(d) {
+            let own = d.clone()
+            own.plugin = s.whole_plugin(own)
+            t.instrument = .Some(move own)
+        }
+    }
+    for d in mut whole.main_effects { d.plugin = s.whole_plugin(d) }
+    whole
+}
+
+priv fn mark_texts(texts: Vec<Text>, p: Project, mut used: Vec<bool>) {
+    for d in all_devices(p) {
+        let .Some(x) = d.plugin else { continue }
+        for i in 0..texts.len() { if texts[i].key == x.state || texts[i].key == x.replacement_state { used[i] = true } }
+    }
+}
+
+// Forgets the texts that nothing has any more, and drops the oldest undo steps while the rest is too large.
+priv fn trim_texts(mut s: Session) {
+    while !s.texts.is_empty() {
+        let used = Vec.filled(s.texts.len(), false)
+        mark_texts(s.texts, s.p, mut used)
+        for p in s.undos { mark_texts(s.texts, p, mut used) }
+        for p in s.redos { mark_texts(s.texts, p, mut used) }
+        if s.base is .Some(b) { mark_texts(s.texts, b, mut used) }
+        let k: u64 = 0
+        s.texts.retain { _ =>
+            k += 1
+            used[k - 1]
+        }
+        let held: u64 = 0
+        for x in s.texts { held += x.text.len() }
+        if held <= MAX_HISTORY_TEXT || s.undos.len() < 2 { return }
+        s.undos.drop_front(1)
+    }
+}
+
+// Bytes of all settings, counting both the archived ones and those of any replacement.
+priv fn plugin_text(texts: Vec<Text>, p: Project) -> u64 {
+    let size: u64 = 0
+    for d in all_devices(p) { if d.plugin is .Some(x) { size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() } }
+    size
+}
