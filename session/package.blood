@@ -2,4 +2,5 @@
 Package {
     name: "session"
     caps: []
+    deps: [Dep { name: "catalog", caps: [] }]
 }

@@ -74,14 +74,22 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                     v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
                 }
                 // Lower rows have no room for the sliders.
-                if row.h >= 60.0 { v.row("bottom", ui.Box { h: px(24.0), gap: 6.0, pad: ui.Insets { left: 22.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    slider(mut v, m, "volume", "${t.name} volume", .Volume { id }, 129.0)
+                if row.h >= 60.0 { v.row("bottom", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    effects_button(mut v, m, id, t.name)
+                    slider(mut v, m, "volume", "${t.name} volume", .Volume { id }, 119.0)
                     slider(mut v, m, "pan", "${t.name} pan", .Pan { id }, 52.0)
                 } }
             }
             meter(mut v, m, 2 + 2 * row.ix, tall)
         }
     }
+}
+
+// Opens the effects of a track, or of the main track for 0.
+priv fn effects_button(mut v: ui.View<Msg>, m: Model, track: u32, name: str) {
+    let open = m.dock is .Some(d) && d.track == track
+    button(mut v, "effects", "FX", if open { .On } else { .Plain }, 26.0, 22.0, false, Msg.ShowEffects { track })
+    v.describe(if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effects of ${name}: ${m.chain(track).len()}")
 }
 
 // Takes its own presses, because Alt changes what they do.
@@ -103,7 +111,8 @@ priv fn draw_main(mut v: ui.View<Msg>, m: Model) {
         write(mut v, "Main", 33.0, 15.0, 34.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         let pad = ui.Insets { left: 73.0, top: 1.0, right: 0.0, bottom: 0.0 }
         v.row("controls", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
-            slider(mut v, m, "volume", "Main volume", .Master, 147.0)
+            effects_button(mut v, m, 0, "Main")
+            slider(mut v, m, "volume", "Main volume", .Master, 113.0)
             meter(mut v, m, 0, MAIN_H - 1.0)
         }
     }
