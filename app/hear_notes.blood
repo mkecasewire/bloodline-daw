@@ -2,6 +2,7 @@
 namespace app;
 
 /// The recording and song revision for which a worker may still return notes.
+@derive(Copy)
 pub struct HearPanel {
     pub clip: u32 = 0
     pub revision: u64 = 0
