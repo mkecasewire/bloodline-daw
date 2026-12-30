@@ -3,7 +3,7 @@ namespace app;
 
 priv const MOST_TOUCHED: u64 = 1000000
 // Request to the host; see docs/architecture.md.
-priv const USE_FINGERS: u32 = 232
+priv const USE_FINGERS: u32 = 260
 // Of a row in the panel for playing by hand, and the ways to tell fingers apart.
 priv const FINGERS_H: f64 = 28.0
 priv const FINGER_MODES: [str; 3] = ["Automatic", "Always", "Never"]
@@ -34,6 +34,7 @@ fn Model.fingers_h(m: Model) -> f64 { if !m.live_play.midi { 0.0 } else if m.tel
 fn draw_fingers(mut v: ui.View<Msg>, m: Model, y: f64) {
     let small = ui.Font.sized(11.0, 0)
     write(mut v, "Bend each note on its own (MPE):", 16.0, y + 4.0, 176.0, 14.0, TEXT, small)
+    if m.tells_common() { write(mut v, COMMON_NOTE, 16.0, y + 27.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small) }
     let pad = ui.Insets { left: 196.0, top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.row("fingers", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad }) { mut v =>
         for i in 0..FINGER_MODES.len() {
@@ -41,7 +42,6 @@ fn draw_fingers(mut v: ui.View<Msg>, m: Model, y: f64) {
             button(mut v, "mode$i", FINGER_MODES[i], if on { .On } else { .Plain }, 66.0, 22.0, false, Msg.Live { msg: .Fingers { mode: i.to_u32() } })
         }
     }
-    if m.tells_common() { write(mut v, COMMON_NOTE, 16.0, y + 27.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small) }
 }
 
 /// How the fingers of MIDI keyboards are told apart, as kept by the host; see `LiveMsg.Fingers`. False for another number.

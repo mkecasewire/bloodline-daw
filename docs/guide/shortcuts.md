@@ -124,6 +124,7 @@ using the letter keys. See [Writing notes](notes.md).
 | Keys | What happens |
 | --- | --- |
 | D or V | Switch to Draw or Select. |
+| P | Draw the pitch of single notes, or stop that. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
 | Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |

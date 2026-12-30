@@ -18,6 +18,7 @@ priv struct NoteCurve {
 }
 
 /// Curves with the points they are made of. One unit of their times lasts `unit` frames.
+@derive(Copy)
 struct Curves {
     rows: [NoteCurve]
     points: [Point]

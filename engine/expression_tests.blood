@@ -139,7 +139,7 @@ test "curves of unknown notes and values out of range refuse the plan" {
     let words = chord_words(catalog.SYNTH, [note(0, 40000, 57)])
     let one: Vec<(f64, f64)> = [(0.0, 0.0)]
     let e = open()
-    assert e.set_plan(with_curves(words.clone(), [(6.0, 0.0, 2.0, one.clone())])) == PLAN_OK
+    assert e.set_plan(with_curves(words.clone(), [(6.0, 0.0, 2.0, one)])) == PLAN_OK
     for (what, index, param, value) in [(6.0f64, 1.0f64, 0.0f64, 0.0f64), (6.0, 0.0, 3.0, 0.0), (6.0, 0.0, 0.0, 48.1), (6.0, 0.0, 1.0, -1.1), (6.0, 0.0, 2.0, -0.1), (7.0, 0.0, 0.0, 0.0), (8.0, 0.0, 0.0, 0.0)] {
         assert e.set_plan(with_curves(words.clone(), [(what, index, param, [(0.0, value)])])) == PLAN_AUTOMATION
     }

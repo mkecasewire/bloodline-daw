@@ -36,7 +36,7 @@ Up to three curves of its own, in beats from the start of the note:
 
 - `web/mpe.js` knows the zones of each keyboard. A device announces them (registered parameter 6 on channel 1 or 16), or
   it is found out: two channels in turn that each send a bend and controller 74 before their notes. An ordinary keyboard
-  sends on one channel and is never taken for one. The preferences can force it on or off.
+  sends on one channel and is never taken for one. The panel for playing by hand can force it on or off.
 - A finger's bend counts 48 semitones either way unless the device says otherwise (registered parameter 0).
 - Recording keeps the curves of each note, thinned to 2 cents and a hundredth of brightness and pressure.
 

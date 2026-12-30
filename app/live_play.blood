@@ -113,9 +113,9 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
     if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
     write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
     if x.midi {
-        draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
         write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
+        draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
     }
     if sounds == 0 {
         let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }

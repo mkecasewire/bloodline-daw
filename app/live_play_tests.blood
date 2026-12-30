@@ -66,7 +66,7 @@ test "how fingers are told apart is chosen in the panel, which says when an inst
     r.redraw()
     r.m.effects.clear()
     r.click_on(0, "Always")
-    assert r.m.effects == [(232, 1.0)] && r.m.live_play.fingers == 1
+    assert r.m.effects == [(260, 1.0)] && r.m.live_play.fingers == 1
     assert r.m.fingers_h() == 28.0
     assert r.m.song.set_instrument(r.m.live_track(), catalog.DRUMS).is_some()
     assert r.m.fingers_h() == 46.0

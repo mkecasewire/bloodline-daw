@@ -529,7 +529,7 @@ const CALLS = {
     app_ruler_mode: ['h', 'id'],
     app_live_midi: ['h', 'text'],
     app_live_fingers: ['h'],
-    app_finger_mode: ['h', 'choice'],
+    app_finger_mode: ['h', 'channel'],
     app_input: ['h', 'channel', 'channels'],
     app_input_routes: ['h', 'ids'],
     app_finish: ['h', 'channel', 'out64', 'text'],

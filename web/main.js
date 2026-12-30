@@ -190,7 +190,7 @@ const EFFECT = {
   takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
-  fingers: 232,
+  fingers: 260,
   storeSounds: 175,
   soundFile: 176,
 }

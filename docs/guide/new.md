@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Bend one note and leave the others.** Draw the pitch of a single note over it, or let it slide into the next one. Keyboards that tell your fingers
+  apart (MPE) play and record that, too. [Draw the pitch of single notes, on or off](app) Read more in [Writing notes](notes.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

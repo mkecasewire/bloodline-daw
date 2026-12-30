@@ -217,6 +217,21 @@ Press **D** to draw freely and **V** to go back to points. **Shift+drag** select
 grid. What you recorded with the wheels or the pressure of a keyboard shows here too. The curves stay with the clip when you
 move, cut or copy it, and clips in the launcher play theirs as well.
 
+## Bend one note on its own
+
+A slide of one note in a chord, or a bass note that glides into the next:
+
+1. Click in the note grid and press **P**, or choose **Change notes…**, then **Draw pitch**.
+2. Drag from a note to draw its pitch. The line goes up and down with the rows of the grid, up to 48 semitones either way.
+   **Shift+drag** draws a straight line. Lines hold on to the semitones; **Alt** lets go of them.
+3. Press **P** or **V** when you are done.
+
+To let a note glide into the next one, select it and choose **Change notes…**, then **Slide to next note**. With several notes selected, each slides
+to the next of them. **Straighten pitch** takes the lines away. The lines stay with their notes when you move or copy them.
+
+The Synth, FM synth, Wavetable and Sampler play these lines. Other instruments bend all their notes together and leave the
+lines silent, and so do tracks with effects on notes. The line at the bottom says so.
+
 ## See the other parts
 
 **Other parts** shows the notes of the other tracks behind yours, in the colours of their tracks. Use
