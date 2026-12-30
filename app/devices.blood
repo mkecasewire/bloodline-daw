@@ -65,6 +65,7 @@ pub fn Model.show_effects(mut m: Model, track: u32) {
 
 /// Points the panel at a track.
 pub fn Model.target_effects(mut m: Model, track: u32) {
+    m.rec.open = false
     m.dock = .Some(Dock { track })
     m.check_dock()
 }
@@ -459,7 +460,7 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
     let chosen = d.device == id
     let bg = fill(mut v, if chosen { ON } else { FIELD })
     let ink = if chosen { WHITE } else if x.on { TEXT } else { DIM_TEXT }
-    let name = catalog.kind_name(x.kind) ?? "Effect"
+    let name = device_name(x)
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
         // Where a dragged effect would go.
         if d.gap == .Some(i) { block(mut v, 0.0, 0.0, FILES_W, 2.0, rgb(RED)) }
@@ -486,8 +487,8 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let curve = x.kind == catalog.EQUALISER
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        write(mut v, catalog.kind_name(x.kind) ?? "Effect", 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        if !x.on { write(mut v, "Switched off", 130.0, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if curve {
             group(mut v, "bands") { mut v =>
                 for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
@@ -501,6 +502,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             button(mut v, "reset", "Reset", .Plain, 46.0, 23.0, false, Msg.Device { msg: .ResetBand })
         }
     }
+    if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if curve { draw_curve(mut v, m, d, x) }
         v.col("fields", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>

@@ -1,20 +1,25 @@
 /// The menus and small dialogs that open over the screen.
 namespace app;
 
-priv const ITEM_H: f64 = 24.0
+pub const ITEM_H: f64 = 24.0
 
 /// Draws the open menu, if any.
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 12.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
+            shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
+            shortcut_item(mut v, "Save a copy", "Ctrl+S", 170.0, Msg.SaveFile)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+            item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
+            item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
+            item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
@@ -27,19 +32,35 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
             } }
         }
+        .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
-        .Sends { id, first } => sends_menu(mut v, m, id, first)
-        .SendLevel { id, to } => send_level_menu(mut v, m, id, to)
         .Track { id } => track_menu(mut v, m, id)
-        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, catalog.EFFECTS.len().to_f64() * ITEM_H) { mut v =>
+        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + if m.takes_plugins() { 1 } else { 0 }).to_f64() * ITEM_H) { mut v =>
+            if m.takes_plugins() { item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose }) }
             draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
         }
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
         }
+        .Plugins => draw_plugins(mut v, m)
         .Keys => keys_help(mut v, m)
+        .Route { id } => route_menu(mut v, m, id)
+        .Sends { id } => sends_menu(mut v, m, id)
+        .Send { track, to } => send_menu(mut v, m, track, to)
+        .DeleteGroup { id } => ask_delete_group(mut v, m, id)
+        .Invert => invert_panel(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .Inputs => {
+            let names = m.rec.names
+            let h = std.num.max(1, names.len()).to_f64() * ITEM_H
+            panel(mut v, m, 10.0, m.h - STATUS_H - DETAIL_H + 51.0 - h, 300.0, h) { mut v =>
+                if names.is_empty() { item(mut v, "none", "The browser's input", 300.0, true, Msg.OpenInput) }
+                for i in 0..names.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "input", names[i], 300.0, m.rec.device == i, Msg.ChooseInput { device: i })
+                } }
+            }
+        }
         .Preferences { page } => {
             let w = preferences_w()
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
@@ -60,24 +81,32 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
-            panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-                let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
-                v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
-                    line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-                    line(mut v, "more", "This project is deleted from this browser. You cannot undo it.", 11.0, 0, DIM_TEXT)
-                    v.space()
-                    v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                        v.space()
-                        button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                        button(mut v, "yes", if demo { "Load demo song" } else { "New project" }, .On, 110.0, 26.0, false, Msg.ReplaceNow { demo })
-                    }
-                }
+            let yes = if demo { "Load demo song" } else { "New project" }
+            question(mut v, m, text, "This project is deleted from this browser. You cannot undo it.", yes, .Some(demo))
+        }
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", .None)
+    }
+}
+
+// Yes starts the demo song or a new project, or opens the chosen file if `demo` is none.
+priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, demo: Option<bool>) {
+    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
+        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
+            line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", more, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", yes, .On, 110.0, 26.0, false, if demo is .Some(x) { Msg.ReplaceNow { demo: x } } else { Msg.OpenFileNow })
             }
         }
     }
 }
 
-priv fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
+/// A line of text in a dialog.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
     let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
     v.text(key, text, style)
 }
@@ -104,7 +133,8 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
     }
 }
 
-priv fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
+/// One line of a menu.
+pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
@@ -136,8 +166,9 @@ priv fn ripple_time(mut m: Model, edit: session.Ripple) {
 
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 6.0 } else { 1.0 }
+    let count: f64 = if selected { 7.0 } else { 1.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
+    if m.picked.len() == 1 { count += 1.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
@@ -150,9 +181,11 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         if m.clipboard.is_some() { shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Paste) }
         if selected {
             shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Duplicate)
+            item(mut v, "repeat", "Repeat…", w, false, Msg.OpenRepeat)
             shortcut_item(mut v, "Delete", "Delete", w, Msg.Delete)
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
+            if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
         } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
@@ -165,24 +198,75 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     }
 }
 
+priv fn repeat_menu(mut v: ui.View<Msg>, m: Model) {
+    let w = 312.0f64
+    let count = std.num.parse_u64(m.repeat_count.value.trim()) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    let p = m.song.project()
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 188.0) { mut v =>
+        v.col("repeat", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Repeat selection", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("times", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                line(mut v, "label", "Extra copies", 12.0, 0, TEXT)
+                v.space()
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: px(72.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+                v.text_field("count", "Extra copies", m.repeat_count, spec, |move change| Msg.RepeatCount { change })
+                v.on_key(.Enter, ui.Mods {}, Msg.Repeat { how: .Copies { count } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                button(mut v, "apply", "Repeat", .On, 80.0, 26.0, false, Msg.Repeat { how: .Copies { count } })
+            }
+            button(mut v, "song", "To the end of the song", .Plain, w - 28.0, 26.0, false, Msg.Repeat { how: .Until { beat: p.length() } })
+            button(mut v, "loop", "To the end of the loop", .Plain, w - 28.0, 26.0, false, Msg.Repeat { how: .Until { beat: p.loop_end } })
+            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn open_repeat(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .Repeat
+    m.repeat_count.set("1")
+    m.repeat_count.select_all()
+    let box = ui.Id.root().child("root").child("menu").child("place").child("box")
+    cmds.focus(box.child("repeat").child("times").child("count"))
+}
+
+priv fn apply_repeat(mut m: Model, how: session.Repeat) {
+    if how is .Copies { count } && (count == 0 || count > session.MAX_CLIPS) {
+        m.notice = "Enter a whole number of extra copies from 1 to ${session.MAX_CLIPS}."
+        return
+    }
+    let made = if m.range is .Some(r) {
+        m.song.repeat_range(r.tracks, r.from, r.to, how)
+    } else {
+        m.song.repeat_clips(m.picked, how)
+    }
+    if made.is_empty() {
+        m.notice = "No room to repeat the selection. Check the end point or try fewer copies."
+        return
+    }
+    m.range = .None
+    m.picked = move made
+}
+
 priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    let count = if t.kind == session.RETURN { 3.0 } else { 5.0 }
-    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, count * ITEM_H + 66.0) { mut v =>
+    let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    let group = t.kind == session.GROUP
+    let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
+    let rows: f64 = (if t.kind == session.RETURN { 3.0 } else { 4.0 }) + (if sends { 1.0 } else { 0.0 })
+    panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
-        if t.kind != session.RETURN {
-            if t.kind == session.GROUP {
-                item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id })
-            } else {
-                item(mut v, "group", "Group", w, false, Msg.Group { id })
-            }
-            item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id, first: 0 } })
-        }
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        if t.kind == session.TRACK { item(mut v, "group", "Group", w, false, Msg.Group { id }) }
+        if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
+        if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
                 let colour = (half * 6 + i).to_u32()
@@ -199,12 +283,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 31] = [
+    let rows: [(str, str); 35] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
         ("Ctrl+L", "Loop the selection"),
         ("Alt+T", "Add a track"),
+        ("R", "Record or stop, while the Recording panel is open"),
         ("Ctrl+E", "Split clips at the start marker, or around selected time"),
         ("Ctrl+D", "Duplicate the selection"),
         ("Ctrl+C / X / V", "Copy, cut or paste clips or selected time"),
@@ -216,6 +301,8 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("F2", "Rename the selected clip or track"),
         ("Menu / Shift+F10", "Open the right-click menu"),
         ("Delete", "Delete the selection"),
+        ("Ctrl+S", "Save a copy of the project as a file"),
+        ("Ctrl+O", "Open a project file"),
         ("Ctrl+Z", "Undo"),
         ("Ctrl+Shift+Z", "Redo"),
         ("Esc", "Take back a drag, or close a menu"),
@@ -226,6 +313,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Wheel", "Scroll; with Shift, sideways"),
         ("Ctrl+wheel", "Zoom around the pointer"),
         ("W", "Show the whole song"),
+        ("M", "Show the mixer, or go back to the arrangement"),
         ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
         ("Double-click a slider", "Reset it"),
         ("Drag a track's edge", "Change its height, by the lower edge of its header"),
@@ -243,59 +331,6 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
             }
             let pad = ui.Insets { left: 330.0, top: (height - 32.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
-        }
-    }
-}
-
-priv fn sends_menu(mut v: ui.View<Msg>, m: Model, id: u32, first: u64) {
-    let .Some(source) = m.song.track(id) else { return }
-    let returns = [t.id for t in m.song.project().tracks if t.kind == session.RETURN]
-    let size: u64 = 8
-    let end = std.num.min(first + size, returns.len())
-    let count = (end - first).to_f64() + 1.0 + if returns.len() > size { 1.0 } else { 0.0 }
-    let w = 248.0f64
-    let h = count * ITEM_H
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        for i in first..end {
-            let to = returns[i]
-            if m.song.track(to) is .Some(t) {
-                let level = if source.sends.find_index({ s => s.to == to }) is .Some(k) { gain_text(source.sends[k].gain) } else { "" }
-                v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-                    shortcut_item(mut v, "Send to ${t.name}", level, w, Msg.EditSend { id, to })
-                }
-            }
-        }
-        if returns.len() > size {
-            v.row("pages", ui.Box { h: px(ITEM_H) }) { mut v =>
-                if first > 0 { item(mut v, "prev", "Previous", w / 2.0, false, Msg.Open { menu: .Sends { id, first: first - size } }) }
-                v.space()
-                if end < returns.len() { item(mut v, "next", "Next", w / 2.0, false, Msg.Open { menu: .Sends { id, first: end } }) }
-            }
-        }
-        item(mut v, "add", "Add a return", w, false, Msg.AddReturn)
-    }
-}
-
-priv fn send_level_menu(mut v: ui.View<Msg>, m: Model, id: u32, to: u32) {
-    let .Some(source) = m.song.track(id) else { return }
-    let .Some(target) = m.song.track(to) else { return }
-    let w = 308.0f64
-    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 134.0) { mut v =>
-        v.col("send", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
-            line(mut v, "title", "Send to ${target.name}", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), color: .Some(rgb(TEXT)), corners: .Sharp, pad: ui.Insets.xy(6.0, 0.0) })
-            let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
-            v.text_field("level", "Send level in dB", m.send_level, spec, |move change| Msg.SendText { change })
-            v.on_key(.Enter, ui.Mods {}, Msg.SetSend { id, to })
-            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if source.sends.view_of().any({ s => s.to == to }) {
-                    button(mut v, "remove", "Remove send", .Plain, 94.0, 26.0, false, Msg.RemoveSend { id, to })
-                }
-                v.space()
-                button(mut v, "cancel", "Cancel", .Plain, 72.0, 26.0, false, Msg.Escape)
-                button(mut v, "set", "Set level", .On, 80.0, 26.0, false, Msg.SetSend { id, to })
-            }
         }
     }
 }

@@ -4,7 +4,7 @@ namespace app;
 // Two tracks, with the panel open on the first.
 priv fn effects_rig() -> Rig {
     let r = Rig.new()
-    press_on(mut r, "FX", 0)
+    press_on(mut r, "Effects of A", 0)
     r
 }
 
@@ -180,7 +180,7 @@ test "the panel follows the track that is clicked, and the main track has a chai
     let r = effects_rig()
     r.click(0, 1440.0 - HEADS_W + 60.0, head(1.0))
     assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[1].id
-    press_on(mut r, "FX", 2)
+    press_on(mut r, "Effects of Main", 0)
     add_named(mut r, "Limiter")
     assert r.m.song.project().main_effects.len() == 1
     press_on(mut r, "Close", 0)

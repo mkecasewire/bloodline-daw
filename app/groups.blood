@@ -1,16 +1,16 @@
 /// Routing commands for the arrangement. Session owns track order and the routing rules.
 namespace app
 
-priv fn next_name(m: Model, prefix: str) -> str {
+priv fn next_group_name(m: Model) -> str {
     let n: u64 = 1
-    while m.song.project().tracks.view_of().any({ t => t.name == "$prefix $n" }) { n += 1 }
-    "$prefix $n"
+    while m.song.project().tracks.view_of().any({ t => t.name == "Group $n" }) { n += 1 }
+    "Group $n"
 }
 
 priv fn group_track(mut m: Model, id: u32) {
     let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else { return }
     let parent = m.song.project().tracks[row].group
-    let name = next_name(m, "Group")
+    let name = next_group_name(m)
     m.song.begin()
     if m.song.add_group(name) is .Some(group)
         && (parent == 0 || m.song.set_track_group(group, parent))
@@ -21,17 +21,6 @@ priv fn group_track(mut m: Model, id: u32) {
     } else {
         m.song.cancel()
         m.notice = "Cannot add a group here. Check the track limit."
-    }
-}
-
-priv fn add_return(mut m: Model) {
-    let name = next_name(m, "Return")
-    if m.song.add_return(name) is .Some(id) {
-        m.heights.remove(id)
-        choose_track(mut m, id)
-        m.reveal_row(m.song.project().tracks.len() - 1)
-    } else {
-        m.notice = "The project is full."
     }
 }
 
@@ -61,22 +50,4 @@ priv fn drop_header(mut m: Model, id: u32, last: Touch) {
         // Keep the ordinary row drag, including its handling of unequal row heights.
         m.touch(.Head { id }, last)
     }
-}
-
-priv fn edit_send(mut m: Model, id: u32, to: u32, mut cmds: ui.Cmds<Msg>) {
-    let .Some(track) = m.song.track(id) else { return }
-    let gain = if track.sends.find_index({ s => s.to == to }) is .Some(i) { track.sends[i].gain } else { 1.0 }
-    m.send_level.set(gain_text(gain))
-    m.send_level.select_all()
-    m.menu = .SendLevel { id, to }
-    let box = ui.Id.root().child("root").child("menu").child("place").child("box")
-    cmds.focus(box.child("send").child("level"))
-}
-
-priv fn set_send(mut m: Model, id: u32, to: u32) {
-    let .Some(gain) = parse_gain(m.send_level.value) else {
-        m.notice = "Enter a send level in dB, such as −6."
-        return
-    }
-    if !m.song.set_send(id, to, gain) { m.notice = "Cannot add this send. Check the return and the send limit." }
 }

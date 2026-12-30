@@ -1,0 +1,28 @@
+/// Measure an edit of a large note clip with `blood bench session/`.
+namespace session
+
+/// Changes one of 50,000 notes, as one undo step.
+pub fn bench_edit_50000_notes(mut b: std.perf.Bencher) -> u64 {
+    let s = Session.new()
+    s.add_track("T")
+    let xs = [notes.Note { start: i.to_f64() / 4.0, length: 0.25, pitch: 60 } for i in 0..50000u64]
+    let id = s.add_note_clip(1, "", 0.0, 12500.0, xs) ?? 0
+    let n: u64 = 0
+    while b.step() {
+        n += 1
+        xs[0].velocity = (n % 100).to_f64() / 100.0
+        s.set_clip_notes(id, xs)
+    }
+    s.revision()
+}
+
+/// Writes the plan of a clip of 50,000 notes.
+pub fn bench_plan_50000_notes(mut b: std.perf.Bencher) -> u64 {
+    let s = Session.new()
+    s.add_track("T")
+    s.add_note_clip(1, "", 0.0, 12500.0, [notes.Note { start: i.to_f64() / 4.0, length: 0.25, pitch: 60 } for i in 0..50000u64])
+    let out = Vec.filled<f64>(200100, 0.0)
+    let n: u64 = 0
+    while b.step() { n += s.plan(0.0, mut out) }
+    n
+}
