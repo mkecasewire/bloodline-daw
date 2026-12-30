@@ -81,6 +81,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_plugin(move asked, mut cmds)
             m.prune()
         }
+        .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .ShowLane { of } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.show_lane(of, mut cmds)
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
@@ -103,6 +110,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_tracks()
     m.list_files()
     m.sync_notes()
+    m.sync_autos()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -177,6 +185,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
+        .ToggleAutos => m.toggle_autos()
+        .ToggleTrackAutos { id } => m.toggle_track_autos(id)
+        .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
@@ -560,6 +571,15 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
 priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
         m.menu = .Send { track, to }
+        return
+    }
+    let of: Option<session.Control> = match area {
+        .Knob { knob } | .Fader { knob } => m.control_of(knob)
+        .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        _ => .None
+    }
+    if of is .Some(c) && m.song.control_range(c).is_some() {
+        m.menu = .Control { of: c, x, y }
         return
     }
     if area is .Head { id } | .Strip { id } {

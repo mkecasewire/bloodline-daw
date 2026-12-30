@@ -1,0 +1,397 @@
+/// Joins automation lanes to the song: which are open below which track, and what they and the controls show.
+///
+/// A lane works on a copy of its points. Each finished gesture goes to the session as one undo step, and `sync_autos`
+/// shows every other change of the project, such as undo.
+namespace app;
+
+/// An open lane. It is part of the view: neither saved nor undone.
+pub struct OpenLane {
+    pub of: session.Control
+    pub auto: AutoLane
+    /// False after Hide. Its height is kept.
+    pub shown: bool = true
+    // Its points were deleted, so undo shows it again with them.
+    priv gone: bool = false
+    // Whether the project has its control. The lane of a deleted effect waits for undo.
+    priv known: bool = true
+}
+
+/// Everything about lanes that belongs to the view.
+pub struct Autos {
+    pub open: Vec<OpenLane> = []
+    /// Off hides all lanes.
+    pub on: bool = true
+    // How high the lanes of each track are together; 0 for the main track.
+    priv heights: Map<u32, f64>
+    priv next: u32 = 1
+    priv seen: u64 = 0
+}
+
+pub fn Autos.new() -> Autos { Autos { heights: Map.new() } }
+
+priv fn Autos.visible(a: Autos, o: OpenLane) -> bool { a.on && o.shown && o.known }
+
+/// The lanes to draw below a track, or above the main one for 0.
+pub fn Model.autos_of(m: Model, track: u32) -> Vec<u64> {
+    if !m.autos.heights.contains(track) { return [] }
+    [i for i in 0..m.autos.open.len() if m.autos.open[i].of.track == track && m.autos.visible(m.autos.open[i])]
+}
+
+/// How high the lanes of an open track are together.
+pub fn Model.autos_h(m: Model, track: u32) -> f64 { m.autos.heights.get_cloned(track) ?? 0.0 }
+
+/// The height of the main track's lanes, which leaves room for the other tracks.
+pub fn Model.main_autos_h(m: Model) -> f64 {
+    if m.autos.heights.is_empty() { return 0.0 }
+    std.f64.min(m.autos_h(0), std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - STATUS_H - 2.0 * ROW_H))
+}
+
+// Controls
+
+/// The control that a slider or fader sets, if it can be automated.
+pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
+    match knob {
+        .Preview => .None
+        .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
+        .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
+        .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })
+        .Send { track, to } => {
+            let .Some(t) = m.song.track(track) else { return .None }
+            for x in t.sends { if x.to == to { return .Some(session.Control { track, target: x.id, param: session.VOLUME }) } }
+            .None
+        }
+    }
+}
+
+/// The setting of a device of the panel's track.
+pub fn Model.setting_control(m: Model, id: u32, index: u32) -> session.Control {
+    session.Control { track: if m.dock is .Some(d) { d.track } else { 0 }, target: id, param: index }
+}
+
+/// The value that a lane gives a control at the playhead. `.None` without a lane.
+pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
+    let .Some(l) = m.song.lane(of) else { return .None }
+    let value = l.value_at(m.playhead())
+    .Some(if m.song.control_range(of) is .Some(r) && r.whole { std.f64.round(value) } else { value })
+}
+
+/// Whether a lane has the say over a slider or fader.
+pub fn Model.is_led(m: Model, knob: Knob) -> bool { if m.control_of(knob) is .Some(of) { m.song.lane(of).is_some() } else { false } }
+
+/// Says why a control does not move, if a lane has the say over it.
+pub fn Model.refuse_led(mut m: Model, of: session.Control) -> bool {
+    if m.song.lane(of).is_none() { return false }
+    m.notice = "${knob_name(m, of)} follows its automation lane. Right-click the control to show the lane."
+    true
+}
+
+/// A device with the values its lanes give it at the playhead.
+pub fn Model.heard(m: Model, x: session.Device) -> session.Device {
+    let out = x.clone()
+    for i in 0..out.params.len() {
+        if m.led(m.setting_control(x.id, i.to_u32())) is .Some(value) { out.params[i] = value }
+    }
+    out
+}
+
+priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
+    if of.target == 0 { return if of.param == session.PAN { .Pan } else { .Gain } }
+    if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
+}
+
+// The value that counts without a lane.
+priv fn base_value(m: Model, of: session.Control) -> f64 {
+    if of.track == 0 && of.target == 0 { return m.song.project().master_gain }
+    if m.song.device(of.target) is .Some(x) { return if of.param.to_u64() < x.params.len() { x.params[of.param.to_u64()] } else { 0.0 } }
+    let .Some(t) = m.song.track(of.track) else { return 1.0 }
+    if of.target == 0 { return if of.param == session.PAN { t.pan } else { t.gain } }
+    for x in t.sends { if x.id == of.target { return x.gain } }
+    1.0
+}
+
+// The devices of a track, the instrument first.
+priv fn devices_of(m: Model, track: u32) -> Vec<session.Device> {
+    let out: Vec<session.Device> = []
+    if m.song.track(track) is .Some(t) && t.instrument is .Some(x) { out.push(x.clone()) }
+    for x in m.chain(track) { out.push(x.clone()) }
+    out
+}
+
+// A device by name, with its place in front where the track has several of the kind.
+priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
+    let name = device_name(all[i])
+    if all.count({ x => x.kind == all[i].kind }) > 1 { "${i + 1} $name" } else { name }
+}
+
+// The group and the name of a control, as in the menu of a lane.
+priv fn control_name(m: Model, of: session.Control) -> (str, str) {
+    if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
+    let all = devices_of(m, of.track)
+    if all.find_index({ x => x.id == of.target }) is .Some(i) {
+        return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
+    }
+    if m.song.track(of.track) is .Some(t) {
+        for x in t.sends { if x.id == of.target { return ("Send", if m.song.track(x.to) is .Some(to) { to.name.clone() } else { "" }) } }
+    }
+    ("", "")
+}
+
+priv fn knob_name(m: Model, of: session.Control) -> str {
+    let (group, name) = control_name(m, of)
+    "$group / $name"
+}
+
+// Everything on a track that a lane can move, in the order of the menu.
+priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
+    let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
+    if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
+    for x in devices_of(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
+    out
+}
+
+// Opening and closing
+
+// Opens the lane of a control, below the lane at place `after` or as the last. An open one is only moved there.
+priv fn open_lane(mut m: Model, of: session.Control, after: Option<u64>) {
+    let old = m.autos.open.find_index { o => o.of == of }
+    let at = if after is .Some(i) { i + 1 } else { old ?? m.autos.open.len() }
+    let all = std.mem.replace(mut m.autos.open, [])
+    let moved: Option<OpenLane> = .None
+    let out: Vec<OpenLane> = []
+    let rest: Vec<OpenLane> = []
+    let i: u64 = 0
+    for o in move all {
+        if old == .Some(i) { moved = .Some(move o) } else if i < at { out.push(move o) } else { rest.push(move o) }
+        i += 1
+    }
+    let lane = if move moved is .Some(o) { o } else {
+        let id = m.autos.next
+        m.autos.next += 1
+        let page = ui.Id.root().child("root").child("page").child("middle")
+        let (paper, head) = if of.track == 0 { (page.child("timeline").child("main-autos"), page.child("heads").child("main-autos")) } else {
+            (page.child("timeline").child("lanes-box").child("autos").child("row").index(of.track.to_u64()),
+            page.child("heads").child("tracks").child("rows").child("row").index(of.track.to_u64()))
+        }
+        OpenLane { of, auto: AutoLane.new(id, paper.child("lane").index(id.to_u64()), head.child("lane").index(id.to_u64()), "", lane_knob(m, of), 0.0) }
+    }
+    lane.shown = true
+    lane.gone = false
+    out.push(move lane)
+    for o in move rest { out.push(move o) }
+    m.autos.open = move out
+    m.autos.seen = 0
+}
+
+/// Shows the lane of a control below its track, scrolls to it and gives it the keys.
+pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>) {
+    if m.song.control_range(of).is_none() { return }
+    m.mixer = false
+    m.autos.on = true
+    let after: Option<u64> = .None
+    open_lane(mut m, of, after)
+    if m.is_folded(of.track) && of.track != 0 { m.fold(of.track, false) }
+    m.sync_autos()
+    m.reveal_lane(of)
+    for o in m.autos.open { if o.of == of { cmds.focus(o.auto.paper_id()) } }
+}
+
+// Scrolls so that a lane is in view.
+priv fn Model.reveal_lane(mut m: Model, of: session.Control) {
+    let .Some(row) = m.song.project().tracks.find_index({ t => t.id == of.track }) else { return }
+    let y = m.row_y(row) + m.height(of.track)
+    for i in m.autos_of(of.track) {
+        let o = m.autos.open[i]
+        if o.of == of {
+            let below = y + o.auto.h - m.lanes_h()
+            if below > 0.0 { m.top += std.f64.min(std.f64.ceil(below), std.f64.max(0.0, y)) } else if y < 0.0 { m.top += y }
+            m.clamp_view()
+            return
+        }
+        y += o.auto.h
+    }
+}
+
+// Opens the lanes that a track has points in, or its volume.
+priv fn open_track(mut m: Model, track: u32) {
+    let had = [session.Control { track, target: l.target, param: l.param } for l in (if track == 0 { m.song.project().main_lanes.clone() } else if m.song.track(track) is .Some(t) { t.lanes.clone() } else { [] })]
+    if had.is_empty() { open_lane(mut m, session.Control { track, target: 0, param: session.VOLUME }, .None) }
+    for of in had { open_lane(mut m, of, .None) }
+}
+
+/// The Automation button: hides all lanes, or shows them again. The first time it shows every lane that has points, or else
+/// one for the volume of the selected track.
+pub fn Model.toggle_autos(mut m: Model) {
+    let any = m.autos.open.view_of().any({ o => o.shown && o.known })
+    if any {
+        m.autos.on = !m.autos.on
+        return
+    }
+    m.autos.on = true
+    let p = m.song.project()
+    let tracks = [t.id for t in p.tracks if !t.lanes.is_empty()]
+    if !p.main_lanes.is_empty() { tracks.push(0) }
+    if tracks.is_empty() { tracks.push(m.track ?? if p.tracks.is_empty() { 0 } else { p.tracks[0].id }) }
+    for id in tracks { open_track(mut m, id) }
+}
+
+/// The track's menu: hides its lanes, or shows them.
+pub fn Model.toggle_track_autos(mut m: Model, track: u32) {
+    let mine = m.autos_of(track)
+    if !mine.is_empty() && !m.is_folded(track) {
+        for i in mine { m.autos.open[i].shown = false }
+        return
+    }
+    m.mixer = false
+    m.autos.on = true
+    if m.is_folded(track) { m.fold(track, false) }
+    if !mine.is_empty() { return }
+    open_track(mut m, track)
+}
+
+/// Handles a message of a lane.
+pub fn Model.on_auto(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !(msg is .Hover { .. }) {
+        if m.drag.is_some() { return cmds }
+        m.finish_edit()
+        m.notice = ""
+        m.menu = .None
+    } else if m.drag.is_none() { m.hover = .None }
+    let .Some(i) = m.autos.open.find_index({ o => o.auto.id == id }) else { return cmds }
+    let of = m.autos.open[i].of
+    if msg is .Open { menu } && menu is .Choose { .. } {
+        let list: Vec<LaneChoice> = []
+        for x in controls_of(m, of.track) {
+            let (group, name) = control_name(m, x)
+            list.push(LaneChoice { group, name, used: m.song.lane(x).is_some() })
+        }
+        m.autos.open[i].auto.choices = move list
+    }
+    if msg is .Touch { t } && t.phase is .Down {
+        // The keys act on the lane now, and the selection of the other lanes would only mislead.
+        m.picked.clear()
+        m.range = .None
+        for k in 0..m.autos.open.len() { if k != i { m.autos.open[k].auto.drop_selection() } }
+        if of.track != 0 { m.track = .Some(of.track); m.on_track = false }
+    }
+    let out = on_lane(mut m.autos.open[i].auto, move msg, move cmds)
+    if m.autos.open[i].auto.take() is .Some(xs) {
+        if xs.is_empty() { m.autos.open[i].gone = true }
+        if !m.song.set_lane_points(of, xs) {
+            m.notice = "A project holds up to ${session.MAX_LANES} lanes with ${session.MAX_POINTS} points."
+            // Shows the stored points again.
+            m.autos.seen = 0
+        }
+    }
+    let wish = m.autos.open[i].auto.wish()
+    if wish is .Some(w) {
+        match w {
+            .Hide => m.autos.open[i].shown = false
+            .Show { ix } | .Add { ix } => {
+                let all = controls_of(m, of.track)
+                if ix < all.len() && all[ix] != of {
+                    if w is .Show { .. } { m.autos.open[i].shown = false }
+                    open_lane(mut m, all[ix], .Some(i))
+                    m.sync_autos()
+                    m.reveal_lane(all[ix])
+                }
+            }
+        }
+    }
+    m.sync_autos()
+    m.clamp_view()
+    out
+}
+
+/// Brings the open lanes up to date with the project, the view and the playhead.
+pub fn Model.sync_autos(mut m: Model) {
+    m.autos.heights = Map.new()
+    if m.autos.open.is_empty() { return }
+    let open = std.mem.replace(mut m.autos.open, [])
+    let changed = m.autos.seen != m.song.revision()
+    m.autos.seen = m.song.revision()
+    let (w, step, at) = (m.timeline_w(), if m.snapping { m.step() } else { 0.0 }, m.playhead())
+    let beats = m.song.project().beats_per_bar
+    for o in mut open {
+        if changed {
+            o.known = m.song.control_range(o.of).is_some()
+            if !o.known { continue }
+            let xs: Vec<session.Point> = if m.song.lane(o.of) is .Some(l) { l.points.clone() } else { [] }
+            if o.gone && !xs.is_empty() { o.gone = false; o.shown = true }
+            o.auto.name = knob_name(m, o.of)
+            o.auto.knob = lane_knob(m, o.of)
+            o.auto.base = base_value(m, o.of)
+            o.auto.colour = if m.song.track(o.of.track) is .Some(t) { t.colour } else { 9 }
+            // Showing drops the selection and a drag, so changes elsewhere in the project must not.
+            if !o.auto.shows(xs) { let _ = o.auto.show(xs) }
+        }
+        if !m.autos.visible(o) { continue }
+        o.auto.place(w, m.zoom, m.left, beats, step, at)
+        m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
+    }
+    m.autos.open = move open
+}
+
+/// The lane that the pointer is on or that is being dragged, for the status bar and the mouse cursor.
+pub fn Model.auto_touched(m: Model) -> Option<u64> {
+    if m.drag.is_some() || m.mixer { return .None }
+    m.autos.open.find_index { o => m.autos.visible(o) && o.auto.touched() }
+}
+
+// Drawing
+
+/// Draws the curves over the rows of the arrangement.
+pub fn draw_autos(mut v: ui.View<Msg>, m: Model) {
+    if m.autos.heights.is_empty() { return }
+    let rows = m.rows()
+    if rows.is_empty() { return }
+    let tracks = m.song.project().tracks.view_of()
+    let at = ui.ListAt { first: rows[0].ix, end: rows[0].ix + rows.len(), anchor: rows[0].ix, top: rows[0].y.to_f32(), sticky: .None, count: tracks.len() }
+    v.list("autos", ui.Box { w: .Fill, h: .Fill }, at) { mut v =>
+        for row in rows {
+            let id = tracks[row.ix].id
+            v.col_at("row", id.to_u64(), ui.Box { w: .Fill, h: px(row.h + row.lanes), pad: ui.Insets { left: 0.0, top: row.h.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                if row.lanes > 0.0 { draw_track_autos(mut v, m, id, false) }
+            }
+        }
+    }
+}
+
+/// Draws the curves of a track, or the controls beside them.
+pub fn draw_track_autos(mut v: ui.View<Msg>, m: Model, track: u32, heads: bool) {
+    for i in m.autos_of(track) {
+        let l = m.autos.open[i].auto
+        v.stack_at("lane", l.id.to_u64(), ui.Box { w: .Fill, h: px(l.h) }) { mut v => if heads { draw_lane_head(mut v, l) } else { draw_lane(mut v, l) } }
+    }
+}
+
+/// Draws the main track's lanes above its row.
+pub fn draw_main_autos(mut v: ui.View<Msg>, m: Model, heads: bool) {
+    let h = m.main_autos_h()
+    if h <= 0.0 { return }
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("main-autos", ui.Box { w: .Fill, h: px(h), style: clip }) { mut v => draw_track_autos(mut v, m, 0, heads) }
+}
+
+/// Draws the open menu of a lane.
+pub fn draw_autos_menu(mut v: ui.View<Msg>, m: Model) {
+    for o in m.autos.open {
+        if !m.autos.visible(o) || !o.auto.has_menu() { continue }
+        let y = LANES_Y + m.lanes_h()
+        if m.song.project().tracks.find_index({ t => t.id == o.of.track }) is .Some(row) { y = LANES_Y + m.row_y(row) + m.height(o.of.track) }
+        for i in m.autos_of(o.of.track) {
+            if m.autos.open[i].of == o.of { break }
+            y += m.autos.open[i].auto.h
+        }
+        draw_lane_menu(mut v, o.auto, TIMELINE_X, y, m.w, m.h)
+    }
+}
+
+/// The menu of a control that can be automated.
+pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64) {
+    let has = m.song.lane(of).is_some()
+    panel(mut v, m, x, y, 170.0, if has { 2.0 } else { 1.0 } * ITEM_H) { mut v =>
+        item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
+        if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
+    }
+}

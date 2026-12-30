@@ -91,7 +91,7 @@ pub fn Model.list_files(mut m: Model) {
     m.scroll_files(0)
 }
 
-priv fn Model.files_h(m: Model) -> f64 { std.f64.max(0.0, m.lanes_h() + MAIN_H - FILTER_H - FOOT_H) }
+priv fn Model.files_h(m: Model) -> f64 { std.f64.max(0.0, m.lanes_h() + m.main_autos_h() + MAIN_H - FILTER_H - FOOT_H) }
 
 /// Scrolls the list by whole rows.
 pub fn Model.scroll_files(mut m: Model, rows: i64) {
