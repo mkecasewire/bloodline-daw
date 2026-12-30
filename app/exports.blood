@@ -117,6 +117,44 @@ pub fn app_demo(handle: u64, ids: [u32]) -> bool {
     s.model.demo(ids)
 }
 
+/// Reads the unpacked XML of an Ableton Live set and shows what it needs; false after a notice that says what is wrong.
+@export("app_live_open")
+pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_live(text, xml)
+}
+
+/// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_needs")
+pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the Live set have been found: one number per file, 0 for missing.
+@export("app_live_found")
+pub fn app_live_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_found(found)
+}
+
+/// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
+@export("app_live_build")
+pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_live(ids)
+}
+
 /// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
 @export("app_host_state")
 pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {

@@ -1,0 +1,92 @@
+/// Tests for playing along a map of time.
+namespace stretch
+
+priv const RATE: f64 = 48000.0
+
+priv fn sine(hz: f64, seconds: f64) -> Vec<f32> {
+    [std.f64.sin(6.283185307179586 * hz * i.to_f64() / RATE).to_f32() * 0.5 for i in 0..(seconds * RATE).to_u64()]
+}
+
+priv fn warped(map: [f64], semitones: f64, left: [f32], right: [f32]) -> (Vec<f32>, Vec<f32>) {
+    let n = warped_frames(map, semitones, RATE)
+    let l = Vec.filled<f32>(n, 9.0)
+    let r = Vec.filled<f32>(n, 9.0)
+    assert warp(map, semitones, RATE, left, right, mut l, mut r)
+    (l, r)
+}
+
+// Frequency from upward zero crossings between two times.
+priv fn pitch_of(x: [f32], from: f64, to: f64) -> f64 {
+    let count: f64 = 0.0
+    let first: f64 = 0.0
+    let last: f64 = 0.0
+    for i in (from * RATE).to_u64()..(to * RATE).to_u64() {
+        if x[i] < 0.0 && x[i + 1] >= 0.0 {
+            last = i.to_f64() + (-x[i] / (x[i + 1] - x[i])).to_f64()
+            if count == 0.0 { first = last }
+            count += 1.0
+        }
+    }
+    (count - 1.0) * RATE / (last - first)
+}
+
+test "another tempo keeps the pitch and another pitch keeps the length" {
+    let x = sine(440.0, 2.0)
+    // 95 to 120 bpm, then a loop at 123 moved to 120.
+    for (to, semitones, hz) in [(2.0f64 * 95.0 / 120.0, 0.0f64, 440.0f64), (2.0 * 123.0 / 120.0, 4.0, 554.365), (2.0, -12.0, 220.0)] {
+        let (l, r) = warped([0.0, 0.0, 2.0, to], semitones, x, x)
+        assert l.len() == std.f64.round(to * RATE).to_u64()
+        assert (pitch_of(l, 0.3, to - 0.3) / hz - 1.0).abs() < 0.001
+        // The same on both sides stays the same.
+        for i in 0..l.len() { assert (l[i] - r[i]).abs() < 0.00001 }
+    }
+}
+
+test "speed and pitch together play the recording like a record" {
+    let x = sine(1000.0, 1.0)
+    let (l, _) = warped([0.0, 0.0, 1.0, 0.5], 12.0, x, x)
+    assert l.len() == 24000 && (pitch_of(l, 0.05, 0.45) / 2000.0 - 1.0).abs() < 0.0001
+}
+
+test "a click lands where the map puts it" {
+    // The first second takes half a second, the next takes one and a half.
+    let map: [f64; 6] = [0.0, 0.0, 1.0, 0.5, 2.0, 2.0]
+    for (at, want) in [(0.5f64, 0.25f64), (1.4, 1.1)] {
+        let x = Vec.filled<f32>(96000, 0.0)
+        for i in 0..48u64 { x[(at * RATE).to_u64() + i] = 0.9 }
+        let (l, _) = warped(map, 0.0, x, x)
+        let top: u64 = 0
+        for i in 0..l.len() { if l[i].abs() > l[top].abs() { top = i } }
+        assert (top.to_f64() / RATE - want).abs() < 0.01
+    }
+}
+
+test "pieces of a map join without a gap or a jump" {
+    let x = sine(220.0, 2.0)
+    let (l, _) = warped([0.0, 0.0, 1.0, 1.1, 2.0, 2.3], 0.0, x, x)
+    // A 220 Hz tone of this level moves less than 0.0145 per frame.
+    for i in 4800..l.len() - 4800 { assert (l[i + 1] - l[i]).abs() < 0.03 }
+}
+
+test "a recording shorter than its map ends in silence" {
+    let x = sine(440.0, 0.5)
+    let (l, _) = warped([0.0, 0.0, 1.0, 2.0], 0.0, x, x)
+    for i in 60000..96000u64 { assert l[i] == 0.0 }
+}
+
+test "bad maps are refused" {
+    let nan = std.f64.NAN
+    let bad: [[f64; 4]; 7] = [
+        [0.0, 0.0, 1.0, 5.0], [0.0, 0.0, 1.0, 0.1], [0.0, 0.0, 0.0, 1.0], [0.5, 0.0, 1.0, 1.0]
+        [0.0, 0.0, nan, 1.0], [0.0, 0.0, 1.0, nan], [0.0, 0.0, 1000000.0, 1000000.0]
+    ]
+    for map in bad { assert warped_frames(map, 0.0, RATE) == 0 }
+    let good: [f64; 4] = [0.0, 0.0, 1.0, 1.0]
+    for (semitones, rate) in [(nan, RATE), (60.0, RATE), (25.0, RATE), (0.0, nan), (0.0, 0.0)] {
+        assert warped_frames(good, semitones, rate) == 0
+    }
+    assert warped_frames(good[0..3], 0.0, RATE) == 0
+    let out = Vec.filled<f32>(10, 0.0)
+    let other = Vec.filled<f32>(10, 0.0)
+    assert !warp(good, 0.0, RATE, [], [], mut out, mut other)
+}
