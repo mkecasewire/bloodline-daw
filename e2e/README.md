@@ -34,6 +34,8 @@ npm --prefix e2e test -- --project=firefox tests/storage
 - Tests wait for reports, states or events, never for a time. The one exception shows that nothing starts by itself before
   the first click.
 - Tests that measure time are marked `@alone` and run one after another at the end.
+- `tests/crash.spec.mjs` is about the built app: it kills the browser and looks at what the next start finds. It needs a full
+  `node tools/build.mjs`, and is skipped without `dist/app.wasm`, on Windows and in WebKit.
 - The files in `page/fixtures/` are half a second of 440 Hz on the left and 880 Hz on the right, from
   `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*880*t):s=44100:d=0.5"`. All WAV files are made in code.
 

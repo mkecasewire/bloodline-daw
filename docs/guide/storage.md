@@ -12,6 +12,15 @@ If you see **Not saved** or an audio file warning, keep the tab open and
 export the mix while you can. Work in just one tab. If a second tab warns that
 changes won't be saved there, return to the first one.
 
+If the browser or the computer stops by itself, open Bloodline again at the same address.
+The song comes back as it was a second or two before. A recording that was under way
+comes back too, on the track **Rescued recording**, and played notes return to their own
+track. A message says what was brought back. A file that was still coming in has to be
+imported again.
+
+When you close the tab, the browser asks first only if something isn't saved yet or while
+you record.
+
 Click the gear at the top right to open **Preferences**, then **Files**, to see how much space
 is used and to ask the browser not to clear it.
 

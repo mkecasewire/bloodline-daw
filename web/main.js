@@ -26,7 +26,7 @@ import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
-import { createProblems } from './problems.js'
+import { createProblems, createSession } from './problems.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -133,6 +133,8 @@ const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
+// Edits that never pause for that long, such as a drag, are saved this long after the first.
+const SAVE_WITHIN_MS = 1500
 const LINE_PIXELS = 24
 // The 24-bit stereo files `bounce` makes, and the most frames `bl_measure_audio` takes.
 const WAV_HEADER = 44
@@ -164,6 +166,10 @@ let ui = null
 let revision = 0n
 let planFrame = 0
 let saveTimer = 0
+let saveBy = 0
+// The revision of the project that is stored, and how much other work has begun and is not yet stored.
+let storedRevision = 0n
+let working = 0
 // The project file to open once the app agrees, and a token while its contents replace the stored project.
 let projectFile = null
 let opening = null
@@ -434,10 +440,13 @@ const freezer = createFreezer({
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
 let liveCompanion
+let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
+  now: () => audio.context().currentTime,
+  keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
@@ -469,15 +478,25 @@ const output = createOutput({
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
+const session = createSession()
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
   problems.playing(false)
   saveBeforeLeaving()
+  if (store.writable()) session.close()
   if (event.persisted) return
   pageClosed = true
   problems.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
+})
+// The browser asks only when the page says so.
+addEventListener('beforeunload', (event) => {
+  if (appFailed || !ui) return
+  const lost = take || liveTake.active() || storing || working || ui.exports.app_revision(ui.handle) !== storedRevision
+  if (!lost) return
+  saveNow()
+  event.preventDefault()
 })
 navigator.mediaDevices?.addEventListener('devicechange', () => problems.playing(false))
 document.addEventListener('visibilitychange', () => {
@@ -534,7 +553,9 @@ try {
       ui.wake()
     })
     .catch(() => {})
-  enqueue(rescueRecording)
+  storedRevision = opened.exports.app_revision(opened.handle)
+  if (store.writable()) session.open()
+  enqueue(recover)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -585,8 +606,9 @@ function update() {
     syncPlugins()
     audio.planChanged()
   })
+  if (!saveTimer) saveBy = performance.now() + SAVE_WITHIN_MS
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
+  saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
 }
@@ -618,6 +640,10 @@ function perform(effect, argument) {
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      if (liveTake.active() && !take) {
+        // The app has placed the notes already.
+        saveNow(true).then((ok) => ok && store.rescue.end())
+      }
       liveTake.end()
       return keepTake()
     case EFFECT.input:
@@ -993,7 +1019,8 @@ async function keepStorage() {
 
 /** Imports, exports and the demo take a while and run one after another. */
 function enqueue(job) {
-  jobs = settle(jobs.then(job))
+  working++
+  jobs = settle(jobs.then(job)).then(() => working--)
 }
 
 function readPlan(material = 0) {
@@ -1036,6 +1063,7 @@ async function saveNow(force = false) {
   saveTimer = 0
   problems.step('save')
   let json
+  const saving = ui.exports.app_revision(ui.handle)
   try {
     json = projectJson(ui.handle)
   } catch (error) {
@@ -1048,6 +1076,10 @@ async function saveNow(force = false) {
   const ok = await store.saveProject(json)
   // A newer save can be queued in the store even after its timer fired.
   pendingSaves--
+  if (ok) {
+    storedRevision = saving
+    if (!pageClosed) session.open()
+  }
   if (!saveTimer && !pendingSaves) sendHostState(ok ? SAVE.saved : SAVE.failed)
   return ok
 }
@@ -1251,8 +1283,11 @@ function record(at) {
   takeNotes = 0
   loopEnd = null
   const count = () => audio.count(at, countIn)
+  const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
-    liveTake.begin(count()).catch((error) => {
+    const counted = count()
+    counted.then(({ frame }) => frame >= 0 && store.rescue.begin({ at, track, loop }), () => {})
+    liveTake.begin(counted).catch((error) => {
       show(error.message)
       audio.stop()
       liveTake.end()
@@ -1269,7 +1304,7 @@ function record(at) {
   try {
     take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
       loop,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at }), piece: store.rescue.piece },
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track }), piece: store.rescue.piece },
     })
     refreshReload()
   } catch (error) {
@@ -1329,26 +1364,50 @@ async function keepRecording(id, sample) {
   if (await saveNow(true)) store.rescue.end()
 }
 
-/** Brings back a recording that a crash or a reload cut off, on a track of its own. */
-async function rescueRecording() {
-  const { rate, played, loop, at, from, channels } = (await store.rescue.read()) ?? {}
-  if (!channels) return
-  const found = findTakes({ from, end: from + channels[0].length, played, loop, rate })
-  if (played >= from + channels[0].length) return store.rescue.end()
-  // The last round of a loop is filled up with silence.
-  const sound = channels.map((data) => {
-    const whole = new Float32Array(found.end - from)
-    whole.set(data.subarray(0, whole.length))
-    return whole
-  })
+/** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
+async function recover() {
+  const { rate, played, loop, at, from, channels, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const last = channels ? from + channels[0].length : 0
+  const sounds = channels && played < last
+  if (!sounds && !notes.length) {
+    if (at !== undefined) store.rescue.end()
+    if (saved && session.lost && store.writable()) {
+      const time = new Date(session.lost).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      inform(`Bloodline closed unexpectedly, and your song is back as it was at ${time}.`)
+    }
+    return
+  }
+  const back = []
   try {
-    const id = await importSample('Rescued recording', { rate, channels: sound })
-    if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
-      ui.exports.app_import_cancel(ui.handle, id)
-      throw Error('there is no room for it in the project')
+    let id = 0
+    let sound = null
+    if (sounds) {
+      const found = findTakes({ from, end: last, played, loop, rate })
+      // The last round of a loop is filled up with silence.
+      sound = channels.map((data) => {
+        const whole = new Float32Array(found.end - from)
+        whole.set(data.subarray(0, whole.length))
+        return whole
+      })
+      id = await importSample('Rescued recording', { rate, channels: sound })
+      if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
+        ui.exports.app_import_cancel(ui.handle, id)
+        throw Error('there is no room for it in the project')
+      }
+      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound`)
+    }
+    if (notes.length) {
+      const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
+      const whole = Math.max(sounds ? (last - played) / rate : 0, notes.at(-1).seconds)
+      const placed = lend(ui.exports, [events], (ptr, length) =>
+        ui.exports.app_rescue_notes(ui.handle, track, at, whole, loop ? 1 : 0, ptr, length))
+      if (placed) back.push('the notes you played')
+      else if (!sounds) return store.rescue.end()
     }
     ui.wake()
-    await keepRecording(id, { rate, channels: sound })
+    inform(`Your recording was cut off, and ${back.join(' and ')} are back in the song.`)
+    if (id) await keepRecording(id, { rate, channels: sound })
+    else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     show(`A recording that was cut off could not be brought back: ${error.message}.`)
@@ -2260,7 +2319,7 @@ async function restore(id) {
     audio.dropSamples()
     if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')
-    revision = ui.exports.app_revision(ui.handle)
+    revision = storedRevision = ui.exports.app_revision(ui.handle)
   } finally {
     restoring = false
     forceWhole = true

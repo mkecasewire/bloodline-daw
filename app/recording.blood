@@ -170,7 +170,7 @@ pub fn Model.record(mut m: Model) {
     if x < 0.0 || x >= m.timeline_w() { m.left = from }
     m.ask(COUNT_IN, (m.rec.bars * m.song.project().beats_per_bar).to_f64())
     m.ask_notes()
-    if loops && m.rec.armed.is_some() { m.ask(TAKE_LOOP, session.beats_to_seconds(b, m.bpm())) }
+    if loops { m.ask(TAKE_LOOP, session.beats_to_seconds(b, m.bpm())) }
     m.ask(RECORD, at)
 }
 
@@ -241,7 +241,6 @@ pub fn Model.rescue(mut m: Model, sample: u32, at: f64, offset: f64, pass: f64, 
     m.on_track = false
     if m.song.clip(id) is .Some(c) { m.track = .Some(c.track) }
     m.reveal_picked()
-    m.notice = "A recording that was cut off is back, on the track Rescued recording."
     m.stale = true
     true
 }

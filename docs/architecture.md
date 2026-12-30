@@ -491,9 +491,18 @@ before `9` that the take has notes. A take of notes alone ends at once in the ap
 `web/recorder.js` rounds a pass to the frames the engine plays, and has the last round filled up with silence. The last round
 that was played to its end is heard first; a rest of less than a quarter of a second is dropped.
 
-While it records, `web/recorder.js` hands over a copy of the sound every 4 seconds, and `rescue` in `web/store.js` keeps it
+While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
 among the samples, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
-page finds one when it starts, it imports it and calls `app_rescue`. The notes of a take are not rescued.
+page finds one when it starts, it imports it and calls `app_rescue`. `web/live-take.js` hands over the
+played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
+
+### When the page ends without warning
+
+An edit is saved half a second after the last one, and during a drag or another unbroken change at least every 1.5 seconds.
+Writes ask for `strict` durability, so that a save that was reported done is on the disk and not only in the memory of the
+system. `beforeunload` asks only if the stored revision is not the current one, during a take, or while files come in.
+`createSession` in `web/problems.js` keeps the time of the last save in `localStorage` until the page closes in the normal
+way; a page that finds it says that the song is back. `e2e/tests/crash.spec.mjs` kills real browsers to check all this.
 
 ### Launching cells
 
@@ -642,6 +651,7 @@ app_input_level(h, peak: f32)                    the input's peak since the last
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
 app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take; id 0 when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
 app_rescue(h, id: u32, at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for a recording that was cut off, on a new track from second `at_s` of the song
+app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, loops: bool, events: [f64]) -> bool    the notes of a take that was cut off; four numbers an event: 0 key up, 1 key down, 2 wheels, then the second of the take and pitch and velocity or bend and modulation
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_take_wheels(h, at_s: f64, bend: f64, modulation: f64) -> bool     where both wheels are from a second of the take on
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled

@@ -432,6 +432,7 @@ const CALLS = {
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time'],
     app_take: ['h', 'id', 'time', 'time', 'channels', 'channel'],
+    app_rescue_notes: ['h', 'id', 'time', 'time', 'channel', 'out64'],
     app_rescue: ['h', 'id', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],

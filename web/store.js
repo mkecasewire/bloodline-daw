@@ -3,7 +3,8 @@ import { expiredVersions, summary } from './history.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
-// The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]`.
+// The recording under way, among the samples: what it belongs to under this key, its sound under `[key, frame]` and what
+// was played under `[key, 'notes', number]`.
 const RESCUE_KEY = 'rescue'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
@@ -137,7 +138,8 @@ function keep(history, versions, json, time, match, name = '') {
 
 function transaction(db, mode, run) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['project', 'samples', 'versions'], mode)
+    // Done only when it is on the disk: otherwise the last seconds would be lost with the power.
+    const tx = db.transaction(['project', 'samples', 'versions'], mode, { durability: mode === 'readwrite' ? 'strict' : 'default' })
     const result = run(tx.objectStore('project'), tx.objectStore('samples'), tx.objectStore('versions'), tx)
     tx.oncomplete = () => resolve(result?.result)
     tx.onabort = () => reject(tx.error)
@@ -373,32 +375,38 @@ export async function openStore(report, now = Date.now) {
 
   async function readRescue() {
     if (!writable) return
-    const found = { pieces: [] }
+    const found = { pieces: [], notes: [] }
     await transaction(db, 'readonly', (_, samples) => {
       samples.get(RESCUE_KEY).onsuccess = ({ target }) => { found.info = target.result }
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
         for (const key of keys.result) {
           if (!Array.isArray(key) || key[0] !== RESCUE_KEY) continue
-          samples.get(key).onsuccess = ({ target }) => found.pieces.push({ at: key[1], channels: target.result })
+          samples.get(key).onsuccess = ({ target }) => {
+            if (key[1] === 'notes') found.notes.push([key[2], target.result])
+            else found.pieces.push({ at: key[1], channels: target.result })
+          }
         }
       }
     })
     const { info, pieces } = found
-    if (!info || !pieces.length) return
+    if (!info) return
+    const notes = found.notes.sort((a, b) => a[0] - b[0]).map(([, part]) => part)
+    if (!pieces.length) return notes.length ? { ...info, notes } : undefined
     pieces.sort((a, b) => a.at - b.at)
     const from = pieces[0].at
     const last = pieces.at(-1)
     const channels = pieces[0].channels.map(() => new Float32Array(last.at + last.channels[0].length - from))
     for (const piece of pieces) channels.forEach((data, i) => data.set(piece.channels[i], piece.at - from))
-    return { ...info, from, channels }
+    return { ...info, from, channels, notes }
   }
 
   return {
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
-     * before, `piece(frame, channels)` adds sound, and `end()` forgets it all, once the project has the recording.
-     * `read()` gives what an earlier page left, as `{ ...info, from, channels }`, or undefined.
+     * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
+     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, channels, notes }`,
+     * the first two only with sound, or undefined.
      */
     rescue: {
       begin: (info) => enqueue(async () => {
@@ -407,6 +415,7 @@ export async function openStore(report, now = Date.now) {
         await keepPiece(info, RESCUE_KEY)
       }),
       piece: (frame, channels) => enqueue(() => keepPiece(channels, [RESCUE_KEY, frame])),
+      notes: (number, part) => enqueue(() => keepPiece(part, [RESCUE_KEY, 'notes', number])),
       end: () => enqueue(dropRescue),
       read: () => enqueue(readRescue),
     },

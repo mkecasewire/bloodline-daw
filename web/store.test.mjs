@@ -467,6 +467,24 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   assert.equal(await s.rescue.read(), undefined)
 })
 
+test('played notes are kept in order beside the sound of a take, or alone', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.rescue.begin({ at: 2, track: 3 })
+  for (const n of [2, 10, 9]) await s.rescue.notes(n, { events: [[1, n, 60, 1]], seconds: n })
+  s = await env.open()
+  const seconds = ({ notes }) => notes.map((part) => part.seconds)
+  const alone = await s.rescue.read()
+  assert.deepEqual([alone.at, alone.track, alone.channels, seconds(alone)], [2, 3, undefined, [2, 9, 10]])
+  await s.rescue.begin({ rate: 48000, played: 0, track: 3 })
+  await s.rescue.notes(1, { events: [], seconds: 1 })
+  await s.rescue.piece(5, [Float32Array.of(1)])
+  const both = await s.rescue.read()
+  assert.deepEqual([both.from, both.channels.length, seconds(both)], [5, 1, [1]])
+  await s.rescue.end()
+  assert.equal(await s.rescue.read(), undefined)
+})
+
 test('no room for the copy of a recording is told once, and the project is still saved', async () => {
   const env = browser()
   const s = await env.open()

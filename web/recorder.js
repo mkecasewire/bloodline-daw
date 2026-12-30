@@ -6,7 +6,7 @@ const BLOCK = 1 << 19
 // Blocks copied between pauses when a recording is put together.
 const BLOCKS_PER_SLICE = 4
 // How much of a recording is handed over at a time for safe keeping.
-const PIECE_SECONDS = 4
+const PIECE_SECONDS = 0.5
 // Rounds of a loop: the most a clip can have, and the shortest last one that counts.
 const MAX_TAKES = 999
 const LEAST_TAKE_SECONDS = 0.25

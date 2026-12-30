@@ -802,7 +802,8 @@ test('twenty rounds of a loop lie a whole number of frames apart, and pieces hol
     assert.equal(channels[0].subarray(at, at + step).findIndex(Boolean), click, `round ${n}`)
   }
   assert.equal(infos.length, 1)
-  assert.equal(pieces.length, 2)
+  // One each half second.
+  assert.equal(pieces.length, 18)
   for (const [at, sound] of pieces) assertSame(sound, channels[0].subarray(at - infos[0].played + first, at - infos[0].played + first + sound.length))
 })
 
