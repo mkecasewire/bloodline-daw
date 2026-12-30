@@ -1,0 +1,113 @@
+/// Navigation belongs to the arrangement view. It never edits the song.
+namespace app;
+
+/// A snapshot for returning from a close look at a selection.
+@derive(Copy, Eq)
+pub struct Viewport { pub zoom: f64, pub left: f64, pub top: f64 }
+
+/// Commands from the arrangement shortcuts and the Follow menu.
+@derive(Copy)
+pub enum ViewCommand { FitSelection, Back, In, Out, Previous, Next, Pages, Centre, Off }
+
+priv fn Model.viewport(m: Model) -> Viewport { Viewport { zoom: m.zoom, left: m.left, top: m.top } }
+
+priv fn Model.show_view(mut m: Model, view: Viewport) {
+    m.zoom = view.zoom
+    m.left = view.left
+    m.top = view.top
+    m.clamp_view()
+}
+
+priv fn Model.zoom_range(m: Model) -> (f64, f64) {
+    if m.range is .Some(r) { return (r.from, r.to) }
+    let p = m.song.project()
+    if m.picked.is_empty() { return (p.loop_start, p.loop_end) }
+    let from = std.f64.INFINITY
+    let to = 0.0
+    let picked: Map<u32, bool> = Map.new()
+    for id in m.picked { picked.insert(id, true) }
+    for c in p.clips {
+        if picked.get_view(c.id).is_none() { continue }
+        from = std.f64.min(from, c.start)
+        to = std.f64.max(to, c.end(p.bpm))
+    }
+    (from, to)
+}
+
+priv fn Model.zoom_selection(mut m: Model) {
+    let (from, to) = m.zoom_range()
+    let width = m.timeline_w()
+    if to <= from || width <= 0.0 { return }
+    let before = m.viewport()
+    // Leave four percent on each side. At the zoom limit, centre even a very short clip.
+    m.zoom = std.f64.clamp(width * 0.92 / (to - from), MIN_ZOOM, MAX_ZOOM)
+    m.left = std.f64.max(0.0, (from + to - width / m.zoom) * 0.5)
+    // A held Z key must not overwrite the view we came from.
+    if before != m.viewport() { m.before_zoom = .Some(before) }
+}
+
+/// Apply a navigation shortcut or choose how the timeline follows playback.
+pub fn Model.view_command(mut m: Model, action: ViewCommand) {
+    match action {
+        .Pages | .Centre | .Off => {
+            m.follow = !(action is .Off)
+            m.centre_playhead = action is .Centre
+            m.follow_paused = false
+            return
+        }
+        .FitSelection => m.zoom_selection()
+        .Back => {
+            let .Some(before) = m.before_zoom else { return }
+            m.before_zoom = .None
+            m.show_view(before)
+        }
+        .In | .Out => {
+            let beat = if m.clock.playing { m.playhead() } else { m.marker }
+            let x = m.x_of(beat)
+            let factor = if action is .In { 2.0 } else { 0.5 }
+            if x >= 0.0 && x <= m.timeline_w() {
+                m.zoom_at(TIMELINE_X + x, factor)
+            } else {
+                // Bring an offscreen marker into view before zooming around it.
+                m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+                m.left = beat - m.timeline_w() * 0.5 / m.zoom
+            }
+        }
+        .Previous | .Next => {
+            let page = m.timeline_w() / m.zoom
+            m.left += if action is .Next { page } else { -page }
+        }
+    }
+    m.follow_paused = true
+}
+
+priv fn follow_menu(mut v: ui.View<Msg>, m: Model) {
+    // Follow is the final 30 pixels of the 512-pixel transport, 384 pixels after the signature.
+    let x = signature_x(mut v, m) + 384.0
+    let w = 162.0
+    panel(mut v, m, x, BAR_H, w, 3.0 * ITEM_H) { mut v =>
+        item(mut v, "pages", "Follow by pages", w, m.follow && !m.centre_playhead, Msg.View { action: .Pages })
+        item(mut v, "centre", "Centre the playhead", w, m.follow && m.centre_playhead, Msg.View { action: .Centre })
+        item(mut v, "off", "Turn follow off", w, !m.follow, Msg.View { action: .Off })
+    }
+}
+
+/// Read the current pixels per beat, left beat or vertical scroll for this browser.
+@export("app_view")
+pub fn app_view(handle: u64, field: u32) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    match field { 0 => s.model.zoom, 1 => s.model.left, 2 => s.model.top, _ => 0.0 }
+}
+
+/// Restore a browser view after opening the autosave. Window or song dimensions may have changed.
+@export("app_restore_view")
+pub fn app_restore_view(handle: u64, zoom: f64, left: f64, top: f64) -> bool {
+    if !zoom.is_finite() || zoom < MIN_ZOOM || zoom > MAX_ZOOM ||
+       !left.is_finite() || left < 0.0 || !top.is_finite() || top < 0.0 { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.show_view(Viewport { zoom, left, top })
+    s.model.stale = true
+    true
+}

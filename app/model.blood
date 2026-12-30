@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 } }
+pub enum Menu { None, Follow, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -143,7 +143,7 @@ pub enum Msg {
     LoopSelection
     ToggleMetronome
     Tap
-    ToggleFollow
+    View { action: ViewCommand }
     FitSong
     ToggleSnap
     SetGrid { grid: session.Grid }
@@ -298,6 +298,8 @@ pub struct Model {
     pub clock: Clock
     pub taps: Taps
     pub follow: bool
+    pub centre_playhead: bool = false
+    pub before_zoom: Option<Viewport> = .None
     /// Following waits for the next start once the user has scrolled or edited.
     pub follow_paused: bool
     pub levels: Vec<Level>
@@ -368,6 +370,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.left = 0.0
+    m.before_zoom = .None
     m.zoom = START_ZOOM
     m.overs.clear()
     m.desk_first = 0

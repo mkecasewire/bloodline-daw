@@ -122,9 +122,9 @@ const output = createOutput({
   report: show,
 })
 // Added before the UI host's own listener, which closes the app when the page goes away.
-addEventListener('pagehide', saveNow)
+addEventListener('pagehide', saveBeforeLeaving)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) saveNow()
+  if (document.hidden) saveBeforeLeaving()
   else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
@@ -138,6 +138,10 @@ try {
   if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
     store.protect()
     show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
+  } else if (saved) {
+    // Only resume the view of the autosave. Opening a file starts with its own fit.
+    const view = settings.get('arrangement')
+    if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
   }
   ui = opened
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
@@ -306,6 +310,19 @@ function readPlan(material = 0) {
 /** The project of an app instance as JSON. Empty when the app is already closed. */
 function projectJson(handle) {
   return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
+}
+
+function validView(view) {
+  return [view?.zoom, view?.left, view?.top].every(Number.isFinite) && view.zoom > 0 && view.left >= 0 && view.top >= 0
+}
+
+function saveBeforeLeaving() {
+  saveNow()
+  // Moving the view alone doesn't change the project revision or start the save timer.
+  if (!ui || opening || !store.writable()) return
+  const { exports, handle } = ui
+  const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
+  if (validView(view)) settings.set('arrangement', view)
 }
 
 function saveNow() {
