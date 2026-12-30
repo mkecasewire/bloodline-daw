@@ -9,6 +9,8 @@ pub struct SfzFile { pub text: str, pub lost: Vec<str> }
 
 /// The first controller that a slider gets. The wheel is 1.
 priv const FIRST_SLIDER: u64 = 20
+/// The first number that the format leaves free for curves of a file.
+priv const FIRST_CURVE: u64 = 7
 
 /// The numbers of an instrument that `read_zones` gave.
 pub fn write_zones(zones: [Placed], choices: Choices) -> Vec<f64> {
@@ -44,13 +46,19 @@ pub fn write_sfz(zones: [Placed], choices: Choices, recordings: [Written]) -> Sf
     let lost: Vec<str> = []
     // Controllers in the order in which the reader numbers them again.
     let numbers = [if c == 0 { 1u64 } else { FIRST_SLIDER + c - 1 } for c in 0..MAX_SLIDERS + 1]
-    let wheel_taken = zones.any({ p => p.zone.gates.view_of().any({ g => g.source == 0 }) || p.zone.routes.view_of().any({ r => r.source == 0 }) })
+    let wheel_taken = zones.any({ p => p.zone.gates.view_of().any({ g => g.source == 0 }) || p.zone.routes.view_of().any({ r => r.source == 0 }) || (p.zone.trigger == .Control && p.zone.turned.source == 0) })
     if !choices.sliders.is_empty() { out.push("<control>\n") }
     for i in 0..choices.sliders.len() {
         let s: view Slider = choices.sliders[i]
         if s.wheel && !wheel_taken { numbers[i + 1] = 1 }
+        if s.pedal { numbers[i + 1] = PEDAL }
         out.push("set_hdcc${numbers[i + 1]}=${s.start}\n")
         if !s.name.is_empty() { out.push("label_cc${numbers[i + 1]}=${safe_name(s.name)}\n") }
+    }
+    for i in 0..choices.curves.len() {
+        out.push("<curve>curve_index=${FIRST_CURVE + i}")
+        for k in 0..choices.curves[i].len() { out.push(" v$k=${choices.curves[i][k]}") }
+        out.push("\n")
     }
     if !choices.styles.is_empty() { out.push("<global>\nsw_default=${choices.styles[std.num.min(choices.style, choices.styles.len() - 1)].key}\n") }
     for p in zones {
@@ -98,9 +106,11 @@ priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbe
         write_envelope(mut out, "pitcheg", z.pitch_envelope)
     }
     if z.filter is .Some(f) {
-        let kind = match f.kind { .Low1 => "lpf_1p", .Low2 => "lpf_2p", .Low4 => "lpf_4p", .Low6 => "lpf_6p", .High1 => "hpf_1p", .High2 => "hpf_2p", .High4 => "hpf_4p", .High6 => "hpf_6p", .Band2 => "bpf_2p", .Notch2 => "brf_2p" }
+        let kind = match f.kind { .Low1 => "lpf_1p", .Low2 => "lpf_2p", .Low4 => "lpf_4p", .Low6 => "lpf_6p", .High1 => "hpf_1p", .High2 => "hpf_2p", .High4 => "hpf_4p", .High6 => "hpf_6p", .Band2 => "bpf_2p", .Notch2 => "brf_2p"
+            .Band1 => "bpf_1p", .Notch1 => "brf_1p", .All1 => "apf_1p", .Comb => "comb", .LowShelf => "lsh", .HighShelf => "hsh" }
         out.push(" fil_type=$kind cutoff=${f.cutoff} fil_keycenter=${std.f64.round(f.key_center).to_u8()}")
         push_setting(mut out, "resonance", f.resonance, 0.0)
+        push_setting(mut out, "fil_gain", f.gain, 0.0)
         push_setting(mut out, "fileg_depth", f.depth, 0.0)
         push_setting(mut out, "fil_keytrack", f.key_track, 0.0)
         push_setting(mut out, "fil_veltrack", f.velocity, 0.0)
@@ -111,7 +121,15 @@ priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbe
     if z.round_length > 1 { out.push(" seq_length=${z.round_length} seq_position=${z.round_place + 1}") }
     push_setting(mut out, "lorand", z.random_low, 0.0)
     push_setting(mut out, "hirand", z.random_high, 1.0)
-    if z.trigger != .Attack { out.push(" trigger=${match z.trigger { .Release => "release", .First => "first", _ => "legato" }}") }
+    for (name, fade) in [("vel", z.velocity_fade), ("key", z.key_fade)] {
+        let .Some(c) = fade else { continue }
+        out.push(" xfin_lo$name=${c.in_low} xfin_hi$name=${c.in_high} xfout_lo$name=${c.out_low} xfout_hi$name=${c.out_high}")
+        if c.linear { out.push(" xf_${name}curve=gain") }
+    }
+    if z.trigger == .Control {
+        let n = numbers[std.num.min(z.turned.source.to_u64(), MAX_SLIDERS)]
+        out.push(" on_locc$n=${z.turned.low} on_hicc$n=${z.turned.high}")
+    } else if z.trigger != .Attack { out.push(" trigger=${match z.trigger { .Release => "release", .First => "first", _ => "legato" }}") }
     push_setting(mut out, "rt_decay", z.release_loss, 0.0)
     if z.held_key is .Some(k) { out.push(" sw_down=$k") }
     if z.style is .Some(keys) {
@@ -138,13 +156,16 @@ priv fn write_zone(mut out: str, p: Placed, choices: Choices, to: Written, numbe
             .Attack => ("ampeg_attack", 1.0), .Decay => ("ampeg_decay", 1.0), .Release => ("ampeg_release", 1.0)
             .LfoPitch => ("${lfo}_pitch", 1.0), .LfoCutoff => ("${lfo}_cutoff", 1.0), .LfoVolume => ("${lfo}_volume", 1.0), .LfoRate => ("${lfo}_freq", 1.0)
         }
-        out.push(" ${name}_oncc${numbers[std.num.min(r.source, 8).to_u64()]}=${r.amount * scale}")
+        let n = numbers[std.num.min(r.source.to_u64(), MAX_SLIDERS)]
+        out.push(" ${name}_oncc$n=${r.amount * scale}")
+        if r.curve != 0 { out.push(" ${name}_curvecc$n=${FIRST_CURVE + r.curve.to_u64() - 1}") }
     }
     for g in z.gates {
-        let n = numbers[std.num.min(g.source, 8).to_u64()]
-        let name = match g.kind { .Within => "", .FadeIn => "xfin_", .FadeOut => "xfout_" }
+        let n = numbers[std.num.min(g.source.to_u64(), MAX_SLIDERS)]
+        let name = match g.kind { .Within => "", .FadeIn | .LineIn => "xfin_", .FadeOut | .LineOut => "xfout_" }
         out.push(" ${name}locc$n=${g.low} ${name}hicc$n=${g.high}")
     }
+    if z.gates.view_of().any({ g => g.kind == .LineIn || g.kind == .LineOut }) { out.push(" xf_cccurve=gain") }
     out.push("\n")
 }
 
