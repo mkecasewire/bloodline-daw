@@ -1,0 +1,326 @@
+namespace meter
+
+priv fn tp_test_open(rate: f32) -> Meter {
+    Meter.new(rate) ?? tp_test_panic()
+}
+
+priv fn tp_test_panic() -> Meter {
+    assert false
+    tp_test_open(48_000.0)
+}
+
+/// Feeds stereo buffers into `m` in chunks of at most `block` frames.
+priv fn tp_test_feed_blocks(mut m: Meter, left: [f32], right: [f32], block: u64) {
+    assert left.len() == right.len()
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        assert m.feed(left[at..at + n], right[at..at + n])
+        at += n
+    }
+}
+
+/// Checks EBU Tech 3341 true-peak tolerance: `+0.2 / -0.4 dBTP`.
+priv fn tp_test_in_ebu_tol(got: f32, target: f32) -> bool {
+    got >= target - 0.4 && got <= target + 0.2
+}
+
+/// Largest absolute sample value in `xs`, in dBFS.
+priv fn tp_test_sample_peak_db(xs: [f32]) -> f32 {
+    let pk: f64 = 0.0
+    for x in xs {
+        let a = x.to_f64().abs()
+        if a > pk { pk = a }
+    }
+    amp_to_db(pk)
+}
+
+/// Synthesizes a sine wave tapered with a 10 ms linear fade-in and fade-out.
+priv fn tp_test_tapered_sine(rate: f64, freq: f64, amp: f64, phase_deg: f64, dur_s: f64) -> Vec<f32> {
+    let n = std.f64.round(rate * dur_s).to_u64()
+    let fade = std.f64.round(rate * 0.01).to_u64()
+    let phase = phase_deg * std.f64.PI / 180.0
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let env: f64 = 1.0
+        if fade > 0 && i < fade {
+            env = i.to_f64() / fade.to_f64()
+        } else if fade > 0 && n > fade && i >= n - fade {
+            env = (n - 1 - i).to_f64() / fade.to_f64()
+        }
+        let s = amp * env * std.f64.sin(std.f64.TAU * freq * i.to_f64() / rate + phase)
+        out.push(s.to_f32())
+    }
+    out
+}
+
+/// Synthesizes a sine wave at normalized frequency `fs / freq_div` with linear fades.
+priv fn tp_test_norm_sine(frames: u64, fade: u64, freq_div: f64, amp: f64, phase_deg: f64) -> Vec<f32> {
+    let phase = phase_deg * std.f64.PI / 180.0
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames {
+        let env: f64 = 1.0
+        if fade > 0 && i < fade {
+            env = i.to_f64() / fade.to_f64()
+        } else if fade > 0 && frames > fade && i >= frames - fade {
+            env = (frames - 1 - i).to_f64() / fade.to_f64()
+        }
+        let s = amp * env * std.f64.sin(std.f64.TAU * i.to_f64() / freq_div + phase)
+        out.push(s.to_f32())
+    }
+    out
+}
+
+/// Builds the 4x-oversampled, tapered, anti-aliased prototype for EBU Tech 3341 Cases 20..23:
+/// an `fs/6` sine at 0.50 containing one phase-continuous cycle of `fs/4` at 1.00.
+priv fn tp_test_ebu_pulse_4x(rate: f64) -> Vec<f64> {
+    let os_rate = 4.0 * rate
+    // At 4*fs, one cycle of fs/6 is 24 samples and one cycle of fs/4 is 16 samples.
+    let n_lead: u64 = 120 * 24
+    let n_mid: u64 = 16
+    let n_tail: u64 = 120 * 24
+    let n_tot = n_lead + n_mid + n_tail
+    let fade = std.f64.round(os_rate * 0.01).to_u64()
+
+    let hi: Vec<f64> = Vec.with_capacity(n_tot)
+    for i in 0..n_tot {
+        let env: f64 = 1.0
+        if fade > 0 && i < fade {
+            env = i.to_f64() / fade.to_f64()
+        } else if fade > 0 && n_tot > fade && i >= n_tot - fade {
+            env = (n_tot - 1 - i).to_f64() / fade.to_f64()
+        }
+        let v: f64 = if i < n_lead {
+            0.50 * std.f64.sin(std.f64.TAU * i.to_f64() / 24.0)
+        } else if i < n_lead + n_mid {
+            let j = i - n_lead
+            1.00 * std.f64.sin(std.f64.TAU * j.to_f64() / 16.0)
+        } else {
+            let j = i - (n_lead + n_mid)
+            0.50 * std.f64.sin(std.f64.TAU * j.to_f64() / 24.0)
+        }
+        hi.push(env * v)
+    }
+
+    // 129-tap Blackman windowed-sinc anti-aliasing low-pass at 0.47 * fs (0.1175 * 4*fs).
+    let half: u64 = 64
+    let tap_count = half * 2 + 1
+    let fc: f64 = 0.47 / 4.0
+    let taps: Vec<f64> = Vec.with_capacity(tap_count)
+    let tap_sum: f64 = 0.0
+    for m in 0..tap_count {
+        let k = m.to_f64() - half.to_f64()
+        let s = if m == half {
+            2.0 * fc
+        } else {
+            std.f64.sin(std.f64.TAU * fc * k) / (std.f64.PI * k)
+        }
+        let u = m.to_f64() / (tap_count - 1).to_f64()
+        let w = 0.42 - 0.5 * std.f64.cos(std.f64.TAU * u) + 0.08 * std.f64.cos(2.0 * std.f64.TAU * u)
+        let c = s * w
+        taps.push(c)
+        tap_sum += c
+    }
+    for m in 0..tap_count { taps[m] /= tap_sum }
+
+    let filt: Vec<f64> = Vec.filled(n_tot, 0.0)
+    for i in 0..n_tot {
+        let acc: f64 = 0.0
+        for m in 0..tap_count {
+            if i + m >= half {
+                let idx = i + m - half
+                if idx < n_tot { acc += hi[idx] * taps[m] }
+            }
+        }
+        filt[i] = acc
+    }
+    filt
+}
+
+test "EBU Tech 3341 cases 15 to 19 true peak" {
+    let rate: f64 = 48_000.0
+    // (frequency divisor, amplitude, phase degrees, target dBTP)
+    let cases = [
+        (4.0f64, 0.50f64, 0.0f64, -6.0f32),
+        (4.0, 0.50, 45.0, -6.0),
+        (6.0, 0.50, 60.0, -6.0),
+        (8.0, 0.50, 67.5, -6.0),
+        (4.0, 1.41, 45.0, 3.0),
+    ]
+    for c in cases {
+        let (div, amp, phase_deg, target) = c
+        let sig = tp_test_tapered_sine(rate, rate / div, amp, phase_deg, 0.1)
+        let m = tp_test_open(rate.to_f32())
+        tp_test_feed_blocks(mut m, sig, sig, 1024)
+        let r = m.read()
+        assert tp_test_in_ebu_tol(r.true_peak_left_dbtp, target)
+        assert tp_test_in_ebu_tol(r.true_peak_right_dbtp, target)
+        assert tp_test_in_ebu_tol(r.true_peak_dbtp, target)
+        assert r.true_peak_dbtp == r.true_peak_left_dbtp
+        assert r.true_peak_dbtp == r.true_peak_right_dbtp
+    }
+}
+
+test "EBU Tech 3341 cases 20 to 23 true peak" {
+    let rate: f64 = 48_000.0
+    let filt = tp_test_ebu_pulse_4x(rate)
+    for offset in 0..4u64 {
+        let down: Vec<f32> = Vec.with_capacity(filt.len() / 4)
+        let i = offset
+        while i < filt.len() {
+            down.push(filt[i].to_f32())
+            i += 4
+        }
+        let m = tp_test_open(rate.to_f32())
+        tp_test_feed_blocks(mut m, down, down, 512)
+        let r = m.read()
+        assert tp_test_in_ebu_tol(r.true_peak_left_dbtp, 0.0)
+        assert tp_test_in_ebu_tol(r.true_peak_right_dbtp, 0.0)
+        assert tp_test_in_ebu_tol(r.true_peak_dbtp, 0.0)
+        // Offset 2 samples straddle the fs/4 peak: sample peak drops below -2.5 dBFS while true peak stays near 0 dBTP.
+        if offset == 2 {
+            assert tp_test_sample_peak_db(down) < -2.5
+            assert r.true_peak_dbtp > tp_test_sample_peak_db(down) + 2.0
+        }
+    }
+}
+
+test "inter-sample peaks are detected across sample rates and phases" {
+    let rates = [8000.0f32, 44_100.0, 48_000.0, 96_000.0, 192_000.0]
+    // (frequency divisor, phase degrees) all at unit peak (0.0 dBTP).
+    let signals = [
+        (4.0f64, 45.0f64),
+        (4.0, 22.5),
+        (3.0, 0.0),
+        (3.0, 30.0),
+        (6.0, 60.0),
+        (6.0, 30.0),
+    ]
+    for rate in rates {
+        for s in signals {
+            let (div, phase_deg) = s
+            let sig = tp_test_norm_sine(1024, 64, div, 1.0, phase_deg)
+            let m = tp_test_open(rate)
+            tp_test_feed_blocks(mut m, sig, sig, 256)
+            let r = m.read()
+            assert tp_test_in_ebu_tol(r.true_peak_dbtp, 0.0)
+            // fs/4 at 45 degrees has sample peak -3.01 dBFS, so true peak must rise by ~3 dB.
+            if div == 4.0 && phase_deg == 45.0 {
+                let sp = tp_test_sample_peak_db(sig)
+                assert sp < -2.9 && sp > -3.1
+                assert r.true_peak_dbtp > sp + 2.8
+            }
+        }
+    }
+}
+
+test "true peak tracks left and right channels independently" {
+    let rate: f64 = 48_000.0
+    let sig_half = tp_test_tapered_sine(rate, rate / 4.0, 0.50, 45.0, 0.05)
+    let sig_quarter = tp_test_tapered_sine(rate, rate / 4.0, 0.25, 45.0, 0.05)
+    let silence: Vec<f32> = Vec.filled(sig_half.len(), 0.0)
+
+    // Left active, right silent.
+    let ml = tp_test_open(rate.to_f32())
+    tp_test_feed_blocks(mut ml, sig_half, silence, 512)
+    let rl = ml.read()
+    assert tp_test_in_ebu_tol(rl.true_peak_left_dbtp, -6.0)
+    assert rl.true_peak_right_dbtp == FLOOR_DB
+    assert rl.true_peak_dbtp == rl.true_peak_left_dbtp
+
+    // Right active, left silent.
+    let mr = tp_test_open(rate.to_f32())
+    tp_test_feed_blocks(mut mr, silence, sig_half, 512)
+    let rr = mr.read()
+    assert rr.true_peak_left_dbtp == FLOOR_DB
+    assert tp_test_in_ebu_tol(rr.true_peak_right_dbtp, -6.0)
+    assert rr.true_peak_dbtp == rr.true_peak_right_dbtp
+
+    // Different levels on left (-12 dBTP) and right (-6 dBTP).
+    let mb = tp_test_open(rate.to_f32())
+    tp_test_feed_blocks(mut mb, sig_quarter, sig_half, 512)
+    let rb = mb.read()
+    assert tp_test_in_ebu_tol(rb.true_peak_left_dbtp, -12.0)
+    assert tp_test_in_ebu_tol(rb.true_peak_right_dbtp, -6.0)
+    assert rb.true_peak_dbtp == rb.true_peak_right_dbtp
+    assert rb.true_peak_right_dbtp > rb.true_peak_left_dbtp + 5.5
+}
+
+test "true peak silence, single impulse, peak hold and reset" {
+    let rate: f64 = 48_000.0
+    let m = tp_test_open(rate.to_f32())
+
+    // Fresh meter and silence read FLOOR_DB.
+    let r0 = m.read()
+    assert r0.true_peak_left_dbtp == FLOOR_DB
+    assert r0.true_peak_right_dbtp == FLOOR_DB
+    assert r0.true_peak_dbtp == FLOOR_DB
+
+    let zeros: Vec<f32> = Vec.filled(512, 0.0)
+    tp_test_feed_blocks(mut m, zeros, zeros, 128)
+    let r1 = m.read()
+    assert r1.true_peak_left_dbtp == FLOOR_DB
+    assert r1.true_peak_right_dbtp == FLOOR_DB
+    assert r1.true_peak_dbtp == FLOOR_DB
+
+    // Single full-scale impulse must never read below 0.0 dBFS sample peak.
+    let imp: Vec<f32> = Vec.filled(64, 0.0)
+    imp[16] = 1.0
+    tp_test_feed_blocks(mut m, imp, zeros[0..64], 64)
+    let r_imp = m.read()
+    assert r_imp.true_peak_left_dbtp >= -0.001 && r_imp.true_peak_left_dbtp <= 0.001
+    assert r_imp.true_peak_right_dbtp == FLOOR_DB
+    assert r_imp.true_peak_dbtp == r_imp.true_peak_left_dbtp
+
+    // Reset clears both held peaks and FIR delay lines.
+    m.reset()
+    let r_cleared = m.read()
+    assert r_cleared.true_peak_left_dbtp == FLOOR_DB
+    assert r_cleared.true_peak_right_dbtp == FLOOR_DB
+    assert r_cleared.true_peak_dbtp == FLOOR_DB
+
+    // Feed a loud signal, verify hold through a quieter signal, then verify reset clears FIR history.
+    let loud = tp_test_tapered_sine(rate, rate / 4.0, 1.0, 45.0, 0.04)
+    let quiet = tp_test_tapered_sine(rate, rate / 4.0, 0.25, 45.0, 0.04)
+    tp_test_feed_blocks(mut m, loud, loud, 512)
+    let r_loud = m.read()
+    assert tp_test_in_ebu_tol(r_loud.true_peak_dbtp, 0.0)
+
+    tp_test_feed_blocks(mut m, quiet, quiet, 512)
+    let r_held = m.read()
+    assert r_held.true_peak_dbtp == r_loud.true_peak_dbtp
+
+    // Leave non-zero samples in the delay line right before reset, then feed silence: must stay silent.
+    let hot: Vec<f32> = Vec.filled(12, 1.0)
+    tp_test_feed_blocks(mut m, hot, hot, 12)
+    m.reset()
+    tp_test_feed_blocks(mut m, zeros, zeros, 128)
+    let r_after_silence = m.read()
+    assert r_after_silence.true_peak_left_dbtp == FLOOR_DB
+    assert r_after_silence.true_peak_right_dbtp == FLOOR_DB
+    assert r_after_silence.true_peak_dbtp == FLOOR_DB
+
+    // New quiet signal after reset reflects only the new signal.
+    tp_test_feed_blocks(mut m, quiet, quiet, 512)
+    let r_quiet = m.read()
+    assert tp_test_in_ebu_tol(r_quiet.true_peak_dbtp, -12.0)
+}
+
+test "true peak is invariant to feed block size" {
+    let rate: f64 = 48_000.0
+    let left = tp_test_norm_sine(2048, 64, 4.0, 0.75, 45.0)
+    let right = tp_test_norm_sine(2048, 64, 6.0, 0.50, 60.0)
+
+    let m_ref = tp_test_open(rate.to_f32())
+    tp_test_feed_blocks(mut m_ref, left, right, 4096)
+    let ref_r = m_ref.read()
+
+    for block in [1u64, 7, 128, 333] {
+        let m = tp_test_open(rate.to_f32())
+        tp_test_feed_blocks(mut m, left, right, block)
+        let r = m.read()
+        assert r.true_peak_left_dbtp == ref_r.true_peak_left_dbtp
+        assert r.true_peak_right_dbtp == ref_r.true_peak_right_dbtp
+        assert r.true_peak_dbtp == ref_r.true_peak_dbtp
+    }
+}

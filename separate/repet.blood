@@ -1,0 +1,107 @@
+/// Repeating background from Rafii and Pardo, "REpeating Pattern Extraction Technique", 2013.
+namespace separate
+
+priv const REPET_DEFAULT: f32 = 0.5
+
+// Pool power in widening bands to keep the beat spectrum affordable. The
+// square root keeps one loud note from dominating the whole comparison.
+priv const BAND_EDGES: [u64; 12] = [3, 5, 8, 12, 17, 24, 34, 48, 68, 96, 192, 8192]
+
+priv fn beat_spectrum(mag: [f32], frames: u64, bins: u64) -> Vec<f32> {
+    let bands = BAND_EDGES.len()
+    let levels = Vec.filled(frames * bands, 0.0f32)
+    for b in 0..bands {
+        let lo = if b == 0 { 0u64 } else { BAND_EDGES[b - 1] }
+        if lo >= bins { break }
+        let hi = std.num.min(bins, BAND_EDGES[b])
+        let sum = 0.0f32
+        for t in 0..frames {
+            let power = 0.0f32
+            for k in lo..hi {
+                let x = mag[t * bins + k]
+                power += x * x
+            }
+            let level = std.f32.sqrt(power)
+            levels[t * bands + b] = level
+            sum += level
+        }
+        let mean = sum / frames.to_f32()
+        for t in 0..frames { levels[t * bands + b] -= mean }
+    }
+    // At long lags there are too few overlapping frames. Drop the last quarter.
+    let beat = Vec.filled(1 + frames * 3 / 4, 0.0f32)
+    for lag in 0..beat.len() {
+        let sum = 0.0f32
+        let delta = lag * bands
+        for i in 0..levels.len() - delta { sum += levels[i] * levels[i + delta] }
+        beat[lag] = sum / (frames - lag).to_f32()
+    }
+    beat
+}
+
+// Look for peaks at multiples of a candidate lag, allowing a little drift.
+// Subtract each peak's local floor to avoid mistaking a long swell for a beat.
+priv fn period(mag: [f32], frames: u64, bins: u64, hop_seconds: f32) -> u64 {
+    let shortest = std.num.max(4u64, (0.2 / hop_seconds).round().to_u64())
+    if frames < 3 * shortest { return 0 }
+    let beat = beat_spectrum(mag, frames, bins)
+    let best = 0u64
+    let score = beat[0] * 0.02
+    for p in shortest..=frames / 3 {
+        if beat[p] <= 0.0 || beat[p] < beat[p - 1] || beat[p] < beat[p + 1] { continue }
+        let count = (beat.len() - 1) / p
+        let total = 0.0f32
+        for i in 1..=count {
+            let at = i * p
+            let lo = at - p / 2
+            let hi = std.num.min(beat.len(), at + p / 2 + 1)
+            let peak = at
+            let sum = 0.0f32
+            for j in lo..hi {
+                if beat[j] > beat[peak] { peak = j }
+                sum += beat[j]
+            }
+            if at <= peak + 2 && peak <= at + 2 {
+                total += beat[peak] - sum / (hi - lo).to_f32()
+            }
+        }
+        let strength = total / count.to_f32()
+        if strength > score {
+            best = p
+            score = strength
+        }
+    }
+    best
+}
+
+// Take the median at the same phase in up to seven nearby cycles. Include
+// the current frame and shift the window inwards at both ends of the file.
+priv fn repet(mag: [f32], frames: u64, bins: u64, frame: u64, lag: u64, amount: f32, mut background: [f32]) {
+    if lag == 0 {
+        for gain in mut background { gain = 0.0 }
+        return
+    }
+    let phase = frame % lag
+    let cycles = 1 + (frames - 1 - phase) / lag
+    let n = std.num.min(7u64, cycles)
+    let offset = std.num.min(cycles - n, std.num.max(frame / lag, 3u64) - 3)
+    let first = phase + offset * lag
+    let values: [f32; 7] = [0.0; 7]
+    for k in 0..bins {
+        for i in 0..n {
+            let x = mag[(first + i * lag) * bins + k]
+            let j = i
+            while j > 0 && values[j - 1] > x {
+                values[j] = values[j - 1]
+                j -= 1
+            }
+            values[j] = x
+        }
+        let typical = 0.5 * (values[n / 2] + values[(n - 1) / 2])
+        let x = mag[frame * bins + k]
+        let soft = if x > typical { typical / x } else { 1.0f32 }
+        // Sharpen the ratio mask towards a binary decision at half magnitude.
+        let hard = if soft >= 0.5 { 1.0f32 } else { 0.0f32 }
+        background[k] = soft + amount * (hard - soft)
+    }
+}
