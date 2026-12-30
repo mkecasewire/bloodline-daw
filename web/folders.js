@@ -2,7 +2,7 @@
 import { gather, decodeAll } from './gather.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, offerProjectFile, openLiveSet, importMidi, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, importMidi, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -30,8 +30,8 @@ export function connectFolders({ picker, enqueue, show, status, decode, offerPro
         if (signal.aborted) return status('Stopped. Imported 0 files.')
         const folder = !point || files.some((f) => f.path.includes('/'))
         if (!folder) {
-          const project = files.find((f) => f.kind === 'project')
-          if (project) return offerProjectFile(project.file)
+          const ours = files.find((f) => f.kind === 'project' || /\.(bloodline|bloodtracks)$/i.test(f.file.name))
+          if (ours) return openOurFile(ours.file)
           const live = files.find((f) => f.kind === 'live')
           if (live) return await openLiveSet(live.file)
         }

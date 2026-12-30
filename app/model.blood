@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Versions, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish }
+pub enum Menu { None, Invert, Project, Versions, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -189,6 +189,7 @@ pub enum Msg {
     ShowClip
     Device { msg: DeviceMsg }
     Plugin { msg: PluginMsg }
+    Instrument { msg: InstrumentMsg }
     ToggleSolo { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
@@ -243,6 +244,8 @@ pub enum Msg {
     /// Opens the notes of a clip, or with 0 those of the selected one.
     EditNotes { clip: u32 }
     CloseNotes
+    /// Sends tracks as a file or adds a friend's; see `on_tracks`.
+    Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
     ToggleMixer
@@ -252,6 +255,7 @@ pub enum Msg {
     AddEffectTo { track: u32 }
     StepStrip { right: bool }
     AddGroup
+    Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
     /// Puts a track into a group, or with 0 into none.
@@ -352,6 +356,7 @@ pub struct Model {
     pub live: Option<LiveImport>
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
+    pub swap: Swap = Swap {}
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}

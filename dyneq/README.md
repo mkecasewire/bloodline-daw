@@ -13,9 +13,9 @@ guitars. Each includes the settings of all six bands.
 
 ## Controls
 
-The catalogue can take its labels, units, limits and defaults from
-`dyneq.params()`. Index a control with `band * BAND_PARAMS + offset`.
-Bands count from zero. No catalogue kind number is assigned here.
+`dyneq.params()` reads the labels, units, limits and defaults of
+`catalog.DYNAMIC_EQ`. Index a control with `band * BAND_PARAMS + offset`.
+Bands count from zero.
 
 | Offset | Control | Range |
 | --- | --- | --- |
