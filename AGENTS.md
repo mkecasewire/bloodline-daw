@@ -131,3 +131,6 @@ for the PNG and accessibility rules without launching Chrome.
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
 After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.
+
+`node tools/no_sound_check.mjs` presses Play on a computer without a sound output and reads what the app says. In Firefox with
+PulseAudio installed but not running, it then adds an output and waits for the sound.

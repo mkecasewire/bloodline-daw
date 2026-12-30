@@ -5,17 +5,79 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 14
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &check-cpu
+        name: Check CPU support
+        run: |
+          if ! /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported'; then
+            echo "::error::Blood 0.0.24 for Linux requires an x86-64-v3 CPU."
+            exit 1
+          fi
+
+      - &checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pulseaudio
+          # The merge commit and main, to list what the pull request changes.
+          fetch-depth: 2
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '20'
+          package-manager-cache: false
+
+      - &llvm
+        name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+
+      - &blood-archive
+        name: Cache Blood archive
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/blood-0.0.24-linux-x86_64.tar.gz
+          key: blood-0.0.24-linux-x86_64
+
+      - &blood
+        name: Verify and install Blood
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP"
+          archive=blood-0.0.24-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.24
+          if [[ ! -f "$archive" ]]; then
+            curl -fsSL --retry 3 "$url/$archive" -o "$archive"
+          fi
+          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o SHA256SUMS.txt
+          awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -
+          tar -xzf "$archive" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      - &blood-packages
+        name: Cache Blood packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/blood/v1/pkgs
+          key: blood-pkgs-0.0.24-linux-x86_64-${{ hashFiles('package.lock') }}
+
+      - name: Build and test WebAssembly
+        run: |
+          blood pkg fetch
+          node tools/build.mjs
+          node tools/engine_smoke.mjs
+          if [[ -f tools/app_smoke.mjs ]]; then
+            node tools/app_smoke.mjs
+          fi
+
       - run: |
-          for i in 1; do for how in server sink; do for block in ""; do
-            echo "=== $how block=$block"
-            PROBE_REAL=1 PROBE_BLOCK=$block timeout 80 node tools/probe/probe.mjs $how || true
-            pulseaudio --kill || true
-          done; done; done
+          sudo apt-get install -y --no-install-recommends pulseaudio >/dev/null
+          echo "=== check"
+          for i in 1 2 3; do BLOODLINE_BROWSER=firefox node tools/no_sound_check.mjs || true; done
+          pulseaudio --start --exit-idle-time=-1
+          BLOODLINE_BROWSER=firefox node tools/song_check.mjs

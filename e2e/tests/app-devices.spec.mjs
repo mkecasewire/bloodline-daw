@@ -30,7 +30,10 @@ function standIns() {
     }
   }
   const { mediaDevices } = navigator
-  mediaDevices.enumerateDevices = async () => (seen.gone ? [] : [{ kind: 'audioinput', deviceId: 'm', label: 'Microphone' }])
+  mediaDevices.enumerateDevices = async () => [
+    { kind: 'audiooutput', deviceId: 's', label: 'Speakers' },
+    ...(seen.gone ? [] : [{ kind: 'audioinput', deviceId: 'm', label: 'Microphone' }]),
+  ]
   mediaDevices.getUserMedia = async () => {
     const context = new OfflineAudioContext(1, 1, 48000) && seen.contexts.at(-1)
     const tone = new OscillatorNode(context)
@@ -175,4 +178,23 @@ test('no key hangs when the output goes or the computer sleeps while playing liv
   await page.keyboard.down('KeyS')
   await page.keyboard.up('KeyS')
   await expect.poll(() => page.evaluate(() => seen.live.slice(-2).map(({ on }) => on))).toEqual([true, false])
+})
+
+test('a page without a click asks for one, and then the song plays', async ({ page }) => {
+  // A click made by the page itself is none for the browser.
+  const asked = page.waitForEvent('console', (message) => message.text().startsWith('said '))
+  await page.addInitScript(() => addEventListener('load', async () => {
+    const wait = () => new Promise((done) => setTimeout(done, 100))
+    const find = () => document.querySelector('button[aria-label="Play (Space)"]')
+    while (!find()) await wait()
+    find().click()
+    const notice = document.querySelector('#error')
+    while (!notice.textContent) await wait()
+    console.log('said ' + notice.textContent)
+  }))
+  await page.reload()
+  expect((await asked).text()).toContain('Click the page.')
+  await page.mouse.click(700, 300)
+  await expect(notice(page)).toBeHidden()
+  await moves(page)
 })

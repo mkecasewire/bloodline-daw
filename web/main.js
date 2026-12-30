@@ -34,6 +34,7 @@ import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems, createSession } from './problems.js'
 import { watchSound } from './devices.js'
+import { createAdvice } from './no-sound.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
@@ -701,13 +702,24 @@ navigator.mediaDevices?.addEventListener('devicechange', () => {
   audio.resume()
   if (ui) settle(reopenInput())
 })
+const advice = createAdvice({
+  outputs: output.count,
+  say: (text) => trouble('silence', text),
+  busy: () => !!take,
+  renew(rate) {
+    const going = songPlaying
+    audio.renew(rate)
+    // The person has just plugged something in or pressed Play, so nothing has to be explained.
+    trouble('sound', '')
+    if (going) playSong(songPosition)
+  },
+})
 watchSound({
   context: () => audio.opened(),
   active: () => songPlaying || !!take,
   onQuiet() {
-    // This is said here, in one sentence and without a dialog.
+    // `advice` says why, in one sentence and without a dialog.
     problems.playing(false)
-    trouble('sound', 'The sound stands still. Bloodline is waiting for the audio device. If it stays silent, click the page.')
     // The playhead waits too. A take ends only if it goes on like this.
     if (!take) ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
@@ -717,12 +729,14 @@ watchSound({
   onSlept() {
     livePlay.releaseAll()
     if (!songPlaying && !take) return
-    trouble('sound', SLEPT, true)
+    // Sound that never ran did not stop because of sleep, and `advice` says what is missing.
+    if (audio.opened().currentTime > 0) trouble('sound', SLEPT, true)
     recorder?.interrupt('Recording stopped because the computer slept.')
     audio.stop()
     ui?.exports.app_transport(ui.handle, songPosition, false)
     ui?.wake()
   },
+  onCheck: advice.check,
   onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
 })
 // The browser asks only when the page says so.
@@ -885,14 +899,16 @@ function perform(effect, argument) {
     case EFFECT.dropFile:
       return audio.dropSample(argument)
     case EFFECT.play:
-      songPlaying = true
-      refreshReload()
       problems.step('play')
-      return audio.play(argument)
+      advice.retry(audio.opened())
+      return playSong(argument)
     case EFFECT.stop:
       problems.step('stop')
       problems.playing(false)
       audio.stop()
+      // While the sound stands still, the engine does not say so.
+      songPlaying = false
+      refreshReload()
       if (liveTake.active() && !take) {
         // The app has placed the notes already.
         saveNow(true).then((ok) => ok && store.rescue.end())
@@ -1167,6 +1183,12 @@ function renewed() {
   trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
+}
+
+function playSong(at) {
+  songPlaying = true
+  refreshReload()
+  audio.play(at)
 }
 
 function sendOutputs({ state, chosen, names }) {

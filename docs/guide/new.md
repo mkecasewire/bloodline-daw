@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
+  muted, and what to do. Plug in headphones and the sound starts. Read more in [Sound](sound.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
   Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the

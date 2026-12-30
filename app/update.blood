@@ -519,6 +519,7 @@ priv fn play(mut m: Model, at: f64) {
     quiet_idea(mut m)
     m.place(at, true)
     m.follow_paused = false
+    m.notice = m.silent_song(at)
     m.ask(PLAY, at)
 }
 

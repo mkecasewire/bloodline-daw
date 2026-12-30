@@ -15,9 +15,9 @@ const KEYS = {
 // The bits for modifiers are those of the Chrome DevTools Protocol.
 const MODIFIERS = [[1, '\uE00A'], [2, '\uE009'], [4, '\uE03D'], [8, '\uE008']]
 const PREFS = {
-  'media.navigator.streams.fake': !process.env.PROBE_REAL,
+  'media.navigator.streams.fake': true,
   'media.navigator.permission.disabled': true,
-  'media.autoplay.default': process.env.PROBE_BLOCK ? 1 : 0,
+  'media.autoplay.default': 0,
   'media.autoplay.blocking_policy': 0,
   'devtools.console.stdout.content': true,
   'browser.download.folderList': 2,
@@ -25,8 +25,8 @@ const PREFS = {
   'browser.download.always_ask_before_handling_new_types': false,
 }
 
-/** Opens a page in a fresh profile, 1440 by 900. Always await page.close() in a finally block. */
-export async function open(url) {
+/** Opens a page in a fresh profile, 1440 by 900, with more preferences if needed. Always await page.close() in a finally block. */
+export async function open(url, _switches = [], more = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const folder = join(profile, 'downloads')
   await mkdir(folder)
@@ -106,7 +106,7 @@ export async function open(url) {
       await delay(50)
     }
     const made = await call('POST', '', { capabilities: { alwaysMatch: {
-      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, 'browser.download.dir': folder } },
+      'moz:firefoxOptions': { args: ['-headless'], prefs: { ...PREFS, ...more, 'browser.download.dir': folder } },
     } } })
     session = made.sessionId
     log.push(`Firefox ${made.capabilities.browserVersion}`)

@@ -130,4 +130,4 @@ top of the page says what happened and goes away when all is well again.
 - When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
   again and Bloodline finds it by itself.
 
-If there is still no sound, click the page once and check the output in the preferences.
+If there is still no sound, a line says what is missing. [Nothing plays](sound.md) explains them all.
