@@ -1,0 +1,114 @@
+/// Probabilistic drum lanes and a bass attack for every kick.
+namespace patterns
+
+/// Number of styles, indexed from zero.
+pub const STYLE_COUNT: u32 = 13
+
+/// The style's name and time signature. Each lane is one symbol per sixteenth.
+pub struct Style {
+    pub name: str
+    pub numerator: u32
+    pub denominator: u32
+    priv swing: u64
+    priv kick: str
+    priv snare: str
+    priv hat: str
+}
+
+priv fn bar_steps(s: Style) -> u64 { s.numerator.to_u64() * 16 / s.denominator.to_u64() }
+
+priv fn groove(name: str, top: u32, bottom: u32, swing: u64, kick: str, snare: str, hat: str) -> Style {
+    Style { name: name.clone(), numerator: top, denominator: bottom, swing, kick: kick.clone(), snare: snare.clone(), hat: hat.clone() }
+}
+
+/// Style data. X anchors the bar, x is likely, o a lighter option, + a ghost and - a rest.
+/// Swing delays alternate sixteenths by the given number of ticks out of 64.
+pub fn style(index: u32) -> Option<Style> {
+    match index {
+        0 => .Some(groove("Backbeat", 4, 4, 2, "X--o--+-X-o---+-", "--+-X--o----X--+", "x-o-x-o-x-o-x-ox"))
+        1 => .Some(groove("Dusty hip-hop", 4, 4, 14, "X-+---x--ox+--o-", "---+X-----+-X-+-", "X+o-x-ooX-o+x-ox"))
+        2 => .Some(groove("Deep house", 4, 4, 6, "X---x--+X---x-+-", "-+--X--o--+-x---", "-+Xo-oX+-oX--+Xo"))
+        3 => .Some(groove("Two-step", 4, 4, 17, "X----o-x--x---o-", "--+-X--+---oX---", "x-X+o-x-o+X--oxo"))
+        4 => .Some(groove("Broken funk", 4, 4, 10, "X-o+---x-o--+x-o", "---oX-++--o-X-+-", "Xox+-+x-X+ooxo-x"))
+        5 => .Some(groove("Dub", 4, 4, 8, "X-----o-x--+--o-", "----o---X--o--+-", "--x---X+-ox---X-"))
+        6 => .Some(groove("Breaks", 4, 4, 4, "X--+--xo-x-+--x-", "--+-X-+--o--X-o+", "X-o+x+o-x-+xXoox"))
+        7 => .Some(groove("Half-time", 4, 4, 1, "X----o-x---o--+-", "----+---X----o-+", "X-x-xox+X-x-x+oo"))
+        8 => .Some(groove("Shuffle rock", 4, 4, 20, "X--x--o-X--o--+x", "---+X--o-+--X--o", "X--ox--xX-+ox--x"))
+        9 => .Some(groove("Latin pop", 4, 4, 3, "X--o---xX--o--x-", "---x--X---o-X---", "x+oX-ox-o+oxo-X+"))
+        10 => .Some(groove("Waltz", 3, 4, 2, "X-o----+--o-", "----X--ox-+-", "X-o-x-o-x-oo"))
+        11 => .Some(groove("Slow sway", 6, 8, 5, "X---o--+--x-", "--+---X--o-+", "X-o-x-X-o-ox"))
+        12 => .Some(groove("Seven-step", 7, 8, 7, "X--o--X-o-x--+", "----X--o--X-+-", "X-x-o-X-o-X-oo"))
+        _ => .None
+    }
+}
+
+/// Distribute pulses as evenly as possible over 1 to 1024 steps. Positive rotation delays the pattern.
+pub fn euclidean(steps: u32, pulses: u32, rotation: i32) -> Option<Vec<bool>> {
+    if steps == 0 || steps > 1024 || pulses > steps { return .None }
+    let n = steps.to_u64()
+    let shift = ((rotation.to_i64() % n.to_i64()) + n.to_i64()).to_u64() % n
+    let hits: Vec<bool> = Vec.with_capacity(n)
+    for i in 0..n { hits.push(pulse(i, n, pulses.to_u64(), shift)) }
+    .Some(move hits)
+}
+
+// The accumulator wraps exactly once per pulse. Offset the phase to rotate the hits.
+priv fn pulse(step: u64, steps: u64, count: u64, shift: u64) -> bool {
+    (step + steps - shift) * count % steps < count
+}
+
+priv fn strength(symbol: u8, s: Settings, seed: u64, i: u64) -> i32 {
+    if symbol == 'X' { return 112 }
+    let (chance, level): (u32, i32) = match symbol {
+        'x' => (98u32, 95i32)
+        'o' => (45 + s.complexity / 2, 77)
+        '+' => (s.complexity / 2, 49)
+        _ => (0, 0)
+    }
+    if include(seed, i, s.density, chance) { level } else { 0 }
+}
+
+priv fn swung(g: Style, step: u64) -> u64 {
+    step * 64 + if step % 2 == 1 { g.swing } else { 0 }
+}
+
+priv fn rhythm(mut drums: Vec<Note>, mut bass: Vec<Note>, s: Settings, g: Style, seed: u64,
+    variation: u64, bar: u64, chord: [i32; 3]) {
+    let steps = bar_steps(g)
+    let shift = draw(variation, 900 + bar / 4, steps)
+    let base = bar * steps * 64
+    let fill = (bar + 1) % 4 == 0 || bar + 1 == s.bars.to_u64()
+    for step in 0..steps {
+        let i = 1024 + (bar * 16 + step) * 16
+        // Kick decisions and timing are shared. A drum variation can still change its accents.
+        let tick = onset(base + swung(g, step), base, seed, i, s.humanise)
+        let kick = strength(g.kick.byte(step), s, seed, i + 1)
+        if kick > 0 {
+            drums.push(note(36, tick, 32, kick, variation, i + 2, s.humanise))
+            let root = step == 0 || draw(variation, i + 3, 200) >= s.complexity.to_u64()
+            let pitch = 36 + if root { chord[0] } else { chord[2] }
+            let length = std.num.min(base + steps * 64 - tick, 80 + draw(variation, i + 4, 220))
+            let n = note(pitch, tick, length, kick - 6, variation, i + 5, s.humanise)
+            if !bass.is_empty() {
+                let last = bass.len() - 1
+                bass[last].length = std.f64.min(bass[last].length, n.start - bass[last].start)
+            }
+            bass.push(n)
+        }
+        // A rotating cross-stick adds a second pulse to busier patterns.
+        if pulse(step, steps, s.complexity.to_u64() / 20, shift) && include(variation, i + 12, s.density, 80) {
+            drums.push(note(37, tick, 24, 64, variation, i + 13, s.humanise))
+        }
+        let snare = strength(g.snare.byte(step), s, variation, i + 6)
+        if snare > 0 { drums.push(note(38, tick, 32, snare, variation, i + 7, s.humanise)) }
+        let hat = strength(g.hat.byte(step), s, variation, i + 8)
+        if hat > 0 { drums.push(note(42, tick, 20, hat - 20, variation, i + 9, s.humanise)) }
+        if fill && step >= steps - 4 {
+            let left = steps - step
+            if left == 1 || include(variation, i + 10, s.density, 50 + s.complexity / 2) {
+                let tom = if left >= 3 { 50 } else if left == 2 { 47 } else { 45 }
+                drums.push(note(tom, tick, 32, 112 - 9 * left.to_i32(), variation, i + 11, s.humanise))
+            }
+        }
+    }
+}
