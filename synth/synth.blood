@@ -1,0 +1,2 @@
+/// Instruments played by note events: a synth and a sampler.
+namespace synth

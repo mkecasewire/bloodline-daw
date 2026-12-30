@@ -1,0 +1,2 @@
+/// Track effects: equaliser, compressor, delay, reverb and limiter.
+namespace fx

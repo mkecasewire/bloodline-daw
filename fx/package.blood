@@ -1,0 +1,7 @@
+/// Track effects: equaliser, compressor, delay, reverb and limiter.
+Package {
+    name: "fx"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
