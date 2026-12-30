@@ -324,7 +324,7 @@ export function shortcutCode(e) {
   if (mods === 2 && e.key === 'F10') return 63245
   if (mods === 0 && e.key === 'ContextMenu') return 63285
   if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
-  if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
+  if (mods === 0 && (PLAIN_LETTERS.has(letter) || /^[0-9]$/.test(e.key))) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
     if (e.key === '+') return 43
     if (letter === 'z') return 122

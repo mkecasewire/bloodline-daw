@@ -279,3 +279,96 @@ test('Mackie desk pairing sends feedback on app changes and survives unplug/repl
   assert.ok(outPort.sent.some((msg) => msg[0] === 0x90 && msg[1] === 0x10 && msg[2] === 127))
   controls.close()
 })
+
+/** A launcher of three rows and four tracks, and what is asked of it. */
+function launcher(saved) {
+  const midi = fakeMidi()
+  const settings = openSettings(memoryStorage())
+  if (saved) settings.set('controllers', saved)
+  const asked = []
+  const reports = []
+  const clock = fakeClock()
+  const grid = ['1310', '0000', '2001']
+  const controls = createControls({
+    settings, clock, navigator: midi.navigator,
+    readSnapshot: () => `M\t0.5\t0\t0\t0\t0\t120\t0\nG\t0\t${grid.join(',')}`,
+    gesture: (...args) => asked.push(args),
+    report: (state, text) => reports.push([state, text]),
+  })
+  return { midi, settings, asked, reports, clock, grid, controls }
+}
+
+test('a box is filled from its two corners, launches on the press alone, and shows its lamps', async () => {
+  const { midi, settings, asked, reports, clock, grid, controls } = launcher()
+  const pads = midi.addInput('lp', 'Launchpad X LPX MIDI In')
+  const lights = midi.addOutput('lpo', 'Launchpad X LPX MIDI Out')
+  await controls.learn('pad.fill')
+  assert.match(reports.at(-1)[1], /Lthe lowest pad on the left/)
+  assert.ok(controls.takes('lp', [0x90, 5, 1]))
+  pads.send([0x90, 11, 100])
+  pads.send([0x90, 11, 0])
+  assert.match(reports.at(-1)[1], /Lthe highest pad on the right/)
+  pads.send([0x90, 88, 100])
+  assert.equal(reports.at(-1)[0], 1)
+  assert.match(reports.at(-1)[1], /A64 pads of Launchpad X LPX MIDI In for cells/)
+  assert.deepEqual(asked, [])
+  pads.send([0x90, 88, 0])
+  // The third row from the top, the fourth pad. It is asked for within the message itself, before anything else.
+  pads.send([0x90, 64, 90])
+  assert.deepEqual(asked, [[4, 0, 2, 3]])
+  pads.send([0x80, 64, 0])
+  assert.equal(asked.length, 1)
+  // Notes of other keys still play.
+  assert.ok(controls.takes('lp', [0x90, 64, 90]))
+  assert.ok(!controls.takes('lp', [0x90, 19, 90]))
+  assert.ok(!controls.takes('keys', [0x90, 64, 90]))
+  clock.advance(1000)
+  const lamp = (number) => lights.sent.filter(([status, n]) => status === 0x90 && n === number).at(-1)[2]
+  assert.deepEqual([81, 82, 84, 61, 71].map(lamp), [45, 21, 0, 13, 0])
+  grid[0] = '3100'
+  controls.sync()
+  clock.advance(1000)
+  assert.deepEqual([81, 82, 83].map(lamp), [21, 45, 0])
+  // Nothing but the settings of the browser changed, and one entry removes them all.
+  assert.equal(settings.get('controllers').assignments.length, 64)
+  await controls.remove(0)
+  assert.equal(settings.get('controllers').assignments.length, 0)
+})
+
+test('two boxes keep their own pads, also after one was unplugged', async () => {
+  const pad = (input, number, parameter) => ({ input, channel: 0, type: 'note', number, parameter, mode: 'button' })
+  const { midi, asked, clock, controls } = launcher({ assignments: [pad('a', 36, 'pad.cell.0.0'), pad('b', 36, 'pad.row.1'), pad('b', 37, 'pad.halt')], surfaces: [] })
+  const a = midi.addInput('a', 'Pads')
+  const b = midi.addInput('b', 'Pads')
+  const first = midi.addOutput('ao', 'Pads')
+  const second = midi.addOutput('bo', 'Pads')
+  await controls.connect()
+  clock.advance(100)
+  assert.deepEqual(first.sent, [[0x90, 36, 1]])
+  assert.deepEqual(second.sent, [[0x90, 36, 0], [0x90, 37, 1]])
+  a.send([0x90, 36, 1])
+  b.send([0x90, 36, 1])
+  b.send([0x90, 37, 1])
+  assert.deepEqual(asked, [[4, 0, 0, 0], [4, 1, 1, 0], [3, 5, 0, 0]])
+  midi.disconnect(b)
+  midi.reconnect(b)
+  b.send([0x90, 36, 1])
+  assert.deepEqual(asked.at(-1), [4, 1, 1, 0])
+  clock.advance(100)
+  assert.ok(second.sent.length > 2)
+})
+
+test('two pads of no known box ask again and assign nothing', async () => {
+  const { midi, reports, controls } = launcher()
+  const box = midi.addInput('x', 'Box')
+  await controls.learn('pad.fill')
+  box.send([0x90, 40, 100])
+  box.send([0x90, 43, 100])
+  assert.match(reports.at(-1)[1], /EThese two pads/)
+  assert.deepEqual(controls.assignments(), [])
+  // The other corner first is fine.
+  box.send([0x90, 51, 100])
+  box.send([0x90, 36, 100])
+  assert.equal(controls.assignments().length, 16)
+  assert.equal(controls.assignments().find((a) => a.number === 48).parameter, 'pad.cell.0.0')
+})

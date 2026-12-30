@@ -1,0 +1,92 @@
+/// Launches from pads and number keys, and tells the lamps what plays.
+namespace app
+
+// Presses a pad: the kind, and the row and column in the numbering of `web/controls.js`.
+priv fn pad(mut r: Rig, kind: u32, row: u32, col: f64) -> bool { r.m.control_gesture(4, kind, row, col) }
+
+priv fn lamps(r: Rig) -> str {
+    let text = r.m.control_snapshot()
+    for line in text.split("\n") { if line.starts_with("G\t") { return line.clone() } }
+    ""
+}
+
+test "pads launch cells, rows and stops by their place, with the launcher open or closed" {
+    let r = performer()
+    let _ = launches(mut r)
+    let (a, b) = (cell_id(r, 0, 0), track_id(r, 1))
+    assert pad(mut r, 0, 0, 0.0) && launches(mut r) == "0 $a 2 0"
+    r.key(0, G_KEY)
+    assert !r.m.launch.open
+    assert pad(mut r, 1, 1, 0.0) && launches(mut r) == "1 ${row_id(r, 1)} 2 0"
+    // A Stop cell, a track, the grid, and all back.
+    assert pad(mut r, 0, 1, 1.0) && launches(mut r) == "2 $b 2 0"
+    assert pad(mut r, 2, 1, 0.0) && launches(mut r) == "2 $b 2 0"
+    assert pad(mut r, 3, 0, 0.0) && pad(mut r, 4, 0, 0.0) && launches(mut r) == "4 0 2 0, 5 0 2 0"
+    assert pad(mut r, 5, 0, 0.0) && r.m.capture.on
+    // Beyond the grid, and what is no pad.
+    for (kind, row, col) in [(0u32, 5u32, 0.0f64), (0, 0, 7.0), (0, 0, std.f64.INFINITY), (0, 4294967295, 0.0), (1, 9, 0.0), (2, 9, 0.0), (10, 0, 0.0), (0, 0, -1.0)] {
+        assert !pad(mut r, kind, row, col)
+    }
+    assert launches(mut r) == ""
+}
+
+test "the pads move over the grid and their lamps go along" {
+    let r = performer()
+    assert lamps(r) == "G\t0\t11,11"
+    let (a, one, two) = (track_id(r, 0).to_f64(), cell_id(r, 0, 0).to_f64(), cell_id(r, 1, 0).to_f64())
+    assert r.m.set_playing([a, one, 0.5, 3.0, two, 8.0])
+    assert lamps(r) == "G\t0\t31,21"
+    assert pad(mut r, 7, 0, 0.0) && lamps(r) == "G\t0\t21" && r.m.notice.contains("Row B")
+    let _ = launches(mut r)
+    assert pad(mut r, 0, 0, 0.0) && launches(mut r) == "0 ${cell_id(r, 1, 0)} 2 0"
+    // Not further than there are rows and tracks, and back.
+    assert pad(mut r, 7, 0, 0.0) && pad(mut r, 9, 0, 0.0) && pad(mut r, 9, 0, 0.0) && lamps(r) == "G\t0\t1"
+    for kind in [6u32, 6, 8, 8] { assert pad(mut r, kind, 0, 0.0) }
+    assert lamps(r) == "G\t0\t31,21"
+}
+
+test "a place in the grid is assigned from its menu, and a right click on Play or Capture offers the same" {
+    let r = performer()
+    let (x, y) = body(1.0, 1.0)
+    r.click(0, x, y)
+    r.key(SHIFT_KEY, 63245.0)
+    r.click_on(0, "Assign to a controller…")
+    assert r.m.menu is .Assign
+    r.click_on(0, "This cell")
+    assert r.m.controllers.learn_key == "pad.cell.1.1" && status_text(r.m).contains("the cell of B in Row B")
+    // The host names the place only by its numbers.
+    assert r.m.set_controllers(3, "LCell in row 2, track 2\nP0 0") && status_text(r.m).contains("the cell of B")
+    assert r.m.set_controllers(1, "P0 0\nACell in row 2, track 2 (Note 1, ch 1)") && status_text(r.m).starts_with("Assigned")
+    for (name, key) in [("This row", "pad.row.1"), ("Stop this track", "pad.stop.1"), ("Capture", "pad.capture")] {
+        r.m.on_controllers(.Pads)
+        r.redraw()
+        if name == "Capture" { r.m.on_controllers(.LearnPad { pad: .Capture }) } else { r.click_on(0, name) }
+        assert r.m.controllers.learn_key == key
+    }
+    r.key(0, 27.0)
+    // A right click on a button of the transport.
+    let (px, py, pw, ph) = r.control("Loop (Ctrl+L)")
+    r.press(65536, px + pw / 2.0, py + ph / 2.0)
+    assert r.m.menu is .Assign && !r.m.song.project().loop_on
+    assert r.m.controllers.learn_key.is_empty() && !(r.m.controllers.state is .Learning)
+    // The corners of a box, one after the other.
+    r.m.on_controllers(.LearnPad { pad: .Fill })
+    assert r.m.set_controllers(3, "Lthe highest pad on the right\nP0 0") && r.m.notice == "Press the highest pad on the right. Esc cancels."
+}
+
+test "number keys launch rows while the launcher is open, but not while somebody types" {
+    let r = performer()
+    let _ = launches(mut r)
+    r.key(0, 50.0)
+    assert launches(mut r) == "1 ${row_id(r, 1)} 2 0"
+    r.key(0, 57.0)
+    assert launches(mut r) == ""
+    r.m.start_edit(.Row { id: row_id(r, 0) })
+    r.redraw()
+    r.key(0, 49.0)
+    assert launches(mut r) == ""
+    r.key(0, 27.0)
+    r.key(0, G_KEY)
+    r.key(0, 49.0)
+    assert launches(mut r) == ""
+}

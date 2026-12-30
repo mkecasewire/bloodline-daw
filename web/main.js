@@ -530,6 +530,8 @@ const controls = createControls({
   gesture: (op, kind, trackId, value) => {
     if (!ui || appFailed) return false
     const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
+    // A launch goes to the engine now, before anything is drawn.
+    for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
     ui.wake()
     return ok
   },
@@ -556,6 +558,7 @@ const livePlay = createLivePlay({
     ui.wake()
   },
   onWheels: liveTake.wheels,
+  taken: controls.takes,
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()

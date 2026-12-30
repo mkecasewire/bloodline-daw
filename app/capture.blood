@@ -179,6 +179,7 @@ pub fn draw_capture(mut v: ui.View<Msg>, m: Model) {
     v.col("capture", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
         let look: Look = if m.capture.on { .Record } else if m.capture.played.is_empty() { .Plain } else { .On }
         button(mut v, "button", "Capture", look, 68.0, 22.0, false, Msg.Capture { act: .Toggle })
+        v.on_input(|move e| { assign_menu(e) })
         v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch into the song.")
     }
 }

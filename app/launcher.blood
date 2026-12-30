@@ -33,7 +33,7 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct } }
+pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 } }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
@@ -56,6 +56,9 @@ pub struct Launcher {
     pub of_row: bool = false
     /// The tempo that a row has brought, or 0.
     pub tempo: f64 = 0.0
+    /// The row and track where the pads of a box begin, counted as in the grid.
+    pub pad_row: u64 = 0
+    pub pad_col: u64 = 0
 }
 
 priv const LAUNCH: u32 = 154
@@ -237,6 +240,7 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             let _ = m.song.set_cell_window(p.row, p.track, offset, (bars * m.bars().at(0.0)).to_f64())
         }
         .Follow { act: step } => m.follow_act(step)
+        .RowKey { n } => m.row_key(n)
         .NewNotes => if m.cursor_place() is .Some(p) { m.ask_fill(.Notes, p) }
         .ToSong => {
             m.launch.focus = true
@@ -331,7 +335,7 @@ pub fn Model.clip_at(m: Model, p: Option<Place>) -> Option<u32> {
 }
 
 // Hands a launch to the host. The grid shows it once the engine has accepted it.
-priv fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool {
+fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> bool {
     if m.taking() {
         m.notice = stop_first("use the launcher")
         return false
@@ -343,11 +347,11 @@ priv fn Model.send_launch(mut m: Model, action: f64, id: f64, expected: f64) -> 
 }
 
 // Remembers which Stop cell silenced a track, for the grid to show.
-priv fn Model.mark_stop(mut m: Model, track: u32, row: u32, stop: bool) {
+fn Model.mark_stop(mut m: Model, track: u32, row: u32, stop: bool) {
     if stop { let _ = m.launch.stops.insert(track, row) } else { let _ = m.launch.stops.remove(track) }
 }
 
-priv fn Model.launch_row(mut m: Model, row: u32) {
+fn Model.launch_row(mut m: Model, row: u32) {
     let cells = [(c.track, c.clip.is_none()) for c in m.song.project().cells if c.row == row]
     let paced = m.song.project().rows.view_of().any({ r => r.id == row && r.tempo != 0.0 }) && !m.song.project().cells.is_empty()
     if cells.is_empty() && !paced { m.notice = "This row is empty. Drop a loop into it first."; return }
@@ -716,7 +720,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
     let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
     let clip = m.clip_at(place).is_some()
     let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
-    let count: f64 = if place.is_none() { 1.0 } else { 13.0 + if noted { 1.0 } else { 0.0 } + if clip { 4.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
+    let count: f64 = if place.is_none() { 1.0 } else { 14.0 + if noted { 1.0 } else { 0.0 } + if clip { 4.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if place.is_some() {
             if clip {
@@ -741,6 +745,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "row-up", "Move row up", w, false, Msg.Launcher { act: .MoveRow { down: false } })
             item(mut v, "row-down", "Move row down", w, false, Msg.Launcher { act: .MoveRow { down: true } })
             item(mut v, "delete-row", "Delete row", w, false, Msg.Launcher { act: .DeleteRow })
+            item(mut v, "assign", "Assign to a controller…", w, false, Msg.Controllers { msg: .Pads })
             item(mut v, "stop-all", "Stop grid", w, false, on_cursor(.StopAll))
         }
         item(mut v, "add-row", "Add row", w, false, on_cursor(.AddRow))

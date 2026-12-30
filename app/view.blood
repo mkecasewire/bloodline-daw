@@ -84,7 +84,10 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
     v.key(.Char { ch: 't' }, ui.Mods { opt: true, shift: true }, Msg.AddInstrument)
     if m.rec.open { v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Record) }
-    if m.launch.open { return }
+    if m.launch.open {
+        if m.edit.is_none() { for n in 0..10u32 { v.key(.Char { ch: 48 + n }, ui.Mods {}, Msg.Launcher { act: .RowKey { n } }) } }
+        return
+    }
     if m.mixer {
         // Clips are out of sight, so the keys act on the track.
         if m.track is .Some(id) {

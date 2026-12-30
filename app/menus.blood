@@ -103,6 +103,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Invert => invert_panel(mut v, m)
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
+        .Assign => draw_assign(mut v, m)
         .Following => draw_following(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
         .Capture => ask_capture(mut v, m)

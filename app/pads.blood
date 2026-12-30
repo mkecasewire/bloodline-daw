@@ -1,0 +1,153 @@
+/// Launching from boxes with pads and from the number keys. A pad belongs to a place, counted from where the pads begin in
+/// the grid, so it works in every song. `web/controls.js` keeps which pad has which place.
+namespace app;
+
+/// What a pad or a button of a box can do in the launcher. The first three are about the grid's cursor.
+@derive(Copy, Eq)
+pub enum BoxPad { Cell, Row, Stop, StopAll, BackAll, Capture, Play, Halt, Record, Loop, Up, Down, Left, Right, Fill }
+
+/// Most rows and tracks that boxes can reach at once.
+priv const PAD_REACH: u64 = 32
+
+/// Assigning in the panel: name in the parameter key, label and what it is.
+priv const PAD_LINES: [(BoxPad, str, str); 15] = [
+    (.Fill, "fill", "A whole box of pads: press its two corners"), (.Cell, "cell", "This cell"), (.Row, "row", "This row")
+    (.Stop, "stop", "Stop this track"), (.StopAll, "stopAll", "Stop grid"), (.BackAll, "backAll", "All back"), (.Capture, "capture", "Capture")
+    (.Play, "play", "Play and pause"), (.Halt, "halt", "Stop the song"), (.Record, "record", "Record"), (.Loop, "loop", "Loop on or off")
+    (.Up, "up", "Move the pads one row up"), (.Down, "down", "Move the pads one row down"), (.Left, "left", "Move the pads one track left"), (.Right, "right", "Move the pads one track right")
+]
+
+priv fn of_grid(pad: BoxPad) -> bool { pad is .Cell | .Row | .Stop }
+
+/// The key of what a pad would do, for `web/controls.js`, and its label. `.None` without a cell for those that need one.
+pub fn Model.pad_key(mut m: Model, pad: BoxPad) -> Option<(str, str)> {
+    let (_, name, label) = PAD_LINES[PAD_LINES.find_index({ x => x.0 == pad }) ?? return .None]
+    if !of_grid(pad) { return .Some(("pad.$name", label.clone())) }
+    let at = m.cursor_place() ?? return .None
+    let (row, col) = (m.launch.grid.cursor.row, m.launch.grid.cursor.col)
+    // A place before the first pad moves the pads there.
+    if pad is .Cell | .Row { m.launch.pad_row = std.num.min(m.launch.pad_row, row) }
+    if pad is .Cell | .Stop { m.launch.pad_col = std.num.min(m.launch.pad_col, col) }
+    let (down, over) = (row - std.num.min(m.launch.pad_row, row), col - std.num.min(m.launch.pad_col, col))
+    let line = if m.song.project().rows.view_of().find_index({ r => r.id == at.row }) is .Some(i) { m.song.project().rows[i].name.clone() } else { "" }
+    let track = if m.song.track(at.track) is .Some(t) { t.name.clone() } else { "" }
+    .Some(match pad {
+        .Cell => ("pad.cell.$down.$over", "the cell of $track in $line")
+        .Row => ("pad.row.$down", line)
+        _ => ("pad.stop.$over", "Stop of $track")
+    })
+}
+
+/// The panel that lists what a pad can be assigned to.
+pub fn draw_assign(mut v: ui.View<Msg>, m: Model) {
+    let near = m.cursor_place().is_some()
+    let w: f64 = 290.0
+    let lines = [x.clone() for x in PAD_LINES if near || !of_grid(x.0)]
+    let h = lines.len().to_f64() * ITEM_H
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(BAR_H, (m.h - h) / 2.0), w, h) { mut v =>
+        for (pad, name, label) in lines { item(mut v, name, label, w, false, Msg.Controllers { msg: .LearnPad { pad } }) }
+    }
+}
+
+/// Opens the panel on a right click, beside what a button does by itself.
+pub fn assign_menu(e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Right, .. } { .Send(.Controllers { msg: .Pads }) } else { .Pass }
+}
+
+/// A button of the transport: an icon, and the panel on a right click.
+pub fn transport_button(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, look: Look, w: f64, h: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        // The button that takes the press must also take the right click.
+        v.on_input(|move e| { assign_menu(e) })
+        if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        icon_at(mut v, icon, w, h, colours(look).2)
+    }
+}
+
+/// Does what a pad asks for, by its number in `web/controls.js`. False changes nothing.
+pub fn Model.press_pad(mut m: Model, kind: u32, row: u32, col: f64) -> bool {
+    if !(col >= 0.0 && col < PAD_REACH.to_f64()) || row.to_u64() >= PAD_REACH { return false }
+    let p = m.song.project()
+    let tracks = [t.id for t in p.tracks if t.kind == session.TRACK]
+    let rows = [r.id for r in p.rows]
+    let line = m.launch.pad_row + row.to_u64()
+    m.notice = ""
+    m.stale = true
+    match kind {
+        0 => {
+            let over = m.launch.pad_col + col.to_u64()
+            if line >= rows.len() || over >= tracks.len() { return false }
+            let at = Place { row: rows[line], track: tracks[over] }
+            if m.clip_at(.Some(at)) is .Some(id) { return m.send_launch(GO, id.to_f64(), 0.0) }
+            // An empty cell does nothing, a Stop cell stops.
+            if m.song.cell(at.row, at.track).is_none() || !m.send_launch(STOP_TRACK, at.track.to_f64(), 0.0) { return false }
+            m.mark_stop(at.track, at.row, true)
+        }
+        1 => {
+            if line >= rows.len() { return false }
+            m.launch_row(rows[line])
+        }
+        2 => {
+            let over = m.launch.pad_col + row.to_u64()
+            if over >= tracks.len() || !m.send_launch(STOP_TRACK, tracks[over].to_f64(), 0.0) { return false }
+            m.mark_stop(tracks[over], 0, false)
+        }
+        3 => {
+            if !m.send_launch(STOP_ALL, 0.0, 0.0) { return false }
+            m.launch.stops = Map.new()
+        }
+        4 => return m.send_launch(BACK_ALL, 0.0, 0.0)
+        5 => m.on_capture(.Toggle)
+        6 => m.move_pads(std.u64.saturating_sub(m.launch.pad_row, 1), m.launch.pad_col)
+        7 => m.move_pads(m.launch.pad_row + 1, m.launch.pad_col)
+        8 => m.move_pads(m.launch.pad_row, std.u64.saturating_sub(m.launch.pad_col, 1))
+        9 => m.move_pads(m.launch.pad_row, m.launch.pad_col + 1)
+        _ => return false
+    }
+    true
+}
+
+// Has the pads begin at another cell, as far as there are any, and brings it into view.
+priv fn Model.move_pads(mut m: Model, row: u64, col: u64) {
+    let p = m.song.project()
+    let names = [t.name.clone() for t in p.tracks if t.kind == session.TRACK]
+    if p.rows.is_empty() || names.is_empty() { return }
+    m.launch.pad_row = std.num.min(row, p.rows.len() - 1)
+    m.launch.pad_col = std.num.min(col, names.len() - 1)
+    m.notice = "The pads begin at ${p.rows[m.launch.pad_row].name}, ${names[m.launch.pad_col]}."
+    if m.launch.open {
+        m.list_grid()
+        m.launch.grid.cursor = GridPos { row: m.launch.pad_row, col: m.launch.pad_col }
+        m.launch.grid.reveal()
+    }
+}
+
+/// Launches a row by its number key: 1 is the first in reach of the pads, 0 the tenth.
+pub fn Model.row_key(mut m: Model, n: u32) { let _ = m.press_pad(1, if n == 0 { 9 } else { n - 1 }, 0.0) }
+
+/// The line of the snapshot for lamps: whether a capture runs, and a digit for each place in reach of the pads: 0 empty,
+/// 1 filled, 2 waiting, 3 playing.
+pub fn Model.pad_lamps(m: Model) -> str {
+    let p = m.song.project()
+    let cols: Map<u32, u64> = Map.new()
+    let ids = [t.id for t in p.tracks if t.kind == session.TRACK]
+    let (top, left) = (std.num.min(m.launch.pad_row, p.rows.len()), std.num.min(m.launch.pad_col, ids.len()))
+    let (tall, wide) = (std.num.min(PAD_REACH, p.rows.len() - top), std.num.min(PAD_REACH, ids.len() - left))
+    let rows: Map<u32, u64> = Map.new()
+    for i in 0..tall { rows.insert(p.rows[top + i].id, i) }
+    for i in 0..wide { cols.insert(ids[left + i], i) }
+    let lamps: Vec<u64> = [0u64 for _ in 0..tall * wide]
+    let playing = [m.playing(ids[left + i]) for i in 0..wide]
+    for c in p.cells {
+        let .Some(row) = rows.get_cloned(c.row) else { continue }
+        let .Some(col) = cols.get_cloned(c.track) else { continue }
+        lamps[row * wide + col] = if c.clip is .Some(x) {
+            let id = x.id.to_f64()
+            if playing[col].seq > 0.0 && playing[col].next == id { 2 } else if playing[col].now == id { 3 } else { 1 }
+        } else { 1 }
+    }
+    let lines = [std.text.join(["${lamps[row * wide + col]}" for col in 0..wide], "") for row in 0..tall]
+    "\nG\t${if m.capture.on { "1" } else { "0" }}\t${std.text.join(lines, ",")}"
+}
