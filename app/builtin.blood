@@ -36,6 +36,8 @@ pub enum BuiltinGoal {
     Cell { row: Option<u32>, track: Option<u32> }
     /// The sampler or the drum pad chosen in the panel.
     Slot { dock: Dock }
+    /// The pads of a kit that play it; see drum_kits.blood.
+    Kit { device: u32, kit: u32 }
     /// The song that is made from a loop; see `song_sound`.
     Song
 }
@@ -57,8 +59,13 @@ pub struct Builtin {
     /// The request of the sound that plays.
     pub heard: str = ""
     pub wishes: Vec<BuiltinWish> = []
+    /// Those of kits that were replaced before they were complete.
+    pub parked: Vec<BuiltinWish> = []
+    /// The recordings that kits brought into this song, by the place of the sound in `sounds.SOUNDS`.
+    pub known: Vec<(u64, u32)> = []
     pub last: u32 = 0
     pub own: SampleFolders = SampleFolders {}
+    pub fit: FitKeys = FitKeys {}
 }
 
 @derive(Copy)
@@ -70,6 +77,8 @@ pub enum BuiltinMsg {
     Key { tonic: Option<u32> }
     /// For the person's own folders; see `on_folders`.
     Folders { msg: FoldersMsg }
+    /// For the key of files and clips; see `on_fit`.
+    Fit { msg: FitMsg }
 }
 
 @derive(std.Json)
@@ -92,6 +101,7 @@ pub fn Model.on_builtin(mut m: Model, msg: BuiltinMsg, mut cmds: ui.Cmds<Msg>) {
         .Step { down } => m.step_builtin(down, mut cmds)
         .Key { tonic } => m.builtin.tonic = tonic
         .Folders { msg: asked } => m.on_folders(asked, mut cmds)
+        .Fit { msg: asked } => m.on_fit(asked)
     }
 }
 
@@ -201,6 +211,7 @@ pub fn Model.hear_builtin(mut m: Model, play: bool) {
 
 /// Has a playing loop made again once the tempo of the song or the key has changed.
 pub fn check_builtin(mut m: Model) {
+    m.check_kits()
     if m.preview.playing && m.preview.sound.is_some() && m.drag.is_none() && m.builtin_request(0) != m.builtin.heard { m.hear_builtin(true) }
 }
 
@@ -251,7 +262,8 @@ pub fn Model.builtin_request(m: Model, wish: u32) -> str {
 
 // Placing
 
-priv fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
+/// Asks the host for a sound and says where it goes.
+pub fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
     m.builtin.last = if m.builtin.last >= 1000000000 { 1 } else { m.builtin.last + 1 }
     m.builtin.wishes.push(BuiltinWish { id: m.builtin.last, index, tonic: m.builtin.tonic, goal })
     m.ask(PLACE_BUILTIN, m.builtin.last.to_f64())
@@ -311,6 +323,13 @@ pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
     }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
+    // A kit is chosen already, so nothing has to wait for its sounds.
+    if m.builtin.wishes[i].goal is .Kit { device, kit } {
+        let index = m.builtin.wishes[i].index
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.kit_made(device, kit, index, sample)
+        return true
+    }
     m.builtin.wishes[i].sample = sample
     m.builtin.wishes[i].made = m.builtin_request(wish)
     m.place_builtins()
@@ -330,6 +349,7 @@ pub fn Model.place_builtins(mut m: Model) {
             return
         }
         let (goal, index) = (m.builtin.wishes[0].goal, m.builtin.wishes[0].index)
+        m.keep_key(sample, index)
         m.builtin.wishes.drop_front(1)
         let ok = match goal {
             .Lane { track, beat, empty } => {
@@ -345,6 +365,7 @@ pub fn Model.place_builtins(mut m: Model) {
             }
             .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
+            .Kit { .. } => false
         }
         if ok { m.sound_used(index) } else {
             if m.notice.is_empty() { m.notice = "The sound could not be placed. The project may be full." }
@@ -413,7 +434,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     let name = m.sound_title(index)
     let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am.
-    let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else { "" }
+    let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else if m.sample_file(index) is .Some(f) && f.key is .Some(k) { k.short() } else { "" }
     let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
     v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
         write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 80.0 }, 14.0, ink, ui.Font.sized(11.0, 0))
@@ -451,8 +472,8 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
 
 /// Draws the list of keys above its button.
 pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
-    let w: f64 = 90.0
-    let h = 13.0 * ITEM_H
+    let w: f64 = 150.0
+    let h = 15.0 * ITEM_H
     let bottom = if m.launch.open { m.desk_end() } else { m.lanes_y() + m.lanes_h() + m.main_autos_h() + MAIN_H }
     panel(mut v, m, FILES_W - w - 8.0, std.f64.max(BAR_H, bottom - 52.0 - h), w, h) { mut v =>
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
@@ -460,6 +481,8 @@ pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
             let tonic: Option<u32> = .Some(i.to_u32())
             item(mut v, "key", KEYS[i], w, m.builtin.tonic == tonic, Msg.Builtin { msg: .Key { tonic } })
         } }
+        item(mut v, "fit", "Fit my files to the song", w, !m.builtin.fit.off, Msg.Builtin { msg: .Fit { msg: .Toggle } })
+        item(mut v, "sort", "Best fitting files first", w, m.builtin.fit.sorted, Msg.Builtin { msg: .Fit { msg: .Sort } })
     }
 }
 

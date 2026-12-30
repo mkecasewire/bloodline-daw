@@ -160,7 +160,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
         s.next_sample += 1
     }
     for x in other.lists {
-        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, x.notes.clone(), x.wheels.clone()))) }
+        if uses(other.p, x.id) { sources.push((x.id, add_list(mut s, brought_notes(mut s, other, x.notes), x.wheels.clone()))) }
     }
     let rows = [(t.id, new_id(mut s.p)) for t in other.p.tracks]
     for t in other.p.tracks {

@@ -1,0 +1,367 @@
+/// Loops in the key of the song: finds the key in the name of a file, moves loops that are heard or placed by the fewest
+/// semitones, and sorts the files by how well they fit. Built-in loops are made in the key; see builtin.blood.
+namespace app;
+
+// Longer ones are not loops, and take too long to move.
+priv const LONGEST_FIT_S: f64 = 60.0
+// Below this nobody can tell the key of a sound.
+priv const SHORTEST_KEY_S: f64 = 2.0
+// How clear a key found by ear has to be, to be shown and to be shown without a question mark.
+priv const FAINT: f64 = 0.4
+priv const CLEAR: f64 = 0.8
+priv const CLEARER: f64 = 0.2
+// Beside those that `session.names_drums` knows.
+priv const MORE_DRUMS: [str; 20] = ["amen", "bongo", "bongos", "break", "breaks", "breakbeat", "conga", "congas", "crash", "drumloop", "fill", "fills", "ride", "rim", "rimshot", "shaker", "shakers", "tambourine", "tom", "toms"]
+
+/// The key of a recording. Without `minor` only its root is known.
+@derive(Copy, Eq, Show)
+pub struct FileKey { pub tonic: u32, pub minor: Option<bool>, pub sure: bool }
+
+/// Belongs to this window, not to the project.
+pub struct FitKeys {
+    /// Files keep their own key.
+    pub off: bool = false
+    /// The files that fit best come first in each folder.
+    pub sorted: bool = false
+    // Keys of samples that are not in their names.
+    priv known: Vec<(u32, FileKey)> = []
+    // Samples made from built-in sounds, whose key was chosen, and the key of the song at that time.
+    priv chosen: Vec<(u32, session.SongKey)> = []
+}
+
+@derive(Copy)
+pub enum FitMsg {
+    /// Turns the moving on or off.
+    Toggle
+    Sort
+    /// Moves the selected clips to the key of the song, or gives them back their own.
+    Clips { fit: bool }
+}
+
+/// Handles one message.
+pub fn Model.on_fit(mut m: Model, msg: FitMsg) {
+    match msg {
+        .Toggle => m.builtin.fit.off = !m.builtin.fit.off
+        .Sort => { m.builtin.fit.sorted = !m.builtin.fit.sorted; m.list_builtin() }
+        .Clips { fit } => m.fit_clips(fit)
+    }
+}
+
+// Names
+
+// The words of a name, with the sharps in them.
+priv fn name_words(name: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = ""
+    for c in "${name.replace("\u{266f}", "#").replace("\u{266d}", "b")} ".chars() {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '#' { word.push_char(c); continue }
+        if !word.is_empty() { words.push(word.clone()) }
+        word = ""
+    }
+    words
+}
+
+priv fn is_more(word: str) -> bool {
+    for x in MORE_DRUMS { if word == x { return true } }
+    false
+}
+
+/// Whether a name tells of drums, which have no key.
+pub fn is_drum_name(name: str) -> bool {
+    // A kind of music, whose folders have basses too.
+    let low = std.text.lower(name).replace("drum and bass", "").replace("drum & bass", "").replace("drum n bass", "")
+    session.names_drums(low) || name_words(low).view_of().any({ w => is_more(w) })
+}
+
+// The number of a key on the wheel that DJs use, such as 8A for A minor and 8B for C major.
+priv fn wheel_key(word: str) -> Option<FileKey> {
+    let n = word.len()
+    if n < 2 || n > 3 || (word.byte(n - 1) != 65 && word.byte(n - 1) != 66) { return .None }
+    let at = std.num.parse_u32(word[0..n - 1]) catch { std.Malformed | std.Overflow => return .None }
+    if at < 1 || at > 12 || word.byte(0) == 48 { return .None }
+    let minor = word.byte(n - 1) == 65
+    // It may as well count takes.
+    .Some(FileKey { tonic: (7 * (at + 4) + if minor { 9 } else { 0 }) % 12, minor: .Some(minor), sure: false })
+}
+
+priv fn mode_word(word: str) -> Option<bool> {
+    let low = std.text.lower(word)
+    if low == "min" || low == "minor" { .Some(true) } else if low == "maj" || low == "major" { .Some(false) } else { .None }
+}
+
+// The word without the digits at its ends, as in 120Am or Am7.
+priv fn without_digits(word: str) -> str {
+    let (from, to) = (0u64, word.len())
+    while from < to && word.byte(from) >= 48 && word.byte(from) <= 57 { from += 1 }
+    while to > from && word.byte(to - 1) >= 48 && word.byte(to - 1) <= 57 { to -= 1 }
+    word[from..to].clone()
+}
+
+// The key that a word names, `next` being the one after it.
+priv fn word_key(whole: str, next: str) -> Option<FileKey> {
+    let word = without_digits(whole)
+    if word.is_empty() { return .None }
+    let first = word.byte(0)
+    let upper = first >= 65 && first <= 71
+    let letter = if upper { first - 65 } else if first >= 97 && first <= 103 { first - 97 } else { return .None }
+    let roots: [u32; 7] = [9, 11, 0, 2, 4, 5, 7]
+    let rest = word[1..].clone()
+    let low = std.text.lower(rest)
+    let step: u32 = 0
+    if rest.starts_with("#") { step = 1; rest = rest[1..].clone() }
+    else if low.starts_with("sharp") { step = 1; rest = rest[5..].clone() }
+    else if low.starts_with("flat") { step = 11; rest = rest[4..].clone() }
+    else if rest.starts_with("b") { step = 11; rest = rest[1..].clone() }
+    let tonic = (roots[letter.to_u64()] + step) % 12
+    // An "am" or "fm" in small letters is a word, and so is "a" before "major". A letter alone names a note, or counts.
+    if rest == "m" && (upper || step == 1) { return .Some(FileKey { tonic, minor: .Some(true), sure: true }) }
+    if rest == "M" && step != 0 { return .Some(FileKey { tonic, minor: .Some(false), sure: true }) }
+    if mode_word(rest) is .Some(minor) { return .Some(FileKey { tonic, minor: .Some(minor), sure: true }) }
+    if !rest.is_empty() { return .None }
+    if mode_word(without_digits(next)) is .Some(minor) { return .Some(FileKey { tonic, minor: .Some(minor), sure: upper || step != 0 || first != 97 }) }
+    if step != 0 && upper && word.len() == whole.len() { .Some(FileKey { tonic, minor: .None, sure: false }) } else { .None }
+}
+
+/// The key in the name of a file, such as `Loop_Am_120.wav`, `F#min` or `8A`. A name with two keys makes neither sure.
+pub fn key_in_name(name: str) -> Option<FileKey> {
+    let words = name_words(name)
+    let found: Option<FileKey> = .None
+    for i in 0..words.len() {
+        if i > 0 && words[i] == "Am" && std.text.lower(words[i - 1]) == "i" { continue }
+        let next = if i + 1 < words.len() { words[i + 1].clone() } else { "" }
+        // The sharp or flat may be a word of its own.
+        let low = std.text.lower(next)
+        let apart = words[i].len() == 1 && (low == "sharp" || low == "flat")
+        let after = if apart && i + 2 < words.len() { words[i + 2].clone() } else { "" }
+        let wheel = wheel_key(words[i])
+        let key = if apart { word_key("${words[i]}$low", after) } else if wheel.is_some() { wheel } else { word_key(words[i], next) }
+        let .Some(k) = key else { continue }
+        if found is .Some(f) && (f.sure || !k.sure) {
+            if k.sure && (f.tonic != k.tonic || f.minor != k.minor) { found = .Some(FileKey { sure: false, ..f }) }
+            continue
+        }
+        found = .Some(k)
+    }
+    found
+}
+
+// Fitting
+
+priv fn is_minor(song: session.SongKey) -> bool { IDEA_MODES[song.scale.to_u64()] == 1 || IDEA_MODES[song.scale.to_u64()] == 2 }
+
+// The root of the major key with the same notes.
+priv fn signature(tonic: u32, minor: bool) -> u32 { if minor { (tonic + 3) % 12 } else { tonic } }
+
+/// The fewest semitones that bring a recording into the key of the song: to that key, or from major to minor to the one with
+/// the same notes.
+pub fn fit_shift(k: FileKey, song: session.SongKey) -> i32 {
+    let minor = is_minor(song)
+    shift_to(signature(k.tonic, k.minor ?? minor), .Some(signature(song.tonic, minor)))
+}
+
+/// How well a recording fits as it is: 0 the same key, 1 its relative, 2 a neighbour of one more sharp or flat, 3 others, 4 unknown.
+pub fn fit_rank(key: Option<FileKey>, song: session.SongKey) -> u32 {
+    let .Some(k) = key else { return 4 }
+    let minor = is_minor(song)
+    match (fit_shift(k, song) + 12) % 12 {
+        0 => if (k.minor ?? minor) == minor { 0 } else { 1 }
+        5 | 7 => 2
+        _ => 3
+    }
+}
+
+/// A key as the list shows it, such as Am or F#m?.
+pub fn FileKey.short(k: FileKey) -> str { "${KEYS[k.tonic.to_u64()]}${if k.minor == .Some(true) { "m" } else { "" }}${if k.sure { "" } else { "?" }}" }
+
+/// A key in words, such as D minor.
+pub fn FileKey.words(k: FileKey) -> str {
+    let mode = if k.minor is .Some(minor) { if minor { " minor" } else { " major" } } else { "" }
+    "${KEYS[k.tonic.to_u64()]}$mode${if k.sure { "" } else { "?" }}"
+}
+
+// Semitones, such as +2.
+priv fn moved_by(x: f64) -> str { "${if x > 0.0 { "+" } else { "" }}${short_number(x, 2)}" }
+
+// Files in the list of sounds
+
+/// Semitones by which a file from the list is moved when it is heard.
+pub fn Model.file_shift(m: Model, index: u64) -> i32 {
+    if m.builtin.fit.off { return 0 }
+    let .Some(song) = m.song.song_key() else { return 0 }
+    let .Some(f) = m.sample_file(index) else { return 0 }
+    if f.seconds > LONGEST_FIT_S { return 0 }
+    if f.key is .Some(k) { fit_shift(k, song) } else { 0 }
+}
+
+/// What the details of a file say of its key, "" without one.
+pub fn Model.file_key_text(m: Model, index: u64) -> str {
+    let .Some(f) = m.sample_file(index) else { return "" }
+    let .Some(k) = f.key else { return "" }
+    let by = m.file_shift(index)
+    "${k.words()}${if by == 0 { "" } else { " ${moved_by(by.to_f64())}" }}, "
+}
+
+/// Whether the host has to look for the key of a file of so many seconds in its sound.
+pub fn Model.lacks_key(m: Model, file: u64, seconds: f64) -> bool {
+    let .Some(f) = m.sample_file(std.u64.saturating_add(sounds.SOUNDS.len(), file)) else { return false }
+    !f.drums && !f.listened && !(f.key is .Some(k) && k.sure) && seconds >= SHORTEST_KEY_S && seconds <= LONGEST_FIT_S
+}
+
+/// Takes the key found in a file, and how clear it and the next best one are, from 0 to 1. A tag is as clear as can be.
+/// A `tonic` below 0 means that there is none. False if the file or the key does not exist.
+pub fn Model.take_key(mut m: Model, file: u64, tonic: i32, minor: bool, clear: f64, next: f64) -> bool {
+    if file >= m.builtin.own.files.len() || tonic > 11 || !clear.is_finite() || !next.is_finite() { return false }
+    let old = m.builtin.own.files[file].key
+    if m.builtin.own.files[file].drums || (old is .Some(k) && k.sure) { return true }
+    m.builtin.own.files[file].listened = true
+    if tonic < 0 || clear < FAINT { return true }
+    let new = FileKey { tonic: tonic.to_u32(), minor: .Some(minor), sure: clear >= CLEAR && clear - next >= CLEARER }
+    if old is .Some(k) {
+        let same = if k.minor is .Some(x) { signature(k.tonic, x) == signature(new.tonic, minor) } else { k.tonic == new.tonic }
+        if same { m.builtin.own.files[file].key = .Some(FileKey { minor: .Some(k.minor ?? minor), sure: true, ..k }) }
+        else if new.sure { m.builtin.own.files[file].key = .Some(new) }
+    } else { m.builtin.own.files[file].key = .Some(new) }
+    m.stale = true
+    true
+}
+
+/// The files of a folder in the order in which they are shown.
+pub fn Model.by_fit(m: Model, files: [u64]) -> Vec<u64> {
+    let song = if m.builtin.fit.sorted && m.song.song_key() is .Some(k) { k } else { return files.to_vec() }
+    let ranks = [fit_rank(m.builtin.own.files[f].key, song) for f in files]
+    let out: Vec<u64> = []
+    for rank in 0..5u32 { for i in 0..files.len() { if ranks[i] == rank { out.push(files[i]) } } }
+    out
+}
+
+// Clips
+
+/// Remembers the key of a sound from the list for the sample it became.
+pub fn Model.keep_key(mut m: Model, sample: u32, index: u64) {
+    m.builtin.fit.known.retain { x => x.0 != sample }
+    m.builtin.fit.chosen.retain { x => x.0 != sample }
+    if m.sample_file(index) is .Some(f) {
+        if f.key is .Some(k) { m.builtin.fit.known.push((sample, k)) }
+    } else if m.song.song_key() is .Some(song) { m.builtin.fit.chosen.push((sample, song)) }
+}
+
+/// Forgets the samples of the song that was open.
+pub fn FitKeys.forget(mut x: FitKeys) {
+    x.known.clear()
+    x.chosen.clear()
+}
+
+/// The key of an audio file of the project, by where it came from or by its name.
+pub fn Model.sample_key(m: Model, sample: u32) -> Option<FileKey> {
+    for (id, key) in m.builtin.fit.known { if id == sample { return .Some(key) } }
+    let .Some(s) = m.song.sample(sample) else { return .None }
+    if s.seconds() > LONGEST_FIT_S || is_drum_name(s.name) { .None } else { key_in_name(s.name) }
+}
+
+/// Semitones by which a file is moved when it is placed.
+pub fn Model.fit_pitch(m: Model, sample: u32) -> f64 {
+    if m.builtin.fit.off { return 0.0 }
+    let .Some(song) = m.song.song_key() else { return 0.0 }
+    if m.builtin.fit.chosen.view_of().any({ x => x.0 == sample && x.1 == song }) { return 0.0 }
+    if m.sample_key(sample) is .Some(k) { fit_shift(k, song).to_f64() } else { 0.0 }
+}
+
+/// Moves a file that was just put into a cell.
+pub fn Model.fit_cell(mut m: Model, row: u32, track: u32, sample: u32) {
+    let pitch = m.fit_pitch(sample)
+    if pitch != 0.0 { let _ = m.song.set_cell_pitch(row, track, pitch) }
+}
+
+/// What a moved clip says, such as "+2, was D minor"; "" for one in its own key, or whose key is not known.
+pub fn Model.moved_text(m: Model, sample: u32, pitch: f64) -> str {
+    if pitch == 0.0 { return "" }
+    if m.sample_key(sample) is .Some(k) { "${moved_by(pitch)}, was ${k.words()}" } else { "" }
+}
+
+priv fn Model.fit_clips(mut m: Model, fit: bool) {
+    let song = m.song.song_key()
+    if fit && song.is_none() { m.notice = "Choose the key of the song first."; return }
+    let known = false
+    let ok = true
+    m.song.begin()
+    for id in m.picked.clone() {
+        let sample = if m.song.clip(id) is .Some(c) { c.sample } else { continue }
+        let .Some(k) = m.sample_key(sample) else { continue }
+        known = true
+        if !m.song.set_clip_pitch(id, if fit && song is .Some(s) { fit_shift(k, s).to_f64() } else { 0.0 }) { ok = false }
+    }
+    m.song.commit()
+    if !known { m.notice = "The key of this clip is not known. Set its pitch by hand." }
+    else if !ok { m.notice = "A frozen track cannot change. Unfreeze it first." }
+}
+
+// Where a loop is: a clip, or a cell by its row and track.
+@derive(Copy)
+priv struct FitPlace { clip: u32, row: u32, track: u32, pitch: f64 }
+
+priv fn Model.loops_in(m: Model, from: session.SongKey, to: session.SongKey) -> Vec<FitPlace> {
+    let out: Vec<FitPlace> = []
+    let known: Vec<(u32, Option<FileKey>)> = []
+    let spots: Vec<(FitPlace, u32)> = []
+    let p = m.song.project()
+    for c in p.clips { spots.push((FitPlace { clip: c.id, row: 0, track: c.track, pitch: c.pitch }, c.sample)) }
+    for c in p.cells { if c.clip is .Some(x) { spots.push((FitPlace { clip: 0, row: c.row, track: c.track, pitch: x.pitch }, x.sample)) } }
+    for (at, sample) in spots {
+        let key: Option<FileKey> = .None
+        if known.find_index({ x => x.0 == sample }) is .Some(i) { key = known[i].1 } else {
+            key = m.sample_key(sample)
+            known.push((sample, key))
+        }
+        let .Some(k) = key else { continue }
+        let new = fit_shift(k, to).to_f64()
+        // One that was not in the old key stays, too.
+        let off = at.pitch - fit_shift(k, from).to_f64()
+        if new == at.pitch || std.f64.floor(off / 12.0) * 12.0 != off || !m.song.frozen_tracks(at.track).is_empty() { continue }
+        out.push(FitPlace { pitch: new, ..at })
+    }
+    out
+}
+
+/// How many loops go along from one key of the song to another.
+pub fn Model.loops_to_move(m: Model, from: session.SongKey, to: session.SongKey) -> u64 { m.loops_in(from, to).len() }
+
+/// Moves the loops that were in one key of the song to another, always from their own pitch. For use within a gesture.
+pub fn Model.move_loops(mut m: Model, from: session.SongKey, to: session.SongKey) {
+    for x in m.loops_in(from, to) {
+        let _ = if x.clip != 0 { m.song.set_clip_pitch(x.clip, x.pitch) } else { m.song.set_cell_pitch(x.row, x.track, x.pitch) }
+    }
+}
+
+/// Draws the line of a clip that was moved, with the way back.
+pub fn draw_moved(mut v: ui.View<Msg>, text: str) {
+    v.row("moved", ui.Box { h: px(18.0), gap: 6.0 }) { mut v =>
+        v.stack("text", ui.Box { w: px(130.0), h: .Fill }) { mut v => write(mut v, text, 0.0, 2.0, 130.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+        button(mut v, "back", "Go back", .Plain, 52.0, 18.0, false, Msg.Builtin { msg: .Fit { msg: .Clips { fit: false } } })
+    }
+}
+
+// Exports
+
+/// Whether the host has to look for the key of a file of so many seconds in its sound.
+@export("app_samples_unkeyed")
+pub fn app_samples_unkeyed(handle: u64, file: u32, seconds: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.lacks_key(file.to_u64(), seconds)
+}
+
+/// Takes the key of a file; see `Model.take_key`.
+@export("app_samples_key")
+pub fn app_samples_key(handle: u64, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_key(file.to_u64(), tonic, minor, clear, next)
+}
+
+/// Semitones by which to move a file that is about to be heard.
+@export("app_samples_shift")
+pub fn app_samples_shift(handle: u64, file: u32) -> i32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.file_shift(sounds.SOUNDS.len() + file.to_u64())
+}
