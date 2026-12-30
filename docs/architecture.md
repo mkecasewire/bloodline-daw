@@ -43,7 +43,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
   the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
-  **seconds** for audio, because clips are not time-stretched yet, and **beats** for notes. `Clip.beat_at` and
+  **seconds** for audio and **beats** for notes. A clip whose `tempo` is not 0 keeps its length in beats, others in seconds. `Clip.beat_at` and
   `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
   never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
@@ -67,7 +67,7 @@ param  (1)   value                                                         × pa
 device sample (1)  sample_id, 0 for an empty slot                          × device_sample_count
 send   (4)   id, from, to, gain                                            × send_count
 ------------ only when whole = 1 ------------
-clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
+clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
 lane   (4)   what, index, param, point_count                               × lane_count
@@ -83,6 +83,9 @@ It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
+
+`speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
+the fades count in the song. `bl_plan` still refuses a speed other than 1 with code 6.
 
 The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
 by start within a track.
@@ -113,7 +116,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
+- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -171,6 +174,22 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars; moving clips does not.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
+
+## Stretched clips in `session`
+
+- An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
+  `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
+  clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
+- The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
+  Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
+  there is: the host keeps the audio of those ids and may throw away the rest.
+- `next_stretch(beat)` says what to make now, the clips that sound next after `beat` first. The host asks after every change.
+  The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
+  the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
+  `drop_stretch` is also for audio that is no longer in storage.
+- Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, or else its sample.
+  `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
+- A cell of the launcher cannot take such a clip, and tracks sent as a file arrive without their stretched audio.
 
 ## Clip launcher in `session`
 
