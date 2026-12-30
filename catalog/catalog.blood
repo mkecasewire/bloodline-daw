@@ -66,6 +66,8 @@ pub const DRUM_BUS: u32 = 32
 pub const GRAINS: u32 = 33
 /// Bends the sound in up to three bands, from warm to destroyed.
 pub const DISTORTION: u32 = 34
+/// Shapes the sound like the vowels of a voice.
+pub const VOWEL: u32 = 43
 /// Oversampled hard and soft peak clipper with true-peak option.
 pub const CLIPPER: u32 = 44
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
@@ -75,13 +77,13 @@ pub const STEP_FX: u32 = 30
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = 37
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 36] = [
+pub const EFFECTS: [u32; 37] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
     PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
-    GRAINS, DISTORTION, ROTARY, SPECTRAL, CLIPPER,
+    GRAINS, DISTORTION, ROTARY, SPECTRAL, VOWEL, CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -174,6 +176,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUM_BUS => .Some("Drum bus")
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
+        VOWEL => .Some("Vowels")
         CLIPPER => .Some("Clipper")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
@@ -240,6 +243,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRUM_BUS => drum_bus_param(index)
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
+        VOWEL => vowel_param(index)
         CLIPPER => clipper_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)
