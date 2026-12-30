@@ -1376,7 +1376,7 @@ test "a right click inside a range keeps the range and a focused slider owns Shi
 }
 
 // Holds a drag still for some frames of 16 ms.
-priv fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
+pub fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
 
 // The beat under a surface x, on a quarter-note grid.
 priv fn near(r: Rig, x: f64) -> f64 { std.f64.round(r.m.beat_at(x)) }
@@ -2373,8 +2373,8 @@ test "a take is armed, counted in, recorded and placed as one undo step" {
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving && !r.m.clock.playing
     // Half a second was recorded before the song began, and one second after that.
     let id = sample(mut r.m, "take", 1.5)
-    assert !r.m.take(id, 0.5, 0.0, 2) && r.m.taking()
-    assert r.m.take(id, 0.5, 0.0, 1) && !r.m.taking()
+    assert !r.m.take(id, 0.5, 0.0, 1000, 0) && r.m.taking()
+    assert r.m.take(id, 0.5, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
     r.key(CTRL, 122.0)
@@ -2404,7 +2404,7 @@ test "what a take does not allow is refused with the reason" {
     assert asked(mut r) == "" && r.m.notice == "Stop recording before you move the playhead."
     // Escape in the count-in ends the take without a clip.
     r.key(0, 27.0)
-    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1) && !r.m.taking()
+    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == START && r.m.song.can_undo()
 }
 
@@ -2417,7 +2417,7 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     r.m.transport(1.75, false)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving
     let id = sample(mut r.m, "take", 1.0)
-    assert r.m.take(id, 0.0, 0.0, 1) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    assert r.m.take(id, 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     r.redraw()
     r.push("Record")
     assert !r.m.taking() && r.m.notice.contains("Try again") && asked(mut r) == ""
