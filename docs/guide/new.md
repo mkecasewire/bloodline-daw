@@ -7,12 +7,67 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
+  key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
+  can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
+- **Write in 6/8, 7/8 or 12/8.** Click **4/4** at the top to choose a time signature, or type your own, such as 11/8. Type
+  3+2+2/8 to choose where the metronome is louder. Imports keep these bars too.
+  [Time signature: another, or its accents…](app) Read more in [Time and tempo](time.md).
+- **Make huge, shimmering and frozen spaces.** The new effect **Space** rings for up to a minute, brings the sound back an octave or a
+  fifth away, holds a chord for ever, or cuts the tail off for big drums. Read more in [Mixing](mixing.md).
+- **Make a sound metallic, robotic or hovering.** The new effect **Shifter** moves all frequencies by the same number of Hertz, for slow
+  swirls and tunnels that rise without end, or rings like a bell. It can follow the beat or how loud the sound is.
+  Read more in [Mixing](mixing.md).
+- **See what every strip of the mixer does.** Strips show the curve of their equalisers and how much compressors turn down now. Switch effects
+  there, or drag them to another strip. Peaks stay until you click their number. Make strips narrow to see about 40 at once.
+  [Narrow or wide strips in the mixer](app) Read more in [Mixing](mixing.md).
+- **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
+  stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
+  Read more in [Mixing](mixing.md).
+- **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
+  shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
+  [Mixing](mixing.md).
+- **Sweep, wobble and wah with a filter that moves.** The new effect **Filter** follows the beat, the level of the sound or your
+  hand. Read more in [Mixing](mixing.md).
+- **Use a tablet, a pen or a phone.** One finger moves clips by their name strip and scrolls elsewhere, two fingers zoom, and holding
+  still opens the menu. Phones get a smaller view to listen and mix. Read more in [Tablets, pens and phones](touch.md).
+- **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and change in a picture
+  which track plays when. Fills, risers and an opening filter join the parts. [Make a song from this…](app) Read more in
+  [The arrangement](arrangement.md).
+- **Change a drum clip as steps.** Open the notes of any drum clip and click **Steps**: set hits, add rolls, let some play by chance, or give
+  a row a length of its own. It works for launcher clips while they play. [Notes or steps of a drum clip](app) Read more in
+  [Writing notes](notes.md).
+- **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and have any of them
+  back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) Read more in [Mixing](mixing.md).
+- **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound, or split the
+  keyboard between two. [Add a layer](app) Read more in [Choose an instrument](instruments.md).
+- **Build an instrument from your own recordings.** Drop them all at once and Bloodline puts each on its keys, by its name or its
+  pitch. A map then shows every zone to drag, and finds loops for held notes. It also opens for SF2 and SFZ instruments.
+  [New instrument from recordings…](app) Read more in [SF2 and SFZ instruments](soundfonts.md).
+- **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the key of the
+  song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in
+  [The arrangement](arrangement.md).
+- **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
+  from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
+  minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
+  Read more in [Mixing](mixing.md).
+- **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
+  another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
+  [The arrangement](arrangement.md).
+- **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three bands, a gate,
+  feedback and six sounds to start from. Add it in the effects of a track. Read more in [Mixing](mixing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
+- **Make drums hit with one effect.** **Drum bus** drives, sharpens and squeezes a drum track or group, and adds a low note to
+  every kick that can follow the key of the song. Read more in [Mixing](mixing.md).
+- **Dissolve any track into grains.** The effect **Grain cloud** turns a voice into a haze and a guitar into a pad, and **Freeze** holds
+  one moment. Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
