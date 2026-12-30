@@ -1,0 +1,2 @@
+/// The kinds of effects and instruments, with the names, units, ranges and defaults of their settings.
+namespace catalog

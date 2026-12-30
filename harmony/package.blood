@@ -1,0 +1,7 @@
+/// Finds the key and chords of a recording.
+Package {
+    name: "harmony"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
