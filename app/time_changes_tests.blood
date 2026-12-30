@@ -118,3 +118,7 @@ test "a MIDI file has the changes, with a slide in steps of a beat" {
     assert (seconds - r.m.bpm().between(4.0, 8.0)).abs() < 0.0001
     assert [(s.beat, s.numerator) for s in got.song.signatures] == [(0.0, 4u8), (4.0, 3)]
 }
+
+test "a narrow flag leaves the decimals out" {
+    assert [flag_text("122.24", w) for w in [50.0f64, 24.0, 10.0]] == ["122.24", "122", ""] && flag_text("to 95.5  3/4", 30.0) == ""
+}
