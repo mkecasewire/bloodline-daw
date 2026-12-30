@@ -30,13 +30,22 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
 priv fn Model.heed_tempo(mut m: Model, sample: u32, first: bool) {
     let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
     if bpm == 0.0 { return }
-    let name = "${short_number(bpm, 2)} BPM"
+    let name = tempo_text(bpm)
     if first && m.bpm() == session.DEFAULT_BPM && bpm != m.bpm() {
         m.use_tempo(bpm)
         m.notice = "Recognised $name and set the project to it. Undo goes back to ${short_number(session.DEFAULT_BPM, 2)}."
     } else {
         m.notice = "Recognised $name."
     }
+}
+
+/// A tempo with its unit.
+pub fn tempo_text(bpm: f64) -> str { "${short_number(bpm, 2)} BPM" }
+
+/// Halves or doubles the tempo of an audio file. A project that had the same tempo follows.
+pub fn Model.scale_tempo(mut m: Model, sample: u32, by: f64) {
+    let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
+    if m.song.set_sample_bpm(sample, bpm * by) && m.bpm() == bpm { m.use_tempo(bpm * by) }
 }
 
 /// Sets the project's tempo. Where that makes the first clip of a project longer than the view, it zooms out.

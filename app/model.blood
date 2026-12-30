@@ -126,6 +126,8 @@ pub enum Msg {
     Duplicate
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
+    /// Corrects the tempo recognised in an audio file.
+    ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
     AddFile { sample: u32 }

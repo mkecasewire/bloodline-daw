@@ -319,9 +319,14 @@ test "the first audio sets the tempo of a project that nobody has set" {
     assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
     assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
     r.redraw()
-    let (x, y, w, h) = r.control("Set project to 98.5 BPM")
-    r.click(0, x + w / 2.0, y + h / 2.0)
-    assert r.m.bpm() == 98.5 && r.controls("Set project to 98.5 BPM").is_empty()
+    // The button, then the tempo of the project and the file.
+    for (name, project, file) in [("\u{00d7}2", 120.0f64, 197.0f64), ("\u{00f7}2", 120.0, 98.5), ("Use 98.5 BPM", 98.5, 98.5), ("\u{00d7}2", 197.0, 197.0), ("\u{00d7}2", 394.0, 394.0), ("\u{00d7}2", 394.0, 394.0)] {
+        let (x, y, w, h) = r.control(name)
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert r.m.bpm() == project
+        assert r.m.song.sample(id) is .Some(s) && s.bpm == file
+    }
+    assert r.controls("Use 98.5 BPM").is_empty()
 }
 
 test "several files of one drop follow each other, and picked files get a track each" {
