@@ -22,6 +22,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
+| `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -125,11 +126,12 @@ app_load(h, json: [u8]) -> bool                  false leaves the project untouc
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_notice(h, text: [u8])                        a message from the host for the status bar
+app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
+app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
-app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -139,6 +141,12 @@ Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choos
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
+up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
+
+Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
+asks for a frame at a time through the header of `step_surface`.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
