@@ -53,6 +53,7 @@ pub enum FindMsg {
     AddEffect { kind: u32 }
     AddPlugin
     UseInstrument { kind: u32 }
+    UseKit { index: u32 }
 }
 
 priv const FIND_W: f64 = 540.0
@@ -393,6 +394,11 @@ priv fn track_commands(id: u32) -> Vec<Command> {
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
+    for index in 0..sound_count(catalog.DRUMS) {
+        if sound(catalog.DRUMS, index) is .Some(p) {
+            all.push(Command { name: "Use drum kit: ${p.name}", msg: .Find { msg: .UseKit { index } }, needs: .Plain, track: true })
+        }
+    }
     all.push(Command { name: "Use instrument: Hardware synth", msg: .Find { msg: .UseInstrument { kind: catalog.HARDWARE } }, needs: .Plain, track: true })
     for colour in 0..12 {
         all.push(Command { name: "Track colour ${colour + 1}", msg: .Colour { id, colour: colour.to_u32() }, needs: .Track, track: true })
@@ -477,6 +483,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.menu = .None
             instrument_command(mut m, .Choose { kind })
         }
+        .UseKit { index } => if chosen_track(m) is .Some(id) { use_kit(mut m, id, index) }
     }
     cmds
 }

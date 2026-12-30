@@ -94,6 +94,7 @@ export const PANELS = [
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
+  panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan', 'Rotating speaker'].map((name) => effect(name)),
@@ -131,6 +132,7 @@ export const ACCEPTED = [
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
   [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
+  [/^(drum kit|effect .+): Control too small: "[^"]+" \(208x/, 'the sounds of a kit fill the list of files, which shows a part of its last row'],
   [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]

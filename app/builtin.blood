@@ -36,6 +36,8 @@ pub enum BuiltinGoal {
     Cell { row: Option<u32>, track: Option<u32> }
     /// The sampler or the drum pad chosen in the panel.
     Slot { dock: Dock }
+    /// The pads of a kit that play it; see drum_kits.blood.
+    Kit { device: u32, kit: u32 }
     /// The song that is made from a loop; see `song_sound`.
     Song
 }
@@ -57,6 +59,10 @@ pub struct Builtin {
     /// The request of the sound that plays.
     pub heard: str = ""
     pub wishes: Vec<BuiltinWish> = []
+    /// Those of kits that were replaced before they were complete.
+    pub parked: Vec<BuiltinWish> = []
+    /// The recordings that kits brought into this song, by the place of the sound in `sounds.SOUNDS`.
+    pub known: Vec<(u64, u32)> = []
     pub last: u32 = 0
     pub own: SampleFolders = SampleFolders {}
 }
@@ -201,6 +207,7 @@ pub fn Model.hear_builtin(mut m: Model, play: bool) {
 
 /// Has a playing loop made again once the tempo of the song or the key has changed.
 pub fn check_builtin(mut m: Model) {
+    m.check_kits()
     if m.preview.playing && m.preview.sound.is_some() && m.drag.is_none() && m.builtin_request(0) != m.builtin.heard { m.hear_builtin(true) }
 }
 
@@ -251,7 +258,8 @@ pub fn Model.builtin_request(m: Model, wish: u32) -> str {
 
 // Placing
 
-priv fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
+/// Asks the host for a sound and says where it goes.
+pub fn Model.wish_builtin(mut m: Model, index: u64, goal: BuiltinGoal) {
     m.builtin.last = if m.builtin.last >= 1000000000 { 1 } else { m.builtin.last + 1 }
     m.builtin.wishes.push(BuiltinWish { id: m.builtin.last, index, tonic: m.builtin.tonic, goal })
     m.ask(PLACE_BUILTIN, m.builtin.last.to_f64())
@@ -311,6 +319,13 @@ pub fn Model.builtin_made(mut m: Model, wish: u32, sample: u32) -> bool {
     }
     if sample == 0 { m.builtin.wishes.retain { w => w.id != wish }; return true }
     if !(m.song.sample(sample) is .Some(s) && s.complete()) { return false }
+    // A kit is chosen already, so nothing has to wait for its sounds.
+    if m.builtin.wishes[i].goal is .Kit { device, kit } {
+        let index = m.builtin.wishes[i].index
+        m.builtin.wishes.retain { w => w.id != wish }
+        m.kit_made(device, kit, index, sample)
+        return true
+    }
     m.builtin.wishes[i].sample = sample
     m.builtin.wishes[i].made = m.builtin_request(wish)
     m.place_builtins()
@@ -345,6 +360,7 @@ pub fn Model.place_builtins(mut m: Model) {
             }
             .Song => false
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
+            .Kit { .. } => false
         }
         if ok { m.sound_used(index) } else {
             if m.notice.is_empty() { m.notice = "The sound could not be placed. The project may be full." }

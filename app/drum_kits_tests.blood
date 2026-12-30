@@ -1,0 +1,157 @@
+/// Chooses kits of the drum machine, in the place of the host that makes their sounds.
+namespace app;
+
+priv fn kit_rig() -> Rig {
+    let r = Rig.new()
+    on(mut r.m, .Instrument { msg: .Open { track: 1 } }, ui.Cmds.new())
+    on(mut r.m, .Instrument { msg: .Choose { kind: catalog.DRUMS } }, ui.Cmds.new())
+    r.redraw()
+    r.m.effects.clear()
+    r
+}
+
+priv fn machine(r: Rig) -> session.Device {
+    if r.m.song.project().tracks[0].instrument is .Some(d) { d.clone() } else { session.Device { id: 0, kind: 0, on: false, params: [], samples: [] } }
+}
+
+priv fn send(mut r: Rig, move msg: Msg) { on(mut r.m, move msg, ui.Cmds.new()); r.redraw() }
+
+priv fn use_sound(mut r: Rig, index: u32) { send(mut r, .Instrument { msg: .Sound { index } }) }
+
+// Makes the next `count` sounds that were asked for. Returns how many there were.
+priv fn make_sounds(mut r: Rig, count: u64) -> u64 {
+    let made: u64 = 0
+    let asked = [x.1.to_u32() for x in r.m.effects if x.0 == PLACE_BUILTIN]
+    r.m.effects.retain { x => x.0 != PLACE_BUILTIN }
+    for wish in asked {
+        let request = r.m.builtin_request(wish)
+        // A wish that was given up asks for nothing.
+        if request.is_empty() { continue }
+        if made == count { r.m.ask(PLACE_BUILTIN, wish.to_f64()); continue }
+        for s in sounds.SOUNDS {
+            if !request.contains("\"name\":\"${s.name}\"") { continue }
+            let id = r.m.song.begin_sample(s.name, 8000.0, 1, 800) ?? 0
+            let data: Vec<f32> = [0.25f32 for _ in 0..800]
+            assert r.m.song.feed_sample(id, data, []) && r.m.builtin_made(wish, id)
+        }
+        made += 1
+    }
+    r.redraw()
+    made
+}
+
+priv fn silent_pads(x: session.Device) -> u64 { [0u8 for pad in 0..16u64 if x.samples[pad * 8] == 0].len() }
+
+test "each kit is one step, fills up with its own sounds, and undo and redo bring all of it" {
+    let r = kit_rig()
+    for kit in 0..catalog.KIT_COUNT {
+        let before = r.m.song.save()
+        let steps = r.m.song.step_counts().0
+        use_sound(mut r, PLAIN_KITS + kit)
+        assert r.m.song.step_counts().0 == steps + 1 && r.m.sound_label(machine(r)) == catalog.kit_name(kit)
+        let _ = make_sounds(mut r, 99)
+        let x = machine(r)
+        assert silent_pads(x) == 0 && r.m.song.step_counts().0 == steps + 1 && r.m.sound_label(x) == catalog.kit_name(kit)
+        for pad in 0..catalog.DRUM_PADS {
+            let .Some(s) = sounds.find(catalog.kit_sound(kit, pad)) else { std.test.fail_msg("no sound: ${catalog.kit_sound(kit, pad)}"); return }
+            assert s.timing.is_none() && r.m.song.sample(x.samples[(pad * 8).to_u64()]) is .Some(have) && have.name == s.name
+        }
+        for name in r.m.pad_names(x) { assert !name.is_empty() && name != "Empty" && name != "Silent" && name.len() <= 9 }
+        let after = r.m.song.save()
+        r.key(CTRL, 122.0)
+        assert machine(r).samples.view_of().all({ s => s == 0 }) || kit > 0
+        assert r.m.song.step_counts().0 == steps
+        assert r.m.sound_label(machine(r)) == if kit == 0 { "Studio kit" } else { catalog.kit_name(kit - 1) }
+        assert make_sounds(mut r, 99) == 0
+        r.key(CTRL, 121.0)
+        assert machine(r) == x && r.m.song.save() == after && before != after
+    }
+    // Every sound came once, although kits share some.
+    let names = [s.name.clone() for s in r.m.song.samples()]
+    for i in 0..names.len() { assert !names[0..i].any({ n => n == names[i] }) }
+    // It is saved and opened with its sounds.
+    let other = Rig.empty()
+    assert other.m.load(r.m.song.save()) && machine(other) == machine(r) && other.m.sound_label(machine(other)) == "Percussion"
+}
+
+test "ready pads of a kit play while the panel counts the rest, and edits made meanwhile stay" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    assert r.m.kit_waits(machine(r)) == (16, 16) && r.m.pad_names(machine(r))[0] == "Kick" && r.controls("Make them").is_empty()
+    assert make_sounds(mut r, 1) == 1 && machine(r).samples[0] != 0 && r.m.kit_waits(machine(r)) == (15, 15)
+    // A pad turned down while the others are made.
+    let id = machine(r).id
+    assert r.m.song.set_device_param(id, 6, 0.2)
+    let steps = r.m.song.step_counts()
+    let _ = make_sounds(mut r, 99)
+    assert silent_pads(machine(r)) == 0 && machine(r).params[6] == 0.2 && r.m.song.step_counts() == steps && r.m.kit_waits(machine(r)) == (0, 0)
+    assert r.m.pad_names(machine(r))[10] == "Open" && r.m.sound_label(machine(r)) == "Modified"
+    r.key(CTRL, 122.0)
+    assert silent_pads(machine(r)) == 0 && r.m.sound_label(machine(r)) == "House"
+    r.key(CTRL, 122.0)
+    assert machine(r).samples.view_of().all({ s => s == 0 }) && r.m.sound_label(machine(r)) == "Studio kit"
+}
+
+test "a kit replaced or undone before it is complete gets the rest when it comes back" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    let _ = make_sounds(mut r, 3)
+    use_sound(mut r, PLAIN_KITS + 14)
+    assert r.m.builtin.parked.len() == 9
+    let _ = make_sounds(mut r, 99)
+    let brushes = machine(r)
+    assert silent_pads(brushes) == 0 && r.m.sound_label(brushes) == "Brushes"
+    r.key(CTRL, 122.0)
+    assert r.m.sound_label(machine(r)) == "House" && silent_pads(machine(r)) > 0 && r.m.builtin.parked.is_empty()
+    // Undone once more while its sounds are made, which then come with redo.
+    r.key(CTRL, 122.0)
+    let _ = make_sounds(mut r, 99)
+    assert machine(r).samples.view_of().all({ s => s == 0 })
+    r.key(CTRL, 121.0)
+    assert r.m.sound_label(machine(r)) == "House" && silent_pads(machine(r)) == 0
+    r.key(CTRL, 121.0)
+    assert machine(r) == brushes
+}
+
+test "a sound of a kit that could not be made leaves its pads silent, and can be made again" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS + 2)
+    let wish = r.m.builtin.wishes[0].id
+    assert r.m.builtin_made(wish, 0)
+    let _ = make_sounds(mut r, 99)
+    let (coming, missing) = r.m.kit_waits(machine(r))
+    assert coming == 0 && missing == 1
+    let steps = r.m.song.step_counts()
+    r.press_button("Make them")
+    assert make_sounds(mut r, 99) == 1 && silent_pads(machine(r)) == 0 && r.m.song.step_counts() == steps
+}
+
+test "a pad of one's own is asked about before a kit goes, and the first two kits come back without recordings" {
+    let r = kit_rig()
+    use_sound(mut r, PLAIN_KITS)
+    let _ = make_sounds(mut r, 99)
+    // Going on from an untouched kit asks nothing.
+    use_sound(mut r, 1)
+    assert r.m.menu is .None && machine(r).samples.view_of().all({ s => s == 0 }) && r.m.sound_label(machine(r)) == "Tight kit"
+    use_sound(mut r, PLAIN_KITS)
+    assert silent_pads(machine(r)) == 0 && make_sounds(mut r, 99) == 0
+    send(mut r, .Instrument { msg: .Pad { pad: 3 } })
+    send(mut r, .Instrument { msg: .Assign { sample: 1 } })
+    assert r.m.sound_label(machine(r)) == "Modified" && r.m.pad_names(machine(r))[3] == "loop"
+    let own = r.m.song.save()
+    use_sound(mut r, PLAIN_KITS + 1)
+    assert r.m.menu is .Instrument { .. } && r.m.song.save() == own
+    r.press_button("Replace sound")
+    let _ = make_sounds(mut r, 99)
+    assert r.m.sound_label(machine(r)) == "Deep house" && silent_pads(machine(r)) == 0
+}
+
+test "the search puts a kit on a track, with one step to undo" {
+    let r = Rig.new()
+    r.m.track = .Some(1)
+    send(mut r, .Find { msg: .UseKit { index: PLAIN_KITS + 4 } })
+    let _ = make_sounds(mut r, 99)
+    assert machine(r).kind == catalog.DRUMS && r.m.sound_label(machine(r)) == "Trap" && silent_pads(machine(r)) == 0
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks[0].instrument.is_none()
+}

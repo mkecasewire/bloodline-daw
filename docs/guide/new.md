@@ -13,6 +13,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Write in 6/8, 7/8 or 12/8.** Click **4/4** at the top to choose a time signature, or type your own, such as 11/8. Type
   3+2+2/8 to choose where the metronome is louder. Imports keep these bars too.
   [Time signature: another, or its accents…](app) Read more in [Time and tempo](time.md).
+- **Choose from sixteen drum kits.** Trap, house, lo-fi, rock, brushes and more, with the same drums on the same pads, so your beat
+  works on all of them. Click the name of the kit in the drum machine. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
