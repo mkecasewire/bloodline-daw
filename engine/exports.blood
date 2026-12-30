@@ -113,6 +113,32 @@ pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bo
     e.play_live(track, key, velocity, on)
 }
 
+/// Sends the input of `bl_input` through a track, by its id, or nowhere for 0. Off at first.
+@export("bl_hear")
+pub fn bl_hear(handle: u64, track: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.hear_on(track)
+    true
+}
+
+/// Gives the next render the sound of the input; see `Engine.give_input`.
+@export("bl_input")
+pub fn bl_input(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.give_input(left, right)
+}
+
+/// Whether the plans from the next whole one on leave out the effects that look ahead.
+@export("bl_skip_late")
+pub fn bl_skip_late(handle: u64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.skip_late(on)
+    true
+}
+
 /// Renders the next block; returns the frames written.
 @export("bl_render")
 pub fn bl_render(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {

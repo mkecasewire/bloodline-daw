@@ -60,7 +60,7 @@ fn Line.add(l: Line, delay: u64, n: u64, move gate: Ramp, mut level: Ramp, mut t
 
 priv fn chain_latency(c: Chain, slots: [u64], units: [Unit]) -> u64 {
     let sum = 0u64
-    for i in c.first..c.limit { sum += units[slots[i]].device.latency().to_u64() }
+    for i in c.first..c.limit { if slots[i] != NO_UNIT { sum += units[slots[i]].device.latency().to_u64() } }
     sum
 }
 

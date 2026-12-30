@@ -224,6 +224,9 @@ pub enum Msg {
     ChooseChannel { channel: u32 }
     CountIn { bars: u32 }
     MeasureDelay
+    /// Turns hearing the input through the armed track on or off.
+    Hear
+    LeaveLate
     /// Opens or closes the loudness panel.
     ToggleLoudness
     RestartLoudness

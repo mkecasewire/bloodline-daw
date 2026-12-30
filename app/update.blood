@@ -291,6 +291,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .CountIn { bars } => m.rec.bars = bars
         .MeasureDelay => m.measure_delay()
+        .Hear => m.hear(!m.rec.hear.on)
+        .LeaveLate => m.leave_late()
         .ToggleMixer => {
             m.mixer = !m.mixer
             m.launch.open = false

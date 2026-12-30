@@ -18,6 +18,7 @@ export class Engine {
     this.rightPtr = alloc(x, MAX_BLOCK * 4)
     this.meterPtr = alloc(x, MAX_METERS * 4)
     this.chunkPtr = alloc(x, CHUNK * 4)
+    this.inputPtr = alloc(x, MAX_BLOCK * 8)
   }
 
   /** Returns 0, or the engine's error code. */
@@ -36,6 +37,15 @@ export class Engine {
       new Float32Array(this.x.memory.buffer, this.chunkPtr, data.length).set(data)
       return !!this.x.bl_sample_write(this.handle, id, channel, at, this.chunkPtr, data.length)
     })
+  }
+
+  /** Gives the next `render` the sound of the input. False while no track hears it. See `bl_input`. */
+  hear(left, right) {
+    const { length } = left
+    const view = new Float32Array(this.x.memory.buffer, this.inputPtr, 2 * length)
+    view.set(left)
+    view.set(right, length)
+    return !!this.x.bl_input(this.handle, this.inputPtr, length, this.inputPtr + 4 * length, length)
   }
 
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
