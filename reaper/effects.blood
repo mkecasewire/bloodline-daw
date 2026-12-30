@@ -10,7 +10,6 @@ pub struct Effect {
     pub kind: EffectKind
     /// The settings that envelopes move.
     pub moved: Vec<MovedSetting> = []
-    priv envelopes: Vec<(u64, Envelope)> = []
 }
 
 /// What an effect is, with the settings that were understood.
@@ -80,6 +79,8 @@ priv const EMPTY_SLOT: str = "-"
 // A chain that is being read.
 struct Chain {
     effects: Vec<Effect> = []
+    // The envelopes of settings, each with the places of its effect and of the setting there.
+    envelopes: Vec<(u64, u64, Envelope)> = []
     // The switch comes on a line before its effect.
     off: bool = false
     // The lines of the plug-in that is open: its words and its settings so far.
@@ -118,7 +119,7 @@ fn Chain.line(mut c: Chain, parents: [str], f: [str], mut points: u64) fails { R
                 let id = f[1].split(":")
                 let number = if id.len() > 1 { std.num.parse_u32(id[1]) catch { _ => std.u32.MAX } } else { std.u32.MAX }
                 c.effects[k].moved.push(MovedSetting { id: if number < 0x80000000 { .Some(number) } else { .None }, name, points: [] })
-                c.effects[k].envelopes.push((c.effects[k].moved.len() - 1, Envelope {}))
+                c.envelopes.push((k, c.effects[k].moved.len() - 1, Envelope {}))
             }
             _ => if is_effect(key) {
                 if c.effects.len() >= MAX_EFFECTS { fail refuse("more than $MAX_EFFECTS effects in a chain") }
@@ -141,10 +142,9 @@ fn Chain.line(mut c: Chain, parents: [str], f: [str], mut points: u64) fails { R
             c.data.append_move(more)
         }
         "<JS" => if c.sliders.is_empty() { c.sliders = f.to_vec() }
-        "<PARMENV" => if c.effects.len() > 0 {
-            let k = c.effects.len() - 1
-            let n = c.effects[k].envelopes.len()
-            if n > 0 { c.effects[k].envelopes[n - 1].1.line(f, mut points)? }
+        "<PARMENV" => {
+            let n = c.envelopes.len()
+            if n > 0 { c.envelopes[n - 1].2.line(f, mut points)? }
         }
         _ => ()
     }
@@ -318,19 +318,15 @@ fn Chain.closed(move c: Chain, timing: Timing, mut set: Set) -> Vec<Effect> {
     if c.contained > 0 { omit(mut set, "Containers of effects, with ${c.contained} inside.") }
     if c.parallel { omit(mut set, "Effects side by side. They follow each other here.") }
     if c.modulated { omit(mut set, "Settings of effects that follow the sound, an LFO or another setting.") }
-    let made: Vec<Effect> = []
-    for e in move c.effects {
-        let x = e
-        let kept: Vec<MovedSetting> = []
-        for (k, envelope) in x.envelopes {
-            if !envelope.counts() { continue }
-            if envelope.items { omit(mut set, "Automation items.") }
-            if envelope.points.is_empty() { continue }
-            kept.push(MovedSetting { id: x.moved[k].id, name: x.moved[k].name.clone(), points: timing.curve(envelope.points, 0.0, 1.0) })
-        }
-        x.moved = kept
-        x.envelopes = []
-        made.push(move x)
+    let made = c.effects.clone()
+    // Settings without an envelope that counts are none that move.
+    for e in mut made { e.moved = [] }
+    for (i, k, envelope) in c.envelopes {
+        if !envelope.counts() { continue }
+        if envelope.items { omit(mut set, "Automation items.") }
+        if envelope.points.is_empty() { continue }
+        let x: view MovedSetting = c.effects[i].moved[k]
+        made[i].moved.push(MovedSetting { id: x.id, name: x.name.clone(), points: timing.curve(envelope.points, 0.0, 1.0) })
     }
     made
 }
