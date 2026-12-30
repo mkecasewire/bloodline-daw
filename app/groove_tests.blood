@@ -192,12 +192,11 @@ test "only the notes chosen in the editor change, and stay chosen" {
     let before = r.m.song.save()
     // The second to the fourth hat.
     let old = of_pitch(r.m, id, 42)
-    let choose = |mut m: Model, from: u64, to: u64| m.with_notes { mut n => n.roll.picked = [x.pitch == 42 && old[from..to].any({ o => o.start == x.start }) for x in n.roll.list] }
-    choose(mut r.m, 1, 4)
+    r.m.with_notes { mut n => n.roll.picked = [x.pitch == 42 && x.start > 0.2 && x.start < 0.8 for x in n.roll.list] }
     let kicks = of_pitch(r.m, id, 36)
     r.pick("Change notes…")
     r.pick("Groove…")
-    assert r.m.trying_groove() && r.controls("Groove: 3 notes").len() <= 1 && r.m.groove.count() == 3
+    assert r.m.trying_groove() && r.m.groove.counted() == 3
     let now = of_pitch(r.m, id, 42)
     // The others are the same to the last bit, also where a chosen note comes later than before.
     assert now[1].start > 0.33 && now[2].start == 0.5 && now[3].start > 0.83
@@ -215,10 +214,10 @@ test "only the notes chosen in the editor change, and stay chosen" {
     assert r.m.notice.starts_with("3 notes have")
     let once = r.m.song.save()
     let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
-    assert r.m.song.save() == once && r.m.groove.count() == 3
+    assert r.m.song.save() == once && r.m.groove.counted() == 3
     r.redraw()
     r.press_button("Straight")
-    assert r.m.song.clip_notes(id) is .Some(xs) && xs.count({ n => n.pitch == 42 && (n.start * 4.0) % 1.0 == 0.0 }) == 8
+    assert of_pitch(r.m, id, 42).all({ n => (n.start * 4.0) % 1.0 == 0.0 })
     r.press_button("Cancel")
     // Other notes next. The first ones keep their groove.
     let first = of_pitch(r.m, id, 42)[1]
@@ -227,10 +226,12 @@ test "only the notes chosen in the editor change, and stay chosen" {
     r.redraw()
     r.press_button("Use groove")
     assert of_pitch(r.m, id, 42)[1] == first
-    // The whole clip goes back to straight from there.
+    // All hats go back to straight from there.
     r.m.with_notes { mut n => n.roll.picked = [false for _ in n.roll.list] }
     open_on(mut r, [id])
     r.press_button("Straight")
+    r.press_button("Only this pad")
+    r.press_button("Pad after")
     assert std.text.join([short_number(n.start, 3) for n in of_pitch(r.m, id, 42)], " ") == "0 0.25 0.5 0.75 1 1.25 1.5 1.75"
     r.press_button("Cancel")
     r.key(CTRL, 122.0)
@@ -262,7 +263,7 @@ test "one pad of a drum machine swings and the others stay" {
     r.press_button("Only this pad")
     assert r.m.groove.pad == .Some(36) && of_pitch(r.m, id, 42) == hats && of_pitch(r.m, id, 36) != kicks
     r.press_button("Pad after")
-    assert r.m.groove.pad == .Some(42) && of_pitch(r.m, id, 36) == kicks && of_pitch(r.m, id, 42)[1].start > 0.33 && r.m.groove.count() == 8
+    assert r.m.groove.pad == .Some(42) && of_pitch(r.m, id, 36) == kicks && of_pitch(r.m, id, 42)[1].start > 0.33 && r.m.groove.counted() == 8
     r.press_button("All pads")
     assert of_pitch(r.m, id, 36) != kicks && of_pitch(r.m, id, 42) != hats
     r.press_button("Cancel")

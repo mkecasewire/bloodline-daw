@@ -8,7 +8,8 @@ priv fn keyed(bpm: f64) -> (Rig, u32) {
     r.click_on(0, "Keyboard: play an instrument")
     r.click_on(0, "Add a synth")
     let id = r.m.live_track()
-    r.click_on(0, "R")
+    let name = if r.m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    r.click_on(0, "Arm $name for recording")
     assert r.m.rec.keys == .Some(id) && r.m.rec.open && r.m.rec.armed.is_empty()
     r.m.effects.clear()
     (r, id)

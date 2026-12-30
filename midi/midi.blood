@@ -2,7 +2,7 @@
 namespace midi
 
 priv const MAX_TRACKS: u64 = 512
-priv const MAX_EVENTS: u64 = 200_000
+priv const MAX_EVENTS: u64 = 1_000_000
 priv const MAX_BYTES: u64 = 32_000_000
 priv const MAX_TEXT: u64 = 1_000_000
 priv const PPQ: u64 = 960

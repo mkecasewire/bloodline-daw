@@ -3,26 +3,89 @@
 /// Seen in a Live 11 set: `Scenes` with the settings of a scene, `ClipSlotList` with empty slots and `HasStop`, and the
 /// settings of a clip, on clips of the arrangement. A guess: that a clip in a slot has the same form, that its loop alone
 /// says what it plays, whatever `CurrentStart` and `CurrentEnd` say, and that slots count scenes in order.
+///
+/// Follow actions were seen in sets of both forms, but only switched off, and scenes with a tempo only with it switched off.
+/// So these are guesses: the numbers of the actions, and that `IsLinked` counts `LoopIterations` rounds of the clip, where
+/// otherwise `FollowTime` beats count.
 namespace ableton
 
 // A recording may end this much before its loop does, in seconds. Rounding alone makes such gaps.
 priv const GAP_S: f64 = 0.0001
 
 /// What a track does in one scene. `stops` says whether starting the scene silences the track when nothing is held.
-pub struct Slot { pub stops: bool, pub held: Held }
+pub struct Slot { pub stops: bool, pub held: Held, pub follow: Option<Follow> = .None }
+
+/// A scene, with a tempo of its own or 0.
+pub struct Scene { pub name: str, pub tempo: f64, pub follow: Option<Follow> }
+
+/// What plays after a clip or a scene.
+@derive(Copy, Eq, Show)
+pub enum Step { Stay, Stop, Next, Previous, First, Last, Other }
+
+/// What comes after so many beats, or rounds of the clip. `chance` is how often it is `second`, from 0 to 1.
+@derive(Copy, Eq, Show)
+pub struct Follow { pub after: f64, pub rounds: bool, pub first: Step, pub second: Step, pub chance: f64 }
+
+// Most beats or rounds, and fewest beats, before something follows.
+priv const MAX_AFTER: f64 = 10000.0
+priv const MIN_AFTER: f64 = 0.25
 
 /// A clip in the Session View; one that plays `once` is not looped. Of the clip of audio, `offset` and `dur` are what it
 /// plays, in seconds of its source, at the tempo of the set. The clip of notes plays its `place` from the `offset` on.
 pub enum Held { Nothing, Audio { clip: Clip, once: bool, moves: Vec<Envelope> }, Notes { clip: NoteClip, once: bool } }
 
 fn Reader.scenes(mut r: Reader, live: u32) {
-    let tempos: u64 = 0
+    let meters: u64 = 0
     for s in r.doc.all(r.doc.child(live, "Scenes"), "Scene") {
-        r.set.scenes.push(r.doc.text(s, "Name"))
-        if r.doc.on(s, "IsTempoEnabled") || r.doc.on(s, "IsTimeSignatureEnabled") { tempos += 1 }
-        if r.doc.on(s, "FollowAction/FollowActionEnabled") { r.followed += 1 }
+        let bpm = if r.doc.on(s, "IsTempoEnabled") { r.doc.num(s, "Tempo") ?? 0.0 } else { 0.0 }
+        let tempo = if bpm > 0.0 { std.f64.clamp(bpm, MIN_BPM, MAX_BPM) } else { 0.0 }
+        r.set.scenes.push(Scene { name: r.doc.text(s, "Name"), tempo, follow: r.follow(s, false) })
+        if r.doc.on(s, "IsTimeSignatureEnabled") { meters += 1 }
     }
-    if tempos > 0 { r.leave("The tempo or time signature of ${count(tempos, "scene")}.") }
+    // Up to Live 10 there are only their names, and a scene without one has its number there.
+    if r.doc.child(live, "Scenes") == 0 {
+        for s in r.doc.all(r.doc.child(live, "SceneNames"), "Scene") {
+            let name = r.doc.attr(s, "Value")
+            r.set.scenes.push(Scene { name: if number(name).is_some() { "" } else { name }, tempo: 0.0, follow: .None })
+        }
+    }
+    if meters > 0 { r.leave("The time signature of ${count(meters, "scene")}.") }
+}
+
+// What follows a clip or a scene. Older sets keep the settings in the clip itself, without a switch.
+fn Reader.follow(mut r: Reader, node: u32, once: bool) -> Option<Follow> {
+    let own = r.doc.child(node, "FollowAction")
+    let at = if own == 0 { node } else { own }
+    if own != 0 && !r.doc.on(at, "FollowActionEnabled") { return .None }
+    let a = std.f64.max(0.0, r.doc.num(at, "FollowChanceA") ?? 0.0)
+    let b = std.f64.max(0.0, r.doc.num(at, "FollowChanceB") ?? 0.0)
+    if !(a + b > 0.0) || !(a + b < FAR) { return .None }
+    let numbers = [if a > 0.0 { r.doc.num(at, "FollowActionA") ?? 0.0 } else { 0.0 }, if b > 0.0 { r.doc.num(at, "FollowActionB") ?? 0.0 } else { 0.0 }]
+    let steps: Vec<Step> = []
+    for n in numbers {
+        // Again changes nothing in a loop. Any may also choose the same one.
+        let step: Option<Step> = match if n >= 0.0 && n < 10.0 && std.f64.floor(n) == n { n.to_u32() } else { 10 } {
+            0 => .Some(.Stay)
+            1 => .Some(.Stop)
+            2 => if once { .None } else { .Some(.Stay) }
+            3 => .Some(.Previous)
+            4 => .Some(.Next)
+            5 => .Some(.First)
+            6 => .Some(.Last)
+            7 | 8 => .Some(.Other)
+            _ => .None
+        }
+        let .Some(x) = step else {
+            r.followed += 1
+            return .None
+        }
+        steps.push(x)
+    }
+    if steps[0] == .Stay && steps[1] == .Stay { return .None }
+    if numbers[0] == 7.0 || numbers[1] == 7.0 { r.any += 1 }
+    let rounds = r.doc.on(at, "IsLinked")
+    let after = if rounds { std.f64.floor(std.f64.clamp(r.doc.num(at, "LoopIterations") ?? 1.0, 1.0, MAX_AFTER)) } else { std.f64.clamp(r.doc.num(at, "FollowTime") ?? 4.0, MIN_AFTER, MAX_AFTER) }
+    .Some(Follow { after, rounds, first: steps[0], second: steps[1], chance: b / (a + b) })
 }
 
 fn Reader.slots(mut r: Reader, mut track: Track, node: u32) {
@@ -30,7 +93,9 @@ fn Reader.slots(mut r: Reader, mut track: Track, node: u32) {
     for slot in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipSlotList"), "ClipSlot") {
         let held = r.doc.find(slot, "ClipSlot/Value")
         let clip = if held == 0 { 0 } else { r.doc.first(held) }
-        track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: if clip == 0 { .Nothing } else { r.held(clip, targets) } })
+        let made: Held = if clip == 0 { .Nothing } else { r.held(clip, targets) }
+        let follow: Option<Follow> = if made is .Nothing { .None } else { r.follow(clip, !r.doc.on(clip, "Loop/LoopOn")) }
+        track.slots.push(Slot { stops: r.doc.text(slot, "HasStop") != "false", held: move made, follow })
     }
 }
 
@@ -55,7 +120,6 @@ fn Reader.held(mut r: Reader, clip: u32, targets: Vec<Target>) -> Held {
     if made is .Nothing { return .Nothing }
     if !once && (r.doc.num(clip, "Loop/StartRelative") ?? 0.0).abs() > 0.001 { r.late += 1 }
     if (r.doc.num(clip, "LaunchMode") ?? 0.0) != 0.0 || (r.doc.num(clip, "LaunchQuantisation") ?? 0.0) != 0.0 || r.doc.on(clip, "Legato") { r.launched += 1 }
-    if r.doc.on(clip, "FollowAction/FollowActionEnabled") { r.followed += 1 }
     made
 }
 
@@ -97,7 +161,7 @@ fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target
     r.clips += 1
     if early { r.early += 1 }
     .Audio {
-        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch }
+        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, colour: r.clip_colour(clip) }
         once: !place.loop_on, moves: r.envelopes(clip, place, targets)
     }
 }

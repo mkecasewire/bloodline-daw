@@ -26,7 +26,6 @@ pub enum GrooveMsg {
 priv struct Piece { id: u32, start: f64, gain: f64, peak: f64 }
 
 // A note before the panel opened, if it was heard then, and before the groove that it had already. `on` if it was chosen.
-@derive(Copy)
 priv struct Grain { now: Option<notes.Note>, was: notes.Note, on: bool }
 
 // What the panel changes. Pieces of one track belong together.
@@ -213,7 +212,7 @@ priv fn Model.before_groove(m: Model, ids: Vec<u32>, chosen: Vec<notes.Note>) ->
         if m.song.clip_notes(id) is .Some(xs) {
             let old = m.groove.kept_lists.find_index({ k => k.0 == id && k.1.view_of() == xs })
             let all = if old is .Some(i) { m.groove.kept_lists[i].2.clone() } else { [Grain { now: .Some(n), was: n, on: true } for n in xs] }
-            lists.push((id, [Grain { on: chosen.is_empty() || (x.now is .Some(n) && some.contains(place_key(n))), ..x } for x in all]))
+            lists.push((id, [Grain { on: chosen.is_empty() || (x.now is .Some(n) && some.contains(place_key(n))), now: x.now, was: x.was } for x in all]))
             continue
         }
         let .Some(c) = m.song.clip(id) else { continue }
@@ -262,8 +261,8 @@ priv fn Model.groove_pads(m: Model) -> Vec<(i32, str)> {
 // Whether the panel changes a note, as far as its clip lets it be heard.
 priv fn Grooving.takes(g: Grooving, x: Grain) -> bool { x.on && (g.pad is .None || g.pad == .Some(x.was.pitch)) }
 
-// How many notes that are; 0 if all notes of the clips are meant.
-priv fn Grooving.count(g: Grooving) -> u64 {
+/// How many notes that are; 0 if all notes of the clips are meant.
+pub fn Grooving.counted(g: Grooving) -> u64 {
     if !g.some && g.pad is .None { return 0 }
     let out: u64 = 0
     for (_, xs) in g.base.lists { out += xs.count({ x => g.takes(x) }) }
@@ -300,7 +299,7 @@ priv fn between_still(mut made: Vec<Option<notes.Note>>, base: [Grain], takes: V
         if !takes[i] {
             if base[i].now is .Some(n) { next[pitch] = n.start }
         } else if made[i] is .Some(n) {
-            made[i] = .Some(notes.Note { start: std.f64.max(low[i], std.f64.min(n.start, next[pitch] - notes.MIN_LENGTH)), ..n })
+            made[i] = .Some(notes.Note { start: std.f64.max(low[i], std.f64.min(n.start, next[pitch] - 2.0 * notes.MIN_LENGTH)), ..n })
         }
     }
 }
@@ -420,7 +419,7 @@ priv fn unit(x: f64) -> f64 { std.f64.clamp(x, 0.0, 1.0) }
 priv fn Model.keep_groove(mut m: Model) {
     if m.groove.waiting != 0 { return }
     m.song.commit()
-    let some = m.groove.count()
+    let some = m.groove.counted()
     let made = std.mem.replace(mut m.groove.made, [])
     let base = std.mem.replace(mut m.groove.base, Grooved {})
     let count = base.lists.len()
@@ -433,7 +432,7 @@ priv fn Model.keep_groove(mut m: Model) {
         let rows: Vec<Grain> = []
         for k in 0..base.lists[i].1.len() {
             let still: Option<notes.Note> = if made[i][k] is .Some(n) && at.get_cloned(place_key(n)) is .Some(ix) { .Some(now[ix]) } else { .None }
-            rows.push(Grain { now: still, ..base.lists[i].1[k] })
+            rows.push(Grain { now: still, was: base.lists[i].1[k].was, on: true })
         }
         m.groove.kept_lists.push((id, now.to_vec(), rows))
     }
@@ -533,7 +532,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
             v.on_click(ask_groove(.Ignore))
             v.decorative()
             v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
-                v.text_box("title", if g.count() > 0 { "Groove: ${g.count()} ${if g.count() == 1 { "note" } else { "notes" }}" } else { "Groove" }, .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
+                v.text_box("title", if g.counted() > 0 { "Groove: ${g.counted()} ${if g.counted() == 1 { "note" } else { "notes" }}" } else { "Groove" }, .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
                 if !g.pads.is_empty() { groove_pads_row(mut v, g) }
                 v.row("ready", ui.Box { h: px(7.0 * 23.0), gap: 6.0 }) { mut v =>
                     for side in 0..2u64 { v.col_ix(side, ui.Box { w: px(131.0), gap: 1.0 }) { mut v =>
