@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Name launcher loops and choose which part of them plays.** Press **F2** for a name and **Enter** for the picture of the
+  recording, then drag across it. A loop that plays changes at its next round. [Launcher: Start and length of the cell…](app)
+  Read more in [Launching loops](launcher.md).
 - **Record straight into the launcher.** Arm a track and press the round button in an empty cell. Press it again, and what you
   played goes on as a loop without a gap. Read more in [Launching loops](launcher.md).
 - **Launch loops from pads or number keys.** In the launcher, press **1** to **9** for a row, or right-click a cell and choose

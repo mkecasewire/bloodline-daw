@@ -167,9 +167,22 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 ## Change a cell
 
-Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume, tempo and pitch
-or to play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
-row or track name to rename it. Right-click for more, such as **Colour…** for a colour that differs from the track.
+Press **F2** to give the selected cell a name of its own. Double-click a row or track name to rename it.
+
+Double-click a recorded loop, or right-click any cell and choose **Details…**. The picture shows the recording or the notes,
+and the bright part is what the cell plays.
+
+- Drag across the picture to choose a part, drag its edges to change it, or drag its middle to move it. It keeps to whole
+  beats; hold **Alt** for any place.
+- Click the picture and press the **left** and **right** arrow keys to move the part by a beat. With **Shift** they change its length.
+- Or type **Start** and **Length** as bars, beats and sixteenths. The recording begins at 1.1.1, and 1.0.0 is one bar long.
+
+If the cell is playing, it finishes its round and goes on with the new part, so you can try things without a gap.
+
+There you also set volume, tempo and pitch, or play the cell once instead of repeating it. Right-click for more, such as
+**Colour…** for a colour that differs from the track.
+
+A sound from the **Sounds** list whose beats are known follows the song's tempo at once. For other files, press **Follow**.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
 the tempo stays as it is and the bottom line tells you which loop is in the way.

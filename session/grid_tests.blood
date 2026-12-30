@@ -194,6 +194,7 @@ test "damaged grids are refused and change nothing" {
         ("\"dur\":8.0", "\"dur\":8.1", "invalid cell length"),
         ("\"dur\":8.0", "\"dur\":0.01", "a cell is too short, or there are too many clips"),
         ("\"offset\":0.0", "\"offset\":-1.0", "invalid cell length"),
+        ("\"offset\":0.0", "\"offset\":9.0", "invalid cell length"),
         ("\"fade_in\":0.0", "\"fade_in\":9.0", "invalid cell fade"),
         ("\"name\":\"Verse\"", "\"name\":\"\"", "invalid row"),
         ("\"id\":6", "\"id\":5", "two tracks, clips, sends or devices share an id"),
@@ -289,4 +290,21 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     assert s.add_note_clip(1, "Many", 0.0, 2000.0, many).is_none() && s.copy_cell(4, 3, 5, 3) == false
     many.truncate(MAX_NOTES / 2 - 4)
     assert s.add_note_clip(1, "Many", 0.0, 2000.0, many).is_some()
+}
+
+test "a cell has a name of its own, which goes with it and survives saving" {
+    let s = grid_fixture()
+    let id = s.set_cell_sample(4, 1, 1) ?? 0
+    assert s.set_cell_window(4, 1, 1.0, 2.0) && s.rename_cell(4, 1, "  Drop fill ")
+    assert !s.rename_cell(4, 1, "  ") && !s.rename_cell(5, 1, "Empty") && s.set_cell_stop(5, 3) && !s.rename_cell(5, 3, "Stop")
+    // To the song and back, and to another cell.
+    let clip = s.add_cell_clip(4, 1, 2, 4.0) ?? 0
+    assert s.clip(clip) is .Some(c) && c.name == "Drop fill" && c.offset == 1.0 && c.dur == 2.0
+    assert s.set_cell_clip(5, 1, clip).is_some() && s.copy_cell(4, 1, 4, 2)
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    for (row, track) in [(4u32, 1u32), (5, 1), (4, 2)] {
+        assert other.cell(row, track) is .Some(c) && c.clip is .Some(x) && x.name == "Drop fill" && x.offset == 1.0 && x.dur == 2.0
+    }
+    assert s.rename_cell(4, 1, "Verse") && s.undo() && s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Drop fill"
 }
