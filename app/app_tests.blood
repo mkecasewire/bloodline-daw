@@ -828,3 +828,166 @@ test "a click, a clip, a track or Escape ends the time range" {
         assert range(r) == ""
     }
 }
+
+priv const RIGHT_BUTTON: u32 = 1 << 16
+priv const F2: f64 = 63237.0
+
+test "paste wins over clips, advances the marker and survives undo" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(CTRL, 99.0)
+    r.click(0, at(6.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+2 1:6+4"
+    assert r.m.marker == 10.0
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+2 1:6+4 1:10+4"
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:14+4"
+}
+
+test "select all and cut preserve spacing and paste makes tracks in the same undo step" {
+    let r = Rig.new()
+    r.key(CTRL, 97.0)
+    assert r.m.picked.len() == 3
+    r.key(CTRL, 120.0)
+    assert clips(r) == ""
+    r.click(0, at(2.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "1:2+4 1:10+4 2:6+4" && r.m.marker == 14.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2 && clips(r) == ""
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "cutting selected time trims edges and includes the silent end when pasting" {
+    let r = Rig.new()
+    r.drag(0, (at(2.0), wave(0.0)), (at(7.0), wave(1.0)))
+    r.key(CTRL, 120.0)
+    assert clips(r) == "0:0+2 0:8+4 1:7+1"
+    r.click(0, at(12.0), wave(0.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+2 0:8+4 0:12+2 1:7+1 1:14+3"
+    assert r.m.marker == 17.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    r.drag(0, (at(2.0), wave(0.0)), (at(7.0), wave(0.0)))
+    r.key(CTRL, 99.0)
+    r.click(0, at(12.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:12+2 1:17+2" && r.m.marker == 22.0
+}
+
+test "arrows move clips in rows and grid steps without moving past zero" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let rev = r.m.song.revision()
+    r.key(0, LEFT)
+    assert clips(r) == START && r.m.song.revision() == rev && !r.m.notice.is_empty()
+    r.key(0, 63235.0)
+    r.key(SHIFT, LEFT)
+    assert clips(r) == "0:0.9+4 0:8+4 1:4+4"
+    r.m.grid = .Off
+    r.key(0, 63235.0)
+    assert clips(r) == "0:1.15+4 0:8+4 1:4+4"
+    r.key(0, 63233.0)
+    assert clips(r) == "0:8+4 1:1.15+4 1:5.15+2.85"
+    r.key(0, 63232.0)
+    assert clips(r) == "0:1.15+4 0:8+4 1:5.15+2.85"
+}
+
+test "join puts a split back together but refuses unrelated clips" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(9.0), strip(0.0))
+    r.key(CTRL, 106.0)
+    assert clips(r) == START && !r.m.notice.is_empty()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(0, at(2.0), RULER_Y + 22.0)
+    r.key(CTRL, 101.0)
+    assert r.m.picked.len() == 2
+    r.key(CTRL, 106.0)
+    assert clips(r) == START && r.m.picked.len() == 1
+    r.key(CTRL, 122.0)
+    assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+}
+
+test "F2 opens the clip name on the lane or the selected track name" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(0, F2)
+    assert r.m.edit.is_some()
+    let (_, y, _, _) = r.control("Clip name")
+    assert y >= LANES_Y && y < wave(0.0)
+    let typed = ui.TextField {}
+    typed.set("Intro")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) }
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.song.project().clips[0].name == "Intro" && r.m.edit.is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().clips[0].name == "loop"
+    r.click(0, r.m.w - HEADS_W + 60.0, head(1.0))
+    r.key(0, F2)
+    assert !r.controls("Track name").is_empty()
+}
+
+test "right click selects the target, preserves groups and shares the keyboard menu" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    r.click(RIGHT_BUTTON, at(1.0), wave(0.0))
+    assert r.m.picked.len() == 2 && !r.controls("Copy").is_empty()
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, at(9.0), wave(0.0))
+    assert r.m.picked.len() == 1 && r.m.is_picked(r.m.song.project().clips[1].id)
+    let (x, y, w, h) = r.control("Copy")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.click(RIGHT_BUTTON, at(14.0), wave(1.0))
+    assert r.m.marker == 14.0 && r.m.picked.is_empty() && r.controls("Copy").is_empty()
+    let (px, py, pw, ph) = r.control("Paste")
+    r.click(0, px + pw / 2.0, py + ph / 2.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:14+4"
+    r.key(SHIFT, 63245.0)
+    assert !r.controls("Copy").is_empty()
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, r.m.w - HEADS_W + 60.0, head(0.0))
+    assert r.m.menu is .Track { id } && id == r.m.song.project().tracks[0].id
+    assert r.m.on_track && r.m.picked.is_empty()
+}
+
+test "copy survives deleting the original but not opening a different project" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(CTRL, 99.0)
+    assert r.m.song.save() == saved
+    r.key(0, DELETE)
+    r.click(0, at(14.0), wave(0.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:8+4 0:14+4 1:4+4"
+    assert r.m.load(saved)
+    r.redraw()
+    let rev = r.m.song.revision()
+    r.key(CTRL, 118.0)
+    assert r.m.song.revision() == rev && !r.m.notice.is_empty()
+}
+
+test "a right click inside a range keeps the range and a focused slider owns Shift arrows" {
+    let r = Rig.new()
+    r.drag(0, (at(1.0), wave(0.0)), (at(6.0), wave(1.0)))
+    r.click(RIGHT_BUTTON, at(5.0), wave(1.0))
+    assert range(r) == "1-6:2" && !r.controls("Cut").is_empty()
+    r.key(0, 27.0)
+    r.click(0, at(1.0), strip(0.0))
+    r.click(0, r.m.w - HEADS_W + 186.0, LANES_Y + 53.0)
+    let before = r.m.song.project().tracks[0].pan
+    r.key(SHIFT, 63235.0)
+    assert r.m.song.project().tracks[0].pan > before && clips(r) == START
+}
