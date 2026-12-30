@@ -24,7 +24,7 @@ import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
-import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
@@ -2438,7 +2438,9 @@ async function openReaper(selection) {
     }
     const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
     const paths = JSON.parse(new TextDecoder().decode(json))
-    const sources = paths.map((_, file) => ({ file, map: [] }))
+    // An item that plays backwards has the same path once more.
+    const backwards = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_backwards(handle, ptr, size))
+    const sources = paths.map((_, file) => ({ file, map: [], backwards: backwards[file] === 1 }))
     reaperSet = { needs: { files: paths, sources }, found: new Map() }
     addReaperAudio(files)
   } catch (error) {
@@ -2787,8 +2789,9 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         })
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
-          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
-          ids[i] = await importStray(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
+          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : source.backwards ? turned(sample) : sample
+          const name = file.name.replace(/\.[^.]+$/, '') || file.name
+          ids[i] = await importStray(samples, source.backwards ? `${name} backwards` : name, played)
         }
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error

@@ -422,6 +422,7 @@ const CALLS = {
     app_demo: ['h', 'ids'],
     app_reaper_open: ['h', 'text', 'text'],
     app_reaper_needs: ['h', 'out8'],
+    app_reaper_backwards: ['h', 'out8'],
     app_reaper_found: ['h', 'out8'],
     app_reaper_build: ['h', 'ids'],
     app_dawproject_open: ['h', 'text', 'xml'],
