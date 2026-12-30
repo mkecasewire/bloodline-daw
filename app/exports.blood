@@ -15,6 +15,32 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
+    let rev = s.model.song.revision()
+    if len == 0 && s.model.swap.open.is_none() {
+        let cap = s.plan_cache.len()
+        let need = s.model.plan(material, mut s.plan_cache[0..cap])
+        if need > cap {
+            s.plan_cache = Vec.filled<f64>(need, 0.0)
+            let actual = s.model.plan(material, mut s.plan_cache[0..need])
+            if actual != need {
+                s.plan_cache_valid = false
+                return actual.to_u32()
+            }
+        }
+        s.plan_cache_len = need
+        s.plan_cache_rev = rev
+        s.plan_cache_material = material
+        s.plan_cache_valid = true
+        return need.to_u32()
+    }
+    if s.plan_cache_valid && s.plan_cache_rev == rev && s.plan_cache_material == material && len >= s.plan_cache_len && s.model.swap.open.is_none() {
+        let need = s.plan_cache_len
+        for i in 0..need { out[i] = s.plan_cache[i] }
+        s.plan_cache_valid = false
+        s.model.tell_full(out[0..need])
+        return need.to_u32()
+    }
+    s.plan_cache_valid = false
     let need = s.model.plan(material, mut out[0..len])
     if need <= len { s.model.tell_full(out[0..need]) }
     need.to_u32()
@@ -177,7 +203,7 @@ pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
 pub fn app_import_cancel(handle: u64, id: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.song.drop_sample(id)
+    s.model.drop_file(id)
 }
 
 /// Writes the project as JSON if `out` is long enough; returns the bytes it needs.

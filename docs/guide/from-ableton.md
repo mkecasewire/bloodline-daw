@@ -61,7 +61,7 @@ On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any sh
 | Draw mode in note editor | B → D (Select is V) |
 | Zoom to fit song | W or H → W |
 | Zoom to selection | Z → Z (back: Shift+Z) |
-| Zoom in / out | + / - → + / - |
+| Zoom in / out | + / - → + / -, also with Ctrl |
 | Save project | Ctrl+S → Ctrl+S (downloads `.bloodline`) |
 | Open project | Ctrl+O → Ctrl+O |
 | Preferences | Ctrl+, → Gear button, or Ctrl+K then Preferences |

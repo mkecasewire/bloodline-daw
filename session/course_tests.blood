@@ -2,7 +2,7 @@
 namespace session
 
 // A sample of 20 s and clip 4 over beats 2 to 18 of track 1, whose audio runs at 120 bpm and which slides from 80 to 160 bpm and back.
-priv fn sliding() -> Session {
+priv fn sliding_song() -> Session {
     let s = fixture()
     let sample = add_sample(mut s, 20 * 8000)
     s.set_bpm(120.0)
@@ -43,7 +43,7 @@ priv fn make(mut s: Session) -> u64 {
 }
 
 test "a clip plays through a slide in one piece, with every beat in its place" {
-    let s = sliding()
+    let s = sliding_song()
     let bpm = s.project().bpm.clone()
     let x = s.missing_stretches(0.0)[0].clone()
     assert s.missing_stretches(0.0).len() == 1 && x.course.is_some() && x.dur == 0.0
@@ -65,7 +65,7 @@ test "a clip plays through a slide in one piece, with every beat in its place" {
 }
 
 test "trims, splits and moves away from the slide use the audio that is there" {
-    let s = sliding()
+    let s = sliding_song()
     s.set_fade_in(4, 1.0)
     assert make(mut s) == 1
     let bpm = s.project().bpm.clone()
@@ -85,7 +85,7 @@ test "trims, splits and moves away from the slide use the audio that is there" {
 }
 
 test "a level line and crossfades keep to the beats of a slide" {
-    let s = sliding()
+    let s = sliding_song()
     let bpm = s.project().bpm.clone()
     assert s.add_level_point(4, 2.0, 1.0).is_some() && s.add_level_point(4, 4.0, 0.25).is_some()
     for ready in [false, true] {
