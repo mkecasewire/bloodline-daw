@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  encodeSampleWavFloat32,
   findDawproject,
   isDawprojectFile,
   matchDawprojectPaths,
@@ -95,4 +96,23 @@ test('openDawprojectPreview rejects damaged archives and unsafe paths', async ()
       audioEntries: [{ path: '../evil.wav', bytes: new Uint8Array(4) }],
     }),
   )
+})
+
+test('encodeSampleWavFloat32 encodes stereo IEEE float WAV and packs lazily', async () => {
+  const sample = {
+    rate: 48000,
+    channels: [Float32Array.of(0.0, 0.5, -0.5), Float32Array.of(0.25, -0.25, 0.75)],
+  }
+  const wav = encodeSampleWavFloat32(sample)
+  assert.equal(String.fromCharCode(...wav.subarray(0, 4)), 'RIFF')
+  assert.equal(String.fromCharCode(...wav.subarray(8, 12)), 'WAVE')
+  assert.equal(wav.byteLength, 44 + 3 * 2 * 4)
+  const blob = await packDawprojectStream({
+    title: 'Lazy Export',
+    projectXml: MINIMAL_XML,
+    audioEntries: [{ path: 'audio/sample-1.wav', load: async () => wav }],
+  })
+  const preview = await openDawprojectPreview(blob)
+  assert.equal(preview.entries.has('audio/sample-1.wav'), true)
+  assert.equal(preview.entries.get('audio/sample-1.wav').size, wav.byteLength)
 })

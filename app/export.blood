@@ -221,6 +221,13 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         .Close => { m.menu = .None }
         .Start => {
             m.menu = .Export
+            if m.export_ui.dawproject {
+                m.export_ui.run = .Running
+                m.export_ui.progress = 0.0
+                m.export_ui.note = "Preparing DAWproject…"
+                m.ask(EFF_DAWPROJECT_EXPORT, if m.export_ui.dawproject_instruments { 1.0 } else { 0.0 })
+                return
+            }
             let (start_s, end_s) = m.export_bounds_s()
             if end_s <= start_s {
                 m.export_ui.run = .Failed
@@ -267,7 +274,9 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.normalize = on
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
-                .Tracks { on } => { m.export_ui.stems = on }
+                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
+                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
+                .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
                 .ToggleFold => { m.export_ui.fold_tail = !m.export_ui.fold_tail }

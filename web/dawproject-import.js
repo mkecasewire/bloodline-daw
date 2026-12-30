@@ -310,3 +310,37 @@ export async function packDawprojectStream({ title = 'Untitled', comment = '', p
   progress({ index: total, total, path: '' })
   return new Blob([...parts, ...cdParts, eocd], { type: 'application/zip' })
 }
+
+/** Encodes `{ rate, channels: Float32Array[] }` into a 32-bit IEEE float WAV `Uint8Array`. */
+export function encodeSampleWavFloat32(sample) {
+  const rate = Math.max(8000, Math.min(192000, Math.round(sample?.rate || 48000)))
+  const channels = Array.isArray(sample?.channels) ? sample.channels : []
+  if (!channels.length) return new Uint8Array(0)
+  const numChannels = channels.length
+  const frames = channels[0].length
+  const dataSize = frames * numChannels * 4
+  const out = new Uint8Array(44 + dataSize)
+  const view = new DataView(out.buffer)
+  const writeStr = (at, s) => { for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i)) }
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 3, true) // IEEE float
+  view.setUint16(22, numChannels, true)
+  view.setUint32(24, rate, true)
+  view.setUint32(28, rate * numChannels * 4, true)
+  view.setUint16(32, numChannels * 4, true)
+  view.setUint16(34, 32, true)
+  writeStr(36, 'data')
+  view.setUint32(40, dataSize, true)
+  let offset = 44
+  for (let i = 0; i < frames; i++) {
+    for (let ch = 0; ch < numChannels; ch++) {
+      view.setFloat32(offset, channels[ch][i] ?? 0, true)
+      offset += 4
+    }
+  }
+  return out
+}

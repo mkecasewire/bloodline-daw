@@ -522,6 +522,14 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             let _ = m.song.rename_clip(cid, if c.name.trim().is_empty() { "Clip" } else { c.name.clone() })
             let g = clamp_gain(c.gain)
             if g != 1.0 { let _ = m.song.set_clip_gain(cid, g) }
+            if c.offset.is_finite() && c.offset > 0.0 {
+                let off_beat = m.song.project().bpm.after(c.start, c.offset)
+                if off_beat > c.start { let _ = m.song.trim_start(cid, off_beat) }
+            }
+            if c.dur.is_finite() && c.dur > 0.0 {
+                let end_beat = m.song.project().bpm.after(c.start, c.dur)
+                if end_beat > c.start { let _ = m.song.trim_end(cid, end_beat) }
+            }
             if c.fade_in > 0.0 {
                 let _ = m.song.set_fade_in(cid, std.f64.max(0.0, c.fade_in))
             }

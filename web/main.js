@@ -22,6 +22,7 @@ import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
+import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
@@ -2310,19 +2311,25 @@ async function exportDawproject(includeInstruments) {
     const xmlBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export(handle, ptr, size))
     const planBytes = pull(exports, Uint8Array, (ptr, size) => exports.app_dawproject_export_plan(handle, ptr, size))
     const plan = planBytes.length ? JSON.parse(new TextDecoder().decode(planBytes)) : { name: 'Untitled', audio: [], renders: [] }
+    let missing = 0
     const audioEntries = []
     for (const item of plan.audio ?? []) {
-      audioEntries.push({ path: item.path, bytes: null, sample: item.sample })
-    }
-    if (includeInstruments && Array.isArray(plan.renders)) {
-      for (const r of plan.renders) {
-        if (r.frozen || r.instrument) audioEntries.push({ path: r.path, bytes: null, track: r.track })
-      }
+      audioEntries.push({
+        path: item.path,
+        load: async () => {
+          const sample = await store.sample(item.sample)
+          if (!sample) {
+            missing++
+            return null
+          }
+          return encodeSampleWavFloat32(sample)
+        },
+      })
     }
     const blob = await packDawprojectStream({
       title: plan.name || 'Untitled',
       projectXml: xmlBytes,
-      audioEntries: audioEntries.filter((e) => e.bytes),
+      audioEntries,
       progress: ({ index, total }) => {
         const p = total ? index / total : 1
         setExportState(1, p, -200, -200, 0, 'Packing DAWproject…')
@@ -2334,7 +2341,11 @@ async function exportDawproject(includeInstruments) {
     a.download = `${(plan.name || 'song').replace(/[\\/:*?"<>|]/g, '_')}.dawproject`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 10000)
-    setExportState(2, 1, -200, -200, blob.size, 'Saved DAWproject archive.')
+    const skipped = []
+    if (missing) skipped.push(`${missing} missing audio file(s) skipped`)
+    if (includeInstruments && (plan.renders ?? []).length) skipped.push('instrument/frozen track audio rendering not yet wired')
+    const note = skipped.length ? `Saved DAWproject (${skipped.join('; ')}).` : 'Saved DAWproject archive.'
+    setExportState(2, 1, -200, -200, blob.size, note)
   } catch (error) {
     setExportState(3, 0, -200, -200, 0, error?.message || 'DAWproject export failed.')
   }
