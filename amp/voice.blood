@@ -37,7 +37,7 @@ priv const DEEP: Parts = Parts { r1: 250.0e3, r2: 1.0e6, r3: 50.0e3, r4: 47.0e3,
 
 priv fn character(which: u32) -> Character {
     match which {
-        CLEAN => Character {
+        catalog.AMP_CLEAN => Character {
             count: 2
             stages: [
                 Stage { low: 40.0, least: -8.0, most: 10.0, high: 14_000.0, bias: 0.1 }
@@ -48,7 +48,7 @@ priv fn character(which: u32) -> Character {
             hard: false, parts: SCOOPED, drive: 6.0, high: 12_000.0
             level: [19.4, 11.9, 4.6, -2.2, -7.9]
         }
-        WARM => Character {
+        catalog.AMP_WARM => Character {
             count: 2
             stages: [
                 Stage { low: 50.0, least: 4.0, most: 20.0, high: 9000.0, bias: 0.3 }
@@ -59,7 +59,7 @@ priv fn character(which: u32) -> Character {
             hard: false, parts: SCOOPED, drive: 12.0, high: 9000.0
             level: [0.7, -6.0, -11.4, -15.1, -17.1]
         }
-        CRUNCH => Character {
+        catalog.AMP_CRUNCH => Character {
             count: 3
             stages: [
                 Stage { low: 90.0, least: 6.0, most: 20.0, high: 9000.0, bias: 0.2 }
@@ -70,7 +70,7 @@ priv fn character(which: u32) -> Character {
             hard: false, parts: FORWARD, drive: 12.0, high: 9500.0
             level: [-6.8, -13.1, -16.8, -18.5, -19.1]
         }
-        HIGH_GAIN => Character {
+        catalog.AMP_HIGH_GAIN => Character {
             count: 4
             stages: [
                 Stage { low: 90.0, least: 10.0, most: 20.0, high: 9000.0, bias: 0.15 }

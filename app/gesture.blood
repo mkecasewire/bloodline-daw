@@ -16,6 +16,8 @@ pub const UNITY: f64 = 0.71
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     let .Some(track) = m.track_at(y) else { return .Lane }
+    // The automation lanes below the clips have gestures of their own.
+    if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
     for c in m.song.project().clips {
@@ -50,8 +52,7 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
 /// The x where a clip's fade in ends and where its fade out begins.
 pub fn fade_ends(m: Model, c: session.Clip) -> (f64, f64) {
     let bpm = m.bpm()
-    let a = m.x_of(c.start + session.seconds_to_beats(c.fade_in, bpm))
-    (a, m.x_of(c.end(bpm) - session.seconds_to_beats(c.fade_out, bpm)))
+    (m.x_of(c.beat_at(c.fade_in, bpm)), m.x_of(c.beat_at(c.dur - c.fade_out, bpm)))
 }
 
 /// What is under a point of the ruler.
@@ -200,12 +201,12 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds(by, d.bpm)
+            let s = c.inside(c.start + by, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .DetailFade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds((t.x - d.x) / m.detail_zoom(c), d.bpm)
+            let s = c.inside(c.start + (t.x - d.x) / m.detail_zoom(c), d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .File { sample } => {
@@ -287,7 +288,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let at = y - LANES_Y
     while row != from {
         let top = m.row_y(row.to_u64())
-        let bottom = top + m.height(tracks[row.to_u64()].id)
+        let bottom = top + m.height(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
         if row > from {
             if at >= bottom - own { break }
             row -= 1
@@ -473,6 +474,7 @@ pub fn Model.mark(mut m: Model, beat: f64) {
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
+        m.end_capture()
         m.place(at, true)
         m.ask(3, at)
     }
@@ -493,6 +495,7 @@ pub fn Model.cancel_drag(mut m: Model) {
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
+    if m.control_of(knob) is .Some(of) && m.refuse_led(of) { return }
     let _ = match knob {
         .Preview => {
             m.preview.gain = value
@@ -515,6 +518,7 @@ priv fn reset_value(knob: Knob) -> f64 { if knob is .Pan { .. } { 0.0 } else { 1
 
 /// A slider's value.
 pub fn Model.knob(m: Model, knob: Knob) -> f64 {
+    if m.control_of(knob) is .Some(of) && m.led(of) is .Some(value) { return value }
     match knob {
         .Preview => m.preview.gain
         .Master => m.song.project().master_gain

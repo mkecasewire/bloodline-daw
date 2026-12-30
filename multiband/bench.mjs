@@ -37,7 +37,8 @@ function build() {
   try {
     const dir = join(cwd, 'multiband')
     cpSync(fileURLToPath(new URL('.', import.meta.url)), dir, { recursive: true, filter: (file) => !file.endsWith('_tests.blood') })
-    writeFileSync(join(cwd, 'workspace.blood'), 'Workspace { members: ["multiband"], toolchain: "0.0.24" }\n')
+    cpSync(fileURLToPath(new URL('../catalog/', import.meta.url)), join(cwd, 'catalog'), { recursive: true, filter: (file) => !file.endsWith('_tests.blood') })
+    writeFileSync(join(cwd, 'workspace.blood'), 'Workspace { members: ["catalog", "multiband"], toolchain: "0.0.24" }\n')
     const manifest = join(dir, 'package.blood')
     writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/.*test_deps.*\n/, '').replace(/}\s*$/, '    ffi: Ffi { symbols: ["bench_*"] }\n}\n'))
     writeFileSync(join(dir, 'bench.blood'), harness)

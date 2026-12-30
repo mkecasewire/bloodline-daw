@@ -48,6 +48,13 @@ export function savedSampleIds(json) {
   return new Set(samples.map((sample) => sample.id))
 }
 
+/** The ids of all audio a saved project plays: its samples, and what was made from them for another tempo or pitch. */
+export function savedAudioIds(json) {
+  const ids = savedSampleIds(json)
+  if (ids) for (const { id } of JSON.parse(new TextDecoder().decode(json)).renders ?? []) ids.add(id)
+  return ids
+}
+
 function sameBytes(a, b) {
   if (a?.length !== b.length) return false
   for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
@@ -159,7 +166,7 @@ export async function openStore(report, now = Date.now) {
     history = { revision: 0, links: new Map(), staged: new Map(), versions: [] }
     if (current) {
       try {
-        const ids = savedSampleIds(current)
+        const ids = savedAudioIds(current)
         if (!ids) throw Error('Invalid sample list')
         for (const id of ids) history.links.set(id, id)
         summary(current)
@@ -272,7 +279,7 @@ export async function openStore(report, now = Date.now) {
     if (!asked) navigator.storage?.persist?.().catch((error) => console.warn('Storage may be cleared by the browser', error))
     asked = true
     try {
-      const listed = savedSampleIds(json)
+      const listed = savedAudioIds(json)
       if (!listed) throw Error('Invalid sample list')
       const changed = !sameBytes(current, json)
       const first = !current
@@ -352,6 +359,9 @@ export async function openStore(report, now = Date.now) {
       if (key === undefined) return
       return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
     }),
+
+    /** Whether there is audio for an id in the active project, without reading it. */
+    has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
 
     /** An import is staged separately until the matching project is saved. */
     putSample: (id, sample) => enqueue(async () => {

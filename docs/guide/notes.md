@@ -25,6 +25,23 @@ On an instrument track, double-click an empty place. On any track:
 A track without an instrument gets a synth with a plain sound. Below the last track, **New note
 clip** makes a new track too. A clip over selected time replaces what was there on that track.
 
+## Turn a recording into notes
+
+1. Trim the recording to the part you want. Right-click that audio clip and choose
+   **Turn into notes…**.
+2. Keep **On the grid** off to preserve the timing. Turn it on to move the starts
+   of notes to the arrangement grid. If the grid is off, this uses sixteenth notes.
+3. Choose **Melody** for a single voice or instrument, or **Drums** for a beat.
+   Click **Stop** to cancel while Bloodline listens.
+
+The new track appears just below the recording, with a Synth or Drum machine. Its
+note clip covers the same time as the audio and opens for editing. **Undo** removes
+the new track and notes together. The recording stays in place.
+
+A clear tune with one note at a time works best. Several notes sounding together
+can confuse the pitch detector. If nothing is found, try a clearer section with
+less background sound.
+
 ## Change notes
 
 | To do this | Do that |

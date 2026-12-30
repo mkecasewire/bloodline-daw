@@ -135,6 +135,7 @@ priv fn prepare_delays(mut m: Mix, old: Mix, units: [Unit]) {
     let begin = begin_chain(mut m, main, ready[0], begins, done, units)
     ready[0] = begin
     m.latency = begin + main_delay
+    for i in 0..ready.len() { m.buses[i].wait = ready[i] }
     if !m.main.same { m.main_hold = main_delay }
     let clicks = std.num.min(m.latency, MAX_DELAY)
     m.click_delay = clicks

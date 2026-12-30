@@ -109,7 +109,7 @@ pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, cell or device, now or in the undo history, uses it.
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo history, uses it.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
@@ -126,6 +126,7 @@ priv fn uses(p: Project, sample: u32) -> bool {
     p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || for t in p.tracks {
         if t.instrument is .Some(d) && has(d.samples, sample) { break true }
         if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
+        if t.frozen is .Some(f) && f.sample == sample { break true }
     } else { p.main_effects.view_of().any({ d => has(d.samples, sample) }) }
 }
 
