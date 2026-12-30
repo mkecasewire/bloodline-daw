@@ -17,6 +17,7 @@ priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conv
 priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
+priv const SHOWN_FOLDERS: u64 = 3
 // Lines of each part of the report.
 priv const SHOWN_LINES: u64 = 10
 
@@ -100,21 +101,25 @@ priv fn file_name(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
-// The folder that holds all files not found yet.
-priv fn common_folder(x: LiveImport) -> str {
-    let shared: Option<Vec<str>> = .None
+/// The folders that hold the files not found yet, one for each place on the computer, and how many files each holds. The
+/// one with the most comes first. They are written so that they can be pasted into the window of the browser.
+pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
+    let places: Vec<(Vec<str>, u64)> = []
     for i in 0..x.set.files.len() {
         if x.found[i] { continue }
         let parts = x.set.files[i].path.split("/")
         parts.truncate(parts.len() - 1)
-        if shared is .Some(s) {
-            let n: u64 = 0
-            while n < s.len() && n < parts.len() && s[n] == parts[n] { n += 1 }
-            parts.truncate(n)
-        }
-        shared = .Some(parts)
+        // Two folders with the same drive and first folder are one place.
+        let first = std.num.min(parts.len(), 2)
+        if places.find_index({ p => p.0.len() >= first && [y.clone() for y in p.0[0..first]] == [y.clone() for y in parts[0..first]] }) is .Some(k) {
+            let n = first
+            while n < places[k].0.len() && n < parts.len() && places[k].0[n] == parts[n] { n += 1 }
+            places[k].0.truncate(n)
+            places[k].1 += 1
+        } else { places.push((parts, 1)) }
     }
-    std.text.join(shared ?? [], "/")
+    places.sort_by { p, q => q.1.cmp(p.1) }
+    [(std.text.join(p.0, if p.0.len() > 0 && p.0[0].len() == 2 && p.0[0].byte(1) == ':' { "\\" } else { "/" }), p.1) for p in places]
 }
 
 /// Draws the window that asks for the set's audio.
@@ -123,8 +128,14 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     let missing: u64 = 0
     for f in x.found { if !f { missing += 1 } }
     let rows = std.num.min(count, SHOWN_FILES + 1)
-    let folder = common_folder(x)
-    let h = 156.0 + rows.to_f64() * ROW
+    let folders = x.folders()
+    folders.truncate(SHOWN_FOLDERS)
+    // Where the list of files begins.
+    let top = if missing > 0 { 96.0 + folders.len().to_f64() * ROW } else { 78.0 }
+    let h = top + 64.0 + rows.to_f64() * ROW
+    // What is missing comes first.
+    let order = [i for i in 0..count if !x.found[i]]
+    for i in 0..count { if x.found[i] { order.push(i) } }
     panel(mut v, m, (m.w - LIVE_W) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), LIVE_W, h) { mut v =>
         v.stack("live", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
@@ -136,16 +147,26 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {
-                "Choose the folder on your computer that holds its audio:"
+                "${ableton.count(missing, "audio file")} still to find. ${if folders.len() > 1 { "Add these folders, one after the other:" } else { "Choose this folder:" }}"
             }
-            write(mut v, ask, 16.0, 54.0, LIVE_W - 32.0, 14.0, TEXT, small)
-            if missing > 0 { write(mut v, folder, 16.0, 70.0, LIVE_W - 32.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
-            for i in 0..rows {
-                let y = 92.0 + i.to_f64() * ROW
-                if i == SHOWN_FILES {
+            let strong = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+            write(mut v, ask, 16.0, 54.0, LIVE_W - 32.0, 14.0, TEXT, if missing > 0 { strong } else { small })
+            for k in 0..folders.len() {
+                let y = 72.0 + k.to_f64() * ROW
+                write(mut v, if folders[k].0.is_empty() { "The folder of the set" } else { folders[k].0 }, 16.0, y, LIVE_W - 110.0, 14.0, TEXT, strong)
+                write(mut v, ableton.count(folders[k].1, "file"), LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            }
+            if missing > 0 {
+                let more = if folders.len() > 1 { "Folders inside it are searched too. Then add the next one." } else { "Folders inside it are searched too." }
+                write(mut v, more, 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            }
+            for k in 0..rows {
+                let y = top + k.to_f64() * ROW
+                if k == SHOWN_FILES {
                     write(mut v, "and ${count - SHOWN_FILES} more", 16.0, y, 300.0, 14.0, DIM_TEXT, small)
                     break
                 }
+                let i = order[k]
                 write(mut v, file_name(x.set.files[i].path), 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
                 write(mut v, if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
@@ -156,9 +177,9 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
                 v.space()
                 button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                if missing > 0 { button(mut v, "folder", "Choose folder…", .On, 120.0, 26.0, false, Msg.FindAudio) }
                 let label = if missing == 0 { "Import" } else { "Import without $missing ${if missing == 1 { "file" } else { "files" }}" }
                 button(mut v, "yes", label, if missing == 0 { .On } else { .Plain }, 150.0, 26.0, false, Msg.BuildLiveSet)
+                if missing > 0 { button(mut v, "folder", if missing < count { "Add folder…" } else { "Choose folder…" }, .On, 130.0, 26.0, false, Msg.FindAudio) }
             }
         }
     }
