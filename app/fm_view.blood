@@ -1,0 +1,421 @@
+/// The panel of the FM synth: its four operators with what changes what, and pictures of the sound they make together.
+namespace app;
+
+// Sizes, for a window of 1024 by 640 and up.
+priv const OP_GAP: f64 = 10.0
+priv const LOOP_W: f64 = 14.0
+priv const ORDER_W: f64 = 64.0
+priv const HEARD_H: f64 = 22.0
+priv const OP_FIELDS_W: f64 = 272.0
+priv const FM_KNOB_W: f64 = 64.0
+priv const FM_FILTER_W: f64 = 282.0
+priv const FM_VOICES_W: f64 = 254.0
+priv const FM_PITCH_W: f64 = 264.0
+priv const LFO_KNOB_W: f64 = 58.0
+// How much ink a section keeps while it does nothing. Its names can still be read.
+priv const AT_REST: f32 = 0.7
+
+// The sound of the operators
+
+/// Overtones in the picture. The first is the note itself.
+priv const OVERTONES: u64 = 32
+// The picture is of a note of 187.5 Hz, so that a cycle is 256 frames.
+priv const TONE_RATE: f32 = 48000.0
+priv const TONE_CYCLE: u64 = 256
+priv const TONE_FRAMES: u64 = 4096
+// What is this much quieter than the strongest overtone has no column.
+priv const TONE_RANGE: f64 = 48.0
+
+priv const FM_ORDERS: [audio.FmAlgo; 4] = [.TwoTwo, .ThreeToOne, .Stack4, .Additive4]
+
+priv fn fm_order(p: [f64]) -> u64 { std.f64.clamp(p[catalog.FM_ROUTE.to_u64()], 0.0, 3.0).to_u64() }
+
+priv fn op_setting(op: u32, i: u32) -> u32 { catalog.FM_OP + op * 6 + i }
+
+/// Which operator each one changes, counted from 0. `.None` is one that is heard.
+priv fn fm_target(order: u64, op: u32) -> Option<u32> {
+    match (order, op) {
+        (_, 0) | (3, _) | (0, 2) => .None
+        (0, 3) => .Some(2)
+        (2, _) => .Some(op - 1)
+        _ => .Some(0)
+    }
+}
+
+/// How far an operator moves the one it changes, in cycles. In "Three mods" the voice takes a quarter of the third.
+priv fn fm_strength(order: u64, op: u32, p: [f64]) -> f64 {
+    p[op_setting(op, 1).to_u64()] * if order == 1 && op == 2 { 0.25 } else { 1.0 }
+}
+
+/// The beginning of a note, and how strong its overtones are.
+struct Tone {
+    /// Two cycles, the highest point at 1.
+    wave: Vec<f64>
+    /// The strongest is 1, one that is `TONE_RANGE` decibels quieter is 0.
+    overtones: Vec<f64>
+}
+
+/// Plays the engine's own voice with every operator at its full level, as a note begins that is struck as hard as possible.
+/// The filter, the sub and what moves the note come after it and are left out.
+priv fn fm_tone(p: [f64]) -> Tone {
+    let ratios: [f32; 4] = [0.0; 4]
+    let levels: [f32; 4] = [0.0; 4]
+    for op in 0..4u32 {
+        ratios[op.to_u64()] = p[op_setting(op, 0).to_u64()].to_f32()
+        levels[op.to_u64()] = p[op_setting(op, 1).to_u64()].to_f32()
+    }
+    let voice = audio.FmVoice.new_with_rate(TONE_RATE)
+    let patch = audio.FmPatch { algo: FM_ORDERS[fm_order(p)], ratios, levels, feedback: p[catalog.FM_FEEDBACK.to_u64()].to_f32() }
+    voice.trigger_custom(patch, TONE_RATE / TONE_CYCLE.to_f32(), 1.0, 0.0)
+    // Past the attack and before the decay, for as long as the picture needs.
+    voice.envs = std.simd.f32x4.splat(1.0)
+    voice.op_sus = std.simd.f32x4.splat(1.0)
+    voice.op_stage = [3u8; 4]
+    let re: Vec<f32> = Vec.with_capacity(TONE_FRAMES)
+    let im = Vec.filled<f32>(TONE_FRAMES, 0.0)
+    let wave: Vec<f64> = []
+    let peak = 0.0f64
+    for i in 0..TONE_FRAMES {
+        let (l, r) = voice.step()
+        let x = (l + r).to_f64() / 2.0
+        if i < 2 * TONE_CYCLE {
+            peak = std.f64.max(peak, x.abs())
+            if i % 2 == 0 { wave.push(x) }
+        }
+        re.push((x * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / TONE_FRAMES.to_f64()))).to_f32())
+    }
+    if peak < 1e-6 { return Tone { wave: Vec.filled(TONE_CYCLE, 0.0), overtones: Vec.filled(OVERTONES, 0.0) } }
+    for x in mut wave { x /= peak }
+    audio.fft_radix2_inplace(mut re, mut im, TONE_FRAMES)
+    // A ratio such as 2.71 puts tones between the overtones. Each counts for the nearest one, and what is lower than the note for the first.
+    let each = TONE_FRAMES / TONE_CYCLE
+    let power: Vec<f64> = []
+    for k in 1..OVERTONES + 1 {
+        let sum = 0.0f64
+        for bin in (if k == 1 { 1 } else { k * each - each / 2 })..k * each + each / 2 {
+            sum += re[bin].to_f64() * re[bin].to_f64() + im[bin].to_f64() * im[bin].to_f64()
+        }
+        power.push(sum)
+    }
+    let top = 1e-12f64
+    for x in power { top = std.f64.max(top, x) }
+    Tone { wave: move wave, overtones: [std.f64.max(0.0, 1.0 + 10.0 * std.f64.log10(std.f64.max(1e-12, x / top)) / TONE_RANGE) for x in power] }
+}
+
+/// The wave and the overtones, below the name of the track. They are there on every page.
+priv fn fm_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let w = OVERTONES.to_f64() * 6.0 + 2.0
+    let h = std.f64.floor(std.f64.min(120.0, (m.editor_h() - 1.0 - TABS_H - 16.0 - 28.0 - 12.0) / 2.0))
+    let stamp = mix(1, h.to_bits())
+    for i in [catalog.FM_ROUTE, catalog.FM_FEEDBACK] { stamp = mix(stamp, x.params[i.to_u64()].to_bits()) }
+    for op in 0..4u32 { for i in 0..2u32 { stamp = mix(stamp, x.params[op_setting(op, i).to_u64()].to_bits()) } }
+    if v.begin_memo("tone", stamp) is .Some(memo) {
+        let tone = fm_tone(x.params)
+        v.col("tone", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(6.0, 8.0) }) { mut v =>
+            v.decorative()
+            caption(mut v, "wave name", "Wave of the operators", w)
+            wave_box(mut v, "wave", tone.wave, .Line, w, h)
+            caption(mut v, "overtones name", "Overtones 1 to $OVERTONES", w)
+            wave_box(mut v, "overtones", tone.overtones, .Columns, w, h)
+        }
+        v.end_memo(move memo)
+    }
+}
+
+priv fn caption(mut v: ui.View<Msg>, key: str, text: str, w: f64) {
+    v.stack(key, ui.Box { w: px(w), h: px(14.0) }) { mut v => write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+}
+
+// The operators
+
+// An operator's box is as wide as the window lets it be beside the settings of the one that is chosen.
+priv fn op_w(m: Model) -> f64 {
+    let rest = 2.0 * ORDER_W + 4.0 + 10.0 + 3.0 * OP_GAP + LOOP_W + section_w(0.0) + 8.0 + section_w(OP_FIELDS_W)
+    std.f64.clamp(std.f64.floor((m.w - FILES_W - 24.0 - rest) / 4.0), 56.0, 86.0)
+}
+
+/// The place of each operator: its column and its row from the top, as shares of the room.
+priv fn fm_places(order: u64) -> [(f64, f64); 4] {
+    match order {
+        0 => [(0.5, 1.0), (0.5, 0.0), (2.5, 1.0), (2.5, 0.0)]
+        1 => [(1.5, 1.0), (0.0, 0.0), (1.5, 0.0), (3.0, 0.0)]
+        2 => [(0.0, 1.0), (1.0, 2.0 / 3.0), (2.0, 1.0 / 3.0), (3.0, 0.0)]
+        _ => [(0.0, 1.0), (1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]
+    }
+}
+
+// Lines from each operator to the one it changes. `at` has the left upper corners. An operator of the stack stands beside the
+// next one, so its line goes down and then across.
+priv fn draw_links(mut c: ui.canvas.Ctx, order: u64, at: [(f64, f64)], w: f64, h: f64, stroke: |u32| -> (f64, u32)) {
+    for op in 1..4u32 {
+        let .Some(to) = fm_target(order, op) else { continue }
+        let (width, ink) = stroke(op)
+        let (from, end) = (at[op.to_u64()], at[to.to_u64()])
+        let x = from.0 + w / 2.0
+        let points: [(f64, f64); 3] = if order == 2 {
+            let y = std.f64.max(from.1 + h + 3.0, end.1 + h / 2.0)
+            [(x, from.1 + h), (x, y), (end.0 + w, y)]
+        } else {
+            let into = if order == 1 { end.0 + w * (0.3 * op.to_f64() - 0.1) } else { x }
+            [(x, from.1 + h), (into, end.1), (into, end.1)]
+        }
+        for i in 1..3 { stretch(mut c, points[i - 1], points[i], width, ink) }
+    }
+}
+
+priv fn stretch(mut c: ui.canvas.Ctx, a: (f64, f64), b: (f64, f64), width: f64, ink: u32) {
+    if a == b { return }
+    c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(ink) })
+}
+
+/// The four orders as small pictures with their names.
+priv fn order_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) {
+    let (id, index) = (x.id, catalog.FM_ROUTE)
+    let now = fm_order(x.params)
+    let names = synth_choices(catalog.FM, index)
+    let tall = std.f64.floor(std.f64.min(90.0, (h - 4.0) / 2.0))
+    v.col("orders", ui.Box { w: px(2.0 * ORDER_W + 4.0), h: px(h), gap: 4.0 }) { mut v =>
+        for row in 0..2u64 { v.row_at("row", row, ui.Box { h: px(tall), gap: 4.0 }) { mut v =>
+            for order in row * 2..row * 2 + 2 { v.stack_at("order", order, ui.Box { w: px(ORDER_W), h: px(tall) }) { mut v =>
+                let on = order == now
+                let style = button_style(mut v, if on { .On } else { .Plain }, false, ui.Font.sized(0.0, 0))
+                v.button_box("press", names[order], .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: order.to_f64() } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Routing")
+                v.on_input(|move e| {
+                    if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+                })
+                v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    let ink = if on { CHALK } else { TEXT }
+                    let (w, high) = (9.0f64, 7.0f64)
+                    let at = [(8.0 + 13.0 * column, 7.0 + std.f64.round((tall - 24.0 - 14.0) * down)) for (column, down) in fm_places(order)]
+                    v.canvas_static("lines", ui.Size { w: ORDER_W.to_f32(), h: tall.to_f32() }, |mut c| { draw_links(mut c, order, at, w, high, { _ => (1.5, ink) }) })
+                    v.stack("boxes", ui.Box { w: .Fill, h: .Fill }) { mut v => for (left, top) in at { block(mut v, left, top, w, high, rgb(ink)) } }
+                    write(mut v, names[order], 0.0, tall - 18.0, ORDER_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
+                }
+            } }
+        } }
+    }
+}
+
+priv fn op_envelope(op: u32) -> Envelope {
+    Envelope { attack: .Some(op_setting(op, 2)), decay: .Some(op_setting(op, 3)), sustain: .Some(op_setting(op, 4)), release: .Some(op_setting(op, 5)) }
+}
+
+// What an operator does, in words.
+priv fn op_part(order: u64, op: u32) -> str {
+    if fm_target(order, op) is .Some(to) { "changes operator ${to + 1}" } else { "heard" }
+}
+
+/// The operators as boxes, with lines to those they change.
+priv fn draw_ops(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen: u32, room: f64) {
+    let order = fm_order(x.params)
+    let w = op_w(m)
+    let area = room - HEARD_H
+    let h = std.f64.floor(std.f64.clamp(area * 0.39, 46.0, 84.0))
+    let wide = 4.0 * w + 3.0 * OP_GAP + LOOP_W
+    let at = [(column * (w + OP_GAP), std.f64.round((area - h) * down)) for (column, down) in fm_places(order)]
+    v.stack("operators", ui.Box { w: px(wide), h: px(room) }) { mut v =>
+        v.canvas_static("lines", ui.Size { w: wide.to_f32(), h: room.to_f32() }, |mut c| {
+            draw_links(mut c, order, at, w, h, { op =>
+                let strength = fm_strength(order, op, x.params)
+                (1.0 + 7.0 * std.f64.sqrt(std.f64.clamp(strength, 0.0, 1.0)), if strength > 0.0 && x.on { ON } else { RULE })
+            })
+            // The feedback of the last one. The voice has none in "Additive".
+            let back = x.params[catalog.FM_FEEDBACK.to_u64()]
+            if order != 3 && back > 0.0 {
+                let (left, top) = (at[3].0 + w, at[3].1)
+                let points = [(left, top + h * 0.7), (left + 9.0, top + h * 0.7), (left + 9.0, top + h * 0.3), (left, top + h * 0.3)]
+                for i in 1..4 { stretch(mut c, points[i - 1], points[i], 1.0 + 4.0 * std.f64.sqrt(back / 0.5), if x.on { ON } else { RULE }) }
+            }
+        })
+        v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for op in 0..4u32 { if fm_target(order, op).is_none() { block(mut v, at[op.to_u64()].0 + std.f64.round(w / 2.0) - 1.0, area, 3.0, 5.0, rgb(TEXT)) } }
+            block(mut v, 0.0, area + 5.0, wide - LOOP_W, 2.0, rgb(TEXT))
+            write(mut v, "What you hear", 0.0, area + 8.0, wide - LOOP_W, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+        }
+        for op in 0..4u32 {
+            let (left, top) = at[op.to_u64()]
+            v.stack_at("operator", op.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v => draw_op(mut v, m, x, order, op, op == chosen, w, h) }
+            }
+        }
+    }
+}
+
+priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op: u32, on: bool, w: f64, h: f64) {
+    let ratio = x.params[op_setting(op, 0).to_u64()]
+    let level = x.params[op_setting(op, 1).to_u64()]
+    let style = button_style(mut v, if on { .On } else { .Field }, false, ui.Font.sized(0.0, 0))
+    v.button_box("press", "Operator ${op + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad: op } })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Ratio ${short_number(ratio, 3)}, level ${short_number(level, 3)}, ${op_part(order, op)}")
+    v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        let ink = if on { CHALK } else if level > 0.0 { TEXT } else { OFF_TEXT }
+        write(mut v, if w < 74.0 { "${op + 1}" } else { "Op ${op + 1}" }, 5.0, 4.0, w - 10.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, "\u{D7}${short_number(ratio, if ratio < 10.0 { 2 } else { 1 })}", 5.0, 4.0, w - 10.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+        write(mut v, short_number(level, 2), 5.0, h - 18.0, w - 10.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+        // The line of the big picture, whose margin is 10, made small.
+        let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
+        let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in line]
+        v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { ON } else { RULE }) }
+        })
+    }
+}
+
+// The panel
+
+// Whether what lies from `first` to `last` is all 0, which leaves the sound alone.
+priv fn all_zero(x: session.Device, first: u32, last: u32) -> bool { x.params[first.to_u64()..last.to_u64() + 1].all({ p => p == 0.0 }) }
+
+/// The sections of the panel in their order, each a title and a width.
+fn Model.fm_sections(m: Model, d: Dock, stored: session.Device) -> [(str, f64); 8] {
+    let x = m.heard(stored)
+    let op = chosen_op(d)
+    [
+        ("Operators", section_w(2.0 * ORDER_W + 4.0 + 10.0 + 4.0 * op_w(m) + 3.0 * OP_GAP + LOOP_W))
+        ("Operator ${op + 1}, ${op_part(fm_order(x.params), op)}", section_w(OP_FIELDS_W))
+        ("All operators", section_w(3.0 * FM_KNOB_W))
+        (rest_title("Filter", x.params[catalog.FM_FILTER.to_u64()] == 0.0), section_w(FM_FILTER_W))
+        (rest_title("Voices", voices_rest(x)), section_w(FM_VOICES_W))
+        (rest_title("Pitch envelope", all_zero(x, catalog.FM_PITCH_AMOUNT, catalog.FM_PITCH_AMOUNT)), section_w(FM_PITCH_W))
+        (rest_title("LFO 1", all_zero(x, catalog.FM_LFO_PITCH, catalog.FM_LFO_PAN)), section_w(4.0 * LFO_KNOB_W))
+        (rest_title("LFO 2", all_zero(x, catalog.FM_LFO_2_PITCH, catalog.FM_LFO_2_PAN)), section_w(4.0 * LFO_KNOB_W))
+    ]
+}
+
+priv fn rest_title(name: str, still: bool) -> str { if still { "$name (at rest)" } else { name.clone() } }
+
+priv fn chosen_op(d: Dock) -> u32 { std.num.min(d.pad, 3) }
+
+priv fn voices_rest(x: session.Device) -> bool { x.params[catalog.FM_UNISON.to_u64()] == 1.0 && all_zero(x, catalog.FM_ONE_VOICE, catalog.FM_GLIDE) }
+
+// A part of a section, paler while it does nothing. It can be used all the same.
+priv fn at_rest(mut v: ui.View<Msg>, key: str, still: bool, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    let pale = v.style(ui.Style { opacity: if still { AT_REST } else { 1.0 } })
+    v.col(key, ui.Box { w: px(w), h: px(h), gap: 6.0, style: pale }, body)
+}
+
+/// The panel of the FM synth. `x` is the instrument as it is heard now.
+priv fn draw_fm(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let room = m.section_room()
+    let all = m.fm_sections(d, x)
+    draw_sections(mut v, m, d, all) { mut v, i =>
+        match i {
+            0 => v.row("inside", ui.Box { h: px(room), gap: 10.0 }) { mut v =>
+                order_choices(mut v, m, x, room)
+                draw_ops(mut v, m, x, chosen_op(d), room)
+            }
+            1 => {
+                let op = chosen_op(d)
+                // Each operator has fields of its own, so typing in one ends when another is chosen.
+                v.row_at("inside", op.to_u64(), ui.Box { h: px(room), gap: 6.0 }) { mut v =>
+                    v.col("knobs", ui.Box { w: px(FM_KNOB_W), h: .Fill, gap: 6.0 }) { mut v =>
+                        knob(mut v, m, x, op_setting(op, 0), "Ratio", FM_KNOB_W)
+                        knob(mut v, m, x, op_setting(op, 1), "Level", FM_KNOB_W)
+                    }
+                    envelope_box(mut v, m, x, op_envelope(op), OP_FIELDS_W - FM_KNOB_W - 6.0, std.f64.min(240.0, room))
+                }
+            }
+            2 => {
+                knob_row(mut v, m, x, [(catalog.FM_FEEDBACK, "Feedback"), (catalog.FM_KEY_SCALE, "Key scaling"), (catalog.FM_SUB, "Sub")], FM_KNOB_W)
+                knob_row(mut v, m, x, [(catalog.FM_VELOCITY, "Velocity"), (catalog.FM_RELEASE, "Release"), (catalog.FM_LEVEL, "Level")], FM_KNOB_W)
+            }
+            3 => draw_fm_filter(mut v, m, x, room)
+            4 => draw_fm_voices(mut v, m, x)
+            5 => at_rest(mut v, "pitch", x.params[catalog.FM_PITCH_AMOUNT.to_u64()] == 0.0, FM_PITCH_W, room) { mut v =>
+                let e = Envelope { attack: .Some(catalog.FM_PITCH_ATTACK), decay: .Some(catalog.FM_PITCH_DECAY), sustain: .Some(catalog.FM_PITCH_SUSTAIN), release: .Some(catalog.FM_PITCH_RELEASE) }
+                v.row("inside", ui.Box { h: px(room), gap: 4.0 }) { mut v =>
+                    knob(mut v, m, x, catalog.FM_PITCH_AMOUNT, "Amount", 78.0)
+                    envelope_box(mut v, m, session.Device { on: x.on && x.params[catalog.FM_PITCH_AMOUNT.to_u64()] != 0.0, ..x.clone() }, e, FM_PITCH_W - 82.0, std.f64.min(240.0, room))
+                }
+            }
+            _ => {
+                let first = if i == 6 { catalog.FM_LFO_RATE } else { catalog.FM_LFO_2_RATE }
+                let w = LFO_KNOB_W
+                at_rest(mut v, "lfo", all_zero(x, first + 2, first + 6), 4.0 * w, 2.0 * KNOB_H + 6.0) { mut v =>
+                    v.row("upper", ui.Box { h: px(KNOB_H) }) { mut v =>
+                        knob(mut v, m, x, first, "Rate", w)
+                        sync_choice(mut v, m, x, first + 1, m.section_left(all, i) + w, w)
+                        knob(mut v, m, x, first + 2, "Pitch", w)
+                        knob(mut v, m, x, first + 3, "Filter", w)
+                    }
+                    knob_row(mut v, m, x, [(first + 4, "Level"), (first + 5, "Tone"), (first + 6, "Pan")], w)
+                }
+            }
+        }
+    }
+}
+
+/// Where the inside of a section begins in the window.
+priv fn Model.section_left(m: Model, all: [(str, f64)], i: u64) -> f64 {
+    let pages = m.section_pages([w for (_, w) in all])
+    let x = FILES_W + 12.0 + SECTION_PAD
+    for k in 0..i { if pages[k] == pages[i] { x += all[k].1 + SECTION_GAP } }
+    x
+}
+
+// The colour of a name: that of a control with a lane or a motion is a link, as beside a knob.
+priv fn choice_ink(m: Model, x: session.Device, index: u32) -> u32 {
+    let of = m.setting_control(x.id, index)
+    if setting_idle(x, index) { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
+}
+
+// The beats of an LFO, in the place of a knob. Its eight choices open as a menu, `left` in the window.
+priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, left: f64, w: f64) {
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let id = x.id
+    v.stack_at("sync", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
+        write(mut v, "Sync", 0.0, 0.0, w, 14.0, choice_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 23.0, right: 1.0, bottom: 0.0 } }) { mut v =>
+            group(mut v, "box") { mut v =>
+                let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 46.0
+                value_button(mut v, "value", p.name, choice_text(x.kind, index, x.params[index.to_u64()]), .Field, w - 4.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+            }
+        }
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+        })
+    }
+}
+
+// A name and its choices in a row.
+priv fn named_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, name_w: f64, w: f64) {
+    v.row_at("named", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
+        v.stack("name", ui.Box { w: px(name_w), h: .Fill }) { mut v => write(mut v, name, 0.0, 5.0, name_w, 14.0, choice_ink(m, x, index), ui.Font.sized(11.0, 0)) }
+        choice_row(mut v, m, x, index, [], w - name_w)
+    }
+}
+
+priv fn draw_fm_filter(mut v: ui.View<Msg>, m: Model, x: session.Device, room: f64) {
+    let knobs = 2.0 * FM_KNOB_W
+    let f = Filter { kind: .Some(catalog.FM_FILTER), first: 1, cutoff: catalog.FM_CUTOFF, resonance: catalog.FM_RESONANCE, steep: .Some(catalog.FM_STEEP) }
+    choice_row(mut v, m, x, catalog.FM_FILTER, [], FM_FILTER_W)
+    v.row("inside", ui.Box { h: px(room - CHOICE_H - 6.0), gap: 8.0 }) { mut v =>
+        filter_box(mut v, m, x, f, FM_FILTER_W - knobs - 8.0, std.f64.min(200.0, room - CHOICE_H - 6.0))
+        v.col("knobs", ui.Box { w: px(knobs), h: .Fill, gap: 6.0 }) { mut v =>
+            knob_row(mut v, m, x, [(catalog.FM_CUTOFF, "Cutoff"), (catalog.FM_RESONANCE, "Resonance")], FM_KNOB_W)
+            named_choice(mut v, m, x, catalog.FM_STEEP, "Steep", 40.0, knobs)
+        }
+    }
+}
+
+priv fn draw_fm_voices(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let each = std.f64.floor(FM_VOICES_W / 4.0)
+    let still = voices_rest(x)
+    v.row("copies", ui.Box { h: px(KNOB_H) }) { mut v =>
+        at_rest(mut v, "unison", still, each, KNOB_H) { mut v => knob(mut v, m, x, catalog.FM_UNISON, "Unison", each) }
+        knob(mut v, m, x, catalog.FM_SPREAD, "Detune", each)
+        knob(mut v, m, x, catalog.FM_STEREO, "Width", each)
+        at_rest(mut v, "glide", still, each, KNOB_H) { mut v => knob(mut v, m, x, catalog.FM_GLIDE, "Glide", each) }
+    }
+    named_choice(mut v, m, x, catalog.FM_ONE_VOICE, "One voice", 150.0, FM_VOICES_W)
+    caption_plain(mut v, "Pressure of the keys moves")
+    choice_row(mut v, m, x, catalog.FM_PRESSURE, [], FM_VOICES_W)
+}
+
+priv fn caption_plain(mut v: ui.View<Msg>, text: str) {
+    v.stack("caption", ui.Box { w: .Fill, h: px(14.0) }) { mut v => write(mut v, text, 0.0, 0.0, FM_VOICES_W, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+}

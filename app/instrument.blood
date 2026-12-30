@@ -255,6 +255,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
             } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
+            } else if x.kind == catalog.FM {
+                fm_strip(mut v, m, m.heard(x.to_owned()))
             } else if x.kind == catalog.GRANULAR {
                 if x.samples[0] == 0 {
                     let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
@@ -293,7 +295,9 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let name = m.sound_label(x)
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
-    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) }
+        else if x.kind == catalog.FM { m.section_count(m.fm_sections(d, x)) }
+        else { rows_of(total, page_size(m, x.kind)) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -313,7 +317,9 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
             button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
         }
     }
-    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
+    if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) }
+    else if x.kind == catalog.FM { draw_fm(mut v, m, d, m.heard(x)) }
+    else { draw_fields(mut v, m, d, x) }
 }
 
 // Below the width of five columns the synth uses the same paged controls as FM.
