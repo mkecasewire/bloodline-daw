@@ -1,0 +1,75 @@
+namespace catalog
+
+// Effects that others are adding now: 27 resonators, 29 worn tape and vinyl, 31 bass and air. Take a kind out once it has its texts.
+priv const MAY_LACK_TEXTS: [u32; 3] = [27, 29, 31]
+
+// Words that a beginner does not know. A text may use one only if another setting of the same kind has it in its name.
+priv const HARD_WORDS: [str; 38] = [
+    "threshold", "ratio", "knee", "resonance", "lfo", "envelope", "env", "sibilance", "unison", "hysteresis", "transient", "attenuation",
+    "cutoff", "oscillator", "osc", "sustain", "makeup", "modulation", "polarity", "phase", "latency", "feedback", "saturation", "wet",
+    "dry", "detune", "timbre", "harmonic", "damping", "decay", "attack", "release", "crossfade", "sidechain", "q", "glide", "sag", "velocity",
+]
+
+priv fn all_kinds() -> Vec<u32> {
+    let all: Vec<u32> = [HARDWARE]
+    for k in EFFECTS { all.push(k) }
+    for k in NOTE_EFFECTS { all.push(k) }
+    for k in INSTRUMENTS { all.push(k) }
+    all
+}
+
+priv fn may_lack(kind: u32) -> bool {
+    for k in MAY_LACK_TEXTS { if k == kind { return true } }
+    false
+}
+
+priv fn is_hard(word: str) -> bool {
+    for x in HARD_WORDS { if x == word { return true } }
+    false
+}
+
+priv fn words(text: str) -> Vec<str> {
+    let plain = std.text.lower(text)
+    for sign in [".", ",", ";", ":", "(", ")", "-"] { plain = plain.replace(sign, " ") }
+    [w.clone() for w in plain.split(" ") if !w.is_empty()]
+}
+
+test "every setting says what it does" {
+    let missing: Vec<str> = []
+    for kind in all_kinds() {
+        if may_lack(kind) { continue }
+        for i in 0..param_count(kind) {
+            let text = explain(kind, i) ?? ""
+            if text.len() < 30 || !(text.ends_with(".")) { missing.push("${kind_name(kind) ?? ""} $i ${if param(kind, i) is .Some(p) { p.name.clone() } else { "" }}") }
+        }
+    }
+    let list = std.text.join(missing, ", ")
+    assert list == ""
+    assert explain(COMPRESSOR, param_count(COMPRESSOR)) is .None && explain(9999, 0) is .None && explain(DRUMS, std.u32.MAX) is .None
+}
+
+test "no text explains a setting by its own name or by a word that nothing explains" {
+    let faults: Vec<str> = []
+    for kind in all_kinds() {
+        let names = [words(p.name) for p in params(kind)]
+        for i in 0..names.len() {
+            for word in words(explain(kind, i.to_u32()) ?? "") {
+                if !is_hard(word) { continue }
+                let own = names[i].contains(word)
+                let elsewhere = names.view_of().any({ n => n.contains(word) })
+                if own || !elsewhere { faults.push("$kind $i $word") }
+            }
+        }
+    }
+    let list = std.text.join(faults, ", ")
+    assert list == ""
+}
+
+test "the bands, pads and operators of a kind share their texts" {
+    assert explain(EQUALISER, 2) == explain(EQUALISER, 17) && explain(EQUALISER, 2) != explain(EQUALISER, 3)
+    assert explain(DRUMS, 6) == explain(DRUMS, 6 + 15 * PAD_PARAMS)
+    assert explain(FM, FM_OP) == explain(FM, FM_OP + 18) && explain(FM, FM_CUTOFF) == explain(SYNTH, SYNTH_CUTOFF)
+    assert explain(WAVETABLE, WT_AMOUNT) == explain(WAVETABLE, WT_AMOUNT + 15) && explain(WAVETABLE, WT_GLIDE) == explain(SYNTH, SYNTH_GLIDE)
+    assert explain(FM, FM_PRESSURE) == explain(SYNTH, SYNTH_PRESSURE) && explain(WAVETABLE, WT_PRESSURE) == explain(SYNTH, SYNTH_PRESSURE)
+    assert explain(MULTIBAND, 5) == explain(MULTIBAND, 35) && explain(HARDWARE, HARDWARE_VALUES) == explain(HARDWARE, HARDWARE_VALUES + 7)
+}

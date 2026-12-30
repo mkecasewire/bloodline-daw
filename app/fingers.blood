@@ -57,7 +57,7 @@ pub fn Model.files_w(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.folds_f
 pub fn Model.heads_w(m: Model) -> f64 { if m.reduced() { 152.0 } else if m.w < WIDE_W { 190.0 } else { HEADS_W } }
 
 /// The height of the status bar.
-pub fn Model.status_h(m: Model) -> f64 { if m.shows_finger_keys() { TOUCH_STATUS_H } else { STATUS_H } }
+pub fn Model.status_h(m: Model) -> f64 { std.f64.max(if m.shows_finger_keys() { TOUCH_STATUS_H } else { STATUS_H }, m.explain_h()) }
 
 priv fn Model.shows_finger_keys(m: Model) -> bool { m.fingers.on && !m.reduced() }
 

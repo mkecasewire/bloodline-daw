@@ -866,14 +866,17 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 if p.max == 1.0 {
                     let on = value != 0.0
                     button(mut v, "press", if on { "On" } else { "Off" }, if on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
+                    teach(mut v, m, .Setting { id, index }, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, p.name)
                 } else {
                     let row = place / columns
                     let fields = if x.kind == catalog.EQUALISER { m.w - BAND_W - 10.0 } else { FILES_W + 12.0 }
                     let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
                     let top = m.dock_top() + 1.0 + TABS_H + (if voice_grid(m, x.kind) { 26.0 } else { TITLE_H }) + row.to_f64() * height + 27.0
                     group(mut v, "box") { mut v =>
-                        value_button(mut v, "value", name, note_choice(x, index, value) ?? choice_text(x.kind, index, value), .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+                        let chosen = note_choice(x, index, value) ?? choice_text(x.kind, index, value)
+                        value_button_with(mut v, "value", name, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
+                            teach(mut v, m, .Setting { id, index }, 0, chosen)
+                        }
                     }
                 }
             }
@@ -899,7 +902,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+        describe_slider_about(mut v, travel_of(p, value), setting_text(p, value), m.about(.Some(.Setting { id, index })))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

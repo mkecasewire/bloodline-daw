@@ -201,9 +201,13 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
     v.row("tools", ui.Box { h: px(TOOLS_H), gap: 5.0, align: .Center, pad }) { mut v =>
         button(mut v, "back", "Arrangement", .Plain, 103.0, 23.0, false, Msg.ToggleMixer)
         button(mut v, "group", "+ Group", .Plain, 86.0, 23.0, false, Msg.AddGroup)
-        v.describe(0, "Puts the selected tracks into a new group.")
+        teach(mut v, m, .AddGroup, 0, "Puts the selected tracks into a new group.")
         button(mut v, "return", "+ Return", .Plain, 86.0, 23.0, false, Msg.AddReturn)
-        if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
+        teach(mut v, m, .AddReturn, 0, "")
+        if p.tracks.view_of().any({ t => t.solo }) {
+            button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo)
+            teach(mut v, m, .ClearSolo, 0, "")
+        }
         draw_write(mut v, m, 23.0)
         v.space()
         let returns = m.returns().len()
@@ -263,11 +267,17 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 let half = std.f64.floor((w - 13.0 - 2.0 * count) / count)
                 if t.kind == session.TRACK {
                     let armed = m.is_armed(id)
-                    letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id })
+                    letter_button_with(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, half, 23.0, Msg.Arm { id }) { mut v =>
+                        teach(mut v, m, .Arm, if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
-                letter_button(mut v, "mute", "Mute ${t.name}", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
+                letter_button_with(mut v, "mute", "Mute ${t.name}", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, Msg.ToggleMute { id }) { mut v =>
+                    teach(mut v, m, .Mute, if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                }
                 if sends {
-                    letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id })
+                    letter_button_with(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id }) { mut v =>
+                        teach(mut v, m, .Solo, if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
                 }
             }
         }
@@ -295,11 +305,11 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) 
             }
         } else {
             group(mut v, "box") { mut v =>
-                value_button(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } })
+                value_button_with(mut v, "to", "${t.name} goes to", "To $name", .Field, w - 15.0, 18.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Route { id } }) { mut v => teach(mut v, m, .Route, 0, "To $name") }
             }
         }
         if w < whole {
-            value_button(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } })
+            value_button_with(mut v, "delay", "Track delay of ${t.name}", shift_text(ms), .Link, DELAY_MARK_W, 18.0, ui.Font.aligned(10.0, 0, .Right), Msg.Open { menu: .Delay { id } }) { mut v => teach(mut v, m, .Delay, 0, shift_text(ms)) }
         }
     }
 }
@@ -312,7 +322,7 @@ priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f
         block(mut v, 6.0, 21.0, w - 13.0, 95.0, rgb(FIELD))
         v.row("top", ui.Box { h: px(21.0) }) { mut v =>
             v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
-            value_button(mut v, "add", "Add an effect to $name", "+ Add", .Link, 46.0, 18.0, ui.Font.aligned(11.0, 0, .Right), Msg.AddEffectTo { track })
+            value_button_with(mut v, "add", "Add an effect to $name", "+ Add", .Link, 46.0, 18.0, ui.Font.aligned(11.0, 0, .Right), Msg.AddEffectTo { track }) { mut v => teach(mut v, m, .AddEffect, 0, "+ Add") }
         }
         // The last row counts the effects that do not fit; the panel shows them all.
         let shown = if chain.len() > EFFECT_ROWS { EFFECT_ROWS - 1 } else { chain.len() }
@@ -377,12 +387,12 @@ priv fn draw_send(mut v: ui.View<Msg>, m: Model, t: session.Track, to: u32, name
             v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, if before && !small { "Pre $name" } else { name }, 0.0, 2.0, w - if small && gain.is_some() { 90.0 } else { 58.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
             if small && gain.is_some() {
                 button(mut v, "before", "Pre", if before { .On } else { .Plain }, 30.0, 17.0, false, Msg.Routes { msg: .Before { track, to, on: !before } })
-                v.describe(if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
+                teach(mut v, m, .BeforeFader, if before { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "$label before the fader")
             }
             let press = if gain.is_none() { Msg.ResetKnob { knob } } else if small { Msg.RemoveSend { track, to } } else { Msg.Open { menu: .Send { track, to } } }
             let style = button_style(mut v, .Bare, true, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
             v.button_box("level", send_text(gain), px(56.0), .Fill, style, move press)
-            v.describe(0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
+            teach(mut v, m, .SendLevel, 0, if gain.is_none() { "$label is off. Turns it on." } else if small { "Removes $label." } else { "$label, menu" })
         }
         bar_slider(mut v, m, label, send_text(gain), knob, w)
     }

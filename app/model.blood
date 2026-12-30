@@ -352,6 +352,8 @@ pub enum Msg {
     Guide
     /// Opens the page What is new, or only takes its line away.
     News { read: bool }
+    /// Explains controls; see app/explain.blood.
+    Explain { msg: ExplainMsg }
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock sync; see `on_sync`.
@@ -605,6 +607,7 @@ pub struct Model {
     pub import_progress: str = ""
     /// What an update added, until it is read or closed.
     pub news: str = ""
+    pub explain: Explain = Explain {}
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.

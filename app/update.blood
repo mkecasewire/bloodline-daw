@@ -38,6 +38,10 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
+    // Looking at a control closes, ends and clears nothing.
+    if msg is .Explain { msg: asked } {
+        if !(asked is .Toggle) { m.on_explain(asked); return cmds }
+    }
     if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
@@ -45,7 +49,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     // The keys of the page paste whatever was copied last.
     if msg is .Paste && !m.desk.held.is_empty() { msg = .Chain { msg: .Paste } }
     match move msg {
-        .Hover { grab } => m.hover = grab
+        .Hover { grab } => { m.hover = grab; m.explain.keyed = false }
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
         .Version { action } => m.version(move action)
         .Song { action } => m.on_songs(move action, mut cmds)
@@ -465,6 +469,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
         .News { read } => m.on_news(read)
+        .Explain { msg: asked } => m.on_explain(asked)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Finger { key } => m.press_key(key)
