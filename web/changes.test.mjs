@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, STRIDE } from './blood-ui/abi.js'
+import { QUAD, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
-/** A frame of rectangles `[x, y, w, h, ink, shadow]` and texts `[x, y, w, h, text]`. */
-function frame(quads, texts = [], strokes = 0) {
+/** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
+function frame(quads, texts = [], strokes = []) {
   const data = new DataView(new ArrayBuffer(quads.length * STRIDE.quad))
   quads.forEach(([x, y, w, h, ink = 1, shadow = 0], i) => {
     const at = i * STRIDE.quad
@@ -12,9 +12,14 @@ function frame(quads, texts = [], strokes = 0) {
     data.setUint32(at + QUAD.fill, ink, true)
     data.setUint16(at + QUAD.shadow, shadow, true)
   })
+  const lines = new DataView(new ArrayBuffer(strokes.length * STRIDE.stroke))
+  strokes.forEach(([kind, ...numbers], i) => {
+    numbers.forEach((v, k) => lines.setFloat32(i * STRIDE.stroke + STROKE.ctrl + 4 * k, v, true))
+    lines.setUint32(i * STRIDE.stroke + STROKE.meta + 12, kind, true)
+  })
   const bounds = new Float32Array(4)
   return {
-    quads: new Uint8Array(data.buffer), count: quads.length, clips: new Uint8Array(0), strokes: new Uint8Array(64).fill(strokes),
+    quads: new Uint8Array(data.buffer), count: quads.length, clips: new Uint8Array(0), strokes: new Uint8Array(lines.buffer), strokeCount: strokes.length,
     runs: texts.map(([x, y, w, h, text]) => ({ x, y, w, h, text, bounds, radii: null, ink: 'black' })),
   }
 }
@@ -45,21 +50,45 @@ test('changed text is painted in its box', () => {
   assert.deepEqual(after(frame(wave, texts), frame(wave, [texts[0], [100, 0, 50, 10, '1.1.2']])), [[100, 0, 150, 10]])
 })
 
-test('rectangles are few and never overlap', () => {
+test('many changes are painted in few rectangles', () => {
   const meters = (h) => frame(Array.from({ length: 40 }, (_, i) => [900, i * 12, 5, h]))
   const rects = after(meters(4), meters(9))
   assert(rects.length <= 6)
-  for (const [i, a] of rects.entries()) {
-    for (const b of rects.slice(i + 1)) assert(a[0] >= b[2] || b[0] >= a[2] || a[1] >= b[3] || b[1] >= a[3])
-  }
   for (let i = 0; i < 40; i++) assert(rects.some((r) => r[0] <= 900 && r[1] <= i * 12 && r[2] >= 905 && r[3] >= i * 12 + 9))
 })
 
+test('a playhead stays apart from many meters', () => {
+  const playing = (x, h) => frame([...Array.from({ length: 40 }, (_, i) => [900, i * 12, 5, h]), [x, 0, 1, 500]])
+  const rects = after(playing(200, 4), playing(202, 9))
+  assert(rects.every((r) => r[2] <= 203 || r[0] === 900), JSON.stringify(rects))
+})
+
+test('a playhead stays thin where it crosses a clip that changed', () => {
+  const rects = after(frame([[0, 200, 900, 50], [300, 0, 1, 500]]), frame([[0, 200, 901, 50], [302, 0, 1, 500]]))
+  assert.deepEqual(rects, [[300, 0, 301, 500], [0, 200, 901, 250], [302, 0, 303, 500]])
+})
+
+test('a long waveform that moved is painted in its own place', () => {
+  const page = (x) => frame([...wave, ...Array.from({ length: 700 }, (_, i) => [x + i / 2, 200, 0.5, 20 + i % 30]), ...wave])
+  const rects = after(page(100), page(110))
+  assert(rects.every((r) => r[0] >= 100 && r[1] === 200 && r[2] <= 460 && r[3] <= 250), JSON.stringify(rects))
+  assert.equal(rects.reduce((sum, r) => sum + r[2] - r[0], 0), 360)
+})
+
+test('a changed line, curve or arc is painted in the box around it', () => {
+  const { line, bezier, arc } = STROKE_KIND
+  const still = [line, 500, 400, 0, 0, 510, 410, 1]
+  const drawn = (...stroke) => after(frame(wave, [], [still]), frame(wave, [], [still, stroke]))
+  assert.deepEqual(drawn(line, 10, 20, 0, 0, 30, 25, 1), [[8, 18, 32, 27]], 'the middle point of a line means nothing')
+  assert.deepEqual(drawn(bezier, 10, 20, 20, 60, 30, 25, 1), [[8, 18, 32, 62]])
+  assert.deepEqual(drawn(arc, 50, 50, 0, 3, 10, 0, 2), [[37, 37, 63, 63]])
+})
+
 test('everything is painted when the rest of the page may differ', () => {
-  const moved = wave.map(([x, y, w, h]) => [x + 3, y + 1, w, h])
-  assert.equal(after(frame(wave), frame(moved)), null, 'scrolling')
+  const page = (by) => frame(Array.from({ length: 2000 }, (_, i) => [i / 2 + by, 50 + by, 1, 400]))
+  assert.equal(after(page(0), page(3)), null, 'scrolling')
   assert.equal(after(frame(wave), frame(wave), 'b'), null, 'another size')
-  assert.equal(after(frame(wave), frame(wave, [], 1)), null, 'other lines')
+  assert.equal(after(frame(wave, [], [[STROKE_KIND.line, 0, 0, 0, 0, NaN, 9, 1]]), frame(wave)), null, 'a line that is nowhere')
   assert.equal(after(frame([[0, 0, 9, 9, 1, 0x4000]]), frame([[1, 0, 9, 9, 1, 0x4000]])), null, 'a shadow')
   assert.equal(after(frame([[0, 0, 9, 9]]), frame([[NaN, 0, 9, 9]])), null, 'not a number')
   const changes = createChanges()
@@ -70,10 +99,13 @@ test('everything is painted when the rest of the page may differ', () => {
 
 test('a part holds only what reaches into it', () => {
   const changes = createChanges()
-  const whole = frame([[0, 0, 9, 9], [50, 0, 9, 9], [500, 0, 9, 9, 1, 0x4000]], [[0, 0, 9, 9, 'a'], [50, 0, 9, 9, 'b']])
+  const whole = frame([[0, 0, 9, 9], [50, 0, 9, 9], [500, 0, 9, 9, 1, 0x4000]], [[0, 0, 9, 9, 'a'], [50, 0, 9, 9, 'b']],
+    [[STROKE_KIND.line, 0, 0, 0, 0, 9, 9, 1], [STROKE_KIND.line, 45, 5, 0, 0, 60, 5, 1]])
   changes.next(whole, 'a', 1000, 500, 2)
   const part = changes.inside(whole, [100, 0, 110, 10], 2)
   assert.equal(part.count, 2)
   assert.deepEqual([...part.quads], [...whole.quads.slice(STRIDE.quad)])
   assert.deepEqual(part.runs.map((r) => r.text), ['b'])
+  assert.equal(part.strokeCount, 1)
+  assert.deepEqual([...part.strokes], [...whole.strokes.slice(STRIDE.stroke)])
 })

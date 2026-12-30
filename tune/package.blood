@@ -1,0 +1,7 @@
+/// Corrects the pitch of a clip away from the page. Builds `tune.wasm`.
+Package {
+    name: "tune"
+    caps: [.Fs]
+    deps: [Dep { name: "stretch", caps: [.Fs] }]
+    ffi: Ffi { symbols: ["tune_*"] }
+}

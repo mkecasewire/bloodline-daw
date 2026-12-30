@@ -15,12 +15,18 @@ priv const NOTE_WORDS: u64 = 5
 priv struct NoteList {
     id: u32
     notes: Vec<notes.Note>
+    wheels: Wheels = Wheels {}
 }
 
 @derive(std.Json)
 priv struct SavedList {
     id: u32
     notes: Vec<f64>
+    // A beat and a value for each point.
+    @std.Json(omit_empty)
+    bend: Vec<f64> = []
+    @std.Json(omit_empty)
+    modulation: Vec<f64> = []
 }
 
 // Lists are in order of id.
@@ -50,17 +56,17 @@ priv fn list_of(s: Session, id: u32) -> Option<u64> {
 
 priv fn is_notes(s: Session, c: Clip) -> bool { list_index(s.lists, c.sample).is_some() }
 
-priv fn add_list(mut s: Session, move xs: Vec<notes.Note>) -> u32 {
+priv fn add_list(mut s: Session, move xs: Vec<notes.Note>, move wheels: Wheels) -> u32 {
     let id = s.next_sample
     s.next_sample += 1
-    s.lists.push(NoteList { id, notes: xs })
+    s.lists.push(NoteList { id, notes: xs, wheels })
     id
 }
 
 // The id of a copied list: its own while the session still has it, or a new one.
 priv fn restore_list(mut s: Session, x: NoteList) -> u32 {
-    if list_index(s.lists, x.id) is .Some(k) && s.lists[k].notes == x.notes { return x.id }
-    add_list(mut s, x.notes.clone())
+    if list_index(s.lists, x.id) is .Some(k) && s.lists[k].notes == x.notes && s.lists[k].wheels == x.wheels { return x.id }
+    add_list(mut s, x.notes.clone(), x.wheels.clone())
 }
 
 /// All notes a note clip is a window on, in order of start, in beats from the start of the list. A note is heard if it
@@ -85,7 +91,7 @@ priv fn place_notes(mut s: Session, track: u32, name: str, start: f64, dur: f64,
     let .Some(clean) = tidy(xs) else { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
-    let sample = add_list(mut s, move clean)
+    let sample = add_list(mut s, move clean, Wheels {})
     let called = clean_name(name) ?? "Notes"
     let c = Clip {
         id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO, takes
@@ -96,7 +102,7 @@ priv fn place_notes(mut s: Session, track: u32, name: str, start: f64, dur: f64,
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Replaces all notes of a note clip, in the song or in a cell, including those outside its window. Its copies keep theirs. A later note cuts an
+/// Replaces all notes of a note clip, in the song or in a cell, including those outside its window. Its copies keep theirs, and its wheels stay. A later note cuts an
 /// earlier one on the same key; of two that start less than a tick apart there, the first stays.
 /// False for any other clip, an invalid note, and beyond `MAX_NOTES`.
 pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool {
@@ -104,13 +110,40 @@ pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool
     let .Some(clean) = tidy(xs) else { return false }
     if s.lists[k].notes == clean { return true }
     let before = s.p.clone()
-    let list = add_list(mut s, move clean)
+    let list = add_list(mut s, move clean, s.lists[k].wheels.clone())
     if clip_index(s.p, id) is .Some(i) {
         s.p.clips[i].sample = list
     } else if cell_of(s.p, id) is .Some(i) && s.p.cells[i].clip is .Some(x) {
         s.p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
     }
     finish(mut s, move before)
+}
+
+/// Lets a clip play other notes in the plan, until the next call; `.None` ends it. It changes neither the project nor its
+/// history. False for a clip without notes, an invalid note, and beyond `MAX_NOTES`.
+pub fn Session.try_notes(mut s: Session, id: u32, xs: Option<[notes.Note]>) -> bool {
+    let next: Option<(u32, Vec<notes.Note>)> = .None
+    if xs is .Some(list) {
+        if s.tried is .Some(t) && t.0 == id && t.1.view_of() == list { return true }
+        if s.clip_notes(id).is_none() { return false }
+        let .Some(clean) = tidy(list) else { return false }
+        next = .Some((id, clean))
+    } else if s.tried.is_none() { return true }
+    s.tried = next
+    new_material(mut s)
+    s.rev += 1
+    true
+}
+
+// The project and its lists with the tried notes in their clip, whose copies keep theirs.
+priv fn with_tried(p: Project, lists: Vec<NoteList>, tried: Option<(u32, Vec<notes.Note>)>) -> (Project, Vec<NoteList>) {
+    let (out, all) = (p.clone(), lists.clone())
+    if tried is .Some(t) && clip_index(out, t.0) is .Some(i) {
+        // Lists are in order of id, and none reaches this one.
+        all.push(NoteList { id: std.u32.MAX, notes: t.1.clone() })
+        out.clips[i].sample = std.u32.MAX
+    }
+    (out, all)
 }
 
 // How far a clip may reach into its source, in the source's unit. `.None` if there is no such source.
@@ -184,7 +217,7 @@ priv fn trim_notes(mut s: Session) {
     sweep(mut s)
     while s.undos.len() > 1 {
         let held: u64 = 0
-        for x in s.lists { held += x.notes.len() }
+        for x in s.lists { held += x.notes.len() + x.wheels.size() }
         if held <= MAX_HISTORY_NOTES { return }
         s.undos.drop_front(1)
         sweep(mut s)
@@ -270,7 +303,7 @@ priv fn save_lists(s: Session) -> Vec<SavedList> {
         for n in s.lists[k].notes {
             for x in [n.start, n.length, n.pitch.to_f64(), n.velocity, flag(n.mute)] { words.push(x) }
         }
-        saved.push(SavedList { id: s.lists[k].id, notes: words })
+        saved.push(SavedList { id: s.lists[k].id, notes: words, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation) })
     }
     saved
 }
@@ -290,7 +323,7 @@ priv fn load_lists(saved: Vec<SavedList>) -> Vec<NoteList> fails { LoadError } {
         }
         // Tidying notes that are in order and do not overlap changes nothing.
         check(if tidy(xs) is .Some(clean) { clean == xs } else { false }, "invalid notes")?
-        lists.push(NoteList { id: x.id, notes: xs })
+        lists.push(NoteList { id: x.id, notes: xs, wheels: load_wheels(x)? })
     }
     lists.sort_by { a, b => a.id.cmp(b.id) }
     lists

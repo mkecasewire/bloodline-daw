@@ -1,0 +1,50 @@
+/// Pedal, bend and modulation in MIDI files.
+namespace app;
+
+priv fn turned(name: u8, xs: [(f64, u8)]) -> Vec<midi.Control> { [midi.Control { beat: x.0, number: name, value: x.1 } for x in xs] }
+
+priv fn show_curve(xs: [session.Point]) -> str { std.text.join([ "${short_number(x.beat, 2)}=${short_number(x.value, 2)}" for x in xs], " ") }
+
+test "a file's pedal, bends and modulation are kept, and come out and in again the same" {
+    let one = part("Lead", 0, [(4.0, 1.0, 60), (4.5, 0.5, 64), (6.0, 0.5, 60), (7.0, 0.5, 67)])
+    one.controls = turned(64, [(4.25, 127), (6.75, 0)])
+    one.controls.append_copy(turned(1, [(6.0, 127), (7.0, 0)]))
+    one.bends = [midi.Bend { beat: 4.0 + i.to_f64() / 64.0, value: (8192 + i * 128 - if i == 64 { 1 } else { 0 }).to_u16() } for i in 0..65u64]
+    one.bends.push(midi.Bend { beat: 6.0, value: 8192 })
+    let r = Rig.empty()
+    assert r.m.import_midi("lead", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
+    assert r.m.notice == "Imported 1 part from lead at 120 BPM." || r.m.notice.contains("Left out: its tempo") || !r.m.notice.contains("pedal")
+    assert !r.m.notice.contains("bends") && !r.m.notice.contains("controllers")
+    let clip = r.m.song.project().clips[0].clone()
+    let w = r.m.song.placed_wheels(clip)
+    assert show_curve(w.bend) == "4=0 5=1 6=1 6=0 8=0" && show_curve(w.modulation) == "4=0 6=0 6=1 7=1 7=0 8=0"
+    // The pedal holds the first C until it is struck again, and the others until 6.75.
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert exported(r.m) == ["Lead 0 60:4+2@100 64:4.5+2.25@100 60:6+0.75@100 67:7+0.5@100"]
+    let file = r.m.midi_file.clone()
+    let again = Rig.empty()
+    assert again.m.import_midi("again", file, -1.0, -1.0)
+    let back = again.m.song.placed_wheels(again.m.song.project().clips[0].clone())
+    for beat in 0..80u64 {
+        let at = 4.0 + beat.to_f64() / 20.0 + 0.01
+        let (a, b) = (session.Lane { target: 0, param: 0, points: w.bend.clone() }, session.Lane { target: 0, param: 0, points: back.bend.clone() })
+        assert (a.value_at(at) - b.value_at(at)).abs() < 0.02
+    }
+    assert show_curve(back.modulation) == show_curve(w.modulation)
+}
+
+test "a pedal that never comes up holds to the last key, and the file's own bend range counts" {
+    let one = part("Lead", 0, [(0.0, 1.0, 60), (2.0, 1.0, 64)])
+    one.controls = turned(64, [(0.5, 127)])
+    // A range of 12 semitones: a sixth of the way is all that fits.
+    one.controls.append_copy(turned(101, [(0.0, 0)]))
+    one.controls.append_copy(turned(100, [(0.0, 0)]))
+    one.controls.append_copy(turned(6, [(0.0, 12)]))
+    one.bends = [midi.Bend { beat: 0.0, value: 8192 - 683 }, midi.Bend { beat: 2.0, value: 16383 }]
+    let r = Rig.empty()
+    assert r.m.import_midi("wide", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
+    assert r.m.notice.contains("Left out:") && r.m.notice.contains("what bends go beyond two semitones") && !r.m.notice.contains("controllers")
+    let id = r.m.song.project().clips[0].id
+    assert [n.length for n in r.m.song.clip_notes(id) ?? []] == [3.0, 1.0]
+    assert show_curve(r.m.song.placed_wheels(r.m.song.project().clips[0].clone()).bend) == "0=-0.5 2=-0.5 2=1 4=1"
+}

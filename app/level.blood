@@ -1,0 +1,98 @@
+/// The level line over the waveform of selected audio clips: what is under the pointer, dragging and drawing.
+namespace app
+
+priv const DOT_PX: f64 = 6.0
+priv const LINE_PX: f64 = 4.0
+priv const DOT_SIZE: f64 = 7.0
+// How close to 0 dB a dragged point jumps to it.
+priv const UNITY_PX: f64 = 3.0
+
+/// Whether the level line of a clip shows.
+pub fn Model.shows_level(m: Model, c: session.Clip) -> bool {
+    m.level_lines && m.is_picked(c.id) && !m.is_folded(c.track) && !m.has_notes(c)
+}
+
+// The height of a waveform in the lanes. The scale is linear, so 0 dB is its middle.
+priv fn wave_h(m: Model, track: u32) -> f64 { std.f64.max(1.0, m.height(track) - 1.0 - CLIP_HEAD_H) }
+
+// From the top of the waveform.
+priv fn level_y(level: f64, tall: f64) -> f64 { (1.0 - level / session.MAX_LEVEL) * tall }
+
+/// What of the level line is at an x of the timeline and a y from the clip's top: a point, or with `line` the line between them.
+pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Option<Grab> {
+    if !m.shows_level(c) { return .None }
+    let tall = wave_h(m, c.track)
+    let down = y - CLIP_HEAD_H
+    if line {
+        let level = c.level_at(c.offset + c.inside(m.beat_at(x + TIMELINE_X), m.bpm()))
+        return if std.f64.abs(down - level_y(level, tall)) <= LINE_PX { .Some(.AddLevel { clip: c.id }) } else { .None }
+    }
+    let best: Option<Grab> = .None
+    let least = DOT_PX
+    for i in 0..c.line.len() {
+        let (at, level) = (c.line[i].at - c.offset, c.line[i].level)
+        if at < 0.0 || at > c.dur { continue }
+        let far = std.f64.max(std.f64.abs(x - m.x_of(c.beat_at(at, m.bpm()))), std.f64.abs(down - level_y(level, tall)))
+        if far <= least {
+            least = far
+            best = .Some(.Level { clip: c.id, point: i })
+        }
+    }
+    best
+}
+
+// Adds a point where the line was pressed.
+priv fn add_dot(mut m: Model, c: session.Clip, beat: f64) -> Option<u64> {
+    let at = c.offset + c.inside(beat, m.bpm())
+    let made = m.song.add_level_point(c.id, at, c.level_at(at))
+    if made.is_none() && c.line.len() >= session.MAX_LEVEL_POINTS { m.notice = "A clip can have ${session.MAX_LEVEL_POINTS} points. Double-click one to remove it." }
+    made
+}
+
+// Moves a point of `c`, the clip as it was at the press, by beats and by pixels down.
+priv fn drag_level(mut m: Model, c: session.Clip, point: Option<u64>, from: f64, by: f64, down: f64, free: bool) {
+    let found = if point.is_some() { point } else { add_dot(mut m, c, from) }
+    let .Some(k) = found else { return }
+    let .Some(now) = m.song.clip(c.id) else { return }
+    if k >= now.line.len() { return }
+    let old = now.line[k]
+    let tall = wave_h(m, c.track)
+    let level = old.level - down / tall * session.MAX_LEVEL
+    if !free && std.f64.abs(level - 1.0) / session.MAX_LEVEL * tall < UNITY_PX { level = 1.0 }
+    let _ = m.song.move_level_point(c.id, k, old.at + c.inside(c.start + by, m.bpm()), level)
+}
+
+/// What the status bar says about a point.
+pub fn Model.level_hint(m: Model, clip: u32, point: u64) -> str {
+    let level = if m.song.clip(clip) is .Some(c) && point < c.line.len() { gain_text(c.line[point].level) } else { "" }
+    "$level here. Drag to shape the level, double-click to remove the point. Alt lets it stop close to 0 dB."
+}
+
+/// Adds the segments of a clip's level line to `lines`, and paints its points. `y` is the clip's top.
+pub fn paint_level(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, mut lines: Vec<(f64, f64, f64, f64)>) {
+    let bpm = m.bpm()
+    let tall = wave_h(m, c.track)
+    let top = y + CLIP_HEAD_H
+    let ax = m.x_of(c.start)
+    let ay = top + level_y(c.level_at(c.offset), tall)
+    let dots: Vec<(f64, f64)> = []
+    for p in c.line {
+        if p.at < c.offset || p.at > c.offset + c.dur { continue }
+        let (x, py) = (m.x_of(c.beat_at(p.at - c.offset, bpm)), top + level_y(p.level, tall))
+        lines.push((ax, ay, x, py))
+        dots.push((x, py))
+        ax = x
+        ay = py
+    }
+    lines.push((ax, ay, m.x_of(c.end(bpm)), top + level_y(c.level_at(c.offset + c.dur), tall)))
+    for (x, py) in dots { grip(mut v, std.f64.round(x - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
+}
+
+/// Puts the result of a clip tool into its clip, as one undo step. Reverse turns the level line with the sound.
+pub fn take_result(mut m: Model, clip: u32, sample: u32, offset: f64, dur: f64) -> bool {
+    m.song.begin()
+    if !m.song.replace_audio(clip, sample, offset, dur) { m.song.cancel(); return false }
+    if m.tool.request.contains("\"edit\":\"Reverse\"") { let _ = m.song.turn_line(clip) }
+    m.song.commit()
+    true
+}

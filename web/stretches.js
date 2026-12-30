@@ -13,7 +13,8 @@ function startWorker(question) {
 
 /**
  * `app` has `ready()`, the ids of the stretched audio in the project, `next()`, what to make now as
- * `{ id, sample, speed, semitones }` or a false value, `done(id, frames)` and `drop(id)`. `wasm()` resolves to the bytes of the
+ * `{ id, sample, speed, semitones, from, dur }` or a false value, where `dur` seconds from `from` are to repeat without
+ * a seam, or the whole recording is meant if `dur` is 0, `done(id, frames)` and `drop(id)`. `wasm()` resolves to the bytes of the
  * engine. `work(question)` returns `{ answer, stop }`.
  */
 export function createStretches({ app, store, audio, wasm, report, work = startWorker, later = setTimeout }) {
