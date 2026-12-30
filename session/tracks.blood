@@ -2,54 +2,70 @@
 namespace session
 
 /// Adds a track at the bottom with the next palette colour. `.None` for a blank name or a full project.
-pub fn Session.add_track(mut s: Session, name: str) -> Option<u32> {
+pub fn Session.add_track(mut s: Session, name: str) -> Option<u32> { add(mut s, name, TRACK) }
+
+priv fn add(mut s: Session, name: str, kind: u32) -> Option<u32> {
     let .Some(clean) = clean_name(name) else { return .None }
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let colour = (s.p.tracks.len() % PALETTE_SIZE.to_u64()).to_u32()
-    s.p.tracks.push(Track { id, name: clean, colour, gain: 1.0, pan: 0.0, mute: false, solo: false })
+    s.p.tracks.push(Track { id, name: clean, colour, gain: 1.0, pan: 0.0, mute: false, solo: false, kind })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Copies a track and its clips to a new track just below it.
+/// Copies a track with its clips, cells, sends, devices and automation to just below it. The copy of a group holds copies of its members.
+/// The copy of a return has no sends to it.
 pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
-    let .Some(i) = track_index(s.p, id) else { return .None }
+    let .Some(top) = track_index(s.p, id) else { return .None }
     let before = s.p.clone()
-    let new_track = new_id(mut s.p)
-    s.p.tracks.insert(i + 1, Track { id: new_track, ..s.p.tracks[i].clone() }) catch { NotFound { .. } => return .None }
-    let copies = [c.clone() for c in s.p.clips if c.track == id]
-    for c in mut copies {
-        c.id = new_id(mut s.p)
-        c.track = new_track
+    let old = family(s.p, id)
+    let new = [new_id(mut s.p) for _ in old]
+    let last = top
+    let copies: Vec<Track> = []
+    for i in top..s.p.tracks.len() {
+        let .Some(k) = old.find_index({ x => x == s.p.tracks[i].id }) else { continue }
+        last = i
+        let t = s.p.tracks[i].clone()
+        t.id = new[k]
+        if old.find_index({ x => x == t.group }) is .Some(g) { t.group = new[g] }
+        renew_parts(mut s.p, mut t)
+        copies.push(move t)
     }
-    s.p.clips.append_move(move copies)
-    if finish(mut s, move before) { .Some(new_track) } else { .None }
+    for t in move copies {
+        last += 1
+        s.p.tracks.insert(last, move t) catch { NotFound { .. } => return .None }
+    }
+    let clips: Vec<Clip> = []
+    for c in s.p.clips {
+        if old.find_index({ x => x == c.track }) is .Some(k) { clips.push(Clip { track: new[k], ..c.clone() }) }
+    }
+    for c in mut clips { c.id = new_id(mut s.p) }
+    s.p.clips.append_move(move clips)
+    copy_columns(mut s.p, old, new)
+    if finish(mut s, move before) { .Some(new[0]) } else { .None }
 }
 
-/// Deletes a track and its clips.
+/// Deletes a track with its clips and cells, a group with its members, or a return with every send to it.
+/// False while the track, or one inside the group, is being recorded.
 pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
     if track_index(s.p, id).is_none() { return false }
+    let gone = family(s.p, id)
+    if s.take is .Some(t) && gone.view_of().any({ x => t.covers(x) }) { return false }
     let before = s.p.clone()
-    s.p.tracks.retain { t => t.id != id }
-    s.p.clips.retain { c => c.track != id }
+    s.p.tracks.retain { t => !has(gone, t.id) }
+    s.p.clips.retain { c => !has(gone, c.track) }
+    s.p.cells.retain { c => !has(gone, c.track) }
+    for t in mut s.p.tracks { t.sends.retain { x => x.to != id } }
     finish(mut s, move before)
 }
 
-/// Moves a track to position `to` in the list, clamped to the last one.
+/// Moves a track to position `to` in the list, clamped to the last one and to below the group it is in.
+/// A group takes its members along, and `to` counts without them.
 pub fn Session.reorder_track(mut s: Session, id: u32, to: u64) -> bool {
-    let .Some(i) = track_index(s.p, id) else { return false }
+    if track_index(s.p, id).is_none() { return false }
     let before = s.p.clone()
-    let end = std.num.min(to, s.p.tracks.len() - 1)
-    // Neighbour swaps keep the order of the others.
-    let at = i
-    while at < end {
-        s.p.tracks.swap(at, at + 1)
-        at += 1
-    }
-    while at > end {
-        s.p.tracks.swap(at, at - 1)
-        at -= 1
-    }
+    let moved = family(s.p, id)
+    move_family(mut s.p, moved, to)
     finish(mut s, move before)
 }
 
@@ -86,7 +102,8 @@ pub fn Session.set_track_mute(mut s: Session, id: u32, on: bool) -> bool {
     edit_track(mut s, id) { mut t => t.mute = on }
 }
 
-/// Solos or unsolos a track. Other tracks keep their solo state.
+/// Solos or unsolos a track. Other tracks keep their solo state. False for a return.
 pub fn Session.set_track_solo(mut s: Session, id: u32, on: bool) -> bool {
+    if kind_of(s.p, id) == .Some(RETURN) { return false }
     edit_track(mut s, id) { mut t => t.solo = on }
 }

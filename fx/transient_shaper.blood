@@ -1,0 +1,138 @@
+/// Stereo-linked transient shaper using a cascaded 3-envelope SPL differential detector.
+///
+/// A fast peak envelope tracks the audio level and removes carrier oscillation; a slower-attack envelope lags behind
+/// it during onsets (`att_diff = max(0, db(fast) - db(slow_att))`), and a slower-release envelope holds above it
+/// during decays (`sus_diff = max(0, db(slow_sus) - db(fast))`). Because the two slow envelopes follow the fast
+/// envelope, all three converge on steady tones (giving ~0 dB gain change) while keeping attack and sustain orthogonal
+/// across sample rates.
+///
+/// `audio.TransientShaper` hardcodes 48 kHz coefficients, applies unsmoothed parameter jumps, overflows on extreme
+/// inputs, has a narrow gain range and uses a non-zero neutral point.
+namespace fx
+
+priv const TS_ATTACK: u64 = catalog.TS_ATTACK
+priv const TS_SUSTAIN: u64 = catalog.TS_SUSTAIN
+
+priv const TS_FAST_ATTACK_MS: f64 = 1.0
+priv const TS_FAST_RELEASE_MS: f64 = 35.0
+priv const TS_SLOW_ATTACK_MS: f64 = 15.0
+priv const TS_SLOW_RELEASE_MS: f64 = 200.0
+priv const TS_GAIN_SMOOTH_MS: f64 = 1.0
+/// -100 dB detector floor so silence produces zero differential and never pumps noise.
+priv const TS_FLOOR: f64 = 1.0e-5
+priv const TS_DIFF_MAX_DB: f64 = 24.0
+priv const TS_SENSITIVITY: f64 = 0.75
+priv const TS_GAIN_MIN_DB: f64 = -24.0
+priv const TS_GAIN_MAX_DB: f64 = 18.0
+
+priv struct TransientShaper {
+    rate: f64
+    frame: u64 = 0
+    /// Attack and sustain amounts in -1..=1.
+    attack: Glide
+    sustain: Glide
+    /// Sample-rate-independent one-pole decay coefficients.
+    c_fast_att: f64
+    c_fast_rel: f64
+    c_slow_att: f64
+    c_slow_rel: f64
+    c_gain_smooth: f64
+    /// Cascaded 3-envelope detector states and smoothed gain in dB.
+    env_fast: f64 = 0.0
+    env_slow_att: f64 = 0.0
+    env_slow_sus: f64 = 0.0
+    smooth_gain_db: f64 = 0.0
+}
+
+@inline
+priv fn ts_follow(env: f64, target: f64, c_att: f64, c_rel: f64) -> f64 {
+    let c = if target > env { c_att } else { c_rel }
+    target + c * (env - target)
+}
+
+@inline
+priv fn ts_level_db(env: f64) -> f64 {
+    20.0 * std.f64.log10(std.num.max(env, TS_FLOOR))
+}
+
+priv fn new_transient_shaper(rate: f64) -> TransientShaper {
+    TransientShaper {
+        rate
+        attack: Glide {}
+        sustain: Glide {}
+        c_fast_att: decay_of(TS_FAST_ATTACK_MS, rate)
+        c_fast_rel: decay_of(TS_FAST_RELEASE_MS, rate)
+        c_slow_att: decay_of(TS_SLOW_ATTACK_MS, rate)
+        c_slow_rel: decay_of(TS_SLOW_RELEASE_MS, rate)
+        c_gain_smooth: decay_of(TS_GAIN_SMOOTH_MS, rate)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn transient_shaper_set(mut u: TransientShaper, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.TS_ATTACK => glide_to(mut u.attack, value / 100.0, n)
+        _ => glide_to(mut u.sustain, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn transient_shaper_reset(mut u: TransientShaper) {
+    glide_to(mut u.attack, u.attack.target, 0)
+    glide_to(mut u.sustain, u.sustain.target, 0)
+    u.env_fast = 0.0
+    u.env_slow_att = 0.0
+    u.env_slow_sus = 0.0
+    u.smooth_gain_db = 0.0
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn transient_shaper_process(mut u: TransientShaper, mut left: [f32], mut right: [f32]) {
+    let limit = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let att_amt = glide_next(mut u.attack)
+        let sus_amt = glide_next(mut u.sustain)
+        let l = left[i]
+        let r = right[i]
+        let x = std.num.max(within(l, LOUDEST).abs(), within(r, LOUDEST).abs()).to_f64()
+        u.env_fast = ts_follow(u.env_fast, x, u.c_fast_att, u.c_fast_rel)
+        u.env_slow_att = ts_follow(u.env_slow_att, u.env_fast, u.c_slow_att, u.c_fast_rel)
+        u.env_slow_sus = ts_follow(u.env_slow_sus, u.env_fast, u.c_fast_att, u.c_slow_rel)
+
+        let neutral_now = att_amt == 0.0 && sus_amt == 0.0 && u.attack.left == 0 && u.sustain.left == 0
+        if !(neutral_now && u.smooth_gain_db == 0.0) {
+            let gain_db: f64 = if att_amt == 0.0 && sus_amt == 0.0 {
+                0.0
+            } else {
+                let db_fast = ts_level_db(u.env_fast)
+                let db_slow_att = ts_level_db(u.env_slow_att)
+                let db_slow_sus = ts_level_db(u.env_slow_sus)
+                let att_diff = std.num.clamp(db_fast - db_slow_att, 0.0, TS_DIFF_MAX_DB)
+                let sus_diff = std.num.clamp(db_slow_sus - db_fast, 0.0, TS_DIFF_MAX_DB)
+                std.num.clamp(
+                    (att_amt * att_diff + sus_amt * sus_diff) * TS_SENSITIVITY,
+                    TS_GAIN_MIN_DB,
+                    TS_GAIN_MAX_DB,
+                )
+            }
+            u.smooth_gain_db = gain_db + u.c_gain_smooth * (u.smooth_gain_db - gain_db)
+            if neutral_now && std.f64.abs(u.smooth_gain_db) < 1.0e-9 {
+                u.smooth_gain_db = 0.0
+            } else {
+                let g = db_to_gain(u.smooth_gain_db)
+                left[i] = std.num.clamp(l.to_f64() * g, -limit, limit).to_f32()
+                right[i] = std.num.clamp(r.to_f64() * g, -limit, limit).to_f32()
+            }
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            u.env_fast = settle_f64(u.env_fast)
+            u.env_slow_att = settle_f64(u.env_slow_att)
+            u.env_slow_sus = settle_f64(u.env_slow_sus)
+            u.smooth_gain_db = settle_f64(u.smooth_gain_db)
+        }
+    }
+}

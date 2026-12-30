@@ -1,0 +1,117 @@
+/// Tests for VST3 effects in the project and what the engine plays in their place.
+namespace session
+
+priv const ID: str = "72C4DB717A4D459AB97E51745D84B39D"
+
+priv fn planned(s: Session) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.plan(0.0, mut none[..]), 0.0)
+    let _ = s.plan(0.0, mut out)
+    out
+}
+
+priv fn input_of(s: Session, device: u32) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.plugin_input(device, mut none[..]), 0.0)
+    let _ = s.plugin_input(device, mut out)
+    out
+}
+
+// The kinds of the devices in a plan.
+priv fn plan_kinds(w: [f64]) -> Vec<f64> {
+    let at = 20 + 6 * w[8].to_u64()
+    [w[at + 6 * i + 3] for i in 0..w[9].to_u64()]
+}
+
+// Track and sample of each clip in a plan.
+priv fn plan_clips(w: [f64]) -> Vec<(f64, f64)> {
+    let at = 20 + 6 * w[8].to_u64() + 6 * w[9].to_u64() + w[10].to_u64() + w[11].to_u64() + 4 * w[12].to_u64()
+    [(w[at + 9 * i], w[at + 9 * i + 1]) for i in 0..w[15].to_u64()]
+}
+
+// Equaliser, plugin, delay, plugin and reverb on track 1.
+priv fn plugged() -> (Session, u32, u32) {
+    let s = fixture()
+    assert s.add_clip(1, 1, 0.0).is_some() && s.add_clip(1, 1, 10.0).is_some() && s.add_clip(2, 1, 0.0).is_some()
+    s.add_effect(1, catalog.EQUALISER, 99)
+    let a = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    s.add_effect(1, catalog.DELAY, 99)
+    let b = s.add_plugin(1, ID, "Pro-C 2", "FabFilter", 99) ?? 0
+    s.add_effect(1, catalog.REVERB, 99)
+    assert a != 0 && b != 0
+    (s, a, b)
+}
+
+test "a track plays without its plugins until their sound is there" {
+    let (s, a, b) = plugged()
+    let eq = catalog.EQUALISER.to_f64()
+    let delay = catalog.DELAY.to_f64()
+    let reverb = catalog.REVERB.to_f64()
+    let dry = planned(s)
+    assert plan_kinds(dry) == [eq, delay, reverb]
+    let clips = plan_clips(dry)
+    let own = [c for c in clips if c.0 == 0.0].len()
+    assert own > 0
+    // The sound of the first stands in for the clips and the equaliser, that of the second for the delay too.
+    assert s.set_render(a, FIRST_RENDER + 5, 9.0)
+    let one = planned(s)
+    assert plan_kinds(one) == [delay, reverb] && one[13] != dry[13]
+    assert [c for c in plan_clips(one) if c.0 == 0.0] == [(0.0, FIRST_RENDER.to_f64() + 5.0)]
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
+    let both = planned(s)
+    assert plan_kinds(both) == [reverb] && both[15] == dry[15] - own.to_f64() + 1.0
+    // The same again changes nothing.
+    let rev = s.revision()
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0) && s.revision() == rev
+    // Switched off, it leaves the plan at once.
+    assert s.set_device_on(b, false) && plan_kinds(planned(s)) == [delay, reverb]
+    assert s.set_render(a, 0, 0.0) && planned(s)[15] == dry[15]
+}
+
+test "what goes into a plugin is its track alone, up to there" {
+    let (s, a, b) = plugged()
+    s.set_track_gain(1, 0.25)
+    let first = input_of(s, a)
+    assert first[8] == 1.0 && first[21] == 1.0 && plan_kinds(first) == [catalog.EQUALISER.to_f64()]
+    assert plan_clips(first) == [(0.0, c.sample.to_f64()) for c in s.project().clips if c.track == 1]
+    let second = input_of(s, b)
+    assert plan_kinds(second) == [catalog.DELAY.to_f64()] && plan_clips(second) == [(0.0, FIRST_RENDER.to_f64())]
+    // The first one switched off is passed over.
+    assert s.set_device_on(a, false) && plan_kinds(input_of(s, b)) == [catalog.EQUALISER.to_f64(), catalog.DELAY.to_f64()]
+    assert input_of(s, a).is_empty() && input_of(s, 99).is_empty()
+}
+
+test "settings of a plugin are kept, undone and saved" {
+    let (s, a, _) = plugged()
+    let list = s.plugin_list()
+    assert s.set_plugin_state(a, "QUJD") && s.plugin_list() != list
+    assert s.undo() && s.plugin_list() == list && s.redo()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.device(a) is .Some(d) && d.kind == PLUGIN && d.plugin is .Some(x)
+        && x.state == "QUJD" && x.name == "Pro-Q 3" && x.vendor == "FabFilter"
+    assert copy.plugin_list() == s.plugin_list()
+}
+
+test "plugins that make no sense are refused" {
+    let (s, a, _) = plugged()
+    let group = s.add_group("G") ?? 0
+    let rev = s.revision()
+    assert s.add_plugin(0, ID, "A", "", 0).is_none() && s.add_plugin(group, ID, "A", "", 0).is_none()
+    assert s.add_plugin(1, "", "A", "", 0).is_none() && s.add_plugin(1, "1 2", "A", "", 0).is_none()
+    assert s.copy_effect(a, 0, 0).is_none() && s.copy_effect(a, group, 0).is_none()
+    assert !s.set_plugin_state(a, "no base64") && !s.set_plugin_state(1, "QUJD") && !s.set_plugin_state(a, "QUJD".repeat(1100000))
+    assert !s.set_render(a, 5, 1.0) && !s.set_render(a, FIRST_RENDER, std.f64.NAN) && !s.set_render(99, FIRST_RENDER, 1.0)
+    assert s.revision() == rev
+    assert load_reason(mut s, s.save().replace(ID, "../plugin")) == "invalid plugin"
+}
+
+test "a file from before plugins still opens" {
+    let s = fixture()
+    s.add_effect(1, catalog.DELAY, 0)
+    let good = s.save()
+    let old = good.replace("\"version\":8", "\"version\":5").replace(",\"plugin\":null", "")
+    assert old.len() < good.len() - 10
+    s.load(std.bytes.of_str(old))?
+    assert s.save() == good
+}
