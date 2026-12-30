@@ -1,0 +1,575 @@
+/// Worn tape and vinyl: the faults of old machines, each with an amount, and a halt like that of a record.
+///
+/// In order: a delay line whose reading place moves (wow, flutter, stop), a curve, loss of bass and treble, the steps of a
+/// cheap sampler, dropouts, noise, and left and right closer together.
+///
+/// - Wow and flutter are sines in the delay. A delay of `d * (1 - cos)` that turns `f` times a second bends the pitch by
+///   `2 pi f d`, so the depth in cents gives `d`. Without them the delay is 0, and nothing is late.
+/// - The curve is `x / sqrt(1 + x^2)`. Its integral is `sqrt(1 + x^2)`, and the slope of the integral between two frames, which is
+///   the curve without most of what folds back, comes to `(a + b) / (sqrt(1 + a^2) + sqrt(1 + b^2))`: no division by a small
+///   number. Only the difference from a straight line goes this way, so quiet sounds pass as they are.
+/// - Stop: the reading place falls behind while the speed drops, and again while it rises. Then it crosses over to the present
+///   sound, so the track is with the song again. The level goes with the speed, as in a needle or a tape head.
+/// - Noise comes from a counter that begins at a seed after every reset, and takes the same steps whatever is set.
+namespace fx
+
+priv const WORN_KIND: u64 = catalog.WORN_KIND
+priv const WORN_WEAR: u64 = catalog.WORN_WEAR
+priv const WORN_WOW: u64 = catalog.WORN_WOW
+priv const WORN_FLUTTER: u64 = catalog.WORN_FLUTTER
+priv const WORN_SATURATION: u64 = catalog.WORN_SATURATION
+priv const WORN_HIGHS: u64 = catalog.WORN_HIGHS
+priv const WORN_CRACKLE: u64 = catalog.WORN_CRACKLE
+priv const WORN_HISS: u64 = catalog.WORN_HISS
+priv const WORN_STOP: u64 = catalog.WORN_STOP
+priv const WORN_STOP_TIME: u64 = catalog.WORN_STOP_TIME
+priv const WORN_HUM: u64 = catalog.WORN_HUM
+priv const WORN_DROPOUTS: u64 = catalog.WORN_DROPOUTS
+priv const WORN_NARROW: u64 = catalog.WORN_NARROW
+priv const WORN_FOLLOW: u64 = catalog.WORN_FOLLOW
+priv const WORN_MIX: u64 = catalog.WORN_MIX
+
+/// What makes one kind differ from the others. Amounts are those at 100 %.
+priv struct WornMake {
+    /// The steepest gain into the curve, and how far off its middle the sound lies, in the level of the sound.
+    drive: f64
+    bias: f64
+    /// What is left of the range, in Hz.
+    low: f64
+    high: f64
+    /// Turns per second.
+    wow: f64
+    flutter: f64
+    /// Average level in dB, and where its treble ends in Hz.
+    hiss: f64
+    hiss_hz: f64
+    /// Clicks per second, the loudest in dB, and how long one takes to fade in seconds.
+    clicks: f64
+    click: f64
+    click_s: f64
+    /// The level of a scratch at the same place of every turn, beside the loudest click.
+    scratch: f64
+    /// Average level in dB, and the overtones beside 50 Hz.
+    hum: f64
+    hum2: f64
+    hum3: f64
+    /// Dropouts per second, how long one is and how long it takes to come and go, in seconds.
+    drops: f64
+    drop_s: f64
+    drop_edge_s: f64
+    /// Whether the sound is held in steps.
+    steps: f64
+}
+
+priv const WORN_MAKES: [WornMake; 5] = [
+    // Studio tape.
+    WornMake {
+        drive: 3.0, bias: 0.0, low: 28.0, high: 4000.0, wow: 0.8, flutter: 9.0, hiss: -42.0, hiss_hz: 9000.0
+        clicks: 3.0, click: -34.0, click_s: 0.0005, scratch: 0.0, hum: -46.0, hum2: 0.3, hum3: 0.3
+        drops: 1.5, drop_s: 0.06, drop_edge_s: 0.01, steps: 0.0
+    }
+    // Cassette.
+    WornMake {
+        drive: 5.0, bias: 0.04, low: 50.0, high: 2500.0, wow: 1.2, flutter: 7.0, hiss: -36.0, hiss_hz: 6500.0
+        clicks: 5.0, click: -32.0, click_s: 0.0008, scratch: 0.0, hum: -44.0, hum2: 0.3, hum3: 0.2
+        drops: 2.5, drop_s: 0.12, drop_edge_s: 0.02, steps: 0.0
+    }
+    // Vinyl at 33 1/3 turns a minute.
+    WornMake {
+        drive: 2.0, bias: 0.12, low: 35.0, high: 3000.0, wow: 0.5555555555555556, flutter: 5.0, hiss: -44.0, hiss_hz: 4500.0
+        clicks: 25.0, click: -16.0, click_s: 0.0003, scratch: 0.8, hum: -38.0, hum2: 0.2, hum3: 0.1
+        drops: 0.8, drop_s: 0.03, drop_edge_s: 0.005, steps: 0.0
+    }
+    // Old radio: static instead of clicks, and a signal that comes and goes.
+    WornMake {
+        drive: 8.0, bias: 0.1, low: 350.0, high: 1800.0, wow: 0.5, flutter: 11.0, hiss: -34.0, hiss_hz: 3000.0
+        clicks: 12.0, click: -22.0, click_s: 0.004, scratch: 0.0, hum: -40.0, hum2: 0.8, hum3: 0.5
+        drops: 0.5, drop_s: 1.2, drop_edge_s: 0.4, steps: 0.0
+    }
+    // Cheap sampler.
+    WornMake {
+        drive: 2.0, bias: 0.0, low: 30.0, high: 2000.0, wow: 1.0, flutter: 6.0, hiss: -48.0, hiss_hz: 10000.0
+        clicks: 8.0, click: -28.0, click_s: 0.0001, scratch: 0.0, hum: -52.0, hum2: 0.2, hum3: 0.4
+        drops: 4.0, drop_s: 0.025, drop_edge_s: 0.004, steps: 1.0
+    }
+]
+
+/// The curve leaves a sound of this level as loud as it was.
+priv const WORN_REFERENCE: f64 = 0.25
+/// Where the range ends without any wear, in Hz.
+priv const WORN_LOWEST: f64 = 8.0
+priv const WORN_HIGHEST: f64 = 20_000.0
+priv const WORN_Q: f64 = 0.7071067811865476
+/// Bits of the cheap sampler, and how many of them its saturation takes.
+priv const WORN_BITS: f64 = 12.0
+priv const WORN_FEWER_BITS: f64 = 6.0
+/// Time for the depth and pace of wow and flutter to change. A quick change would be heard as a jump in pitch.
+priv const WORN_DEPTH_S: f64 = 0.5
+/// The reading place falls behind by this much at most, in seconds: a little over half the longest stop.
+priv const WORN_BEHIND_S: f64 = 2.1
+/// Crossing from the late sound to the present one, in seconds.
+priv const WORN_CROSS_S: f64 = 0.05
+priv const WORN_RING_S: f64 = 2.3
+/// Above this level something plays. The noise comes in and goes out within these times, in seconds.
+priv const WORN_HEARD: f64 = 0.001
+priv const WORN_HEARD_FALL_S: f64 = 0.05
+priv const WORN_NOISE_IN_S: f64 = 0.03
+priv const WORN_NOISE_OUT_S: f64 = 0.4
+priv const WORN_HUM_HZ: f64 = 50.0
+/// Filters follow a moving frequency this often, in frames.
+priv const WORN_RETUNE: u64 = 8
+
+priv struct Worn {
+    rate: f64
+    kind: u64 = 0
+    /// The settings as they are shown.
+    wear: f64 = 100.0
+    amounts: [f64; 15]
+    stop: bool = false
+    follow: bool = true
+    /// How much the speed changes in one frame of a stop.
+    brake: f64 = 1.0
+    /// Frames until everything below but wow and flutter has arrived.
+    moving: u64 = 0
+    drive: Glide
+    bias: Glide
+    makeup: Glide
+    low: Glide
+    high: Glide
+    /// How much of the loss of highs is heard, so that none is exactly none.
+    dull: Glide
+    steps: Glide
+    bits: Glide
+    hiss: Glide
+    hiss_pass: Glide
+    clicks: Glide
+    click: Glide
+    scratch: Glide
+    /// The hum and its two overtones.
+    hum: [Glide; 3]
+    drops: Glide
+    drop: Glide
+    narrow: Glide
+    mix: Glide
+    /// Depths in frames and turns per frame.
+    wow: Glide
+    wow_turn: Glide
+    flutter: Glide
+    flutter_turn: Glide
+    left: Vec<f32>
+    right: Vec<f32>
+    mask: u64
+    pos: u64 = 0
+    wow_phase: f64 = 0.0
+    flutter_phase: f64 = 0.0
+    /// 1 when it runs, 0 when it stands.
+    speed: f64 = 1.0
+    /// How far the sound lies behind, in frames, and the same for the place that is being left.
+    behind: f64 = 0.0
+    behind_old: f64 = 0.0
+    crossing: u64 = 0
+    /// The last frame into the curve.
+    last_l: f64 = 0.0
+    last_r: f64 = 0.0
+    lows: [Svf64; 2]
+    highs: [Svf64; 2]
+    held_l: f64 = 0.0
+    held_r: f64 = 0.0
+    hold: f64 = 1.0
+    seed: u64 = 0
+    random: u64 = 0
+    /// Something plays, and how much of the noise is let through.
+    level: f64 = 0.0
+    open: bool = false
+    gate: f64 = 0.0
+    hiss_l: f64 = 0.0
+    hiss_r: f64 = 0.0
+    /// Counts down to the next click and the next dropout, in events.
+    click_due: f64 = 1.0
+    click_l: f64 = 0.0
+    click_r: f64 = 0.0
+    drop_due: f64 = 1.0
+    drop_left: u64 = 0
+    dropped: f64 = 0.0
+    hum_phase: f64 = 0.0
+    frame: u64 = 0
+}
+
+priv fn new_worn(rate: f64) -> Worn {
+    let size = pow2_ring_cap(frames_in(WORN_RING_S, rate) + 8)
+    let u = Worn {
+        rate
+        amounts: [0.0; 15]
+        drive: Glide {}, bias: Glide {}, makeup: Glide {}, low: Glide {}, high: Glide {}, dull: Glide {}, steps: Glide {}, bits: Glide {}
+        hiss: Glide {}, hiss_pass: Glide {}, clicks: Glide {}, click: Glide {}, scratch: Glide {}, hum: [Glide {}; 3], drops: Glide {}
+        drop: Glide {}, narrow: Glide {}, mix: Glide {}
+        wow: Glide {}, wow_turn: Glide {}, flutter: Glide {}, flutter_turn: Glide {}
+        left: Vec.filled(size, 0.0)
+        right: Vec.filled(size, 0.0)
+        mask: size - 1
+        lows: [svf64_new(); 2]
+        highs: [svf64_new(); 2]
+    }
+    worn_aim(mut u, true)
+    worn_begin(mut u)
+    u
+}
+
+/// A number whose bits look random, for every number.
+@inline
+priv fn worn_scatter(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94d049bb133111eb)
+    b ^ (b >> 31)
+}
+
+/// The next 64 random bits.
+@inline
+priv fn worn_next(mut u: Worn) -> u64 {
+    u.random = u.random.wrapping_add(0x9e3779b97f4a7c15)
+    worn_scatter(u.random)
+}
+
+/// 32 random bits as a number from 0 up to 1.
+@inline
+priv fn worn_unit(bits: u64) -> f64 { (bits & 0xffffffff).to_f64() / 4294967296.0 }
+
+/// The wait for the next of many events that do not know of each other, 1 on average.
+priv fn worn_wait(bits: u64) -> f64 { -std.f64.ln(1.0 - worn_unit(bits)) }
+
+/// Noise that differs from that of a device with another seed, from the next reset on or at once if nothing has played.
+priv fn worn_seed(mut u: Worn, seed: u64, fresh: bool) {
+    u.seed = seed
+    if fresh { worn_begin(mut u) }
+}
+
+/// Puts the noise at its beginning.
+priv fn worn_begin(mut u: Worn) {
+    u.random = worn_scatter(u.seed.wrapping_add(1))
+    u.click_due = worn_wait(worn_next(mut u))
+    u.drop_due = worn_wait(worn_next(mut u))
+    // Two tracks do not drift alike either.
+    u.wow_phase = worn_unit(worn_next(mut u))
+    u.flutter_phase = worn_unit(worn_next(mut u))
+    u.hum_phase = 0.0
+}
+
+/// An amount with the wear, 0 to 1.
+priv fn worn_share(u: Worn, index: u64) -> f64 { std.num.min(1.0, u.amounts[index] / 100.0 * u.wear / 100.0) }
+
+/// How far a delay swings to bend the pitch by `cents`, in frames.
+priv fn worn_swing(u: Worn, cents: f64, turns: f64) -> f64 { (std.f64.exp2(cents / 1200.0) - 1.0) * u.rate / (TAU_F64 * turns) }
+
+/// Works out where everything has to go from the settings.
+@budget(max_heap_allocs: 0)
+priv fn worn_aim(mut u: Worn, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    let slow: u64 = if snap { 0 } else { frames_in(WORN_DEPTH_S, u.rate) }
+    let make = WORN_MAKES[u.kind]
+    let wear = std.num.min(1.0, u.wear / 100.0)
+    let bend = worn_share(u, WORN_SATURATION)
+    let drive = bend * make.drive
+    glide_to(mut u.drive, drive, n)
+    glide_to(mut u.bias, make.bias, n)
+    let at = drive * WORN_REFERENCE
+    glide_to(mut u.makeup, std.f64.sqrt(1.0 + at * at), n)
+    exp_glide_to(mut u.low, WORN_LOWEST * std.f64.pow(make.low / WORN_LOWEST, wear), n)
+    let loss = worn_share(u, WORN_HIGHS)
+    exp_glide_to(mut u.high, WORN_HIGHEST * std.f64.pow(make.high / WORN_HIGHEST, loss), n)
+    glide_to(mut u.dull, std.num.min(1.0, 20.0 * loss), n)
+    glide_to(mut u.steps, make.steps * wear, n)
+    glide_to(mut u.bits, WORN_BITS - WORN_FEWER_BITS * bend, n)
+    // Half the setting is a quarter of the level: 12 dB less.
+    let hiss = worn_share(u, WORN_HISS)
+    let pass = 1.0 - std.f64.exp(-TAU_F64 * std.num.min(make.hiss_hz, 0.45 * u.rate) / u.rate)
+    // Evenly spread numbers from -1 to 1 have a power of a third, of which this filter lets `pass / (2 - pass)` through.
+    glide_to(mut u.hiss, hiss * hiss * db_to_gain(make.hiss) * std.f64.sqrt(3.0 * (2.0 - pass) / pass), n)
+    glide_to(mut u.hiss_pass, pass, n)
+    let crackle = worn_share(u, WORN_CRACKLE)
+    glide_to(mut u.clicks, crackle * make.clicks / u.rate, n)
+    glide_to(mut u.click, crackle * db_to_gain(make.click), n)
+    glide_to(mut u.scratch, crackle * db_to_gain(make.click) * make.scratch, n)
+    let hum = worn_share(u, WORN_HUM)
+    let tone = hum * hum * db_to_gain(make.hum) * std.f64.sqrt(2.0 / (1.0 + make.hum2 * make.hum2 + make.hum3 * make.hum3))
+    glide_to(mut u.hum[0], tone, n)
+    glide_to(mut u.hum[1], tone * make.hum2, n)
+    glide_to(mut u.hum[2], tone * make.hum3, n)
+    let drop = worn_share(u, WORN_DROPOUTS)
+    glide_to(mut u.drops, drop * make.drops / u.rate, n)
+    glide_to(mut u.drop, drop, n)
+    glide_to(mut u.narrow, worn_share(u, WORN_NARROW), n)
+    glide_to(mut u.mix, u.amounts[WORN_MIX] / 100.0, n)
+    glide_to(mut u.wow, worn_swing(u, u.amounts[WORN_WOW] * u.wear / 100.0, make.wow), slow)
+    glide_to(mut u.wow_turn, make.wow / u.rate, slow)
+    glide_to(mut u.flutter, worn_swing(u, u.amounts[WORN_FLUTTER] * u.wear / 100.0, make.flutter), slow)
+    glide_to(mut u.flutter_turn, make.flutter / u.rate, slow)
+    u.moving = n
+    if snap { worn_tune(mut u) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn worn_tune(mut u: Worn) {
+    for c in 0..2u64 {
+        svf64_tune(mut u.lows[c], u.rate, u.low.now, WORN_Q)
+        svf64_tune(mut u.highs[c], u.rate, u.high.now, WORN_Q)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn worn_set(mut u: Worn, index: u64, value: f64, snap: bool) {
+    match index {
+        catalog.WORN_KIND => { u.kind = value.to_u64() }
+        catalog.WORN_WEAR => { u.wear = value }
+        catalog.WORN_STOP => {
+            u.stop = value >= 0.5
+            if snap { u.speed = if u.stop { 0.0 } else { 1.0 } }
+            return
+        }
+        catalog.WORN_STOP_TIME => {
+            u.brake = 1.0 / (value * u.rate)
+            return
+        }
+        catalog.WORN_FOLLOW => {
+            u.follow = value >= 0.5
+            return
+        }
+        _ => { u.amounts[index] = value }
+    }
+    worn_aim(mut u, snap)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn worn_reset(mut u: Worn) {
+    std.slice.fill(mut u.left, 0.0)
+    std.slice.fill(mut u.right, 0.0)
+    u.pos = 0
+    u.speed = if u.stop { 0.0 } else { 1.0 }
+    u.behind = 0.0
+    u.behind_old = 0.0
+    u.crossing = 0
+    u.last_l = 0.0
+    u.last_r = 0.0
+    for c in 0..2u64 {
+        svf64_reset(mut u.lows[c])
+        svf64_reset(mut u.highs[c])
+    }
+    u.held_l = 0.0
+    u.held_r = 0.0
+    u.hold = 1.0
+    u.level = 0.0
+    u.open = false
+    u.gate = 0.0
+    u.hiss_l = 0.0
+    u.hiss_r = 0.0
+    u.click_l = 0.0
+    u.click_r = 0.0
+    u.drop_left = 0
+    u.dropped = 0.0
+    u.frame = 0
+    worn_aim(mut u, true)
+    worn_begin(mut u)
+}
+
+/// The sound `late` frames before the last one written, between frames along a curve through four of them.
+@inline
+priv fn worn_read(ring: [f32], pos: u64, mask: u64, late: f64) -> f64 {
+    let whole = late.to_u64()
+    let t = late - whole.to_f64()
+    let at = pos + mask + 1 - whole
+    let y1 = ring[at & mask].to_f64()
+    if t == 0.0 { return y1 }
+    let y2 = ring[(at - 1) & mask].to_f64()
+    // The frame after the last one is not there yet.
+    if whole == 0 { return y1 + t * (y2 - y1) }
+    let y0 = ring[(at + 1) & mask].to_f64()
+    let y3 = ring[(at - 2) & mask].to_f64()
+    let c1 = 0.5 * (y2 - y0)
+    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    ((c3 * t + c2) * t + c1) * t + y1
+}
+
+/// The curve between two frames, with a slope of 1 in the middle, divided by its gain.
+@inline
+priv fn worn_bend(now: f64, before: f64, drive: f64, bias: f64, makeup: f64) -> f64 {
+    let g = drive * drive
+    let (a, b) = (now + bias, before + bias)
+    let rest = std.f64.sqrt(1.0 + g * bias * bias)
+    let bent = ((a + b) / (std.f64.sqrt(1.0 + g * a * a) + std.f64.sqrt(1.0 + g * b * b)) - bias / rest) * rest * rest * rest
+    (now + bent - 0.5 * (now + before)) * makeup
+}
+
+@budget(max_heap_allocs: 0)
+priv fn worn_process(mut u: Worn, mut left: [f32], mut right: [f32]) {
+    let limit = LARGEST_F32.to_f64()
+    let farthest = WORN_BEHIND_S * u.rate
+    let cross = std.num.max(1, frames_in(WORN_CROSS_S, u.rate))
+    let fall = std.f64.exp(-1.0 / (WORN_HEARD_FALL_S * u.rate))
+    let gate_in = 1.0 / (WORN_NOISE_IN_S * u.rate)
+    let gate_out = 1.0 / (WORN_NOISE_OUT_S * u.rate)
+    let make = WORN_MAKES[u.kind]
+    let click_fall = std.f64.exp(-1.0 / (make.click_s * u.rate))
+    let drop_step = 1.0 / (make.drop_edge_s * u.rate)
+    for i in 0..left.len() {
+        if u.moving > 0 {
+            u.moving -= 1
+            let _ = glide_next(mut u.drive)
+            let _ = glide_next(mut u.bias)
+            let _ = glide_next(mut u.makeup)
+            let _ = exp_glide_next(mut u.low)
+            let _ = exp_glide_next(mut u.high)
+            let _ = glide_next(mut u.dull)
+            let _ = glide_next(mut u.steps)
+            let _ = glide_next(mut u.bits)
+            let _ = glide_next(mut u.hiss)
+            let _ = glide_next(mut u.hiss_pass)
+            let _ = glide_next(mut u.clicks)
+            let _ = glide_next(mut u.click)
+            let _ = glide_next(mut u.scratch)
+            for k in 0..3u64 { let _ = glide_next(mut u.hum[k]) }
+            let _ = glide_next(mut u.drops)
+            let _ = glide_next(mut u.drop)
+            let _ = glide_next(mut u.narrow)
+            let _ = glide_next(mut u.mix)
+            if u.moving % WORN_RETUNE == 0 { worn_tune(mut u) }
+        }
+        let l = left[i]
+        let r = right[i]
+        let in_l = within(l, LOUDEST)
+        let in_r = within(r, LOUDEST)
+        u.pos = (u.pos + 1) & u.mask
+        u.left[u.pos] = if in_l.abs() < 1.0e-30 { 0.0 } else { in_l }
+        u.right[u.pos] = if in_r.abs() < 1.0e-30 { 0.0 } else { in_r }
+
+        // The reading place.
+        u.wow_phase += glide_next(mut u.wow_turn)
+        let turned = u.wow_phase >= 1.0
+        if turned { u.wow_phase -= 1.0 }
+        u.flutter_phase += glide_next(mut u.flutter_turn)
+        if u.flutter_phase >= 1.0 { u.flutter_phase -= 1.0 }
+        let wow = glide_next(mut u.wow)
+        let flutter = glide_next(mut u.flutter)
+        let swing = 0.0
+        if wow > 0.0 { swing += wow * (1.0 - std.f64.cos(TAU_F64 * u.wow_phase)) }
+        if flutter > 0.0 { swing += flutter * (1.0 - std.f64.cos(TAU_F64 * u.flutter_phase)) }
+        if u.stop { u.speed = std.num.max(0.0, u.speed - u.brake) } else if u.speed < 1.0 { u.speed = std.num.min(1.0, u.speed + u.brake) }
+        if u.speed == 0.0 {
+            // It starts again with the sound of that moment.
+            u.behind = 0.0
+            u.crossing = 0
+        } else {
+            u.behind += 1.0 - u.speed
+            u.behind_old += 1.0 - u.speed
+            if u.crossing == 0 && ((u.speed == 1.0 && u.behind > 0.0) || u.behind > farthest) {
+                u.crossing = cross
+                u.behind_old = u.behind
+                u.behind = 0.0
+            }
+        }
+        let x_l = worn_read(u.left, u.pos, u.mask, u.behind + swing)
+        let x_r = worn_read(u.right, u.pos, u.mask, u.behind + swing)
+        if u.crossing > 0 {
+            let old = u.crossing.to_f64() / cross.to_f64()
+            x_l += old * (worn_read(u.left, u.pos, u.mask, u.behind_old + swing) - x_l)
+            x_r += old * (worn_read(u.right, u.pos, u.mask, u.behind_old + swing) - x_r)
+            u.crossing -= 1
+        }
+
+        // The curve, then what is lost at both ends.
+        let y_l = worn_bend(x_l, u.last_l, u.drive.now, u.bias.now, u.makeup.now)
+        let y_r = worn_bend(x_r, u.last_r, u.drive.now, u.bias.now, u.makeup.now)
+        u.last_l = x_l
+        u.last_r = x_r
+        y_l = svf64_step(mut u.lows[0], y_l).2
+        y_r = svf64_step(mut u.lows[1], y_r).2
+        let dull_l = svf64_step(mut u.highs[0], y_l).0
+        let dull_r = svf64_step(mut u.highs[1], y_r).0
+        y_l += u.dull.now * (dull_l - y_l)
+        y_r += u.dull.now * (dull_r - y_r)
+        if u.steps.now > 0.0 {
+            // As many steps as the treble that is left needs.
+            if u.hold >= 1.0 - CRUSH_WRAP_EPS {
+                u.held_l = crush_quantize(y_l, u.bits.now)
+                u.held_r = crush_quantize(y_r, u.bits.now)
+                u.hold = std.num.max(0.0, u.hold - 1.0)
+            }
+            u.hold += std.num.min(1.0, 2.0 * u.high.now / u.rate)
+            y_l += u.steps.now * (u.held_l - y_l)
+            y_r += u.steps.now * (u.held_r - y_r)
+        }
+
+        // Dropouts.
+        let dice = worn_next(mut u)
+        u.drop_due -= u.drops.now
+        if u.drop_due <= 0.0 {
+            u.drop_due = worn_wait(dice)
+            u.drop_left = frames_in(make.drop_s * (0.5 + worn_unit(dice >> 32)), u.rate)
+        }
+        if u.drop_left > 0 {
+            u.drop_left -= 1
+            u.dropped = std.num.min(1.0, u.dropped + drop_step)
+        } else if u.dropped > 0.0 { u.dropped = std.num.max(0.0, u.dropped - drop_step) }
+        if u.dropped > 0.0 {
+            let kept = 1.0 - u.drop.now * u.dropped * u.dropped * (3.0 - 2.0 * u.dropped)
+            y_l *= kept
+            y_r *= kept
+        }
+
+        // Noise.
+        u.level = settle_f64(std.num.max(u.level * fall, std.num.max(in_l.abs(), in_r.abs()).to_f64()))
+        u.open = u.level > WORN_HEARD || (u.open && !u.follow)
+        u.gate = if u.open { std.num.min(1.0, u.gate + gate_in) } else { std.num.max(0.0, u.gate - gate_out) }
+        let bits = worn_next(mut u)
+        let n_l = 2.0 * worn_unit(bits) - 1.0
+        let n_r = 2.0 * worn_unit(bits >> 32) - 1.0
+        u.hiss_l += u.hiss_pass.now * (n_l - u.hiss_l)
+        u.hiss_r += u.hiss_pass.now * (n_r - u.hiss_r)
+        u.click_l = settle_f64(u.click_l * click_fall)
+        u.click_r = settle_f64(u.click_r * click_fall)
+        u.click_due -= u.clicks.now
+        if u.click_due <= 0.0 {
+            let draw = worn_scatter(dice)
+            u.click_due = worn_wait(draw)
+            // Few are loud, and each has its place between left and right.
+            let loud = worn_unit(draw >> 32)
+            let size = u.click.now * loud * loud
+            let place = worn_unit(bits)
+            u.click_l = std.num.max(u.click_l, size * std.num.min(1.0, 2.0 * place))
+            u.click_r = std.num.max(u.click_r, size * std.num.min(1.0, 2.0 - 2.0 * place))
+        }
+        if turned {
+            u.click_l = std.num.max(u.click_l, u.scratch.now)
+            u.click_r = std.num.max(u.click_r, 0.7 * u.scratch.now)
+        }
+        u.hum_phase += WORN_HUM_HZ / u.rate
+        if u.hum_phase >= 1.0 { u.hum_phase -= 1.0 }
+        if u.gate > 0.0 {
+            let hum = 0.0
+            if u.hum[0].now > 0.0 {
+                let (s, c) = std.f64.sin_cos(TAU_F64 * u.hum_phase)
+                hum = s * (u.hum[0].now + u.hum[1].now * 2.0 * c + u.hum[2].now * (3.0 - 4.0 * s * s))
+            }
+            y_l += u.gate * (u.hiss.now * u.hiss_l + u.click_l * n_l + hum)
+            y_r += u.gate * (u.hiss.now * u.hiss_r + u.click_r * n_r + hum)
+        }
+
+        let apart = 0.5 * (1.0 - u.narrow.now) * (y_l - y_r)
+        let middle = 0.5 * (y_l + y_r)
+        let mix = u.mix.now
+        if mix != 0.0 {
+            let share = mix * u.speed
+            let out_l = l.to_f64() * (1.0 - mix) + settle_f64(share * (middle + apart))
+            let out_r = r.to_f64() * (1.0 - mix) + settle_f64(share * (middle - apart))
+            left[i] = std.num.clamp(out_l, -limit, limit).to_f32()
+            right[i] = std.num.clamp(out_r, -limit, limit).to_f32()
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            for c in 0..2u64 {
+                svf64_flush(mut u.lows[c])
+                svf64_flush(mut u.highs[c])
+            }
+        }
+    }
+}
