@@ -1,0 +1,54 @@
+# Keyboard and mouse shortcuts
+
+[First song and guide index](README.md) · [The arrangement](arrangement.md)
+
+Click **?** at the top right for a quick reminder. On a Mac, use **Command** for Ctrl and
+**Option** for Alt. Finish typing or click out of the file filter before using shortcuts.
+
+## Play and edit
+
+| Keys | What happens |
+| --- | --- |
+| Space | Play from the start marker. Press again to pause. |
+| Shift+Space | Resume where you paused, or pause if playing. |
+| Home | Move the start marker to the beginning. During playback, jump there too. |
+| Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
+| Alt+T | Add an empty track. |
+| Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
+| Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
+| Delete or Backspace | Remove the selected clips, audio in the selected time range or the selected track. |
+| Ctrl+Z | Undo. |
+| Ctrl+Shift+Z or Ctrl+Y | Redo. |
+| Esc | Cancel a clip drag before releasing the mouse, close a menu or discard a name or value you're typing. |
+
+Click a track name on the right to select the track. Click a clip's name strip to select
+the clip. **Shift+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
+Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
+a clip to ignore snapping.
+
+## Find your place
+
+| Shortcut | What happens |
+| --- | --- |
+| W or double-click the song map above the ruler | Fit the song in the window. |
+| Wheel over the tracks | Scroll up or down through the tracks. |
+| Shift+wheel over the timeline | Scroll sideways. |
+| Ctrl+wheel over the timeline | Zoom around the pointer. |
+| Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
+
+## Work with controls
+
+Use **Tab** and **Shift+Tab** to move forward and back through controls. Press **Enter**
+to activate a button or accept a typed value. **Enter** and double-click both work for
+these controls too.
+
+| Control | Enter or double-click |
+| --- | --- |
+| File in Project audio | Add the file at the start marker. |
+| Track name | Rename the track. |
+| Song map | Fit the song in the window. |
+| Volume slider | Reset to 0 dB (no boost or cut). |
+| Pan slider | Centre the sound. |
+
+Tab to a slider. Press **Right** or **Up** to raise the level or pan right.
+Press **Left** or **Down** to lower the level or pan left.
