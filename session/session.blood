@@ -476,6 +476,21 @@ pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
     finish(mut s, move before)
 }
 
+/// Sets the tempo for an outside clock, without adding an undo step. Same clamps and checks as `set_bpm`.
+pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
+    if !bpm.is_finite() || s.take.is_some() { return false }
+    let next = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
+    if s.p.bpm == next { return true }
+    let before = s.p.clone()
+    s.p.bpm = next
+    if !keeps_frozen(s.p, before) || !cells_fit(s.p) || !speeds_fit(s.lists, s.p) {
+        s.p = before
+        return false
+    }
+    changed(mut s, before)
+    true
+}
+
 /// Sets the beats in a bar, clamped to 1 to 16.
 pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool {
     let before = s.p.clone()

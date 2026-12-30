@@ -267,6 +267,8 @@ pub enum Msg {
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
+    /// For MIDI clock sync; see `on_sync`.
+    Sync { msg: SyncMsg }
     /// The theme by its number in `app_appearance`, and the size of the interface in percent.
     UseTheme { theme: u32 }
     UseSize { percent: u32 }
@@ -438,6 +440,7 @@ pub struct Model {
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
     pub own: OwnSounds = OwnSounds {}
     pub notice: str

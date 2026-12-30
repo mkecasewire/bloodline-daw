@@ -80,6 +80,9 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  syncOff: 95,
+  syncOn: 96,
+  syncApply: 97,
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
@@ -441,8 +444,15 @@ const output = createOutput({
   onChange: sendOutputs,
   report: show,
 })
+const syncPanel = createSyncPanel({
+  settings,
+  audio,
+  getUi: () => ui,
+  report: show,
+})
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
+  syncPanel.dispose()
   problems.playing(false)
   saveBeforeLeaving()
   if (event.persisted) return
@@ -734,6 +744,12 @@ function perform(effect, argument) {
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
       return settle(plugins.find())
+    case EFFECT.syncOff:
+      return syncPanel.disable()
+    case EFFECT.syncOn:
+      return settle(syncPanel.enable())
+    case EFFECT.syncApply:
+      return syncPanel.applyConfig()
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
