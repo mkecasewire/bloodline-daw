@@ -64,7 +64,7 @@ test "a tone leaves music by itself, with its overtones, at every rate and on bo
                 s.right[i] += 0.5 * x
             }
         }
-        let .Some(tone) = s.find_tone(1.5 * r, 1015.0) else { assert false; return }
+        let .Some(tone) = s.find_tone(1.5 * r, 1070.0) else { assert false; return }
         assert tone.partials == [1, 2, 3]
         let (start, end) = (tone.points[0].0 / r, tone.points[tone.points.len() - 1].0 / r)
         assert std.f64.abs(start - 1.0) < 0.07 && std.f64.abs(end - 2.0) < 0.07

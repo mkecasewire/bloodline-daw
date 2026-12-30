@@ -354,7 +354,13 @@ priv fn paint_ask(msg: PaintMsg) -> Msg { .PaintOut { msg } }
 
 priv fn paint_button(mut v: ui.View<Msg>, name: str, label: str, w: f64, on: bool, msg: PaintMsg) {
     v.stack(name, ui.Box { w: px(w), h: px(24.0) }) { mut v =>
-        value_button(mut v, "press", name, label, if on { .Plain } else { .Off }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), paint_ask(msg))
+        let look: Look = if on { .Plain } else { .Off }
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", name, .Fill, .Fill, style, paint_ask(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, 0, .Center) })
+        v.text_box("text", label, .Fill, .Fill, ink)
+        v.decorative()
     }
 }
 
@@ -390,7 +396,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
     let done = m.tool.progress
     let ready = working && done == 1.0 && !m.tool.applying
     let free = !m.tool.applying
-    let small = ui.Font.sized(11.0, 0)
+    let small = ui.Font.sized(12.0, 0)
     panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Clicks inside the panel, even on a disabled button, must not dismiss it.
@@ -401,8 +407,17 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
             v.key(.Char { ch: 'z' }, ctrl, paint_ask(.Undo))
             v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, paint_ask(.Redo))
             v.key(.Char { ch: 'y' }, ctrl, paint_ask(.Redo))
-            write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
-            write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
+            // Painted text and marks belong to a box of their own, rectangles before texts.
+            v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                paint_scales(mut v, p, pw, ph, false)
+                block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
+                if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
+                paint_scales(mut v, p, pw, ph, true)
+                write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
+                write(mut v, paint_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
+            }
             placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
                 group(mut v, "draw") { mut v =>
                     paint_choice(mut v, "area", "Box", 40.0, p.tool is .Area, .Tool { tool: .Area })
@@ -430,7 +445,6 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                     paint_button(mut v, "See the whole clip", "All", 34.0, true, .All)
                 }
             } }
-            paint_scales(mut v, p, pw, ph)
             placed(mut v, "picture", 16.0 + PAINT_GUTTER, PAINT_TOP) { mut v => v.stack("picture", ui.Box { w: px(pw), h: px(ph) }) { mut v =>
                 block(mut v, 0.0, 0.0, pw, ph, rgb(FIELD))
                 let clear = invisible(mut v)
@@ -449,9 +463,6 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                     }
                 })
             } }
-            write(mut v, paint_hint(m), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
-            block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
-            if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(ON)) }
             placed(mut v, "controls", 16.0, h - 40.0) { mut v => v.row("controls", ui.Box { w: px(w - 32.0), h: px(26.0), gap: 6.0 }) { mut v =>
                 tool_button(mut v, "Before", ready, .Before)
                 tool_button(mut v, "After", ready, .After)
@@ -499,16 +510,16 @@ priv fn paint_slider(mut v: ui.View<Msg>, p: PaintOut) {
     }
 }
 
-// Pitches to the left of the picture and seconds below it.
-priv fn paint_scales(mut v: ui.View<Msg>, p: PaintOut, w: f64, h: f64) {
+// Pitches to the left of the picture and seconds below it: the marks, or the texts beside them.
+priv fn paint_scales(mut v: ui.View<Msg>, p: PaintOut, w: f64, h: f64, texts: bool) {
     let last = std.f64.INFINITY
     for (hz, name) in [(20.0f64, "20"), (50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k"), (20000.0, "20k"), (50000.0, "50k")] {
         if hz < p.low * 0.999 || hz > p.high { continue }
         let y = std.f64.ln(p.high / hz) / std.f64.ln(p.high / p.low) * h
         if last - y < 14.0 { continue }
         last = y
-        block(mut v, 12.0 + PAINT_GUTTER, PAINT_TOP + std.f64.round(y), 4.0, 1.0, rgb(BUTTON_EDGE))
-        write(mut v, name, 10.0, PAINT_TOP + std.f64.clamp(y - 7.0, -2.0, h - 12.0), PAINT_GUTTER - 2.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
+        if !texts { block(mut v, 12.0 + PAINT_GUTTER, PAINT_TOP + std.f64.round(y), 4.0, 1.0, rgb(BUTTON_EDGE)) }
+        else { write(mut v, name, 10.0, PAINT_TOP + std.f64.clamp(y - 7.0, -2.0, h - 12.0), PAINT_GUTTER - 2.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right)) }
     }
     let step: f64 = 0.01
     let turn: u64 = 0
@@ -518,8 +529,8 @@ priv fn paint_scales(mut v: ui.View<Msg>, p: PaintOut, w: f64, h: f64) {
     let k = std.f64.ceil(p.left / step)
     while k * step <= p.left + p.span {
         let x = 16.0 + PAINT_GUTTER + (k * step - p.left) / p.span * w
-        block(mut v, std.f64.round(x), PAINT_TOP + h, 1.0, 4.0, rgb(BUTTON_EDGE))
-        if x + 50.0 < 16.0 + PAINT_GUTTER + w { write(mut v, "${std.text.fmt_f64_fixed(k * step, decimals)} s", x + 3.0, PAINT_TOP + h + 3.0, 50.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
+        if !texts { block(mut v, std.f64.round(x), PAINT_TOP + h, 1.0, 4.0, rgb(BUTTON_EDGE)) }
+        else if x + 50.0 < 16.0 + PAINT_GUTTER + w { write(mut v, "${std.text.fmt_f64_fixed(k * step, decimals)} s", x + 3.0, PAINT_TOP + h + 3.0, 50.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0)) }
         k += 1.0
     }
 }

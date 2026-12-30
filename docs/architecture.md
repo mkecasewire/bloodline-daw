@@ -1738,6 +1738,28 @@ not change the result. The settings of the job hold the name of the new recordin
 place in seconds of the clip. The worker repairs only the part the clip plays, so the new recording starts at its offset
 0 and lasts as long as the clip. The wasm holds the audio twice: 440 MB for ten minutes in stereo at 48 kHz.
 
+### Remove a sound
+
+`app/paint_out.blood` holds the panel "Remove a sound…", `web/paint-worker.js` its worker, and `repair/paint_out.blood` the work:
+
+```
+repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut out: [f64]) -> u32     finds and follows a tone
+repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32    0 done, 1 refused, 2 too large
+```
+
+The panel keeps a list of shapes, and every change starts the `paint` job with all of them. A shape has its points as
+seconds of the clip and Hz, `gain` (what stays, or -1 to fill) and `partials`: 0 for an area, -1 for a point on a tone that is
+still to be found, else the overtones as a sum of 2^(number - 1). The worker hands `repair.wasm` only the audio from 0.75 s before to 0.75 s
+after each shape, or 30 s each way to find a tone. Its `notes` say what became of the last shape; see `app_paint_found`.
+`settings.hear` is the part of the clip that Before and After play.
+
+The audio is taken apart in Hann windows, and only the change is put together again and faded over 5 ms, so what lies before and
+after keeps every bit. Filling works for each frequency by itself: eight windows on either side give the level, and a bin
+that is steady on both sides, as in a held note, goes on with its own phase, bent to meet the other side. Others keep the phase they have.
+
+`web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
+`app_paint_view`. After a job it shows the result.
+
 ### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is

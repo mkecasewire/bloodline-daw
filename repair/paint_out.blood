@@ -387,7 +387,12 @@ pub fn Sample.find_tone(s: Sample, at: f64, hz: f64) -> Option<Tone> {
     let bins = spectrum(n)
     let p = Vec.filled<f64>(n / 2 + 1, 0.0)
     strengths_at(mut bins, s, window, at.to_i64(), mut p)
-    let .Some((middle, strong)) = peak_near(p, hz / bin, std.f64.max(3.0, hz / bin * 0.03)) else { return .None }
+    // The nearest first. In a view of all pitches, 8% is hardly more than the width of a line.
+    let near: Option<(f64, f64)> = .None
+    for (least, part) in [(1.5f64, 0.02f64), (2.0, 0.04), (3.0, 0.08)] {
+        if near.is_none() { near = peak_near(p, hz / bin, std.f64.max(least, hz / bin * part)) }
+    }
+    let .Some((middle, strong)) = near else { return .None }
 
     let earlier: Vec<(f64, f64)> = []
     let later: Vec<(f64, f64)> = [(at, middle * bin)]

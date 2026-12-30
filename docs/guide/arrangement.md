@@ -182,6 +182,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | Command | What it does |
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
+| **Remove a sound…** | Takes one cough, chair or phone out of a good take. See **Remove a sound from a take** below. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
@@ -191,6 +192,24 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
+
+## Remove a sound from a take
+
+**Sound › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
+darker. [Remove a sound…](app)
+
+1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
+   does the same for the pitch.
+2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
+   Its overtones go with it.
+3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
+   **Turn down** makes everything in the shape quieter by as much as you set.
+4. **Before** and **After** play a second on both sides of the last shape. **Hear what was removed** plays only what is taken away. If
+   you hear music in it, draw a smaller shape.
+5. Draw more shapes if you need to. **Undo** takes back one at a time. **Apply** puts a new recording in the clip, as one step.
+
+Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
+that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
 
 ## Work with tracks
 
