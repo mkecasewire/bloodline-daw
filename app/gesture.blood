@@ -88,6 +88,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Map => m.grab_map(t.x)
         .Lanes => m.grab_lane(t.x, t.y)
         .Ruler => m.grab_ruler(t.x, t.y)
+        .Detail => m.grab_detail(t.x, t.y)
         .Head { id } => .Head { id }
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
@@ -100,7 +101,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     if grab is .MapBox { m.jump_map(t.x) }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
-        grab, x: t.x, y: t.y, beat: m.beat_at(t.x), row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
+        grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
         clips: m.song.project().clips.clone(), picked: m.picked.clone()
     })
@@ -158,6 +159,11 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             let s = session.beats_to_seconds(by, d.bpm)
+            let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
+        }
+        .DetailFade { clip, right } => {
+            let .Some(c) = clip_of(d, clip) else { return }
+            let s = session.beats_to_seconds((t.x - d.x) / m.detail_zoom(c), d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .MapBox => m.drag_map(d, t.x - d.x)
@@ -284,6 +290,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Body { clip: _ } => place_marker(mut m, d, t)
         .Lane => place_marker(mut m, d, t)
         .Ruler => seek(mut m, d, t)
+        .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
         .Tempo => m.start_edit(.Tempo)
         _ => ()

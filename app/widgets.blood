@@ -77,7 +77,7 @@ pub fn value_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look: 
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         v.describe(0, text)
-        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font })
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font, pad: ui.Insets.xy(if font.align is .Left { 6.0 } else { 0.0 }, 0.0) })
         v.text_box("text", text, .Fill, .Fill, ink)
         v.decorative()
     }
@@ -257,6 +257,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Map => m.grab_map(t.x)
                 .Lanes => m.grab_lane(t.x, t.y)
                 .Ruler => m.grab_ruler(t.x, t.y)
+                .Detail => m.grab_detail(t.x, t.y)
                 .Head { id } => .Head { id }
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo

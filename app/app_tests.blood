@@ -467,3 +467,121 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert app_revision(0) == 0 && app_plan(7, mut no_words) == 0 && !app_wheel(0, 0.0, 0.0, 0.0, 0.0, 0)
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
+
+// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` is 250 pixels per beat there.
+priv const DETAIL_Y: f64 = 900.0 - STATUS_H - DETAIL_H
+
+priv fn Rig.type_in(mut r: Rig, x: f64, y: f64, text: str) {
+    r.click(0, x, y)
+    let typed = ui.TextField {}
+    typed.set(text)
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "the clip detail shows for a selected clip when there is room" {
+    let r = Rig.new()
+    let tall = r.m.lanes_h()
+    assert r.m.detail_h() == 0.0
+    r.press(0, at(1.0), strip(0.0))
+    // The lanes stay put until the press ends.
+    assert r.m.detail_h() == 0.0
+    r.lift(0, at(1.0), strip(0.0))
+    assert r.m.detail_h() == DETAIL_H && r.m.lanes_h() == tall - DETAIL_H
+    r.m.h = 720.0
+    assert r.m.detail_h() == 0.0
+}
+
+test "selecting a low clip keeps it in view above the detail" {
+    let r = Rig.new()
+    for _ in 0..12 { r.m.song.add_track("more") }
+    r.m.song.add_clip(r.m.song.project().tracks[10].id, 1, 0.0)
+    r.redraw()
+    r.click(0, at(1.0), strip(10.0))
+    assert r.m.detail_h() == DETAIL_H && r.m.row_y(10) + ROW_H <= r.m.lanes_h()
+}
+
+test "typed clip values apply, and bad ones change nothing" {
+    let left = FILES_W + 60.0
+    let right = left + 109.0
+    // Field, text, then the clips.
+    for (x, row, text, want) in [
+        (left, 0.0f64, "2.1.1", "0:4+4 0:8+4 1:4+4"),
+        (left, 0.0, "3", "0:8+4 1:4+4"),
+        (left, 0.0, " 1.2.3 ", "0:1.5+4 0:8+4 1:4+4"),
+        (right, 0.0, "1.3.1", "0:0+2 0:8+4 1:4+4"),
+        (left, 1.0, "0.2.2", "0:0+2.5 0:8+4 1:4+4"),
+        (left, 1.0, "9.0.0", START),
+        (left, 0.0, "0.1.1", START),
+        (left, 0.0, "1.5.1", START),
+        (left, 0.0, "1.1.1.1", START),
+        (left, 0.0, "soon", START),
+        (left, 0.0, "", START),
+        (right, 0.0, "1.1.1", START),
+        (left, 1.0, "0.0.0", START),
+        (left, 1.0, "-1", START),
+    ] {
+        let r = Rig.new()
+        r.click(0, at(1.0), strip(0.0))
+        r.type_in(x, DETAIL_Y + 36.0 + 45.0 * row, text)
+        assert clips(r) == want && r.m.edit.is_none()
+        assert r.m.notice.is_empty() == (want != START || text == "9.0.0")
+    }
+    for (x, row, text, want) in [
+        (right, 1.0f64, "-6", "\u{2212}6.0 dB 0 0"),
+        (right, 1.0, "\u{2212}6,5 dB", "\u{2212}6.5 dB 0 0"),
+        (right, 1.0, "off", "Off 0 0"),
+        (right, 1.0, "500", "12.0 dB 0 0"),
+        (right, 1.0, "loud", "0.0 dB 0 0"),
+        (right, 1.0, "nan", "0.0 dB 0 0"),
+        (left, 2.0, "0.5 s", "0.0 dB 0.5 0"),
+        (left, 2.0, "-1", "0.0 dB 0 0"),
+        (right, 2.0, "9", "0.0 dB 0 2"),
+        (right, 2.0, "x", "0.0 dB 0 0"),
+    ] {
+        let r = Rig.new()
+        r.click(0, at(1.0), strip(0.0))
+        r.type_in(x, DETAIL_Y + 36.0 + 45.0 * row, text)
+        let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+        assert "${gain_text(c.gain)} ${short_number(c.fade_in, 2)} ${short_number(c.fade_out, 2)}" == want
+    }
+}
+
+test "opening and closing a field without typing moves nothing" {
+    let r = Rig.new()
+    r.drag(ALT, (at(1.0), strip(0.0)), (at(1.3), strip(0.0)))
+    let was = clips(r)
+    assert was != START
+    r.click(0, FILES_W + 60.0, DETAIL_Y + 36.0)
+    assert r.m.edit.is_some()
+    r.click(0, FILES_W + 60.0, DETAIL_Y + 81.0)
+    r.key(0, 13.0)
+    assert clips(r) == was && r.m.notice.is_empty()
+}
+
+test "the detail's handles fade, a click in it places the marker, and its buttons work" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let y = DETAIL_Y + 25.0
+    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 253.0, y))
+    r.drag(0, (DETAIL_X + 997.0, y), (DETAIL_X + 747.0, y))
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "0.5"
+    r.click(0, DETAIL_X + 510.0, DETAIL_Y + 100.0)
+    assert r.m.marker == 2.0 && r.m.picked.len() == 1
+    r.click(0, 40.0, DETAIL_Y + 135.0)
+    assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
+    r.click(0, 170.0, DETAIL_Y + 135.0)
+    assert clips(r) == "0:8+4 1:4+4" && r.m.detail_h() == 0.0
+    r.click(0, at(9.0), strip(0.0))
+    r.click(0, 100.0, DETAIL_Y + 135.0)
+    assert clips(r) == "0:8+4 0:12+4 1:4+4"
+}
+
+test "ruler labels get finer with the zoom" {
+    for (zoom, label, tick) in [(6.0f64, 8.0f64, 4.0f64), (0.05, 1024.0, 512.0), (31.25, 4.0, 1.0), (100.0, 1.0, 0.25), (800.0, 0.25, 0.25)] {
+        assert ruler_steps(4, zoom) == (label, tick)
+    }
+    for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, 4) == text }
+}

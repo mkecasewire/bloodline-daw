@@ -12,7 +12,7 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     let first = m.song.project().clips.is_empty()
     m.finish_edit()
     m.cancel_drag()
-    let on_lanes = x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < m.h - STATUS_H - MAIN_H
+    let on_lanes = x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
     let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
     let target = if on_lanes { m.track_at(y) } else { empty_track(m) }
     if x >= 0.0 && target.is_some() && m.dropped is .Some(d) && d.x == x && d.y == y {

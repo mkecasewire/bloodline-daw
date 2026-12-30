@@ -12,6 +12,7 @@ pub enum Area {
     Map
     Lanes
     Ruler
+    Detail
     Head { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -31,6 +32,8 @@ pub enum Grab {
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
     Body { clip: u32 }
+    Detail { clip: u32 }
+    DetailFade { clip: u32, right: bool }
     Lane
     Ruler
     LoopBar
@@ -83,7 +86,7 @@ pub struct Drag {
 pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool } }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Track { id: u32 } }
+pub enum Editing { Name, Tempo, Track { id: u32 }, Clip { id: u32, field: ClipField } }
 
 /// A name or number being typed.
 pub struct Edit {

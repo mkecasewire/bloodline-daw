@@ -21,7 +21,7 @@ pub fn mix(h: u64, x: u64) -> u64 { ((h ^ x) ^ ((h ^ x) >> 29)).wrapping_mul(0x9
 // Everything `paint_lanes` depends on.
 priv fn lanes_stamp(m: Model) -> u64 {
     let h = mix(1, m.song.revision())
-    for x in [m.zoom, m.left, m.marker, m.w, m.h] { h = mix(h, x.to_bits()) }
+    for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
     h = mix(h, m.top)
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
@@ -70,10 +70,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
-    let at = std.f64.floor(m.x_of(m.marker))
-    if at >= 0.0 && at < w {
-        for i in 0..std.f64.ceil(h / 6.0).to_u64() { block(mut v, at, i.to_f64() * 6.0, 1.0, 3.0, rgb(TEXT)) }
-    }
+    paint_dashes(mut v, m.x_of(m.marker), w, 0.0, h)
     for (name, x, y, room, bold, quiet) in names {
         write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
     }
@@ -120,9 +117,20 @@ priv fn outline(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64) {
 }
 
 priv fn handle(mut v: ui.View<Msg>, x: f64, y: f64) {
+    grip(mut v, std.f64.floor(x), y + CLIP_HEAD_H + 1.0, HANDLE + 1.0)
+}
+
+/// Paints a fade handle, `size` pixels wide.
+pub fn grip(mut v: ui.View<Msg>, x: f64, y: f64, size: f64) {
+    block(mut v, x, y, size, size, rgb(OUTLINE))
+    block(mut v, x + 1.0, y + 1.0, size - 2.0, size - 2.0, rgb(WHITE))
+}
+
+/// Paints the start marker's dashed line, unless it lies outside `0..w`.
+pub fn paint_dashes(mut v: ui.View<Msg>, x: f64, w: f64, top: f64, bottom: f64) {
     let at = std.f64.floor(x)
-    block(mut v, at, y + CLIP_HEAD_H + 1.0, HANDLE + 1.0, HANDLE + 1.0, rgb(OUTLINE))
-    block(mut v, at + 1.0, y + CLIP_HEAD_H + 2.0, HANDLE - 1.0, HANDLE - 1.0, rgb(WHITE))
+    if at < 0.0 || at >= w { return }
+    for i in 0..std.f64.ceil((bottom - top) / 6.0).to_u64() { block(mut v, at, top + i.to_f64() * 6.0, 1.0, 3.0, rgb(TEXT)) }
 }
 
 // Draws the part of a clip between `span`, which lies inside the clip's own `(from, to)`.
@@ -135,23 +143,9 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     block(mut v, from, y + CLIP_HEAD_H, to - from, CLIP_H - CLIP_HEAD_H, inks.body.with_alpha(alpha))
     let bpm = m.bpm()
     let n = (to - from).to_u64()
-    if peaks.len() < n { peaks = std.Vec.filled(n, session.Peak { min: 0.0, max: 0.0 }) }
-    let begin = c.offset + session.beats_to_seconds(m.beat_at(from + TIMELINE_X) - c.start, bpm)
-    let finish = begin + session.beats_to_seconds(n.to_f64() / m.zoom, bpm)
-    if n > 0 && m.song.peaks(c.sample, begin, finish, mut peaks[0..n]) {
-        let mid = y + CLIP_HEAD_H + 25.0
-        // Neighbouring columns of the same height become one rectangle.
-        let start: u64 = 0
-        let (high, low) = wave_ends(peaks[0], c.gain)
-        for i in 1..n + 1 {
-            let next: (f64, f64) = if i < n { wave_ends(peaks[i], c.gain) } else { (-1.0, -1.0) }
-            if next.0 == high && next.1 == low { continue }
-            block(mut v, from + start.to_f64(), mid - high, (i - start).to_f64(), high + low, inks.wave)
-            start = i
-            high = next.0
-            low = next.1
-        }
-    }
+    let into = session.beats_to_seconds(m.beat_at(from + TIMELINE_X) - c.start, bpm)
+    let column = session.beats_to_seconds(1.0 / m.zoom, bpm)
+    paint_wave(mut v, m, c, from, n, into, column, y + CLIP_HEAD_H + 25.0, WAVE_H, inks.wave, mut peaks)
     block(mut v, from, y, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_HEAD_H - 1.0, to - from, 1.0, inks.edge)
     block(mut v, from, y + CLIP_H - 1.0, to - from, 1.0, inks.edge)
@@ -159,13 +153,36 @@ priv fn paint_clip(mut v: ui.View<Msg>, m: Model, c: session.Clip, inks: ClipInk
     if x1 <= to { block(mut v, x1 - 1.0, y, 1.0, CLIP_H, inks.edge) }
 }
 
-// Pixels above and below the middle, in halves. A silent stretch still shows as a line.
-priv fn wave_ends(p: session.Peak, gain: f64) -> (f64, f64) {
-    (wave_height(p.max, gain), wave_height(-p.min, gain))
+/// Paints `n` columns of a clip's waveform from `x`, as loud as it plays. The first column is `into` seconds after the
+/// clip's start and each covers `column` seconds; full scale reaches `half` pixels from the line at `mid`.
+pub fn paint_wave(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: f64, n: u64, into: f64, column: f64, mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
+    if peaks.len() < n { peaks = std.Vec.filled(n, session.Peak { min: 0.0, max: 0.0 }) }
+    let begin = c.offset + into
+    if n == 0 || !m.song.peaks(c.sample, begin, begin + n.to_f64() * column, mut peaks[0..n]) { return }
+    // Neighbouring columns of the same height become one rectangle.
+    let start: u64 = 0
+    let (high, low): (f64, f64) = (-1.0, -1.0)
+    for i in 0..n + 1 {
+        let next: (f64, f64) = if i < n {
+            let t = into + (i.to_f64() + 0.5) * column
+            let gain = c.gain * faded(t, c.fade_in) * faded(c.dur - t, c.fade_out)
+            (wave_height(peaks[i].max, gain, half), wave_height(-peaks[i].min, gain, half))
+        } else {
+            (-1.0, -1.0)
+        }
+        if next.0 == high && next.1 == low { continue }
+        block(mut v, x + start.to_f64(), mid - high, (i - start).to_f64(), high + low, ink)
+        start = i
+        high = next.0
+        low = next.1
+    }
 }
 
-priv fn wave_height(x: f32, gain: f64) -> f64 {
-    std.f64.max(0.5, std.f64.round(std.f64.clamp(x.to_f64() * gain, 0.0, 1.0) * WAVE_H * 2.0) / 2.0)
+priv fn faded(t: f64, fade: f64) -> f64 { if t >= fade { 1.0 } else { std.f64.max(0.0, t / fade) } }
+
+// In half pixels. A silent stretch still shows as a line.
+priv fn wave_height(x: f32, gain: f64, half: f64) -> f64 {
+    std.f64.max(0.5, std.f64.round(std.f64.clamp(x.to_f64() * gain, 0.0, 1.0) * half * 2.0) / 2.0)
 }
 
 // While a clip is dragged, shows dimmed the audio of other clips that a drop would cut off.

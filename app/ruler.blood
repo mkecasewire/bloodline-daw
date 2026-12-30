@@ -1,6 +1,23 @@
 /// The bar ruler with the loop bar, and the time scale of the Main row.
 namespace app;
 
+/// Beats between labels and between ticks. Labels need about 40 pixels, longer ones 70.
+pub fn ruler_steps(beats_per_bar: u32, zoom: f64) -> (f64, f64) {
+    if zoom >= 280.0 { return (0.25, 0.25) }
+    if zoom >= 70.0 { return (1.0, 0.25) }
+    let bar = beats_per_bar.to_f64()
+    let label = bar
+    while label * zoom < 40.0 { label *= 2.0 }
+    (label, if label > bar { label / 2.0 } else if zoom >= 8.0 { 1.0 } else { bar })
+}
+
+/// A beat as a bar, or as bar.beat or bar.beat.sixteenth where it lies inside one.
+pub fn ruler_label(beat: f64, beats_per_bar: u32) -> str {
+    let text = session.position_text(beat, beats_per_bar)
+    for _ in 0..2 { text = try { std.text.strip_suffix(text, ".1")? } catch { NotFound { .. } => break } }
+    text
+}
+
 /// Draws the ruler.
 pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
@@ -8,16 +25,13 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
     v.stack("ruler", ui.Box { h: px(RULER_H), style: bg }) { mut v =>
         let p = m.song.project()
         let bar = p.beats_per_bar.to_f64()
+        let (label, tick) = ruler_steps(p.beats_per_bar, m.zoom)
         block(mut v, 0.0, 13.0, w, 1.0, rgb(SOFT_RULE))
-        // Labels need about 40 pixels. Between them stands one tick.
-        let each: f64 = 1.0
-        while each * bar * m.zoom < 40.0 { each *= 2.0 }
-        let tick = if each > 1.0 { bar * each / 2.0 } else if m.zoom >= 8.0 { 1.0 } else { bar }
         let first = std.f64.floor(m.left / tick)
         let count = std.f64.ceil(w / (tick * m.zoom)).to_u64() + 1
         for i in 0..count {
             let beat = (first + i.to_f64()) * tick
-            let named = std.f64.rem_euclid(beat, bar * each) == 0.0
+            let named = std.f64.rem_euclid(beat, label) == 0.0
             let y = if named { 14.0 } else { 24.0 }
             block(mut v, std.f64.floor(m.x_of(beat)), y, 1.0, 29.0 - y, rgb(RULE))
         }
@@ -34,12 +48,10 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
             let half = 5.5 * (1.0 - i.to_f64() / 9.0)
             block(mut v, at + i.to_f64(), 6.5 - half, 1.0, half * 2.0, rgb(TEXT))
         }
-        let label = ui.Font.sized(10.5, ui.FACE_MONO)
         for i in 0..count {
             let beat = (first + i.to_f64()) * tick
-            if std.f64.rem_euclid(beat, bar * each) != 0.0 { continue }
-            let n = (beat / bar).to_u64() + 1
-            write(mut v, "${n}", std.f64.floor(m.x_of(beat)) + 3.0, 15.0, 40.0, 13.0, DARK, label)
+            if std.f64.rem_euclid(beat, label) != 0.0 { continue }
+            write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor(m.x_of(beat)) + 3.0, 15.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
         let bars = (p.loop_end - p.loop_start) / bar
         let text = "Loop ${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}"

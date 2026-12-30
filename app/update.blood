@@ -12,6 +12,7 @@ priv const NEW_PROJECT: u32 = 7
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let detail = m.detail_h()
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
@@ -37,6 +38,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.clamp_view()
         }
     }
+    if m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
         m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
@@ -198,6 +200,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Name => m.song.project().name.clone()
         .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
     }
     let field = ui.TextField {}
     field.set(text)
@@ -213,6 +216,7 @@ pub fn Model.finish_edit(mut m: Model) {
     match e.what {
         .Name => { let _ = m.song.set_name(text) }
         .Track { id } => { let _ = m.song.rename_track(id, text) }
+        .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Tempo => {
             let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
                 m.notice = "The tempo is a number of beats per minute, such as 120."

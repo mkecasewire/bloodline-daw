@@ -7,7 +7,7 @@ pub const LANES_Y: f64 = RULER_Y + RULER_H
 
 pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - FILES_W - HEADS_W) }
 
-pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - STATUS_H) }
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - STATUS_H) }
 
 /// The beat at a surface x.
 pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - TIMELINE_X) / m.zoom }
@@ -67,7 +67,7 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 /// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
-    if x < TIMELINE_X || y < RULER_Y || y >= m.h - STATUS_H { return false }
+    if x < TIMELINE_X || y < RULER_Y || y >= m.h - STATUS_H - m.detail_h() { return false }
     let over_heads = x >= m.w - HEADS_W
     m.stale = true
     if mods & 9 != 0 {

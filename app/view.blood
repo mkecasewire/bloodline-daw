@@ -23,6 +23,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 }
                 draw_heads(mut v, m)
             }
+            draw_detail(mut v, m)
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
@@ -54,21 +55,31 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
     let over = v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true })
     v.stack("lines", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         v.decorative()
-        let end = m.h - STATUS_H
+        let end = m.h - STATUS_H - m.detail_h()
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {
             block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED))
         }
+        if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && m.playhead() >= c.start && m.playhead() < c.end(m.bpm()) {
+            let x = DETAIL_X + std.f64.round((m.playhead() - c.start) * m.detail_zoom(c))
+            arrow(mut v, x, end + 10.0)
+            block(mut v, x - 1.0, end + 19.0, 2.0, DETAIL_H - 19.0, rgb(RED))
+        }
         let x = m.x_of(m.playhead())
         if x < 0.0 || x > m.timeline_w() { return }
         let at = TIMELINE_X + std.f64.round(x)
-        for i in 0..9 {
-            let half = 5.5 * (1.0 - i.to_f64() / 9.0)
-            block(mut v, at - half, RULER_Y + 19.0 + i.to_f64(), half * 2.0, 1.0, rgb(RED))
-        }
+        arrow(mut v, at, RULER_Y + 19.0)
         block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(RED))
+    }
+}
+
+// The playhead's head, 9 pixels high.
+priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
+    for i in 0..9 {
+        let half = 5.5 * (1.0 - i.to_f64() / 9.0)
+        block(mut v, x - half, y + i.to_f64(), half * 2.0, 1.0, rgb(RED))
     }
 }
 
@@ -105,7 +116,8 @@ pub fn status_text(m: Model) -> str {
         .MapEnd { .. } => "Drag to show more or less of the song."
         .Header { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more clips. Alt ignores the grid."
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
-        .Fade { .. } => "Drag to set the length of the fade."
+        .Detail { .. } => "Click to set the start marker."
+        .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
         .Body { .. } => "Click to set the start marker. Drag a clip by its name strip to move it."
         .Lane => "Click to set the start marker."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom."
@@ -129,6 +141,10 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             page.child("middle").child("heads").child("rows").child("head").index(id.to_u64())
                 .child("controls").child("lines").child("top")
         }
+        .Clip { id: _, field } => {
+            let (row, i): (u64, u64) = match field { .Start => (0, 0), .End => (0, 1), .Length => (1, 0), .Gain => (1, 1), .FadeIn => (2, 0), .FadeOut => (2, 1) }
+            page.child("detail").child("parts").child("fields").child("row").index(row).child("field").index(i)
+        }
     }
     inside.child("edit")
 }
@@ -136,7 +152,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
 /// The text field that stands in for a name or value while it is typed.
 pub fn edit_field(mut v: ui.View<Msg>, e: Edit, label: str, w: f64, h: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, 0)) }
+    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Track { .. } { 0 } else { ui.FACE_MONO })) }
     v.text_field("edit", label, e.field, spec, |move change| Msg.Typed { change })
     v.on_key(.Enter, ui.Mods {}, Msg.EditDone)
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)

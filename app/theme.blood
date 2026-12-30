@@ -6,10 +6,14 @@ pub const BAR_H: f64 = 40.0
 pub const MAP_H: f64 = 28.0
 pub const RULER_H: f64 = 30.0
 pub const MAIN_H: f64 = 44.0
+pub const DETAIL_H: f64 = 156.0
 pub const STATUS_H: f64 = 22.0
+/// Lowest window that still has room for the clip detail.
+pub const DETAIL_MIN_H: f64 = 760.0
 // Columns. The timeline takes what is left.
 pub const FILES_W: f64 = 208.0
 pub const HEADS_W: f64 = 248.0
+pub const DETAIL_FIELDS_W: f64 = 232.0
 
 pub const ROW_H: f64 = 66.0
 pub const ADD_H: f64 = 52.0
@@ -31,6 +35,7 @@ pub const DARK: u32 = 0x2B2C2D
 pub const WHITE: u32 = 0xFFFFFF
 pub const LINK: u32 = 0x1F4C94
 pub const RULE: u32 = 0x7E8082
+pub const DETAIL_RULE: u32 = 0x55575A
 pub const SOFT_RULE: u32 = 0xA4A6A8
 pub const ON: u32 = 0x2457A6
 pub const ON_EDGE: u32 = 0x173B73
@@ -64,6 +69,13 @@ pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 
 /// A track's colour.
 pub fn track_colour(ix: u32) -> ui.Color { rgb(TRACK_COLOURS[(ix % 12).to_u64()]) }
+
+/// The waveform of the clip detail: a dark, strong shade of the track's colour.
+pub fn detail_ink(hue: ui.Color) -> ui.Color {
+    ui.Color.srgb(darker(hue.r), darker(hue.g), darker(hue.b), 1.0)
+}
+
+priv fn darker(x: f32) -> u8 { std.f32.max(0.0, color.to_srgb_u8(x).to_f32() * 0.905 - 84.0).to_u8() }
 
 /// The colours of a clip. A track that is not heard is mixed towards the lane.
 @derive(Copy)

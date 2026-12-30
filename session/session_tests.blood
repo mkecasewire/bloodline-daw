@@ -488,3 +488,17 @@ test "random edits keep the rules and undo exactly" (seed: u64) {
         assert s.project() == states[i]
     }
 }
+
+test "positions and lengths read back what they show" {
+    for bar in [1u32, 3, 4, 16] {
+        for n in 0..200 {
+            let beat = n.to_f64() * 0.25
+            assert parse_position(position_text(beat, bar), bar) == .Some(beat)
+            assert parse_length(length_text(beat, bar), bar) == .Some(beat)
+        }
+    }
+    assert length_text(33.75, 4) == "8.1.3" && parse_position(" 17 ", 4) == .Some(64.0) && parse_length("8.1", 4) == .Some(33.0)
+    for text in ["", ".", "0", "1.0", "1.5", "1.1.5", "1.1.1.1", "1.5.1", "-1", "1,2", "x", "nan", "inf", "99999999999999999999"] {
+        assert parse_position(text, 4).is_none()
+    }
+}
