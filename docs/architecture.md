@@ -42,25 +42,41 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 ## Plan format, version 2
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
-The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips and direct
-routing to the main track. Device, parameter, device sample, send, note, lane and point counts must be zero.
+The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups, returns
+and sends. Device, parameter, device sample, note, lane and point counts must be zero.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
              track_count, device_count, param_count, device_sample_count, send_count,
              material, whole, clip_count, note_count, lane_count, point_count, 0
-track  (6)   id, gain, pan (-1..1), audible, kind=0, out=track_count        × track_count
+track  (6)   id, gain, pan (-1..1), audible, kind, out                      × track_count
+send   (4)   id, from, to, gain                                             × send_count
 ------------ only when whole = 1 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
 note count (1)  0                                                          × track_count
 ```
 
-`gain` is linear. `audible` combines mute and solo. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips and ordered track ids
-across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
+`kind` is 0 for a track, 1 for a group and 2 for a return. `out`, `from` and `to` are track indexes: `out` is an earlier
+group or, for the main track, `track_count`, and `to` is a return. Returns send nothing and go to the main track. Clips
+are on tracks of kind 0.
+`gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
+`material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
+routes of tracks and sends across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
+number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
-only when its number and ordered track ids match.
+only when its number and the ids, order, kinds and routes of its tracks and sends match.
+
+## Groups, returns, sends and takes in `session`
+
+- Groups and returns are tracks. A group stands above its members in the list and may be in another group. Moving,
+  copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
+- A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
+- `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
+  In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
+  track. The plan then leaves out the loop and that track's clips.
+- Saved files have version 2, and version 1 still opens. The number must rise with every new stored field, because
+  unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## `engine.wasm`
 
