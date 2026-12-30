@@ -116,6 +116,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
+        catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
@@ -158,6 +159,7 @@ test "the kinds and their parameters keep their numbers" {
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
+        "27 Resonators: Kind, Chord, Root key, Spread, Decay s, Brightness %, Struck at %, Mix %, Note 1 key, Fine 1 cents, Level 1 %, Pan 1 %, Note 2 key, Fine 2 cents, Level 2 %, Pan 2 %, Note 3 key, Fine 3 cents, Level 3 %, Pan 3 %, Note 4 key, Fine 4 cents, Level 4 %, Pan 4 %, Note 5 key, Fine 5 cents, Level 5 %, Pan 5 %, Note 6 key, Fine 6 cents, Level 6 %, Pan 6 %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
@@ -346,7 +348,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (RESONATORS, catalog.RESON_MIX.to_u32()),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -408,10 +410,10 @@ test "neutral settings return the input unchanged" {
 
 test "a mix turned to 0 while playing ends up exactly dry" {
     let input = noise(4000, 0.5, 4)
-    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, TREMOLO] {
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, RESONATORS, TREMOLO] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
-        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
+        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else if kind == RESONATORS { catalog.RESON_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
         assert d.set(mix, 0.0)
         let (l, r) = both(mut d, input)
         assert l[0..500] != input[0..500]
@@ -518,6 +520,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        // The limiter may hold back 60 dB of ringing, which has to fall first.
+        catalog.RESONATORS => 0.5 + 3.0 * values[catalog.RESON_DECAY]
         catalog.TREMOLO => 0.1
         _ => 0.01
     }
@@ -589,6 +593,7 @@ test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSE
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
+test "long random movement stays bounded: resonators" (seed: u64) { wander(RESONATORS, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.

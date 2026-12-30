@@ -306,7 +306,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
 | **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat |
-| **Colour** | Saturator, Bitcrusher, Glitch, Amp |
+| **Colour** | Saturator, Bitcrusher, Glitch, Amp, Resonators |
 | **Movement** | Chorus, Flanger, Phaser |
 | **Space and voice** | De-esser, Stereo tool, Room, Vocoder |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |
@@ -479,9 +479,8 @@ These pages are also in the app under **Guide**.
 
 The audio engine, the project model and the interface are all Blood, compiled to WebAssembly. JavaScript connects
 them to browser features such as audio, MIDI, files and storage. [docs/architecture.md](docs/architecture.md) explains how it fits together, and
-[AGENTS.md](AGENTS.md) has the setup, checks and rules.
-
-Run `blood test engine/ session/` and, after building, `node --test`.
+[AGENTS.md](AGENTS.md) has the setup, the rules and which
+checks to run for a change.
 
 ## License
 

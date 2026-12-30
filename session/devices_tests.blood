@@ -208,6 +208,18 @@ test "a vocoder keeps its settings and its voice in a saved file, and loses a de
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
 
+test "resonators keep their settings and their lanes in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.RESONATORS, 99) ?? 0
+    let note = (catalog.RESON_FIRST + 5 * catalog.RESON_EACH).to_u32()
+    assert s.set_device_param(id, note, 91.0) && s.set_device_param(id, catalog.RESON_CHORD.to_u32(), 0.0)
+    assert !s.set_device_param(id, 32, 0.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 27 && d.params.len() == 32 && d.params[28] == 91.0 && d.params[1] == 0.0
+}
+
 test "strings and granular sample slots, undo protection and save round trip" {
     let old = rack()
     let old_saved = old.save()

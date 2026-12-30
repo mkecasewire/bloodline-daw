@@ -203,6 +203,7 @@ In a narrow window some of the numbers are left out.
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 
@@ -252,6 +253,23 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Let drums and noise sing
+
+**Resonators** are six strings, tubes, plates or bars that ring with whatever you play into them. A drum loop then rings
+in the chord of the song, and noise becomes a melody.
+
+1. Add **Resonators** to a drum track and choose **Drums that ring in a chord** from its sounds.
+2. If the song has a key, a new effect begins in it. After choosing another sound, click **Use** with the name of the key.
+   Or set **Root** and **Chord** yourself. **Spread** moves the upper three notes one, two or three octaves up.
+3. **Decay** sets how long the notes ring, and **Mix** how much of the drums is left. **Brightness** and **Struck at** change
+   the tone. A thing struck near its end sounds thin and bright, and in the middle hollow and dark.
+
+Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up to half a semitone. Choose **Own notes** under
+**Chord** to give each its own **Note**. They begin with the notes of the chord.
+
+For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
+keeps the ringing below the maximum level when a sound hits the notes exactly.
 
 ## Play through an amp
 
