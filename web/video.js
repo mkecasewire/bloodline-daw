@@ -19,11 +19,13 @@ export function videoStep({ position, playing, at }, now, offset, video, lastSee
     return { play, rate: 1, seek: !seeking && target !== held && error !== 0 ? target : null }
   }
   if (seeking) return { play, rate: 1, seek: null }
+  // After a quicker seek than expected the picture is early. Hold it: another seek would take longer.
+  if (!paused && error < -SEEK_ERROR && -error < seekLead) return { play, rate: 0, seek: null }
   const settling = now - ended < 400
   if (Math.abs(error) > (settling ? 0.2 : SEEK_ERROR) || (paused && error !== 0)) {
     // A second jump forward during recovery can mean the clock stayed frozen
     // after decoding. Budget more startup time on that retry.
-    const lead = settling && error > 0.2 && error < 0.5 ? 0.15 : seekLead
+    const lead = settling && error > 0.2 && error < 0.5 ? Math.max(0.15, seekLead) : seekLead
     return { play, rate: 1, seek: target + lead < duration ? target + lead : target }
   }
   const limit = Math.abs(error) > 0.041 ? 0.2 : 0.05
@@ -41,13 +43,14 @@ export function createVideo({ element, onProblem }) {
   let seekStart
   let ended
   let seekLead = REPORT_SECONDS
+  let blocked = false
 
   function sought() {
     // A slow decoder otherwise spends all its time chasing the clock. Allow for the last
-    // seek on the next jump, capped so a single long stall cannot throw us far ahead.
+    // seek on the next jump, up to 2 s so a single long stall cannot throw us far ahead.
     if (seekStart !== undefined) {
       ended = performance.now()
-      seekLead = Math.min(0.15, (ended - seekStart) / 1000 + REPORT_SECONDS)
+      seekLead = Math.min(2, (ended - seekStart) / 1000 + REPORT_SECONDS)
       seekStart = undefined
     }
     sync()
@@ -65,11 +68,16 @@ export function createVideo({ element, onProblem }) {
       if (!play) held = seek
     }
     if (element.playbackRate !== rate) element.playbackRate = rate
-    if (play && element.paused) {
+    if (!report.playing) blocked = false
+    if (play && element.paused && !blocked) {
       const source = url
       element.play().catch((error) => {
         // A stop or a file change can interrupt play before the first frame arrives.
-        if (source === url && error.name !== 'AbortError') failed()
+        if (source !== url || error.name === 'AbortError') return
+        if (error.name !== 'NotAllowedError') return failed()
+        // Asking again on every report would repeat the refusal. Wait for the next press of play.
+        if (!blocked) onProblem(`The browser blocked “${name}” from playing. Stop the song and play it again.`)
+        blocked = true
       })
     }
   }
@@ -81,7 +89,9 @@ export function createVideo({ element, onProblem }) {
   }
 
   function loaded() {
-    if (!element.videoWidth || !Number.isFinite(element.duration)) failed()
+    if (!element.videoWidth) failed()
+    // A streamed recording stores no length. Seeking past its end makes the browser find it; then sought() syncs.
+    else if (element.duration === Infinity) element.currentTime = Number.MAX_SAFE_INTEGER
     else sync()
   }
 
@@ -99,6 +109,7 @@ export function createVideo({ element, onProblem }) {
     held = null
     seekStart = undefined
     ended = undefined
+    blocked = false
     name = undefined
   }
 

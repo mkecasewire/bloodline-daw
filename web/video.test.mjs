@@ -86,6 +86,14 @@ test('a slow clock after a seek can catch up without restarting the decoder', ()
   assert.equal(videoStep(report(0), 1000, 0, clock, { ended: 990 }).seek, 0)
 })
 
+test('a picture that lands early waits for the song unless the song has jumped further back', () => {
+  const lastSeek = { ended: 990, seekLead: 1 }
+  const early = { ...video, currentTime: 5.8 }
+  assert.deepEqual(videoStep(report(5), 1000, 0, early, lastSeek), { play: true, rate: 0, seek: null })
+  assert.ok(videoStep(report(5), 1700, 0, early, lastSeek).rate > 0)
+  assert.equal(videoStep(report(4), 1000, 0, early, lastSeek).seek, 5)
+})
+
 class Picture extends EventTarget {
   readyState = 0
   duration = 10
@@ -164,6 +172,84 @@ test('stopping mid-jump pauses immediately and lands exactly on the final frame'
     element.finishSeek()
     assert.equal(element.currentTime, 2.125)
     assert.equal(element.playbackRate, 1)
+  } finally {
+    player.close()
+  }
+})
+
+for (const latency of [360, 500, 800]) {
+  test(`a decoder that needs ${latency} ms per seek catches up with the song after a jump`, (t) => {
+    let now = 0
+    t.mock.method(performance, 'now', () => now)
+    const element = new Picture()
+    element.duration = 60
+    element.readyState = 4
+    const player = createVideo({ element, onProblem: assert.fail })
+    player.open(new Blob())
+    try {
+      let left = 0
+      for (; now < 10000; now += 10) {
+        const position = 20 + now / 1000
+        if (element.seeking) {
+          left -= 10
+          if (left <= 0) element.finishSeek()
+        } else {
+          element.time += element.playbackRate / 100
+        }
+        const before = element.seeks.length
+        if (now % 30 === 0) player.follow({ position, playing: true, at: now })
+        if (element.seeks.length > before || left <= 0) left = latency
+        if (now > 3000) assert.ok(Math.abs(element.time - position) < 0.12)
+      }
+      assert.ok(element.seeks.length <= 3, `${element.seeks.length} seeks`)
+    } finally {
+      player.close()
+    }
+  })
+}
+
+test('a recording without a stored length opens once the browser finds its end', () => {
+  const element = new Picture()
+  element.duration = Infinity
+  const player = createVideo({ element, onProblem: assert.fail })
+  player.open(new Blob())
+  try {
+    element.readyState = 1
+    element.dispatchEvent(new Event('loadedmetadata'))
+    assert.ok(element.seeks[0] > 1e9)
+    element.duration = 4
+    player.follow(report(1, false))
+    element.finishSeek()
+    element.finishSeek()
+    assert.equal(element.currentTime, 1)
+  } finally {
+    player.close()
+  }
+})
+
+test('blocked playback keeps the file, says so once, and tries again on the next play', async () => {
+  const element = new Picture()
+  const problems = []
+  const player = createVideo({ element, onProblem: (message) => problems.push(message) })
+  const file = new Blob()
+  file.name = 'good.webm'
+  player.open(file)
+  try {
+    element.readyState = 4
+    element.play = async () => {
+      throw new DOMException('no', 'NotAllowedError')
+    }
+    for (let i = 0; i < 3; i++) {
+      player.follow(report(1))
+      await new Promise(setImmediate)
+    }
+    assert.equal(problems.length, 1)
+    assert.match(problems[0], /blocked.*good\.webm/)
+    assert.ok(element.src)
+    delete element.play
+    player.follow(report(1, false))
+    player.follow({ position: 1, playing: true, at: performance.now() })
+    assert.equal(element.paused, false)
   } finally {
     player.close()
   }
