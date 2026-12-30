@@ -49,7 +49,7 @@ pub fn Model.follow_act(mut m: Model, act: FollowAct) {
         if !m.song.set_row_tempo(at.row, bpm) { m.notice = "A clip of the launcher cannot play at ${tempo_text(bpm)}: it would be too short, or stretched too far." }
         return
     }
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     let old = m.follows(row)
     // A cell goes once round, a row has four bars, unless somebody says otherwise.
     let t = old ?? if row { session.Then { after: 4.0 * bar, first: session.STAY } } else { session.Then { after: 1.0, rounds: true, first: session.STAY } }
@@ -123,7 +123,7 @@ pub fn row_sign(r: session.Row, bar: f64) -> str {
 pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
     let row = m.launch.of_row
     let r = m.follow_row() ?? return
-    let bar = m.bars().at(0.0).to_f64()
+    let bar = m.bars().at(0.0)
     let name: str = if row { r.name.clone() } else if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
     let then = m.follows(row)
     let t = then ?? session.Then { after: 1.0, first: session.STAY }

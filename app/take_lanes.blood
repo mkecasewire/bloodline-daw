@@ -27,7 +27,7 @@ priv fn take_count(m: Model, track: u32) -> u32 {
 }
 
 /// How high the lanes of an open track's takes are together.
-pub fn Model.takes_h(m: Model, track: u32) -> f64 { if m.takes_open.contains(track) { take_count(m, track).to_f64() * TAKE_H } else { 0.0 } }
+pub fn Model.takes_h(m: Model, track: u32) -> f64 { if !m.reduced() && m.takes_open.contains(track) { take_count(m, track).to_f64() * TAKE_H } else { 0.0 } }
 
 /// Whether the lanes of a track's takes are in sight.
 pub fn Model.shows_takes(m: Model, track: u32) -> bool { !m.is_folded(track) && m.takes_h(track) > 0.0 }
@@ -102,7 +102,7 @@ pub fn Model.grab_take(m: Model, track: u32, x: f64, y: f64) -> Grab {
     if piece_at(m, track, beat) is .Some(c) {
         let row = m.song.take_pieces(c.id)
         let k = row.find_index({ id => id == c.id }) ?? 0
-        let edge = std.f64.min(EDGE_PX, (c.end(bpm) - c.start) * m.zoom / 4.0)
+        let edge = std.f64.min(m.reach(EDGE_PX, 16.0), (c.end(bpm) - c.start) * m.zoom / 4.0)
         if k > 0 && m.x_of(beat) - m.x_of(c.start) < edge { return .Seam { left: row[k - 1] } }
         if k + 1 < row.len() && m.x_of(c.end(bpm)) - m.x_of(beat) <= edge { return .Seam { left: c.id } }
     }
@@ -180,7 +180,7 @@ priv fn paint_takes(mut v: ui.View<Msg>, m: Model, t: session.Track, inks: ClipI
             let alpha: f32 = if on { 1.0 } else { PALE }
             let shown = m.song.as_take(c, take)
             block(mut v, from, y, to - from, tall, (if on { inks.head } else { inks.body }).with_alpha(alpha))
-            paint_wave(mut v, m, shown, from, (to - from).to_u64(), m.beat_at(from + TIMELINE_X), m.zoom, y + tall / 2.0, tall / 2.0 - 2.0, inks.wave.with_alpha(alpha), mut peaks)
+            paint_wave(mut v, m, shown, from, (to - from).to_u64(), m.beat_at(from + m.timeline_x()), m.zoom, y + tall / 2.0, tall / 2.0 - 2.0, inks.wave.with_alpha(alpha), mut peaks)
             paint_notes(mut v, m, shown, (from, to), m.left, m.zoom, y + 2.0, tall - 4.0, inks.wave.with_alpha(alpha))
             if x0 >= from { block(mut v, x0, y, 1.0, tall, inks.edge) }
             if on && m.is_picked(c.id) { outline(mut v, from, y, to - from, tall) }
