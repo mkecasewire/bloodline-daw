@@ -2,7 +2,12 @@
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
 // a third has a second input, and a fourth says where the song is.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dispatch/dispatch.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -17,6 +22,25 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/** Does something on the main thread a little later. */
+static void soon (void (*work) ()) {
+#ifdef _WIN32
+	static void (*waiting) ();
+	waiting = work;
+	SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) { KillTimer (nullptr, timer); waiting (); });
+#else
+	dispatch_after_f (dispatch_time (DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue (), reinterpret_cast<void*> (work), [] (void* work) { reinterpret_cast<void (*) ()> (work) (); });
+#endif
+}
+static void sleep_for_ever () {
+#ifdef _WIN32
+	Sleep (INFINITE);
+#else
+	for (;;) pause ();
+#endif
+}
+
+#ifdef _WIN32
 /** Dragging across it turns the knob from 0 to 1. It says where the knob is. */
 struct Window : CPluginView {
 	HWND inside {nullptr};
@@ -49,6 +73,7 @@ struct Window : CPluginView {
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
+#endif
 
 /** A setting that runs straight between the points the host sends, as VST3 asks. */
 class Course {
@@ -100,7 +125,7 @@ public:
 	}
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
-		if (!strcmp (word, "hang")) Sleep (INFINITE);
+		if (!strcmp (word, "hang")) sleep_for_ever ();
 		knob.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			auto by = knob.step (i);
@@ -119,8 +144,7 @@ public:
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
 		if (!strcmp (word, "touch")) {
 			hand = this;
-			SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) {
-				KillTimer (nullptr, timer);
+			soon ([] {
 				hand->beginEdit (1);
 				hand->setParamNormalized (1, 0.9);
 				hand->performEdit (1, 0.9);
@@ -132,7 +156,9 @@ public:
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
+#ifdef _WIN32
 	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
+#endif
 
 private:
 	char word[8] {"polite"};
