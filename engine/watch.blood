@@ -88,3 +88,21 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     WATCHED
 }
+
+/// Writes how much each effect turned down since the last call, as pairs of its id and dB, if `out` holds them all, and
+/// begins anew. Only kinds that turn sound down are there. Returns the values needed.
+@budget(max_heap_allocs: 0)
+pub fn Engine.read_cuts(mut e: Engine, mut out: [f64]) -> u64 {
+    let need = 0u64
+    for u in e.units { if catalog.turns_down(u.kind) { need += 2 } }
+    if out.len() < need { return need }
+    let at = 0u64
+    for u in mut e.units {
+        if !catalog.turns_down(u.kind) { continue }
+        out[at] = u.id.to_f64()
+        out[at + 1] = if u.cut.is_finite() { std.num.max(0.0, u.cut).to_f64() } else { 0.0 }
+        u.cut = 0.0
+        at += 2
+    }
+    need
+}

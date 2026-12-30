@@ -32,7 +32,7 @@ pub fn Model.find_loop(mut m: Model) {
     let h = m.loop_hunt
     if h.device == x.id && h.sample == x.samples[0] && h.start == x.params[catalog.SAMPLER_START.to_u64()] && !h.rows.is_empty() {
         m.loop_hunt.at = (h.at + 1) % (h.rows.len() / 4)
-        set_loop(mut m)
+        apply_loop(mut m)
         return
     }
     m.loop_hunt = LoopHunt { waiting: x.id, device: x.id, sample: x.samples[0], start: x.params[catalog.SAMPLER_START.to_u64()] }
@@ -41,7 +41,7 @@ pub fn Model.find_loop(mut m: Model) {
 }
 
 // One undo step. The start of the sound stays as it is.
-priv fn set_loop(mut m: Model) {
+priv fn apply_loop(mut m: Model) {
     let h = m.loop_hunt
     let (id, at, count) = (h.device, h.at, h.rows.len() / 4)
     let (from, to, blend, score) = (h.rows[4 * at], h.rows[4 * at + 1], h.rows[4 * at + 2], h.rows[4 * at + 3])
@@ -103,6 +103,6 @@ fn Model.take_loops(mut m: Model, device: u32, rows: [f64]) -> bool {
         if !(from >= m.loop_hunt.start && from < to && to <= 1.0 && blend >= 0.0 && blend <= 0.5 && score >= 0.0 && score <= 1.0) { return false }
     }
     m.loop_hunt.rows = [x for x in rows]
-    set_loop(mut m)
+    apply_loop(mut m)
     true
 }

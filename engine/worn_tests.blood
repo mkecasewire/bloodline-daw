@@ -1,0 +1,77 @@
+namespace engine
+
+/// Two tracks with the same quiet tone from 0 to 2 s, each with the effect, and its settings changed by name.
+priv fn worn_plan(settings: [(u64, f64)]) -> Vec<f64> {
+    let source = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0), clip(1.0, 1.0, 0.0, 0.0, 16_000.0)])
+    let words = with_devices(source, [(5.0, 0.0, catalog.WORN), (6.0, 1.0, catalog.WORN)])
+    // `settings_at` counts on one track, and a track has six words.
+    let from = settings_at(2) + 6
+    for s in settings {
+        words[from + s.0] = s.1
+        words[from + catalog.param_count(catalog.WORN).to_u64() + s.0] = s.1
+    }
+    words
+}
+
+priv fn worn_engine(words: [f64]) -> Engine {
+    let e = open()
+    assert e.begin_sample(1, 1, 16_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(16_000) { i => (0.2 * std.f64.sin(std.f64.TAU * 100.0 * i.to_f64() / 8000.0)).to_f32() })
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+test "every export has the same noise, and two tracks have different noise" {
+    let words = worn_plan([(catalog.WORN_HISS, 100.0), (catalog.WORN_CRACKLE, 100.0)])
+    let e = worn_engine(words)
+    let (first, _) = render(mut e, 8000, 128)
+    for block in [37u64, 4096] {
+        let other = worn_engine(words)
+        let (again, _) = render(mut other, 8000, block)
+        for i in 0..first.len() { assert (again[i] - first[i]).abs() < 1.0e-6 }
+    }
+    // The noise of each track alone, by muting the other.
+    let alone: Vec<Vec<f32>> = []
+    for id in [5.0f64, 6.0] {
+        let one = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(id, 0.0, catalog.WORN)])
+        one[settings_at(1) + catalog.WORN_HISS] = 100.0
+        let x = worn_engine(one)
+        let (l, _) = render(mut x, 8000, 128)
+        alone.push(move l)
+    }
+    assert alone[0] != alone[1]
+}
+
+test "noise that stays on ends after a stop" {
+    let words = worn_plan([(catalog.WORN_HISS, 100.0), (catalog.WORN_FOLLOW, 0.0)])
+    let e = worn_engine(words)
+    // The clips end after two seconds, the noise does not.
+    let (l, _) = render(mut e, 40_000, 128)
+    assert loudest(l[32_000..]) > 0.001
+    e.stop()
+    let (tail, _) = render(mut e, 16_000, 128)
+    assert silent(tail[8000..])
+    // And it is there again the next time.
+    let _ = render(mut e, 80_000, 128)
+    assert e.play(0.0)
+    let (again, _) = render(mut e, 40_000, 128)
+    assert loudest(again[32_000..]) > 0.001
+}
+
+test "a lane stops a track and starts it again in time with the song" {
+    let plain = worn_plan([(catalog.WORN_STOP_TIME, 0.25), (catalog.WORN_WOW, 0.0), (catalog.WORN_FLUTTER, 0.0), (catalog.WORN_HISS, 0.0)])
+    let words = plain.clone()
+    words[17] = 1.0
+    words[18] = 4.0
+    words.append_copy([1.0, 0.0, catalog.WORN_STOP.to_f64(), 4.0, 0.5, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0, 0.0])
+    let never = worn_engine(plain)
+    let (want, _) = render(mut never, 16_000, 128)
+    for block in [128u64, 37, 4096] {
+        let e = worn_engine(words)
+        let (l, _) = render(mut e, 16_000, block)
+        // Both tracks before, one while the other stands, both again.
+        assert loudest(l[6200..7900]) < 0.6 * loudest(want[6200..7900])
+        for i in 0..3900u64 { assert (l[i] - want[i]).abs() < 0.0001 }
+        for i in 13_000..16_000u64 { assert (l[i] - want[i]).abs() < 0.0001 }
+    }
+}
