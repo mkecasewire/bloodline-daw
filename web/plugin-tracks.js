@@ -72,7 +72,13 @@ export function toBase64(bytes) {
 const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes))
 
-const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+function fromBase64(text) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text)
+  const binary = atob(text)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
 const sameWords = (a, b) => a?.length === b.length && a.every((x, i) => x === b[i])
 
 /**
@@ -1304,6 +1310,43 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     stage.stamp = app.list().find((row) => row.device === stage.device)?.stamp
   }
 
+  // Let the plugin accept a choice before committing its undo step. The old render
+  // stays in the engine while the companion answers, then is patched from the playhead.
+  async function preset(stage, plugin) {
+    const using = companion
+    const { device, number, name } = stage
+    const current = () => !stage.closed && companion === using && number === stage.number
+    if (!using || !usable(stage) || !current() || stage.stale || stage.written.size) throw Error(`Wait until ${name} is ready.`)
+    if (plugin && plugin.id !== stage.plugin) throw Error(`This sound needs a different version of ${plugin.name}.`)
+    if (!plugin || stage.edited) {
+      clearTimeout(stage.timer)
+      await keep(stage)
+      if (stage.edited || !current()) throw Error(`Could not keep the settings of ${name}.`)
+      if (!plugin) return
+    }
+    const before = app.state(device)
+    if (before === plugin.state) return
+    stage.quietUntil = Date.now() + QUIET_MS
+    try {
+      await using.setState(number, plugin.state ? fromBase64(plugin.state) : stage.untouched)
+      if (!current()) return
+      if (app.state(device) !== before || !app.keep(device, plugin.state)) throw Error('The project changed or has no room for these settings.')
+    } catch (error) {
+      if (!current()) return
+      const previous = app.state(device)
+      await using.setState(number, previous ? fromBase64(previous) : stage.untouched)
+      throw Error(`${name} could not use the sound. ${error.message}`)
+    }
+    stage.followed.clear()
+    stage.stamp = app.list().find((row) => row.device === device)?.stamp
+    const track = [...tracks.values()].find((one) => one.stages.includes(stage))
+    if (track) {
+      track.fits = false
+      wake(track)
+      wakeCells(track)
+    }
+  }
+
   const settle = (promise) => promise.catch((error) => companion && report(error.message))
 
   /** Compares the plugins of the project with what is processed. */
@@ -1491,6 +1534,15 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         wakeCells(track)
       }
       if (event === 'edit' && !quiet) edited(stage)
+    },
+
+    /** Keep the current settings while the user names them, or try a saved sound in order. */
+    preset(device, plugin) {
+      const stage = stages.get(device)
+      if (!stage) return Promise.reject(Error('Open the plugin before choosing a sound.'))
+      const next = (stage.preset ?? Promise.resolve()).then(() => preset(stage, plugin))
+      stage.preset = next.catch(() => {})
+      return next
     },
 
     /** Shows the window of a plugin, as soon as it is open. Starts a crashed one again. */

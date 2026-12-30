@@ -1,0 +1,56 @@
+/// Saved VST3 settings use the same list, files and backups as the built-in instruments.
+namespace app
+
+// Request 256: the low 32 bits are the device. The rest is a place in My sounds, from 1
+// (at most 1000). Zero asks for the latest settings while the person names the sound.
+priv const PLUGIN_PRESET: u32 = 256
+
+priv fn Model.plugin_instrument_sound(m: Model, d: session.Device) -> bool {
+    let .Some(p) = d.plugin else { return false }
+    m.vst.known.view_of().any { x => x.instrument && x.id == p.id }
+}
+
+// The class id, never the display name, decides which versions accept these settings.
+priv fn Model.preset_places(m: Model, x: session.Device) -> Vec<u64> {
+    let all = m.own_for(x)
+    if x.id != m.vst.search_device { return all }
+    let query = std.text.lower(m.vst.search_sound.value.trim())
+    if query.is_empty() { return all }
+    [i for i in all if std.text.lower(m.own.book.sounds[i].name).contains(query)]
+}
+
+priv fn Model.try_preset(mut m: Model, device: u32, i: u64) {
+    if !m.plugin_runs(device) { m.notice = "Open the plugin before choosing a sound."; return }
+    m.ask(PLUGIN_PRESET, (i + 1).to_f64() * 4294967296.0 + device.to_f64())
+}
+
+priv fn preset_use(m: Model, index: u64) -> Msg {
+    Msg.MySound { msg: .Use { id: m.own.book.sounds[index].id, here: true } }
+}
+
+priv fn draw_plugin_presets(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let places = m.preset_places(x)
+    let count = places.len()
+    let here = places.find_index({ i => m.holds(x, m.own.book.sounds[i].devices[0]) })
+    let label = if here is .Some(i) { m.own.book.sounds[places[i]].name.clone() } else if count == 0 { "No sounds" } else { "Choose sound" }
+    v.row("presets", ui.Box { h: px(34.0), align: .Center, gap: 5.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: px(106.0), h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+        let device = x.id
+        let empty = ui.TextField {}
+        let field: view ui.TextField = if m.vst.search_device == device { m.vst.search_sound } else { empty }
+        v.text_field("search", "Find a sound", field, spec, |move change| Msg.Plugin { msg: .FindSound { device, change } })
+        if count > 0 {
+            let previous = ((here ?? 0) + count - 1) % count
+            button(mut v, "prev", "Previous", .Plain, 62.0, 24.0, false, preset_use(m, places[previous]))
+            v.on_key(.Up, ui.Mods {}, preset_use(m, places[previous]))
+        }
+        button(mut v, "list", label, .Field, 106.0, 24.0, false, Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+        if count > 0 {
+            let next = ((here ?? (count - 1)) + 1) % count
+            button(mut v, "next", "Next", .Plain, 44.0, 24.0, false, preset_use(m, places[next]))
+            v.on_key(.Down, ui.Mods {}, preset_use(m, places[next]))
+        }
+        button(mut v, "keep", "Keep…", .Plain, 58.0, 24.0, false, Msg.MySound { msg: .Save { chain: false } })
+    }
+}

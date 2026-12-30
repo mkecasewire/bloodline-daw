@@ -1257,3 +1257,35 @@ test('tempo changes go to a companion that knows them, and are said to be missin
     assert.equal(log.reports.length, sides ? 0 : 1)
   }
 })
+
+test('a plugin preset patches the playing mix, rejects other versions, and rolls back refusal', async () => {
+  const playhead = { position: 0, playing: false }
+  const { tracks, states, heard, log } = rig({ rows: [{ device: 5 }], playhead })
+  const companion = fakeCompanion()
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const original = log.sounds.get(5)[0]
+  const sound = { id: 'A', name: 'Gain', state: toBase64(Uint8Array.of(3)) }
+  await assert.rejects(tracks.preset(5, { ...sound, id: 'B' }), /different version/)
+  playhead.playing = true
+  await tracks.preset(5, sound)
+  await tracks.settled()
+  assert.equal(log.sounds.get(5)[0], original)
+  assert.deepEqual(log.dropped, [])
+  close(heard(5)[1000], noise[1000] * 3)
+  const change = companion.setState
+  companion.setState = async (n, bytes) => {
+    await change(n, bytes)
+    if (bytes[0] === 4) throw Error('Refused')
+  }
+  await assert.rejects(tracks.preset(5, { ...sound, state: toBase64(Uint8Array.of(4)) }), /Refused/)
+  assert.equal(companion.open_.get(1).gain, 3)
+  assert.equal(states.get(5), sound.state)
+  assert.deepEqual(log.kept, [5])
+  playhead.playing = false
+  states.delete(5)
+  tracks.sync()
+  await tracks.settled()
+  close(heard(5)[1000], noise[1000])
+})
