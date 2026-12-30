@@ -17,7 +17,7 @@ test "every named wave table is drawn as it sounds" {
             assert i.note_on(45, 1.0)
             for _ in 0..2 {
                 for x in mut left { x = 0.0 }
-                assert i.render(mut left, mut right, [], [])
+                for k in 0..375u64 { assert i.render(mut left[128 * k..128 * k + 128], mut right[128 * k..128 * k + 128], [], []) }
             }
             let .Some(drawn) = catalog.wave_harmonics(table, position, warp) else { assert false; return }
             let heard: [f64; 16] = [0.0; 16]
