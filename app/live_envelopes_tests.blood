@@ -114,8 +114,8 @@ test "wheels and the pedal inside a note clip stay with its notes" {
     let .Some(list) = s.clip_notes(s.project().clips[0].id) else { assert false; return }
     assert [n.length for n in list] == [2.0, 0.5, 1.0]
 
-    // Out of range, and the pressure of keys, which nothing here follows.
-    for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "64")] {
+    // Out of range, and a controller that nothing here follows.
+    for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "128"), ("109", "64")] {
         let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], drawn_in(id, [("0", "0"), ("1", value.clone())]), ""))?
         assert says(report.left_out, "Envelopes inside 1 clip") && !s.has_wheels(s.project().clips[0].id)
     }
