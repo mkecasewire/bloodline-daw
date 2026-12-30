@@ -129,6 +129,8 @@ under way. [More about saving](docs/guide/storage.md)
   click it. Loops come at the tempo of the song, and **Key of the loops** sets their key.
 - **Your sample library:** in **Sounds**, click **Add a folder…**. Nothing is copied until you place a sound, and a star keeps favourites.
 - **MIDI:** choose **Import › Import MIDI** or drop a `.mid` file. Each part gets a track with a fitting instrument.
+- **Sheet music:** choose **Import › Import sheet music…** or drop a MusicXML file (`.musicxml`, `.mxl`) from MuseScore, Sibelius, Finale or
+  Dorico. Repeats and endings are played out.
 - **REAPER:** choose **Import › Import REAPER project…** for its clips, tracks and folders. Effects, MIDI and automation stay behind. It
   replaces the song you have open.
 - **A video to score:** drop one video. It opens in a small window and keeps step with the song.
