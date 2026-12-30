@@ -115,6 +115,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
+        catalog.DISTORTION => [(0, 1.0), (1, 5.0), (2, 20.0), (3, 3.0), (5, 9000.0), (6, -60.0), (9, 80.0), (13, 30.0), (16, 9.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -154,6 +155,7 @@ test "the kinds and their parameters keep their numbers" {
         "19 Room: Pre-delay ms, Length %, Fade-out %, Low cut Hz, High cut Hz, Match level, Dry %, Wet %, Response",
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
+        "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -392,7 +394,7 @@ test "neutral settings return the input unchanged" {
         let d = device(kind, RATE, [])
         if kind == LIMITER {
             assert d.latency() > 0
-        } else if kind == SATURATOR {
+        } else if kind == SATURATOR || kind == DISTORTION {
             assert d.latency() == 19
         } else {
             assert d.latency() == 0
@@ -483,6 +485,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.LIMITER => 1.0
         // +12 dB output (3.98x) with oversampling overshoot.
         catalog.SATURATOR => 8.0
+        // Three bands of +12 dB, +24 dB out, the level match of +12 dB and the tilt.
+        catalog.DISTORTION => 2000.0
         catalog.CHORUS => 20.0
         catalog.FLANGER => 30.0
         catalog.PHASER => 50.0
@@ -503,6 +507,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
         catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
         catalog.SATURATOR => 0.35
+        // The feedback fades out once nothing comes in; then the cuts of 20 Hz ring.
+        catalog.DISTORTION => 1.0
         catalog.CHORUS => 0.5 + 0.017 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[CHORUS_FEEDBACK]) / 100.0)))
         catalog.FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
         catalog.PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
@@ -580,6 +586,7 @@ test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSE
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
+test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

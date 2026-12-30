@@ -32,7 +32,7 @@ priv fn check_patches(kind: u32) {
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 34]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18
@@ -54,4 +54,17 @@ test "room keeps the convolver controls followed by its response and one recordi
     let .Some(p) = param(ROOM, ROOM_SOURCE) else { assert false; return }
     for i in 0..=ROOM_RECORDING { assert room_name(i).is_some() && p.accepts(i.to_f64()) }
     assert !p.accepts(1.5) && !p.accepts(4.0) && param(ROOM, 9).is_none()
+}
+
+test "distortion keeps its number, twelve kinds, three bands and six sounds" {
+    assert DISTORTION == 34 && is_effect(DISTORTION) && !takes_key(DISTORTION) && looks_ahead(DISTORTION)
+    assert kind_name(DISTORTION) == .Some("Distortion") && param_count(DISTORTION) == DIST_PARAMS && preset_count(DISTORTION) == 6
+    for places in DIST_BAND {
+        let .Some(kind) = param(DISTORTION, places[0]) else { assert false; return }
+        assert kind.whole && kind.max.to_u64() + 1 == DIST_KINDS.len()
+        for i in 0..4u64 {
+            let .Some(p) = param(DISTORTION, places[i]) else { assert false; return }
+            assert p.name.ends_with([" Kind", " Drive", " Level", " On"][i])
+        }
+    }
 }
