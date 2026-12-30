@@ -49,10 +49,10 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
             menu_button(mut v, "name", "Project menu", p.name, w, .Project, m.menu)
         }
         let (tick, saved) = match m.host.save { 0 => (true, "Saved"), 1 => (false, "Saving"), _ => (false, "Not saved") }
-        if shows_saved(m) { v.row("saved", ui.Box { w: px(48.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
+        if shows_saved(m) { v.row("saved", ui.Box { w: px(52.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
             if tick { icon_at(mut v, .Tick, 12.0, 14.0, DIM_TEXT) }
             let dim = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(if m.host.save > 1 { RED } else { DIM_TEXT })) })
-            v.text("text", saved, dim)
+            v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
         group(mut v, "history") { mut v =>
             icon_button(mut v, "undo", "Undo (Ctrl+Z)", .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
@@ -157,7 +157,7 @@ pub fn tools_w(m: Model) -> f64 {
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 58.0 } else { 0.0 }
+    let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
     let transport = if m.w >= BAR_EXTRAS { 512.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
     12.0 + project + (m.w - 20.0 - project - transport - tools_w(m)) / 2.0 + 98.0

@@ -114,3 +114,7 @@ differences. Visual changes alone do not fail CI. Review each accessibility
 change against `tools/page_check/known.json`, removing fixed faults and giving
 a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
 for the PNG and accessibility rules without launching Chrome.
+
+`node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
+opens and exports it. After a failure, look at `out/song-check/`. If a control was moved
+or renamed on purpose, change the step that uses it.

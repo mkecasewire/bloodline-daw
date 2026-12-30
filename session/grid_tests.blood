@@ -281,7 +281,7 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     }
     // A file from before cells could hold notes.
     let old = saved_grid()
-    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0}}", "}}").replace("\"version\":15", "\"version\":15")))?
+    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0}}", "}}").replace("\"version\":15", "\"version\":10")))?
     assert other.save() == old
     // The song and a cell share one budget.
     let many = [beat_note(i.to_f64() * 0.01, 0.005, 60) for i in 0..MAX_NOTES / 2]

@@ -72,6 +72,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
+        .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
@@ -128,6 +129,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .Motion { .. } && other is .SetMotion { .. }
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -236,6 +238,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleWrite => m.toggle_write()
         .ToggleCarry => { let on = !m.song.carries(); m.song.set_carries(on) }
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
+        .OpenMotion { of, x } => m.open_motion(of, x)
+        .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
+        .StopMotion { of } => { let _ = m.song.clear_motion(of.target, of.param) }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
@@ -321,6 +326,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Guide => m.ask(136, 0.0)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
+        .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
         .CheckMix { action } => check_mix(mut m, action)
@@ -520,7 +526,7 @@ priv fn loop_selection(mut m: Model) {
     loop_over(mut m, from, to)
 }
 
-priv fn loop_over(mut m: Model, from: f64, to: f64) {
+pub fn loop_over(mut m: Model, from: f64, to: f64) {
     m.song.begin()
     m.song.set_loop(from, std.f64.max(to, from + session.MIN_LOOP))
     m.song.set_loop_on(true)
@@ -556,6 +562,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+        .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
@@ -566,6 +573,15 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     m.edit = .Some(Edit { what, field, focused: false })
 }
 
+/// Renames a track, and those of its clips that go by its name. False for a blank name.
+pub fn Model.name_track(mut m: Model, id: u32, name: str) -> bool {
+    let .Some(t) = m.song.track(id) else { return true }
+    let old = t.name.clone()
+    if !m.song.rename_track(id, name) { return false }
+    for clip in [c.id for c in m.song.project().clips if c.track == id && c.name == old] { m.song.rename_clip(clip, name) }
+    true
+}
+
 /// Applies what was typed and closes the field.
 pub fn Model.finish_edit(mut m: Model) {
     let held = std.mem.replace(mut m.edit, .None)
@@ -574,7 +590,13 @@ pub fn Model.finish_edit(mut m: Model) {
     match e.what {
         .Name => { let _ = m.song.set_name(text) }
         .Row { id } => if !m.song.rename_row(id, text) { m.notice = "Enter a row name." }
-        .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
+        .Track { id } => {
+            m.song.begin()
+            let named = m.name_track(id, text)
+            m.song.commit()
+            if !named { m.notice = "Enter a track name." }
+        }
+        .Part { id } => if !m.song.rename_marker(id, text) { m.notice = "Enter a name for this part." }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
         .Setting { id, index } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
@@ -659,6 +681,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         m.menu = .Track { id }
         return
     }
+    if area is .Ruler { m.part_context(x, y); return }
     if !(area is .Lanes) { return }
     m.menu = .Lane { x, y }
     let track = m.track_at(y)
