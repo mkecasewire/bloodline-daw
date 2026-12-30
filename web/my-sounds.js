@@ -206,6 +206,17 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
     })
   }
 
+  async function packAll() {
+    const json = app.json()
+    const samples = new Map()
+    const { samples: listed } = parse(json)
+    for (const { id } of listed) {
+      const sample = await storage.audio(id)
+      if (sample) samples.set(id, sample)
+    }
+    return { file: await packSounds(json, samples), missing: listed.length - samples.size }
+  }
+
   let picker
   return {
     /** Gives the app the stored sounds. */
@@ -257,6 +268,12 @@ export function createMySounds({ app, recording, song, enqueue, status, report, 
         }
       }
     }),
+
+    /** All sounds for a backup, null without any. */
+    async file() {
+      await jobs
+      return parse(app.json()).sounds.length ? (await packAll()).file : null
+    },
 
     /** Saves the sounds that the app has marked to a file, or all. */
     save: () => enqueue(async () => {
