@@ -185,6 +185,13 @@ In a narrow window some of the numbers are left out.
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Glue** | Hold drums, voices or the whole mix together. It turns loud moments down slowly and gently. |
+
+**Glue** belongs on a group or on **Main**. Lower **Threshold** until it turns down by 2 to 4 dB at the loudest moments. With
+**Release** on **Adaptive** it lets go quickly after a single hit and slowly after a long loud part. **At most** limits how far it
+goes. Raise **Less bass** if the kick pulls everything else down: it then hears less of what is below that frequency, but the bass
+itself stays. **Mid/side** treats the middle and the sides apart. **Colour** adds overtones while it turns down. It can follow
+another track, like the **Compressor**.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.

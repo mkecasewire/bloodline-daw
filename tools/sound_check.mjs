@@ -31,6 +31,13 @@ const songs = [
   } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  { name: 'Glue with automation', stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 39, on: true, params: [-30, 1, 3, 6, 3, 80, 12, 100, 1, 60] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: -40 }, { beat: 1, value: -5 }] }],
+  }] },
+  { name: 'Glue that follows another track', project: { next_id: 100 }, tracks: [{ clips: [{ start: 0.5 }] }, {
+    effects: [{ id: 50, kind: 39, on: true, key: 1, key_before: true, params: [-30, 2, 1, 1, 0, 100, 40, 20, 0, 20] }],
+  }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
