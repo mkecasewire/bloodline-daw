@@ -255,7 +255,7 @@ test "the wheel scrolls, and zooms around the pointer" {
     r.m.left = 0.0
     assert r.m.wheel(x, y, 0.0, 48.0, 2) && r.m.left == 2.0
     assert r.m.wheel(x, y, -24.0, 0.0, 0) && r.m.left == 1.0
-    assert !r.m.wheel(20.0, y, 0.0, 100.0, 0) && !r.m.wheel(x, 10.0, 0.0, 100.0, 0)
+    assert !r.m.wheel(x, 10.0, 0.0, 100.0, 0) && !r.m.wheel(20.0, 10.0, 0.0, 100.0, 0)
     assert !r.m.wheel(std.f64.NAN, y, 0.0, 1.0, 0)
     for _ in 0..12 { r.m.song.add_track("more") }
     assert r.m.wheel(x, y, 0.0, 100.0, 0) && r.m.top == 1
@@ -584,4 +584,60 @@ test "ruler labels get finer with the zoom" {
         assert ruler_steps(4, zoom) == (label, tick)
     }
     for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, 4) == text }
+}
+
+// A row of the audio list.
+priv fn file(row: f64) -> f64 { RULER_Y + RULER_H + 34.0 + 24.0 * row + 12.0 }
+
+test "a file dragged from the list lands on a track or makes one" {
+    // Drop position as (beat, row), then the clips.
+    for (to, want) in [
+        ((14.2f64, 1.0f64), "0:0+4 0:8+4 1:4+4 1:14+4"),
+        ((6.0, 0.0), "0:0+4 0:6+4 0:10+2 1:4+4"),
+        ((3.0, 4.0), "0:0+4 0:8+4 1:4+4 2:3+4"),
+        ((-3.0, 1.0), START),
+    ] {
+        let r = Rig.new()
+        r.drag(0, (60.0, file(0.0)), (at(to.0), strip(to.1)))
+        assert clips(r) == want
+        if want != START { r.key(CTRL, 122.0) }
+        assert clips(r) == START && r.m.song.project().tracks.len() == 2
+    }
+    let r = Rig.new()
+    r.press(0, 60.0, file(0.0))
+    r.move_to(0, at(14.0), strip(4.0))
+    assert r.m.song.project().tracks.len() == 3
+    r.key(0, 27.0)
+    assert clips(r) == START && r.m.song.project().tracks.len() == 2 && !r.m.song.in_gesture()
+}
+
+test "a double click adds a file at the start marker" {
+    let r = Rig.new()
+    r.m.marker = 6.0
+    r.m.track = .None
+    r.press(0, 60.0, file(0.0))
+    r.send(5, 0, 60.0, file(0.0))
+    assert clips(r) == START
+    r.press(0, 60.0, file(0.0))
+    r.lift(0, 60.0, file(0.0))
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 2:6+4"
+}
+
+test "the audio list is sorted, filtered and scrolled" {
+    let r = Rig.new()
+    let other = sample(mut r.m, "Bass one", 1.0)
+    r.redraw()
+    assert r.m.files == [other, 1]
+    let change = ui.TextField {}
+    change.set("BASS")
+    r.m.filter = move change
+    r.m.files_of = .None
+    r.redraw()
+    assert r.m.files == [other]
+    r.m.filter = ui.TextField {}
+    for i in 0..60 { sample(mut r.m, "f${i}", 0.1) }
+    r.redraw()
+    assert r.m.files.len() == 62 && r.m.wheel(20.0, file(3.0), 0.0, 50.0, 0) && r.m.files_top == 2
+    r.m.wheel(20.0, file(3.0), 0.0, 9000.0, 0)
+    assert r.m.files_top > 20 && r.m.files_top < 62
 }

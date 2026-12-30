@@ -89,6 +89,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Lanes => m.grab_lane(t.x, t.y)
         .Ruler => m.grab_ruler(t.x, t.y)
         .Detail => m.grab_detail(t.x, t.y)
+        .File { sample } => .File { sample }
         .Head { id } => .Head { id }
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
@@ -96,6 +97,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     if t.clicks == 2 {
         if grab is .Head { id } { m.start_edit(.Track { id }); return }
         if area is .Map { m.fit(); return }
+        if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
     if grab is .MapBox { m.jump_map(t.x) }
@@ -165,6 +167,16 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let .Some(c) = clip_of(d, clip) else { return }
             let s = session.beats_to_seconds((t.x - d.x) / m.detail_zoom(c), d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
+        }
+        .File { sample } => {
+            m.picked = d.picked.clone()
+            if !m.on_lanes(t.x, t.y) { return }
+            let long = if m.song.sample(sample) is .Some(s) { session.seconds_to_beats(s.seconds(), d.bpm) } else { return }
+            let beat = magnet(m, d, [], m.beat_at(t.x), long, m.marker, t.alt)
+            if !m.place_clip(sample, m.track_at(t.y), beat) {
+                m.song.restart()
+                m.notice = "The project is full."
+            }
         }
         .MapBox => m.drag_map(d, t.x - d.x)
         .MapEnd { right } => m.drag_map_end(d, right, t.x - d.x)

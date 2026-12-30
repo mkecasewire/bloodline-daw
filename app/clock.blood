@@ -53,6 +53,7 @@ pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
 pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
     m.clock.now = std.num.max(now, m.clock.now)
+    m.list_files()
     if !m.clock.playing { return }
     m.stale = true
     let reached = m.position()

@@ -258,6 +258,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Lanes => m.grab_lane(t.x, t.y)
                 .Ruler => m.grab_ruler(t.x, t.y)
                 .Detail => m.grab_detail(t.x, t.y)
+                .File { sample } => .File { sample }
                 .Head { id } => .Head { id }
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo

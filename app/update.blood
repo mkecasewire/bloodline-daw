@@ -16,6 +16,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .Filter { change } => {
+            let _ = m.filter.apply_change(change)
+            m.files_of = .None
+            m.files_top = 0
+        }
         .Touch { area, t } => {
             if t.phase is .Down {
                 m.finish_edit()
@@ -38,6 +43,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.clamp_view()
         }
     }
+    m.list_files()
     if m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
@@ -98,6 +104,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             let name = "Track ${m.song.project().tracks.len() + 1}"
             if m.song.add_track(name) is .Some(id) { choose_track(mut m, id) } else { m.notice = "The project is full." }
         }
+        .AddFile { sample } => m.add_file(sample)
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }

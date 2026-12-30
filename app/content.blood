@@ -8,33 +8,49 @@ pub const DEMO_BPM: f64 = 112.0
 /// anything else to a new one. False if the sample is unknown or incomplete, or the project is full.
 pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
-    let (name, seconds) = if m.song.sample(sample) is .Some(s) && s.complete() { (s.name.clone(), s.seconds()) } else { return false }
-    let first = m.song.project().clips.is_empty()
     m.finish_edit()
     m.cancel_drag()
-    let on_lanes = x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+    let on_lanes = m.on_lanes(x, y)
     let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
     let target = if on_lanes { m.track_at(y) } else { empty_track(m) }
     if x >= 0.0 && target.is_some() && m.dropped is .Some(d) && d.x == x && d.y == y {
         target = .Some(d.track)
         beat = d.beat
     }
+    if !m.add_clip(sample, target, beat) { return false }
+    if m.song.clip(m.picked[0]) is .Some(c) { m.dropped = .Some(Dropped { x, y, track: c.track, beat: c.end(m.bpm()) }) }
+    m.stale = true
+    true
+}
+
+/// Adds a file of the project at the start marker: to the selected track if that is empty, otherwise to a new one.
+pub fn Model.add_file(mut m: Model, sample: u32) {
+    if !m.add_clip(sample, empty_track(m), m.marker) { m.notice = "The project is full." }
+}
+
+// One undo step. The first clip of a project also brings the view to its length.
+priv fn Model.add_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
+    let first = m.song.project().clips.is_empty()
     m.song.begin()
-    let track = target ?? m.song.add_track(name) ?? 0
-    let clip = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS))
-    let .Some(id) = clip else {
+    if !m.place_clip(sample, target, beat) {
         m.song.cancel()
         return false
     }
     m.song.commit()
+    if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+    m.clamp_view()
+    true
+}
+
+/// Puts a whole sample on a track, or on a new one named after it, and selects the clip. False if the sample is
+/// unknown or incomplete, or the project is full; the new track may then remain, so call it within a gesture.
+pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
+    let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
+    let track = target ?? m.song.add_track(name) ?? 0
+    let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     m.picked = [id]
     m.track = .Some(track)
     m.on_track = false
-    let beats = session.seconds_to_beats(seconds, m.bpm())
-    m.dropped = .Some(Dropped { x, y, track, beat: beat + beats })
-    if first && beats * m.zoom > m.timeline_w() { m.fit() }
-    m.clamp_view()
-    m.stale = true
     true
 }
 

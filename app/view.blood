@@ -10,8 +10,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_bar(mut v, m)
             draw_map(mut v, m)
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
-                let files = fill(mut v, PANEL)
-                v.rect("files", ui.Box { w: px(FILES_W), h: .Fill, style: files })
+                draw_files(mut v, m)
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
@@ -123,6 +122,7 @@ pub fn status_text(m: Model) -> str {
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom."
         .LoopBar => "Drag to move the loop."
         .LoopEnd { .. } => "Drag to change the length of the loop."
+        .File { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Double-click to rename."
         .Knob { .. } => "Drag to change. Double-click to reset."
         .Tempo => "Drag up or down to change the tempo, or click to type it."

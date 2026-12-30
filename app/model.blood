@@ -13,6 +13,7 @@ pub enum Area {
     Lanes
     Ruler
     Detail
+    File { sample: u32 }
     Head { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -34,6 +35,7 @@ pub enum Grab {
     Body { clip: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
+    File { sample: u32 }
     Lane
     Ruler
     LoopBar
@@ -100,6 +102,7 @@ pub enum Msg {
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
     Typed { change: ui.FieldChange }
+    Filter { change: ui.FieldChange }
     EditDone
     Edit { what: Editing }
     Escape
@@ -122,6 +125,7 @@ pub enum Msg {
     Duplicate
     Delete
     AddTrack
+    AddFile { sample: u32 }
     DuplicateTrack { id: u32 }
     DeleteTrack { id: u32 }
     Colour { id: u32, colour: u32 }
@@ -162,6 +166,11 @@ pub struct Model {
     pub top: u64
     /// Wheel movement not yet amounting to a whole row.
     pub wheel_y: f64
+    /// The files the audio list shows, by name, and the revision that was made for.
+    pub files: Vec<u32>
+    pub files_of: Option<u64>
+    pub files_top: u64
+    pub filter: ui.TextField
     pub grid: session.Grid
     pub snapping: bool
     /// The start marker, in beats.
@@ -191,6 +200,7 @@ pub struct Model {
 pub fn Model.new(w: f64, h: f64) -> Model {
     Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0, wheel_y: 0.0
+        files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], track: .None, on_track: false
         clock: Clock {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, notice: "", dropped: .None, stale: true, effects: []

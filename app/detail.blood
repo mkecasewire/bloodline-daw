@@ -129,7 +129,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
         v.row("parts", ui.Box { h: .Fill }) { mut v =>
             draw_info(mut v, m, c, t.name, hue)
             v.col("fields", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 7.0, pad: ui.Insets { left: 12.0, top: 9.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H, rgb(RULE))
+                block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
                 let fields: [(str, ClipField); 6] = [("Start", .Start), ("End", .End), ("Length", .Length), ("Gain", .Gain), ("Fade in", .FadeIn), ("Fade out", .FadeOut)]
                 for row in 0..3 { v.row_at("row", row, ui.Box { h: px(38.0), gap: 11.0 }) { mut v =>
                     for i in 0..2 {
@@ -154,7 +154,7 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
 priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hue: ui.Color) {
     v.col("info", ui.Box { w: px(FILES_W), h: .Fill, justify: .End, pad: ui.Insets.all(10.0) }) { mut v =>
         block(mut v, 0.0, 0.0, FILES_W, 26.0, hue)
-        block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H, rgb(SOFT_RULE))
+        block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H - 27.0, rgb(SOFT_RULE))
         let w = FILES_W - 20.0
         write(mut v, c.name, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
