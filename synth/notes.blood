@@ -85,15 +85,16 @@ struct Note {
     /// Velocity and level combined: a straight line through the current tick.
     gain: f64 = 0.0
     gain_step: f64 = 0.0
+    finger: Touched = Touched {}
 }
 
 // A key can have a written and a live holder. The latest attack decides whose wheels it follows.
-fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { values.written.offset } }
+fn Note.bend(n: Note, values: Values) -> f64 { n.finger.offset + if n.live { values.wheels.offset } else { values.written.offset } }
 
-/// What the pressure of the same holder adds: octaves of the filter, and a gain.
-fn Note.brighter(n: Note, values: Values) -> f64 { if n.live { values.wheels.brighter() } else { values.written.brighter() } }
+/// What the pressure of the same holder and the finger on the key add: octaves of the filter, and a gain.
+fn Note.brighter(n: Note, values: Values) -> f64 { n.finger.brighter(values.wheels.press) + if n.live { values.wheels.brighter() } else { values.written.brighter() } }
 
-fn Note.louder(n: Note, values: Values) -> f64 { if n.live { values.wheels.louder() } else { values.written.louder() } }
+fn Note.louder(n: Note, values: Values) -> f64 { n.finger.louder(values.wheels.press) * if n.live { values.wheels.louder() } else { values.written.louder() } }
 
 /// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
 @inline

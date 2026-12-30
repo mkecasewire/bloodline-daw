@@ -62,7 +62,7 @@ pub const VOICES_STEP_1: u32 = 28
 
 /// All thirty-six parameters of Voices in saved index order.
 pub const VOICES_PARAMS: [Param; 36] = [
-    Param { name: "Vowel", unit: "vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Vowel", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
     Param { name: "Deep to high", unit: "", min: 0.0, max: 3.0, default: 1.6 },
     Param { name: "Singers", unit: "", min: 1.0, max: 8.0, default: 4.0, whole: true },
     Param { name: "Natural to robotic", unit: "", min: 0.0, max: 1.0, default: 0.0 },
@@ -90,14 +90,14 @@ pub const VOICES_PARAMS: [Param; 36] = [
     Param { name: "Vowel slide", unit: "s", min: 0.0, max: 2.0, default: 0.08 },
     Param { name: "Vowel steps", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
     Param { name: "Number of steps", unit: "", min: 1.0, max: 8.0, default: 4.0, whole: true },
-    Param { name: "Step 1", unit: "vowel", min: 0.0, max: 4.0, default: 0.0 },
-    Param { name: "Step 2", unit: "vowel", min: 0.0, max: 4.0, default: 1.0 },
-    Param { name: "Step 3", unit: "vowel", min: 0.0, max: 4.0, default: 3.0 },
-    Param { name: "Step 4", unit: "vowel", min: 0.0, max: 4.0, default: 4.0 },
-    Param { name: "Step 5", unit: "vowel", min: 0.0, max: 4.0, default: 0.0 },
-    Param { name: "Step 6", unit: "vowel", min: 0.0, max: 4.0, default: 2.0 },
-    Param { name: "Step 7", unit: "vowel", min: 0.0, max: 4.0, default: 3.0 },
-    Param { name: "Step 8", unit: "vowel", min: 0.0, max: 4.0, default: 4.0 },
+    Param { name: "Step 1", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Step 2", unit: "sung vowel", min: 0.0, max: 4.0, default: 1.0 },
+    Param { name: "Step 3", unit: "sung vowel", min: 0.0, max: 4.0, default: 3.0 },
+    Param { name: "Step 4", unit: "sung vowel", min: 0.0, max: 4.0, default: 4.0 },
+    Param { name: "Step 5", unit: "sung vowel", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "Step 6", unit: "sung vowel", min: 0.0, max: 4.0, default: 2.0 },
+    Param { name: "Step 7", unit: "sung vowel", min: 0.0, max: 4.0, default: 3.0 },
+    Param { name: "Step 8", unit: "sung vowel", min: 0.0, max: 4.0, default: 4.0 },
 ]
 
 /// How many starting sounds Voices has.

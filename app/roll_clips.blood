@@ -116,8 +116,13 @@ fn Roll.finish_rest(mut r: Roll) {
     }
 }
 
-/// The new lists of the other clips after a finished gesture, once.
-fn Roll.take_rest(mut r: Roll) -> Vec<(u32, Vec<notes.Note>)> { std.mem.replace(mut r.made_rest, []) }
+/// The new lists of the clips that are not active after a finished gesture, once. That of the clip that was active when it was made is
+/// one of them if another is active by now.
+fn Roll.take_rest(mut r: Roll) -> Vec<(u32, Vec<notes.Note>)> {
+    let made = std.mem.replace(mut r.made_rest, [])
+    if r.made_clip != r.clip && r.take() is .Some(xs) { made.push((r.made_clip, xs)) }
+    made
+}
 
 /// The notes of the other clips that a drag takes along.
 fn Roll.taken_along(r: Roll, d: RollDrag) -> Vec<(u64, Vec<notes.Note>)> {

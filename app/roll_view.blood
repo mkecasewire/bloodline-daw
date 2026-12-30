@@ -109,12 +109,13 @@ priv fn draw_values(mut v: ui.View<Msg>, r: Roll) {
 priv const MORE_W: f64 = 54.0
 priv const TOOL_GAP: f64 = 4.0
 priv const PARTS_GROUP_W: f64 = 101.0
+priv const PITCH_TOOL_W: f64 = 50.0
 
 // How many optional tool controls fit beside Select, Draw and Step; the rest move behind More.
 // Order: key(112), scale(57), fold(50), quantise(60), hear(48), zoom(48), parts(101), change(84).
 priv fn roll_tools_fit(r: Roll) -> u64 {
     let room = r.w - FILES_W
-    let base = 221.0
+    let base = 221.0 + if r.bending { PITCH_TOOL_W + TOOL_GAP } else { 0.0 }
     let widths: [f64; 8] = [112.0, 57.0, FOLD_W, 60.0, 48.0, 48.0, PARTS_GROUP_W, 84.0]
     let total = base
     for w in widths { total += TOOL_GAP + w }
@@ -136,8 +137,9 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, BASE)
     let fit = roll_tools_fit(r)
     v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: TOOL_GAP.to_f32(), pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-        button(mut v, "select", "Select", if r.drawing { .Plain } else { .On }, 60.0, 23.0, false, ask(.Tool { drawing: false }))
+        button(mut v, "select", "Select", if r.drawing || r.bending { .Plain } else { .On }, 60.0, 23.0, false, ask(.Tool { drawing: false }))
         button(mut v, "draw", "Draw", if r.drawing { .On } else { .Plain }, 57.0, 23.0, false, ask(.Tool { drawing: true }))
+        if r.bending { draw_pitch_button(mut v) }
         button(mut v, "step", ROLL_STEPS[r.step].0, .Plain, 78.0, 23.0, false, ask(.Open { menu: .Grid }))
         if r.quantising is .Some(q) {
             for percent in [50.0f64, 75.0, 100.0] {
@@ -253,6 +255,7 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
     v.on_key(.Delete, plain, ask(.Delete))
     v.on_key(.Backspace, plain, ask(.Delete))
     v.on_key(.Char { ch: 'd' }, plain, ask(.Tool { drawing: true }))
+    v.on_key(.Char { ch: 'p' }, plain, ask(.Line))
     v.on_key(.Char { ch: 'v' }, plain, ask(.Tool { drawing: false }))
     v.on_key(.Char { ch: 'd' }, ctrl, ask(.Duplicate))
     v.on_key(.Char { ch: 'a' }, ctrl, ask(.SelectAll))
@@ -405,6 +408,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
             if n.group != 0 { block(mut v, x0 + 1.0, r.y_of(n.pitch) + 1.0, std.f64.min(4.0, x1 - x0 - 2.0), 5.0, if front { rgb(ON_EDGE) } else { edge }) }
         }
     }
+    paint_pitch_lines(mut v, r)
     let mine = r.chosen()
     if mine.len() == 1 {
         let x = std.f64.max(0.0, r.x_of(mine[0].start + r.origin)) + 4.0

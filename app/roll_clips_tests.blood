@@ -159,3 +159,20 @@ test "the keys go from clip to clip, and an announcement names the clip" {
     assert listing(r, ids) == "C4:1+1 E4:2+1; D4:0+1 D4:1+1; A#3:1+1 B3:2.5+1"
     assert r.m.notes is .Some(n) && n.roll.clips[0].colour != n.roll.clips[1].colour && n.roll.clips[1].colour != n.roll.clips[2].colour && n.roll.clips[0].colour != n.roll.clips[2].colour
 }
+
+test "a typed value stays with its clip when a key goes on to another" {
+    let (r, ids) = three_clips()
+    r.click_at(0, 5.5, 60)
+    r.m.with_notes { mut n =>
+        start_typing(mut n.roll, .Pitch)
+        let typed = ui.TextField {}
+        typed.set("C5")
+        n.roll.typing = .Some(Typing { field: .Pitch, text: move typed, focused: true })
+    }
+    r.redraw()
+    on(mut r.m, .Roll { msg: .Pick { later: false } }, ui.Cmds.new())
+    r.redraw()
+    assert active(r) == ids[2] && listing(r, ids) == "C5:1+1 E4:2+1; D4:0+1; A#3:1+1 B3:2.5+1"
+    r.key(CTRL, 122.0)
+    assert listing(r, ids) == THREE_CLIPS
+}
