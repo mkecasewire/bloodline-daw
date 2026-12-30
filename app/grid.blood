@@ -543,11 +543,11 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
 
     grid_block(mut v, x + w - 1.0, bottom, 1.0, GRID_BOTTOM, rgb(RULE))
     // The button of the crossfader is as large as the others, though the level and the meter lie on its lower part.
-    grid_face(mut v, x + 3.0, bottom, 45.0, 22.0, if t.side is .Some(s) { side_name(s) } else { "AB" }, if t.side.is_some() && t.own_side { .On } else { .Plain })
-    grid_write(mut v, t.level, x + 2.0, bottom + 23.0, 46.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
-    grid_block(mut v, x + 5.0, bottom + 37.0, 40.0, 5.0, rgb(METER))
+    grid_face(mut v, x + 3.0, bottom + 1.0, 45.0, 25.0, if t.side is .Some(s) { side_name(s) } else { "AB" }, if t.side.is_some() && t.own_side { .On } else { .Plain })
+    grid_write(mut v, t.level, x + 2.0, bottom + 24.0, 46.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
+    grid_block(mut v, x + 5.0, bottom + 38.0, 40.0, 4.0, rgb(METER))
     if t.meter > 0.0 {
-        grid_block(mut v, x + 5.0, bottom + 37.0, std.f64.round(40.0 * std.f64.min(t.meter, 1.0)), 5.0, rgb(METER_LEVEL))
+        grid_block(mut v, x + 5.0, bottom + 38.0, std.f64.round(40.0 * std.f64.min(t.meter, 1.0)), 4.0, rgb(METER_LEVEL))
     }
     grid_face(mut v, x + w - 88.0, bottom, 44.0, GRID_BOTTOM, "M", if t.mute { .Muted } else { .Plain })
     grid_face(mut v, x + w - 44.0, bottom, 44.0, GRID_BOTTOM, "S", if t.solo { .On } else { .Plain })

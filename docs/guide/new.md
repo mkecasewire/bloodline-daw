@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Fade from one side to the other.** Click **AB** on the strips of the mixer or the launcher to put tracks on side **A** or **B**. A wide
+  fader below then goes between them, by hand or within some beats, with three curves. Automate it, record it with **Capture** or give it to a
+  knob. [Mixer or arrangement](app) Read more in [Launching loops](launcher.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

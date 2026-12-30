@@ -270,3 +270,21 @@ test "undo steps say what was done with the crossfader" {
     assert s.set_fade_curve(.Slow) && last_step(s) == "Change the curve of the crossfader"
     assert s.set_side(2, .None) && last_step(s).starts_with("Take ") && last_step(s).ends_with("off the crossfader")
 }
+
+test "tracks added to another song leave their side behind" {
+    let s = sided()
+    let .Some(file) = s.export_tracks([1, 2]) else { assert false; return }
+    let count = s.project().tracks.len()
+    let made = try { s.add_tracks(std.bytes.of_str(file), [(1, 1)])? } catch { LoadError { .. } => [] }
+    assert made.len() == 2 && s.project().tracks[1].side == .Some(.B) && s.project().tracks[count..].all({ t => t.side.is_none() })
+}
+
+test "the drums taken out of a kit stay on its side" {
+    for only in [Option<u32>.None, .Some(2)] {
+        let (s, t) = drum_song()
+        let _ = s.add_note_clip(t, "Beat", 0.0, 8.0, hits_on([36, 38, 42]))
+        assert s.set_side(t, .Some(.B))
+        let .Ok(made) = s.split_drums(t, only, pads_named()) else { assert false; return }
+        assert made.tracks.len() > 1 && made.tracks.view_of().all({ id => s.project().side_of_group(id).is_some() || (s.track(id) is .Some(x) && x.side == .Some(.B)) })
+    }
+}
