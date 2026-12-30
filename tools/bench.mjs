@@ -1,6 +1,6 @@
 // Run after building, optionally with --compare path/to/main/dist.
 import assert from 'node:assert/strict'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Engine } from '../web/engine.js'
@@ -198,6 +198,7 @@ export function prepare(dir, distributions) {
   const sizes = {
     'engine.wasm (bytes)': engine.length,
     'app.wasm (bytes)': ui.length,
+    'Scripts (bytes)': readdirSync(dir, { recursive: true }).filter((file) => file.endsWith('.js')).reduce((sum, file) => sum + statSync(join(dir, file)).size, 0),
     'App memory after 100 edits and undos (bytes)': memory(app, large),
   }
   return () => {
@@ -209,6 +210,7 @@ export function prepare(dir, distributions) {
       metrics[name + ' · worst'] = Math.max(...times)
     }
     for (const { run, label } of cases) run(record, label)
+    metrics['Compile the app and draw its first frame (ms)'] = timed(() => surface(instantiate(new WebAssembly.Module(ui))))
     metrics['Load 5,000 clips (ms)'] = timed(() => app.load(large))
     metrics['Save 5,000 clips (ms)'] = timed(app.save)
     draw(app, small, false, record)

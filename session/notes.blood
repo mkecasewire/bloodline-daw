@@ -69,6 +69,9 @@ priv fn use_list(mut p: Project, id: u32, list: u32) {
     }
 }
 
+/// Whether a clip holds notes instead of audio, without looking for the clip.
+pub fn Session.holds_notes(s: Session, c: Clip) -> bool { is_notes(s, c) }
+
 priv fn is_notes(s: Session, c: Clip) -> bool { list_index(s.lists, c.sample).is_some() }
 
 priv fn add_list(mut s: Session, move xs: Vec<notes.Note>, move wheels: Wheels) -> u32 {

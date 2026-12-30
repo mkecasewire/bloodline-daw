@@ -316,6 +316,20 @@ pub fn Project.heard_ends(p: Project) -> Vec<f64> {
     ends
 }
 
+/// The clips on one track that begin before beat `to`, by their place in `clips`, each with the beat of `heard_ends`.
+/// Right for what is drawn before `to`: a later clip that begins after it is not looked at.
+pub fn Project.heard_on(p: Project, track: u32, to: f64) -> Vec<(u64, f64)> {
+    let own = [i for i in 0..p.clips.len() if p.clips[i].track == track && p.clips[i].start < to]
+    let ends = [p.clips[i].end(p.bpm) for i in own]
+    let rows = [k for k in 0..own.len()]
+    rows.sort_by { i, j => p.clips[own[i]].start.cmp(p.clips[own[j]].start) }
+    for k in 1..rows.len() {
+        let next = p.clips[own[rows[k]]].start
+        if next < ends[rows[k - 1]] - TOUCH { ends[rows[k - 1]] = next }
+    }
+    [(own[k], ends[k]) for k in 0..own.len()]
+}
+
 /// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
 /// around it or something inside it. Returns are heard unless muted.
 pub fn Project.audible(p: Project, t: Track) -> bool {
