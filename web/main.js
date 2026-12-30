@@ -815,7 +815,9 @@ function perform(effect, argument) {
       return chooseAudioFolder()
     case EFFECT.lookForSets:
       if (argument === 2) return plugins.known() && !liveCompanion ? settle(plugins.find()) : undefined
-      return argument ? settle(liveSets.lookOnComputer()) : chooseSetsFolder()
+      if (!argument) return chooseSetsFolder()
+      if (!liveCompanion?.sets) return show('This needs a newer version of the Bloodline Companion app. Choose a folder instead.')
+      return settle(liveSets.lookOnComputer())
     case EFFECT.stopSets:
       return settle(liveSets.stop(!!argument))
     case EFFECT.openFoundSet:
