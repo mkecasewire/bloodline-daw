@@ -3,18 +3,26 @@ namespace app;
 
 /// Draws the interface.
 pub fn draw(m: Model, mut v: ui.View<Msg>) {
-    shortcuts(mut v)
+    shortcuts(mut v, m)
     let base = fill(mut v, BASE)
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         v.col("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_bar(mut v, m)
             draw_map(mut v, m)
+            if m.mixer {
+                draw_mixer(mut v, m)
+                draw_effects(mut v, m)
+                if m.rec.open { draw_recording(mut v, m) }
+                draw_status(mut v, m)
+                return
+            }
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
                 draw_files(mut v, m)
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
+                        draw_take(mut v, m)
                         if m.song.project().tracks.is_empty() { draw_empty(mut v) }
                     }
                     v.on_input(|move e| { pointer(m, e, .Lanes) })
@@ -23,19 +31,39 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 draw_heads(mut v, m)
             }
             draw_detail(mut v, m)
+            draw_effects(mut v, m)
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
+        if !m.mixer { draw_loudness(mut v, m) }
         draw_menu(mut v, m)
     }
 }
 
-priv fn shortcuts(mut v: ui.View<Msg>) {
+priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Space, ui.Mods {}, Msg.PlayStop)
     v.key(.Space, ui.Mods { shift: true }, Msg.Continue)
     v.key(.Home, ui.Mods {}, Msg.MarkerHome)
     v.key(.Escape, ui.Mods {}, Msg.Escape)
+    v.key(.Char { ch: 'm' }, ui.Mods {}, Msg.ToggleMixer)
+    v.key(.Char { ch: 'z' }, ctrl, Msg.Undo)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
+    v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
+    v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
+    if m.rec.open { v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Record) }
+    if m.mixer {
+        // Clips are out of sight, so the keys act on the track.
+        if m.track is .Some(id) {
+            v.key(.Delete, ui.Mods {}, Msg.DeleteTrack { id })
+            v.key(.Backspace, ui.Mods {}, Msg.DeleteTrack { id })
+            v.key(.Char { ch: 'd' }, ctrl, Msg.DuplicateTrack { id })
+            v.key(.F { n: 2 }, ui.Mods {}, Msg.Edit { what: .Track { id } })
+            v.key(.F { n: 10 }, ui.Mods { shift: true }, Msg.Open { menu: .Track { id } })
+            v.key(.Char { ch: 63285 }, ui.Mods {}, Msg.Open { menu: .Track { id } })
+        }
+        return
+    }
     v.key(.Delete, ui.Mods {}, Msg.Delete)
     v.key(.Backspace, ui.Mods {}, Msg.Delete)
     v.key(.Char { ch: 'c' }, ctrl, Msg.Copy { cut: false })
@@ -54,11 +82,7 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'l' }, ctrl, Msg.LoopSelection)
     v.key(.Char { ch: 'e' }, ctrl, Msg.Split)
     v.key(.Char { ch: 'd' }, ctrl, Msg.Duplicate)
-    v.key(.Char { ch: 'z' }, ctrl, Msg.Undo)
-    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Redo)
-    v.key(.Char { ch: 'y' }, ctrl, Msg.Redo)
     v.key(.Char { ch: 'w' }, ui.Mods {}, Msg.FitSong)
-    v.key(.Char { ch: 't' }, ui.Mods { opt: true }, Msg.AddTrack)
 }
 
 // The playhead and the lines between columns. They lie on their own layer, so moving the playhead leaves the
@@ -69,6 +93,10 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         v.decorative()
         let end = m.h - STATUS_H - m.detail_h()
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
+        if m.mixer {
+            if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED)) }
+            return
+        }
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {
@@ -124,6 +152,7 @@ priv fn sound_text(h: Host) -> str {
 /// The left side of the status bar: a message, or what the pointer can do here.
 pub fn status_text(m: Model) -> str {
     if !m.notice.is_empty() { return m.notice.clone() }
+    if m.taking() { return m.take_text() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .MapBox => "Drag to move around the song. Double-click or press W to see all of it."
         .MapEnd { .. } => "Drag to show more or less of the song."
@@ -142,20 +171,25 @@ pub fn status_text(m: Model) -> str {
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
         .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
-        .None => "Space plays from the start marker. Press ? for all shortcuts."
+        .Strip { .. } => "Click to select the track. Double-click to rename, right-click for more."
+        .Fader { .. } => "Drag to change. Double-click to reset. Click the number to type it."
+        .Device { .. } => "Drag a name to reorder. Delete removes the effect."
+        .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
+        .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
+        .None => if m.mixer { "Click a strip to select its track. M goes back to the arrangement." } else { "Space plays from the start marker. Press ? for all shortcuts." }
     }
 }
 
 /// Which mouse cursor tells what a drag does here; see `app_cursor`.
 pub fn Model.cursor(m: Model) -> u32 {
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .LoopBar | .File { .. } | .Head { .. } => 1
+        .Header { .. } | .LoopBar | .File { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .HeadEdge { .. } => 4
         .Body { .. } | .Lane | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo => 7
+        .Tempo | .Fader { .. } => 7
         _ => 0
     }
 }
@@ -167,9 +201,18 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
     let inside = match what {
         .Name => row.child("project")
         .Tempo => row.child("transport").child("tempo")
-        .Track { id } => {
+        .Track { id } => if m.mixer { strip_path(id).child("controls").child("title") } else {
             page.child("middle").child("heads").child("tracks").child("rows").child("head").index(id.to_u64())
                 .child("controls").child("lines").child("top")
+        }
+        .Level { knob } => match knob {
+            .Volume { id } => strip_path(id).child("controls").child("readout")
+            .Send { track, to } => strip_path(track).child("controls").child("sends").child("send").index(to.to_u64()).child("top")
+            _ => page.child("mixer").child("desk").child("main").child("controls").child("readout")
+        }
+        .Setting { id, index } => {
+            let (row, i) = m.setting_place(id, index)
+            page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id: _, field } => {

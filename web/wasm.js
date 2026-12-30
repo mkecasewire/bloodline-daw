@@ -7,6 +7,7 @@ const TRACK_WORDS = 6
 const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
+const NOTE_WORDS = 4
 const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {
@@ -88,10 +89,14 @@ export function planSamples(plan) {
   return [...ids]
 }
 
-/** Seconds from 0 to the end of the last clip. */
+/** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
+  if (wholePlan(plan)) {
+    const notes = clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+    for (let i = notes; i < notes + plan[16] * NOTE_WORDS; i += NOTE_WORDS) end = Math.max(end, plan[i + 1])
+  }
   return end
 }
 

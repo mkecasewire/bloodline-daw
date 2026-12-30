@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Bloodline player</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./player.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 36 32" width="28" height="28" aria-hidden="true">
+        <path fill="none" stroke="currentColor" stroke-width="4" d="M2 12v8m6-14v20m6-25v30m6-21v12m6-17v22m6-15v8"/>
+      </svg>
+      Bloodline
+      <button id="open">Open file</button>
+      <input id="picker" type="file" accept=".bloodline" hidden>
+    </header>
+    <div id="empty">
+      <h1>Drop a .bloodline file</h1>
+      <p>Listen and adjust the mix on this device.</p>
+    </div>
+    <p id="status" role="status"></p>
+    <section id="song" hidden>
+      <h1 id="title" dir="auto"></h1>
+      <div class="transport">
+        <button id="play" aria-label="Play">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+            <path id="icon" d="M6 3v18l15-9z"/>
+          </svg>
+        </button>
+        <div class="timeline">
+          <canvas id="wave" width="1200" height="140" aria-hidden="true"></canvas>
+          <input id="position" aria-label="Position" type="range" min="0" step="0.1" value="0">
+          <span id="elapsed"></span><span id="duration"></span>
+        </div>
+      </div>
+      <h2>Tracks</h2>
+      <div id="tracks"></div>
+    </section>
+    <template id="row">
+      <div class="track" role="group">
+        <bdi></bdi>
+        <button aria-label="Mute" title="Mute">M</button>
+        <button aria-label="Solo" title="Solo">S</button>
+        <input type="range" aria-label="Level" min="0" max="400" step="1">
+        <span></span>
+      </div>
+    </template>
+  </main>
+</body>
+</html>

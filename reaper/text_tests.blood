@@ -1,0 +1,45 @@
+namespace reaper
+
+test "REAPER headers, indents, blank lines and comments" {
+    let header = "\u{FEFF}<REAPER_PROJECT 0.1 \"7.0/win64\" 42\r\n"
+    assert words(std.bytes.of_str(header))? == ["<REAPER_PROJECT", "0.1", "7.0/win64", "42"]
+    assert words(std.bytes.of_str("  \t <TRACK\t{id}  \r"))? == ["<TRACK", "{id}"]
+    assert words(std.bytes.of_str("   >\r\n"))? == [">"]
+    for s in ["", "\t \r\n", "  ; a comment", "# another", "  // ignored"] {
+        assert words(std.bytes.of_str(s))?.is_empty()
+    }
+}
+
+test "each matching quote protects the others and paths keep their backslashes" {
+    let s = "NAME \"Jean's \tpart\" 'A \"take\"' `It's \"live\"` \"\" '' ``"
+    assert words(std.bytes.of_str(s))? == ["NAME", "Jean's \tpart", "A \"take\"", "It's \"live\"", "", "", ""]
+    let file = "C:\\Takes\\O'Brien\\café #1.wav"
+    assert words(std.bytes.of_str("FILE \"$file\" 1"))? == ["FILE", file, "1"]
+    assert words(std.bytes.of_str("FILE //server/take.wav"))? == ["FILE", "//server/take.wav"]
+    assert words(std.bytes.of_str("NAME #1"))? == ["NAME", "#1"]
+    assert words(std.bytes.of_str("NAME Bea's"))? == ["NAME", "Bea's"]
+    assert words(std.bytes.of_str("NAME \"<ITEM\" '>'"))? == ["NAME", "<ITEM", ">"]
+}
+
+test "notes keep punctuation and unmatched quotes as plain text" {
+    let note = "|> Record a \"dry take  "
+    assert words(std.bytes.of_str("  $note\r\n"))? == [note]
+}
+
+test "broken quotes, invalid UTF-8 and control bytes give a reason" {
+    for s in ["NAME \"", "FILE 'a", "NAME `b", "NAME \"abc\"def", "'<ITEM'", "\">\""] {
+        let error = (try words(std.bytes.of_str(s))).err().get()?
+        assert !error.reason.is_empty()
+    }
+    assert (try words([78, 32, 195])).is_err()
+    assert (try words([35, 32, 195])).is_err()
+    assert (try words([78, 32, 34, 0, 34])).is_err()
+}
+
+test "a single long plug-in value fits but a flood of fields does not" {
+    let state = std.text.repeat("aBc+", 65536)
+    assert words(std.bytes.of_str(state))? == [state]
+    let crowded = std.text.repeat("a ", 4096)
+    assert words(std.bytes.of_str(crowded))?.len() == 4096
+    assert (try words(std.bytes.of_str("${crowded}a"))).is_err()
+}
