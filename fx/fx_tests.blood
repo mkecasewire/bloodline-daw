@@ -114,6 +114,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.AMP => [(amp.CHARACTER, amp.CRUNCH.to_f64()), (amp.GAIN, 70.0), (amp.CABINET, 3.0)]
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
+        catalog.PITCHER => [(catalog.PITCHER_VOICE_1, 5.0), (catalog.PITCHER_LEVEL_2, 60.0), (catalog.PITCHER_DOUBLE, 50.0), (catalog.PITCHER_MIX, 60.0)]
         catalog.DRUM_BUS => [(0, 1.0), (1, 60.0), (2, 40.0), (3, 50.0), (4, 60.0), (7, 9000.0), (8, 50.0), (9, 80.0)]
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
         catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
@@ -172,6 +173,7 @@ test "the kinds and their parameters keep their numbers" {
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "24 Space: Decay s, Size %, Pre-delay ms, Shimmer %, Pitch, Freeze, Tail, Tail length ms, Damp highs %, Mix %, Damp lows %, Low cut Hz, Early sound %, Density %, Movement %, Delay in, Duck %, Add sound",
+        "25 Pitch and harmony: Voice 1 st, Level 1 %, Voice 2 st, Level 2 %, In key, Steps 1, Steps 2, Key, Scale, Keep natural, Double %, Smooth, Fine 1 cents, Fine 2 cents, Pan 1 %, Pan 2 %, Delay 1 ms, Delay 2 ms, Mix %",
         "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
         "27 Resonators: Kind, Chord, Root key, Spread, Decay s, Brightness %, Struck at %, Mix %, Note 1 key, Fine 1 cents, Level 1 %, Pan 1 %, Note 2 key, Fine 2 cents, Level 2 %, Pan 2 %, Note 3 key, Fine 3 cents, Level 3 %, Pan 3 %, Note 4 key, Fine 4 cents, Level 4 %, Pan 4 %, Note 5 key, Fine 5 cents, Level 5 %, Pan 5 %, Note 6 key, Fine 6 cents, Level 6 %, Pan 6 %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
@@ -251,7 +253,7 @@ test "rates outside 8000 to 192000 are refused" {
         for rate in [8000.0f32, 192_000.0] {
             let d = device(kind, rate, lively(kind))
             // What works on windows is that much later.
-            let (l, _) = both(mut d, noise(2000 + if kind == SPECTRAL { SPECTRAL_DELAY } else { 0 }, 0.5, 1))
+            let (l, _) = both(mut d, noise(2000 + if kind == SPECTRAL { SPECTRAL_DELAY } else { 0 } + d.latency().to_u64(), 0.5, 1))
             assert peak(l) > 0.01
             assert peak(l) < 20.0
         }
@@ -425,6 +427,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() > 0
         } else if kind == SATURATOR || kind == DISTORTION {
             assert d.latency() == 19
+        } else if kind == PITCHER {
+            assert d.latency() == 528
         } else if kind == CLIPPER {
             assert d.latency() == 27
         } else if kind == SPECTRAL {
@@ -527,6 +531,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.GATE => 1.0
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
+        // Two voices with two copies each, whose periods may add up.
+        catalog.PITCHER => 14.0
         // Equal-power pan (sqrt 2) times harmonic crossover overshoot on step input.
         // 1 / (1 - 0.95), and a little more where the split of the phases ends.
         catalog.SHIFTER => 40.0
@@ -563,6 +569,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        catalog.PITCHER => 0.4
         catalog.SHIFTER => 0.8 + values[catalog.SHIFT_DELAY] / 1000.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.SHIFT_FEEDBACK] / 100.0)))
         // The limiter may hold back 60 dB of ringing, which has to fall first.
         catalog.RESONATORS => 0.5 + 3.0 * values[catalog.RESON_DECAY]
@@ -650,6 +657,7 @@ test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed)
 test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
+test "long random movement stays bounded: pitch and harmony" (seed: u64) { wander(PITCHER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER, seed) }
 test "long random movement stays bounded: resonators" (seed: u64) { wander(RESONATORS, seed) }

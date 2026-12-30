@@ -1,0 +1,181 @@
+namespace fx
+
+/// The voices alone, or with other settings.
+priv fn voices(rate: f32, settings: [(u64, f64)]) -> Device {
+    let d = device(PITCHER, rate, [(catalog.PITCHER_MIX, 100.0)])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+/// The strongest frequency near `hz`, in cents from it, over whole seconds through a smooth window.
+priv fn cents_off(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let n = xs.len()
+    let soft = Vec.from_fn(n) { i => xs[i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / n.to_f64())).to_f32() }
+    let best = 0.0f64
+    let most = 0.0f64
+    for i in 0..241u64 {
+        let cents = (i.to_f64() - 120.0) / 4.0
+        let size = spectrum_at(soft, hz * std.f64.exp2(cents / 1200.0), rate)
+        if size > most { most = size; best = cents }
+    }
+    best
+}
+
+/// A voice made of pulses through two formants.
+priv fn sung(frames: u64, hz: |f64| -> f64, rate: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    let phase = 0.0f64
+    for i in 0..frames {
+        let f = hz(i.to_f64() / rate)
+        phase += f / rate
+        let x = 0.0f64
+        let n = 1u64
+        while n.to_f64() * f < 4000.0 {
+            let at = n.to_f64() * f
+            x += (std.f64.exp(-std.f64.pow((at - 700.0) / 200.0, 2.0)) + 0.6 * std.f64.exp(-std.f64.pow((at - 1200.0) / 250.0, 2.0)) + 0.05) * std.f64.cos(TAU * n.to_f64() * phase)
+            n += 1
+        }
+        xs.push((0.12 * x).to_f32())
+    }
+    xs
+}
+
+test "tones from 60 to 1000 Hz come out within 5 cents, both ways and at three rates" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] { for way in [0.0f64, 1.0] {
+        for (hz, up) in [(60.0f64, 12.0f64), (60.0, 7.0), (110.0, -12.0), (220.0, 4.0), (440.0, -5.0), (700.0, 24.0), (1000.0, 7.0), (1000.0, -24.0)] {
+            let d = voices(rate, [(catalog.PITCHER_VOICE_1, up), (catalog.PITCHER_WAY, way)])
+            let x = rate.to_f64()
+            let (l, r) = both(mut d, sine((1.5 * x).to_u64(), hz, 0.5, x))
+            assert l == r
+            let off = cents_off(l[(0.5 * x).to_u64()..], hz * std.f64.exp2(up / 12.0), x)
+            assert std.f64.abs(off) <= 5.0
+        }
+    } }
+}
+
+test "fine tuning moves by cents" {
+    let d = voices(RATE, [(catalog.PITCHER_VOICE_1, 0.0), (catalog.PITCHER_FINE_1, 50.0)])
+    let (l, _) = both(mut d, sine(96_000, 440.0, 0.5, 48_000.0))
+    assert std.f64.abs(cents_off(l[24_000..], 440.0 * std.f64.exp2(50.0 / 1200.0), 48_000.0)) <= 5.0
+}
+
+test "at the same pitch a voice is the sound itself, exactly as late as the original and as reported" {
+    let input = noise(9000, 0.8, 3)
+    for (way, late) in [(0.0f64, 528u64), (1.0, 1488)] {
+        for mix in [0.0f64, 50.0, 100.0] {
+            let d = device(PITCHER, RATE, [(catalog.PITCHER_WAY, way), (catalog.PITCHER_VOICE_1, 0.0), (catalog.PITCHER_MIX, mix)])
+            assert d.latency().to_u64() == late
+            let (l, r) = both(mut d, input)
+            assert peak(l[..late]) == 0.0 && l[late..] == input[..input.len() - late] && l == r
+        }
+    }
+    // A delay of 20 ms on top.
+    let d = voices(RATE, [(catalog.PITCHER_VOICE_1, 0.0), (catalog.PITCHER_DELAY_1, 20.0)])
+    let (l, _) = both(mut d, input)
+    assert peak(l[..1488]) == 0.0 && l[1488..] == input[..input.len() - 1488]
+}
+
+test "with the mix at 0 the largest sound passes unchanged, and it ends there while playing" {
+    let input = noise(8000, 0.9, 21)
+    input[100] = std.f32.MAX
+    input[200] = 1.0e-30
+    let d = device(PITCHER, RATE, lively(PITCHER))
+    assert d.set(catalog.PITCHER_MIX.to_u32(), 0.0)
+    let (l, _) = both(mut d, input)
+    assert l[528..] == input[..input.len() - 528]
+    let e = device(PITCHER, RATE, lively(PITCHER))
+    let _ = both(mut e, noise(8000, 0.9, 22))
+    assert e.set(catalog.PITCHER_MIX.to_u32(), 0.0)
+    let (after, _) = both(mut e, input)
+    assert after[1200..] == input[672..input.len() - 528]
+}
+
+test "harmonies follow a sung scale in the key" {
+    // C major from C4, half a second each. A third above is 4 or 3 semitones.
+    let scale: [(f64, f64); 8] = [(60.0, 4.0), (62.0, 3.0), (64.0, 3.0), (65.0, 4.0), (67.0, 4.0), (69.0, 3.0), (71.0, 3.0), (72.0, 4.0)]
+    for natural in [0.0f64, 1.0] {
+        let d = voices(RATE, [(catalog.PITCHER_IN_KEY, 1.0), (catalog.PITCHER_STEPS_1, 2.0), (catalog.PITCHER_NATURAL, natural)])
+        let input = sung(192_000, |t| 440.0 * std.f64.exp2((scale[std.num.min(7, (2.0 * t).to_u64())].0 - 69.0) / 12.0), 48_000.0)
+        let (l, _) = both(mut d, input)
+        for i in 0..8u64 {
+            let hz = 440.0 * std.f64.exp2((scale[i].0 + scale[i].1 - 69.0) / 12.0)
+            let piece = l[24_000 * i + 7000..24_000 * i + 23_000]
+            // The second partial, which lies in the first formant.
+            assert std.f64.abs(cents_off(piece, 2.0 * hz, 48_000.0)) <= 8.0
+        }
+    }
+}
+
+/// Where the energy of the partials of `step` up to 2.5 kHz has its middle.
+priv fn middle_of(xs: [f32], step: f64) -> f64 {
+    let sum = 0.0f64
+    let all = 0.0f64
+    let hz = step
+    while hz < 2500.0 {
+        let p = std.f64.pow(spectrum_at(xs, hz, 48_000.0), 2.0)
+        sum += p * hz
+        all += p
+        hz += step
+    }
+    sum / all
+}
+
+priv fn doubled(input: [f32]) -> Vec<f32> {
+    let d = voices(RATE, [(catalog.PITCHER_VOICE_1, 0.0), (catalog.PITCHER_DOUBLE, 100.0)])
+    let (l, _) = both(mut d, input)
+    l
+}
+
+test "keeping it natural leaves the formants where they are" {
+    let input = sung(72_000, |_| 150.0, 48_000.0)
+    let before = middle_of(input[24_000..], 150.0)
+    let up = 150.0 * std.f64.exp2(7.0 / 12.0)
+    let plain = voices(RATE, [(catalog.PITCHER_VOICE_1, 7.0)])
+    let kept = voices(RATE, [(catalog.PITCHER_VOICE_1, 7.0), (catalog.PITCHER_NATURAL, 1.0)])
+    let (a, _) = both(mut plain, input)
+    let (b, _) = both(mut kept, input)
+    assert std.f64.abs(cents_off(b[24_000..], 4.0 * up, 48_000.0)) <= 5.0
+    assert middle_of(a[24_000..], up) > 1.3 * before
+    let moved = middle_of(b[24_000..], up) / before
+    assert moved > 0.85 && moved < 1.15
+}
+
+test "each drum hit is heard once and on time" {
+    // Short bursts at uneven places.
+    let places: [u64; 6] = [4000, 14_000, 26_500, 33_000, 45_321, 57_000]
+    let input = silence(66_000)
+    let burst = noise(1200, 0.8, 5)
+    for p in places { for i in 0..1200u64 { input[p + i] = burst[i] * std.f32.exp(-i.to_f32() / 250.0) } }
+    let wrong: Vec<str> = []
+    for (way, late) in [(0.0f64, 528u64), (1.0, 1488)] { for up in [-12.0f64, -5.0, 7.0, 12.0] {
+        let d = voices(RATE, [(catalog.PITCHER_VOICE_1, up), (catalog.PITCHER_WAY, way)])
+        let (l, _) = both(mut d, input)
+        for p in places {
+            // Nothing before it but the 1.5 ms of the blend, then the hit within 1 ms, and no second one.
+            let at = p + late
+            let (before, hit, after) = (peak(l[at - 1400..at - 80]), peak(l[at - 80..at + 48]), peak(l[at + 2800..at + 5000]))
+            if before > 0.02 || hit < 0.3 || after > 0.02 { wrong.push("$way $up $p: $before $hit $after") }
+        }
+    } }
+    assert std.text.join(wrong, ", ") == ""
+}
+
+test "a double makes the voice wander, and it is the same each time" {
+    let input = sine(96_000, 220.0, 0.5, 48_000.0)
+    let a = doubled(input)
+    assert a == doubled(input)
+    assert a[20_000..] != input[19_472..95_472]
+}
+
+test "loud noise stays bounded with every setting at its ends, and for ten seconds with all of them far out" {
+    let list = params(PITCHER)
+    for i in 0..list.len() { for value in [list[i].min, list[i].max] {
+        let d = device(PITCHER, RATE, lively(PITCHER))
+        assert d.set(i.to_u32(), value)
+        let (l, r) = both(mut d, noise(60_000, 1.0, i + 1))
+        assert peak(l) < bound(PITCHER) && peak(r) < bound(PITCHER)
+    } }
+    let d = device(PITCHER, RATE, [(catalog.PITCHER_VOICE_1, 24.0), (catalog.PITCHER_LEVEL_2, 100.0), (catalog.PITCHER_VOICE_2, -24.0), (catalog.PITCHER_DOUBLE, 100.0), (catalog.PITCHER_NATURAL, 1.0), (catalog.PITCHER_MIX, 100.0)])
+    let (l, r) = both(mut d, noise(480_000, 1.0, 7))
+    assert peak(l) < bound(PITCHER) && peak(r) < bound(PITCHER)
+}

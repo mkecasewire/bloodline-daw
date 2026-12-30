@@ -95,7 +95,7 @@ priv fn on_clip_effect(mut m: Model, move msg: ClipEffectMsg) {
         .Sound { index } => {
             let .Some(p) = catalog.preset(kind, index) else { return }
             m.clip_effect.list = .Closed
-            use_values(mut m, p.values)
+            use_values(mut m, [if names_key(kind, i) { m.clip_effect.values[i] } else { p.values[i] } for i in 0..p.values.len()])
             run_effect(mut m)
         }
         .Page { page } => m.clip_effect.page = std.num.min(page, effect_pages(m.clip_effect).2 - 1)
@@ -131,6 +131,10 @@ priv fn choose_effect(mut m: Model, kind: u32) {
     let values: Vec<f64> = []
     while clip_effect_param(kind, values.len().to_u32()) is .Some(p) { values.push(p.default) }
     m.clip_effect = ClipEffect { kind }
+    if kind == catalog.PITCHER && m.song.song_key() is .Some(k) {
+        values[catalog.PITCHER_KEY] = k.tonic.to_f64()
+        values[catalog.PITCHER_SCALE] = k.scale.to_f64()
+    }
     use_values(mut m, values)
 }
 
@@ -226,7 +230,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
             .Effects => list_of(mut v, [(catalog.kind_name(k) ?? "", k == e.kind) for k in kinds], |i| Msg.ClipEffect { msg: .Choose { kind: kinds[i] } })
             .Sounds => {
                 let sounds = [p for i in 0..catalog.preset_count(e.kind) if catalog.preset(e.kind, i) is .Some(p)]
-                list_of(mut v, [(p.name.clone(), p.values == e.values) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
+                list_of(mut v, [(p.name.clone(), same_settings(e.kind, p.values, e.values)) for p in sounds], |i| Msg.ClipEffect { msg: .Sound { index: i.to_u32() } })
             }
             .Choices { index } => if clip_effect_param(e.kind, index) is .Some(p) {
                 let names = [(choice_text(e.kind, index, i.to_f64()), e.values[index.to_u64()] == i.to_f64()) for i in p.min.to_u64()..p.max.to_u64() + 1]
@@ -239,7 +243,7 @@ priv fn effect_panel(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn effect_sound_name(e: ClipEffect) -> str {
-    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && p.values == e.values { return p.name.clone() } }
+    for i in 0..catalog.preset_count(e.kind) { if catalog.preset(e.kind, i) is .Some(p) && same_settings(e.kind, p.values, e.values) { return p.name.clone() } }
     "Choose sound"
 }
 
@@ -290,7 +294,7 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
     let value = e.values[i]
     v.stack_at("setting", i, ui.Box { w: px(w), h: px(EFFECT_ROW_H) }) { mut v =>
         write(mut v, p.name, 0.0, 4.0, w - 78.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        let chosen = p.whole && p.max <= 20.0
+        let chosen = is_chosen(p)
         if chosen {
             v.row("choice", ui.Box { w: px(w), h: px(24.0), justify: .End }) { mut v => group(mut v, "box") { mut v =>
                 if p.max == 1.0 {

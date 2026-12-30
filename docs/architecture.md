@@ -132,7 +132,8 @@ number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
-samples may differ.
+samples may differ, except a setting that decides how late a device is (`catalog.sets_delay`): the device is then made anew, which needs
+the whole plan. Nothing moves such a setting, so it has no control range.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
@@ -297,6 +298,7 @@ without new project fields or a new plan version.
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 24 | Space | Decay, size, pre-delay, shimmer and its pitch, freeze, tail and its length, damping of highs, mix, damping of lows, low cut, early sound, density, movement, unit of the pre-delay, duck, add while frozen |
+| 25 | Pitch and harmony | Voice 1, level 1, voice 2, level 2, in key, steps 1 and 2, key, scale, keep natural, double, smooth, fine tuning, pan and delay of both, mix |
 | 26 | Shifter | Ring on, shift, fine, ring frequency and wave, direction, width, feedback, delay, mix, what moves it, amount, LFO rate, time and rhythm |
 | 32 | Drum bus | Character, drive, crunch, hit, boom, boom note, boom decay, damp, squeeze, mix, output |
 | 33 | Grain cloud | Length, density, in time, position, position spread, pitch, pitch spread, scale, reverse, pan spread, feedback, freeze, timing spread, mix |

@@ -46,6 +46,11 @@ const songs = [
   }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.
+  { name: 'Pitch and harmony', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 25, on: true, params: [-7, 100, 12, 60, 0, 2, 4, 0, 0, 0, 60, 0, 0, 0, -40, 40, 0, 12, 60] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -7 }, { beat: 1, value: 5 }] }],
+  }, { gain: 0.3 }] },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
   { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
     clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],

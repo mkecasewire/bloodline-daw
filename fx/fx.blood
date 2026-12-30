@@ -55,6 +55,8 @@ pub const WARMTH: u32 = catalog.WARMTH
 pub const FILTER: u32 = catalog.FILTER
 /// Reverb for huge, shimmering and frozen places.
 pub const SPACE: u32 = catalog.SPACE
+/// Two voices at other pitches beside the sound.
+pub const PITCHER: u32 = catalog.PITCHER
 /// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
 pub const SHIFTER: u32 = catalog.SHIFTER
 /// Strings, tubes, plates and bars that ring with the sound.
@@ -78,7 +80,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 35] = catalog.EFFECTS
+pub const KINDS: [u32; 36] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -119,6 +121,7 @@ priv enum Unit {
     Vocoder(vocoder.Device)
     Filter(Filter)
     Space(Space)
+    Pitcher(Pitcher)
     Shifter(Shifter)
     Resonators(Resonators)
     Tremolo(Tremolo)
@@ -181,6 +184,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Multiband(move u)
         }
         catalog.DUCKER => .Ducker(new_ducker(hz))
+        catalog.PITCHER => .Pitcher(new_pitcher(hz))
         catalog.GRAINS => .GrainCloud(new_grain_cloud(hz))
         catalog.VOCODER => {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
@@ -321,6 +325,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             let accepted = u.set(index, value)
             d.unit = .Vocoder(move u)
             return accepted
+        }
+        .Pitcher(u) => {
+            pitcher_set(mut u, i, value, snap)
+            d.unit = .Pitcher(move u)
         }
         .Rotary(u) => {
             rotary_set(mut u, i, value, snap)
@@ -557,6 +565,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Ducker(move u)
         }
         .Vocoder(u) => { d.unit = .Vocoder(move u) }
+        .Pitcher(u) => {
+            pitcher_process(mut u, mut left, mut right)
+            d.unit = .Pitcher(move u)
+        }
         .Filter(u) => {
             filter_process(mut u, mut left, mut right, beat, bpm)
             d.unit = .Filter(move u)
@@ -732,6 +744,10 @@ pub fn Device.reset(mut d: Device) {
             u.reset()
             d.unit = .Vocoder(move u)
         }
+        .Pitcher(u) => {
+            pitcher_reset(mut u)
+            d.unit = .Pitcher(move u)
+        }
         .Filter(u) => {
             filter_reset(mut u)
             d.unit = .Filter(move u)
@@ -795,6 +811,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Distortion(u) => distortion_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .Pitcher(u) => pitcher_latency(u)
         .Clipper(u) => clipper_latency(u)
         .Spectral(_) => SPECTRAL_DELAY.to_u32()
         _ => 0

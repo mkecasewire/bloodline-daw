@@ -231,6 +231,7 @@ In a narrow window some of the numbers are left out.
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
+| **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
@@ -369,6 +370,26 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Add an octave, a harmony or doubles
+
+**Pitch and harmony** puts two voices at other pitches beside the sound.
+
+1. Open the **Effects** panel of the track, choose **+ Add**, then **Pitch and harmony** under **Space and voice**.
+2. Pick a starting point with **Choose sound**, such as **Bass an octave down** or **Wide doubles for guitars**.
+3. Set **Voice 1** and **Voice 2** in semitones, and how loud each one is. **Mix** blends them with the original.
+
+For a harmony that fits the melody, turn on **In key**. The voices then move by steps of the scale: **Steps 1** at 2 is a
+third above, at -2 a third below. The effect starts in the key of the song. If that changes later, press **Use the song’s key**.
+In key needs one note at a time, such as a singer, a bass or a lead.
+
+- **Keep natural** keeps the character of a voice when its pitch changes. It also needs one note at a time.
+- **Double** adds copies that wander a little, so that one singer sounds like several.
+- **Smooth** suits chords and deep notes. Turned off, the effect delays the sound less, which helps while you play or sing.
+  Other tracks wait for the effect, so the song stays in time either way.
+
+Each voice also has fine tuning in cents, a place between left and right, and up to 100 ms of delay. Automation can move
+everything but **Smooth**.
 
 ## Make drums hit
 
