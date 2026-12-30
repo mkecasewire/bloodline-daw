@@ -137,6 +137,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New project", msg: .NewProject },
         Command { name: "New from template…", msg: .Template { msg: .Choose } },
         Command { name: "Load the demo song", msg: .Demo },
+        Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
         Command { name: "Write slider moves while playing on or off", msg: .ToggleWrite },
         Command { name: "Move automation with clips on or off", msg: .ToggleCarry },

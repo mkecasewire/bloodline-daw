@@ -31,6 +31,8 @@ pub struct FirstSteps {
     priv before: Counts = Counts {}
     priv seen: Seen = Seen {}
     priv exporting: bool = false
+    /// The text a screen reader was given last.
+    priv told: str = ""
     /// A bit for each tour that was done, and `HIDDEN`.
     pub marks: u32 = 0
 }
@@ -57,7 +59,7 @@ priv fn tour_words(key: str) -> str {
         "beat" => "Make a beat"
         "beat.about" => "Set drum hits, play them and change the speed"
         "beat.open" => "Open Drum steps: click the project name at the top left, then {0} and Drum steps."
-        "beat.add" => "Click squares to set drum hits, then press Add to song. If the drums are closed, open them again from the project menu."
+        "beat.add" => "Click squares to set hits, then press Add to song. Closed it? Drum steps is in the project menu."
         "beat.play" => "Your beat is in the song. Press Play{0} to hear it. You can close Drum steps now."
         "beat.repeat" => "Make it longer. The beat is selected: press {0}, or right-click it and choose Duplicate."
         "beat.select" => "Make it longer. Click the name at the top of your beat to select it, then press {0}."
@@ -66,7 +68,7 @@ priv fn tour_words(key: str) -> str {
         "sound" => "Record or drop a sound"
         "sound.about" => "Bring in a sound, move it and make it fade"
         "sound.get" => "Drop an audio file on the tracks, or open Sounds on the left for ready ones. To record, press R on an audio track."
-        "sound.pick" => "Double-click a sound in the list to put it in the song. Click a group to open it."
+        "sound.pick" => "Click a group, such as Drum loops. Then double-click a sound to put it in the song."
         "sound.arm" => "Press the round Record button when you're ready. If the browser asks, allow the microphone."
         "sound.stop" => "Recording. Press the Record button again to stop."
         "sound.wait" => "Your recording is being put into the song."
@@ -94,7 +96,7 @@ priv fn tour_words(key: str) -> str {
         "mix.effect" => "Add an effect to {0}: press Add, then choose one, such as Reverb."
         "mix.effects" => "Add an effect to {0}: press FX on the track, then Add."
         "mix.choose" => "Choose an effect, such as Reverb."
-        "mix.export" => "Now make a file to share: press {0}."
+        "mix.export" => "Press {0} to make a file you can share."
         "mix.export_menu" => "Now make a file to share: click the project name at the top left, then Export…"
         "mix.start" => "Press Export. The usual choices are fine."
         "mix.wait" => "The file is being written. This can take a moment."
@@ -104,7 +106,7 @@ priv fn tour_words(key: str) -> str {
         "back.menu" => "Go back to the tracks: open the project menu at the top left."
         "find" => "Your clip is out of sight. Press {0} to see the whole song."
         "list" => "First steps"
-        "list.about" => "Short tours of two to three minutes, in the real app and your own song."
+        "list.about" => "Two to three minutes each, in the real app."
         "list.more" => "More tours"
         "list.new" => "New here? Take a short tour"
         "list.hide" => "Hide the button for tours"
@@ -123,9 +125,9 @@ priv fn tour_length(t: Tour) -> u64 { match t { .Sound => 4, _ => 5 } }
 priv fn tour_words1(key: str, a: str) -> str { replace_placeholder(tour_words(key), "{0}", a) }
 priv fn tour_words2(key: str, a: str, b: str) -> str { replace_placeholder(tour_words1(key, a), "{1}", b) }
 
-/// The commands of the search and the menu.
+/// A command for each tour. The one that opens the list is in the table.
 pub fn tour_commands() -> Vec<Command> {
-    let out: Vec<Command> = [Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } }]
+    let out: Vec<Command> = []
     for tour in TOURS { out.push(Command { name: "First steps: ${tour_words(tour_key(tour))}", msg: .FirstSteps { msg: .Start { tour } } }) }
     out.push(Command { name: "First steps: Close the tour", msg: .FirstSteps { msg: .Close } })
     out
@@ -153,7 +155,7 @@ pub fn Model.check_tour(mut m: Model) {
     let .Some(tour) = m.tours.tour else { return }
     let steps = tour_length(tour)
     // Until a drag ends, its change may still be taken back.
-    if m.tours.at == steps || m.drag.is_some() { return }
+    if m.tours.at == steps || m.drag.is_some() { m.tell_tour(steps); return }
     m.look_at_values()
     if m.export_ui.is_running() { m.tours.exporting = true }
     let now = m.counted()
@@ -172,13 +174,23 @@ pub fn Model.check_tour(mut m: Model) {
         (tour_words("${tour_key(tour)}.end"), [])
     } else { m.tour_step(tour, at) }
     m.tours.names = names
-    if text == m.tours.text { return }
-    m.stale = true
-    m.tours.place = .None
+    if text != m.tours.text {
+        m.stale = true
+        m.tours.place = .None
+        m.tours.text = text
+    }
+    m.tell_tour(steps)
+}
+
+// Announces a new text. While the song plays nothing is announced, so it waits for the end of that.
+priv fn Model.tell_tour(mut m: Model, steps: u64) {
+    if m.tours.told == m.tours.text || m.clock.playing && !m.access.playing { return }
+    let at = m.tours.at
     let count = if at == steps { tour_words("finished") } else { tour_words2("count", "${at + 1}", "$steps") }
     let before = if m.access.said.is_empty() { "" } else { "${m.access.said}. " }
+    let text = m.tours.text.clone()
     m.say("$before$count. $text")
-    m.tours.text = text
+    m.tours.told = text
 }
 
 priv fn counts_once(tour: Tour, at: u64) -> bool {
@@ -455,7 +467,9 @@ priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, 
 
 // The corner for a box of this size that leaves the thing to use free. It stays above the panels at the bottom.
 priv fn Model.tour_corner(m: Model, w: f64, h: f64) -> (f64, f64) {
-    let low = std.f64.max(LANES_Y + 4.0, m.h - STATUS_H - m.detail_h() - h - 8.0)
+    // In a low window the panel of the drum steps leaves only the last rows of pixels.
+    let drums = m.tours.tour is .Some(.Beat) && m.tours.at == 1
+    let low = if drums { m.h - h - 2.0 } else { std.f64.max(LANES_Y + 4.0, m.h - STATUS_H - m.detail_h() - h - 8.0) }
     let right = std.f64.max(4.0, m.w - w - 8.0)
     let corners = [(8.0f64, low), (right, low), (right, BAR_H + 8.0), (8.0, BAR_H + 8.0)]
     let .Some((x, y, pw, ph)) = m.tours.place else { return corners[0] }
@@ -471,8 +485,8 @@ priv fn tour_lines(mut v: ui.View<Msg>, text: str, w: f64, font: ui.Font) -> Vec
     let now = ""
     for word in text.split(" ") {
         let next = if now.is_empty() { word.clone() } else { "$now $word" }
-        // The page may draw a little wider than measured.
-        if !now.is_empty() && v.measure_text(next, font).to_f64() > w * 0.95 {
+        // The page draws a little narrower than measured.
+        if !now.is_empty() && v.measure_text(next, font).to_f64() > w * 1.05 {
             out.push(now)
             now = word.clone()
         } else { now = next }

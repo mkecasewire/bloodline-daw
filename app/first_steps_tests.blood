@@ -74,7 +74,7 @@ test "a sound, from the list to the end, with an undo in between" {
     assert r.points_at("Sounds")
     r.pick("Sounds")
     r.tour_look()
-    assert r.m.tours.at == 0 && r.m.tours.text.contains("Double-click a sound") && r.m.tours.place.is_some()
+    assert r.m.tours.at == 0 && r.m.tours.text.contains("double-click a sound") && r.m.tours.place.is_some()
     let id = sample(mut r.m, "loop", 2.0)
     let track = r.m.song.add_track("A") ?? 0
     let clip = r.m.song.add_clip(track, id, 0.0) ?? 0
@@ -226,6 +226,11 @@ test "a screen reader hears each step once" {
     assert r.m.spoken().is_empty()
     r.add_beat()
     assert r.m.spoken().contains("Step 3 of 5")
+    // What changes during playback is told after it.
+    r.command("Play or stop")
+    r.m.spoken_out()
+    r.command("Play or stop")
+    assert r.m.spoken().contains("Step 4 of 5")
 }
 
 test "the host keeps which tours were done" {
