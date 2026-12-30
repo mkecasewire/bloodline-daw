@@ -293,11 +293,14 @@ async function reload() {
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
 }
 
-/** What is done while the demo song is being made goes to the earlier versions with the rest. */
+/** What is done while the demo song is being made goes to the earlier versions with the rest, and its files play at once. */
 async function keepLateWork() {
   await startOver()
   await click('Load the demo song')
   await key('t', ALT | SHIFT)
+  await click('Drums')
+  await click('Play preview')
+  await box('Stop preview')
   await stored('the demo song', p => p.name === 'Demo song')
   const tracks = await page.run(`new Promise((resolve, reject) => {
     const request = indexedDB.open('bloodline')
