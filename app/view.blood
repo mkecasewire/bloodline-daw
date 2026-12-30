@@ -158,12 +158,14 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         let font = ui.Font.sized(11.0, 0)
         let left = if m.shows_news() { NEWS_X } else { 12.0 }
-        let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else if m.stretching > 0 { 338.0 } else { 188.0 }
+        let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
+        let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
+        let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
         let right = before_ears + m.ears_w()
         write(mut v, if m.shows_news() { "New: ${m.news}" } else { status_text(m) }, left, mid, m.w - right - left, 15.0, DARK, font)
-        if !m.reduced() && m.stretching > 0 { write(mut v, "Stretching ${counted(m.stretching, "clip")}", m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
+        if !m.reduced() && !work.is_empty() { write(mut v, work, m.w - 322.0, mid, 140.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
         if !m.reduced() { write(mut v, sound_text(m.host), m.w - 172.0, mid, 160.0, 15.0, DARK, ui.Font.aligned(11.0, 0, .Right)) }
-        draw_keys_for_fingers(mut v, m, if m.stretching > 0 { 338.0 } else { 188.0 })
+        draw_keys_for_fingers(mut v, m, taken)
         // Text painted after a control does not show.
         if m.shows_news() { news_buttons(mut v, m.status_h()) }
         draw_ears(mut v, m, before_ears)
@@ -209,6 +211,9 @@ pub fn status_text(m: Model) -> str {
         .File { .. } | .Builtin { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Shift or Ctrl+click selects more. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
+        .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
+        .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
+        .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
@@ -241,10 +246,11 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1
-        .HeadEdge { .. } | .NotesEdge => 4
+        .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } => 7
+        .Tempo | .Fader { .. } | .Handle { across: .None, .. } => 7
+        .Handle { .. } => 1
         _ => 0
     }
 }
@@ -278,6 +284,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
+        .Turned { home, .. } => home
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }

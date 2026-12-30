@@ -429,7 +429,8 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
         if ids[c.source] == 0 { continue }
         if !b.fits(c.start) { continue }
         let (gain, pitch) = (c.gain, c.pitch)
-        for x in drawn.steady {
+        let (first, end) = envelopes_around(drawn.steady.len(), drawn.longest, c.start) { i => drawn.steady[i].place.start }
+        for x in drawn.steady[first..end] {
             if !inside(x.place, c) { continue }
             gain *= x.gain
             pitch += x.pitch
@@ -438,7 +439,9 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, draw
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
             gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: b.own_colour(t.strip, c.colour)
         }
-        if drawn.lines.find_index({ x => inside(x.0, c) }) is .Some(i) {
+        let (first, end) = envelopes_around(drawn.lines.len(), drawn.longest, c.start) { i => drawn.lines[i].0.start }
+        if drawn.lines[first..end].find_index({ x => inside(x.0, c) }) is .Some(k) {
+            let i = first + k
             let course = drawn.lines[i].1.clone()
             if c.tempo == 0.0 && b.tempo is .Some(tempo) {
                 // It plays by the seconds, so the course is laid along those of its place.
