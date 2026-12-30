@@ -32,22 +32,23 @@ pub fn repair_feed(handle: u64, left: [f32], right: [f32]) -> bool {
     true
 }
 
-/// Starts a repair once all audio is there: 0 noise, 1 hum, 2 clicks, 3 pauses. Noise is learned from the frames `from` to
+/// Starts a repair once all audio is there: 0 noise, 1 hum, 2 clicks, 3 pauses, 4 less room. Noise is learned from the frames `from` to
 /// `to`, or found if they are equal. True if there is something to do.
 @export("repair_start")
 pub fn repair_start(handle: u64, kind: u32, amount: f32, from: u32, to: u32) -> bool {
     let .Some(b) = std.hot.try_box_take<Bench>(handle) else { return false }
     defer { std.hot.box_put<Bench>(handle, move b) }
-    if b.job.is_some() || b.take.left.len() != b.frames || from > to || to.to_u64() > b.frames || !(amount > 0.0 && amount <= 1.0) { return false }
+    if b.job.is_some() || b.take.left.len() != b.frames || from > to || to.to_u64() > b.frames || !((amount > 0.0 || (kind == 4 && amount == 0.0)) && amount <= 1.0) { return false }
     let what = match kind {
         0 => Kind.Noise(if from < to { .Some(Span { start: from.to_u64(), end: to.to_u64() }) } else { .None })
         1 => Kind.Hum
         2 => Kind.Clicks
         3 => Kind.Pauses
+        4 => Kind.Room
         _ => return false
     }
     let job = b.take.repair(what, amount)
-    let found = !(job.work is .Nothing)
+    let found = kind == 4 || !(job.work is .Nothing)
     b.job = .Some(move job)
     found
 }
