@@ -1,7 +1,7 @@
 // node tools/page_check.mjs [folder] [--compare other/dist]
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -135,13 +135,14 @@ async function roundTrip(page) {
   const downloads = join(page.profile, 'downloads')
   await writeFile(input, testWav())
   await mkdir(downloads)
-  await page.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+  await page.allowDownloads(downloads)
   const { root } = await page.send('DOM.getDocument')
   const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#files' })
   await page.send('DOM.setFileInputFiles', { nodeId, files: [input] })
   await button(page, 'Test volume')
   await click(page, 'Export WAV')
-  const name = await until(page, 'a downloaded WAV', async () => (await readdir(downloads)).find(f => f.endsWith('.wav')))
+  // The destination can exist before Chrome finishes writing it.
+  const name = await until(page, 'a completed WAV download', () => page.downloads[0])
   const wav = await readFile(join(downloads, name))
   assert(wav.length >= 44 && wav.toString('ascii', 0, 4) === 'RIFF' && wav.toString('ascii', 8, 16) === 'WAVEfmt ',
     'Expected an exported WAV file')

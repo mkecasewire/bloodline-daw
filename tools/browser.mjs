@@ -18,7 +18,7 @@ async function executable() {
   throw Error('Chrome or Chromium not found. Install it or set BLOODLINE_BROWSER to its executable.')
 }
 
-function connect(child, log, errors) {
+function connect(child, log, errors, downloads) {
   let id = 0
   const pending = new Map()
   const input = child.stdio[3]
@@ -46,6 +46,9 @@ function connect(child, log, errors) {
         pending.delete(id)
         if (error) call.reject(Error(`${call.method}: ${error.message}`))
         else call.resolve(result)
+      } else if (method === 'Browser.downloadProgress') {
+        if (params.state === 'completed') downloads.push(params.guid)
+        if (params.state === 'canceled') errors.push('Chrome canceled the download')
       } else if (method === 'Runtime.consoleAPICalled') {
         const text = params.args.map(arg => arg.description ?? arg.value).join(' ')
         log.push(`${params.type}: ${text}`)
@@ -91,7 +94,8 @@ export async function open(url) {
   child.stderr.on('data', data => { stderr = (stderr + data).slice(-3000) })
   const log = []
   const errors = []
-  const sendBrowser = connect(child, log, errors)
+  const downloads = []
+  const sendBrowser = connect(child, log, errors, downloads)
   const exited = once(child, 'exit').catch(() => {})
   function kill() {
     if (!child.pid) return
@@ -137,7 +141,10 @@ export async function open(url) {
       await mouse('mouseReleased', endX, endY)
     }
     return {
-      profile, log, errors, send, run, resize, close, drag,
+      profile, log, errors, send, run, resize, close, drag, downloads,
+      allowDownloads: downloadPath => sendBrowser('Browser.setDownloadBehavior', {
+        behavior: 'allowAndName', eventsEnabled: true, downloadPath,
+      }),
       click: (x, y) => drag(x, y, x, y),
       type: text => send('Input.insertText', { text }),
       async press(key, modifiers = 0) {
