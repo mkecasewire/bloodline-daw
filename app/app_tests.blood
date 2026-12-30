@@ -2892,7 +2892,6 @@ test "more tracks than channels, and more parts than fit" {
 }
 
 test "a hundred thousand notes" {
-    // The reader and writer take 200,000 events, two for a note.
     let r = Rig.empty()
     let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
     assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
@@ -2901,11 +2900,12 @@ test "a hundred thousand notes" {
     assert r.m.effects.len() == 1
     let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
     assert back.song.tracks[0].notes == song.tracks[0].notes
-    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
-    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    // Twice as many still fit, in the song and in a file. Of a third time, the first 20 notes do.
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
-    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
-    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+    assert r.m.effects.len() == 2
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.notice.contains("99970 notes more than the 200000 of a song")
+    assert !r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.song.project().tracks.len() == 3
 }
 
 test "files without a tempo or an end, with several channels in a track, and with nothing to use" {

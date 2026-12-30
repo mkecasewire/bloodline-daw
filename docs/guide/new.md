@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a
+  SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
   Read more in [Files and formats](files.md).
 - **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
