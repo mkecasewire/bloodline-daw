@@ -27,7 +27,7 @@ test "a plugin is found by its name, added after the chosen effect and opened" {
     assert kinds(r) == [catalog.EQUALISER]
 }
 
-test "a long list of plugins has pages, and other tracks than ordinary ones take none" {
+test "a long list of plugins has pages, and the main track takes one too" {
     let r = effects_rig()
     let json = "[{\"id\":\"0\",\"name\":\"Plugin 10\",\"vendor\":\"\",\"instrument\":false}"
     for i in 11..36 { json = "${json},{\"id\":\"$i\",\"name\":\"Plugin $i\",\"vendor\":\"\",\"instrument\":false}" }
@@ -41,5 +41,7 @@ test "a long list of plugins has pages, and other tracks than ordinary ones take
     r.m.target_effects(0)
     r.redraw()
     r.click_on(0, "+ Add")
-    assert r.controls("VST3 plugin…").is_empty()
+    r.click_on(0, "VST3 plugin…")
+    r.click_on(0, "Plugin 12")
+    assert r.m.song.project().main_effects.len() == 1
 }

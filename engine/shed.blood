@@ -152,32 +152,34 @@ priv fn renew(mut u: Unit) {
     u.device.reset()
 }
 
-/// Runs an effect, or passes the sound on as late as the effect would, or fades between the two.
-priv fn run_unit(mut u: Unit, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+/// Call it before an effect runs. False if it is off: then the sound has passed, as late as the effect would make it.
+/// While the effect fades out or in, `dry` gets that sound for `leave_unit`.
+priv fn enter_unit(mut u: Unit, mut dry: Bus, mut left: [f32], mut right: [f32]) -> bool {
     if u.stale { renew(mut u) }
     let moving = u.away.left > 0
     if !moving && u.away.now == 0.0 {
         if u.worn { renew(mut u) }
-        u.device.process_at(mut left, mut right, beat, bpm)
-        return
+        return true
     }
     let n = left.len()
-    let dry = Bus {}
     if u.line.is_used() {
+        dry = Bus {}
         u.line.write(left, right)
         u.line.add(u.device.latency().to_u64(), n, ramp_at(1.0), mut ramp_at(1.0), mut dry)
-    } else {
+    } else if moving {
         for i in 0..n {
             dry.left[i] = left[i]
             dry.right[i] = right[i]
         }
     }
     if !moving {
-        for i in 0..n {
-            left[i] = dry.left[i]
-            right[i] = dry.right[i]
+        if u.line.is_used() {
+            for i in 0..n {
+                left[i] = dry.left[i]
+                right[i] = dry.right[i]
+            }
         }
-        return
+        return false
     }
     if u.worn { renew(mut u) }
     if u.feed.left > 0 {
@@ -187,8 +189,13 @@ priv fn run_unit(mut u: Unit, mut left: [f32], mut right: [f32], beat: f64, bpm:
             right[i] *= part
         }
     }
-    u.device.process_at(mut left, mut right, beat, bpm)
-    for i in 0..n {
+    true
+}
+
+/// Call it after an effect ran.
+priv fn leave_unit(mut u: Unit, dry: Bus, mut left: [f32], mut right: [f32]) {
+    if u.away.left == 0 { return }
+    for i in 0..left.len() {
         let part = held_ramp(mut u.wait, mut u.away)
         left[i] += (dry.left[i] - left[i]) * part
         right[i] += (dry.right[i] - right[i]) * part

@@ -128,6 +128,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let changed = false
   let seq = 0
   let position = 0
+  let made = 0
   let playing = false
   // When the engine last said so.
   let heardAt = 0
@@ -223,6 +224,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      made = message.made
       playing = message.playing
       heardAt = performance.now()
       onState(message)
@@ -256,7 +258,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = at
+    if (at !== undefined) position = made = at
     open()
       .then(() => {
         resume()
@@ -346,7 +348,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async count(at, beats) {
       preview.stop()
       const mine = ++seq
-      position = at
+      position = made = at
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
@@ -403,8 +405,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (port) sender.update()
     },
 
-    /** Where the song is now, in seconds. */
-    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+    /** Where the engine is in the song now, in seconds. What is heard may be a little behind. */
+    playhead: () => ({ position: made + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
