@@ -43,17 +43,22 @@ test "more tempos than a song can have" {
     assert (session.beats_to_seconds(3000.0, tempo) - second).abs() <= made.off + 0.01
 }
 
+priv fn quarters(n: u32) -> session.Signature { session.Signature { bar: 0, beats: n } }
+
 test "signatures from beats" {
-    let (list, off) = import_meter(4, [(8.0, 3u32), (14.0, 4u32)])
+    let (list, off) = import_meter(quarters(4), [(8.0, quarters(3)), (14.0, quarters(4))])
     assert off == 0 && meters(list) == [(0u32, 4u32), (2u32, 3u32), (4u32, 4u32)]
     // Six beats of 4/4 are a bar of four and one of two.
-    let (cut, none) = import_meter(4, [(6.0, 3u32)])
+    let (cut, none) = import_meter(quarters(4), [(6.0, quarters(3))])
     assert none == 0 && meters(cut) == [(0u32, 4u32), (1u32, 2u32), (2u32, 3u32)]
-    // Half a beat cannot be cut, and what comes before that line cannot go back.
-    let (moved, count) = import_meter(4, [(7.5, 3u32), (7.6, 2u32)])
+    // Seven and a half are a bar of four and one of 7/8.
+    let (half, no) = import_meter(quarters(4), [(7.5, session.Signature { bar: 0, beats: 6, value: 8 }), (10.5, quarters(4))])
+    assert no == 0 && std.text.join(["${x.bar}:${x.text()}" for x in half], " ") == "0:4/4 1:7/8 2:6/8 3:4/4"
+    // Less than a sixteenth cannot be cut, and what comes before that line cannot go back.
+    let (moved, count) = import_meter(quarters(4), [(7.6, quarters(3)), (7.7, quarters(2))])
     assert count == 1 && meters(moved) == [(0u32, 4u32), (2u32, 2u32)]
-    let many: Vec<(f64, u32)> = [((i + 1).to_f64() * 12.0, if i % 2 == 0 { 3u32 } else { 4u32 }) for i in 0..3000u64]
-    let (full, lost) = import_meter(4, many)
+    let many: Vec<(f64, session.Signature)> = [((i + 1).to_f64() * 12.0, quarters(if i % 2 == 0 { 3 } else { 4 })) for i in 0..3000u64]
+    let (full, lost) = import_meter(quarters(4), many)
     assert full.len() <= session.MAX_CHANGES && lost > 0
 }
 
@@ -149,12 +154,12 @@ test "a MIDI file with more changes than fit, and with an odd signature" {
     let song = midi.Song {
         tracks: [part("One", 0, [(0.0, 1.0, 60)])]
         tempos: [midi.Tempo { beat: i.to_f64(), bpm: if i % 2 == 0 { 100.0 } else { 120.0 } } for i in 0..1500u64]
-        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 4.0, numerator: 7, denominator: 8 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 4.0, numerator: 17, denominator: 8 }]
     }
     let r = Rig.empty()
     assert r.m.import_midi("many", file_of(song), -1.0, -1.0)
     assert r.m.bpm().points().len() <= session.MAX_CHANGES && r.m.bars().is_steady()
-    assert r.m.notice.contains("some of its 1500 tempo changes") && r.m.notice.contains("its meter of 7/8")
+    assert r.m.notice.contains("some of its 1500 tempo changes") && r.m.notice.contains("its meter of 17/8")
     // 750 beats at each tempo.
     assert (session.beats_to_seconds(1500.0, r.m.bpm()) - 825.0).abs() < 1.0
 }

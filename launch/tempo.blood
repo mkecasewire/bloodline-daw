@@ -67,14 +67,20 @@ fn Launcher.song_frame_of(l: Launcher, beat: f64) -> f64 {
     std.f64.max(0.0, l.pieces[low - 1].seconds(beat) * l.rate.to_f64())
 }
 
+/// The last beat or bar line that is not after a beat, and the next one. Beats begin again with every bar.
+fn Bars.lines(b: Bars, beat: f64, whole_bars: bool) -> (f64, f64) {
+    let bar = b.beat + std.f64.floor((beat - b.beat) / b.beats) * b.beats
+    if whole_bars { return (bar, bar + b.beats) }
+    let last = bar + std.f64.floor(beat - bar)
+    (last, std.f64.min(last + 1.0, bar + b.beats))
+}
+
 /// The last beat or bar line of the song that is not after a beat, and the next one.
 fn Launcher.lines(l: Launcher, beat: f64, whole_bars: bool) -> (f64, f64) {
     let i: u64 = 0
     while i + 1 < l.bars.len() && l.bars[i + 1].beat <= beat { i += 1 }
     let b = l.bars[i]
-    let step = if whole_bars { b.beats } else { 1.0 }
-    let last = b.beat + std.f64.floor((beat - b.beat) / step) * step
-    let next = last + step
+    let (last, next) = b.lines(beat, whole_bars)
     if i + 1 < l.bars.len() && l.bars[i + 1].beat < next { next = l.bars[i + 1].beat }
     (last, next)
 }

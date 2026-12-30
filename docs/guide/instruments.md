@@ -135,9 +135,35 @@ one hit cut off the other, as with a closed and open hi-hat.
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Layers and drums**, **Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
+
+## Layer instruments on the same notes
+
+Press **Add a layer** in the instrument panel, choose a second instrument, and both play the same notes. The new track
+stands in a group with the first one, so one fader moves the whole sound. A track can have any number of layers.
+
+A layer is an ordinary track that takes notes from another one. To set this yourself, or to change it, right-click a track and
+choose **Layers and drums**, **Notes from…**. Notes that you draw on a layer play besides those it takes.
+
+- **Lowest key** and **Highest key** choose a part of the keyboard. Give the bass the keys up to B3 and the piano those from C4 to
+  split the keyboard between two sounds.
+- **Softest** and **Loudest** go from 1 to 127. A layer from 100 up joins in only when you play hard.
+- **Transpose** plays the layer higher or lower, for example 12 semitones for the octave above. The limits count for the keys before that.
+
+A layer gets the notes as they come out of the effects on notes of its source, and its own effects on notes come after that. It also
+gets bends, modulation and pressure, unless it has its own. Notes with a chance play on all layers or on none. A muted source still
+gives its notes. Two tracks cannot play each other's notes.
+
+Layers play in the song, with what you play live, with launcher cells of the source, and in frozen and exported tracks. A few things differ:
+
+- While you play live, effects on notes that stand on the layer itself do nothing, and a VST3 plugin or a frozen track as a layer is silent.
+- In the launcher, a layer with a cell of its own in a row plays that one. VST3 plugins and frozen tracks do not play the cells of their
+  source, and a cell that goes on by chance does not take its layers along.
+- MIDI, sheet music and DAWproject files contain only the notes on the track itself.
+
+If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
 
 ## Load an SF2 or SFZ instrument
 
