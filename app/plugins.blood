@@ -375,9 +375,11 @@ priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
 priv fn web_panel(mut v: ui.View<Msg>, m: Model) {
     let index = m.web.index
     tool_panel(mut v, m, "Web effect", 278.0) { mut v =>
+        let credit = v.style(ui.Style { font: ui.Font.sized(10.5, 0), color: .Some(rgb(DIM_TEXT)) })
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
         for i in 0..WEB_EFFECTS.len() { v.row_at("effect", i, ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
             button(mut v, "pick", WEB_EFFECTS[i].0, if i == index { .On } else { .Plain }, 158.0, 24.0, false, Msg.Web { action: .Choose { index: i } })
-            line(mut v, "credit", "${WEB_EFFECTS[i].1} · MIT", 10.5, 0, DIM_TEXT)
+            v.text_box("credit", "${WEB_EFFECTS[i].1} · MIT", .Fill, px(20.0), credit)
         } }
         let help = match index {
             0 => "Shape: 0 sine, 1 triangle."
@@ -386,11 +388,10 @@ priv fn web_panel(mut v: ui.View<Msg>, m: Model) {
             4 => "Removes a constant offset. No settings needed."
             _ => "Wah and level range from 0 to 1."
         }
-        line(mut v, "hint", help, 11.0, 0, DIM_TEXT)
+        v.text_box("hint", help, .Fill, px(14.0), credit)
         for i in 0..m.web.rows.len() { v.row_at("setting", i, ui.Box { h: px(25.0), align: .Center, gap: 8.0 }) { mut v =>
             let row = m.web.rows[i]
-            line(mut v, "label", row.label, 11.0, 0, TEXT)
-            v.space()
+            v.text_box("label", row.label, .Fill, px(20.0), caption)
             web_slider(mut v, m, i)
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(5.0, 0.0) })
             let spec = ui.FieldSpec { w: px(74.0), h: px(23.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
