@@ -41,6 +41,13 @@ export function collectSite(folder) {
     paths.push(file)
   }
 
+  if (existsSync(join(folder, 'player'))) {
+    for (const name of ['index.html', 'style.css', 'player.js', 'sound.js', 'source.js']) {
+      cpSync(join(folder, 'player', name), join(dist, 'player', name))
+      paths.push('player/' + name)
+    }
+  }
+
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return
   const files = {}
