@@ -130,6 +130,7 @@ pub fn Model.match_level(mut m: Model) {
 priv fn turns_down(kind: u32) -> bool {
     kind == catalog.COMPRESSOR || kind == catalog.LIMITER || kind == catalog.GATE || kind == catalog.DE_ESSER
         || kind == catalog.MULTIBAND || kind == catalog.DYNAMIC_EQ || kind == catalog.DUCKER
+        || kind == catalog.DRUM_BUS
 }
 
 /// Whether a drawing stands right of the settings.
