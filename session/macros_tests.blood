@@ -140,7 +140,7 @@ test "a choice that a macro with a lane moves jumps from value to value" {
     }
 }
 
-test "a macro from before version 59 picks the same tables of the wavetable synth" {
+test "a macro from before version 68 picks the same tables of the wavetable synth" {
     let before = catalog.Slider { min: 0.0, max: 20.0, whole: true, log: false }
     for (low, high) in [(0.0f64, 1.0f64), (1.0, 0.0), (0.25, 0.6), (0.15, 0.9), (0.7, 0.35), (0.123, 0.987)] {
         let s = Session.new()
@@ -151,7 +151,7 @@ test "a macro from before version 59 picks the same tables of the wavetable synt
         let of = s.move_by(table, .None, .None) ?? table
         assert s.move_by(mix, .Some(0), .None) == .Some(of) && s.set_way(table, low, high) && s.set_way(mix, low, high)
         let old = Session.new()
-        old.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":58"))) catch { LoadError { .. } => assert false }
+        old.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":67"))) catch { LoadError { .. } => assert false }
         let again = Session.new()
         again.load(std.bytes.of_str(old.save())) catch { LoadError { .. } => assert false }
         for k in 0..101u64 {
@@ -167,7 +167,7 @@ test "a macro from before version 59 picks the same tables of the wavetable synt
     }
 }
 
-test "a macro from before version 59 that stands half way between two tables keeps the one it had" {
+test "a macro from before version 68 that stands half way between two tables keeps the one it had" {
     for (low, high, at) in [(0.0f64, 0.7f64, 0.75f64), (0.05, 0.6, 0.5), (0.05, 0.8, 0.3), (0.1, 0.0, 0.75)] {
         let s = Session.new()
         let track = s.add_track("Keys") ?? 0
@@ -176,7 +176,7 @@ test "a macro from before version 59 that stands half way between two tables kee
         let of = s.move_by(table, .None, .None) ?? table
         assert s.set_way(table, low, high) && s.set_macro(of, at)
         let old = catalog.Slider { min: 0.0, max: 20.0, whole: true, log: false }.at(low + (high - low) * at)
-        s.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":58"))) catch { LoadError { .. } => assert false }
+        s.load(std.bytes.of_str(s.save().replace("\"version\":$VERSION", "\"version\":67"))) catch { LoadError { .. } => assert false }
         assert s.moved_to(table, at) == .Some(old)
     }
 }

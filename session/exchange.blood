@@ -182,7 +182,7 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
     }
     for c in other.p.clips {
         let id = new_id(mut s.p)
-        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), ..c.clone() })
+        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() })
     }
     // The renders are right, even if a followed track did not come along or its audio has another id.
     for row in rows {
