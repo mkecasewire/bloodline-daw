@@ -13,7 +13,7 @@ While the playhead crosses a clip, check the pairs of vertical bars on the right
 
 | What you see | What to try |
 | --- | --- |
-| **Main** meters move but you hear nothing | Check the tab’s mute setting and your device’s volume. Click the project name and choose **Preferences** to see where the sound goes. |
+| **Main** meters move but you hear nothing | Check the tab’s mute setting and your device’s volume. Click the gear at the top right to open **Preferences** and see where the sound goes. |
 | Track meters move but **Main** stays dark | Raise the **Main** slider from **Off**. |
 | A track says **Muted** | Click its highlighted **M**. Mute wins even when the same track is soloed. |
 | A track says **Silent** | Click **Clear solo** above the tracks. |

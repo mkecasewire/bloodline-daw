@@ -329,8 +329,12 @@ const CALLS = {
     app_import_cancel: ['h', 'id'],
     app_clip_source: ['h', 'id', 'out64'],
     app_clip_replace: ['h', 'id', 'id', 'time', 'time'],
+    app_clip_trim: ['h', 'id', 'time', 'time'],
     app_job: ['h', 'time'],
     app_job_request: ['h', 'out8'],
+    app_idea: ['h', 'time'],
+    app_idea_request: ['h', 'out8'],
+    app_idea_place: ['h', 'ids'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],
@@ -344,6 +348,8 @@ const CALLS = {
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
     app_file_saved: ['h', 'revision'],
+    app_midi_import: ['h', 'text', 'midi', 'px', 'px'],
+    app_midi_file: ['h', 'out8'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
     app_companion: ['h', 'channel', 'frames', 'text'],
@@ -359,6 +365,8 @@ const CALLS = {
     app_input_level: ['h', 'px'],
     app_take: ['h', 'id', 'time', 'time', 'channels'],
     app_cursor: ['h'],
+    app_view: ['h', 'channel'],
+    app_restore_view: ['h', 'px', 'time', 'px'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
@@ -388,6 +396,7 @@ function argument(r, kind) {
   if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
+  if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
@@ -402,7 +411,8 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, xml: Uint8Array, map: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
   // One clip of sample 1 from the start, so that the calls in `useful` are heard.
@@ -463,7 +473,7 @@ function calls(name, modules, seeds) {
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|xml|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          return /^(f32|out|text|xml|midi|map|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {
