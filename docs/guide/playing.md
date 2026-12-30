@@ -70,3 +70,14 @@ If the sound comes late, use speakers or headphones with a cable: Bluetooth adds
 that Bloodline can't remove.
 
 To keep what you play, see [Record notes and sound](recording.md).
+
+## Stay in a scale
+
+Open **FX** on the track, press **+ Add** and choose **Notes: Scale**. Choose the **Tonic** and the **Scale**, and every wrong
+key plays the nearest right one: from your keyboard, from clips and from the launcher, also into a VST3 instrument.
+Clips keep the notes you wrote, so you can change or remove the scale at any time.
+
+- **Drop other keys** makes wrong keys silent instead.
+- **Transpose** moves everything that comes out.
+- **Lowest key** and **Highest key** limit it to a part of the keyboard. Other keys play as they are.
+- **Own notes**, the last scale in the list, lets you choose what each of the twelve keys plays.

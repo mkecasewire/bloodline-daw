@@ -39,7 +39,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
 | `granular/` | pure Blood package | granular cloud instrument |
-| `notefx/` | Blood package, used by the note editor | arpeggios, chords, echoes and other effects on notes |
+| `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
 | `align/`, `reference/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -219,6 +219,17 @@ frames of latency. A multiband plan always carries all 45 values, including sett
 The panel shows only the active bands, from low to high. Applying a sound changes the settings in one
 session edit, so undo and save need no separate preset field.
 
+### Effects on notes
+
+Effects with the kinds of `catalog.NOTE_EFFECTS` change notes on their way to the instrument. They are ordinary devices that
+stand in front of all others in `Track.effects`, on tracks only; an insert or a move keeps them there. `session/note_effects.blood`
+runs the notes of the song and of launcher cells through them, so the plan, exports, frozen tracks and VST3 instruments get what
+comes out, and the plan names no such device. Clips, copies, recordings and MIDI files keep the notes as written.
+They have no automation or motion yet.
+
+Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
+outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places
@@ -366,6 +377,9 @@ bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
+bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
+bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
+bl_note_keys(h, frames: u32, mut out: [f64]) -> u32         what comes out in the next frames, as pairs of key and velocity, 0 for an end
 bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
 bl_input(h, left: [f32], right: [f32]) -> bool   the input for the next render; false while no track hears it
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
@@ -436,6 +450,9 @@ the last key that was let go.
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.
+The page sends the effects on notes of that track (`app_note_effects`) as `{ type: 'noteEffects', track, words }` when they change.
+Its keys then go through `bl_note_key` and `bl_note_keys`, block by block, before they reach `bl_live` or the companion. `bl_note_effects`
+keeps held keys while only settings change, and otherwise names those that have to end. `out` needs room for 2,048 numbers.
 The worklet forwards `{ type: 'live', track, pitch, velocity, on }` and `{ type: 'wheels', track, bend, modulation }`
 in arrival order. MIDI pitch bend uses all 14 bits, with 8192 for centre. CC1 sets modulation. The most recent
 keyboard to move each wheel owns it. Disconnecting that keyboard resets its controls. Losing focus or changing
@@ -632,6 +649,7 @@ app_sounds_audio(h, mut out: [u32]) -> u32       recordings that the latest chan
 app_sounds_load(h, json: [u8], add: bool) -> bool    takes the stored sounds in place of those here, or adds those of a file; false changes nothing
 app_sound_place(h, id: u32, pairs: [u32]) -> bool    puts the sound of effect 175 on its track; pairs of a recording's id there and in the song
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
+app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track: kind, number of settings and settings of each; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
@@ -1267,6 +1285,9 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
 - An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
+
+Live's Scale becomes ours, also from a rack with one chain. It holds a key to play for each of the twelve from its base up, so it
+gets the name of a scale if the map is the same, and is a map of its own otherwise. Other MIDI effects are listed as left out.
 
 ### Plugins of a set
 

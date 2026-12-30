@@ -345,3 +345,18 @@ test "processing allocates nothing" {
         assert std.perf.heap_allocs() == before
     }
 }
+
+test "a scale of one's own plays its map, moves it and leaves keys outside its range alone" {
+    // F natural minor as Live saves it: each step above F plays one of 0 0 2 3 3 5 5 7 8 8 10 10.
+    let map: [f64; 12] = [0.0, 0.0, 2.0, 3.0, 3.0, 5.0, 5.0, 7.0, 8.0, 8.0, 10.0, 10.0]
+    let set: Vec<(u32, f64)> = [(catalog.SCALE_TONIC, 5.0), (catalog.SCALE_SCALE, 13.0), (catalog.SCALE_TRANSPOSE, 12.0), (catalog.SCALE_LOW, 48.0), (catalog.SCALE_HIGH, 72.0)]
+    for i in 0..12u32 { set.push((catalog.SCALE_MAP + i, map[i.to_u64()] + 1.0)) }
+    let e = make(.Scale, set)
+    // 64 is E, eleven above F: it plays E flat. 66 is F sharp: it plays F. Each comes an octave up.
+    for (key, plays) in [(64u32, 75u32), (66, 77), (65, 77), (47, 47), (73, 73)] {
+        assert e.process([on(0, key)], Time {}, 64) && [x.pitch for x in e.events() if x.on] == [plays]
+        assert e.process([off(0, key)], Time {}, 64) && [x.pitch for x in e.events()] == [plays]
+    }
+    // A key with no note is not heard.
+    assert e.set(catalog.SCALE_MAP, 0.0) && e.process([on(0, 65)], Time {}, 64) && e.events().len() == 0
+}

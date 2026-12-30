@@ -284,3 +284,27 @@ test "damaged values stay inside our ranges" {
         }
     }
 }
+
+// Live's Scale from `base` up, with the key that each of the twelve plays.
+priv fn scale_xml(base: str, map: [str], more: [(str, str, str)]) -> str {
+    let settings: Vec<(str, str, str)> = [("Base", base.clone(), "")]
+    for i in 0..map.len { settings.push(("Mapping.$i", map[i].clone(), "")) }
+    for x in more { settings.push(x.clone()) }
+    device_xml("MidiScale", settings, "")
+}
+
+test "Live's Scale becomes ours, in front of the other effects" {
+    let minor = ["0", "0", "2", "3", "3", "5", "5", "7", "8", "8", "10", "10"]
+    let whole = [("Transpose", "0", ""), ("Fold", "false", ""), ("Lowest", "0", ""), ("Range", "128", "")]
+    let x = effects_of("${device_xml("Reverb", [], "")}${rack_xml("MidiEffectGroupDevice", chain_xml("1", scale_xml("5", minor, whole)))}", "")
+    assert x.effects.len() == 2 && x.effects[0].kind == catalog.NOTE_SCALE && x.effects[0].on && x.left_out.is_empty()
+    // F natural minor by its name.
+    assert holds(x.effects[0], 0, [5.0, 1.0, 0.0, 0.0, 0.0, 127.0])
+    // One that drops its second key and plays from 36 up to 59, two octaves down.
+    let own = ["0", "-1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"]
+    let y = effects_of(scale_xml("0", own, [("Transpose", "-24", ""), ("Fold", "true", ""), ("Lowest", "36", ""), ("Range", "24", "")]), "")
+    assert holds(y.effects[0], 0, [0.0, 13.0, 0.0, -24.0, 36.0, 59.0, 1.0, 0.0, 3.0, 4.0]) && holds(y.effects[0], 17, [13.0])
+    assert y.changed.is_empty()
+    let up = ["7", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+    assert told(effects_of(scale_xml("0", up, [("Fold", "true", "")]), "").changed, "Fold")
+}
