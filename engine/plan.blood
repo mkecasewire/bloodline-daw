@@ -1,0 +1,175 @@
+/// The arrangement the engine plays: decodes the flat plan of docs/architecture.md into frames.
+namespace engine;
+
+/// The plan was accepted.
+pub const PLAN_OK: u32 = 0
+/// The handle is not a live engine.
+pub const PLAN_NO_ENGINE: u32 = 1
+/// The word count does not match the counts in the header.
+pub const PLAN_LENGTH: u32 = 2
+/// The first word is not version 1.
+pub const PLAN_VERSION: u32 = 3
+/// A header value is out of range.
+pub const PLAN_HEADER: u32 = 4
+/// A track is invalid, or two tracks share an id.
+pub const PLAN_TRACK: u32 = 5
+/// A clip is invalid or names a track that does not exist.
+pub const PLAN_CLIP: u32 = 6
+
+priv const HEADER_WORDS: u64 = 12
+priv const TRACK_WORDS: u64 = 6
+priv const CLIP_WORDS: u64 = 9
+priv const MAX_TRACKS: u64 = 512
+priv const MAX_CLIPS: u64 = 16_384
+/// The longest time the engine accepts anywhere, in seconds (about 11 days).
+priv const MAX_SECONDS: f64 = 1_000_000.0
+priv const MAX_GAIN: f64 = 100.0
+/// Shortest loop, in seconds; shorter ones are stretched to it.
+priv const MIN_LOOP_S: f64 = 0.005
+/// Fade over a cut in the middle of a recording, in seconds.
+priv const DECLICK_S: f64 = 0.001
+
+@derive(Copy, Eq)
+priv struct TrackSpec {
+    id: u64
+    left: f32
+    right: f32
+}
+
+/// One clip in frames. `offset` counts from the start of the sample.
+@derive(Copy, Eq)
+priv struct Clip {
+    track: u64
+    sample: u32
+    start: u64
+    end: u64
+    offset: u64
+    gain: f32
+    fade_in: u64
+    fade_out: u64
+    /// Continues the clip before or after it without a gap, as the halves of a split clip do.
+    joined_in: bool = false
+    joined_out: bool = false
+}
+
+priv struct Plan {
+    bpm: f64 = 120.0
+    beats_per_bar: u64 = 4
+    metronome: bool = false
+    /// Loop end in frames; 0 when looping is off.
+    loop_start: u64 = 0
+    loop_end: u64 = 0
+    gain: f32 = 1.0
+    tracks: Vec<TrackSpec>
+    /// Sorted by track, then start.
+    clips: Vec<Clip>
+}
+
+priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
+
+/// Seconds to the nearest frame, for a time already known to be in `0..=MAX_SECONDS`.
+priv fn to_frame(seconds: f64, rate: f64) -> u64 { (seconds * rate + 0.5).to_u64() }
+
+/// An exact integer in `0..=max`.
+priv fn whole(x: f64, max: u64) -> Option<u64> {
+    if !in_range(x, 0.0, max.to_f64()) { return .None }
+    let n = x.to_u64()
+    if n.to_f64() == x { .Some(n) } else { .None }
+}
+
+priv fn flag(x: f64) -> Option<bool> {
+    if x == 0.0 { .Some(false) } else if x == 1.0 { .Some(true) } else { .None }
+}
+
+/// Reads a whole plan, or says which error code refuses it.
+priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
+    if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
+    if words[0] != 1.0 { return .Err(PLAN_VERSION) }
+    let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
+    let .Some(clip_count) = whole(words[9], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
+    if words.len() != HEADER_WORDS + track_count * TRACK_WORDS + clip_count * CLIP_WORDS {
+        return .Err(PLAN_LENGTH)
+    }
+    let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
+    let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
+    let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
+    if beats_per_bar == 0 || !in_range(words[1], 1.0, 1000.0) || !in_range(words[7], 0.0, MAX_GAIN) {
+        return .Err(PLAN_HEADER)
+    }
+    if !in_range(words[5], 0.0, MAX_SECONDS) || !in_range(words[6], 0.0, MAX_SECONDS) {
+        return .Err(PLAN_HEADER)
+    }
+    if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
+
+    let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
+    for i in 0..track_count {
+        let t = words[HEADER_WORDS + i * TRACK_WORDS..]
+        let .Some(id) = whole(t[0], 9_007_199_254_740_991) else { return .Err(PLAN_TRACK) }
+        let .Some(audible) = flag(t[3]) else { return .Err(PLAN_TRACK) }
+        if !in_range(t[1], 0.0, MAX_GAIN) || !in_range(t[2], -1.0, 1.0) { return .Err(PLAN_TRACK) }
+        if tracks.any({ other => other.id == id }) { return .Err(PLAN_TRACK) }
+        let gain: f32 = if audible { t[1].to_f32() } else { 0.0 }
+        // Exactly 1 in the centre, so an untouched track passes through bit for bit.
+        let (l, r) = if t[2] == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan(t[2].to_f32()) }
+        tracks.push(TrackSpec { id, left: gain * l, right: gain * r })
+    }
+
+    let clips: Vec<Clip> = Vec.with_capacity(clip_count)
+    for i in 0..clip_count {
+        let c = words[HEADER_WORDS + track_count * TRACK_WORDS + i * CLIP_WORDS..]
+        let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
+        let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
+        if track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
+        for k in [2u64, 3, 4, 6, 7] {
+            if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
+        }
+        let start = to_frame(c[2], rate)
+        // Rounding the end rather than the length lets neighbouring clips meet exactly.
+        let end = to_frame(c[2] + c[4], rate)
+        clips.push(Clip {
+            track
+            sample: sample.to_u32()
+            start
+            end
+            offset: to_frame(c[3], rate)
+            gain: c[5].to_f32()
+            fade_in: std.num.min(to_frame(c[6], rate), end - start)
+            fade_out: std.num.min(to_frame(c[7], rate), end - start)
+        })
+    }
+    clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
+    join_clips(mut clips)
+
+    let loop_start = to_frame(words[5], rate)
+    let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
+    .Ok(Plan {
+        bpm: words[1]
+        beats_per_bar
+        metronome
+        loop_start
+        loop_end: if looping { std.num.max(to_frame(words[6], rate), loop_start + shortest) } else { 0 }
+        gain: words[7].to_f32()
+        tracks: move tracks
+        clips: move clips
+    })
+}
+
+/// Marks clips that carry straight on from one another, so cutting a clip in two stays inaudible.
+priv fn join_clips(mut clips: Vec<Clip>) {
+    for i in 0..clips.len() {
+        let a = clips[i]
+        if a.fade_out > 0 || a.end == a.start { continue }
+        let next = a.offset + (a.end - a.start)
+        for j in i + 1..clips.len() {
+            let b = clips[j]
+            if b.track != a.track || b.start > a.end { break }
+            // Seconds round to frames separately, so the halves may disagree by one.
+            let meets = b.offset <= next + 1 && next <= b.offset + 1
+            if b.start == a.end && b.sample == a.sample && b.gain == a.gain && meets && b.fade_in == 0 && !b.joined_in {
+                clips[i].joined_out = true
+                clips[j].joined_in = true
+                break
+            }
+        }
+    }
+}
