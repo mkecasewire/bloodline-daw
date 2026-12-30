@@ -52,6 +52,18 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
     e.play(at_s)
 }
 
+/// Click before playback and return the number of frames to wait, or zero on failure.
+@export("bl_count_in")
+pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.count_in(at_s, beats)
+}
+
+/// Frames from the timeline to output. No devices introduce latency yet.
+@export("bl_latency")
+pub fn bl_latency(_handle: u64) -> u32 { 0 }
+
 /// Stops after a short fade.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
