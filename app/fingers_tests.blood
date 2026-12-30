@@ -124,6 +124,50 @@ test "a phone plays, loops, undoes and mixes, and edits no clips" {
     assert clips(r) == before
 }
 
+test "no key and no command changes a clip in the reduced view" {
+    let r = Rig.new()
+    // Selected before the window became narrow.
+    r.click(0, r.m.timeline_x() + 24.0, LANES_Y + 7.0)
+    assert r.m.picked.len() == 1
+    r.finger(700.0, 1024.0)
+    let before = clips(r)
+    r.key(0, DELETE)
+    assert clips(r) == before && r.m.notice == WIDER
+    // Cut, paste, duplicate, split, a step to the right and a shorter end.
+    for (mods, code) in [(CTRL, 120.0f64), (CTRL, 118.0), (CTRL, 100.0), (CTRL, 101.0), (CTRL, 63235.0), (ALT, 63234.0)] {
+        r.m.notice = ""
+        r.key(mods, code)
+        assert clips(r) == before && r.m.notice == WIDER
+    }
+    r.key(CTRL, 97.0)
+    r.key(0, DELETE)
+    assert clips(r) == before
+    // The search has the same commands, and those for a track, which take its clips along.
+    for name in ["Delete the selection", "Delete track", "Duplicate track", "New note clip"] {
+        let _ = run_command(mut r.m, name, ui.Cmds.new())
+        assert clips(r) == before && r.m.notice == WIDER
+    }
+    r.m.picked = []
+    let track = r.m.song.project().tracks[0].id
+    r.m.on_track = true
+    r.m.track = .Some(track)
+    r.key(0, DELETE)
+    assert clips(r) == before
+    // The rest still works.
+    let _ = run_command(mut r.m, "Mute track on or off", ui.Cmds.new())
+    assert r.m.song.track(track) is .Some(t) && t.mute
+    r.key(CTRL, 122.0)
+    assert r.m.song.track(track) is .Some(t) && !t.mute
+    let _ = run_command(mut r.m, "Rename track", ui.Cmds.new())
+    assert r.m.edit is .Some(e) && e.what is .Track { .. }
+    // And in a wide window all of it.
+    r.key(0, 27.0)
+    r.finger(1440.0, 900.0)
+    r.key(CTRL, 97.0)
+    r.key(0, DELETE)
+    assert clips(r) != before
+}
+
 test "what the reduced view has no room for closes, and nothing in the song changes" {
     let r = Rig.new()
     r.m.mixer = true

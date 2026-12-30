@@ -9,6 +9,8 @@ namespace app;
 pub const WIDE_W: f64 = 1000.0
 /// Below this width there is only the view for listening and small changes.
 pub const REDUCED_W: f64 = 768.0
+/// Says why the smaller view does not do something.
+pub const WIDER: str = "This needs a wider window."
 priv const RAIL_W: f64 = 26.0
 priv const TOUCH_STATUS_H: f64 = 40.0
 priv const FINGER_KEY_W: f64 = 46.0
@@ -85,8 +87,27 @@ pub fn Model.reduce(mut m: Model) {
         m.dock = .None
         m.notes = .None
         m.rec.open = m.taking()
-        m.notice = "This needs a wider window."
+        m.notice = WIDER
         m.clamp_view()
+    }
+}
+
+/// Whether a message would change clips where the reduced view shows none of it. Undo and new recordings still work.
+pub fn Model.refuses(m: Model, msg: Msg) -> bool {
+    if !m.reduced() { return false }
+    match msg {
+        .Delete | .Duplicate | .Copy { cut: true } | .Paste | .Split | .Join | .Crossfade | .SlipSelection { .. } | .TrimStep { .. } | .FadeStep { .. } => true
+        .Ripple { .. } | .OpenRepeat | .Repeat { .. } | .OpenTempoPitch { .. } | .TempoPitch { .. } | .ScaleTempo { .. } | .Follow { .. } => true
+        // Without clips these name or move the chosen track.
+        .Rename | .MoveSelection { .. } => !m.picked.is_empty()
+        .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LevelLine { .. } | .LinePoint { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .Slices { .. } | .Beat { .. } => true
+        .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .ClipColour { .. } | .Open { menu: .ClipColour { .. } } => true
+        .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
+        .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true
+        // These take the clips of the track along.
+        .DuplicateTrack { .. } | .DeleteTrack { .. } | .DeleteGroup { .. } | .SplitDrums { .. } => true
+        _ => false
     }
 }
 
