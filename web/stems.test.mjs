@@ -16,8 +16,9 @@ const clip = (t, sample, start, dur, { offset = 0, gain = 1, fadeIn = 0, fadeOut
   [t, sample, start, offset, dur, gain, fadeIn, fadeOut, 1]
 
 // Devices are `[owner, kind, params, role]`, sends `[from, to, gain]`, notes `[track, start, end, pitch]` and lanes
-// `[what, index, param, time, value, ...]`, all sorted as the plan wants them.
-function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices = [], sends = [], notes = [], lanes = [] } = {}) {
+// `[what, index, param, time, value, ...]`, all sorted as the plan wants them. Motions are `[what, index, param, shape,
+// beats, depth, seed, step, ...]`.
+function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices = [], sends = [], notes = [], lanes = [], motions = [] } = {}) {
   const params = devices.flatMap(([, , list]) => list)
   const points = lanes.flatMap(([, , , ...list]) => list)
   const head = [2, 120, 4, 1, loop[1] > 0 ? 1 : 0, ...loop, main, tracks.length, devices.length, params.length, 0, sends.length,
@@ -34,6 +35,7 @@ function planOf(tracks, clips, { main = 1, loop = [0, 0], header = {}, devices =
     ...notes.flatMap(([, start, end, pitch]) => [start, end, pitch, 0.8]),
     ...lanes.flatMap(([what, index, param, ...list]) => [what, index, param, list.length / 2]),
     ...points,
+    ...motions.flatMap(([what, index, param, shape, beats, depth, seed, ...steps]) => [what, index, param, shape, beats, depth, seed, steps.length, ...steps]),
   ])
 }
 
@@ -226,6 +228,9 @@ const EFFECT = {
   stereo: [13, [150, 10, 120, 0, 0]],
 }
 
+// The pan of the drums, the volume of the bass, its send and that of the group, and the reverb.
+const MOTIONS = [[0, 1, 1, 0, 1, 0.4, 0], [0, 2, 0, 5, 1, 0.2, 0, 1, -1, 0.5], [2, 1, 0, 6, 0.5, 0.3, 9], [2, 0, 0, 1, 2, 0.3, 0], [1, 5, 0, 4, 1, 0.1, 0]]
+
 /** Two tracks in a group with `onGroup`, a track of notes, a muted track and a reverb that everything can be sent to. */
 function band(onGroup, options) {
   return planOf(
@@ -245,6 +250,7 @@ function band(onGroup, options) {
       notes: [[3, 0.1, 0.5, 60], [3, 0.7, 1.6, 64]],
       // The group, the track of notes and its send to the reverb, the level of the last band and the main track.
       lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1], [2, 2, 0, 0.5, 0, 1.4, 0.9], [0, 6, 0, 0, 0, 1, 1]],
+      motions: [...MOTIONS, [0, 6, 0, 0, 1, 0.3, 0]],
       ...options,
     },
   )
@@ -259,6 +265,7 @@ const beforeMain = (onGroup) => band(onGroup, {
     [3, ...EFFECT.delay], [5, ...EFFECT.reverb],
   ],
   lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1], [2, 2, 0, 0.5, 0, 1.4, 0.9]],
+  motions: MOTIONS,
 })
 
 const decibels = (value) => 20 * Math.log10(value)
@@ -440,7 +447,7 @@ test('without effects the tracks are plain, and returns stay out', async () => {
   assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav'])
   assert.deepEqual(uneven, [])
   assert.match(note, /Effects and returns are left out/)
-  const plain = band([], { main: 1, devices: [[3, ...SYNTH]], sends: [], lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1]] })
+  const plain = band([], { main: 1, devices: [[3, ...SYNTH]], sends: [], motions: MOTIONS.slice(0, 2), lanes: [[0, 0, 0, 0.3, 0.4, 1.2, 1], [0, 3, 1, 0, -1, 1.5, 1]] })
   assert.ok(difference(stems, mix(plain, 0, 1.7 * RATE)) < 1e-6)
 })
 

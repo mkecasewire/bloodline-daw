@@ -36,7 +36,7 @@ pub fn Session.recording(s: Session) -> Option<u32> {
 
 /// Notes that were played, for a clip of `dur` beats from beat `start` on. They count from the start of the clip, or with
 /// `takes` from the start of the first one.
-pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub takes: Option<Takes> = .None }
+pub struct PlayedNotes { pub start: f64, pub dur: f64, pub notes: Vec<notes.Note>, pub takes: Option<Takes> = .None, pub wheels: Wheels = Wheels {} }
 
 /// Ends the take as `end_take` does, and places the notes in the same undo step. Returns the clips it made: that of the
 /// audio, then that of the notes. Either can be missing, the notes if there are none. With `takes`, the recording went round
@@ -49,7 +49,11 @@ pub fn Session.end_takes(mut s: Session, sample: u32, offset: f64, played: Playe
     if t.audio != 0 && place_take(mut s, t, sample, offset, takes) is .Some(id) { made.push(id) }
     if t.keys != 0 && !played.notes.is_empty() && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
-        if place_notes(mut s, t.keys, name, played.start, played.dur, played.notes, played.takes) is .Some(id) { made.push(id) }
+        if place_notes(mut s, t.keys, name, played.start, played.dur, played.notes, played.takes) is .Some(id) {
+            // Without room for the wheels the notes still count.
+            let _ = s.set_clip_wheels(id, played.wheels)
+            made.push(id)
+        }
     }
     s.commit()
     made

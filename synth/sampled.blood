@@ -250,7 +250,7 @@ fn Sampled.silence(mut s: Sampled) { for v in mut s.voices { if v.used { v.held 
 
 /// Works out what holds for one tick: the pitch and the filter.
 priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
-    let bend = if v.live { values.wheels.offset } else { 0.0 }
+    let bend = if v.live { values.wheels.offset } else { values.written.offset }
     let tune = values.now(SAMPLED_TUNE) / 100.0 + bend
     if v.tuned != .Some(tune) {
         v.tuned = .Some(tune)
