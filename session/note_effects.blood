@@ -62,8 +62,8 @@ priv fn longest(d: Device, courses: [(u32, Vec<(f64, f64)>)]) -> Vec<f64> {
 }
 
 // Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain, whose settings follow
-// `lanes`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
-priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
+// `lanes` and count milliseconds at the tempo `pace`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, to: f64, tails: bool, pace: Tempo) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
     let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
@@ -71,7 +71,7 @@ priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, 
         if d.on && notefx.kind_of(d.kind) is .Some(kind) {
             let courses = courses_of(lanes, d.id)
             if tails { end += kind.tail(longest(d, courses)) }
-            xs = play_through(kind, xs, d.params, courses, 0.0, end)
+            xs = play_through(kind, xs, d.params, courses, 0.0, end, pace)
         }
     }
     let made = [[n.start, n.start + n.length, n.pitch.to_f64(), n.velocity] for n in xs]
@@ -84,11 +84,11 @@ priv fn frame_of(beat: f64) -> u64 { std.f64.round(std.f64.max(0.0, beat) * FRAM
 /// Plays notes through an effect, with the beats of the song, and writes down what comes out. The notes count from beat
 /// `origin` of the song, and what sounds at beat `to` ends there.
 pub fn play_notes(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f64, to: f64) -> Vec<notes.Note> {
-    play_through(kind, xs, values, [], origin, to)
+    play_through(kind, xs, values, [], origin, to, Tempo.steady(120.0))
 }
 
 // The same with settings that follow the song.
-priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses: [(u32, Vec<(f64, f64)>)], origin: f64, to: f64) -> Vec<notes.Note> {
+priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses: [(u32, Vec<(f64, f64)>)], origin: f64, to: f64, pace: Tempo) -> Vec<notes.Note> {
     let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
     fx.follow(courses)
     for i in 0..values.len() { fx.set(i.to_u32(), values[i]) }
@@ -118,7 +118,8 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
             input.push(notefx.Event { frame: frame - at, pitch: xs[i].pitch.to_u32(), velocity: xs[i].velocity, on })
             next += 1
         }
-        if !fx.process(input, notefx.Time { beat: begin + at.to_f64() / FRAMES, bpm: 60.0, playing: true }, size) { return out }
+        let beat = begin + at.to_f64() / FRAMES
+        if !fx.process(input, notefx.Time { beat, bpm: 60.0, playing: true, pace: pace.at(std.f64.max(0.0, beat)) }, size) { return out }
         let near = from
         for e in fx.events() {
             let frame = at + e.frame
