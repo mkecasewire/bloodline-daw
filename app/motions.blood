@@ -1,0 +1,73 @@
+/// Settings that move by themselves: the panel that changes a motion, and what the slider shows of it.
+namespace app;
+
+priv const COLUMN_W: f64 = 92.0
+priv const SHAPES: [str; 5] = ["Sine", "Triangle", "Rising", "Falling", "Square"]
+priv const DEPTHS: [f64; 8] = [0.05, 0.1, 0.15, 0.25, 0.35, 0.5, 0.75, 1.0]
+
+// The lengths to choose from, in beats: parts of a whole note, then bars.
+priv fn rounds(m: Model) -> Vec<(str, f64)> {
+    let bar = m.song.project().beats_per_bar.to_f64()
+    let all: Vec<(str, f64)> = [("1/16", 0.25), ("1/8", 0.5), ("1/4", 1.0), ("1/2", 2.0)]
+    for (name, n) in [("1 bar", 1.0f64), ("2 bars", 2.0), ("4 bars", 4.0), ("8 bars", 8.0)] { all.push((name.clone(), n * bar)) }
+    all
+}
+
+/// Opens the panel of a setting. One that rests starts to move: a sine of a bar over a quarter of the slider either way.
+pub fn Model.open_motion(mut m: Model, of: session.Control, x: f64) {
+    if m.song.motion(of.target, of.param).is_none() {
+        let beats = m.song.project().beats_per_bar.to_f64()
+        if !m.set_motion(of, session.Motion { param: of.param, shape: 0, beats, depth: 0.25 }) { return }
+    }
+    m.menu = .Motion { of, x }
+}
+
+/// Changes how a setting moves, and says so if that is refused.
+pub fn Model.set_motion(mut m: Model, of: session.Control, to: session.Motion) -> bool {
+    let done = m.song.set_motion(of.target, to)
+    if !done { m.notice = "This setting cannot move by itself. A project holds up to ${session.MAX_MOTIONS} that do." }
+    done
+}
+
+/// Where the setting is at the playhead, as a place on its slider. `value` is its own, or that of its lane.
+pub fn Model.swung(m: Model, x: session.Motion, p: catalog.Param, value: f64) -> f64 {
+    let s = p.slider()
+    s.travel(s.moved(value, x.depth * catalog.swing(x.shape, x.beats, m.playhead())))
+}
+
+/// The panel of a motion, just above the settings so that its slider stays in view.
+pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64) {
+    let .Some(now) = m.song.motion(of.target, of.param) else { return }
+    let w = 3.0 * COLUMN_W
+    let h = 10.0 * ITEM_H
+    panel(mut v, m, x - w / 2.0, m.dock_top() - h - 6.0, w, h) { mut v =>
+        v.row("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
+            for name in ["Shape", "Length", "Amount"] { v.stack(name, ui.Box { w: px(COLUMN_W), h: .Fill }) { mut v =>
+                write(mut v, name, 10.0, 5.0, COLUMN_W - 10.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            } }
+        }
+        v.row("choices", ui.Box { h: px(8.0 * ITEM_H) }) { mut v =>
+            v.col("shape", ui.Box { w: px(COLUMN_W) }) { mut v =>
+                for i in 0..SHAPES.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    let shape = i.to_u32()
+                    item(mut v, "item", SHAPES[i], COLUMN_W, now.shape == shape, Msg.SetMotion { of, to: session.Motion { shape, ..now } })
+                } }
+            }
+            v.col("length", ui.Box { w: px(COLUMN_W) }) { mut v =>
+                let all = rounds(m)
+                // In 2/4 a bar is as long as a half note. Only the first of them is marked.
+                let chosen = all.find_index({ x => x.1 == now.beats })
+                for i in 0..all.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "item", all[i].0, COLUMN_W, chosen == .Some(i), Msg.SetMotion { of, to: session.Motion { beats: all[i].1, ..now } })
+                } }
+            }
+            v.col("amount", ui.Box { w: px(COLUMN_W) }) { mut v =>
+                for i in 0..DEPTHS.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    let depth = DEPTHS[i]
+                    item(mut v, "item", "± ${short_number(depth * 100.0, 0)}%", COLUMN_W, now.depth == depth, Msg.SetMotion { of, to: session.Motion { depth, ..now } })
+                } }
+            }
+        }
+        item(mut v, "stop", "Stop moving", w, false, Msg.StopMotion { of })
+    }
+}

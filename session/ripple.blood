@@ -14,7 +14,7 @@ pub fn Ripple.map_beat(edit: Ripple, beat: f64, from: f64, to: f64) -> f64 {
     }
 }
 
-/// Edits [from, to) on every track in one undo step. Refuses a take, an invalid range or a project over its limits.
+/// Edits [from, to) on every track, with all automation and markers, in one undo step. Frozen tracks it changes are unfrozen. Refuses a take, an invalid range or a project over its limits.
 pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool {
     if s.take.is_some() || !is_range(from, to) { return false }
     let start = edit.map_beat(s.p.loop_start, from, to)
@@ -29,6 +29,11 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
         s.p.loop_on = false
         s.p.loop_start = std.f64.min(start, MAX_BEATS - MIN_LOOP)
         s.p.loop_end = s.p.loop_start + MIN_LOOP
+    }
+
+    if !ripple_lanes(mut s.p, before, edit, from, to) || !ripple_markers(mut s.p, before, edit, from, to) {
+        s.p = move before
+        return false
     }
 
     // Keep everything before left and everything from right onwards. For an insertion the two cuts coincide.
@@ -68,5 +73,6 @@ pub fn Session.ripple(mut s: Session, edit: Ripple, from: f64, to: f64) -> bool 
         }
         s.p.clips.append_move(move copies)
     }
+    thaw_changed(mut s.p, before)
     finish(mut s, move before)
 }

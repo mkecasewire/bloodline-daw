@@ -74,6 +74,7 @@ struct Note {
     held: bool = false
     /// Stolen or silenced: on the way out in a straight line.
     fading: bool = false
+    live: bool = false
     pitch: u32 = 0
     velocity: f64 = 0.0
     order: u64 = 0
@@ -83,6 +84,9 @@ struct Note {
     gain: f64 = 0.0
     gain_step: f64 = 0.0
 }
+
+// A key can have a written and a live holder. Only the current live attack follows the wheels.
+fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { 0.0 } }
 
 /// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
 @inline
@@ -164,7 +168,7 @@ priv fn Notes.weakest(n: Notes) -> u64 {
     best
 }
 
-priv fn Note.fade_out(mut n: Note) {
+fn Note.fade_out(mut n: Note) {
     n.held = false
     n.fading = true
 }

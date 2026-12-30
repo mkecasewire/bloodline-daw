@@ -50,6 +50,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       compare: ${{ steps.scope.outputs.compare }}
+      browser: ${{ steps.scope.outputs.browser }}
       base: ${{ steps.scope.outputs.base }}
     steps:
       - &check-cpu
@@ -224,3 +225,46 @@ jobs:
 
       - name: Compare performance with main
         run: node tools/bench.mjs --compare main-dist
+
+  browser:
+    if: github.event_name == 'push' || needs.build.outputs.browser == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '20'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodline
+          path: dist
+      - name: Reuse the build of main for pictures
+        if: needs.build.outputs.compare == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: main
+          path: base/dist
+      - name: Check the built page in Chrome
+        run: |
+          if [[ -d base/dist ]]; then
+            node tools/page_check.mjs --compare base/dist
+          else
+            node tools/page_check.mjs
+          fi
+      - name: Make a whole song in Chrome
+        run: node tools/song_check.mjs
+      - name: Save pictures and diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: page-check
+          path: |
+            out/page-check/
+            out/song-check/
+          if-no-files-found: ignore
+          retention-days: 7

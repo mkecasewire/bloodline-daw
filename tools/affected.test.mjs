@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { toCompare, toTest } from './affected.mjs'
 
 const workspace = (members, toolchain = '0.0.24') =>
@@ -104,4 +105,30 @@ test('everything is tested on main, and where the change cannot be read', (t) =>
   rmSync(join(root, '.git'), { recursive: true })
   assert.deepEqual([...toTest(root).keys()].sort(), ALL)
   assert(toCompare(root))
+})
+
+test('browser checks follow the site and its tests independently of sound comparisons', (t) => {
+  for (const [path, compare, browser] of [
+    ['web/main.js', false, true],
+    ['web/style.css', false, true],
+    ['tools/page_check/known.json', false, true],
+    ['tools/page_check.mjs', false, true],
+    ['tools/song_check.mjs', false, true],
+    ['tools/browser.mjs', false, true],
+    ['tools/serve.mjs', false, true],
+    ['tools/bench.mjs', true, false],
+    ['app/app.blood', true, true],
+    ['catalog/catalog.blood', true, true],
+    ['multiband/multiband.blood', false, false],
+    ['docs/plan.md', false, false],
+  ]) {
+    const { root } = decide(t, { [path]: '// changed' })
+    const output = join(root, 'outputs')
+    execFileSync(process.execPath, [fileURLToPath(new URL('./affected.mjs', import.meta.url)), 'compare'], {
+      cwd: root, env: { ...process.env, GITHUB_OUTPUT: output },
+    })
+    const lines = readFileSync(output, 'utf8').split('\n')
+    assert(lines.includes('compare=' + compare), path)
+    assert(lines.includes('browser=' + browser), path)
+  }
 })

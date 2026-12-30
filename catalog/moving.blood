@@ -1,0 +1,89 @@
+/// Settings of the performance effects and the dynamic equaliser, in saved order.
+namespace catalog
+
+/// 0 bypass, 1 repeat, 2 reverse, 3 tape, 4 gate, 5 low-pass sweep, 6 high-pass sweep.
+pub const GLITCH_MODE: u32 = 0
+/// Quarter note to sixty-fourth.
+pub const GLITCH_DIVISION: u32 = 1
+/// Stop or start the tape.
+pub const GLITCH_STOP: u32 = 2
+/// Beats for the tape to stop or start.
+pub const GLITCH_TAPE_BEATS: u32 = 3
+/// Bit zero opens the first sixteenth, bit fifteen the last.
+pub const GLITCH_PATTERN: u32 = 4
+/// Delay of odd sixteenths.
+pub const GLITCH_SWING: u32 = 5
+/// Beats for a full sweep.
+pub const GLITCH_PERIOD: u32 = 6
+/// Cutoff at the beginning of the sweep.
+pub const GLITCH_START_HZ: u32 = 7
+/// Cutoff halfway through the sweep.
+pub const GLITCH_END_HZ: u32 = 8
+/// Wet fraction.
+pub const GLITCH_MIX: u32 = 9
+
+/// Controls accepted by Glitch.
+pub const GLITCH_PARAMS: [Param; 10] = [
+    Param { name: "Mode", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true },
+    Param { name: "Division", unit: "", min: 0.0, max: 4.0, default: 2.0, whole: true },
+    Param { name: "Stop", unit: "", min: 0.0, max: 1.0, default: 1.0, whole: true },
+    Param { name: "Tape time", unit: "beats", min: 0.0625, max: 1.0, default: 0.5 },
+    Param { name: "Gate pattern", unit: "", min: 0.0, max: 65535.0, default: 21845.0, whole: true },
+    Param { name: "Swing", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Sweep period", unit: "beats", min: 0.25, max: 16.0, default: 4.0 },
+    Param { name: "Start cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 120.0 },
+    Param { name: "End cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 12000.0 },
+    Param { name: "Mix", unit: "", min: 0.0, max: 1.0, default: 1.0 },
+]
+
+/// Describes a Glitch control, or none after the last control.
+pub fn glitch_param(index: u32) -> Option<Param> {
+    if index.to_u64() >= GLITCH_PARAMS.len() { return .None }
+    .Some(GLITCH_PARAMS[index.to_u64()].clone())
+}
+
+/// Dynamic EQ has six bands.
+pub const DYNEQ_BANDS: u64 = 6
+/// The same five settings as a static band, followed by four dynamics controls.
+pub const DYNEQ_BAND_PARAMS: u64 = 9
+/// Detector threshold.
+pub const DYNEQ_THRESHOLD: u64 = 5
+/// Compression or expansion ratio.
+pub const DYNEQ_RATIO: u64 = 6
+/// Attack time.
+pub const DYNEQ_ATTACK: u64 = 7
+/// Release time.
+pub const DYNEQ_RELEASE: u64 = 8
+
+/// Describes a Dynamic EQ control. Literal labels keep setting changes allocation-free during playback.
+pub fn dynamic_eq_param(index: u32) -> Option<Param> {
+    let i = index.to_u64()
+    if i >= DYNEQ_BANDS * DYNEQ_BAND_PARAMS { return .None }
+    let names = [
+        "Band 1 On", "Band 1 Shape", "Band 1 Frequency", "Band 1 Gain limit", "Band 1 Q",
+        "Band 1 Threshold", "Band 1 Ratio", "Band 1 Attack", "Band 1 Release",
+        "Band 2 On", "Band 2 Shape", "Band 2 Frequency", "Band 2 Gain limit", "Band 2 Q",
+        "Band 2 Threshold", "Band 2 Ratio", "Band 2 Attack", "Band 2 Release",
+        "Band 3 On", "Band 3 Shape", "Band 3 Frequency", "Band 3 Gain limit", "Band 3 Q",
+        "Band 3 Threshold", "Band 3 Ratio", "Band 3 Attack", "Band 3 Release",
+        "Band 4 On", "Band 4 Shape", "Band 4 Frequency", "Band 4 Gain limit", "Band 4 Q",
+        "Band 4 Threshold", "Band 4 Ratio", "Band 4 Attack", "Band 4 Release",
+        "Band 5 On", "Band 5 Shape", "Band 5 Frequency", "Band 5 Gain limit", "Band 5 Q",
+        "Band 5 Threshold", "Band 5 Ratio", "Band 5 Attack", "Band 5 Release",
+        "Band 6 On", "Band 6 Shape", "Band 6 Frequency", "Band 6 Gain limit", "Band 6 Q",
+        "Band 6 Threshold", "Band 6 Ratio", "Band 6 Attack", "Band 6 Release",
+    ]
+    let centres = [100.0f64, 250.0, 700.0, 2000.0, 4000.0, 7500.0]
+    let name = names[i]
+    .Some(match i % DYNEQ_BAND_PARAMS {
+        BAND_ON => choice(name, 1.0, 0.0)
+        BAND_SHAPE => choice(name, 2.0, 1.0)
+        BAND_FREQ => knob(name, "Hz", 20.0, 20000.0, centres[i / DYNEQ_BAND_PARAMS])
+        BAND_GAIN => knob(name, "dB", -24.0, 24.0, -6.0)
+        BAND_Q => knob(name, "", 0.1, 18.0, 1.0)
+        DYNEQ_THRESHOLD => knob(name, "dB", -80.0, 0.0, -24.0)
+        DYNEQ_RATIO => knob(name, "", 1.0, 20.0, 4.0)
+        DYNEQ_ATTACK => knob(name, "ms", 0.1, 200.0, 10.0)
+        _ => knob(name, "ms", 5.0, 2000.0, 150.0)
+    })
+}

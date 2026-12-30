@@ -44,6 +44,8 @@ pub struct GridCell {
     pub state: GridState = .Song
     pub target: str = ""
     pub progress: f64 = 0.0
+    /// It holds notes and not audio.
+    pub notes: bool = false
 }
 
 /// One request for the caller. Copy to the same slot means copy to the clipboard.
@@ -105,7 +107,8 @@ pub struct Grid {
     scroll_y: f64 = 0.0
 }
 
-priv fn Grid.row_h(g: Grid) -> f64 { if g.touch { 60.0 } else { 48.0 } }
+/// The height of a row.
+pub fn Grid.row_h(g: Grid) -> f64 { if g.touch { 60.0 } else { 48.0 } }
 
 priv fn grid_count(room: f64, size: f64, count: u64) -> u64 {
     if !room.is_finite() || room <= 0.0 { return 0 }
@@ -115,17 +118,20 @@ priv fn grid_count(room: f64, size: f64, count: u64) -> u64 {
 priv fn Grid.row_count(g: Grid) -> u64 { grid_count(g.h - GRID_TOP - GRID_BOTTOM, g.row_h(), g.rows.len()) }
 priv fn Grid.col_count(g: Grid) -> u64 { grid_count(g.w - GRID_LEFT, GRID_TRACK, g.tracks.len()) }
 
-priv fn Grid.visible_rows(g: Grid) -> u64 {
+/// How many rows show.
+pub fn Grid.visible_rows(g: Grid) -> u64 {
     if g.first_row >= g.rows.len() { return 0 }
     std.num.min(g.row_count(), g.rows.len() - g.first_row)
 }
 
-priv fn Grid.visible_cols(g: Grid) -> u64 {
+/// How many tracks show.
+pub fn Grid.visible_cols(g: Grid) -> u64 {
     if g.first_col >= g.tracks.len() { return 0 }
     std.num.min(g.col_count(), g.tracks.len() - g.first_col)
 }
 
-priv fn Grid.valid(g: Grid, p: GridPos) -> bool {
+/// Whether a place exists.
+pub fn Grid.valid(g: Grid, p: GridPos) -> bool {
     p.row < g.rows.len() && p.col < g.tracks.len() && p.row * g.tracks.len() + p.col < g.cells.len()
 }
 
@@ -135,7 +141,8 @@ priv fn grid_origin(first: u64, at: u64, count: u64) -> u64 {
     first
 }
 
-priv fn Grid.reveal(mut g: Grid) {
+/// Scrolls to the cursor.
+pub fn Grid.reveal(mut g: Grid) {
     g.first_row = grid_origin(g.first_row, g.cursor.row, g.row_count())
     g.first_col = grid_origin(g.first_col, g.cursor.col, g.col_count())
 }
@@ -149,7 +156,8 @@ pub fn Grid.layout(mut g: Grid) {
     if g.selected is .Some(p) && !g.valid(p) { g.selected = .None }
 }
 
-priv fn Grid.emit(mut g: Grid, action: GridAction, pos: GridPos) {
+/// Asks the caller for an action on a place.
+pub fn Grid.emit(mut g: Grid, action: GridAction, pos: GridPos) {
     g.action = action
     g.from = pos
     g.to = pos
@@ -167,7 +175,8 @@ priv fn Grid.play(mut g: Grid, pos: GridPos) {
     else if c.kind == .Stop { g.emit(.Stop, pos) }
 }
 
-priv fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
+/// What is at a point of the grid.
+pub fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
     if !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 || x >= g.w || y >= g.h { return .None }
     let left = x < GRID_LEFT
     let pos = g.cursor
@@ -203,6 +212,14 @@ priv fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
         }
     }
     .Some(GridHit { part, pos })
+}
+
+/// The cell being dragged with the pointer.
+pub fn Grid.carried(g: Grid) -> Option<GridPos> {
+    let .Some(held) = g.press else { return .None }
+    let src = held.hit.pos
+    if !held.moved || !(held.hit.part is .Body | .Handle) || !g.valid(src) || (g.touch && !(held.hit.part is .Handle)) { return .None }
+    if g.cells[src.row * g.tracks.len() + src.col].kind is .Empty { .None } else { .Some(src) }
 }
 
 /// Deliver a drop from the file list or Song. Use coordinates relative to the grid.
@@ -339,15 +356,15 @@ priv fn Grid.label(g: Grid) -> str {
         .Empty => "Empty"
         .Missing => "Missing ${cell.name}"
         .Stop => "Stop"
-        .Audio => cell.name.clone()
+        .Audio => if cell.notes { "${cell.name}, notes" } else { cell.name.clone() }
     }
-    let state = if cell.state == .Next { "Next ${cell.target}. Escape to cancel" } else { grid_source_text(cell.state) }
+    let state = match cell.state { .Next => ", Next ${cell.target}. Escape to cancel", .Song => "", _ => ", ${grid_source_text(cell.state)}" }
     let play = if cell.kind is .Audio | .Stop && cell.state != .Next { " Go $name with L." } else { "" }
     let sound = if track.state == .Next { "Next ${track.target}" } else { grid_source_text(track.state) }
     let mute = if track.mute { " Muted." } else { "" }
     let solo = if track.solo { " Solo." } else { "" }
     let move_hint = if g.touch && g.selected == .Some(p) && cell.kind != .Empty { " Move $name." } else { "" }
-    "Clip launcher. $row, ${track.name}, $sound. $name, $state.$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo"
+    "Clip launcher. $row, ${track.name}, $sound. $name$state.$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo"
 }
 
 /// Draw just the grid area. The caller owns the surrounding workbench and handles requests.
@@ -527,13 +544,17 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
         grid_face(mut v, x + 3.0, y, 41.0, h, "Go", .Plain)
     }
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
-    let width = GRID_TRACK - 54.0 - if handle { 44.0 } else { 0.0 }
+    let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
-    let state = if next && !cell.target.is_empty() { cell.target.clone() } else { grid_source_text(cell.state) }
+    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if cell.state is .Song { "" } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {
         grid_write(mut v, cell.beats, x + GRID_TRACK - 34.0, mid - 1.0, 28.0, DIM_TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+    }
+    if !handle && cell.notes {
+        // Three notes, to tell it from a recording.
+        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, hue) }
     }
     grid_line(mut v, cell.state, cell.progress, x + 5.0, y + h - 5.0, GRID_TRACK - 10.0)
 }
@@ -559,6 +580,9 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
         let x = GRID_LEFT + j.to_f64() * GRID_TRACK
         grid_strip(mut v, g.tracks[g.first_col + j], x, bottom)
         grid_block(mut v, x + GRID_TRACK - 1.0, GRID_TOP, 1.0, bottom - GRID_TOP, rgb(ROW_RULE))
+    }
+    if g.rows.is_empty() || g.tracks.is_empty() {
+        grid_write(mut v, "Drop a loop here to make a cell", GRID_LEFT + 20.0, GRID_TOP + 20.0, 300.0, TEXT, ui.Font.sized(12.0, 0))
     }
     for i in 0..rows {
         let row = i + g.first_row

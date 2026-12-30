@@ -12,6 +12,8 @@ pub const VELOCITY_H: f64 = 60.0
 /// The tallest velocity column.
 pub const COLUMN_H: f64 = 54.0
 pub const KEYS_W: f64 = 60.0
+/// Height of a clip in the list beside the grid.
+pub const CLIP_ROW_H: f64 = 23.0
 priv const PITCHES: i32 = 128
 priv const MIN_ROLL_ZOOM: f64 = 8.0
 /// The softest velocity; notes show it as 1 to 127.
@@ -69,8 +71,12 @@ pub enum RollMsg {
     Delete
     Duplicate
     SelectAll
-    /// Notes cannot be copied, cut or pasted yet.
-    NoCopy
+    Copy { cut: bool }
+    Paste
+    /// Puts the start marker at a place in the ruler, in pixels from the left edge of the grid.
+    Mark { x: f64, free: bool }
+    /// Lists the next clips when not all fit beside the grid.
+    MoreClips
     Edit { field: NoteField }
     Typed { change: ui.FieldChange }
     EditDone
@@ -96,6 +102,10 @@ priv struct RollDrag {
 // Quantising shown but not applied yet, with the list and the selection before it.
 priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool> }
 
+/// A clip shown in the editor: the one being edited, or another whose notes are pale behind it. `from` and `to` are its
+/// ends and `origin` is where beat 0 of its list lies, in beats of the song.
+pub struct RollClip { pub id: u32, pub name: str, pub colour: u32, pub from: f64, pub to: f64, pub origin: f64, pub list: Vec<notes.Note> }
+
 priv struct Typing { field: NoteField, text: ui.TextField, focused: bool }
 
 /// The note editor of one clip. Beats are those of the song, except in the notes themselves.
@@ -109,6 +119,9 @@ pub struct Roll {
     pub colour: u32
     pub beats_per_bar: u32
     pub playhead: Option<f64> = .None
+    /// The start marker, and whether the song plays.
+    pub marker: f64 = 0.0
+    pub playing: bool = false
     /// Why the last action did nothing.
     pub notice: str = ""
     pub drawing: bool = false
@@ -119,6 +132,16 @@ pub struct Roll {
     pub scale: u64 = 0
     /// Marks the pitches of the scale and keeps drawn and moved notes on them.
     pub lock: bool = false
+    /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
+    pub drums: Vec<str> = []
+    /// The clips shown together, with the one being edited; one or none if it is alone.
+    pub clips: Vec<RollClip> = []
+    /// The clip being edited, by its id in `clips`.
+    pub clip: u32 = 0
+    /// The notes copied or cut last, from the start of the first one on.
+    pub copied: Vec<notes.Note> = []
+    // The first clip listed beside the grid.
+    priv first: u64 = 0
     /// The clip's ends, and where beat 0 of the list lies.
     priv from: f64 = 0.0
     priv to: f64 = 0.0
@@ -150,13 +173,14 @@ pub fn Roll.grid_w(r: Roll) -> f64 { std.f64.max(1.0, r.w - FILES_W - KEYS_W) }
 pub fn Roll.grid_h(r: Roll) -> f64 { std.f64.max(1.0, r.h - ROLL_TOOLS_H - ROLL_RULER_H - VELOCITY_H) }
 
 /// Shows the list of a clip that starts at beat `start`, is a window of `dur` beats on it from `offset` on.
-/// False, changing nothing, for an invalid note or window. A new place shows the whole clip, the same one keeps the view.
+/// False, changing nothing, for an invalid note or window. The first list is shown whole. After that the zoom stays and
+/// the view goes along with the notes, until `forget_view`.
 pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) -> bool {
     if !(start >= 0.0 && start <= session.MAX_BEATS && offset >= 0.0 && offset <= session.MAX_BEATS && dur >= notes.MIN_LENGTH && dur <= session.MAX_BEATS) {
         return false
     }
     let .Some((list, picked, _)) = settled([(n, false) for n in xs]) else { return false }
-    let same = r.zoom > 0.0 && r.from == start && r.to == start + dur && r.origin == start - offset
+    let moved = start - offset - r.origin
     r.list = list
     r.picked = picked
     r.from = start
@@ -168,15 +192,55 @@ pub fn Roll.show(mut r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f6
     r.typing = .None
     r.hover = .None
     r.drew = false
-    if !same {
+    if r.zoom > 0.0 { r.left += moved } else {
         r.zoom = r.grid_w() / dur
         r.left = start
-        let (low, high) = if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
-        r.top = (PITCHES - 1).to_f64() * PITCH_H - (low + high).to_f64() / 2.0 * PITCH_H - (r.grid_h() - PITCH_H) / 2.0
+        r.centre()
     }
     r.clamp()
     r.revision += 1
     true
+}
+
+/// The next list to show is another one, so it is shown whole.
+pub fn Roll.forget_view(mut r: Roll) { r.zoom = 0.0 }
+
+/// Makes another of the shown clips the one being edited; `show` follows. The view stays if the clip is in it.
+pub fn Roll.turn_to(mut r: Roll, id: u32) {
+    let .Some(i) = r.clips.find_index({ c => c.id == id }) else {
+        r.forget_view()
+        return
+    }
+    r.clip = id
+    r.from = r.clips[i].from
+    r.to = r.clips[i].to
+    r.origin = r.clips[i].origin
+    r.list = r.clips[i].list.clone()
+    r.picked = Vec.filled(r.list.len(), false)
+    r.drag = .None
+    r.quantising = .None
+    r.typing = .None
+    r.hover = .None
+    if r.from >= r.beat_at(r.grid_w()) || r.to <= r.left { r.left = r.from }
+    let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
+    if !r.list.is_empty() && !(r.list.any({ n => n.pitch > low && n.pitch < high })) { r.centre() }
+    r.clamp()
+}
+
+// Puts the notes in the middle between the top and the bottom.
+priv fn Roll.centre(mut r: Roll) {
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (36i32, 45i32) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    r.top = (PITCHES - 1).to_f64() * PITCH_H - (low + high).to_f64() / 2.0 * PITCH_H - (r.grid_h() - PITCH_H) / 2.0
+}
+
+/// The time that can be seen: that of all the shown clips.
+pub fn Roll.span(r: Roll) -> (f64, f64) {
+    let (from, to) = (r.from, r.to)
+    for c in r.clips {
+        from = std.f64.min(from, c.from)
+        to = std.f64.max(to, c.to)
+    }
+    (from, to)
 }
 
 /// Whether it shows this list and window already, apart from a gesture or quantising under way.
@@ -214,6 +278,9 @@ pub fn Roll.cursor(r: Roll) -> u32 {
 /// Where a beat is, from the grid's left edge.
 pub fn Roll.x_of(r: Roll, beat: f64) -> f64 { (beat - r.left) * r.zoom }
 
+/// The beat of a click in the ruler, on the grid unless `free`.
+pub fn Roll.marked(r: Roll, x: f64, free: bool) -> f64 { std.f64.min(session.MAX_BEATS, session.snap(r.beat_at(std.f64.clamp(x, 0.0, r.grid_w())), r.unit(free))) }
+
 priv fn Roll.beat_at(r: Roll, x: f64) -> f64 { r.left + x / r.zoom }
 
 /// The top of a pitch, from that of the grid.
@@ -225,9 +292,10 @@ pub fn Roll.pitch_at(r: Roll, y: f64) -> i32 {
 }
 
 priv fn Roll.clamp(mut r: Roll) {
-    let fit = r.grid_w() / (r.to - r.from)
+    let (from, to) = r.span()
+    let fit = r.grid_w() / (to - from)
     r.zoom = std.f64.clamp(r.zoom, std.f64.min(MIN_ROLL_ZOOM, fit), std.f64.max(MAX_ZOOM, fit))
-    r.left = std.f64.clamp(r.left, r.from, std.f64.max(r.from, r.to - r.grid_w() / r.zoom))
+    r.left = std.f64.clamp(r.left, from, std.f64.max(from, to - r.grid_w() / r.zoom))
     r.top = std.f64.round(std.f64.clamp(r.top, 0.0, std.f64.max(0.0, PITCHES.to_f64() * PITCH_H - r.grid_h())))
 }
 
@@ -247,6 +315,12 @@ pub fn Roll.resize(mut r: Roll, w: f64, h: f64) {
     r.revision += 1
 }
 
+/// Keeps the view on the shown clips after `clips` has changed, and draws everything again.
+pub fn Roll.settle(mut r: Roll) {
+    if r.zoom > 0.0 { r.clamp() }
+    r.revision += 1
+}
+
 /// The browser's wheel at a point of the editor; `mods` as in `app_wheel`. True if it used it.
 pub fn Roll.wheel(mut r: Roll, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() || r.zoom <= 0.0 { return false }
@@ -261,6 +335,40 @@ pub fn Roll.wheel(mut r: Roll, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> b
         r.clamp()
     }
     // What is held stays under the pointer.
+    if r.drag is .Some(d) {
+        let at = d.at
+        drag_roll(mut r, at)
+    }
+    r.revision += 1
+    true
+}
+
+// The left and top of the view after a drag past the edge of the grid has scrolled it for `s` seconds.
+priv fn Roll.drag_scrolled(r: Roll, s: f64) -> (f64, f64) {
+    let .Some(d) = r.drag else { return (r.left, r.top) }
+    let (sideways, updown) = match d.grab { .Empty => (true, !d.drawing), .Note { .. } => (true, true), .End { .. } => (true, false), _ => (false, false) }
+    let (left, top) = (r.left, r.top)
+    // The grid ends with the window, which the pointer may not be able to leave.
+    if sideways && std.f64.abs(d.at.x - d.from.x) >= CLICK_PX {
+        let (from, to) = r.span()
+        left = std.f64.clamp(left + pace(d.at.x, 0.0, r.grid_w() - 20.0) * s / r.zoom, from, std.f64.max(from, to - r.grid_w() / r.zoom))
+    }
+    if updown && std.f64.abs(d.at.y - d.from.y) >= CLICK_PX {
+        top = std.f64.clamp(top + pace(d.at.y, 0.0, r.grid_h()) * s, 0.0, std.f64.max(0.0, PITCHES.to_f64() * PITCH_H - r.grid_h()))
+    }
+    (left, top)
+}
+
+/// Whether a drag past the edge of the grid is scrolling it.
+pub fn Roll.drag_scrolls(r: Roll) -> bool { r.zoom > 0.0 && r.drag_scrolled(0.01) != (r.left, r.top) }
+
+/// Scrolls for `s` seconds if a drag has left the grid, and takes what is dragged along. True if it did.
+pub fn Roll.scroll_drag(mut r: Roll, s: f64) -> bool {
+    if r.zoom <= 0.0 { return false }
+    let to = r.drag_scrolled(s)
+    if to == (r.left, r.top) { return false }
+    r.left = to.0
+    r.top = to.1
     if r.drag is .Some(d) {
         let at = d.at
         drag_roll(mut r, at)
@@ -486,7 +594,11 @@ priv fn drag_roll(mut r: Roll, t: Touch) {
     let .Some(d) = move held else { return }
     d.at = t
     d.moved = d.moved || std.f64.abs(t.x - d.from.x) >= CLICK_PX || std.f64.abs(t.y - d.from.y) >= CLICK_PX
-    if d.moved { d.clash = !follow(mut r, d, t) }
+    // What is held stops at the edge of the grid, which scrolls instead.
+    let seen = if d.grab is .Velocity { .. } { t } else {
+        Touch { x: std.f64.clamp(t.x, 0.0, r.grid_w()), y: std.f64.clamp(t.y, 0.0, r.grid_h() - 1.0), ..t }
+    }
+    if d.moved { d.clash = !follow(mut r, d, seen) }
     r.drag = .Some(move d)
 }
 
@@ -806,7 +918,15 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         .Delete => r.change([], false)
         .Duplicate => duplicate_notes(mut r, mine)
         .SelectAll => for x in mut r.picked { x = true }
-        .NoCopy => r.notice = "Notes cannot be cut or pasted yet. Ctrl+D copies the selected ones."
+        .Copy { cut } => if mine.is_empty() { r.notice = "Select the notes to copy first." } else {
+            r.copied = shifted(mine, -mine[0].start)
+            if cut { r.change([], false) }
+        }
+        .Paste => paste_notes(mut r)
+        .MoreClips => {
+            r.first += std.num.max(1, r.rows() - 1)
+            if r.first >= r.clips.len() { r.first = 0 }
+        }
         .Edit { field } => start_typing(mut r, field)
         _ => ()
     }
@@ -831,6 +951,40 @@ priv fn duplicate_notes(mut r: Roll, mine: [notes.Note]) {
     let room = r.to - r.origin
     r.change([notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in shifted(mine, by)], true)
 }
+
+// Puts the first copied note at the start marker, or during playback at the playhead, if that is in view and inside the
+// clip, or else at the first grid line in view. Notes that start at the same place on the same pitch are replaced.
+priv fn paste_notes(mut r: Roll) {
+    if r.copied.is_empty() {
+        r.notice = "Copy or cut some notes first."
+        return
+    }
+    let unit = r.unit(false)
+    let at = line_after(std.f64.max(r.from, r.left), unit)
+    if at >= r.to { at = r.from }
+    let p = if r.playing { r.playhead ?? r.marker } else { r.marker }
+    if p >= std.f64.max(r.from, r.left) && p < std.f64.min(r.to, r.beat_at(r.grid_w())) {
+        at = session.snap(p, unit)
+        if at < r.from || at >= r.to { at = p }
+    }
+    let room = r.to - r.origin
+    let made = [notes.Note { length: std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, room - n.start)), ..n } for n in shifted(r.copied, at - r.origin) if n.start < room]
+    let left_out = r.copied.len() - made.len()
+    let (list, picked) = (r.list.clone(), r.picked.clone())
+    let xs = [(n, false) for n in list if !(made.any({ x => x.pitch == n.pitch && std.f64.abs(x.start - n.start) < notes.MIN_LENGTH }))]
+    for n in made { xs.push((n, true)) }
+    if !r.preview(move xs) {
+        r.list = list
+        r.picked = picked
+        r.notice = TAKEN
+        return
+    }
+    r.finish(list)
+    if left_out > 0 { r.notice = "$left_out ${if left_out == 1 { "note" } else { "notes" }} would start after the end of the clip and ${if left_out == 1 { "was" } else { "were" }} left out." }
+}
+
+/// How many clips there is room for beside the grid.
+pub fn Roll.rows(r: Roll) -> u64 { std.f64.clamp((r.h - 226.0) / CLIP_ROW_H, 1.0, 100.0).to_u64() }
 
 // The middle of the selection if it is in view, or of the grid.
 priv fn Roll.middle(r: Roll) -> f64 {

@@ -173,13 +173,13 @@ test "groups, returns and sends survive saving, and damaged ones are refused" {
     let high = good.replace("\"next_id\":${p.next_id}", "\"next_id\":2147483647")
     copy.load(std.bytes.of_str(high))?
     assert copy.project().next_id == p.next_id
-    assert load_reason(mut copy, good.replace("\"version\":6", "\"version\":7")) == "made by a different version of Bloodline"
+    assert load_reason(mut copy, good.replace("\"version\":15", "\"version\":16")) == "made by a different version of Bloodline"
 }
 
 test "a project saved before groups opens with the same plan" {
     let now = Session.new()
     now.load(std.bytes.of_str(saved_song()))?
-    let old = saved_song().replace("\"version\":6", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
+    let old = saved_song().replace("\"version\":15", "\"version\":1").replace(",\"kind\":0,\"group\":0,\"sends\":[],\"instrument\":null,\"effects\":[]", "").replace(",\"main_effects\":[]", "")
     assert !old.contains("kind") && !old.contains("sends")
     let s = Session.new()
     s.load(std.bytes.of_str(old))?
@@ -205,10 +205,10 @@ test "a take refuses what would pull the ground away and is one undo step" {
     for (track, beat) in [(4u32, 0.0f64), (6, 0.0), (99, 0.0), (2, -1.0), (2, std.f64.NAN)] { assert !s.begin_take(track, beat) }
     assert s.begin_take(2, 4.0) && s.recording() == .Some(2)
     let during = read_words(s, whole[13])
-    assert during[14] == 1.0 && during[4] == 0.0 && during[15] == 1.0
+    assert during[14] == 1.0 && during[4] == 1.0 && during[15] == 1.0
     let refused = [
         s.begin_take(3, 0.0), s.undo(), s.redo(), s.can_undo(), s.can_redo(), s.set_bpm(90.0), s.set_loop(0.0, 2.0), s.set_loop_on(false),
-        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange([], []),
+        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange(Arrangement {}),
     ]
     for ok in refused { assert !ok }
     assert load_reason(mut s, saved) == "stop recording first"

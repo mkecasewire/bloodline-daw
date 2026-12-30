@@ -42,6 +42,12 @@ priv fn tidy(xs: [notes.Note]) -> Option<Vec<notes.Note>> {
     })
 }
 
+// The list behind a note clip of the song or of a cell.
+priv fn list_of(s: Session, id: u32) -> Option<u64> {
+    if clip_index(s.p, id) is .Some(i) { return list_index(s.lists, s.p.clips[i].sample) }
+    if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { list_index(s.lists, x.sample) } else { .None }
+}
+
 priv fn is_notes(s: Session, c: Clip) -> bool { list_index(s.lists, c.sample).is_some() }
 
 priv fn add_list(mut s: Session, move xs: Vec<notes.Note>) -> u32 {
@@ -58,16 +64,21 @@ priv fn restore_list(mut s: Session, x: NoteList) -> u32 {
 }
 
 /// All notes a note clip is a window on, in order of start, in beats from the start of the list. A note is heard if it
-/// starts between the clip's `offset` and `offset + dur`. `.None` for an audio clip or an unknown one.
+/// starts between the clip's `offset` and `offset + dur`. `.None` for an audio clip or an unknown one. The clip may also be
+/// that of a cell.
 pub fn Session.clip_notes(s: Session, id: u32) -> Option<[notes.Note]> {
-    let .Some(i) = clip_index(s.p, id) else { return .None }
-    let .Some(k) = list_index(s.lists, s.p.clips[i].sample) else { return .None }
+    let .Some(k) = list_of(s, id) else { return .None }
     .Some(s.lists[k].notes.view_of())
 }
 
 /// Places a clip of `dur` beats with these notes, or with none, on a track. A blank name becomes "Notes". `.None` for a
 /// group, a return or an unknown track, a start or length off the timeline, an invalid note, and beyond `MAX_NOTES`.
 pub fn Session.add_note_clip(mut s: Session, track: u32, name: str, start: f64, dur: f64, xs: [notes.Note]) -> Option<u32> {
+    place_notes(mut s, track, name, start, dur, xs, .None)
+}
+
+// The same with takes, of which it plays the chosen one.
+priv fn place_notes(mut s: Session, track: u32, name: str, start: f64, dur: f64, xs: [notes.Note], takes: Option<Takes>) -> Option<u32> {
     if kind_of(s.p, track) != .Some(TRACK) || !within(start, 0.0, MAX_BEATS) || !within(dur, MIN_CLIP_S, MAX_BEATS) {
         return .None
     }
@@ -76,22 +87,29 @@ pub fn Session.add_note_clip(mut s: Session, track: u32, name: str, start: f64, 
     let id = new_id(mut s.p)
     let sample = add_list(mut s, move clean)
     let called = clean_name(name) ?? "Notes"
-    place(mut s.p, [Clip {
-        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO
-    }])
+    let c = Clip {
+        id, track, sample, name: called, start, offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: NOTE_TEMPO, takes
+    }
+    c.offset = before_take(c)
+    if !takes_fit(c, MAX_BEATS) { s.p = before; sweep(mut s); return .None }
+    place(mut s.p, [move c])
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
-/// Replaces all notes of a note clip, including those outside its window. Its copies keep theirs. A later note cuts an
+/// Replaces all notes of a note clip, in the song or in a cell, including those outside its window. Its copies keep theirs. A later note cuts an
 /// earlier one on the same key; of two that start less than a tick apart there, the first stays.
 /// False for any other clip, an invalid note, and beyond `MAX_NOTES`.
 pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool {
-    let .Some(i) = clip_index(s.p, id) else { return false }
-    let .Some(k) = list_index(s.lists, s.p.clips[i].sample) else { return false }
+    let .Some(k) = list_of(s, id) else { return false }
     let .Some(clean) = tidy(xs) else { return false }
     if s.lists[k].notes == clean { return true }
     let before = s.p.clone()
-    s.p.clips[i].sample = add_list(mut s, move clean)
+    let list = add_list(mut s, move clean)
+    if clip_index(s.p, id) is .Some(i) {
+        s.p.clips[i].sample = list
+    } else if cell_of(s.p, id) is .Some(i) && s.p.cells[i].clip is .Some(x) {
+        s.p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
+    }
     finish(mut s, move before)
 }
 
@@ -114,7 +132,9 @@ priv fn first_from(xs: Vec<notes.Note>, at: f64) -> u64 {
 }
 
 // The notes whose start lies in a clip's window, as a range of its list.
-priv fn window(xs: Vec<notes.Note>, c: Clip) -> (u64, u64) { (first_from(xs, c.offset), first_from(xs, c.offset + c.dur)) }
+priv fn window(xs: Vec<notes.Note>, c: Clip) -> (u64, u64) { part(xs, c.offset, c.dur) }
+
+priv fn part(xs: Vec<notes.Note>, offset: f64, dur: f64) -> (u64, u64) { (first_from(xs, offset), first_from(xs, offset + dur)) }
 
 // Whether a project stays within `MAX_NOTES`, both stored and as placed.
 priv fn notes_fit(lists: Vec<NoteList>, p: Project) -> bool {
@@ -127,6 +147,13 @@ priv fn notes_fit(lists: Vec<NoteList>, p: Project) -> bool {
         let (from, to) = window(lists[k].notes, c)
         placed += to - from
     }
+    for c in p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(lists, x.sample) else { continue }
+        used[k] = true
+        let (from, to) = part(lists[k].notes, x.offset, x.dur)
+        placed += to - from
+    }
     let stored: u64 = 0
     for k in 0..lists.len() { if used[k] { stored += lists[k].notes.len() } }
     placed <= MAX_NOTES && stored <= MAX_NOTES
@@ -134,6 +161,7 @@ priv fn notes_fit(lists: Vec<NoteList>, p: Project) -> bool {
 
 priv fn mark_lists(lists: Vec<NoteList>, p: Project, mut used: Vec<bool>) {
     for c in p.clips { if list_index(lists, c.sample) is .Some(k) { used[k] = true } }
+    for c in p.cells { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } }
 }
 
 // Forgets the lists that neither the project nor its history or open gesture needs.
@@ -182,12 +210,12 @@ pub fn Session.placed_notes(s: Session, c: Clip) -> Vec<notes.Note> {
     out
 }
 
-// The plan's note table, track by track: placed, cut at the end of their clip, without muted ones and without the track
+// The plan's note table, track by track: placed, cut at the end of their clip, without muted ones and without the tracks
 // being recorded.
-priv fn note_rows(lists: Vec<NoteList>, p: Project, armed: u32) -> Vec<Vec<[f64; 4]>> {
+priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = [[] for _ in p.tracks]
     let bpm = p.bpm
-    let clips = [i for i in 0..p.clips.len() if p.clips[i].track != armed && list_index(lists, p.clips[i].sample).is_some()]
+    let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
     for i in clips {
         let c: view Clip = p.clips[i]
@@ -205,6 +233,28 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, armed: u32) -> Vec<Vec<[f64;
     for r in mut rows {
         let sorted = for i in 1..r.len() { if r[i][0] < r[i - 1][0] { break false } } else { true }
         if !sorted { r.sort_by { a, b => a[0].cmp(b[0]) } }
+    }
+    rows
+}
+
+// The notes of each cell in the plan, as `[start, end, pitch, velocity]` in beats from its beginning, cut at its end and
+// without muted ones. None for audio and a Stop.
+priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
+    let rows: Vec<Vec<[f64; 4]>> = []
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        let row: Vec<[f64; 4]> = []
+        if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
+            let xs: view Vec<notes.Note> = lists[k].notes
+            let (from, to) = part(xs, x.offset, x.dur)
+            for n in xs[from..to] {
+                if n.mute { continue }
+                let start = std.f64.max(0.0, n.start - x.offset)
+                let end = std.f64.max(start, std.f64.min(x.dur, n.start + n.length - x.offset))
+                row.push([start, end, n.pitch.to_f64(), n.velocity])
+            }
+        }
+        rows.push(move row)
     }
     rows
 }

@@ -95,11 +95,9 @@ test "settings of a plugin are kept, undone and saved" {
 
 test "plugins that make no sense are refused" {
     let (s, a, _) = plugged()
-    let group = s.add_group("G") ?? 0
     let rev = s.revision()
-    assert s.add_plugin(0, ID, "A", "", 0).is_none() && s.add_plugin(group, ID, "A", "", 0).is_none()
+    assert s.add_plugin(99, ID, "A", "", 0).is_none() && s.copy_effect(a, 99, 0).is_none()
     assert s.add_plugin(1, "", "A", "", 0).is_none() && s.add_plugin(1, "1 2", "A", "", 0).is_none()
-    assert s.copy_effect(a, 0, 0).is_none() && s.copy_effect(a, group, 0).is_none()
     assert !s.set_plugin_state(a, "no base64") && !s.set_plugin_state(1, "QUJD") && !s.set_plugin_state(a, "QUJD".repeat(1100000))
     assert !s.set_render(a, 5, 1.0) && !s.set_render(a, FIRST_RENDER, std.f64.NAN) && !s.set_render(99, FIRST_RENDER, 1.0)
     assert s.revision() == rev
@@ -110,8 +108,104 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":15", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
+}
+
+// The rows of the tracks in a plan: id, gain, audible, kind and out.
+priv fn plan_tracks(w: [f64]) -> Vec<[f64; 5]> {
+    [[w[20 + 6 * i], w[21 + 6 * i], w[23 + 6 * i], w[24 + 6 * i], w[25 + 6 * i]] for i in 0..w[8].to_u64()]
+}
+
+test "a plugin on a group gets its members, and one on a return what is sent to it" {
+    let (s, a, b) = plugged()
+    let group = s.add_group("Drums") ?? 0
+    let back = s.add_return("Room") ?? 0
+    assert s.set_track_group(1, group) && s.set_send(group, back, 0.5) && s.set_track_gain(group, 0.25)
+    let on_group = s.add_plugin(group, ID, "Bus", "", 0) ?? 0
+    let on_return = s.add_plugin(back, ID, "Reverb", "", 0) ?? 0
+    assert on_group != 0 && on_return != 0
+    let g = input_of(s, on_group)
+    assert plan_tracks(g) == [[group.to_f64(), 1.0, 1.0, 1.0, 2.0], [1.0, 1.0, 1.0, 0.0, 0.0]] && g[12] == 0.0
+    // Track 2 sends nothing there. The rest ends in a silent group.
+    let r = input_of(s, on_return)
+    let hidden = plan_tracks(r)[0]
+    assert hidden[1] == 0.0 && hidden[2] == 1.0 && hidden[3] == 1.0
+    assert plan_tracks(r)[1..] == [[group.to_f64(), 0.25, 1.0, 1.0, 0.0], [1.0, 1.0, 1.0, 0.0, 1.0], [back.to_f64(), 1.0, 1.0, 2.0, 4.0]]
+    assert r[12] == 1.0
+    // The sound of a plugin before them is used, at a length that does not follow what it holds.
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
+    let one = input_of(s, on_group)
+    assert plan_clips(one) == [(1.0, FIRST_RENDER.to_f64() + 6.0)]
+    assert s.set_render(b, FIRST_RENDER + 6, 8.0) && input_of(s, on_group) == one
+    // A solo elsewhere silences the return, not what goes into the group.
+    assert s.set_track_solo(2, true) && input_of(s, on_group) == one && plan_tracks(input_of(s, on_return))[1][2] == 0.0
+    // In the song each stands in for all that reaches it.
+    assert s.set_track_solo(2, false) && s.set_render(on_group, FIRST_RENDER + 7, 9.0) && s.set_render(on_return, FIRST_RENDER + 8, 9.0)
+    let tracks = [t.id for t in s.project().tracks]
+    let clips = plan_clips(planned(s))
+    for (id, sample) in [(group, 7.0f64), (back, 8.0)] {
+        assert clips.contains(((tracks.find_index({ x => x == id }) ?? 99).to_f64(), FIRST_RENDER.to_f64() + sample))
+    }
+    let _ = a
+}
+
+test "plugins on the main track get the whole song" {
+    let (s, _, b) = plugged()
+    s.add_effect(0, catalog.DELAY, 0)
+    let first = s.add_plugin(0, ID, "Glue", "", 9) ?? 0
+    let second = s.add_plugin(0, ID, "Limiter", "", 9) ?? 0
+    s.add_effect(0, catalog.REVERB, 9)
+    assert s.set_master_gain(0.5) && s.set_render(b, FIRST_RENDER + 6, 9.0) && s.set_loop_on(true)
+    let all = input_of(s, first)
+    assert all[4] == 0.0 && all[7] == 1.0 && plan_tracks(all) == plan_tracks(planned(s))
+    assert plan_kinds(all) == [catalog.REVERB.to_f64(), catalog.DELAY.to_f64()] && all[15] == 2.0
+    let next = input_of(s, second)
+    assert next[8] == 1.0 && next[9] == 0.0 && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())]
+    assert s.set_render(second, FIRST_RENDER + 9, 20.0)
+    let song = planned(s)
+    assert song[7] == 0.5 && plan_kinds(song) == [catalog.REVERB.to_f64(), catalog.REVERB.to_f64()]
+    assert plan_clips(song)[plan_clips(song).len() - 1] == (song[8], FIRST_RENDER.to_f64() + 9.0)
+    // A take leaves the old clips of its track out of it.
+    assert s.begin_take(2, 0.0) && input_of(s, first)[15] == 1.0
+    assert !s.plugin_list().is_empty() && s.plugin_list().contains("\"track\":0")
+}
+
+test "a VST3 instrument gets the notes of its track, and its sound stands in for them and the audio clips" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.add_clip(1, 1, 8.0).is_some()
+    s.add_effect(1, catalog.DELAY, 99)
+    let effect = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    assert s.set_plugin_instrument(9, ID, "Serum", "").is_none() && s.set_plugin_instrument(1, "no", "Serum", "").is_none()
+    let id = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    assert s.plugin_list().contains("\"instrument\":true") && s.plugin_list().contains("\"instrument\":false")
+    // Without its sound the clips play, and nothing plays the notes.
+    let dry = planned(s)
+    assert plan_kinds(dry) == [catalog.DELAY.to_f64()] && dry[16] == 1.0
+    let words = input_of(s, id)
+    assert words[8] == 1.0 && words[9] == 0.0 && words[15] == 1.0 && words[16] == 1.0
+    assert words[words.len() - 4..] == [1.0, 2.0, 60.0, 0.5]
+    // The effect gets the sound of the instrument through the delay.
+    let next = input_of(s, effect)
+    assert plan_kinds(next) == [catalog.DELAY.to_f64()] && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())] && next[16] == 0.0
+    assert s.set_render(id, FIRST_RENDER + 1, 9.0)
+    let wet = planned(s)
+    assert plan_kinds(wet) == [catalog.DELAY.to_f64()] && wet[16] == 0.0
+    assert [c for c in plan_clips(wet) if c.0 == 0.0] == [(0.0, FIRST_RENDER.to_f64() + 1.0)]
+    assert s.set_plugin_state(id, "AAAA")
+    let other = Session.new()
+    assert try { other.load(std.bytes.of_str(s.save()))?; true } catch { LoadError { .. } => false }
+    assert other.track(1) is .Some(t) && t.instrument is .Some(d) && d.plugin is .Some(p) && p.name == "Serum" && p.state == "AAAA"
+}
+
+test "an own instrument plays into a plugin" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let id = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    let words = input_of(s, id)
+    assert plan_kinds(words) == [catalog.SYNTH.to_f64()] && words[16] == 1.0
 }

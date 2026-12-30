@@ -1,0 +1,123 @@
+/// Captures performances from made-up answers of the engine. At 120 bpm a beat is half a second.
+namespace app
+
+// The launcher's stage, with the loop of 4 beats in row A on both tracks and in row B on the first, and a stop in row B
+// on the second. Below them the song has a clip from beat 0 to 4 and one from 16 to 20 on each track.
+priv fn performer() -> Rig {
+    let r = stage()
+    let id = r.m.song.samples()[0].id
+    for (row, col) in [(0u64, 0u64), (0, 1), (1, 0)] { assert r.m.song.set_cell_sample(row_id(r, row), track_id(r, col), id).is_some() }
+    assert r.m.song.set_cell_stop(row_id(r, 1), track_id(r, 1))
+    for col in [0u64, 1] { for at in [0.0f64, 16.0] { assert r.m.song.add_clip(track_id(r, col), id, at).is_some() } }
+    r.redraw()
+    r
+}
+
+// The engine accepts a launch at beat `asked`, for beat `at`. 4,000 frames are a beat, from an arbitrary frame on.
+priv fn accept(mut r: Rig, action: u32, id: u32, asked: f64, at: f64) {
+    assert r.m.launch_accepted(action, id, 777.0 + at * 4000.0, 777.0 + asked * 4000.0, at)
+}
+
+// Presses Stop when the playhead is at a beat.
+priv fn stop_at(mut r: Rig, beat: f64) {
+    r.m.place(beat / 2.0, true)
+    let _ = on(mut r.m, .Stop, ui.Cmds.new<Msg>())
+    r.redraw()
+}
+
+// The clips of a track in order, as `start-end`.
+priv fn track_beats(r: Rig, ix: u64) -> str {
+    let list = [(c.start, c.end(120.0)) for c in r.m.song.project().clips if c.track == track_id(r, ix)]
+    list.sort_by { a, b => a.0.cmp(b.0) }
+    std.text.join(["${short_number(x.0, 3)}-${short_number(x.1, 3)}" for x in list], " ")
+}
+
+priv fn cell_id(r: Rig, row: u64, col: u64) -> u32 { r.m.clip_at(.Some(Place { row: row_id(r, row), track: track_id(r, col) })) ?? 0 }
+
+test "a performance goes into the song after a question, as one step" {
+    let r = performer()
+    let before = r.m.song.project().to_owned()
+    r.click_on(0, "Capture")
+    assert r.m.capture.on && status_text(r.m).starts_with("Ready to capture")
+    r.m.transport(1.0, true)
+    // A row on beat 4, one cell again on 6, then the other row on 8, and the first track back to the song on 17.
+    accept(mut r, 1, row_id(r, 0), 2.0, 4.0)
+    accept(mut r, 0, cell_id(r, 0, 0), 5.0, 6.0)
+    accept(mut r, 1, row_id(r, 1), 6.5, 8.0)
+    accept(mut r, 3, track_id(r, 0), 16.5, 17.0)
+    stop_at(mut r, 18.0)
+    assert !r.m.capture.on && r.m.menu is .Capture && r.m.song.project() == before
+    // Not now keeps it for later.
+    r.click_on(0, "Not now")
+    assert r.m.menu is .None && status_text(r.m).contains("waiting")
+    r.click_on(0, "Capture")
+    r.click_on(0, "Add to song")
+    assert track_beats(r, 0) == "0-4 4-6 6-8 8-12 12-16 16-17 17-20"
+    assert track_beats(r, 1) == "0-4 4-8 18-20"
+    assert r.m.picked.len() == 6 && r.m.notice.contains("as 6 clips") && r.m.capture.played.is_empty()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "only what was heard counts: not what was replaced, taken back or still to come" {
+    let r = performer()
+    let a = track_id(r, 0)
+    r.click_on(0, "Capture")
+    r.m.transport(2.0, true)
+    let one = cell_id(r, 0, 0)
+    // Replaced before its beat by one that comes later, then taken back.
+    accept(mut r, 0, one, 4.5, 5.0)
+    accept(mut r, 0, one, 4.75, 8.0)
+    accept(mut r, 6, a, 6.0, 6.0)
+    // Heard from 9, and the next one waits for 12 when the song stops.
+    accept(mut r, 0, one, 8.5, 9.0)
+    accept(mut r, 2, a, 9.0 + 0.001, 12.0)
+    stop_at(mut r, 11.0)
+    // Nothing was there, so there is no question.
+    assert r.m.menu is .None && track_beats(r, 0) == "0-4 9-11 16-20" && track_beats(r, 1) == "0-4 16-20"
+    // Stop on all tracks, then back on all of them.
+    r.click_on(0, "Capture")
+    r.m.transport(8.0, true)
+    accept(mut r, 4, 0, 16.5, 17.0)
+    accept(mut r, 5, 0, 17.5, 18.0)
+    stop_at(mut r, 30.0)
+    r.click_on(0, "Discard")
+    assert track_beats(r, 1) == "0-4 16-20"
+    assert r.m.capture.played.is_empty() && status_text(r.m).starts_with("Go starts")
+}
+
+test "a performance ends when the playhead jumps, the tempo changes or its cell goes" {
+    for what in 0..4u64 {
+        let r = performer()
+        r.click_on(0, "Capture")
+        accept(mut r, 0, cell_id(r, 0, 0), 5.0, 5.0)
+        r.m.transport(2.5, true)
+        r.m.place(4.0, true)
+        // Something else in the grid may change.
+        if what == 3 { assert r.m.song.clear_cell(row_id(r, 0), track_id(r, 1)) }
+        r.redraw()
+        assert r.m.capture.on
+        let ask: Msg = if what == 0 { .MarkerHome } else if what == 1 { .ToggleLoop } else { .Undo }
+        if what == 2 { assert r.m.song.set_bpm(130.0) }
+        if what == 3 { assert r.m.song.clear_cell(row_id(r, 0), track_id(r, 0)) }
+        let _ = on(mut r.m, if what < 2 { ask } else { .CloseEffects }, ui.Cmds.new<Msg>())
+        assert !r.m.capture.on && r.m.song.project().clips.len() == 5
+    }
+}
+
+test "capturing needs a song without a loop or launched tracks, and refuses bad answers" {
+    let r = performer()
+    assert !r.m.launch_accepted(1, row_id(r, 0), 0.0, 0.0, 0.0)
+    let _ = r.m.song.set_loop_on(true)
+    r.click_on(0, "Capture")
+    assert !r.m.capture.on && r.m.notice.contains("loop")
+    let _ = r.m.song.set_loop_on(false)
+    assert r.m.set_playing([track_id(r, 0).to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
+    r.click_on(0, "Capture")
+    assert !r.m.capture.on && r.m.notice.contains("All back")
+    assert r.m.set_playing([])
+    r.click_on(0, "Capture")
+    assert !r.m.launch_accepted(1, 1, std.f64.NAN, 0.0, 0.0) && !r.m.launch_accepted(1, 1, 0.0, 0.0, -1.0) && !r.m.launch_accepted(7, 1, 0.0, 0.0, 0.0)
+    r.click_on(0, "Capture")
+    assert !r.m.capture.on && r.m.notice.contains("Nothing was launched")
+}
