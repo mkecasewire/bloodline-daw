@@ -56,10 +56,10 @@ pub fn Model.dock_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
     }
-    if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H }
+    if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
 }
 
-priv fn band_height(m: Model) -> f64 { if m.h < DETAIL_MIN_H { 31.0 } else { CELL_H } }
+priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
 priv fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
 
