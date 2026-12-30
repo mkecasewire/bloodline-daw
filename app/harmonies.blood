@@ -60,7 +60,7 @@ priv const STOP_VOICES: u32 = 242
 /// Most places where the time of the song and that of the clip are compared.
 priv const MOST_TIMES: f64 = 2000.0
 priv const HARMONY_W: f64 = 440.0
-priv const HARMONY_H: f64 = 378.0
+priv const HARMONY_H: f64 = 404.0
 
 priv fn harmony_valid(m: Model) -> bool {
     m.menu is .Harmonies && m.harmony.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
@@ -346,7 +346,7 @@ priv fn harmony_panel(mut v: ui.View<Msg>, m: Model) {
                     v.describe(if x.chords { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                     line(mut v, "chords-text", if x.chords { "Notes come from the chords heard in the song." } else { "Notes come from the key." }, 11.0, 0, DIM_TEXT)
                 }
-                line(mut v, "limits", "For one voice that sings. Speech, two voices at once or a lot of echo go wrong.", 11.0, 0, DIM_TEXT)
+                line(mut v, "limits", "For one voice that sings. Speech, two voices or much echo go wrong.", 11.0, 0, DIM_TEXT)
                 let status = match x.state {
                     .Working => if x.progress > 0.0 { "Working… ${(x.progress * 100.0).to_u32()}%" } else { "Listening to the clip…" }
                     .Ready => "Ready. The recording itself stays as it is."
