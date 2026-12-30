@@ -1291,7 +1291,7 @@ from the playhead. Keys played by hand take the way under "Playing by hand".
 A cell of the launcher goes through the plugins of its track in the same way, one at a time and after the tracks:
 
 - `app_plugin_cells` lists the cells on tracks with plugins, and `app_plugin_cell_input` gives the plan of what goes into each
-  plugin: the cell alone, without automation. One that repeats is in it twice, and the second cycle is kept, so its beginning
+  plugin: the cell alone, without automation, with the wheels of its own notes. One that repeats is in it twice, and the second cycle is kept, so its beginning
   has what rings on from its end.
 - `app_plugin_cell_sound` names the sample of the cycle, which the plan then has in place of the cell's audio or notes. The
   devices before the last plugin are left out for the whole track, so each cell first gets a sound from an engine without
@@ -1308,6 +1308,10 @@ last frame of each block and the points between, with a jump on two neighbouring
 the middle and an export all give the plugin the same values on the same frames. A changed lane starts processing again from the
 playhead. When a lane goes, the plugin gets the settings of the project again. An older companion leaves lanes out; the page
 says so and does not store the result.
+
+The wheels of an instrument's clips are in `moves` too, as the settings `BEND` and `MODULATION` of `web/played-stream.js`, and take the
+same way. A wheel that the plugin has seen before gets its rest where the song no longer moves it (`movesOf`), because
+plugins do not keep wheels among their settings.
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in
