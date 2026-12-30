@@ -204,7 +204,7 @@ test "effects left out while an input is heard are not counted" {
     let (e, dry) = tone_plan(1)
     e.skip_late(true)
     assert e.set_plan(with_devices(dry, [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.DELAY)])) == PLAN_OK
-    e.hear_on(1)
+    let _ = e.hear_on(0, 1)
     assert e.play(0.0)
     let _ = render(mut e, 256, 128)
     assert e.shed(3) == SHED_EFFECTS && e.shed(4) == SHED_NOTHING

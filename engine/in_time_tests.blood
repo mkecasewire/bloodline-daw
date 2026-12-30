@@ -139,12 +139,12 @@ test "what is played live comes no later than through the same effects without a
         let words = gated(false, [1.0, 1.0], 0.0, 1.0, GATE)
         if lanes == 0.0 { words[17] = 0.0; words[18] = 0.0; words.truncate(words.len() - 16) }
         assert e.set_plan(words) == PLAN_OK && e.play(0.0)
-        e.hear_on(2)
+        assert e.hear_on(0, 2)
         let heard: Vec<f32> = []
         for k in 0..6u64 {
             let given: Vec<f32> = Vec.filled(128, 0.0)
             if k == 2 { given[5] = 0.01 }
-            assert e.give_input(given, given)
+            assert e.give_input(0, given, given)
             let (l, _) = render(mut e, 128, 128)
             heard.append_copy(l)
         }

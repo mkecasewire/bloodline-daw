@@ -106,7 +106,7 @@ priv fn track_rows(m: Model) -> Vec<Row> {
         }
         if t.kind == session.GROUP { groups.insert(t.id, ix) }
         let h = if folded_by.is_some() { 0.0 } else { m.height(t.id) }
-        let lanes = if h < OPEN_H { 0.0 } else { m.autos_h(t.id) }
+        let lanes = if h < OPEN_H { 0.0 } else { m.takes_h(t.id) + m.autos_h(t.id) }
         rows.push(Row { ix, y, h, lanes, depth, folded_by })
         y += h + lanes
     }

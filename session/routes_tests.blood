@@ -88,6 +88,7 @@ test "a render keeps the distance to what it follows, and one made before track 
     let s = ducked(false)
     // As it was in the version before.
     assert key_mark(s.p, 1) == 7990116898074160
+    assert s.set_video("Film.mp4", 1000.0, 2.0) && key_mark(s.p, 1) == 7990116898074160
     let id = tone(mut s, 6.0)
     assert s.freeze([(1, id)]) && plays(s)
     // Moving both by as much changes nothing in the render, one alone does.

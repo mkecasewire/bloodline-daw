@@ -238,10 +238,10 @@ test "a track that is played live does not wait for one that is heard earlier" {
     // Row 0 comes 80 frames early, so the clip of row 1 is 80 late, and what is given to row 1 at once is not.
     let e = start(routes([Row { delay: -80.0 }, Row {}], [], [], [1]))
     assert e.latency() == 80
-    e.hear_on(2)
+    assert e.hear_on(0, 2)
     let given: Vec<f32> = Vec.filled(128, 0.0)
     given[60] = 0.01
-    assert e.give_input(given, given)
+    assert e.give_input(0, given, given)
     let (l, _) = render(mut e, 128, 128)
     assert l[60] > 0.001
     let (l, _) = render(mut e, 128, 128)

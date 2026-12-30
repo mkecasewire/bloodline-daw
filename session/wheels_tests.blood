@@ -95,7 +95,7 @@ test "wheels come back from a file, one without them still opens, and damaged on
     assert s.set_clip_wheels(id, Wheels {})
     let plain = s.save()
     assert !plain.contains("\"bend\"") && !plain.contains("\"modulation\"")
-    assert load_reason(mut other, plain.replace("\"version\":28", "\"version\":10")) == ""
+    assert load_reason(mut other, plain.replace("\"version\":$VERSION", "\"version\":10")) == ""
     assert !other.has_wheels(id)
 }
 
@@ -121,7 +121,7 @@ test "positions become a thin curve with steps, and hostile ones are refused" {
 test "a track being recorded sends no wheels" {
     let (s, _) = bent()
     let keys = s.project().tracks[0].id
-    assert s.begin_takes(0, keys, 0.0) && heard_wheel(s, 0.0) == ""
-    let made = s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: tune([(0.0, 1.0, 60)]), wheels: Wheels { bend: turns([(0.0, 0.5)]) } })
+    assert s.begin_takes([], keys, 0.0) && heard_wheel(s, 0.0) == ""
+    let made = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: tune([(0.0, 1.0, 60)]), wheels: Wheels { bend: turns([(0.0, 0.5)]) } })
     assert made.len() == 1 && s.has_wheels(made[0]) && s.undo() && s.project().clips.len() == 1
 }
