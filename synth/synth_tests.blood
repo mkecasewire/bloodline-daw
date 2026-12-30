@@ -74,6 +74,7 @@ priv fn pure(kind: u32) -> Instrument {
         return i
     }
     if kind == CHOIR { return one_singer(48_000.0) }
+    if kind == CHIP { return chip(48_000.0, [(catalog.CHIP_WAVE, 1.0), (catalog.CHIP_SMOOTH, 1.0), (catalog.CHIP_LEVEL, 0.1), (catalog.CHIP_SUSTAIN, 1.0)]) }
     if kind == WINDS { return wind(48_000.0, 0, [(catalog.WINDS_NOISE, 0.0), (catalog.WINDS_BRIGHTNESS, 0.0)]) }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
@@ -98,6 +99,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }
+    if kind == CHIP { return catalog.CHIP_LEVEL }
     if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
 }
 

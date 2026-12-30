@@ -220,6 +220,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Winds and brass** | Flutes, reeds and brass, alone with slurs or as a section |
+| **Chip** | Beeps, quick chords and drums like those of early computers |
 | **Sampler** | One recording across the keyboard |
 | **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Drum synth** | Electronic kicks, snares, hats and more made from scratch, on 16 pads |
