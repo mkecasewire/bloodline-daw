@@ -32,6 +32,7 @@ pub struct Controllers {
     pub draft_in: u32 = 0
     pub draft_out: u32 = 0
     pub assigned: Vec<str> = []
+    pub pad_box: bool = false
 }
 
 /// Actions from the Controllers page in preferences and from a slider's menu.
@@ -94,7 +95,7 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
         .Pads => m.menu = .Assign
         .LearnPad { pad } => if m.pad_key(pad) is .Some((key, label)) {
             m.controllers.learn_key = key
-            m.controllers.learning = if pad is .Fill { FIRST_CORNER } else { label }
+            m.controllers.learning = if pad is .Fill | .Teach { FIRST_CORNER } else { label }
             m.controllers.state = .Learning
             m.ask(CONTROLLER_LEARN, 0.0)
             m.notice = pad_notice(m)
@@ -135,7 +136,7 @@ priv const FIRST_CORNER: str = "the lowest pad on the left"
 
 // What to press now. The host says which corner of a box it waits for.
 priv fn pad_notice(m: Model) -> str {
-    if m.controllers.learn_key == "pad.fill" { "Press ${m.controllers.learning}. Esc cancels." }
+    if m.controllers.learn_key == "pad.fill" || m.controllers.learn_key == "pad.teach" { "Press ${m.controllers.learning}. Esc cancels." }
     else { "Press a pad or a key of your box for ${m.controllers.learning}. Esc cancels." }
 }
 
@@ -266,6 +267,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     let inputs: Vec<str> = []
     let outputs: Vec<str> = []
     let assigned: Vec<str> = []
+    let pad_box = false
     let error: str = ""
     let learning: str = ""
     let pair_in: u32 = 0
@@ -276,7 +278,8 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
             if line.is_empty() { continue }
             let tag = line.byte(0)
             let body = rest_of_line(line)
-            if tag == 69 { error = body }            // 'E'
+            if tag == 68 { pad_box = true }        // 'D'
+            else if tag == 69 { error = body }            // 'E'
             else if tag == 76 { learning = body }     // 'L'
             else if tag == 73 { inputs.push(body) }   // 'I'
             else if tag == 79 { outputs.push(body) }  // 'O'
@@ -292,7 +295,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     m.controllers.state = next
     m.controllers.error = error
     // The host only knows the place of a cell or row, not its name.
-    if !(pads && next is .Learning) || m.controllers.learn_key == "pad.fill" { m.controllers.learning = learning }
+    if !(pads && next is .Learning) || m.controllers.learn_key == "pad.fill" || m.controllers.learn_key == "pad.teach" { m.controllers.learning = learning }
     if pads {
         m.notice = if !m.controllers.error.is_empty() { m.controllers.error.clone() } else if next is .Learning { pad_notice(m) } else { "Assigned. Preferences, Controllers lists what is assigned." }
     }
@@ -306,6 +309,7 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     if pair_out > 0 { m.controllers.draft_out = pair_out }
     else if m.controllers.draft_out.to_u64() > m.controllers.outputs.len() { m.controllers.draft_out = 0 }
     m.controllers.assigned = assigned
+    m.controllers.pad_box = pad_box
     m.stale = true
     true
 }

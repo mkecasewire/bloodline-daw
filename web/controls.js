@@ -64,8 +64,9 @@ function parseSnapshot(text) {
     marker: 0,
     bpm: 120,
     capture: false,
-    // The places that pads launch, as rows of digits: 0 empty, 1 filled, 2 waiting, 3 playing.
+    // The places that pads launch, as rows of digits: 0 empty, 1 filled, 2 waiting, 3 playing, 4 recording.
     grid: [],
+    colours: [],
     tracks: [],
     macros: new Map(),
     byId: new Map(),
@@ -85,6 +86,8 @@ function parseSnapshot(text) {
     } else if (cols[0] === 'G' && cols.length >= 3) {
       snap.capture = cols[1] === '1'
       snap.grid = cols[2].split(',')
+    } else if (cols[0] === 'C' && cols.length === 2) {
+      snap.colours = cols[1].split(',')
     } else if (cols[0] === 'T' && cols.length >= 10) {
       const track = {
         id: Number(cols[1]),
@@ -141,7 +144,7 @@ function padOf(key) {
   return head === 'pad' ? { name, row: Number(row ?? 0), col: Number(col ?? 0) } : null
 }
 
-/** The lamp of a pad, from 0 to 3. */
+/** The lamp of a pad, from 0 to 4. */
 function lampOf(snap, { name, row, col }) {
   const states = (list) => Math.max(0, ...list.map(Number))
   switch (name) {
@@ -150,7 +153,7 @@ function lampOf(snap, { name, row, col }) {
     case 'stop': return snap.grid.some((line) => line.length > row) ? 1 : 0
     case 'capture': return snap.capture ? 3 : 1
     case 'play': return snap.playing ? 3 : 1
-    case 'record': return snap.record ? 3 : 1
+    case 'record': return snap.record ? 4 : 1
     case 'loop': return snap.loop ? 3 : 1
     default: return 1
   }
@@ -189,7 +192,7 @@ function formatBinding(a) {
 
 /**
  * Manages Web MIDI controllers and Mackie Control desks for the app.
- * Never requests MIDI until connect() or learn() is called from a user gesture.
+ * Only resume saved pads if MIDI permission has already been granted.
  */
 export function createControls({
   settings,
@@ -294,10 +297,16 @@ export function createControls({
     const lines = []
     if (error) lines.push(`E${error}`)
     if (learningKey) {
-      const waits = learningKey === 'pad.fill' && connected?.learning()
-      if (waits?.failed) lines.push('EThese two pads do not match a known box. Press the two corners again, or assign the pads one by one.')
-      lines.push(`L${learningKey === 'pad.fill' ? (waits?.first ? 'the highest pad on the right' : 'the lowest pad on the left') : formatTarget(snap, learningKey)}`)
+      if (learningKey === 'pad.fill' || learningKey === 'pad.teach') {
+        const waits = connected?.learning() ?? { corners: 0 }
+        const teach = learningKey === 'pad.teach'
+        if (waits.failed) lines.push(teach ? 'EThese corners do not make a regular grid. Start again at the bottom left.' : 'EThese two pads do not match a known box. Try Teach a box or assign pads one by one.')
+        const corners = teach ? ['bottom left', 'bottom right', 'top right', 'top left'].map(place => 'the pad at the ' + place)
+          : ['the lowest pad on the left', 'the highest pad on the right']
+        lines.push('L' + corners[waits.corners])
+      } else lines.push('L' + formatTarget(snap, learningKey))
     }
+    if (saved.assignments.some(a => a.parameter.startsWith('pad.cell.') && inputs.some(i => i.id === a.input))) lines.push('D')
     for (const port of inputs) lines.push(`I${port.name}`)
     for (const port of outputs) lines.push(`O${port.name}`)
     lines.push(`P${pairIn} ${pairOut}`)
@@ -326,14 +335,20 @@ export function createControls({
     if (learningKey?.startsWith('pad.') ? !connected.learning() : changed) {
       learningKey = null
       emitState()
-    } else if (learningKey === 'pad.fill') emitState()
+    } else if (learningKey === 'pad.fill' || learningKey === 'pad.teach') emitState()
   }
 
   const program = {
+    // One snapshot per grid, not one round trip through wasm for each individual lamp.
+    refreshPads: refreshSnapshot,
+    colour(key) {
+      const pad = padOf(key)
+      if (pad?.name === 'cell') return parseInt(snap.colours[pad.row]?.[pad.col], 16)
+    },
     get(key) {
-      refreshSnapshot()
       const pad = padOf(key)
       if (pad) return lampOf(snap, pad)
+      refreshSnapshot()
       if (key === 'tracks') return snap.tracks.length
       if (key === 'master.gain') return snap.masterGain
       if (key === 'play') return snap.playing
@@ -498,6 +513,17 @@ export function createControls({
   }
 
   return {
+    async resume() {
+      if (!saved.assignments.some(a => a.parameter.startsWith('pad.'))) return true
+      const sysex = saved.surfaces.length > 0
+      const permission = await navigator?.permissions?.query({ name: 'midi', sysex }).catch(() => null)
+      if (connected || learningKey) return true
+      return permission?.state === 'granted' && reconnect()
+    },
+    dark() {
+      connected?.dark()
+      lastSnapshotText = ''
+    },
     connect: reconnect,
     disconnect() {
       flushCoalescing()

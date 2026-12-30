@@ -1,5 +1,5 @@
 // Web MIDI for learnable controls and Mackie Control surfaces. No project state lives here.
-import { lampsOf, outputOf, padGrid } from './pads.js'
+import { lampsOf, lampValue, outputOf, padGrid, taughtGrid } from './pads.js'
 
 const clamp = (value) => Math.max(0, Math.min(1, value))
 const realtime = {
@@ -28,7 +28,7 @@ const realtime = {
  * press('jog', signedSteps) moves the playhead.
  *
  * A parameter that begins with `pad.` is a button for the clip launcher: press(key) on the way down, get(key) for its
- * lamp, 0 to 3. learn('pad.fill') waits for the two corners of a box and gives it all places between, `pad.cell.row.column`.
+ * lamp, 0 to 4. learn('pad.fill') waits for the two corners of a box and gives it all places between, `pad.cell.row.column`.
  */
 export async function connectControllers(program, {
   navigator = globalThis.navigator, surfaces = [], assignments, clock = realtime,
@@ -54,12 +54,38 @@ export async function connectControllers(program, {
     const pads = controls.pads(id)
     if (!pads.length && !lamps.used) return
     lamps.used = true
-    lamps.out.connect(pads.length ? outputOf(input, access.inputs.values(), access.outputs.values()) : null)
+    // Keep the other box on its own output while one of two identical boxes is unplugged.
+    const inUse = new Set([...ports.values()].map(port => port.lamps.output))
+    const current = lamps.output
+    const available = [...access.outputs.values()].filter(out => !inUse.has(out))
+    const matched = [...access.inputs.values()].filter(port => port === input || !ports.get(port.id)?.lamps.output)
+    const keep = current && current.state !== 'disconnected' && access.outputs.get(current.id) === current
+    const output = !pads.length ? null : keep ? current : outputOf(input, matched, available)
+    if (output !== lamps.output) {
+      dark(lamps)
+      lamps.out.connect(output)
+      lamps.output = output
+    }
+    if (!output) return
+    program.refreshPads?.()
     const look = lampsOf(input.name ?? '')
     for (const { type, channel, number, parameter } of pads) {
       const status = (type === 'note' ? 0x90 : 0xb0) | (type === 'note' ? look.channel ?? channel : channel)
-      lamps.out.set(`${status} ${number}`, [status, number, look.values[program.get(parameter) ?? 0]])
+      const key = `${status} ${number}`
+      lamps.off.set(key, [status, number, look.values[0]])
+      lamps.out.set(key, [status, number, lampValue(look, program.get(parameter), program.colour?.(parameter))])
     }
+  }
+
+  // Timers may never run after pagehide. Cancel queued feedback and turn off the pads now.
+  function dark(lamps) {
+    lamps.out.reset()
+    if (lamps.output && lamps.output.state !== 'disconnected') {
+      for (const bytes of lamps.off.values()) {
+        try { lamps.output.send(bytes) } catch { break } // The device may already have gone.
+      }
+    }
+    lamps.off.clear()
   }
 
   function detach(id) {
@@ -68,6 +94,7 @@ export async function connectControllers(program, {
     port.input.onmidimessage = null
     release(port.input)
     port.feedback?.connect(null)
+    dark(port.lamps)
     port.lamps.out.connect(null)
     port.surface?.disconnect()
     controls.disconnect(id)
@@ -82,7 +109,7 @@ export async function connectControllers(program, {
       if (!ports.has(id)) {
         const feedback = pairs.has(id) ? midiOutput(clock, access.sysexEnabled !== false) : null
         const surface = feedback && mackie(program, feedback)
-        ports.set(id, { input, feedback, surface, lamps: { out: midiOutput(clock, false), used: false } })
+        ports.set(id, { input, feedback, surface, lamps: { out: midiOutput(clock, false), off: new Map(), used: false } })
         input.onmidimessage = ({ data }) => {
           if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || data[2] > 127) return
           if (surface) surface.receive(data)
@@ -118,6 +145,9 @@ export async function connectControllers(program, {
     learn: controls.learn,
     learning: controls.learning,
     assignments: controls.assignments,
+    dark() {
+      for (const { lamps } of ports.values()) dark(lamps)
+    },
     close() {
       access.onstatechange = null
       unsubscribe()
@@ -163,13 +193,16 @@ function midiOutput(clock, sysex) {
   }
 
   return {
-    connect(port) {
-      if (port === output) return false
-      release(output)
+    reset() {
       if (timer != null) clock.clearTimeout(timer)
       timer = null
       pending.clear()
       known.clear()
+    },
+    connect(port) {
+      if (port === output) return false
+      this.reset()
+      release(output)
       output = port
       return !!output
     },
@@ -201,6 +234,7 @@ function relativeStep(mode, value) {
 }
 
 const FILL = 'pad.fill'
+const TEACH = 'pad.teach'
 
 function mappings(program, saved = []) {
   let bindings = []
@@ -221,15 +255,18 @@ function mappings(program, saved = []) {
 
   for (const assignment of saved) bind(assignment)
 
-  // The first corner of a box is kept until the second. A layout that is not known asks for both again.
+  // Collect two corners for a known layout or four for a regular eight by eight grid.
   function corner(pad) {
-    const { first } = pending
-    if (!first || first.input !== pad.input || first.type !== pad.type) {
-      pending = { parameter: FILL, first: pad }
+    const { parameter, corners = [] } = pending
+    const [first] = corners
+    if (first && (first.input !== pad.input || first.type !== pad.type)) corners.length = 0
+    corners.push(pad)
+    if (corners.length < (parameter === TEACH ? 4 : 2)) {
+      pending = { parameter, corners }
       return
     }
-    const pads = padGrid(first, pad)
-    pending = pads ? null : { parameter: FILL, failed: true }
+    const pads = parameter === TEACH ? taughtGrid(corners) : padGrid(first, pad)
+    pending = pads ? null : { parameter, failed: true }
     for (const { row, col, channel, number } of pads ?? []) {
       bind({ input: pad.input, channel, type: pad.type, number, parameter: `pad.cell.${row}.${col}`, mode: 'button' })
     }
@@ -242,7 +279,7 @@ function mappings(program, saved = []) {
     if (!value) {
       if (binding) binding.state.down = false
     } else if (learns) {
-      if (pending.parameter === FILL) corner({ input, channel, type, number })
+      if (pending.parameter === FILL || pending.parameter === TEACH) corner({ input, channel, type, number })
       else {
         bind({ input, channel, type, number, parameter: pending.parameter, mode: 'button' }).state.down = true
         pending = null
@@ -335,8 +372,8 @@ function mappings(program, saved = []) {
 
   return {
     learn,
-    /** What is waited for: null, or the parameter, whether one corner is known and whether the last two made no sense. */
-    learning: () => pending && { parameter: pending.parameter, first: !!pending.first, failed: !!pending.failed },
+    /** The parameter, number of corners received and whether the last attempt failed. */
+    learning: () => pending && { parameter: pending.parameter, corners: pending.corners?.length ?? 0, failed: !!pending.failed },
     pads: (input) => bindings.map((b) => b.assignment).filter((a) => a.input === input && a.parameter.startsWith('pad.')),
     receive, disconnect, assignments: () => bindings.map(b => ({ ...b.assignment })),
   }
