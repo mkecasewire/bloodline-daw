@@ -1,0 +1,7 @@
+/// The built-in drum sounds and loops, made by code.
+Package {
+    name: "sounds"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

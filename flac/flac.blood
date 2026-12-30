@@ -1,0 +1,2 @@
+/// Lossless audio compression.
+namespace flac
