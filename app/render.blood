@@ -2,6 +2,7 @@
 namespace app;
 
 priv const RENDER: u32 = 181
+priv const FOLLOWS_NOTE: str = "An effect on this track follows another track, so it cannot be turned into audio by itself."
 priv const FROZEN_NOTE: str = "This track is frozen. Unfreeze it in its menu to change its clips, instrument or effects."
 
 /// What the menus of tracks and clips ask for.
@@ -30,6 +31,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
         .Freeze { id } => {
             let ids = m.song.can_freeze(id)
             if ids.is_empty() {
+                if m.song.track(id) is .Some(t) && t.follows() { m.notice = FOLLOWS_NOTE; return }
                 m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on, and no clips in the launcher."
                 return
             }
@@ -55,6 +57,7 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                     m.notice = "${t.name} is frozen. Unfreeze it first, or use Flatten in its menu."
                     return
                 }
+                if t.follows() { m.notice = FOLLOWS_NOTE; return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
                     m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
                     return

@@ -2,7 +2,7 @@
 namespace app;
 
 // What a caller does with a lane: it keeps the points, and those before every change.
-priv struct LaneDesk { lane: AutoLane, now: Vec<LanePoint>, past: Vec<Vec<LanePoint>>, wish: Option<LaneWish> = .None }
+priv struct LaneDesk { lane: AutoLane, now: Vec<session.Point>, past: Vec<Vec<session.Point>>, wish: Option<LaneWish> = .None }
 
 priv struct LaneRig { d: LaneDesk, s: ui.web.Surface<Msg>, t: u64 }
 
@@ -40,7 +40,7 @@ priv fn on_lane_desk(mut d: LaneDesk, move msg: Msg, move cmds: ui.Cmds<Msg>) ->
 // the grid is 1.
 priv fn LaneRig.new() -> LaneRig { LaneRig.with(.Pan, [lane_point(4.0, 0.0), lane_point(8.0, 0.5), lane_point(16.0, -0.5)]) }
 
-priv fn LaneRig.with(knob: LaneKnob, xs: [LanePoint]) -> LaneRig {
+priv fn LaneRig.with(knob: LaneKnob, xs: [session.Point]) -> LaneRig {
     let home = ui.Id.root().child("desk").child("both")
     let lane = AutoLane.new(7, home.child("paper"), home.child("side"), "Track / Pan", knob, 0.0)
     lane.place(PAPER_W, LANE_BEAT, 0.0, 4, 1.0, 2.0)
@@ -50,7 +50,7 @@ priv fn LaneRig.with(knob: LaneKnob, xs: [LanePoint]) -> LaneRig {
     r
 }
 
-priv fn lane_point(beat: f64, value: f64) -> LanePoint { LanePoint { beat, value } }
+priv fn lane_point(beat: f64, value: f64) -> session.Point { session.Point { beat, value } }
 
 priv fn LaneRig.send(mut r: LaneRig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
@@ -140,7 +140,7 @@ priv fn LaneRig.enter(mut r: LaneRig, text: str, key: f64) {
 // A beat and a pan position on the screen.
 priv fn spot(beat: f64, pan: f64) -> (f64, f64) { (beat * LANE_BEAT, AUTO_PAD + (1.0 - pan) / 2.0 * (AUTO_H - 1.0 - 2.0 * AUTO_PAD)) }
 
-priv fn points(xs: Vec<LanePoint>) -> str {
+priv fn points(xs: Vec<session.Point>) -> str {
     let out: str = ""
     for p in xs {
         if !out.is_empty() { out.push(" ") }
@@ -341,7 +341,7 @@ test "an empty lane shows the parameter's own value until the first point" {
     assert r.d.now.is_empty() && r.d.lane.now() == p.default
     // Enter puts one at the playhead.
     r.key(0, 13.0)
-    assert r.d.now == [LanePoint { beat: 2.0, value: p.default }]
+    assert r.d.now == [session.Point { beat: 2.0, value: p.default }]
 }
 
 test "values keep to their parameter, and bad points are refused" {

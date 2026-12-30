@@ -53,7 +53,21 @@ pub fn tempo_text(bpm: f64) -> str { "${short_number(bpm, 2)} BPM" }
 /// Halves or doubles the tempo of an audio file. A project that had the same tempo follows.
 pub fn Model.scale_tempo(mut m: Model, sample: u32, by: f64) {
     let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
+    // The clip shown was following by the tempo that was wrong.
+    if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && c.sample == sample && c.tempo == bpm {
+        let _ = m.song.set_clip_tempo(id, bpm * by)
+    }
     if m.song.set_sample_bpm(sample, bpm * by) && m.bpm() == bpm { m.use_tempo(bpm * by) }
+}
+
+/// Makes an audio clip follow the song's tempo by the tempo recognised in its file, or by the song's if none was. A clip that
+/// follows keeps its own speed again.
+pub fn Model.toggle_follow(mut m: Model, clip: u32) {
+    let (tempo, sample) = if m.song.clip(clip) is .Some(c) { (c.tempo, c.sample) } else { return }
+    let known = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
+    if !m.song.set_clip_tempo(clip, if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else { m.bpm() }) {
+        m.notice = "The song's tempo is too far from that of the clip."
+    }
 }
 
 /// Sets the project's tempo. Where that makes the first clip of a project longer than the view, it zooms out.

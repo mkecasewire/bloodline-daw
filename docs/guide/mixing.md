@@ -93,6 +93,21 @@ Open the track’s **Effects** panel and click **+ Add**. Both effects start wit
   boosts the band instead, so leave room on the main meter. **Attack** sets how quickly
   the change arrives and **Release** sets how long it takes to fade away.
 
+## Let the kick duck the bass
+
+There are two ways to turn a part down whenever the kick hits, so that both stay clear.
+
+- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
+  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
+  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+  is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
+round in a circle.
+
 ## Two keyboard sounds
 
 **Organ** combines nine drawbars. Start with the 8-foot drawbar and raise the shorter

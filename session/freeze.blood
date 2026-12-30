@@ -31,20 +31,23 @@ pub fn Track.plays_frozen(t: Track, bpm: f64) -> bool { t.frozen is .Some(f) && 
 // place of all of them, or else what the host made from plugins.
 priv fn stand_in(t: Track, bpm: f64, ready: Vec<Render>) -> Option<(Render, u64)> {
     if t.frozen is .Some(f) && f.bpm == bpm { return .Some((Render { device: 0, sample: f.sample, seconds: f.seconds }, t.effects.len())) }
-    render_of(t, ready)
+    render_of(t.effects, ready)
 }
 
 /// The tracks that `freeze` can turn into audio: the ordinary ones in a group, or the track itself, that have clips and a
-/// device in use, no cells in the launcher, and no render that fits.
+/// device in use, no cells in the launcher, no effect that follows another track, and no render that fits.
 pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
     let ids = family(s.p, id)
     [t.id for t in s.p.tracks if has(ids, t.id) && freezes(s, t)]
 }
 
 priv fn freezes(s: Session, t: Track) -> bool {
-    t.kind == TRACK && s.recording() != .Some(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
+    t.kind == TRACK && s.recording() != .Some(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t) && !t.follows()
         && s.p.clips.view_of().any({ c => c.track == t.id }) && !s.p.cells.view_of().any({ c => c.track == t.id })
 }
+
+/// Whether an effect in use follows another track. Alone, the track would sound different.
+pub fn Track.follows(t: Track) -> bool { t.effects.view_of().any({ d => d.on && d.key != 0 }) }
 
 priv fn uses_devices(t: Track) -> bool { track_devices(t).view_of().any({ d => d.on }) }
 

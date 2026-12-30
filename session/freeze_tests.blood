@@ -166,3 +166,32 @@ test "clips are bounced in place, or below a track whose devices would be heard 
     assert s.undo() && s.project().tracks.len() == 3
     assert s.bounce([(range.clone(), 999)]).is_empty() && s.bounce([(Part.Range { track: 1, from: 50.0, to: 60.0 }, render)]).is_empty()
 }
+
+test "the plugin of a group hears a frozen member's render, and a track that follows another is left live" {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    s.add_clip(2, 1, 0.0)
+    let group = s.add_group("G") ?? 0
+    for t in [1u32, 2] { assert s.set_track_group(t, group) }
+    effect_on(mut s, 1)
+    let follower = s.add_effect(2, catalog.COMPRESSOR, 0) ?? 0
+    assert s.set_device_key(follower, 3, false)
+    assert s.can_freeze(group) == [1] && s.track(2) is .Some(t) && t.follows()
+    let id = tone(mut s, 12.0)
+    assert s.freeze([(1, id)])
+
+    let device = s.add_plugin(group, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    assert s.plugin_list().contains("\"device\":$device")
+    let none: [f64; 0] = []
+    let p = Vec.filled<f64>(s.plugin_input(device, mut none[..]), 0.0)
+    let _ = s.plugin_input(device, mut p)
+    assert plan_clips(p).view_of().any({ c => c.1 == id.to_f64() })
+
+    // An effect that is off may follow a track. Deleting that track is not an edit of the frozen one.
+    s.unfreeze([1])
+    effect_on(mut s, 2)
+    assert s.set_device_on(follower, false) && s.can_freeze(2) == [2] && s.freeze([(2, id)])
+    assert s.delete_track(3) && !s.take_refusal() && s.device(follower) is .Some(d) && d.key == 0
+    s.undo()
+    assert s.device(follower) is .Some(d) && d.key == 3 && s.frozen_tracks(2) == [2]
+}
