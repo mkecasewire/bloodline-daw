@@ -130,7 +130,7 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     provide: async () => {},
     patch: async (id, at, parts) => void log.patches.push([id, at, parts[0].length]),
     dropSample: (id) => log.dropped.push(id),
-    play: (stream) => log.live.push(stream),
+    playStream: (stream) => log.live.push(stream),
     live: (...note) => log.live.push(note),
   }
   const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
