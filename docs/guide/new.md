@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the key of the
+  song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in
+  [The arrangement](arrangement.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

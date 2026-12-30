@@ -397,6 +397,8 @@ const CALLS = {
     app_hear_progress: ['h', 'time'],
     app_hear_place: ['h', 'map'],
     app_hits: ['h', 'id', 'map'],
+    app_harmony_request: ['h', 'out8'],
+    app_harmony: ['h', 'id', 'time', 'ids'],
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],

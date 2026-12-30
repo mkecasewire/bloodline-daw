@@ -929,6 +929,8 @@ app_hear_progress(h, value: f64)                 fraction complete, −1 on fail
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
 app_hits(h, clip: u32, rows: [f64]) -> bool      rows of seconds in the clip, least sensitivity and fade seconds; see “Cutting at hits”
+app_harmony_request(h, mut out: [u8]) -> u32      JSON bytes needed, 0 while the panel for backing voices is closed
+app_harmony(h, clip: u32, progress: f64, samples: [u32]) -> bool   progress of the voices; see “Backing voices”
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -1767,6 +1769,25 @@ scale, −1 to leave it as sung, else the MIDI pitch, at most an octave away. `t
 The worker returns `notes` with its audio. The host hands them over with `app_tune_notes(handle, clip, rows)` before it
 reports the result. The panel keeps them, with the choices made by hand, while a change starts the job again. The exports
 are not in `stretch/`, because those would also end up in the engine.
+
+### Backing voices
+
+`app/harmonies.blood` holds "Add backing voices…" and `web/harmonies.js` its worker. Effect `241` asks for the voices that
+`app_harmony_request` describes as JSON, and `242` ends the work. The worker hears the clip once and keeps that while the panel is
+open. For each voice it calls, after `tune_find`:
+
+```
+tune_voice(job: u64, index: u32, root: u32, scale: u32, higher: f64, chords: [f64], steps: [f64], left, right, mut out: [f32]) -> bool
+```
+
+`steps` counts in notes of a scale of seven, 2 for a third above; `higher` is how far the clip is transposed; `chords` has rows of
+start, end, root and kind in seconds of the clip. `tune/harmonies.blood` chooses the notes and gives each voice its own delay,
+drift, vibrato and formants; `stretch.Tuner.with_changes` moves the pitch. To follow the chords, the worker renders the song under
+the clip and gives it to `listen.wasm`. `times` in the request turns seconds of the song into seconds of the clip.
+
+The page imports a mono recording for each voice and hands over the ids with `app_harmony(clip, 1, samples)`. A negative progress
+means a failure, −2 that there is no single voice. The app drops recordings that are not kept. While they are tried, the song holds
+the tracks in a gesture that is always taken back, as for a new beat.
 
 ### Web effects on a clip
 

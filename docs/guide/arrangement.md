@@ -183,6 +183,7 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | --- | --- |
 | **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
 | **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
+| **Add backing voices…** | Sings along with a voice. See below. |
 | **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
 | **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
 | **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
@@ -191,6 +192,26 @@ Right-click the clip and look under **Sound**, **Time** or **Notes** for these. 
 | **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
 | **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
 | **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
+
+## Add backing voices
+
+A chorus sounds bigger with more voices behind it. Select a clip in which one person sings, right-click it
+and choose **Sound › Add backing voices…**.
+
+1. Choose up to four voices. Each sings a third, a fifth, a sixth or an octave above or below the melody, or
+   doubles it.
+2. Check **Key** and **Scale**. They begin with the key of the song. A wrong key gives wrong notes.
+3. Turn on **Follow the chords** if the song has chords in other tracks. Each voice then takes the nearest note
+   of the chord that is heard. That takes longer, because Bloodline listens to the song first.
+4. Press **Listen in the song**. You can change **Level** and **Spread**, from left to right, meanwhile.
+5. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
+   them away again.
+
+The voices differ a little in time, pitch and vibrato. Your recording stays as it is. If you edit it later,
+delete the group and add the voices again.
+
+This works for one voice at a time. Speech, two voices at once and a lot of echo go wrong: the voices then
+wobble, sing odd notes or are not found at all. Put reverb on the track instead of recording it.
 
 ## Work with tracks
 
