@@ -246,3 +246,56 @@ pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
         s.model.stale = true
     }
 }
+
+/// Reads sample id, offset, duration, fade in, fade out and gain. Times are seconds.
+@export("app_clip_source")
+pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(c) = s.model.song.clip(clip) else { return 0 }
+    if out.len() >= 6 {
+        out[0] = c.sample.to_f64()
+        out[1] = c.offset
+        out[2] = c.dur
+        out[3] = c.fade_in
+        out[4] = c.fade_out
+        out[5] = c.gain
+    }
+    6
+}
+
+/// Applies a complete recording to one clip in its own undo step.
+@export("app_clip_replace")
+pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() || !s.model.song.replace_audio(clip, sample, offset_s, dur_s) { return false }
+    close_tool(mut s.model)
+    s.model.prune()
+    s.model.preview.clip = 0
+    s.model.list_files()
+    s.model.clamp_view()
+    s.model.stale = true
+    true
+}
+
+/// Reports progress from zero to one, or a negative value when idle.
+@export("app_job")
+pub fn app_job(handle: u64, progress: f64) {
+    if !progress.is_finite() || progress > 1.0 { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    job_progress(mut s.model, progress)
+}
+
+/// Writes the open panel's request as UTF-8 JSON and returns the number of bytes needed.
+@export("app_job_request")
+pub fn app_job_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = job_request(s.model)
+    if out.len() >= json.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}

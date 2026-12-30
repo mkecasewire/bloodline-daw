@@ -206,6 +206,10 @@ app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; u
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
+app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
+app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
+app_job(h, progress: f64)                                 0 to 1, negative when idle
+app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
@@ -233,6 +237,9 @@ choose the folder with its audio, `13` convert that audio and build the project,
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep storage. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
+**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -269,6 +276,30 @@ changes, the host loads the project into a second, hidden surface.
 otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
 project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
 samples and loads them again. Autosave waits meanwhile.
+
+## Clip tools
+
+A tool adds a single-clip menu command and its own menu variant. Call
+`start_tool(mut m, .MyMenu, "my-tool", std.json.encode(settings))` to open or restart it.
+Draw the controls inside `tool_panel(mut v, m, title, body_height) { mut v => ... }` in the tool's file.
+The frame provides the clip name, status, progress, Before, After, Stop, Cancel and Apply.
+Changing the selected source range, deleting the clip or closing the panel invalidates the result.
+
+Register a module worker in `web/main.js` with `clipJobs.register('my-tool', new URL('./my-worker.js', import.meta.url))`.
+The host reads `{ tool, clip, settings }` from `app_job_request` and reads the sample id, offset, duration,
+fade in, fade out and linear gain from `app_clip_source`. Times are seconds. Both exports write only if
+the entire result fits.
+
+The worker gets `{ settings, rate, channels, offset, dur }` with a private copy of the source recording
+(one or two Float32Arrays). Return `{ channels, offset, dur }` at the same rate, optionally posting
+`{ progress }` along the way, or send `{ error }`. Progress 1 in the panel means the result is ready.
+The example `invert` runs in `web/clip-job.js` itself and preserves the source range.
+
+Before and After use the file preview player with the clip's range, fades and gain. Neither writes to
+the project. Only Apply imports the new audio using `app_import_begin` and `app_import_feed`, then
+`app_clip_replace` instead of `app_import_end`. The host stages the recording in storage on success
+and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
+is longer, it clears space like `trim_end`. Other clips can still play the original recording.
 
 ## Importing an Ableton Live set
 

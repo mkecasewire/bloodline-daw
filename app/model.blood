@@ -104,7 +104,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 } }
+pub enum Menu { None, Invert, Project, Signature, Grid, Keys, RemoveUnused, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 } }
@@ -161,6 +161,7 @@ pub enum Msg {
     AddFile { sample: u32 }
     StepFile { down: bool }
     TogglePreview
+    Tool { action: ToolAction }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -259,6 +260,7 @@ pub struct Model {
     /// The effects panel, when it is open.
     pub dock: Option<Dock> = .None
     pub menu: Menu
+    pub tool: ToolPanel = ToolPanel {}
     pub edit: Option<Edit>
     pub host: Host
     pub prefs: Prefs
@@ -294,6 +296,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
+    cancel_tool(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()
