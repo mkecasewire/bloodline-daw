@@ -293,9 +293,11 @@ if (rude) {
   step('a plugin that crashes or hangs does not disturb the others')
 }
 
-// Meters that are slow to draw must leave a plugin time for everything else in its window.
-if (rude) {
-  const { plugin: number } = await companion.open(rude.id, 48000)
+// Meters that are slow to draw must leave a plugin time for everything else in its window. Like the step above, this needs a system that shows windows.
+const metered = rude && (await companion.open(rude.id, 48000))
+if (metered && !metered.window) await companion.close(metered.plugin)
+if (metered?.window) {
+  const number = metered.plugin
   await companion.setState(number, new TextEncoder().encode('meters'))
   await companion.show(number)
   const turns = () => events.filter((e) => e.event === 'edit' && e.plugin === number).length
