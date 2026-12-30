@@ -1,0 +1,262 @@
+/// What the strips of the mixer show of a track's effects: the curve of its equalisers, how much its compressors turn
+/// down, and the list, where effects are switched, dragged and moved with keys. And which parts of the strips show.
+namespace app;
+
+/// Height of the curve with its margin, of the line above the list, and of a row of the list.
+pub const PICTURE_H: f64 = 36.0
+pub const LIST_TOP: f64 = 21.0
+pub const LIST_ROW: f64 = 19.0
+priv const EFFECT_ROWS: u64 = 5
+/// Decibels from the middle of the curve to its edge, and the steps it is drawn in.
+priv const PICTURE_DB: f64 = 18.0
+priv const PICTURE_STEPS: u64 = 32
+/// The room for an effect's switch.
+priv const SWITCH_W: f64 = 16.0
+
+/// The parts of a strip that can be left out.
+@derive(Copy, Eq)
+pub enum StripPart { Effects, Sends, Delay, NoteEffects }
+
+/// How the strips look. It belongs to the window: neither saved nor undone.
+pub struct StripLook {
+    pub narrow: bool = false
+    /// The strips that are not as `narrow` says.
+    pub others: Vec<u32> = []
+    pub hidden: Vec<StripPart> = []
+    /// How much effects turn down now, in dB, by their ids.
+    pub cuts: Vec<(u32, f64)> = []
+    /// The highest level of each track since the last reset; 0 is the main track.
+    pub held: Map<u32, f64> = Map.new()
+}
+
+@derive(Copy, Eq)
+pub enum StripMsg {
+    /// Makes all strips narrow or wide, one of them, or that of the selected track.
+    Narrow
+    NarrowOne { id: u32 }
+    NarrowChosen
+    Show { part: StripPart }
+    /// Forgets the highest levels and the overload marks.
+    ResetPeaks
+    Switch { device: u32 }
+    Remove { device: u32 }
+    /// Moves an effect by one place, or to the next strip.
+    Shift { track: u32, device: u32, to: ui.KeyIn }
+}
+
+pub fn StripLook.shows(s: StripLook, part: StripPart) -> bool { !s.hidden.contains(part) }
+pub fn StripLook.is_narrow(s: StripLook, id: u32) -> bool { s.narrow != s.others.contains(id) }
+
+/// Handles a message of the strips.
+pub fn Model.on_strips(mut m: Model, msg: StripMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Narrow => { m.looks.narrow = !m.looks.narrow; m.looks.others.clear() }
+        .NarrowOne { id } => if m.looks.others.contains(id) { m.looks.others.retain { x => x != id } } else { m.looks.others.push(id) }
+        .NarrowChosen => if m.track is .Some(id) { m.on_strips(.NarrowOne { id }, mut cmds) } else { m.notice = "Select a track first." }
+        .Show { part } => if m.looks.hidden.contains(part) { m.looks.hidden.retain { x => x != part } } else { m.looks.hidden.push(part) }
+        .ResetPeaks => { m.looks.held = Map.new(); m.overs.clear() }
+        .Switch { device } => if m.song.device(device) is .Some(x) { let _ = m.song.set_device_on(device, !x.on) }
+        .Remove { device } => { let _ = m.remove_effects([device]) }
+        .Shift { track, device, to } => m.shift_effect(track, device, to, mut cmds)
+    }
+    m.clamp_desk()
+}
+
+priv fn Model.shift_effect(mut m: Model, track: u32, device: u32, to: ui.KeyIn, mut cmds: ui.Cmds<Msg>) {
+    let .Some(at) = m.chain(track).find_index({ x => x.id == device }) else { return }
+    if to is .Up | .Down {
+        if to is .Up && at == 0 { return }
+        let _ = m.put_effects([device], track, track, if to is .Up { at - 1 } else { at + 2 }, false)
+        cmds.focus(effect_path(track, device))
+        return
+    }
+    // The main track stands right of the last strip.
+    let all = [m.song.project().tracks[ix].id for ix in m.desk_tracks()]
+    all.push(0)
+    let .Some(i) = all.find_index({ x => x == track }) else { return }
+    if (to is .Left && i == 0) || (to is .Right && i + 1 == all.len()) { return }
+    let goal = all[if to is .Left { i - 1 } else { i + 1 }]
+    let ids = m.put_effects([device], track, goal, session.MAX_EFFECTS, false)
+    if ids.is_empty() { return }
+    if goal != 0 { choose_track(mut m, goal); m.reveal_strip() }
+    cmds.focus(effect_path(goal, ids[0]))
+}
+
+priv fn effect_path(track: u32, device: u32) -> ui.Id {
+    let strip = if track == 0 { ui.Id.root().child("root").child("page").child("mixer").child("desk").child("main") } else { strip_path(track) }
+    strip.child("controls").child("effects").child("effect").index(device.to_u64()).child("press")
+}
+
+/// Takes how much the effects turn down now, as pairs of an id and dB. False, changing nothing, for bad numbers.
+@export("app_effect_cuts")
+pub fn app_effect_cuts(handle: u64, values: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.effect_cuts(values)
+}
+
+/// See `app_effect_cuts`.
+pub fn Model.effect_cuts(mut m: Model, values: [f64]) -> bool {
+    if values.len() % 2 != 0 || values.len() > 2 * session.MAX_DEVICES { return false }
+    for i in 0..values.len() { if !(values[i] >= 0.0 && values[i] <= if i % 2 == 0 { 4294967295.0 } else { 1000.0 }) { return false } }
+    m.looks.cuts.clear()
+    // The last report after a stop still has what was played before it.
+    if m.clock.playing {
+        for i in 0..values.len() / 2 { if values[2 * i + 1] > 0.05 { m.looks.cuts.push((values[2 * i].to_u32(), values[2 * i + 1])) } }
+    }
+    m.stale = true
+    true
+}
+
+/// How much an effect turns down now, in dB.
+pub fn StripLook.cut(s: StripLook, device: u32) -> f64 {
+    for (id, db) in s.cuts { if id == device { return db } }
+    0.0
+}
+
+/// Whether some strip has a curve, so that all of them keep room for it.
+pub fn Model.has_pictures(m: Model) -> bool {
+    let p = m.song.project()
+    p.main_effects.view_of().any({ x => is_curve(x) }) || p.tracks.view_of().any({ t => t.effects.view_of().any({ x => is_curve(x) }) })
+}
+
+priv fn is_curve(x: session.Device) -> bool { x.kind == catalog.EQUALISER && x.on }
+
+/// What equalisers with these settings do together, in dB, at `PICTURE_STEPS` + 1 frequencies from 20 Hz to 20 kHz.
+pub fn picture_line(all: [Vec<f64>], rate: f64) -> Vec<f64> {
+    let filters: Vec<Filter> = []
+    for v in all { for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { filters.push(f) } } }
+    [{
+        let at = warped(20.0 * std.f64.pow(1000.0, i.to_f64() / PICTURE_STEPS.to_f64()), rate)
+        let power: f64 = 1.0
+        for f in filters { power *= f.power(at) }
+        10.0 * std.f64.log10(std.f64.max(1e-30, power))
+    } for i in 0..PICTURE_STEPS + 1]
+}
+
+// The curve of the equalisers together. A click opens the first.
+priv fn draw_picture(mut v: ui.View<Msg>, m: Model, track: u32, chain: [session.Device], name: str, w: f64) {
+    v.stack("picture", ui.Box { w: px(w - 11.0), h: px(PICTURE_H) }) { mut v =>
+        let shown = [i for i in 0..chain.len() if is_curve(chain[i])]
+        if shown.is_empty() { return }
+        let (wide, high) = (w - 13.0, PICTURE_H - 6.0)
+        block(mut v, 0.0, 1.0, wide, high, rgb(SOFT_RULE))
+        block(mut v, 1.0, 2.0, wide - 2.0, high - 2.0, rgb(FIELD))
+        let middle = 1.0 + high / 2.0
+        block(mut v, 1.0, std.f64.floor(middle), wide - 2.0, 1.0, rgb(SOFT_RULE))
+        let line = picture_line([m.moved(chain[i]).params.clone() for i in shown], m.rate())
+        v.canvas_static("line", ui.Size { w: wide.to_f32(), h: PICTURE_H.to_f32() }, |mut ctx| {
+            let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ON) }
+            // A narrow picture needs fewer lines; each costs time in every frame.
+            let by: u64 = if wide < 40.0 { 2 } else { 1 }
+            let step = (wide - 2.0) * by.to_f64() / PICTURE_STEPS.to_f64()
+            for i in 0..PICTURE_STEPS / by {
+                let (a, b) = (line[i * by], line[i * by + by])
+                // What lies outside is left out.
+                if std.f64.max(a, b) < -PICTURE_DB || std.f64.min(a, b) > PICTURE_DB { continue }
+                let from = 1.0 + step * i.to_f64()
+                ctx.line(ui.canvas.Pt.new(from.to_f32(), picture_y(middle, high, a)), ui.canvas.Pt.new((from + step).to_f32(), picture_y(middle, high, b)), pen)
+            }
+        })
+        let clear = invisible(mut v)
+        v.button_box("press", "Equaliser curve of $name", .Fill, .Fill, clear, Msg.OpenEffect { track, id: chain[shown[0]].id })
+        v.describe(0, if shown.len() == 1 { "Opens the equaliser" } else { "${shown.len()} equalisers together. Opens the first." })
+    }
+}
+
+priv fn picture_y(middle: f64, high: f64, db: f64) -> f32 {
+    (middle - (high / 2.0 - 2.0) * std.f64.clamp(db, -PICTURE_DB, PICTURE_DB) / PICTURE_DB).to_f32()
+}
+
+// The places in the chain that the list of a strip has rows for, and how many more there are.
+priv fn Model.effect_rows(m: Model, chain: [session.Device]) -> (Vec<u64>, u64) {
+    let all = [i for i in 0..chain.len() if m.looks.shows(.NoteEffects) || !catalog.is_note_effect(chain[i].kind)]
+    let shown = if all.len() > EFFECT_ROWS { EFFECT_ROWS - 1 } else { all.len() }
+    let more = all.len() - shown
+    all.truncate(shown)
+    (move all, more)
+}
+
+/// The place in the chain that a height in a strip's list stands for, and how far below the top of the list it lies.
+pub fn Model.place_in_list(m: Model, chain: [session.Device], down: f64) -> (u64, f64) {
+    let (rows, _) = m.effect_rows(chain)
+    let gap = std.f64.clamp(std.f64.round(down / LIST_ROW), 0.0, rows.len().to_f64()).to_u64()
+    (if gap < rows.len() { rows[gap] } else if gap > 0 { rows[gap - 1] + 1 } else { chain.len() }, gap.to_f64() * LIST_ROW)
+}
+
+/// The curve and the effects of a track, or of the main track for 0.
+pub fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, chain: [session.Device], w: f64, narrow: bool) {
+    let above = if m.has_pictures() { PICTURE_H } else { 0.0 }
+    v.col("effects", ui.Box { h: px(m.effects_h()), pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let tall = LIST_ROW * EFFECT_ROWS.to_f64()
+        block(mut v, 5.0, above + LIST_TOP - 1.0, w - 11.0, tall + 2.0, rgb(SOFT_RULE))
+        block(mut v, 6.0, above + LIST_TOP, w - 13.0, tall, rgb(FIELD))
+        if above > 0.0 { draw_picture(mut v, m, track, chain, name, w) }
+        v.row("top", ui.Box { h: px(LIST_TOP) }) { mut v =>
+            if !narrow { v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) } }
+            value_button(mut v, "add", "Add an effect to $name", if narrow { "+" } else { "+ Add" }, .Link, if narrow { w - 13.0 } else { 46.0 }, 18.0, ui.Font.aligned(11.0, 0, if narrow { .Center } else { .Right }), Msg.AddEffectTo { track })
+        }
+        // The last row counts the effects that do not fit; the panel shows them all.
+        let (rows, more) = m.effect_rows(chain)
+        for i in rows { draw_row(mut v, m, track, name, chain[i], w - 13.0, narrow) }
+        if more > 0 {
+            let next = [i for i in 0..chain.len() if i > rows[rows.len() - 1]][0]
+            value_button(mut v, "more", "$more more", if narrow { "+$more" } else { "$more more" }, .Link, w - 13.0, LIST_ROW, ui.Font.aligned(11.0, 0, .Center), Msg.OpenEffect { track, id: chain[next].id })
+        }
+    }
+}
+
+priv fn draw_row(mut v: ui.View<Msg>, m: Model, track: u32, name: str, x: session.Device, w: f64, narrow: bool) {
+    let id = x.id
+    let on = x.on
+    let chosen = m.dock is .Some(d) && d.track == track && d.device == id
+    let kind = device_name(x)
+    let left = if narrow { 0.0 } else { SWITCH_W }
+    v.stack_at("effect", id.to_u64(), ui.Box { w: px(w), h: px(LIST_ROW) }) { mut v =>
+        if chosen { block(mut v, 0.0, 0.0, w, LIST_ROW, rgb(ON)) }
+        let ink = if chosen { WHITE } else if on { TEXT } else { OFF_TEXT }
+        if on && catalog.turns_down(x.kind) {
+            let most = w - left - 6.0
+            block(mut v, left + 2.0, LIST_ROW - 4.0, most, 3.0, rgb(if chosen { ON_EDGE } else { MAP_VIEW }))
+            block(mut v, left + 2.0, LIST_ROW - 4.0, std.f64.round(most * std.f64.min(1.0, m.looks.cut(id) / CUT_RANGE)), 3.0, rgb(if chosen { WHITE } else { SIGNAL }))
+        }
+        if !narrow {
+            block(mut v, 5.0, 6.0, 7.0, 7.0, rgb(if chosen { WHITE } else { BUTTON_EDGE }))
+            if on != chosen { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(ON)) } else if !on { block(mut v, 6.0, 7.0, 5.0, 5.0, rgb(FIELD)) }
+        }
+        write(mut v, if narrow { short_kind(kind) } else { kind.clone() }, left + 2.0, 1.0, w - left - 2.0, 14.0, ink, ui.Font.sized(if narrow { 10.0 } else { 11.0 }, 0))
+        let clear = invisible(mut v)
+        v.button_box("press", "$kind of $name", .Fill, .Fill, clear, Msg.OpenEffect { track, id })
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "" } else { "Off" })
+        for to in [ui.KeyIn.Up, .Down, .Left, .Right] { v.on_key(to, ui.Mods { opt: true }, Msg.Strips { msg: .Shift { track, device: id, to } }) }
+        v.on_key(.Delete, ui.Mods {}, Msg.Strips { msg: .Remove { device: id } })
+        v.on_key(.Backspace, ui.Mods {}, Msg.Strips { msg: .Remove { device: id } })
+        v.on_input(|move e| { pointer(m, e, .StripEffect { track, id }) })
+        if !narrow {
+            v.button_box("switch", "$kind of $name on or off", px(SWITCH_W), .Fill, clear, Msg.Strips { msg: .Switch { device: id } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "On" } else { "Off" })
+        }
+    }
+}
+
+// The first letters, which is what a narrow strip has room for.
+priv fn short_kind(name: str) -> str {
+    if name == "Equaliser" { return "EQ" }
+    let out: str = ""
+    for c in std.text.chars(name) {
+        if c == '-' { continue }
+        if out.len() >= 4 { break }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// The menu that chooses what the strips show.
+pub fn strips_menu(mut v: ui.View<Msg>, m: Model) {
+    let w: f64 = 170.0
+    panel(mut v, m, SHOW_X, RULER_Y + 28.0, w, 4.0 * ITEM_H) { mut v =>
+        for (part, name) in [(StripPart.Effects, "Effects"), (.NoteEffects, "Effects on notes"), (.Sends, "Sends"), (.Delay, "Track delay")] {
+            item(mut v, name, name, w, m.looks.shows(part), Msg.Strips { msg: .Show { part } })
+        }
+    }
+}
