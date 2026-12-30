@@ -65,7 +65,8 @@ if (!existsSync(join(root, 'dist/engine.wasm'))) {
 const files = ['web', 'tools'].flatMap((folder) =>
   readdirSync(join(root, folder)).filter((file) => file.endsWith('.test.mjs')).map((file) => join(folder, file)),
 )
-const units = spawnSync(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' })
+// CI has run them already.
+const units = process.env.CI ? { status: 0 } : spawnSync(process.execPath, ['--test', ...files], { cwd: root, stdio: 'inherit' })
 
 const sound = await silentOutput()
 const env = { ...process.env, SITE: await site(), ...(sound && { PULSE_SERVER: sound.server }) }
