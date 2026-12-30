@@ -1,0 +1,211 @@
+/// Tests for DAWproject import preview, commit, round trip, and export planning.
+namespace app;
+
+priv fn sample_dawproject_xml() -> str {
+    let parts: Vec<str> = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<Project version=\"1.0\">",
+        "  <Application name=\"TestDAW\" version=\"1.0\"/>",
+        "  <Transport>",
+        "    <Tempo unit=\"bpm\" value=\"128\"/>",
+        "    <TimeSignature numerator=\"3\" denominator=\"4\"/>",
+        "  </Transport>",
+        "  <Structure>",
+        "    <Track id=\"grp1\" name=\"Drums\" contentType=\"tracks\" color=\"#4a90e2\">",
+        "      <Channel role=\"regular\" audioChannels=\"2\">",
+        "        <Mute value=\"false\"/>",
+        "        <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.5\"/>",
+        "        <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"0.9\"/>",
+        "      </Channel>",
+        "      <Track id=\"t1\" name=\"Kick\" contentType=\"audio\" color=\"#e05555\">",
+        "        <Channel role=\"regular\" audioChannels=\"2\">",
+        "          <Mute value=\"false\"/>",
+        "          <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.25\"/>",
+        "          <Sends>",
+        "            <Send type=\"pre\" destination=\"ret1\">",
+        "              <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"0.4\"/>",
+        "            </Send>",
+        "          </Sends>",
+        "          <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"0.8\"/>",
+        "        </Channel>",
+        "      </Track>",
+        "    </Track>",
+        "    <Track id=\"t2\" name=\"Lead\" contentType=\"notes\" color=\"#55b066\">",
+        "      <Channel role=\"regular\" audioChannels=\"2\">",
+        "        <Mute value=\"false\"/>",
+        "        <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.75\"/>",
+        "        <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"0.7\"/>",
+        "      </Channel>",
+        "    </Track>",
+        "    <Track id=\"ret1\" name=\"Reverb\" contentType=\"audio\">",
+        "      <Channel role=\"effect\" audioChannels=\"2\">",
+        "        <Mute value=\"false\"/>",
+        "        <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.5\"/>",
+        "        <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"1.0\"/>",
+        "      </Channel>",
+        "    </Track>",
+        "    <Track id=\"master\" name=\"Master\" contentType=\"audio\">",
+        "      <Channel role=\"master\" audioChannels=\"2\">",
+        "        <Mute value=\"false\"/>",
+        "        <Pan min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.5\"/>",
+        "        <Volume min=\"0\" max=\"4\" unit=\"linear\" value=\"0.85\"/>",
+        "      </Channel>",
+        "    </Track>",
+        "  </Structure>",
+        "  <Arrangement>",
+        "    <Lanes timeUnit=\"beats\">",
+        "      <Lanes track=\"t1\" timeUnit=\"beats\">",
+        "        <Clips>",
+        "          <Clip time=\"0\" duration=\"4\" name=\"KickHit\" fadeInTime=\"0.01\" fadeOutTime=\"0.02\">",
+        "            <Audio sampleRate=\"48000\" channels=\"2\" duration=\"2.0\">",
+        "              <File path=\"audio/kick.wav\"/>",
+        "            </Audio>",
+        "          </Clip>",
+        "        </Clips>",
+        "      </Lanes>",
+        "      <Lanes track=\"t2\" timeUnit=\"beats\">",
+        "        <Clips>",
+        "          <Clip time=\"1\" duration=\"4\" name=\"LeadPart\">",
+        "            <Notes>",
+        "              <Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.75\"/>",
+        "              <Note time=\"1\" duration=\"0.5\" channel=\"0\" key=\"64\" vel=\"0.9\"/>",
+        "            </Notes>",
+        "          </Clip>",
+        "        </Clips>",
+        "      </Lanes>",
+        "    </Lanes>",
+        "    <TempoAutomation timeUnit=\"beats\" unit=\"bpm\">",
+        "      <RealPoint time=\"0\" value=\"128\"/>",
+        "      <RealPoint time=\"8\" value=\"140\"/>",
+        "    </TempoAutomation>",
+        "    <TimeSignatureAutomation timeUnit=\"beats\">",
+        "      <TimeSignaturePoint time=\"0\" numerator=\"3\" denominator=\"4\"/>",
+        "      <TimeSignaturePoint time=\"6\" numerator=\"4\" denominator=\"4\"/>",
+        "    </TimeSignatureAutomation>",
+        "    <Markers>",
+        "      <Marker time=\"0\" name=\"Intro\"/>",
+        "      <Marker time=\"6\" name=\"Verse\"/>",
+        "    </Markers>",
+        "  </Arrangement>",
+        "</Project>"
+    ]
+    let out = ""
+    for line in parts { out.push("$line\n") }
+    out
+}
+
+test "dawproject preview opens and lists requested audio paths" {
+    let m = Model.new(1280.0, 800.0)
+    let xml = sample_dawproject_xml()
+    assert(m.open_dawproject("Demo", std.bytes.of_str(xml).view_of()))
+    assert(m.menu is .Dawproject)
+    assert(m.dawproject_needs() == "[\"audio/kick.wav\"]")
+    assert(m.dawproject_found([1]))
+    // Wrong length leaves preview intact and returns false.
+    assert(!m.dawproject_found([]))
+    assert(m.menu is .Dawproject)
+}
+
+test "dawproject damaged xml leaves open song untouched" {
+    let m = Model.new(1280.0, 800.0)
+    let .Some(t) = m.song.add_track("Original") else { assert(false); return }
+    let before = m.song.project().tracks.len()
+    assert(!m.open_dawproject("Broken", std.bytes.of_str("<Project><not-closed").view_of()))
+    assert(!(m.menu is .Dawproject))
+    assert(!m.notice.is_empty())
+    assert(m.song.project().tracks.len() == before)
+    assert(m.song.project().tracks[0].id == t)
+}
+
+test "dawproject build imports groups, returns, sends, notes, tempos, signatures, and markers" {
+    let m = Model.new(1280.0, 800.0)
+    let xml = sample_dawproject_xml()
+    assert(m.open_dawproject("Roundtrip", std.bytes.of_str(xml).view_of()))
+    assert(m.dawproject_found([1]))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    // Mark importing just as the host button does.
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([0]))
+    assert(!(m.menu is .Dawproject))
+    let p = m.song.project()
+    assert(p.name == "Roundtrip")
+    assert(p.bpm.start() == 128.0)
+    assert(p.bpm.points().len() == 2)
+    assert(p.beats_per_bar.signatures().len() == 2)
+    assert(p.markers.len() == 2)
+    assert(p.markers[0].name == "Intro")
+    assert(p.markers[1].name == "Verse")
+    // Group, Kick, Lead, Return.
+    assert(p.tracks.len() == 4)
+    let kick = p.tracks[1]
+    assert(kick.name == "Kick")
+    assert(kick.group == p.tracks[0].id)
+    assert(kick.sends.len() == 1)
+    assert(kick.sends[0].before)
+    // Note clip on Lead.
+    assert(p.clips.len() == 1)
+    let .Some(nc) = m.song.clip_notes(p.clips[0].id) else { assert(false); return }
+    assert(nc.len() == 2)
+    assert(nc[0].pitch == 60)
+    assert(nc[1].pitch == 64)
+}
+
+test "dawproject export xml and round trip preserves structure" {
+    let m = Model.new(1280.0, 800.0)
+    let xml1 = sample_dawproject_xml()
+    assert(m.open_dawproject("SongA", std.bytes.of_str(xml1).view_of()))
+    let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { assert(false); return }
+    x.importing = true
+    m.dawproject = .Some(x)
+    assert(m.build_dawproject([0]))
+
+    let exported = m.export_dawproject_xml()
+    assert(exported.contains("<Project"))
+    assert(exported.contains("LeadPart"))
+    assert(exported.contains("Intro"))
+    assert(exported.contains("Verse"))
+
+    let plan = m.export_dawproject_plan()
+    assert(plan.contains("\"name\":\"SongA\""))
+
+    let m2 = Model.new(1280.0, 800.0)
+    assert(m2.open_dawproject("SongB", std.bytes.of_str(exported).view_of()))
+    let .Some(x2) = std.mem.replace(mut m2.dawproject, .None) else { assert(false); return }
+    x2.importing = true
+    m2.dawproject = .Some(x2)
+    assert(m2.build_dawproject([]))
+    let p2 = m2.song.project()
+    assert(p2.tracks.len() == 4)
+    assert(p2.markers.len() == 2)
+    assert(p2.bpm.points().len() == 2)
+    assert(p2.beats_per_bar.signatures().len() == 2)
+    assert(p2.clips.len() == 1)
+}
+
+test "export dialog switches to dawproject, toggles instrument audio, and emits effect 224" {
+    let m = Model.new(1280.0, 800.0)
+    m.on_export(.Dawproject { on: true })
+    assert(m.export_ui.dawproject)
+    assert(!m.export_ui.stems)
+    assert(!m.export_ui.dawproject_instruments)
+
+    m.on_export(.ToggleDawprojectInstruments)
+    assert(m.export_ui.dawproject_instruments)
+
+    m.on_export(.Tracks { on: true })
+    assert(m.export_ui.stems)
+    assert(!m.export_ui.dawproject)
+
+    m.on_export(.Tracks { on: false })
+    assert(!m.export_ui.stems)
+    assert(!m.export_ui.dawproject)
+
+    m.on_export(.Dawproject { on: true })
+    m.effects.clear()
+    m.on_export(.Start)
+    assert(m.export_ui.is_running())
+    assert(m.effects.len() == 1)
+    assert(m.effects[0].0 == EFF_DAWPROJECT_EXPORT)
+    assert(m.effects[0].1 == 1.0)
+}
