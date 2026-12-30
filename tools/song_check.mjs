@@ -223,6 +223,11 @@ async function mix() {
 }
 
 async function play() {
+  // A click on a message leaves the focus nowhere. The search must still take what is typed.
+  await page.run('document.activeElement.blur()')
+  await key('k', CTRL)
+  await until('the search', () => page.run('document.activeElement.ariaLabel === "Find a command, track, clip or audio file"'))
+  await key('Escape')
   await key('Home')
   await key(' ')
   await click('Pause (Space)')
@@ -255,8 +260,14 @@ async function saveAndOpen() {
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
 }
 
+async function exported(name) {
+  const path = await download(async () => { await click('Export…'); await click('Export') }, name)
+  await click('Close')
+  return readFile(path)
+}
+
 async function exportMix() {
-  const wav = await readFile(await download(async () => { await click('Export…'); await click('Export') }, 'Song.wav'))
+  const wav = await exported('Song.wav')
   assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
   const rate = wav.readUInt32LE(24)
   const frames = wav.readUInt32LE(40) / 6
@@ -313,10 +324,97 @@ async function openOldSong() {
   await download(() => key('s', CTRL), 'Old.bloodline')
 }
 
+/** Another kind of song: from a template, with what the first one does not use. */
+async function secondSong() {
+  await click('Project menu')
+  await click('New project')
+  await click('New project')
+  await click('Song')
+  await stored('the template', p => p.tracks.length === 7 && p.markers.length === 0)
+}
+
+async function drumSteps() {
+  await click('Drums menu')
+  await key('Escape')
+  await click('Project menu')
+  await click('Drum steps')
+  for (const step of [1, 5, 9, 13]) await click(`Kick step ${step} · 0%`)
+  await click('Add to song')
+  await click('Close')
+  await stored('the drum steps', p => p.clips.some(c => c.name === 'Drum steps' && c.start === 0))
+}
+
+async function follow() {
+  await click('Effects of Bass')
+  await click('+ Add')
+  await click('Compressor')
+  await click('Track to follow')
+  await click('Drums')
+  await stored('a bass that ducks under the drums', p => {
+    const [drums, bass] = ['Drums', 'Bass'].map(name => p.tracks.find(t => t.name === name))
+    return bass.effects[0]?.key === drums.id
+  })
+  await click('Close')
+}
+
+async function writePan() {
+  await key('Home')
+  await click('Write')
+  await click('Play (Space)')
+  const { x, y, w, h } = await box('Keys pan')
+  await page.down(x + w / 2, y + h - 6)
+  for (const at of [0.7, 0.9, 0.6, 0.2]) {
+    await page.move(x + w * at, y + h - 6)
+    await delay(250)
+  }
+  await page.up(x + w / 5, y + h - 6)
+  await click('Pause (Space)')
+  await click('Write')
+  await stored('a pan that moves', p => p.tracks.find(t => t.name === 'Keys').lanes[0]?.points.length > 3)
+}
+
+async function captureCells() {
+  const lane = await box('Bass menu')
+  // On the name strip of the first bass clip, in bars 5 to 8.
+  await press(LANES_X + 300, lane.y + 2)
+  await key('F10', SHIFT)
+  await click('Copy to launcher')
+  await key('Home')
+  await key('g')
+  await click('Capture')
+  // Go of the first row, which plays the bass from the next bar on.
+  await press(330, 136)
+  await delay(4500)
+  await click('Capture')
+  await stored('the bass of the launcher in the song', p => count(p, 'Bass') === 4)
+  await click('Stop and return to the start marker')
+  await key('g')
+}
+
+async function freeze() {
+  await click('Keys menu')
+  await click('Freeze')
+  await stored('a frozen track', p => p.tracks.find(t => t.name === 'Keys').frozen)
+}
+
+async function sameSound() {
+  const before = await exported('Before.wav')
+  const path = await download(() => key('s', CTRL), 'Second.bloodline')
+  await click('Project menu')
+  await click('New project')
+  await click('New project')
+  await stored('an empty song', p => p.tracks.length === 0)
+  await page.drop(path, 700, 300)
+  await stored('the second song', p => p.tracks.find(t => t.name === 'Keys')?.frozen)
+  const after = await exported('After.wav')
+  assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
+}
+
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong]) {
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong,
+    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound]) {
     await step()
     console.log('Passed:', step.name)
   }

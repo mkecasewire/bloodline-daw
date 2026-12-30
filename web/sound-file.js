@@ -4,7 +4,7 @@ import { pack, PROJECT_ENTRY, unpack } from './bundle.js'
 
 export const SOUNDS_FILE = /\.bloodsounds$/i
 const SOUNDS_ENTRY = 'sounds.json'
-const MAX_JSON = 64 * 1024 * 1024
+const MAX_JSON = 112 * 1024 * 1024
 
 /** Puts a list of sounds as bytes of JSON into a Blob, with its recordings `{ rate, channels }` by id. */
 export const packSounds = (json, samples) => pack(SOUNDS_ENTRY, json, samples)
