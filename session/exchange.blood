@@ -41,6 +41,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
         clips: [c.clone() for c in s.p.clips if has(sent, c.track)], next_id: s.p.next_id, ..empty_project()
     }
     prune_lanes(mut small.p)
+    prune_keys(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
@@ -106,7 +107,11 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
-        for d in mut made.effects { d.samples = [renamed(sources, id) for id in d.samples] }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f }) }
+        for d in mut made.effects {
+            d.samples = [renamed(sources, id) for id in d.samples]
+            d.key = renamed(rows, d.key)
+        }
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {

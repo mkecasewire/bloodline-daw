@@ -141,3 +141,13 @@ test "hearing the input allocates nothing" {
     }
     assert std.perf.heap_allocs() == before
 }
+
+test "a compressor that follows another track works on without the effects that look ahead" {
+    let words = duck_plan(true, true, true)
+    let e = duck_engine(words)
+    e.skip_late(true)
+    assert e.set_plan(words) == PLAN_OK && e.latency() == 0
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 4000, 128)
+    assert near(l[999], 0.5) && l[2500] < 0.2
+}

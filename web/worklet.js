@@ -109,7 +109,7 @@ class Player extends AudioWorkletProcessor {
     const { x, handle } = this.engine
     if (type === 'drop') x.bl_sample_drop(handle, id)
     else if (type === 'begin') this.answer(this.engine.begin(id, channels, frames))
-    else this.answer(this.engine.write(id, at, parts), { position: x.bl_position(handle) })
+    else this.answer(this.engine.write(id, at, parts), { position: this.made() })
   }
 
   /** `more` for a write says where the song was when it arrived. */
@@ -149,6 +149,12 @@ class Player extends AudioWorkletProcessor {
     if (changed) this.report()
   }
 
+  /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */
+  made() {
+    const { x, handle } = this.engine
+    return x.bl_position(handle) + x.bl_latency(handle) / sampleRate
+  }
+
   report() {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
@@ -156,7 +162,7 @@ class Player extends AudioWorkletProcessor {
     this.elapsed = 0
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches

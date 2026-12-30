@@ -34,11 +34,14 @@ pub const TRANSIENT_SHAPER: u32 = 14
 pub const GLITCH: u32 = 15
 /// Six bands with level-dependent gain.
 pub const DYNAMIC_EQ: u32 = 16
+/// Turns the sound down on every beat.
+pub const DUCKER: u32 = 20
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 16] = [
+pub const EFFECTS: [u32; 17] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
+    DUCKER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -97,6 +100,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         TRANSIENT_SHAPER => .Some("Transient shaper")
         GLITCH => .Some("Glitch")
         DYNAMIC_EQ => .Some("Dynamic EQ")
+        DUCKER => .Some("Duck to the beat")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -127,6 +131,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         TRANSIENT_SHAPER => transient_shaper_param(index)
         GLITCH => glitch_param(index)
         DYNAMIC_EQ => dynamic_eq_param(index)
+        DUCKER => ducker_param(index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
@@ -157,6 +162,9 @@ pub fn is_effect(kind: u32) -> bool {
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
 pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
+
+/// Whether another track can control this effect.
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

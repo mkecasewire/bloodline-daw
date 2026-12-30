@@ -71,6 +71,7 @@ fn Model.show_recorder(mut m: Model) {
 
 /// Arms a track, or disarms it. On an armed track whose panel is closed, it brings the panel back.
 pub fn Model.arm(mut m: Model, id: u32) {
+    if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
     if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.rec.armed != .Some(id) { m.arm_keys(id); return }
     if m.rec.armed == .Some(id) {
         if m.rec.open { m.drop_input(); m.rec.open = m.rec.keys.is_some() } else { m.show_recorder() }

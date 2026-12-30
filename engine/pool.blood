@@ -144,12 +144,23 @@ priv fn tidy(mut units: Vec<Unit>) {
 
 // Frame position before the chain skips any leading silence.
 @derive(Copy)
-priv struct EffectClock { frame: u64, rate: f64, bpm: f64 }
+priv struct EffectClock { frame: u64, rate: f64, bpm: f64, last_wrap: u64, wrapped_at: u64 }
+
+/// The place in the song of what left the timeline `late` frames before frame `at` of this run, perhaps before a loop
+/// went round, and how many frames go on from there.
+priv fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
+    let pos = c.frame + at
+    let in_loop = std.u64.saturating_sub(pos, c.last_wrap)
+    if c.wrapped_at <= c.last_wrap || in_loop >= late { return (pos.to_f64() - late.to_f64(), std.u64.MAX) }
+    let before = (late - in_loop - 1) % (c.wrapped_at - c.last_wrap) + 1
+    ((c.wrapped_at - before).to_f64(), before)
+}
 
 /// Runs a chain in place. False if everything in `left` and `right` is silent because the chain rests.
 /// Falling asleep and waking up happen on the exact frame, so the block size makes no difference.
 priv fn run_chain(
-    mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock, mut left: [f32], mut right: [f32],
+    mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock,
+    keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
     let n = left.len()
@@ -157,14 +168,14 @@ priv fn run_chain(
     let heard = false
     while at < n {
         if c.asleep {
-            while at < n && left[at] == 0.0 && right[at] == 0.0 { at += 1 }
+            while at < n && left[at] == 0.0 && right[at] == 0.0 && keys_end(keys, key_of, c, at, at + 1) == 0 { at += 1 }
             if at == n { break }
             c.asleep = false
             c.quiet = 0
         }
         heard = true
         let to = std.num.min(n, at + (rest - c.quiet))
-        let last = sound_end(left[at..to], right[at..to], 0.0)
+        let last = std.num.max(sound_end(left[at..to], right[at..to], 0.0), keys_end(keys, key_of, c, at, to))
         let beat = (clock.frame + at).to_f64() * clock.bpm / (60.0 * clock.rate)
         for i in c.first..c.limit {
             let slot = slots[i]
@@ -172,6 +183,21 @@ priv fn run_chain(
             if units[slot].stale {
                 units[slot].stale = false
                 units[slot].device.reset()
+            }
+            if key_of[i] != NO_UNIT {
+                let k = key_of[i]
+                units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
+                continue
+            }
+            if units[slot].kind == catalog.DUCKER {
+                let from = at
+                while from < to {
+                    let (frame, run) = clock.heard(late[i], from)
+                    let end = from + std.num.min(run, to - from)
+                    units[slot].device.process_at(mut left[from..end], mut right[from..end], frame * clock.bpm / (60.0 * clock.rate), clock.bpm)
+                    from = end
+                }
+                continue
             }
             units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, clock.bpm)
         }
