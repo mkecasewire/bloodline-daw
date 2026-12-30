@@ -50,6 +50,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       compare: ${{ steps.scope.outputs.compare }}
+      browser: ${{ steps.scope.outputs.browser }}
       base: ${{ steps.scope.outputs.base }}
     steps:
       - name: Check CPU support
@@ -72,7 +73,7 @@ jobs:
           package-manager-cache: false
 
       # The comparisons with main run only when a change can alter what they check. A skipped job counts as passed.
-      # Workspace packages come from the `deps` in package.blood, starting at the two that build.mjs builds. Files in
+      # Workspace packages come from the `deps` in package.blood, starting at the engine and app. Files in
       # web/ are those the two tools name, and what those import. To watch anything else, add it to `watched`.
       - name: Decide whether to compare with main
         id: scope
@@ -84,9 +85,10 @@ jobs:
           const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
           const read = (file) => readFileSync(file, 'utf8')
 
-          function reason() {
+          function scope() {
             const tools = ['tools/bench.mjs', 'tools/sound_check.mjs']
-            const watched = new Set(['.github/workflows/ci.yml', 'package.lock', 'tools/build.mjs', ...tools])
+            const build = new Set(['.github/workflows/ci.yml', 'package.lock', 'tools/build.mjs'])
+            const watched = new Set([...build, ...tools])
 
             const folders = new Map()
             for (const folder of readdirSync('.').filter((name) => existsSync(`${name}/package.blood`))) {
@@ -113,20 +115,25 @@ jobs:
             // A new package is listed in workspace.blood, which changes nothing that is built.
             const workspace = (text) => text.replace(/members: \[[^\]]*\]/, '')
             const changed = git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean)
-            return changed.find((file) => watched.has(file) ||
+            const affectsBuild = (file) => build.has(file) ||
               [...packages].some((name) => file.startsWith(`${folders.get(name)}/`)) ||
-              (file === 'workspace.blood' && workspace(read(file)) !== workspace(git('show', `HEAD^1:${file}`))))
+              (file === 'workspace.blood' && workspace(read(file)) !== workspace(git('show', `HEAD^1:${file}`)))
+            const why = changed.find((file) => watched.has(file) || affectsBuild(file))
+            const browser = changed.some((file) => affectsBuild(file) || file.startsWith('web/') ||
+              file.startsWith('tools/page_check/') || /^tools\/(browser|page_check(\.test)?|serve)\.mjs$/.test(file))
+            return { why, browser }
           }
 
-          let why
+          let why, browser
           try {
-            why = reason()
+            ({ why, browser } = scope())
           } catch (error) {
             why = `the list could not be worked out (${error.message})`
+            browser = true
           }
           console.log(why ? `Comparing with main: ${why}` : 'Nothing here can alter the comparisons with main.')
           const base = git('rev-parse', 'HEAD^1').trim()
-          appendFileSync(process.env.GITHUB_OUTPUT, `compare=${Boolean(why)}\nbase=${base}\n`)
+          appendFileSync(process.env.GITHUB_OUTPUT, `compare=${Boolean(why)}\nbrowser=${browser}\nbase=${base}\n`)
 
       - name: Install LLVM
         run: |
@@ -251,6 +258,7 @@ jobs:
         run: node tools/bench.mjs --compare main-dist
 
   browser:
+    if: github.event_name == 'push' || needs.build.outputs.browser == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -272,33 +280,9 @@ jobs:
         with:
           name: main
           path: base/dist
-      # Drafts and web-only changes can need pictures without a sound or speed comparison.
-      - name: Check out the base for pictures
-        if: github.event_name == 'pull_request' && needs.build.outputs.compare != 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-      - name: Build the base in the same environment
-        if: github.event_name == 'pull_request' && needs.build.outputs.compare != 'true'
-        working-directory: base
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 lld-18
-          archive=blood-0.0.24-linux-x86_64.tar.gz
-          url=https://github.com/anomalyco/blood/releases/download/v0.0.24
-          curl -fsSL --retry 3 "$url/$archive" -o "$RUNNER_TEMP/$archive"
-          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" -o "$RUNNER_TEMP/SHA256SUMS.txt"
-          (cd "$RUNNER_TEMP" && awk -v name="$archive" '$2 == name' SHA256SUMS.txt | sha256sum -c -)
-          mkdir "$RUNNER_TEMP/blood"
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
-          export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-18/bin:$PATH"
-          blood pkg fetch
-          node tools/build.mjs
       - name: Check the built page in Chrome
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ -d base/dist ]]; then
             node tools/page_check.mjs --compare base/dist
           else
             node tools/page_check.mjs
