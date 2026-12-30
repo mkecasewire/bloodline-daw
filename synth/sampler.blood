@@ -44,6 +44,9 @@ priv struct Reader {
     root: f64 = 0.0
     /// Where the voice is in the recording, in frames. `None` before its first frame.
     at: Option<f64> = .None
+    /// Fade over a start that cuts into the recording, up to 1. It follows the note's age, not its place
+    /// in the recording, which a loop or a recording of another length moves.
+    opening: f64 = 0.0
     /// The loop has come round at least once.
     looped: bool = false
     /// Frames of the recording per frame of output.
@@ -121,7 +124,9 @@ fn Sampler.render(
         let span = s.readers[i].part.span(sample_l.len())
         let speed = s.readers[i].speed
         let looped = s.readers[i].looped
-        let pos = if s.readers[i].at is .Some(p) { p } else { span.start.to_f64() }
+        let opening = s.readers[i].opening
+        let pos = span.start.to_f64()
+        if s.readers[i].at is .Some(p) { pos = p } else if span.start == 0 { opening = 1.0 }
         for k in 0..left.len() {
             if span.cycle > 0 && pos >= span.end.to_f64() && span.start < span.end {
                 let cycle = span.cycle.to_f64()
@@ -132,8 +137,8 @@ fn Sampler.render(
                 n.used = false
                 break
             }
-            let g = n.step(s.amp, sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())
-            if span.start > 0 && !looped { g *= std.num.min(1.0, (pos - span.start.to_f64()) / speed / cut) }
+            let g = n.step(s.amp, sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64()) * opening
+            opening = std.num.min(1.0, opening + 1.0 / cut)
             if span.cycle == 0 { g *= std.num.min(1.0, (span.end.to_f64() - pos) / speed / cut) }
             if g != 0.0 {
                 let taps = s.kernel.weigh(s.readers[i].filter, speed, pos, mut s.weights)
@@ -149,6 +154,7 @@ fn Sampler.render(
             if !n.used { break }
         }
         s.readers[i].at = .Some(pos)
+        s.readers[i].opening = opening
         s.readers[i].looped = looped
         notes.slots[i] = n
     }

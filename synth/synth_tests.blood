@@ -302,6 +302,19 @@ test "a full instrument steals the oldest held note" {
     }
 }
 
+test "with too many notes at one instant, the newest sound" {
+    let sample = tape()
+    for kind in KINDS {
+        let n = voices_of(kind)
+        let i = pure(kind)
+        assert i.set(level_of(kind), 0.1)
+        for k in 0..2 * n + 4 { assert i.note_on(60 + k, 1.0) }
+        let _ = play(mut i, sample, 480)
+        let xs = play(mut i, sample, 9600)
+        for k in 0..2 * n + 4 { assert hears(xs, 60 + k) == (k >= n + 4) }
+    }
+}
+
 test "a full instrument steals the quietest released note first" {
     let sample = tape()
     for kind in KINDS {
