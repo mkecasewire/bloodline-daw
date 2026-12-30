@@ -485,8 +485,8 @@ pub fn Model.show_track(mut m: Model, id: u32) {
     m.track = held
 }
 
-/// Lists what has every typed word in its name or kind: what was used last first, then a name that is the
-/// text, those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
+/// Lists what has every typed word in its name or kind: a name that is the text first, then what was used last,
+/// those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
 pub fn Model.look_up(mut m: Model) {
     let text = std.text.lower(m.find.field.value.trim())
     let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
@@ -495,8 +495,8 @@ pub fn Model.look_up(mut m: Model) {
         let name = std.text.lower(f.name)
         let whole = "$name ${std.text.lower(f.side)}"
         if !words.all({ w => whole.contains(w) }) { continue }
-        let rank = if m.find.used.find_index({ x => x == f.target }) is .Some(i) { i }
-            else if name == text { USED_KEPT }
+        let rank = if name == text { 0 }
+            else if m.find.used.find_index({ x => x == f.target }) is .Some(i) { 1 + i }
             else if whole.starts_with(text) { USED_KEPT + 1 }
             else if words.all({ w => " $whole".contains(" $w") }) { USED_KEPT + 2 }
             else { USED_KEPT + 3 }

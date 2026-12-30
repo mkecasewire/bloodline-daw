@@ -15,7 +15,7 @@ export default defineConfig({
   retries: 0,
   fullyParallel: true,
   timeout: 30_000,
-  use: { baseURL: process.env.SITE },
+  use: { baseURL: process.env.SITE, screenshot: 'only-on-failure' },
   projects: [
     {
       name: 'chromium',

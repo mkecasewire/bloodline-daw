@@ -1048,7 +1048,7 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
   `app/shortcuts.blood` reads them, with those a person chose in their place, and the host asks for the list with
   `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
   shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
-- What was used last comes first. That order belongs to the window and is not saved.
+- A name typed in full comes first, then what was used last. That order belongs to the window and is not saved.
 
 ## Keyboard and screen readers
 
