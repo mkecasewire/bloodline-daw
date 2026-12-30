@@ -91,3 +91,49 @@ test('touching controls, nested controls, and hidden controls are not false posi
   assert.deepEqual(controlFaults(controls, viewport, 'arrangement'), [])
 })
 
+test('a control inside a strip or card container is ignored against it, but overlapping siblings inside are caught', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Chords', rect: [130, 100, 260, 600], container: true },
+    { id: 2, label: 'Chords pan', rect: [140, 200, 250, 224] },
+    { id: 3, label: 'Chords mute', rect: [230, 204, 258, 228] },
+    { id: 4, label: 'Amp', rect: [300, 500, 500, 528], container: true },
+    { id: 5, label: 'On', rect: [450, 503, 494, 525] },
+  ]
+  const faults = controlFaults(controls, viewport, 'mixer')
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /^Controls overlap: "Chords pan"/)
+  assert.match(faults[0], /"Chords mute"/)
+})
+
+test('wrapped multi-line links are compared by their separate line rects', () => {
+  const viewport = { w: 1024, h: 768 }
+  const noOverlap = [
+    {
+      id: 1,
+      label: 'First song',
+      rect: [100, 100, 220, 118],
+      rects: [[100, 100, 220, 118]],
+    },
+    {
+      id: 2,
+      label: 'Keyboard and mouse shortcuts',
+      rect: [100, 100, 320, 138],
+      rects: [[230, 100, 320, 118], [100, 120, 260, 138]],
+    },
+  ]
+  assert.deepEqual(controlFaults(noOverlap, viewport, 'what is new'), [])
+
+  const realOverlap = [
+    noOverlap[0],
+    {
+      id: 2,
+      label: 'Keyboard and mouse shortcuts',
+      rect: [100, 100, 320, 138],
+      rects: [[180, 100, 320, 118], [100, 120, 260, 138]],
+    },
+  ]
+  const faults = controlFaults(realOverlap, viewport, 'what is new')
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /overlap 40x18 px/)
+})

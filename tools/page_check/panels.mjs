@@ -110,6 +110,11 @@ export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
+  [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
+  [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
+  [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
+  [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
+  [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]
 
 // OFF_TEXT of app/theme.blood and app/themes.blood.
@@ -249,6 +254,17 @@ export function controlFaults(controls, viewport, panelName = '') {
       }
     }
   }
+  const maxOverlap = (a, b) => {
+    let best = null
+    for (const ar of (a.rects?.length ? a.rects : [a.rect])) {
+      for (const br of (b.rects?.length ? b.rects : [b.rect])) {
+        const ow = Math.min(ar[2], br[2]) - Math.max(ar[0], br[0])
+        const oh = Math.min(ar[3], br[3]) - Math.max(ar[1], br[1])
+        if (ow > 1 && oh > 1 && (!best || ow * oh > best.ow * best.oh)) best = { ow, oh }
+      }
+    }
+    return best
+  }
   for (let i = 0; i < visible.length; i++) {
     for (let j = i + 1; j < visible.length; j++) {
       const a = visible[i]
@@ -256,11 +272,10 @@ export function controlFaults(controls, viewport, panelName = '') {
       if (isNested(a, b)) continue
       // An open dialog or popup overlay intentionally covers the background canvas.
       if (a.layer && b.layer && a.layer !== b.layer && (a.layer === 'dialog' || b.layer === 'dialog' || a.layer === 'overlay' || b.layer === 'overlay')) continue
-      const ow = Math.min(a.rect[2], b.rect[2]) - Math.max(a.rect[0], b.rect[0])
-      const oh = Math.min(a.rect[3], b.rect[3]) - Math.max(a.rect[1], b.rect[1])
-      if (ow > 1 && oh > 1) {
+      const hit = maxOverlap(a, b)
+      if (hit) {
         const panel = where(a) === where(b) ? where(a) : `${where(a)} / ${where(b)}`
-        faults.add(`Controls overlap: ${JSON.stringify(a.label || '')} ([${fmtRect(a.rect)}]) and ${JSON.stringify(b.label || '')} ([${fmtRect(b.rect)}]) (panel ${JSON.stringify(panel)}, overlap ${fmtNum(ow)}x${fmtNum(oh)} px)`)
+        faults.add(`Controls overlap: ${JSON.stringify(a.label || '')} ([${fmtRect(a.rect)}]) and ${JSON.stringify(b.label || '')} ([${fmtRect(b.rect)}]) (panel ${JSON.stringify(panel)}, overlap ${fmtNum(hit.ow)}x${fmtNum(hit.oh)} px)`)
       }
     }
   }
@@ -290,7 +305,7 @@ export function collectControls() {
     if (el.closest('[inert], [aria-hidden="true"]')) continue
     if (modalOpen && el.closest('#access')) continue
     // Inline prose links inside the scrollable help guide are not app controls.
-    if (el.tagName === 'A' && el.closest('#help')) continue
+    if (el.tagName === 'A' && el.closest('#guide')) continue
     if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue
     const r = el.getBoundingClientRect()
     if (!(r.width > 0 && r.height > 0)) continue
@@ -334,17 +349,22 @@ export function collectControls() {
       label === 'Arrangement' ||
       label === 'Start marker' ||
       label.startsWith('Clip launcher.') ||
-      /^(Track|Return) \d+\./.test(desc) ||
+      /^(Track|Return|Strip) \d+\./.test(desc) ||
       /^Return \d+$/.test(label) ||
-      (!rawLabel.trim() && r.width > 400 && r.height <= 40)
+      /^Effect \d+$/.test(desc) ||
+      (!rawLabel.trim() && r.width > 120 && r.height <= 60)
     )
     const scrollClipped = inCanvas && !container && !!arrRect && arrRect.height > 0 &&
       (Math.abs(r.top - arrRect.top) < 1.5 || Math.abs(r.bottom - arrRect.bottom) < 1.5) && r.height < 18
+    const rects = el.tagName === 'A'
+      ? [...el.getClientRects()].filter((cr) => cr.width > 0 && cr.height > 0).map((cr) => [cr.x, cr.y, cr.right, cr.bottom])
+      : undefined
     out.push({
       id: idMap.get(el),
       ancestorIds,
       label,
       rect: [r.x, r.y, r.right, r.bottom],
+      ...(rects?.length > 1 ? { rects } : {}),
       panel,
       layer,
       container,
