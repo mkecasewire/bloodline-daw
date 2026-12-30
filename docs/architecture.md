@@ -388,6 +388,16 @@ bl_flac_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
 bl_dither_close(h) -> bool
+bl_wave_open(header: [u8], file_size: u64) -> u64                   opens WAV/RF64/BW64/AIFF/AIFC (whole or prefix), 0 on failure
+bl_wave_info(h, mut out: [f64]) -> u32                              [container, rate, ch, bits, offset, frames, tempo, recovered]
+bl_wave_decode(h, block: [u8], channel: u32, mut out: [f32]) -> u32 complete frames decoded from frame-aligned audio bytes
+bl_wave_close(h) -> bool
+bl_resample_open(in_rate: u32, out_rate: u32, frames: u64, ch: u32, quality: u32) -> u64  streaming resampler (0 export, 1 preview)
+bl_resample_out_frames(h) -> u64                                    total output frames, 0 on bad handle
+bl_resample_next_frame(h) -> i64                                    next source frame for feed, -1 when only reading remains
+bl_resample_feed(h, left: [f32], right: [f32]) -> u64               frames consumed starting at next frame
+bl_resample_read(h, mut out_l: [f32], mut out_r: [f32]) -> u64      converted frames written
+bl_resample_close(h) -> bool
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns

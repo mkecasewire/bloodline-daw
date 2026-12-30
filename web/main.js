@@ -7,6 +7,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
+import { resolveImportTempo } from './decode.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -1123,7 +1124,10 @@ async function importFiles(files, x, y) {
         throw Error('the browser cannot read this kind of file')
       })
       const name = file.name.replace(/\.[^.]+$/, '') || file.name
-      const [id, bpm] = await Promise.all([importSample(name, sample), findTempo(sample)])
+      const [id, bpm] = await Promise.all([
+        importSample(name, sample),
+        resolveImportTempo(file, sample, { readTags, findTempo }),
+      ])
       if (bpm) ui.exports.app_import_tempo(ui.handle, id, bpm)
       // Before the app adds its own message about the tempo.
       status('')

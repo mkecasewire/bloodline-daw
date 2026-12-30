@@ -30,6 +30,21 @@ export function loadEngine() {
   return engineBytes
 }
 
+async function decodeWithWorker(file, rate) {
+  const wasm = await loadEngine()
+  const worker = new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessageerror = () => reject(Error('a background task failed'))
+      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onmessage = ({ data }) => resolve(data)
+      worker.postMessage({ wasm, file, rate })
+    })
+  } finally {
+    worker.terminate()
+  }
+}
+
 /** Whether a sample must be converted before an engine running at `rate` can play it. */
 export function needsConversion(sample, rate) {
   return sample.rate !== rate || sample.channels.length > 2
@@ -521,6 +536,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async decode(file) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
+      const kind = await sniffFormat(file)
+      if (kind && typeof Worker !== 'undefined') {
+        const rate = ensureContext().sampleRate
+        const result = await decodeWithWorker(file, rate).catch(() => ({ ok: false }))
+        if (result?.ok) return result.sample
+        if (kind === 'aiff') throw Error('it could not be read as AIFF')
+      }
       const channels = []
       let rate
       for await (const part of monoFiles(await file.arrayBuffer())) {

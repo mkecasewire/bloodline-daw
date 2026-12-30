@@ -384,3 +384,97 @@ pub fn bl_dither_process(handle: u64, left: [f32], right: [f32], mut out_l: [i32
 @export("bl_dither_close")
 pub fn bl_dither_close(handle: u64) -> bool { std.hot.try_box_drop<convert.Dither>(handle) }
 
+/// Opens a WAV, RF64, BW64, AIFF or AIFF-C file from its whole bytes or a prefix with the actual file size; 0 on failure.
+@export("bl_wave_open")
+pub fn bl_wave_open(header: [u8], file_size: u64) -> u64 {
+    if file_size < header.len() { return 0 }
+    let res = if file_size == header.len() { wave.open(header) } else { wave.open_prefix(header, file_size) }
+    let .Ok(info) = move res else { return 0 }
+    std.hot.box_new<wave.Info>(move info)
+}
+
+/// Writes [container, rate, channels, bits, offset, frames, tempo, recovered] if `out` holds 8 values; returns 8 or 0.
+@export("bl_wave_info")
+pub fn bl_wave_info(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(info) = std.hot.try_box_take<wave.Info>(handle) else { return 0 }
+    defer { std.hot.box_put<wave.Info>(handle, move info) }
+    if out.len() >= 8 {
+        out[0] = match info.container {
+            .Wav => 0.0
+            .Rf64 => 1.0
+            .Bw64 => 2.0
+            .Aiff => 3.0
+            .Aifc => 4.0
+        }
+        out[1] = info.sample_rate
+        out[2] = info.channels.to_f64()
+        out[3] = info.bits.to_f64()
+        out[4] = info.offset.to_f64()
+        out[5] = info.frames.to_f64()
+        out[6] = if info.metadata.tempo is .Some(t) { t.to_f64() } else { 0.0 }
+        out[7] = if info.recovered { 1.0 } else { 0.0 }
+    }
+    8
+}
+
+/// Decodes one channel from a frame-aligned block of raw audio bytes; returns the complete frames written.
+@export("bl_wave_decode")
+pub fn bl_wave_decode(handle: u64, block: [u8], channel: u32, mut out: [f32]) -> u32 {
+    let .Some(info) = std.hot.try_box_take<wave.Info>(handle) else { return 0 }
+    defer { std.hot.box_put<wave.Info>(handle, move info) }
+    wave.decode(info, block, channel, mut out)
+}
+
+/// Frees a wave reader.
+@export("bl_wave_close")
+pub fn bl_wave_close(handle: u64) -> bool { std.hot.try_box_drop<wave.Info>(handle) }
+
+/// Opens a streaming `convert.Resampler` (quality 0 export, 1 preview); 0 on failure.
+@export("bl_resample_open")
+pub fn bl_resample_open(input_rate: u32, output_rate: u32, frames: u64, channels: u32, quality: u32) -> u64 {
+    let q: convert.Quality = match quality {
+        0 => .Export
+        1 => .Preview
+        _ => return 0
+    }
+    let settings = convert.Settings { input_rate, output_rate, frames, channels, quality: q, wrap: false }
+    let .Some(r) = convert.Resampler.new(settings) else { return 0 }
+    std.hot.box_new<convert.Resampler>(move r)
+}
+
+/// Total output frames a resampler will produce; 0 on bad handle.
+@export("bl_resample_out_frames")
+pub fn bl_resample_out_frames(handle: u64) -> u64 {
+    let .Some(r) = std.hot.try_box_take<convert.Resampler>(handle) else { return 0 }
+    defer { std.hot.box_put<convert.Resampler>(handle, move r) }
+    r.out_frames()
+}
+
+/// Next source frame to supply to `bl_resample_feed`, or -1 when only reading remains or on bad handle.
+@export("bl_resample_next_frame")
+pub fn bl_resample_next_frame(handle: u64) -> i64 {
+    let .Some(r) = std.hot.try_box_take<convert.Resampler>(handle) else { return -1 }
+    defer { std.hot.box_put<convert.Resampler>(handle, move r) }
+    let .Some(at) = r.next_frame() else { return -1 }
+    at.to_i64()
+}
+
+/// Feeds source frames starting at `bl_resample_next_frame`; returns frames consumed (0 on bad handle or when full).
+@export("bl_resample_feed")
+pub fn bl_resample_feed(handle: u64, left: [f32], right: [f32]) -> u64 {
+    let .Some(r) = std.hot.try_box_take<convert.Resampler>(handle) else { return 0 }
+    defer { std.hot.box_put<convert.Resampler>(handle, move r) }
+    r.feed(left, right)
+}
+
+/// Reads converted frames; returns frames written (0 on bad handle, need feed, or finished).
+@export("bl_resample_read")
+pub fn bl_resample_read(handle: u64, mut out_l: [f32], mut out_r: [f32]) -> u64 {
+    let .Some(r) = std.hot.try_box_take<convert.Resampler>(handle) else { return 0 }
+    defer { std.hot.box_put<convert.Resampler>(handle, move r) }
+    r.read(mut out_l, mut out_r)
+}
+
+/// Frees a resampler.
+@export("bl_resample_close")
+pub fn bl_resample_close(handle: u64) -> bool { std.hot.try_box_drop<convert.Resampler>(handle) }
