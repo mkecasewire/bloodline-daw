@@ -1,0 +1,248 @@
+/// Stretches struck sound by cutting and joining it, never by changing the waveform.
+///
+/// This is WSOLA (Verhelst and Roelands, ICASSP 1993): the output is copied straight from the input, and jumps to
+/// another place when it strays too far from where it should be, choosing the place where the waveform fits best.
+/// Attacks are never cut: each is copied whole to its exact place, and the time is made up between them (the idea of
+/// Grofit and Lavner, "Time-scale modification of audio signals using enhanced WSOLA with management of transients",
+/// 2008).
+namespace stretch
+
+/// An input frame and the output frame it must land on.
+@derive(Copy)
+priv struct Anchor {
+    from: i64
+    to: i64
+}
+
+/// What is copied untouched around an attack, in milliseconds.
+priv const BEFORE_ATTACK_MS: f64 = 1.0
+priv const HOLD_MS: f64 = 20.0
+/// Length of a crossfade, and of what is copied before the next one is considered.
+priv const FADE_MS: f64 = 10.0
+priv const PIECE_MS: f64 = 15.0
+/// How far from its place sound between attacks may be. The search spans twice this, a whole wave at 42 Hz.
+priv const STRAY_MS: f64 = 12.0
+/// Attacks closer together than this in the output are treated as one.
+priv const CLOSEST_MS: f64 = 3.0
+
+priv struct Splicer {
+    in_frames: i64
+    out_frames: i64
+    onsets: Onsets
+    found: Vec<i64>
+    /// Fixed points still ahead.
+    ahead: Vec<Anchor>
+    /// The last fixed point passed.
+    behind: Anchor
+    /// Whether the end of the sound is already in `ahead`.
+    ended: bool
+    /// The next output frame, and how far ahead of it the input is being read.
+    at: i64
+    lead: i64
+    /// What rounding joins to whole frames has added up to; the next join makes up for it, or high tones would drift.
+    owed: f64
+    /// Lengths in frames.
+    pre: i64
+    hold: i64
+    fade: i64
+    piece: i64
+    stray: i64
+    closest: i64
+    /// Input frames per step of the coarse search.
+    coarse: u64
+}
+
+pub fn Splicer.new(in_frames: i64, out_frames: i64, rate: f64) -> Splicer {
+    Splicer {
+        in_frames
+        out_frames
+        onsets: Onsets.new(in_frames, rate)
+        found: []
+        ahead: []
+        behind: Anchor { from: 0, to: 0 }
+        ended: false
+        at: 0
+        lead: 0
+        owed: 0.0
+        pre: length_of(BEFORE_ATTACK_MS, rate)
+        hold: length_of(HOLD_MS, rate)
+        fade: length_of(FADE_MS, rate)
+        piece: length_of(PIECE_MS, rate)
+        stray: length_of(STRAY_MS, rate)
+        closest: length_of(CLOSEST_MS, rate)
+        coarse: std.num.max(1, (rate / 8000.0).to_u64())
+    }
+}
+
+priv fn length_of(ms: f64, rate: f64) -> i64 { std.num.max(1, (ms * rate / 1000.0).to_i64()) }
+
+/// The input frame that belongs at output frame `n`.
+priv fn Splicer.ideal(s: Splicer, n: i64) -> i64 {
+    std.f64.floor(n.to_f64() * s.in_frames.to_f64() / s.out_frames.to_f64() + 0.5).to_i64()
+}
+
+/// Output frames planned at a time; every attack in them must be known.
+priv fn Splicer.horizon(s: Splicer) -> i64 { 3 * (s.hold + s.piece + s.fade) }
+
+/// Input frames used beyond the one that belongs at the output frame being made.
+pub fn Splicer.look_ahead(s: Splicer) -> i64 {
+    s.ideal(s.horizon()) + s.horizon() + s.stray + 3 * s.onsets.flux.n
+}
+
+/// First input frame still needed.
+pub fn Splicer.first(s: Splicer) -> i64 {
+    let slack = s.stray + s.hold + s.ideal(s.hold) + s.piece + s.fade
+    std.num.min(Onsets.first(s.onsets), std.num.min(s.at + s.lead, s.ideal(s.at) - slack))
+}
+
+/// Appends some output, or reads on for attacks. False if `input` must grow first.
+pub fn Splicer.advance(mut s: Splicer, input: Track, mut out: Track) -> bool {
+    let need = s.ideal(s.at + s.horizon()) + s.horizon() + s.stray
+    if Onsets.known(s.onsets) < need && !s.ended {
+        if !Onsets.advance(mut s.onsets, input, mut s.found) { return false }
+        s.take_found()
+        return true
+    }
+    if Track.end(input) < need { return false }
+    s.step(input, mut out)
+    true
+}
+
+/// Turns the attacks found into fixed points, leaving out any too close to another.
+priv fn Splicer.take_found(mut s: Splicer) {
+    let known = Onsets.known(s.onsets)
+    for from in s.found {
+        let to = std.f64.floor(from.to_f64() * s.out_frames.to_f64() / s.in_frames.to_f64() + 0.5).to_i64()
+        let last = if s.ahead.len() > 0 { s.ahead[s.ahead.len() - 1] } else { s.behind }
+        if s.ended || to < last.to + s.closest || to > s.out_frames - s.closest { continue }
+        s.ahead.push(Anchor { from, to })
+    }
+    s.found.clear()
+    if !s.ended && known >= s.in_frames {
+        s.ended = true
+        s.ahead.push(Anchor { from: s.in_frames, to: s.out_frames })
+    }
+}
+
+/// Writes up to one piece of output.
+priv fn Splicer.step(mut s: Splicer, input: Track, mut out: Track) {
+    if s.ahead.len() == 0 { return s.play(input, mut out, s.next_length(.None), .None) }
+    let next = s.ahead[0]
+    let edge = next.to - s.pre
+    if s.at + s.fade < edge { return s.play(input, mut out, s.next_length(.Some(next)), .Some(next)) }
+    // Fade into the attack, which then plays untouched for as long as the one after it allows.
+    s.join(input, mut out, next.from - next.to, std.num.max(0, edge - s.at))
+    s.behind = next
+    s.owed = 0.0
+    s.ahead.drop_front(1)
+    let length = s.pre + s.hold
+    if s.ahead.len() > 0 {
+        let after = s.ahead[0]
+        let room = std.num.min(after.to - next.to, after.from - next.from) - s.fade
+        length = std.num.max(s.pre, std.num.min(length, room))
+    }
+    s.run_on(input, mut out, length)
+}
+
+/// Length of the next piece, which must leave room for the fade into the next attack.
+priv fn Splicer.next_length(s: Splicer, next: Option<Anchor>) -> i64 {
+    let .Some(a) = next else { return s.piece + s.fade }
+    let left = a.to - s.pre - s.fade - s.at
+    if left < 2 * (s.piece + s.fade) {
+        if left < s.piece + 2 * s.fade { left } else { left / 2 }
+    } else {
+        s.piece + s.fade
+    }
+}
+
+/// Writes `length` frames from wherever fits best.
+priv fn Splicer.play(mut s: Splicer, input: Track, mut out: Track, length: i64, next: Option<Anchor>) {
+    let want = s.ideal(s.at)
+    let low = std.num.max(want - s.stray, s.behind.from + s.pre)
+    let high = want + s.stray
+    if next is .Some(a) { high = std.num.min(high, a.from - s.pre - s.fade - length) }
+    low = std.num.min(low, high)
+    let here = s.at + s.lead
+    if here >= low && here <= high { return s.run_on(input, mut out, length) }
+    let fade = std.num.min(s.fade, length)
+    let to = s.best_fit(input, here, low, high, fade)
+    s.join(input, mut out, to - s.at, fade)
+    s.run_on(input, mut out, length - fade)
+}
+
+/// Copies input to output without a change.
+priv fn Splicer.run_on(mut s: Splicer, input: Track, mut out: Track, length: i64) {
+    if length <= 0 { return }
+    let a = Track.at(input, s.at + s.lead)
+    for i in a..a + length.to_u64() { Track.push(mut out, input.left[i], input.right[i]) }
+    s.at += length
+}
+
+/// Crossfades over `length` frames to reading `lead` ahead, at constant power however alike the two sides are.
+priv fn Splicer.join(mut s: Splicer, input: Track, mut out: Track, lead: i64, length: i64) {
+    let a = Track.at(input, s.at + s.lead)
+    let b = Track.at(input, s.at + lead)
+    let n = length.to_u64()
+    let same = std.f32.max(0.0, likeness(input, a, b, n, 1))
+    for i in 0..n {
+        let turn = std.f32.PI * (i.to_f32() + 0.5) / n.to_f32()
+        let up = 0.5 - 0.5 * std.f32.cos(turn)
+        let down = 1.0 - up
+        let level = 1.0 / std.f32.sqrt(up * up + down * down + 2.0 * same * up * down)
+        let l = (input.left[a + i] * down + input.left[b + i] * up) * level
+        let r = (input.right[a + i] * down + input.right[b + i] * up) * level
+        Track.push(mut out, l, r)
+    }
+    s.at += length
+    s.lead = lead
+}
+
+/// Normalised correlation, -1 to 1, of `n` frames at `a` and `b`, both channels together, using every `step`th.
+priv fn likeness(t: Track, a: u64, b: u64, n: u64, step: u64) -> f32 {
+    let (ab, aa, bb) = (0.0f32, 0.0f32, 0.0f32)
+    let i: u64 = 0
+    while i < n {
+        let (la, lb, ra, rb) = (t.left[a + i], t.left[b + i], t.right[a + i], t.right[b + i])
+        ab += la * lb + ra * rb
+        aa += la * la + ra * ra
+        bb += lb * lb + rb * rb
+        i += step
+    }
+    if aa * bb > 0.0 { ab / std.f32.sqrt(aa * bb) } else { 0.0 }
+}
+
+/// The input frame in `low..=high` whose next `n` frames are most like those at `here`.
+priv fn Splicer.best_fit(mut s: Splicer, input: Track, here: i64, low: i64, high: i64, n: i64) -> i64 {
+    let a = Track.at(input, here)
+    let best = low
+    let score: f32 = -2.0
+    let i = low
+    while i <= high {
+        let x = likeness(input, a, Track.at(input, i), n.to_u64(), s.coarse)
+        if x > score {
+            score = x
+            best = i
+        }
+        i += s.coarse.to_i64()
+    }
+    let around = s.coarse.to_i64()
+    let middle = best
+    score = -2.0
+    for j in std.num.max(low, middle - around)..std.num.min(high, middle + around) + 1 {
+        let x = likeness(input, a, Track.at(input, j), n.to_u64(), 1)
+        if x > score {
+            score = x
+            best = j
+        }
+    }
+    if best == low || best == high { return best }
+    // The top of the parabola through the best place and its neighbours.
+    let before = likeness(input, a, Track.at(input, best - 1), n.to_u64(), 1)
+    let after = likeness(input, a, Track.at(input, best + 1), n.to_u64(), 1)
+    let curve = before - 2.0 * score + after
+    if !(curve < 0.0) { return best }
+    let exact = s.owed + (0.5 * (before - after) / curve).to_f64()
+    let step = std.f64.clamp(std.f64.round(exact), -1.0, 1.0)
+    s.owed = std.f64.clamp(exact - step, -1.0, 1.0)
+    best + step.to_i64()
+}

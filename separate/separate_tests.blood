@@ -1,0 +1,127 @@
+namespace separate
+
+// Collect pieces only in tests. A file importer can consume each one immediately.
+priv fn split(method: Method, rate: u32, amount: f32, left: [f32], right: [f32]) -> Chunk {
+    let result = Chunk { start: 0 }
+    let .Ok(job) = Job.new(method, rate, right.len() > 0, left.len(), amount) else { return result }
+    while job.request() is .Some(req) {
+        let end = req.start + req.length
+        let l = left[req.start..end]
+        let r = if right.len() > 0 { right[req.start..end] } else { right }
+        let .Ok(chunk) = job.process(l, r) else { return result }
+        result.first.left.append_move(move chunk.first.left)
+        result.first.right.append_move(move chunk.first.right)
+        result.second.left.append_move(move chunk.second.left)
+        result.second.right.append_move(move chunk.second.right)
+        result.remainder.left.append_move(move chunk.remainder.left)
+        result.remainder.right.append_move(move chunk.remainder.right)
+    }
+    result
+}
+
+// The target energy cancels when subtracting input SDR from output SDR.
+priv fn improvement(target: [f32], mix: [f32], estimate: [f32]) -> f64 {
+    let before = 0.0f64
+    let after = 0.0f64
+    for i in 0..target.len() {
+        let x = target[i].to_f64() - mix[i].to_f64()
+        let y = target[i].to_f64() - estimate[i].to_f64()
+        before += x * x
+        after += y * y
+    }
+    10.0 * std.f64.log10(before / after)
+}
+
+test "one frame and silence at the rate limits" {
+    for rate in [8000u32, 192000] {
+        for method in [Method.Hits, Method.Centre, Method.Repeat] {
+            let parts = split(method, rate, default_amount(method), [0.5], [0.5])
+            assert parts.first.left.len() == 1
+            let other = if method is .Hits { parts.remainder.left[0] } else { 0.0f32 }
+            assert (parts.first.left[0] + parts.second.left[0] + other - 0.5).abs() < 0.000001
+            if method is .Centre { assert (parts.first.left[0] - 0.5).abs() < 0.00001 }
+            let quiet = split(method, rate, 1.0, [0.0], [0.0])
+            assert quiet.first.left[0] == 0.0 && quiet.second.right[0] == 0.0
+        }
+    }
+}
+
+// Measure in f64 so that rounding from summing the parts is visible too.
+priv fn check_sum(source: [f32], a: [f32], b: [f32], rest: [f32]) needs { std.r#test.Asserts } {
+    assert a.len() == source.len() && b.len() == source.len()
+    assert rest.is_empty() || rest.len() == source.len()
+    let energy = 0.0f64
+    let error = 0.0f64
+    for i in 0..source.len() {
+        let x = source[i].to_f64()
+        let sum = a[i].to_f64() + b[i].to_f64() + if rest.is_empty() { 0.0 } else { rest[i].to_f64() }
+        energy += x * x
+        error += (sum - x) * (sum - x)
+    }
+    assert error <= 1.0e-10 * energy
+}
+
+test "every method recombines within minus 100 dB across pieces and a partial last hop" {
+    for rate in [8000u32, 44100, 96000, 192000] {
+        let n = if rate == 8000 { 100003u64 } else { 13073u64 }
+        let left = Vec.from_fn(n) { i =>
+            let phase = (i % 4000).to_f32()
+            0.4f32 * std.f32.sin(phase * 0.17) + if phase < 4.0 { 0.6f32 } else { 0.0f32 }
+        }
+        let right = Vec.from_fn(n) { i => left[i] * 0.7 + std.f32.cos(i.to_f32() * 0.053) * 0.2 }
+        for method in [Method.Hits, Method.Centre, Method.Repeat] {
+            let c = split(method, rate, default_amount(method), left, right)
+            assert c.remainder.left.is_empty() == (method != Method.Hits)
+            assert c.remainder.right.is_empty() == (method != Method.Hits)
+            check_sum(left, c.first.left, c.second.left, c.remainder.left)
+            check_sum(right, c.first.right, c.second.right, c.remainder.right)
+        }
+    }
+}
+
+test "a centred signal stays continuous across every overlap and both ends" {
+    let x = Vec.from_fn(45001) { i => std.f32.cos(i.to_f32() * 0.123) }
+    let result = split(.Centre, 8000, 0.75, x, x)
+    assert result.first.left == result.first.right
+    for i in 0..x.len() { assert (x[i] - result.first.left[i]).abs() < 0.00001 }
+}
+
+test "hour long jobs request bounded pieces, report progress and stop on cancellation" {
+    let total = 3600u64 * 48000
+    for method in [Method.Hits, Method.Centre, Method.Repeat] {
+        let .Ok(job) = Job.new(method, 48000, true, total, default_amount(method)) else { assert false; return }
+        assert job.progress() == 0.0
+        let .Some(first) = job.request() else { assert false; return }
+        assert first.start == 0 && first.length <= 13 * 48000
+        let quiet = Vec.filled(first.length, 0.0f32)
+        let .Ok(chunk) = job.process(quiet, quiet) else { assert false; return }
+        let n = chunk.first.left.len()
+        assert chunk.start == 0 && n > 0 && n <= first.length
+        assert job.progress() == n.to_f64() / total.to_f64()
+        let .Some(next) = job.request() else { assert false; return }
+        assert next.start <= n && next.start + next.length > n && next.length <= 13 * 48000
+        job.cancel()
+        assert job.request() is .None && job.process([], []) is .Err(.Cancelled)
+        assert job.progress() == n.to_f64() / total.to_f64()
+    }
+}
+
+test "mono centre and bad input are refused without advancing" {
+    assert Job.new(.Centre, 44100, false, 1, 0.5) is .Err(.StereoRequired)
+    assert Job.new(.Hits, 7999, true, 1, 0.0) is .Err(.InvalidRate)
+    assert Job.new(.Repeat, 192001, false, 1, 0.5) is .Err(.InvalidRate)
+    let nan = std.f32.from_bits(0x7fc00000)
+    for amount in [nan, -0.1, 1.1] { assert Job.new(.Hits, 48000, false, 1, amount) is .Err(.InvalidAmount) }
+    let .Ok(empty) = Job.new(.Hits, 48000, false, 0, 0.0) else { assert false; return }
+    assert empty.progress() == 1.0 && empty.request() is .None
+    let .Ok(job) = Job.new(.Repeat, 8000, false, 1, 1.0) else { assert false; return }
+    assert job.process([], []) is .Err(.WrongLength)
+    assert job.process([0.0], [0.0]) is .Err(.WrongLength)
+    assert job.process([nan], []) is .Err(.InvalidSample)
+    assert job.process([std.f32.MAX], []) is .Err(.InvalidSample)
+    assert job.progress() == 0.0
+    let .Ok(one) = job.process([0.5], []) else { assert false; return }
+    assert one.first.right.is_empty() && one.second.left == [0.5]
+    assert job.progress() == 1.0 && job.request() is .None
+    assert job.process([0.5], []) is .Err(.Finished)
+}
