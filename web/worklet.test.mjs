@@ -89,6 +89,26 @@ test('stop reports at once, then falls silent and stops reporting', () => {
   assert.deepEqual(posted, [])
 })
 
+test('reports go on between echoes after a stop, and end with them', () => {
+  const p = loaded()
+  // One echo after a second, on the only track.
+  const words = [...PLAN.slice(0, 26), 9, 0, 0, 3, 6, 0, 1, 0, 20, 20000, 0, 50, ...PLAN.slice(26)]
+  words[9] = 1
+  words[10] = 6
+  p.send({ type: 'plan', words: Float64Array.from(words) })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(40)
+  p.send({ type: 'stop', seq: 2 })
+  p.render(100)
+  posted = []
+  p.render(300)
+  assert.ok(posted.some(({ peaks }) => peaks[0] > 0.2))
+  p.render(2000)
+  posted = []
+  p.render(400)
+  assert.deepEqual(posted, [])
+})
+
 test('seek reports the new position while stopped', () => {
   const p = loaded()
   p.send({ type: 'seek', at: 0.25, seq: 3 })

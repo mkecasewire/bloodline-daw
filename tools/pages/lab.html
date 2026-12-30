@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab · Bloodline</title>
+<link rel="icon" href="data:,">
+<!-- After `node tools/build.mjs`, serve the repository's folder and open tools/pages/lab.html. -->
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 16px;
+    background: #d6d7d8; color: #161616; font: 16px/1.4 system-ui, sans-serif }
+  main { width: min(100%, 640px); background: #f6f7f7; border: 1px solid #929598; padding: clamp(16px, 5vw, 32px) }
+  h1 { margin: 0 0 24px; font-size: 24px; letter-spacing: -0.03em }
+  h1 span { font-weight: 400; color: #56595c }
+  form { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px }
+  label { display: grid; gap: 4px; font-size: 14px; color: #424548 }
+  button, select, input { font: inherit; width: 100%; border: 1px solid #85898e; border-radius: 4px; padding: 8px; background: white }
+  :focus-visible { outline: 3px solid #2457a6; outline-offset: 3px }
+  .buttons { display: flex; gap: 12px; margin-top: 24px }
+  button { border-color: #2457a6; background: #2457a6; color: white; font-weight: 600; cursor: pointer }
+  button + button { background: white; color: #2457a6 }
+  button:disabled { opacity: 0.5; cursor: default }
+  progress { width: 100%; margin-top: 16px; accent-color: #2457a6 }
+  #status { margin: 8px 0 0; min-height: 1.4em; color: #424548; font-size: 14px }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bloodline <span>/ Lab</span></h1>
+  <form id="settings">
+    <label>Part <select name="part"></select></label>
+    <label>Style <select name="style"></select></label>
+    <label>Key <select name="tonic"></select></label>
+    <label>Mode <select name="mode"></select></label>
+    <label>Bars <input name="bars" type="number" min="1" max="16" value="4" required></label>
+    <label>Tempo (bpm) <input name="bpm" type="number" min="20" max="400" step="any" value="120" required></label>
+    <label>Density (%) <input name="density" type="number" min="0" max="100" value="65" required></label>
+    <label>Complexity (%) <input name="complexity" type="number" min="0" max="100" value="50" required></label>
+    <label>Seed <input name="seed" type="number" min="0" max="4294967295" value="1" required></label>
+  </form>
+  <div class="buttons">
+    <button id="play" form="settings" disabled>Play</button>
+    <button id="stop" type="button" disabled>Stop</button>
+  </div>
+  <progress id="progress" value="0" aria-label="Making the audio"></progress>
+  <p id="status" role="status">Loading…</p>
+</main>
+<script type="module">
+  import { loadLab, makePart, MODES, PARTS, styleNames } from '../../dist/lab.js'
+  import { instantiate } from '../../dist/wasm.js'
+
+  const get = (id) => document.getElementById(id)
+  const form = get('settings')
+  const fill = (name, texts, values = texts) => form.elements[name].append(...texts.map((text, i) => new Option(text, values[i])))
+  const tell = (text) => { get('status').textContent = text }
+  let context, source, control
+
+  function stop() {
+    control?.abort()
+    source?.stop()
+    control = source = undefined
+    get('stop').disabled = true
+    get('progress').value = 0
+  }
+
+  get('stop').onclick = () => {
+    stop()
+    tell('Stopped')
+  }
+
+  form.onsubmit = async (event) => {
+    event.preventDefault()
+    stop()
+    const mine = control = new AbortController()
+    get('stop').disabled = false
+    tell('Making the audio…')
+    try {
+      context ??= new AudioContext()
+      await context.resume()
+      const { part, mode, ...numbers } = Object.fromEntries(new FormData(form))
+      for (const key in numbers) numbers[key] = Number(numbers[key])
+      const started = performance.now()
+      const made = await makePart({ part, mode, ...numbers, rate: context.sampleRate }, {
+        signal: mine.signal,
+        onProgress: (done) => { get('progress').value = done },
+      })
+      const buffer = new AudioBuffer({ numberOfChannels: 2, length: made.channels[0].length, sampleRate: made.rate })
+      made.channels.forEach((data, i) => buffer.copyToChannel(data, i))
+      source = new AudioBufferSourceNode(context, { buffer, loop: true })
+      source.connect(context.destination)
+      source.start()
+      tell(`${made.name}: ${buffer.duration.toFixed(2)} s, made in ${((performance.now() - started) / 1000).toFixed(2)} s`)
+    } catch (error) {
+      if (mine.signal.aborted) return
+      stop()
+      tell(error.message)
+    }
+  }
+
+  try {
+    fill('part', PARTS)
+    fill('mode', MODES)
+    fill('tonic', ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'], [...Array(12).keys()])
+    const names = styleNames(instantiate(await WebAssembly.compile(await loadLab())))
+    fill('style', names, [...names.keys()])
+    get('play').disabled = false
+    tell('Ready')
+  } catch (error) {
+    tell(error.message)
+  }
+</script>
+</body>
+</html>
