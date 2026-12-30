@@ -1,0 +1,53 @@
+namespace app;
+
+priv const TWO_KEYS: str = "[{\"path\":\"Keys/b.sfz\",\"text\":\"<region> hikey=59 sample=low.wav ampeg_dynamic=1\\n<region> lokey=60 sample=high.wav\"}]"
+
+priv fn add_tone(mut m: Model, frames: u64) -> u32 {
+    let id = m.song.begin_sample("Keys: tone", 8000.0, 1, frames) ?? 0
+    assert m.song.feed_sample(id, Vec.filled<f32>(frames, 0.5), [])
+    id
+}
+
+test "an SFZ instrument gets a track in one undo step and hides its recordings" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0) && m.menu is .Sampled
+    assert m.effects[m.effects.len() - 1].0 == 178
+    assert m.sampled_needs().contains("Keys/low.wav") && m.sampled_needs().contains("Keys/high.wav")
+    let a = add_tone(mut m, 4000)
+    let b = add_tone(mut m, 4100)
+    let none = [0.0f64, -1.0, -1.0, 0.0, -1.0, -1.0]
+    assert m.add_sampled([a, b], none) && m.menu is .None && m.sampled_needs().is_empty()
+    let t = m.song.project().tracks[0].clone()
+    assert t.name == "b" && t.instrument is .Some(d) && d.kind == catalog.SAMPLED && d.samples == [a, b]
+    m.list_files()
+    assert m.files.is_empty()
+    m.remove_unused()
+    assert m.song.samples().len() == 2
+    // The next sound takes the place of this one, because its panel is open.
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0) && m.add_sampled([a, 0], none)
+    assert m.notice.contains("1 recording was not found") && m.song.project().tracks.len() == 1
+    assert m.song.undo() && m.song.project().tracks[0].instrument is .Some(old) && old.samples == [a, b]
+    assert m.song.undo() && m.song.project().tracks.is_empty()
+}
+
+priv fn refuse_sampled(mut m: Model, ids: [u32], about: [f64]) {
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0)
+    assert !m.add_sampled(ids, about) && m.sampled_needs().is_empty()
+}
+
+test "a sound that was cancelled or does not fit changes nothing" {
+    let m = Model.new(1440.0, 900.0)
+    let before = m.song.save()
+    assert !m.add_sampled([], []) && !m.open_sampled(0, "a.sf2", [1, 2, 3], 9) && !m.open_sampled(1, "x", [91], 0)
+    assert m.menu is .None
+    let nan = std.f64.NAN
+    // Both recordings missing, lists of the wrong length, a rate that is no number, and samples the song does not have.
+    refuse_sampled(mut m, [0, 0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    refuse_sampled(mut m, [1], [])
+    refuse_sampled(mut m, [98, 99], [nan, 0.0, 0.0, 0.0, 0.0, 0.0])
+    refuse_sampled(mut m, [98, 99], [8000.0, 0.0, 0.0, 8000.0, 0.0, 0.0])
+    assert m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0)
+
+    on(mut m, .Escape, ui.Cmds.new())
+    assert m.menu is .None && m.sampled_needs().is_empty() && m.song.save() == before
+}

@@ -61,8 +61,10 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_drag(passed)
     m.scroll_notes(passed)
     m.list_files()
+    m.place_builtins()
     m.list_grid()
     m.sync_notes()
+    m.tick_moves()
     m.sync_autos()
     m.check_tracks()
     if !m.clock.playing { return }

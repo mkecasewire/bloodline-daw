@@ -1,0 +1,161 @@
+/// Drives the list of built-in sounds with a pointer, keys and the wheel, in the place of the host.
+namespace app;
+
+priv fn row(n: f64) -> f64 { RULER_Y + RULER_H + 34.0 + 24.0 * n + 12.0 }
+
+// The next thing the host has to make for a wish, handed over as a sample of `seconds`.
+priv fn hand_over(mut r: Rig, wish: u32, seconds: f64) -> u32 {
+    let n = (seconds * 8000.0).to_u64()
+    let data: Vec<f32> = [0.25f32 for _ in 0..n]
+    let id = r.m.song.begin_sample("made", 8000.0, 1, n) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.builtin_made(wish, id)
+    id
+}
+
+priv fn host_asked(mut r: Rig, effect: u32) -> Vec<f64> {
+    let out = [x.1 for x in r.m.effects if x.0 == effect]
+    r.m.effects.clear()
+    out
+}
+
+priv fn look_for(mut r: Rig, text: str) {
+    let change = ui.TextField {}
+    change.set(text)
+    r.m.filter = move change
+    r.m.list_builtin()
+    r.redraw()
+}
+
+test "groups open and close, the filter finds by name and tag, and the wheel scrolls" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    assert r.m.builtin.rows.len() == 14 && r.controls("Kicks").len() == 1
+    r.click(0, 60.0, row(0.0))
+    assert r.m.builtin.rows.len() == 21 && r.controls("Round Kick").len() == 1
+    assert r.m.wheel(20.0, row(3.0), 0.0, 50.0, 0) && r.m.builtin.top == if r.m.files_h() >= 21.0 * 24.0 { 0 } else { 2 }
+    r.m.builtin.top = 0
+    r.redraw()
+    r.click(0, 60.0, row(0.0))
+    assert r.m.builtin.rows.len() == 14
+    look_for(mut r, "acid")
+    assert r.m.builtin.rows == [.Group { index: 6 }, .Sound { index: 41 }]
+    look_for(mut r, "nothing like it")
+    assert r.m.builtin.rows.is_empty()
+    r.press_button("Project audio")
+    assert !r.m.builtin.shown && r.m.preview.sound.is_none()
+}
+
+test "a sound is heard by click and arrow, and a loop follows the tempo and the key" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "undertow bass")
+    r.click(0, 60.0, row(1.0))
+    assert r.m.preview.sound.is_some() && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert host_asked(mut r, 75).len() == 1 && r.m.preview.playing
+    assert r.m.builtin_request(0).contains("Undertow Bass, 120 BPM, F minor") && r.m.builtin_request(0).contains("\"semitones\":0")
+    // A new key and a new tempo each make the playing loop again.
+    r.press_button("Key of the loops")
+    r.press_button("C")
+    assert host_asked(mut r, 75).len() == 1 && r.m.builtin_request(0).contains("C minor") && r.m.builtin_request(0).contains("\"semitones\":-5")
+    r.click(0, 60.0, row(1.0))
+    r.press_button("Stop preview")
+    assert host_asked(mut r, 76).len() == 1 && !r.m.preview.playing
+    r.press_button("Auto")
+    look_for(mut r, "undertow")
+    r.key(0, 63233.0)
+    assert host_asked(mut r, 75).len() == 0
+    r.click(0, 60.0, row(1.0))
+    r.key(0, 63233.0)
+    r.key(0, 63233.0)
+    assert host_asked(mut r, 75).len() >= 2
+    // Drums have no key, and Enter places.
+    look_for(mut r, "undertow drums")
+    r.click(0, 60.0, row(1.0))
+    assert !r.m.builtin_request(0).contains("minor") && r.m.builtin_request(0).contains("\"semitones\":0")
+    r.key(0, 13.0)
+    assert host_asked(mut r, 77) == [1.0]
+}
+
+test "a dropped sound lands when it is made, after the drag under way" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "harbour drums")
+    r.drag(0, (60.0, row(1.0)), (TIMELINE_X + 24.0 * 16.0, LANES_Y + 40.0))
+    assert host_asked(mut r, 77) == [1.0] && r.m.song.project().clips.len() == 3
+    assert r.m.builtin_request(1).contains("120 BPM")
+    // Another drag is not disturbed.
+    r.press(0, 60.0, row(1.0))
+    r.move_to(0, 90.0, row(6.0))
+    let id = hand_over(mut r, 1, 4.0)
+    assert r.m.song.project().clips.len() == 3
+    r.lift(0, 90.0, row(6.0))
+    let c = r.m.song.project().clips[3]
+    assert c.sample == id && c.start == 16.0 && c.track == r.m.song.project().tracks[0].id
+    assert r.m.song.undo() && r.m.song.project().clips.len() == 3
+}
+
+test "a tempo changed while a loop waits makes it again" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "harbour drums")
+    r.drag(0, (60.0, row(1.0)), (TIMELINE_X + 24.0 * 16.0, LANES_Y + 40.0))
+    r.m.menu = .Keys
+    let old = hand_over(mut r, 1, 4.0)
+    assert r.m.song.set_bpm(90.0)
+    r.m.menu = .None
+    r.m.effects.clear()
+    r.redraw()
+    assert r.m.song.sample(old).is_none() && r.m.song.project().clips.len() == 3
+    assert host_asked(mut r, 77) == [1.0] && r.m.builtin_request(1).contains("90 BPM")
+    let new = hand_over(mut r, 1, 5.333)
+    let c = r.m.song.project().clips[3]
+    assert c.sample == new && c.start == 16.0 && r.m.builtin.wishes.is_empty() && r.m.builtin_request(1) == ""
+    assert r.m.song.undo() && r.m.song.project().clips.len() == 3
+}
+
+test "ten sounds in quick succession land in order, each where it was dropped" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "kick")
+    for i in 0..10 { r.drag(0, (60.0, row(1.0)), (TIMELINE_X + 24.0 * (16.0 + 2.0 * i.to_f64()), LANES_Y + 40.0)) }
+    let wishes = host_asked(mut r, 77)
+    assert wishes.len() == 10 && r.m.song.project().clips.len() == 3
+    // The later ones wait for the first.
+    let id = hand_over(mut r, 1, 0.5)
+    for i in 2..11u32 { assert r.m.builtin_made(i, id) }
+    let starts = [c.start for c in r.m.song.project().clips if c.sample == id]
+    assert starts == [16.0 + 2.0 * i.to_f64() for i in 0..10]
+    assert !r.m.builtin_made(1, id)
+}
+
+test "a sound goes to a cell of the launcher, and a new song forgets what was asked for" {
+    let r = Rig.new()
+    r.press_button("Sounds")
+    look_for(mut r, "harbour drums")
+    r.m.launch.open = true
+    r.redraw()
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 36.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    assert host_asked(mut r, 77) == [1.0]
+    hand_over(mut r, 1, 4.0)
+    assert r.m.song.project().cells.len() == 1 && r.m.song.project().rows.len() == 1
+    r.m.add_builtin(60)
+    assert r.m.builtin.wishes.len() == 1
+    let empty = session.Session.new().save()
+    assert r.m.load(empty) && r.m.builtin.wishes.is_empty() && r.m.builtin_request(2) == ""
+}
+
+test "a sound dragged onto a drum pad plays from it" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Drums") ?? 0
+    let drums = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    r.m.dock = .Some(Dock { track, device: drums, instrument: true })
+    r.press_button("Sounds")
+    look_for(mut r, "rim")
+    // The third pad.
+    r.drag(0, (60.0, row(1.0)), (8.0 + 2.5 * PAD_W, r.m.h - STATUS_H - r.m.dock_h() + 1.0 + TABS_H + PAD_TOP + 0.5 * PAD_H))
+    assert host_asked(mut r, 77) == [1.0]
+    let id = hand_over(mut r, 1, 0.5)
+    assert r.m.song.device(drums) is .Some(d) && d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == id
+    assert r.m.song.project().clips.is_empty()
+}
