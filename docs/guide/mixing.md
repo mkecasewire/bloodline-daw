@@ -230,6 +230,7 @@ In a narrow window some of the numbers are left out.
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Step effect** | Draw a pattern of steps that chops the sound, or moves its filter, side, pitch or echo. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Echo** | Tape-style stereo echo with ping-pong, age, ducking, blur, reverse and freeze. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |

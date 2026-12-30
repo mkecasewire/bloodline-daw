@@ -19,6 +19,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **See the sound in more plugins.** Windows of plugins whose analyser stood still now show what they hear. This needs the newest companion.
   On Windows, **Space** plays and pauses the song from a plugin's window too. While its window is open, a plugin stays with the playhead, also right after you turned a knob.
   Read more in [VST3 plugins](plugins.md).
+- **Add warm, moving echoes to any track.** The effect **Echo** gives you stereo and ping-pong echoes synced to the tempo, with tape
+  age, ducking, blur, reverse and freeze. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

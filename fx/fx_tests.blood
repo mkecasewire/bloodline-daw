@@ -119,6 +119,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
         catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
+        catalog.ECHO => [(catalog.ECHO_TIME_L, 13.0), (catalog.ECHO_TIME_R, 19.0), (catalog.ECHO_FEEDBACK, 75.0), (catalog.ECHO_AGE, 40.0), (catalog.ECHO_MIX, 50.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.SPACE => [(SPACE_DECAY, 3.0), (SPACE_SHIMMER, 60.0), (SPACE_LOW_CUT, 20.0), (SPACE_EARLY, 60.0), (SPACE_MOVEMENT, 80.0), (SPACE_MIX, 60.0)]
         catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
@@ -173,6 +174,7 @@ test "the kinds and their parameters keep their numbers" {
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
+        "23 Echo: Time left ms, Time right ms, Sync, Note L, Note R, Feedback %, Bounce, Age %, Duck %, Mix %, Low cut Hz, High cut Hz, Blur %, Reverse, Freeze, Change, Wow %, Flutter %, Soften %, Noise %, Saturation %",
         "24 Space: Decay s, Size %, Pre-delay ms, Shimmer %, Pitch, Freeze, Tail, Tail length ms, Damp highs %, Mix %, Damp lows %, Low cut Hz, Early sound %, Density %, Movement %, Delay in, Duck %, Add sound",
         "25 Pitch and harmony: Voice 1 st, Level 1 %, Voice 2 st, Level 2 %, In key, Steps 1, Steps 2, Key, Scale, Keep natural, Double %, Smooth, Fine 1 cents, Fine 2 cents, Pan 1 %, Pan 2 %, Delay 1 ms, Delay 2 ms, Mix %",
         "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",

@@ -50,6 +50,8 @@ pub const WARMTH: u32 = 31
 pub const FILTER: u32 = 22
 /// Strings, tubes, plates and bars that ring with the sound.
 pub const RESONATORS: u32 = 27
+/// Echo with tape age, ducking, blur, reverse and freeze.
+pub const ECHO: u32 = 23
 /// Reverb for huge, shimmering and frozen places.
 pub const SPACE: u32 = 24
 /// Two voices at other pitches beside the sound.
@@ -77,11 +79,11 @@ pub const STEP_FX: u32 = 30
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = 37
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 37] = [
+pub const EFFECTS: [u32; 38] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, ECHO, SPACE,
     PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
     GRAINS, DISTORTION, ROTARY, SPECTRAL,
     VOWEL, CLIPPER,
@@ -167,6 +169,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ROOM => .Some("Room")
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
+        ECHO => .Some("Echo")
         FILTER => .Some("Filter")
         RESONATORS => .Some("Resonators")
         SPACE => .Some("Space")
@@ -235,6 +238,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ROOM => room_param(index)
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
+        ECHO => echo_param(index)
         FILTER => filter_param(index)
         RESONATORS => resonators_param(index)
         SPACE => space_param(index)
