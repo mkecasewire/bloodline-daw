@@ -1,2 +1,166 @@
 /// Turns notes into audio away from the audio thread. Builds `lab.wasm`.
 namespace lab
+
+/// The longest audio, in seconds and in frames.
+pub const MAX_SECONDS: f64 = 300.0
+/// The longest audio in frames, whatever the rate.
+pub const MAX_FRAMES: u64 = 14_400_000
+priv const MAX_NOTES: u64 = 100_000
+/// Notes still ringing this long after the end are faded out.
+priv const MAX_TAIL_S: f64 = 10.0
+/// Louder audio is turned down to this peak, about -1 dBFS.
+priv const PEAK: f32 = 0.89
+
+/// When and how fast to play, and for how many quarter notes.
+@derive(Copy)
+pub struct Timing {
+    pub rate: f64
+    pub bpm: f64
+    pub beats: f64
+}
+
+/// Frames that last exactly the beats asked for, or .None for a tempo, rate or length out of range.
+pub fn Timing.frames(t: Timing) -> Option<u64> {
+    if !(t.rate >= 8000.0 && t.rate <= 192_000.0 && t.bpm >= 20.0 && t.bpm <= 400.0) { return .None }
+    if !(t.beats > 0.0 && t.beats * 60.0 / t.bpm <= MAX_SECONDS) { return .None }
+    let n = t.frame(t.beats)
+    if n == 0 || n > MAX_FRAMES { return .None }
+    .Some(n)
+}
+
+priv fn Timing.frame(t: Timing, beat: f64) -> u64 { std.f64.round(beat * 60.0 / t.bpm * t.rate).to_u64() }
+
+/// A key pressed, or let go when the velocity is negative.
+@derive(Copy)
+priv struct Event {
+    at: u64
+    pitch: u32
+    velocity: f64
+}
+
+/// One loop being made. What rings past its end is added to its start.
+pub struct Job {
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+    priv events: Vec<Event>
+    /// The next event to play.
+    priv next: u64 = 0
+    priv at: u64 = 0
+    /// Where a tail that never ends is faded out.
+    priv limit: u64
+    priv done: bool = false
+    /// The synth, or empty for drums.
+    priv synths: Vec<synth.Instrument>
+    priv hits: Vec<Hit>
+}
+
+/// Plays notes on the synth with a value for each of its parameters. .None if anything is out of range.
+pub fn synth_job(notes: [patterns.Note], timing: Timing, settings: [f64]) -> Option<Job> {
+    let .Some(frames) = timing.frames() else { return .None }
+    if settings.len() != synth.params(synth.SYNTH).len() { return .None }
+    let .Some(player) = synth.Instrument.new(synth.SYNTH, timing.rate.to_f32()) else { return .None }
+    for i in 0..settings.len() {
+        if !player.set(i.to_u32(), settings[i]) { return .None }
+    }
+    let .Some(events) = schedule(notes, timing, frames) else { return .None }
+    let synths: Vec<synth.Instrument> = []
+    synths.push(move player)
+    .Some(Job.new(frames, timing.rate, move events, move synths, []))
+}
+
+/// Plays notes on the built-in drums. .None if the timing or a note is out of range.
+pub fn drum_job(notes: [patterns.Note], timing: Timing) -> Option<Job> {
+    let .Some(frames) = timing.frames() else { return .None }
+    let .Some(events) = schedule(notes, timing, frames) else { return .None }
+    .Some(Job.new(frames, timing.rate, move events, [], drum_kit(timing.rate)))
+}
+
+priv fn Job.new(frames: u64, rate: f64, move events: Vec<Event>, move synths: Vec<synth.Instrument>, move hits: Vec<Hit>) -> Job {
+    Job {
+        left: Vec.filled(frames, 0.0)
+        right: Vec.filled(frames, 0.0)
+        events: move events
+        limit: frames + (MAX_TAIL_S * rate).to_u64()
+        synths: move synths
+        hits: move hits
+    }
+}
+
+/// Presses and releases in playing order. A note ends at the loop's end or when its key is pressed again.
+priv fn schedule(notes: [patterns.Note], timing: Timing, frames: u64) -> Option<Vec<Event>> {
+    if notes.len() > MAX_NOTES { return .None }
+    let presses: Vec<(u64, u64, u32, f64)> = []
+    for n in notes {
+        if !(n.start >= 0.0 && n.start < timing.beats && n.length > 0.0) { return .None }
+        if n.pitch < 0 || n.pitch > 127 || !(n.velocity >= 0.0 && n.velocity <= 1.0) { return .None }
+        if n.mute { continue }
+        let from = std.num.min(timing.frame(n.start), frames - 1)
+        let to = timing.frame(std.f64.min(n.start + n.length, timing.beats))
+        presses.push((from, std.num.max(from + 1, to), n.pitch.to_u32(), n.velocity))
+    }
+    presses.sort_by_key({ p => p.0 })
+    let events: Vec<Event> = Vec.with_capacity(presses.len() * 2)
+    // Backwards, to know when each key is pressed next.
+    let pressed: [u64; 128] = [frames; 128]
+    for k in 0..presses.len() {
+        let (from, to, pitch, velocity) = presses[presses.len() - 1 - k]
+        let end = std.num.min(to, pressed[pitch.to_u64()])
+        if end <= from { continue }
+        pressed[pitch.to_u64()] = from
+        events.push(Event { at: from, pitch, velocity })
+        events.push(Event { at: end, pitch, velocity: -1.0 })
+    }
+    // Releases first, so that a key can be pressed again at once.
+    events.sort_by_key({ e => e.at * 2 + if e.velocity < 0.0 { 0 } else { 1 } })
+    .Some(move events)
+}
+
+/// Makes up to `frames` more frames. The part done, 1 at the end.
+pub fn Job.run(mut j: Job, frames: u32) -> f64 {
+    let stop = j.at + frames.to_u64()
+    let n = j.left.len()
+    while !j.done && j.at < stop {
+        while j.next < j.events.len() && j.events[j.next].at <= j.at {
+            j.play(j.events[j.next])
+            j.next += 1
+        }
+        if j.at >= n && !j.synths.any({ s => s.active() }) {
+            j.finish()
+            break
+        }
+        if j.at == j.limit { for s in mut j.synths { s.silence() } }
+        let to = std.num.min(stop, j.at + synth.MAX_BLOCK)
+        if j.next < j.events.len() { to = std.num.min(to, j.events[j.next].at) }
+        if j.at < j.limit { to = std.num.min(to, j.limit) }
+        let from = j.at % n
+        let end = std.num.min(n, from + to - j.at)
+        for s in mut j.synths { s.render(mut j.left[from..end], mut j.right[from..end], [], []) }
+        j.at += end - from
+    }
+    // The tail is short work, so it counts as almost done.
+    if j.done { 1.0 } else { std.f64.min(0.99, j.at.to_f64() / n.to_f64()) }
+}
+
+priv fn Job.play(mut j: Job, e: Event) {
+    for s in mut j.synths {
+        if e.velocity < 0.0 { s.note_off(e.pitch) } else { s.note_on(e.pitch, e.velocity) }
+    }
+    if e.velocity < 0.0 { return }
+    for h in j.hits {
+        if h.pitch == e.pitch { add_hit(h, e.at, e.velocity, mut j.left, mut j.right) }
+    }
+}
+
+priv fn Job.finish(mut j: Job) {
+    let peak: f32 = 0.0
+    for x in j.left { peak = std.num.max(peak, x.abs()) }
+    for x in j.right { peak = std.num.max(peak, x.abs()) }
+    if peak > PEAK {
+        for x in mut j.left { x *= PEAK / peak }
+        for x in mut j.right { x *= PEAK / peak }
+    }
+    j.done = true
+}
+
+/// Whether the audio is complete.
+pub fn Job.ready(j: Job) -> bool { j.done }

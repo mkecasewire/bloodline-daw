@@ -1,0 +1,114 @@
+/// Finds the bars.
+namespace beats
+
+/// What it costs, in standard deviations, when a bar is cut short or a beat is added.
+priv const BROKEN_BAR: f64 = 8.0
+
+priv struct Bars { length: u32, place: Vec<u32> }
+
+// Chooses the bar length whose first beats stand out most from the rest.
+priv fn find_bars(ear: Ear, found: Found, hints: Hints) -> Bars {
+    let accents = accents_of(ear, found)
+    let forced: Vec<bool> = []
+    for t in found.times {
+        let first = false
+        for s in hints.set { if s.first && s.time == t { first = true } }
+        forced.push(first)
+    }
+    let best = Bars { length: 4, place: [] }
+    let best_score = std.f64.NEG_INFINITY
+    for length in [4u32, 3, 6] {
+        if hints.beats_per_bar != 0 && hints.beats_per_bar != length { continue }
+        let place: Vec<u32> = []
+        for s in found.stretches {
+            place_beats(accents[s.from..s.from + s.count], forced[s.from..s.from + s.count], length, mut place)
+        }
+        let sum = 0.0
+        let firsts = 0.0f64
+        for i in 0..place.len() { if place[i] == 0 { sum += accents[i]; firsts += 1.0 } }
+        // Four in a bar is the usual answer when the others are no better.
+        let score = sum / std.f64.sqrt(std.f64.max(firsts, 1.0)) * (if length == 4 { 1.1 } else { 1.0 })
+        if score > best_score {
+            best_score = score
+            best = Bars { length, place: move place }
+        }
+    }
+    best
+}
+
+// How much each beat sounds like the first of a bar, in standard deviations: low hits and changes of harmony.
+priv fn accents_of(ear: Ear, found: Found) -> Vec<f64> {
+    let low: Vec<f64> = []
+    let change: Vec<f64> = []
+    let blocks = ear.chroma.len() / 12
+    let before: [f64; 12] = [0.0; 12]
+    for i in 0..found.frames.len() {
+        let f = found.frames[i]
+        low.push(near(ear.low, f).to_f64())
+        let step = if i + 1 < found.frames.len() { std.num.min(found.frames[i + 1] - f, LONG) } else { 40 }
+        let now: [f64; 12] = [0.0; 12]
+        let from = f / BLOCK + 1
+        for b in from..std.num.min(std.num.max(from + 1, (f + step) / BLOCK), blocks) {
+            for k in 0..12u64 { now[k] += ear.chroma[12 * b + k].to_f64() }
+        }
+        let dot = 0.0
+        let a = 1e-12
+        let c = 1e-12
+        for k in 0..12u64 { dot += now[k] * before[k]; a += now[k] * now[k]; c += before[k] * before[k] }
+        change.push(if i == 0 { 0.0 } else { 1.0 - dot / std.f64.sqrt(a * c) })
+        before = now
+    }
+    standardise(mut low, 0.05)
+    standardise(mut change, 0.02)
+    for i in 0..low.len() { low[i] += change[i] }
+    low
+}
+
+priv fn standardise(mut x: Vec<f64>, least: f64) {
+    let n = std.num.max(x.len(), 1).to_f64()
+    let mean = 0.0
+    for v in x { mean += v / n }
+    let spread = 0.0
+    for v in x { spread += (v - mean) * (v - mean) / n }
+    let by = std.f64.max(std.f64.sqrt(spread), least)
+    for i in 0..x.len() { x[i] = std.f64.min((x[i] - mean) / by, 3.0) }
+}
+
+// The best places for one stretch, by dynamic programming: bars of one length, broken only for a good reason.
+priv fn place_beats(accents: [f64], forced: [bool], length: u32, mut out: Vec<u32>) {
+    let n = accents.len()
+    let m = length.to_u64()
+    if n == 0 { return }
+    let score: Vec<f64> = Vec.filled(n * m, 0.0)
+    let back: Vec<u8> = Vec.filled(n * m, 0u8)
+    for i in 0..n {
+        let top: u64 = 0
+        if i > 0 { for q in 1..m { if score[(i - 1) * m + q] > score[(i - 1) * m + top] { top = q } } }
+        for p in 0..m {
+            let own = if forced[i] { if p == 0 { 1e6 } else { 0.0 } } else if p == 0 { accents[i] } else { 0.0 }
+            if i == 0 { score[p] = own; continue }
+            let q = (p + m - 1) % m
+            let on = score[(i - 1) * m + q]
+            let cut = score[(i - 1) * m + top] - BROKEN_BAR
+            let broken = p == 0 && cut > on
+            score[i * m + p] = own + (if broken { cut } else { on })
+            back[i * m + p] = (if broken { top } else { q }).to_u8()
+        }
+    }
+    let p: u64 = 0
+    for q in 1..m { if score[(n - 1) * m + q] > score[(n - 1) * m + p] { p = q } }
+    let start = out.len()
+    for i in 0..n {
+        out.push(p.to_u32())
+        p = back[(n - 1 - i) * m + p].to_u64()
+    }
+    let a = start
+    let b = out.len() - 1
+    while a < b {
+        let keep = out[a]
+        out[a] = out[b]
+        out[b] = keep
+        a += 1
+        b -= 1
+    }
+}

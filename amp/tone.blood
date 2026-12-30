@@ -1,0 +1,67 @@
+/// Bass, middle and treble controls that act on each other, as in the usual passive circuit of guitar amplifiers.
+namespace amp
+
+/// The parts of the circuit in ohms and farads.
+@derive(Copy)
+priv struct Parts {
+    r1: f64
+    r2: f64
+    r3: f64
+    r4: f64
+    c1: f64
+    c2: f64
+    c3: f64
+}
+
+/// The circuit's response as polynomials in s, from s^0 to s^3. This is the analysis by Yeh and Smith, "Discretization
+/// of the '59 Fender Bassman Tone Stack", DAFx 2006, equation 1. `l`, `m` and `t` are the pots from 0 to 1.
+priv fn tone_circuit(p: Parts, l: f64, m: f64, t: f64) -> ([f64; 4], [f64; 4]) {
+    let Parts { r1, r2, r3, r4, c1, c2, c3 } = p
+    let c = c1 * c2 * c3
+    let rr = r3 * r3
+    let b1 = t * c1 * r1 + m * c3 * r3 + l * (c1 + c2) * r2 + (c1 + c2) * r3
+    let b2 = t * (c1 * c2 + c1 * c3) * r1 * r4 - m * m * (c1 * c3 + c2 * c3) * rr
+        + m * (c1 * c3 * r1 * r3 + (c1 * c3 + c2 * c3) * rr)
+        + l * (c1 * c2 * r1 * r2 + (c1 * c2 + c1 * c3) * r2 * r4) + l * m * (c1 * c3 + c2 * c3) * r2 * r3
+        + (c1 * c2 * r1 * r3 + (c1 * c2 + c1 * c3) * r3 * r4)
+    let b3 = l * m * c * (r1 + r4) * r2 * r3 + (m - m * m) * c * (r1 + r4) * rr
+        + t * (1.0 - m) * c * r1 * r3 * r4 + t * l * c * r1 * r2 * r4
+    let a1 = c1 * r1 + (c1 + c2) * r3 + (c2 + c3) * r4 + m * c3 * r3 + l * (c1 + c2) * r2
+    let a2 = m * (c1 * c3 * r1 * r3 - c2 * c3 * r3 * r4 + (c1 * c3 + c2 * c3) * rr)
+        + l * m * (c1 * c3 + c2 * c3) * r2 * r3 - m * m * (c1 * c3 + c2 * c3) * rr
+        + l * ((c1 * c2 + c1 * c3 + c2 * c3) * r2 * r4 + c1 * c2 * r1 * r2)
+        + ((c1 * c2 + c1 * c3) * r1 * r4 + (c1 * c2 + c1 * c3 + c2 * c3) * r3 * r4 + c1 * c2 * r1 * r3)
+    let a3 = l * m * c * (r1 + r4) * r2 * r3 - m * m * c * (r1 + r4) * rr
+        + m * c * ((r1 + r4) * rr - r1 * r3 * r4) + l * c * r1 * r2 * r4 + c * r1 * r3 * r4
+    ([0.0, b1, b2, b3], [1.0, a1, a2, a3])
+}
+
+/// The bass control is a pot with a logarithmic track, as in the paper.
+priv fn bass_track(share: f64) -> f64 { std.f64.exp(3.4 * (share - 1.0)) }
+
+/// The bilinear transform of a third-order filter: b0 to b3, then a1 to a3 for a0 = 1.
+priv fn digital(circuit: ([f64; 4], [f64; 4]), rate: f64) -> [f64; 7] {
+    let c = 2.0 * rate
+    let (b0, b1, b2, b3) = expand(circuit.0, c)
+    let (a0, a1, a2, a3) = expand(circuit.1, c)
+    [b0 / a0, b1 / a0, b2 / a0, b3 / a0, a1 / a0, a2 / a0, a3 / a0]
+}
+
+/// The polynomial with s = c (1 - z) / (1 + z), times (1 + z)^3, by powers of z (one frame of delay).
+priv fn expand(p: [f64; 4], c: f64) -> (f64, f64, f64, f64) {
+    let q0 = p[0]
+    let q1 = p[1] * c
+    let q2 = p[2] * c * c
+    let q3 = p[3] * c * c * c
+    (q0 + q1 + q2 + q3, 3.0 * q0 + q1 - q2 - 3.0 * q3, 3.0 * q0 - q1 - q2 + 3.0 * q3, q0 - q1 + q2 - q3)
+}
+
+/// One sample of both channels through the filter.
+@inline
+priv fn tone_step(c: [simd<f64, 2>; 7], mut z: [simd<f64, 2>; 3], x: simd<f64, 2>) -> simd<f64, 2> {
+    let y = c[0] * x + z[0]
+    z[0] = c[1] * x - c[4] * y + z[1]
+    z[1] = c[2] * x - c[5] * y + z[2]
+    z[2] = c[3] * x - c[6] * y
+    y
+}

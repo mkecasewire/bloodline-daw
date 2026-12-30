@@ -1354,3 +1354,64 @@ test "a Live set replaces the project once its audio is there" {
     if r.m.live is .Some(x) { assert x.set.left_out[0].contains("clap.wav") }
     r.redraw()
 }
+
+priv fn Rig.press_button(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+test "file player selects by click and arrow, previews independently, and Enter still places" {
+    let r = Rig.new()
+    let other = sample(mut r.m, "Bass", 1.0)
+    r.redraw()
+    r.click(0, 50.0, file(0.0))
+    assert r.m.preview.sample == other && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.preview.playing && r.m.effects[0] == (20, other.to_f64())
+    r.press_button("Stop preview")
+    assert !r.m.preview.playing && r.m.effects[1].0 == 21
+    r.press_button("Auto")
+    assert r.m.preview.auto
+    r.click(0, 50.0, file(1.0))
+    assert r.m.preview.sample == 1 && r.m.preview.playing
+    r.key(0, 63232.0)
+    assert r.m.preview.sample == other && r.m.preview.playing
+    r.key(0, 63233.0)
+    assert r.m.preview.sample == 1
+    r.key(0, 63232.0)
+    let n = r.m.song.project().clips.len()
+    r.key(0, 13.0)
+    assert r.m.song.project().clips.len() == n + 1
+    assert r.m.song.project().clips[n].sample == other
+    r.click(0, at(1.0), strip(0.0))
+    assert r.m.preview.sample == 1 && !r.m.preview.playing
+    r.press_button("Play preview")
+    r.key(0, 32.0)
+    assert r.m.clock.playing && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.clock.playing && r.m.preview.playing
+    let (x, y, w, h) = r.control("Preview volume")
+    r.click(0, x + w / 4.0, y + h / 2.0)
+    assert r.m.preview.gain < 0.5 && r.m.song.project().master_gain == 1.0
+}
+
+test "removing unused files asks first and protects the song and its history" {
+    let r = Rig.new()
+    let keep = sample(mut r.m, "History", 1.0)
+    let remove = sample(mut r.m, "Discard", 1.0)
+    let clip = r.m.song.add_clip(1, keep, 30.0) ?? 0
+    assert r.m.song.delete_clips([clip])
+    r.redraw()
+    r.click(0, 40.0, file(0.0))
+    assert r.m.preview.sample == remove
+    r.press_button("Remove unused")
+    assert r.m.menu is .RemoveUnused
+    r.press_button("Cancel")
+    assert r.m.song.sample(remove).is_some()
+    r.press_button("Remove unused")
+    r.press_button("Remove files")
+    assert r.m.song.sample(remove).is_none() && r.m.preview.sample == 0
+    assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
+    assert r.m.notice.contains("Kept 1")
+    assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
