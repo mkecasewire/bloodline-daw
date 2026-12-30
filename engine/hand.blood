@@ -18,12 +18,16 @@ struct Hand {
 priv fn new_hand() -> Hand { Hand { waiting: Vec.with_capacity<notefx.Event>(notefx.MAX_EVENTS) } }
 
 /// Puts effects between the hand and the instrument. `words` holds the kind, the number of settings and the settings of
-/// each. The same kinds keep what sounds; otherwise `out` gets the keys that have to end. Returns their number, or `.None`,
+/// each, then the number of settings that follow the song, and for each of those its place, the number of points and their
+/// beats and values. The same kinds keep what sounds; otherwise `out` gets the keys that have to end. Returns their number, or `.None`,
 /// changing nothing, for words that are not valid or an `out` of less than 128.
 pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> Option<u64> {
     if out.len < 128 { return .None }
     let made: Vec<notefx.Effect> = []
     let kinds: Vec<u32> = []
+    // Where the settings of each begin, and what follows the song.
+    let places: Vec<u64> = []
+    let courses: Vec<Vec<(u32, Vec<(f64, f64)>)>> = []
     let at: u64 = 0
     while at < words.len {
         if made.len() >= MAX_NOTE_EFFECTS || words.len - at < 2 || !(words[at] >= 1.0 && words[at] <= 1000.0) { return .None }
@@ -33,16 +37,19 @@ pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> O
         if words[at + 1] != count.to_f64() || words.len - at - 2 < count { return .None }
         let .Some(x) = notefx.Effect.new(kind, e.rate) else { return .None }
         for i in 0..count { if !x.set(i.to_u32(), words[at + 2 + i]) { return .None } }
+        places.push(at + 2)
+        at += 2 + count
+        let .Some((moving, next)) = read_courses(words, at, count) else { return .None }
+        if !x.follow(moving) { return .None }
         made.push(move x)
         kinds.push(code)
-        at += 2 + count
+        courses.push(move moving)
+        at = next
     }
     if kinds == e.hand.kinds {
-        at = 0
-        for x in mut e.hand.chain {
-            let count = words[at + 1].to_u64()
-            for i in 0..count { x.set(i.to_u32(), words[at + 2 + i]) }
-            at += 2 + count
+        for k in 0..kinds.len() {
+            e.hand.chain[k].follow(courses[k])
+            for i in 0..catalog.param_count(kinds[k]) { e.hand.chain[k].set(i, words[places[k] + i.to_u64()]) }
         }
         return .Some(0)
     }
@@ -54,6 +61,22 @@ pub fn Engine.set_note_effects(mut e: Engine, words: [f64], mut out: [f64]) -> O
     }
     e.hand = Hand { chain: move made, kinds: move kinds, ..new_hand() }
     .Some(ended)
+}
+
+// The settings that follow the song, of an effect with `settings` of them, and where the words after them begin.
+priv fn read_courses(words: [f64], from: u64, settings: u64) -> Option<(Vec<(u32, Vec<(f64, f64)>)>, u64)> {
+    if from >= words.len || !(words[from] >= 0.0 && words[from] <= settings.to_f64()) { return .None }
+    let out: Vec<(u32, Vec<(f64, f64)>)> = []
+    let at = from + 1
+    for _ in 0..words[from].to_u64() {
+        if words.len - at < 2 || !(words[at] >= 0.0 && words[at] < settings.to_f64()) { return .None }
+        let left = (words.len - at - 2) / 2
+        if !(words[at + 1] >= 1.0 && words[at + 1] <= left.to_f64()) { return .None }
+        let count = words[at + 1].to_u64()
+        out.push((words[at].to_u32(), [(words[at + 2 + 2 * i], words[at + 3 + 2 * i]) for i in 0..count]))
+        at += 2 + 2 * count
+    }
+    .Some((out, at))
 }
 
 /// Gives the effects a key for the next block. False for a key or a velocity out of range.
@@ -76,7 +99,7 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let time = notefx.Time { beat, bpm, playing: e.playing }
     for i in 0..e.hand.chain.len() {
         // Only a pattern follows the song. Without that, the keys of the others stay down through a start and a stop.
-        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR { time } else { notefx.Time { bpm } }
+        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR { time } else { notefx.Time { beat, bpm } }
         e.hand.chain[i].process(e.hand.waiting.view_of(), at, n)
         e.hand.waiting.clear()
         for y in e.hand.chain[i].events() { e.hand.waiting.push(y) }

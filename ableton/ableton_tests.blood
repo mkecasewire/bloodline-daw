@@ -49,6 +49,14 @@ test "the song and its tracks" {
     assert s.left_out.is_empty()
 }
 
+test "a tempo beyond the range here is told" {
+    let cases: [(str, f64); 3] = [("480", 400.0), ("10", 20.0), ("400", 400.0)]
+    for (tempo, here) in cases {
+        let s = read(std.bytes.of_str(live("", "", "").replace("\"120\"", "\"$tempo\""))) catch { Refused { .. } => Set {} }
+        assert s.bpm == here && says(s, "The tempo of $tempo beats a minute") == (tempo != "400")
+    }
+}
+
 test "an unwarped clip counts its content in seconds" {
     let c = clip(("17", "17.5"), ("0.1", "0.35", "0"), "false", "false", sample("D:/A/clap.wav", "44100"))
     let s = set_of(audio_track(c, ""))

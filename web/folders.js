@@ -1,9 +1,9 @@
 // Import loose files or the contents of a folder, one batch at a time.
 import { gather, decodeAll } from './gather.js'
-import { findInList } from './live-set.js'
+import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, importMidi, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, openVideo, importMidi, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -45,10 +45,13 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         if (sets.length) {
           const { file } = sets.reduce((a, b) => (b.file.lastModified > a.file.lastModified ? b : a))
           progress('')
-          await openLiveSet(file, (wanted, about) => findInList(files, wanted, about))
+          const index = await indexOf(files.map((f) => ({ folder: f.path.split('/').slice(0, -1).join('/'), name: f.file.name, source: f.file })))
+          await openLiveSet(file, index.search.bind(index))
           if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
           return
         }
+        // One the browser cannot show still has its sound.
+        if (!folder && files.length === 1 && files[0].kind === 'video' && await openVideo(files[0].file)) return
         const place = !folder && files.length <= 4 ? point : null
         const messages = problems.map((p) => p.message)
         if (notice) messages.push(notice)

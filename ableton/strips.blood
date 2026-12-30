@@ -28,6 +28,8 @@ pub struct Strip {
     pub volume: Vec<Point> = []
     pub position: Vec<Point> = []
     pub send_moves: Vec<Vec<Point>> = []
+    /// How many seconds later than the others it is heard, or earlier below 0.
+    pub delay: f64 = 0.0
     /// The automation that switches the whole track on, 1, and off, 0. Empty if it stays as `mute` says.
     pub switches: Vec<Point> = []
 }
@@ -92,6 +94,12 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
     let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
         if sends.len() == MAX_TRACKS { break }
+        // Live 9 to 11 write the first, Live 12 the second. Returns have a send to each other that is off until asked for.
+        if r.doc.text(s, "Active") == "false" || r.doc.text(s, "EnabledByUser") == "false" {
+            sends.push(0.0)
+            if sends.len() <= MAX_SEND_MOVES { send_moves.push([]) }
+            continue
+        }
         let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
         sends.push(if level > SEND_OFF { level } else { 0.0 })
         if sends.len() > MAX_SEND_MOVES { continue }
@@ -112,8 +120,15 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         mute: r.doc.text(mixer, "Speaker/Manual") == "false", switches: r.switches(r.doc.child(mixer, "Speaker")), solo: r.doc.on(mixer, "SoloSink")
         devices: r.device_list(list, 0)
         volume: r.moves(r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(r.doc.child(mixer, "Pan"), -1.0, 1.0)
-        send_moves
+        send_moves, delay: r.track_delay(r.doc.child(node, "TrackDelay"))
     }
+}
+
+// Sets of Live 9 to 12 have milliseconds here. Samples, with the switch on, were not seen in any. A set does not say its
+// sample rate, so 44.1 kHz stands in.
+priv fn Reader.track_delay(r: Reader, node: u32) -> f64 {
+    let value = std.f64.clamp(r.doc.num(node, "Value") ?? 0.0, -1000000.0, 1000000.0)
+    value / if r.doc.on(node, "IsValueSampleBased") { 44100.0 } else { 1000.0 }
 }
 
 pub fn Reader.returns(mut r: Reader, live: u32) {
@@ -126,9 +141,7 @@ pub fn Reader.returns(mut r: Reader, live: u32) {
     }
     let before = r.doc.all(r.doc.child(live, "SendsPre"), "SendPreBool")
     for i in 0..std.num.min(before.len(), r.set.returns.len()) {
-        if r.doc.attr(before[i], "Value") == "true" {
-            r.change("Sends to “${r.set.returns[i].name}”: taken before the volume of the track in Live, and after it here.")
-        }
+        r.set.sends_before.push(r.doc.attr(before[i], "Value") == "true")
     }
 }
 
