@@ -15,6 +15,9 @@ saved Bloodline song. To bring sounds into the current song, choose an import co
 - To place a sound by hand, drop a file on a track or below the tracks to make a new one.
   Drop several files together on an existing track to put them end to end.
   Dropping a clip over another can replace the part it covers.
+- To collect sounds first, drop a whole folder, or choose **Import a folder…** in the menu beside
+  the project name. Its audio, and the sound of its videos, goes to **Project audio** and not into the
+  arrangement. The same happens when you drop or choose five or more files. **Stop import** keeps what has come in.
 
 Watch **Importing** at the bottom left. Bloodline may set the tempo from the first clip
 if the project is still at 120 BPM. If the estimate is wrong, **Undo** the tempo change

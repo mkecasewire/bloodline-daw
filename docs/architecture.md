@@ -250,6 +250,9 @@ runs the notes of the song and of launcher cells through them, so the plan, expo
 comes out, and the plan names no such device. Clips, copies, recordings and MIDI files keep the notes as written.
 They have no automation or motion yet.
 
+An echo or a fixed length may go on after the last note of a track; a launcher cell is cut at its end. A plan keeps the first
+200,000 notes. Live arpeggios follow the beat of the song while it plays and end with it.
+
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
@@ -430,7 +433,7 @@ bl_dither_close(h) -> bool
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
 the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
-worker, like `bl_tempo`, which the page asks about every imported file.
+worker, like `bl_tempo`, which the page asks about imported audio without a tempo tag or filename hint.
 
 `bl_sound` makes a built-in sound by its id. With an empty `left` it only returns the frames needed. Otherwise both slices must
 hold exactly those, `right` none for a mono sound, or it returns 0. It needs no handle and runs in a worker: a loop of chords
@@ -1436,7 +1439,9 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
 
 Live's Scale becomes ours, also from a rack with one chain. It holds a key to play for each of the twelve from its base up, so it
-gets the name of a scale if the map is the same, and is a map of its own otherwise. Other MIDI effects are listed as left out.
+gets the name of a scale if the map is the same, and is a map of its own otherwise. Arpeggiator, Chord, Pitch, Random, Velocity and Note Length become ours of the same kind. Times
+in milliseconds become beats at the tempo of the set. The report names a style that is only close, settings that ours do not
+have and the MIDI effects that are left out.
 
 ### Plugins of a set
 
@@ -1458,6 +1463,24 @@ the VST3 settings back and hands them to `app_live_converted`. If that fails, th
 
 Since version 16 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
 plugin `id` and `state` stay the original ones; the companion gets the other two (`active_id`, `active_state`).
+
+## Importing audio, folders and video
+
+Effect `65` opens the media folder input, separate from the Live set audio search. Effect `66` stops the current
+batch. `app_notice` with a leading U+001F updates the progress line and Stop button. Sending just U+001F clears
+them. Ordinary notices still use the status bar. A batch with skipped files or errors gets one scrollable report.
+
+The page calls `gather` during the drop or picker event. It queues `decodeAll` with the other host jobs. The browser
+decodes audio or a video's soundtrack. Each different sound goes into Project audio once per batch. The host uses
+the title and tempo when present and stores the audio before accepting the next file. Dropping up to four loose
+files also calls `app_import_end` at the drop point for each, reusing ids for identical sound. Choosing up to four
+loose files places them at the marker or playhead. A folder or larger selection adds no clips. Stopping keeps
+completed files and lets work already in progress finish. In a folder, projects, Live sets and MIDI files are named and skipped.
+A loose project dropped on the app follows the Open file path, including the check for unsaved edits. A loose
+Live set opens the Live importer. Loose MIDI files make note clips, and loose `.bloodtracks` and
+`.bloodsounds` files open as before. A dropped folder or ZIP that holds an SF2 or SFZ instrument or a REAPER project opens that
+(`openWhole` in `web/main.js`).
+`web/main.js` connects the picker and drop events to `web/folders.js`.
 
 ## Plugins on tracks
 
