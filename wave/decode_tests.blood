@@ -1,0 +1,138 @@
+namespace wave
+
+// Mono at 8 kHz. Non-PCM WAVEFORMATEX includes a zero-length extension and a fact chunk.
+priv fn wav_example(bits: u8, format: u8, samples: Vec<u8>) -> Vec<u8> {
+    let width = bits / 8
+    let size = samples.len().to_u32()
+    let file: Vec<u8> = ['R', 'I', 'F', 'F']
+    file.push_u32_le(size + if format == 1 { 36 } else { 50 })
+    file.append_copy(['W', 'A', 'V', 'E', 'f', 'm', 't', ' ', if format == 1 { 16 } else { 18 }, 0, 0, 0,
+                      format, 0, 1, 0, 0x40, 0x1f, 0, 0])
+    file.push_u32_le(width.to_u32() * 8000)
+    file.append_copy([width, 0, bits, 0])
+    if format == 3 {
+        file.append_copy([0, 0, 'f', 'a', 'c', 't', 4, 0, 0, 0])
+        file.push_u32_le(size / width.to_u32())
+    }
+    file.append_copy(['d', 'a', 't', 'a'])
+    file.push_u32_le(size)
+    file.append_copy(samples)
+    file
+}
+
+// 44.1 kHz in 80-bit extended precision. AIFC adds FVER and six bytes to COMM.
+priv fn aiff_example(bits: u8, codec: Vec<u8>, samples: Vec<u8>) -> Vec<u8> {
+    let size = samples.len().to_u32()
+    let file: Vec<u8> = ['F', 'O', 'R', 'M']
+    let aifc = codec.len() == 4
+    file.push_u32_be(size + if aifc { 64 } else { 46 })
+    file.append_copy(['A', 'I', 'F', if aifc { 'C' } else { 'F' }])
+    if aifc { file.append_copy(['F', 'V', 'E', 'R', 0, 0, 0, 4, 0xa2, 0x80, 0x51, 0x40]) }
+    file.append_copy(['C', 'O', 'M', 'M', 0, 0, 0, if aifc { 24 } else { 18 }, 0, 1])
+    file.push_u32_be(size / ((bits.to_u32() + 7) / 8))
+    file.append_copy([0, bits, 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0])
+    if aifc {
+        file.append_copy(codec)
+        file.append_copy([0, 0])
+    }
+    file.append_copy(['S', 'S', 'N', 'D'])
+    file.push_u32_be(size + 8)
+    file.append_copy([0, 0, 0, 0, 0, 0, 0, 0])
+    file.append_copy(samples)
+    file
+}
+
+priv fn expect_audio(file: [u8], expected: [f32]) needs { std.r#test.Asserts } {
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.frames == expected.len()
+    assert !info.recovered
+    assert info.sample_rate == if info.container is .Wav { 8000.0 } else { 44100.0 }
+    let out = [9.0f32; 8]
+    assert read(info, file, 0, 0, mut out) == expected.len().to_u32()
+    for i in 0..expected.len() { assert out[i] == expected[i] }
+    assert out[expected.len()] == 9.0
+}
+
+test "WAV and AIFF normalize all PCM widths exactly including the sign bit and low bit" {
+    let pcm8: Vec<f32> = [-1.0, -1.0 / 128.0, 0.0, 127.0 / 128.0]
+    expect_audio(wav_example(8, 1, [0, 127, 128, 255]), pcm8)
+    expect_audio(aiff_example(8, [], [128, 255, 0, 127]), pcm8)
+    let pcm16: Vec<f32> = [-1.0, -1.0 / 32768.0, 0.0, 32767.0 / 32768.0]
+    expect_audio(wav_example(16, 1, [0, 128, 255, 255, 0, 0, 255, 127]), pcm16)
+    expect_audio(aiff_example(16, [], [128, 0, 255, 255, 0, 0, 127, 255]), pcm16)
+    expect_audio(aiff_example(20, [], [255, 255, 240, 0, 0, 16]), [-1.0 / 524288.0, 1.0 / 524288.0])
+    let pcm24: Vec<f32> = [-1.0, -1.0 / 8388608.0, 0.0, 8388607.0 / 8388608.0]
+    expect_audio(wav_example(24, 1, [0, 0, 128, 255, 255, 255, 0, 0, 0, 255, 255, 127]), pcm24)
+    expect_audio(aiff_example(24, [], [128, 0, 0, 255, 255, 255, 0, 0, 0, 127, 255, 255]), pcm24)
+    // The most positive 32-bit integer rounds to +1 in f32.
+    let pcm32: Vec<f32> = [-1.0, -1.0 / 2147483648.0, 0.0, 1.0]
+    expect_audio(wav_example(32, 1, [0, 0, 0, 128, 255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 127]), pcm32)
+    expect_audio(aiff_example(32, [], [128, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 127, 255, 255, 255]), pcm32)
+}
+
+test "AIFF-C supports both PCM byte orders" {
+    expect_audio(aiff_example(16, ['N', 'O', 'N', 'E'], [192, 0, 32, 0]), [-0.5, 0.25])
+    expect_audio(aiff_example(16, ['s', 'o', 'w', 't'], [0, 192, 0, 32]), [-0.5, 0.25])
+}
+
+test "WAV and AIFF-C float retain headroom and silence unusable samples" {
+    let expected: Vec<f32> = [1.5, -0.25, 0.0, 0.0]
+    expect_audio(wav_example(32, 3, [
+        0, 0, 0xc0, 0x3f, 0, 0, 0x80, 0xbe, 0, 0, 0x80, 0x7f, 1, 0, 0xc0, 0x7f
+    ]), expected)
+    expect_audio(aiff_example(32, ['f', 'l', '3', '2'], [
+        0x3f, 0xc0, 0, 0, 0xbe, 0x80, 0, 0, 0x7f, 0x80, 0, 0, 0x7f, 0xc0, 0, 1
+    ]), expected)
+    expect_audio(wav_example(64, 3, [
+        0, 0, 0, 0, 0, 0, 0xf8, 0x3f, 0, 0, 0, 0, 0, 0, 0xd0, 0xbf,
+        0, 0, 0, 0, 0, 0, 0xf0, 0xff, 0, 0, 0, 0, 0, 0, 0xe0, 0x7f
+    ]), expected)
+    expect_audio(aiff_example(64, ['f', 'l', '6', '4'], [
+        0x3f, 0xf8, 0, 0, 0, 0, 0, 0, 0xbf, 0xd0, 0, 0, 0, 0, 0, 0,
+        0xff, 0xf0, 0, 0, 0, 0, 0, 0, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0
+    ]), expected)
+}
+
+test "eight channels can be read a frame at a time without consuming partial frames or trailing bytes" {
+    let info = Info { container: .Wav, bits: 8, valid_bits: 8, unsigned_8: true, channels: 8, offset: 1, frames: 2 }
+    let bytes: Vec<u8> = [42, 0, 16, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240,
+                          0, 0, 0, 0, 0, 0, 0, 0]
+    let out = [9.0f32; 2]
+    for c in 0..8u32 {
+        let y = c.to_f32() / 8.0
+        assert read(info, bytes, c, 0, mut out[0..1]) == 1
+        assert out[0] == y - 1.0
+        assert read(info, bytes, c, 1, mut out) == 1
+        assert out[0] == y
+        assert decode(info, bytes[1..16], c, mut out) == 1
+        assert out[0] == y - 1.0
+        assert out[1] == 9.0
+    }
+    assert read(info, bytes, 0, 2, mut out) == 0
+    assert read(info, bytes, 0, std.u64.MAX, mut out) == 0
+    assert read(info, bytes, 8, 0, mut out) == 0
+    assert read(info, bytes[0..8], 0, 0, mut out) == 0
+    assert decode(info, bytes, std.u32.MAX, mut out) == 0
+    assert decode(info, bytes, 0, mut out[0..0]) == 0
+    assert out[0] == -0.125 && out[1] == 9.0
+}
+
+test "padded PCM ignores low bits and a malformed layout never indexes the buffer" {
+    let info = Info { container: .Aiff, bits: 24, valid_bits: 20, channels: 1, frames: std.u64.MAX }
+    let bytes: Vec<u8> = [255, 255, 255, 0, 0, 15]
+    let out = [9.0f32; 2]
+    assert read(info, bytes, 0, 0, mut out) == 2
+    assert out[0] == -1.0 / 524288.0 && out[1] == 0.0
+    info.offset = std.u64.MAX
+    assert read(info, bytes, 0, 0, mut out) == 0
+    info.valid_bits = 0
+    assert decode(info, bytes, 0, mut out) == 0
+    info.valid_bits = 25
+    assert decode(info, bytes, 0, mut out) == 0
+    info.valid_bits = 24
+    info.floating = true
+    assert decode(info, bytes, 0, mut out) == 0
+    info.floating = false
+    info.channels = std.u32.MAX
+    assert decode(info, bytes, 0, mut out) == 0
+}
