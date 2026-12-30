@@ -1,0 +1,138 @@
+/// The kits of the drum machine that are made of built-in sounds. A kit is there at once, as one undo step. The host then makes
+/// its sounds one after another, and each joins that step when it is ready.
+namespace app;
+
+/// Kits that the drum machine plays without recordings, which come first: Studio kit and Tight kit.
+priv const PLAIN_KITS: u32 = 2
+
+// The place in `sounds.SOUNDS` of what a pad of a kit plays.
+priv fn kit_index(kit: u32, pad: u32) -> u64 {
+    let id = catalog.kit_sound(kit, pad)
+    sounds.SOUNDS.find_index({ s => s.id == id }) ?? std.u64.MAX
+}
+
+priv fn kit_pads(kit: u32, index: u64) -> Vec<u32> { [pad for pad in 0..catalog.DRUM_PADS if kit_index(kit, pad) == index] }
+
+priv fn pad_slot(pad: u32) -> u64 { (pad * catalog.PAD_LAYERS).to_u64() }
+
+/// Whether a drum machine has the recordings of the sound `index` in its list, or still waits for them. Any other instrument does.
+pub fn Model.kit_holds(m: Model, x: session.Device, index: u32) -> bool {
+    if x.kind != catalog.DRUMS || index < PLAIN_KITS { return true }
+    for slot in 0..x.samples.len() {
+        if x.samples[slot] == 0 { continue }
+        let layers = catalog.PAD_LAYERS.to_u64()
+        if slot % layers != 0 || !m.is_builtin(x.samples[slot], kit_index(index - PLAIN_KITS, (slot / layers).to_u32())) { return false }
+    }
+    true
+}
+
+// Whether a recording of the song came from a built-in sound, by its name.
+priv fn Model.is_builtin(m: Model, sample: u32, index: u64) -> bool {
+    index < sounds.SOUNDS.len() && m.song.sample(sample) is .Some(s) && s.name == sounds.SOUNDS[index].name
+}
+
+/// Gives the pads of a drum machine what a sound of its list has on them, inside the gesture that chooses it. Sounds that the song
+/// does not have yet are asked for.
+pub fn Model.fill_kit(mut m: Model, device: u32, index: u32) {
+    let .Some(x) = m.song.device(device) else { return }
+    let old = x.samples.clone()
+    if index < PLAIN_KITS {
+        // They play no recordings. Those of a kit go, and those of the person stay.
+        for slot in 0..old.len() {
+            if old[slot] != 0 && m.song.sample(old[slot]) is .Some(s) && builtin_named(s.name).is_some() { m.song.set_device_sample(device, slot.to_u32(), 0) }
+        }
+        return
+    }
+    let kit = index - PLAIN_KITS
+    // A frozen track refuses the settings of the kit, and then needs no sounds.
+    if catalog.kit_of(x.params) != .Some(kit) { return }
+    // Those of another kit rest until it comes back; see `check_kits`.
+    m.builtin.wishes.retain { w => !(w.goal is .Kit { device: d, kit: k } && d == device && k == kit) }
+    m.builtin.parked.retain { w => !(w.goal is .Kit { device: d, kit: k } && d == device && k == kit) }
+    let asked: Vec<u64> = []
+    for pad in 0..catalog.DRUM_PADS {
+        let sound = kit_index(kit, pad)
+        let first = pad_slot(pad)
+        for slot in first..first + catalog.PAD_LAYERS.to_u64() {
+            let next = if slot != first { 0 } else if m.is_builtin(old[slot], sound) { old[slot] } else { m.made_before(sound) }
+            if next != old[slot] { m.song.set_device_sample(device, slot.to_u32(), next) }
+            if slot == first && next == 0 && !asked.contains(sound) { asked.push(sound) }
+        }
+    }
+    for sound in asked { m.wish_builtin(sound, .Kit { device, kit }) }
+}
+
+// The one-shot with this name.
+priv fn builtin_named(name: str) -> Option<u64> { sounds.SOUNDS.find_index({ s => s.name == name && s.timing.is_none() }) }
+
+// The recording of a sound that a kit brought earlier, if the song still has it, else 0.
+priv fn Model.made_before(m: Model, index: u64) -> u32 {
+    for (sound, sample) in m.builtin.known { if sound == index && m.is_builtin(sample, index) { return sample } }
+    0
+}
+
+/// Puts a finished sound on the pads that wait for it. Its edit is the one that chose the kit, so this is no step of its own.
+pub fn Model.kit_made(mut m: Model, device: u32, kit: u32, index: u64, sample: u32) {
+    m.stale = true
+    let waits = m.song.fill_pads(device, kit_pads(kit, index), sample) { params => if catalog.kit_of(params) is .Some(k) { .Some(k == kit) } else { .None } }
+    if !waits { m.forget_unused(sample); return }
+    m.builtin.known.retain { k => k.0 != index }
+    m.builtin.known.push((index, sample))
+    m.list_files()
+}
+
+/// Lets the wishes of a kit rest while its drum machine has another one, and asks again when undo or redo brings it back.
+pub fn Model.check_kits(mut m: Model) {
+    if m.builtin.parked.is_empty() && !m.builtin.wishes.view_of().any({ w => w.goal is .Kit { .. } }) { return }
+    let (old, parked) = (m.builtin.wishes.clone(), m.builtin.parked.clone())
+    m.builtin.wishes = []
+    m.builtin.parked = []
+    for w in old { if m.kit_rests(w, false) { m.builtin.parked.push(w.clone()) } else { m.builtin.wishes.push(w.clone()) } }
+    for w in parked { if m.kit_rests(w, true) { m.builtin.parked.push(w.clone()) } else { m.wish_builtin(w.index, w.goal) } }
+}
+
+// Whether a wish has to wait. While no kit is recognised, because of an edit or an undo, it stays as it `rested`.
+priv fn Model.kit_rests(m: Model, w: BuiltinWish, rested: bool) -> bool {
+    let .Kit { device, kit } = w.goal else { return false }
+    let .Some(x) = m.song.device(device) else { return rested }
+    if x.kind != catalog.DRUMS { return rested }
+    if catalog.kit_of(x.params) is .Some(k) { k != kit } else { rested }
+}
+
+/// How many pads of a drum machine wait for a sound: those whose sound is being made, and all of its kit.
+pub fn Model.kit_waits(m: Model, x: session.Device) -> (u64, u64) {
+    let coming: u64 = 0
+    for w in m.builtin.wishes {
+        let .Kit { device, kit } = w.goal else { continue }
+        if device == x.id { coming += [0u8 for pad in kit_pads(kit, w.index) if x.samples[pad_slot(pad)] == 0].len() }
+    }
+    let all = if catalog.kit_of(x.params).is_some() { [0u8 for pad in 0..catalog.DRUM_PADS if x.samples[pad_slot(pad)] == 0].len() } else { coming }
+    (coming, all)
+}
+
+/// The short name of what a pad plays from a recording, if that is a sound of a kit: "Kick" for "Dusty Kick".
+pub fn Model.kit_pad_name(m: Model, x: session.Device, pad: u32) -> Option<str> {
+    let id = x.samples[pad_slot(pad)]
+    if id == 0 { return if catalog.kit_of(x.params) is .Some(kit) { .Some(pad_label(kit_index(kit, pad))) } else { .None } }
+    let .Some(s) = m.song.sample(id) else { return .None }
+    if builtin_named(s.name) is .Some(i) { .Some(pad_label(i)) } else { .None }
+}
+
+priv fn pad_label(index: u64) -> str { catalog.pad_name(sounds.SOUNDS[index].id) ?? sounds.SOUNDS[index].name.clone() }
+
+/// Draws the line below the pads: the key, or how many sounds of the kit are missing, with a button to make them again.
+pub fn draw_pad_line(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let (coming, missing) = m.kit_waits(x)
+    let text = if coming > 0 { "Making ${counted(coming, "sound")}…" } else if missing > 0 { "${counted(missing, "sound")} missing" }
+        else { "Key ${catalog.DRUM_FIRST + d.pad} · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}" }
+    v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
+        write(mut v, text, 0.0, 3.0, FILES_W - 82.0, 14.0, if coming > 0 || missing > 0 { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+    }
+    if coming == 0 && missing > 0 && current_sound(x) is .Some(index) {
+        button(mut v, "again", "Make them", .Plain, 64.0, 19.0, false, Msg.Instrument { msg: .Apply { kind: x.kind, index } })
+        v.describe(0, "Make the missing sounds of this kit")
+        return
+    }
+    button(mut v, "own", "Own track", .Plain, 64.0, 19.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
+    v.describe(0, "Give this drum its own track")
+}

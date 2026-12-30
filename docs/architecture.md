@@ -1664,6 +1664,18 @@ in one worker. Which list shows, the open groups and the key belong to the windo
   Another project forgets all wishes.
 - New lists fit in as more groups of `BuiltinRow`.
 
+### Kits of the drum machine
+
+`catalog/kits.blood` lists sixteen kits: for each pad the id of a one-shot, its pitch, pan and level. Their settings differ, so
+`catalog.kit_of` finds the kit of a device by its settings, and nothing about it is saved. `app/drum_kits.blood` chooses one.
+
+- Choosing sets all pads in one undo step. Sounds that the song does not have yet become wishes with the goal `Kit`, one for
+  each sound, and their pads have no recording until then.
+- A finished sound does not wait for the wishes before it, a drag or a menu. `Session.fill_pads` puts it on the pads that wait
+  for it, in the song and in all steps of the history since the kit was chosen, and that is no step of its own.
+- When the device gets another kit first, the wishes that are left rest, and are asked again if undo or redo brings the kit back.
+- After a failure, or in a song that was saved too early, the panel counts the empty pads and offers to make their sounds.
+
 ### Own sample folders
 
 `web/sample-folders.js` reads the names in folders that the person chose and `app/sample_folders.blood` lists them below the

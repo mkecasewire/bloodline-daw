@@ -220,7 +220,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Synth**, **FM synth**, **Wavetable** | Basses, leads and pads. All three have unison, glide and LFOs. |
 | **Organ**, **Electric piano**, **Strings** | Keys, and plucked or struck sounds |
 | **Sampler** | One recording across the keyboard |
-| **Drum machine** | 16 pads with built-in drums or your own recordings, up to eight layers each |
+| **Drum machine** | 18 kits for styles from trap to brushes, or your own recordings on 16 pads, up to eight layers each |
 | **Granular** | Clouds of sound made from a recording |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |

@@ -188,7 +188,7 @@ pub fn Model.sound_total(m: Model, x: session.Device) -> u32 { m.own_for(x).len(
 pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
     let own = m.own_for(x)
     if own.find_index({ k => m.holds(x, m.own.book.sounds[k].devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
-    if current_sound(x) is .Some(i) { .Some(own.len().to_u32() + i) } else { .None }
+    if current_sound(x) is .Some(i) && m.kit_holds(x, i) { .Some(own.len().to_u32() + i) } else { .None }
 }
 
 /// The name of a sound in that list and the message that chooses it.
