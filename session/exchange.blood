@@ -26,8 +26,8 @@ pub struct TrackPreview {
     /// The tempo that the song of the tracks begins with, if its tempo is not that of this song. Clips keep their beats and recordings their
     /// speed, so a recording may then end early or run into the next clip.
     pub other_bpm: Option<f64>
-    /// The beats in its first bar, if its time signatures are not those of this song.
-    pub other_beats_per_bar: Option<u32>
+    /// The one it begins with, if its time signatures are not those of this song.
+    pub other_signature: Option<Signature>
     /// What there would be too many of. `add_tracks` refuses the file unless this is empty.
     pub too_many: Vec<str>
     /// The same with numbers, such as "260 tracks, where 256 fit".
@@ -57,6 +57,7 @@ pub fn Session.export_tracks(s: Session, ids: [u32]) -> Option<str> {
     })
     prune_lanes(mut small.p)
     prune_keys(mut small.p)
+    prune_layers(mut small.p)
     small.samples = [x.clone() for x in s.samples if uses(small.p, x.id)]
     small.lists = [x.clone() for x in s.lists if uses(small.p, x.id)]
     .Some(small.save())
@@ -81,7 +82,7 @@ pub fn Session.preview_tracks(s: Session, file: [u8], audio: [u32]) -> TrackPrev
         own_length
         missing: [x.name.clone() for x in other.samples if !has(audio, x.id)]
         other_bpm: if other.p.bpm == s.p.bpm { .None } else { .Some(other.p.bpm.start()) }
-        other_beats_per_bar: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.at(0.0)) }
+        other_signature: if other.p.beats_per_bar == s.p.beats_per_bar { .None } else { .Some(other.p.beats_per_bar.change(0.0)) }
         too_many: names(over)
         over: [if x.most == 0 { "${x.what} that are too long together" } else { "${x.count} ${x.what}, where ${x.most} fit" } for x in over]
         cannot_follow: unfit(other, s.p.bpm)
@@ -178,11 +179,12 @@ priv fn bring(mut s: Session, file: [u8], samples: [(u32, u32)], in_time: bool) 
             d.key = renamed(rows, d.key)
         }
         rename_followed(mut made, rows)
+        rename_layer(mut made, rows)
         s.p.tracks.push(move made)
     }
     for c in other.p.clips {
         let id = new_id(mut s.p)
-        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), ..c.clone() })
+        s.p.clips.push(Clip { id, track: renamed(rows, c.track), sample: renamed(sources, c.sample), link: .None, ..c.clone() })
     }
     // The renders are right, even if a followed track did not come along or its audio has another id.
     for row in rows {
