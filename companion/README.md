@@ -50,7 +50,11 @@ cmake -S companion -B out/companion -DTEST_PLUGIN=ON
 cmake --build out/companion --parallel
 mkdir -p ~/.vst3/Rude.vst3/Contents/x86_64-linux
 cp out/companion/Rude.vst3 ~/.vst3/Rude.vst3/Contents/x86_64-linux/Rude.so
+xvfb-run -a node companion/check.mjs out/companion/BloodlineCompanion
+xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion'
 ```
+
+The last one drags, resizes and closes the plugin's window. It needs `openbox`, `xdotool`, `imagemagick` and `x11-utils`. The build needs `libx11-dev`.
 
 ## The search for Live sets
 

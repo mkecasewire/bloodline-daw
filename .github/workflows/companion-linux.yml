@@ -25,6 +25,10 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Install what windows need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick libx11-dev openbox x11-utils xdotool xvfb
       - name: Build
         run: |
           cmake -S companion -B out/companion -DTEST_PLUGIN=ON
@@ -64,7 +68,9 @@ jobs:
       - name: Test the files of the companion
         run: node -e "import('./companion/test/linux.mjs').then((test) => test.runFilesTest())"
       - name: Check
-        run: node companion/check.mjs out/companion/BloodlineCompanion
+        run: xvfb-run -a node companion/check.mjs out/companion/BloodlineCompanion
+      - name: Use the window of a plugin
+        run: xvfb-run -a -s '-screen 0 1280x900x24' sh -c 'openbox & node companion/test/linux_window.mjs out/companion/BloodlineCompanion'
       - name: Check companion core and kill -9 orphan safety
         run: |
           node --input-type=module - <<'EOF'
