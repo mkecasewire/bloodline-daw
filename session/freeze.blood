@@ -27,11 +27,11 @@ pub fn Part.track(part: Part) -> u32 { match part { .Track { id } => id, .Clips 
 /// Whether the track plays its render in place of its clips and devices.
 pub fn Track.plays_frozen(t: Track, bpm: f64) -> bool { t.frozen is .Some(f) && f.bpm == bpm }
 
-// What stands in for the clips of a track and its devices, and the place of the next effect: the render of a frozen track in
+// What stands in for the clips of a track and its devices, and the place of the next device: the render of a frozen track in
 // place of all of them, or else what the host made from plugins.
 priv fn stand_in(t: Track, bpm: f64, ready: Vec<Render>) -> Option<(Render, u64)> {
-    if t.frozen is .Some(f) && f.bpm == bpm { return .Some((Render { device: 0, sample: f.sample, seconds: f.seconds }, t.effects.len())) }
-    render_of(t.effects, ready)
+    if t.frozen is .Some(f) && f.bpm == bpm { return .Some((Render { device: 0, sample: f.sample, seconds: f.seconds }, track_devices(t).len())) }
+    render_of(track_devices(t), ready)
 }
 
 /// The tracks that `freeze` can turn into audio: the ordinary ones in a group, or the track itself, that have clips and a

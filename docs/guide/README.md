@@ -91,4 +91,5 @@ You can't reopen it as separate editable clips.
 ## What you can do today
 
 You can arrange and mix recorded audio, record a microphone, and write, play and record notes for
-the built-in instruments. You can't use instrument or effect plugins yet.
+the built-in instruments. With the Bloodline Companion app on Windows you can also use your VST3 effects and
+instruments. VST3 instruments play note clips; you can't play them live yet.
