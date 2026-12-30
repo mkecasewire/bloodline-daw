@@ -128,6 +128,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DISTORTION => [(0, 1.0), (1, 5.0), (2, 20.0), (3, 3.0), (5, 9000.0), (6, -60.0), (9, 80.0), (13, 30.0), (16, 9.0)]
         catalog.CLIPPER => [(catalog.CLIP_CEILING.to_u64(), -6.0), (catalog.CLIP_KNEE.to_u64(), 30.0), (catalog.CLIP_DRIVE.to_u64(), 6.0), (catalog.CLIP_MIX.to_u64(), 80.0)]
         catalog.WARMTH => [(WARM_BASS, 70.0), (WARM_OCTAVE, 40.0), (WARM_AIR, 60.0), (WARM_EDGE, 60.0), (WARM_MIX, 80.0)]
+        catalog.SPECTRAL => [(catalog.SPEC_BLUR, 0.1), (catalog.SPEC_SMEAR, 5.0), (catalog.SPEC_SHIFT, 30.0), (catalog.SPEC_STRETCH, 110.0), (catalog.SPEC_WINDOW, 0.0), (catalog.SPEC_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -181,6 +182,7 @@ test "the kinds and their parameters keep their numbers" {
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
         "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
+        "37 Freeze and blur: Freeze, Fade s, Blur s, Smear %, Tones to keep, Strongest tones, Gate dB, Shift Hz, Stretch %, Window, Mix %",
         "44 Clipper: Ceiling dB, Knee %, Drive dB, Oversampling, True peak, Stereo link, Hear cut, Mix %",
     ]
     assert KINDS.len() == want.len()
@@ -248,7 +250,8 @@ test "rates outside 8000 to 192000 are refused" {
         }
         for rate in [8000.0f32, 192_000.0] {
             let d = device(kind, rate, lively(kind))
-            let (l, _) = both(mut d, noise(2000, 0.5, 1))
+            // What works on windows is that much later.
+            let (l, _) = both(mut d, noise(2000 + if kind == SPECTRAL { SPECTRAL_DELAY } else { 0 }, 0.5, 1))
             assert peak(l) > 0.01
             assert peak(l) < 20.0
         }
@@ -344,7 +347,7 @@ priv fn work_without_heap(mut d: Device, list: [catalog.Param], mut left: [f32],
         }
         d.reset()
     }
-    assert d.latency() < 1000
+    assert d.latency() < 1000 || d.kind() == SPECTRAL
     assert d.reduction() >= 0.0
 }
 
@@ -424,6 +427,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() == 19
         } else if kind == CLIPPER {
             assert d.latency() == 27
+        } else if kind == SPECTRAL {
+            assert d.latency() == 10_240
         } else {
             assert d.latency() == 0
         }
@@ -534,6 +539,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.CLIPPER => 24.0
         // The top of the resonance, and ten times that if every echo adds up in step.
         catalog.STEP_FX => 170.0
+        // Held noise and stretched tones can fall into step.
+        catalog.SPECTRAL => 12.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -569,6 +576,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         // The filter at 20 Hz.
         catalog.WARMTH => 0.4
+        // The delay and the fade of a held moment at 8 kHz, then 120 dB of blur.
+        catalog.SPECTRAL => if values[catalog.SPEC_FREEZE] != 0.0 { 1.0e6 } else { 2.6 + values[catalog.SPEC_FADE] + 14.0 * values[catalog.SPEC_BLUR] }
         _ => 0.01
     }
 }
@@ -652,6 +661,7 @@ test "long random movement stays bounded: clipper" (seed: u64) { wander(CLIPPER,
 test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed) }
 test "long random movement stays bounded: step effect" (seed: u64) { wander(STEP_FX, seed) }
 test "long random movement stays bounded: bass and air" (seed: u64) { wander(WARMTH, seed) }
+test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRAL, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

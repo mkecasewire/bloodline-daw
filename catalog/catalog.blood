@@ -70,14 +70,16 @@ pub const CLIPPER: u32 = 44
 pub const WORN: u32 = 29
 /// Steps in time with the song that turn the sound down and move its filter, place, pitch or echo.
 pub const STEP_FX: u32 = 30
+/// Freezes, blurs, thins out and moves the spectrum.
+pub const SPECTRAL: u32 = 37
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 34] = [
+pub const EFFECTS: [u32; 35] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
     SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
-    GRAINS, DISTORTION, ROTARY, CLIPPER,
+    GRAINS, DISTORTION, ROTARY, SPECTRAL, CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -162,6 +164,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
         WARMTH => .Some("Bass and air")
+        SPECTRAL => .Some("Freeze and blur")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -222,6 +225,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         WORN => worn_param(index)
         STEP_FX => step_param(index)
         WARMTH => warmth_param(index)
+        SPECTRAL => spectral_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -261,7 +265,7 @@ pub fn turns_down(kind: u32) -> bool {
 }
 
 /// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER }
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }

@@ -63,6 +63,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [The arrangement](arrangement.md).
 - **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three bands, a gate,
   feedback and six sounds to start from. Add it in the effects of a track. Read more in [Mixing](mixing.md).
+- **Freeze a moment and blur the sound.** The effect **Freeze and blur** holds a chord for as long as you like, smears a voice into
+  a cloud, keeps only the strongest tones or moves all of them. Read more in [Mixing](mixing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
