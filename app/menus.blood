@@ -76,7 +76,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Finish => draw_finish(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
-        .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .LeftOut => if m.live is .Some(x) { draw_live_report(mut v, m, x) }
         .Inputs => {
             let names = m.rec.names
             let h = std.num.max(1, names.len()).to_f64() * ITEM_H

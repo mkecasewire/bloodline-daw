@@ -6,6 +6,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | I want to… | Read |
 | --- | --- |
 | Bring in a recording or use it again | [Files and formats](files.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
 | Move, trim or cut clips | [The arrangement](arrangement.md) |
 | Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
 | Try loops against the song | [Launching loops](launcher.md) |
