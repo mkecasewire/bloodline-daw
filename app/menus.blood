@@ -7,13 +7,14 @@ priv const ITEM_H: f64 = 24.0
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 6.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+            item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
         }
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
@@ -28,9 +29,19 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         }
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
+        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, catalog.EFFECTS.len().to_f64() * ITEM_H) { mut v =>
+            draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
+        }
+        .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
+            draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
+        }
         .Keys => keys_help(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .Preferences { page } => {
+            let w = preferences_w()
+            panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }
+        }
         .RemoveUnused => {
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
                 v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>

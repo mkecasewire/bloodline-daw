@@ -1,0 +1,188 @@
+namespace reference
+
+// Equal energy at several points in each band, plus broadband energy.
+priv fn signal() -> Vec<f32> {
+    let rng = std.rand.seeded(854)
+    let x = Vec.filled<f32>(48_000, 0.0)
+    for i in 0..x.len() {
+        let phase = std.f64.TAU * i.to_f64() / 48_000.0
+        let v = 0.02 * (rng.unit() - 0.5)
+        for hz in [46.0f64, 73.0, 320.0, 470.0, 2050.0, 2800.0, 10500.0, 13000.0] {
+            v += 0.024 * std.f64.sin(phase * hz)
+        }
+        x[i] = v.to_f32()
+    }
+    x
+}
+
+test "known low shelf and high shelf are undone to within 0.8 dB per band" {
+    let original = signal()
+    let goal = measure(48_000.0, original, original)?
+    let l = original.clone()
+    let r = original.clone()
+    let .Some(eq) = move fx.Device.new(fx.EQUALISER, 48_000.0) else { assert false; return }
+    assert eq.set(3, -2.5) && eq.set(18, 2.5)
+    for i in 0..48u64 {
+        eq.process(mut l[i * 1000..i * 1000 + 1000], mut r[i * 1000..i * 1000 + 1000])
+    }
+    let changed = measure(48_000.0, l, r)?
+    assert changed.bands_db[0] < goal.bands_db[0] - 1.5
+    assert changed.bands_db[3] > goal.bands_db[3] + 1.5
+    let settings = suggest(48_000.0, l, r, goal.target(), 100.0)?
+    assert settings.eq_db[0] > 1.5 && settings.eq_db[3] < -1.5
+    let half = suggest(48_000.0, l, r, goal.target(), 50.0)?
+    for i in 0..4u64 { assert half.eq_db[i] == settings.eq_db[i] * 0.5 }
+    let preview = render(48_000.0, l, r, settings)?
+    let back = measure(48_000.0, preview.left, preview.right)?
+    for i in 0..4u64 { assert (back.bands_db[i] - goal.bands_db[i]).abs() < 0.8 }
+    assert (back.lufs - goal.lufs).abs() < 0.5
+}
+
+test "self and zero percent give bit identical audio even over the ceiling" {
+    let x = signal()
+    x[0] = 1.2
+    x[x.len() - 1] = -1.1
+    let goal = measure(48_000.0, x, x)?
+    let same = suggest(48_000.0, x, x, goal.target(), 100.0)?
+    let zero = suggest(48_000.0, x, x, preset(.Bright), 0.0)?
+    for s in [move same, move zero] {
+        assert s == Settings {}
+        assert s.controls().len() == 0
+        let out = render(48_000.0, x, x, s)?
+        assert out.left == x && out.right == x
+        assert out.before_gain == 1.0 && out.after_gain == 1.0
+    }
+}
+
+test "streaming target meets loudness and true peak even with intersample peaks" {
+    let l = signal()
+    let r = l.clone()
+    // A burst at one quarter sample rate with peaks between samples.
+    for i in 0..24u64 { r[17_000 + i] = if i % 4 < 2 { 0.72 } else { -0.72 } }
+    l[0] = 0.15
+    l[47_999] = -0.16
+    let s = suggest(48_000.0, l, r, preset(.Streaming), 100.0)?
+    assert s.enabled && s.ratio > 1.0 && s.ceiling_db < -1.0
+    for c in s.controls() {
+        let .Some(p) = fx.param(c.kind, c.index) else { assert false; return }
+        assert p.accepts(c.value) && c.sentence.len() > 10
+    }
+    let out = render(48_000.0, l, r, s)?
+    assert out.left.len() == l.len() && out.right.len() == r.len()
+    assert out.left[0] > 0.0 && out.left[47_999] < 0.0
+    let after = measure(48_000.0, out.left, out.right)?
+    assert (after.lufs + 14.0).abs() < 0.5
+    assert after.peak_dbtp <= -1.0
+    let dry_l = [v * out.before_gain for v in l]
+    let dry_r = [v * out.before_gain for v in r]
+    let wet_l = [v * out.after_gain for v in out.left]
+    let wet_r = [v * out.after_gain for v in out.right]
+    let dry = measure(48_000.0, dry_l, dry_r)?
+    let wet = measure(48_000.0, wet_l, wet_r)?
+    assert (dry.lufs - wet.lufs).abs() < 0.1
+}
+
+test "piece boundaries do not change measurements and quiet tails are gated" {
+    let l = signal()
+    let r = [-v for v in l]
+    let base = measure(48_000.0, l, r)?
+    assert base.width == 1.0
+    assert measure(48_000.0, l, l)?.width == 0.0
+    let a = Analyzer.new(48_000.0)?
+    let at: u64 = 0
+    while at < l.len() {
+        let end = std.num.min(l.len(), at + (at % 2557) + 1)
+        a.feed(l[at..end], r[at..end])?
+        at = end
+    }
+    assert (move a).finish() == base
+    let quiet = Vec.filled<f32>(48_000, 0.00001)
+    let b = Analyzer.new(48_000.0)?
+    b.feed(l, r)?
+    b.feed(quiet, quiet)?
+    let tail = (move b).finish()
+    assert tail.width == base.width && tail.bands_db == base.bands_db
+}
+
+test "short silent and very quiet sources and targets cause no boost" {
+    let x = signal()
+    let silence = Vec.filled<f32>(48_000, 0.0)
+    let quiet = [v * 0.001 for v in x]
+    for n in [0u64, 1, 127, 9000] {
+        assert suggest(48_000.0, x[..n], x[..n], preset(.Warm), 100.0)? == Settings {}
+    }
+    assert suggest(48_000.0, silence, silence, preset(.Balanced), 100.0)? == Settings {}
+    assert suggest(48_000.0, quiet, quiet, preset(.Bright), 100.0)? == Settings {}
+    let empty = measure(48_000.0, silence, silence)?
+    assert suggest(48_000.0, x, x, empty.target(), 100.0)? == Settings {}
+}
+
+test "targets are bounded and weak bands are never lifted" {
+    let rng = std.rand.seeded(381)
+    let x = [(0.09 * std.f64.sin(i.to_f64() * std.f64.TAU / 120.0) + rng.unit() * 0.00001).to_f32() for i in 0..48_000u64]
+    let s = suggest(48_000.0, x, x, preset(.Bright), 100.0)?
+    assert s.eq_db[3] == 0.0
+    let source = signal()
+    let warm = suggest(48_000.0, source, source, preset(.Warm), 100.0)?
+    let bright = suggest(48_000.0, source, source, preset(.Bright), 100.0)?
+    assert warm.eq_db[0] > bright.eq_db[0] && bright.eq_db[3] > warm.eq_db[3]
+    for i in 0..4u64 {
+        assert warm.eq_db[i].abs() <= 3.0 && bright.eq_db[i].abs() <= 3.0
+    }
+}
+
+test "invalid settings and mismatched audio are rejected" {
+    let l = [0.1f32, 0.2]
+    assert (try measure(1.0, l, l)) is .Err(.Rate)
+    assert (try measure(48_000.0, l, l[..1])) is .Err(.Channels)
+    assert (try suggest(48_000.0, l, l, preset(.Warm), -0.1)) is .Err(.Amount)
+    assert (try suggest(48_000.0, l, l, preset(.Warm), 101.0)) is .Err(.Amount)
+    assert (try render(48_000.0, l, l, Settings { enabled: true, ratio: 50.0 })) is .Err(.Setting)
+}
+
+test "a quieter reference turns the mix down in proportion without squashing its peaks" {
+    let x = signal()
+    let quiet = [v * 0.25 for v in x]
+    let source = measure(48_000.0, x, x)?
+    let goal = measure(48_000.0, quiet, quiet)?
+    for percent in [50.0f64, 100.0] {
+        let s = suggest(48_000.0, x, x, goal.target(), percent)?
+        assert s.trim_db < 0.0
+        let preview = render(48_000.0, x, x, s)?
+        let result = measure(48_000.0, preview.left, preview.right)?
+        let level = source.lufs + (goal.lufs - source.lufs) * percent / 100.0
+        assert (result.lufs - level).abs() < 0.5
+        assert (result.dynamics_db - source.dynamics_db).abs() < 0.25
+    }
+}
+
+test "settings use ordinary controls with plain descriptions and render honors edits" {
+    let s = Settings { enabled: true, eq_db: [2.5, 0.0, 0.0, -1.0], trim_db: -6.0 }
+    let controls = s.controls()
+    assert controls[0].kind == fx.EQUALISER && controls[0].index == 3
+    assert controls[0].sentence == "Bass 2.5 dB up below 100 Hz."
+    assert controls[1].sentence == "Treble 1.0 dB down above 8000 Hz."
+    assert s.trim_sentence() == "Turn the output down by 6.0 dB."
+    s.eq_db = [0.0; 4]
+    let x = [0.2f32, -0.1]
+    let out = render(48_000.0, x, x, s)?
+    assert (out.left[0] - 0.10023745).abs() < 0.00001
+    assert (out.left[1] + 0.05011872).abs() < 0.00001
+}
+
+test "non-finite samples and settings cannot poison a measurement or result" {
+    let a = Analyzer.new(48_000.0)?
+    let x = signal()
+    let bad = [std.f32.NAN]
+    assert (try a.feed(x[..1], bad)) is .Err(.Sample)
+    a.feed(x, x)?
+    assert (move a).finish() == measure(48_000.0, x, x)?
+    let bad_goal = preset(.Bright)
+    bad_goal.lufs = std.f64.NAN
+    assert (try suggest(48_000.0, x, x, bad_goal, 100.0)) is .Err(.Setting)
+    bad_goal.lufs = -14.0
+    bad_goal.bands_db = .Some([std.f64.NAN; 4])
+    assert (try suggest(48_000.0, x, x, bad_goal, 100.0)) is .Err(.Setting)
+    let s = Settings { enabled: true, ratio: std.f64.NAN }
+    assert (try render(48_000.0, x, x, s)) is .Err(.Setting)
+}

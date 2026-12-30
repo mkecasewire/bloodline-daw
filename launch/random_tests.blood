@@ -1,0 +1,156 @@
+/// A reference player at 8 kHz and 240 bpm in 3/4. Every duration is a whole number of frames.
+namespace launch
+
+@derive(Copy)
+priv struct Player {
+    id: u32
+    live: Source = .Song
+    age: u64 = 0
+    next: Source = .Song
+    seq: u64 = 0
+    step: u64 = 1
+    previous: u64 = 0
+}
+
+priv fn Player.queue(mut p: Player, next: Source, seq: u64, step: u64) {
+    if p.seq != 0 { p.previous = p.seq }
+    p.next = next
+    p.seq = seq
+    p.step = step
+}
+
+priv fn Player.phase(p: Player) -> f64 {
+    match p.live {
+        .Cell(1) | .Cell(3) => p.age.to_f64() / 2000.0
+        .Cell(_) => p.age.to_f64() / 8000.0
+        _ => 0.0
+    }
+}
+
+// Test every frame for a grid line and count frames played, without scheduling events in advance.
+priv fn Player.check_grid(mut p: Player, frame: u64, mut events: Vec<Event>) {
+    if p.seq == 0 || frame % p.step != 0 { return }
+    events.push(Event { frame, song_frame: frame, track: p.id, before: p.live,
+        after: p.next, seq: p.seq, phase: p.phase() })
+    p.live = p.next
+    p.previous = p.seq
+    p.seq = 0
+    p.age = 0
+}
+
+priv fn Player.tick(mut p: Player, frame: u64, mut events: Vec<Event>) {
+    let end = match p.live {
+        .Cell(1) => p.age == 1000
+        .Cell(2) => p.age == 1500
+        .Cell(3) => p.age == 500
+        .Cell(4) => p.age == 2000
+        _ => false
+    }
+    if end {
+        let after = if p.live == .Cell(2) || p.live == .Cell(3) { Source.Stopped } else { p.live }
+        events.push(Event { frame, song_frame: frame, track: p.id, before: p.live, after,
+            seq: 0, phase: p.phase() })
+        p.live = after
+        p.age = 0
+    }
+    if p.live is .Cell(_) { p.age += 1 }
+}
+
+test "100000 random commands agree with a frame by frame player" {
+    let cells = [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(0.5) },
+        Cell { id: 2, track: 20, row: 100, duration: .Seconds(0.1875), once: true },
+        Cell { track: 10, row: 200 },
+        Cell { id: 3, track: 20, row: 200, duration: .Beats(0.25), once: true },
+        Cell { id: 4, track: 30, row: 200, duration: .Seconds(0.25) },
+    ]
+    let l = Launcher.new(8000, 1, [10, 20, 30], [100, 200], cells).get()?
+    assert l.set_clock(Clock { bpm: 240.0, beats_per_bar: 3 })
+    l.start()
+    let tracks = [Player { id: 10 }, Player { id: 20 }, Player { id: 30 }]
+    let expected: Vec<Event> = []
+    let actual: Vec<Event> = []
+    let grids = [Grid.Now, .Beat, .Bar]
+    let slots = [0u64, 1, 1, 2]
+    let rng = std.rand.seeded(160)
+    let frame = 0u64
+    for seq in 1..=100000u64 {
+        let i = rng.below(3)
+        let track = tracks[i].id
+        let grid = grids[rng.below(3)]
+        let step = match grid { .Now => 1u64, .Beat => 2000, .Bar => 6000 }
+        let target = frame + (step - frame % step) % step
+        let accept = true
+        let action: Action = match rng.below(12) {
+            n if n < 4 => {
+                let id = (n + 1).to_u32()
+                tracks[slots[n]].queue(.Cell(id), seq, step)
+                Action.Go(id)
+            }
+            4 => {
+                tracks[0].queue(.Cell(1), seq, step)
+                tracks[1].queue(.Cell(2), seq, step)
+                .Row(100)
+            }
+            5 => {
+                tracks[0].queue(.Stopped, seq, step)
+                tracks[1].queue(.Cell(3), seq, step)
+                tracks[2].queue(.Cell(4), seq, step)
+                .Row(200)
+            }
+            6 => { tracks[i].queue(.Stopped, seq, step); .Stop(track) }
+            7 => { tracks[i].queue(.Song, seq, step); .Back(track) }
+            8 => { for p in mut tracks { p.queue(.Stopped, seq, step) }; .StopAll }
+            9 => {
+                for p in mut tracks {
+                    if p.live != .Song || p.seq != 0 { p.queue(.Song, seq, step) }
+                }
+                .BackAll
+            }
+            _ => {
+                // Mix valid cancellations with late ones for replaced or already fired actions.
+                let ticket = if rng.below(2) == 0 { tracks[i].seq } else { tracks[i].previous }
+                accept = ticket != 0 && ticket == tracks[i].seq
+                if accept { tracks[i].seq = 0 }
+                .Cancel { track, expected: ticket }
+            }
+        }
+        let command = Command { generation: l.generation(), material: 1, seq, grid, action }
+        let result = l.command(command) ?? std.u64.MAX
+        if action is .Cancel { .. } { assert (result != std.u64.MAX) == accept }
+        else { assert result == target }
+
+        // Bursts exercise replacement before rendering. Occasional long blocks cross beats and cycles.
+        let frames = match rng.below(16) {
+            n if n < 4 => 0u64
+            4 => 1 + rng.below(4096)
+            _ => 1 + rng.below(128)
+        }
+        if frames > 0 {
+            expected.clear()
+            actual.clear()
+            for _ in 0..frames {
+                for p in mut tracks { p.check_grid(frame, mut expected) }
+                for p in mut tracks { p.tick(frame, mut expected) }
+                frame += 1
+            }
+            let ok = l.process(frames.to_u32()) { e => actual.push(e) }
+            assert ok
+            assert actual.len() == expected.len()
+            for j in 0..actual.len() {
+                let e = actual[j]
+                let want = expected[j]
+                assert (e.phase - want.phase).abs() < 1.0e-8
+                assert Event { phase: want.phase, ..e } == want
+            }
+        }
+        assert l.frame() == frame && l.song_frame() == frame
+        for p in tracks {
+            assert l.source(p.id) == .Some(p.live)
+            assert (l.phase(p.id).get()? - p.phase()).abs() < 1.0e-8
+            let pending = l.pending(p.id)
+            if p.seq == 0 { assert pending.is_none() }
+            else { assert pending == .Some((p.seq, frame + (p.step - frame % p.step) % p.step)) }
+        }
+    }
+}
