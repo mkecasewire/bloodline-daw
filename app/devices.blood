@@ -349,6 +349,8 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
+        else if kind == catalog.STRUCK && (index == catalog.STRK_SHAPE || index == catalog.STRK_SHAPE_B) { [x.clone() for x in catalog.STRUCK_SHAPES] }
+        else if kind == catalog.STRUCK && index == catalog.STRK_DAMP { [x.clone() for x in catalog.STRUCK_DAMPS] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_LFO_SHAPE { [x.clone() for x in catalog.FLT_SHAPES] }

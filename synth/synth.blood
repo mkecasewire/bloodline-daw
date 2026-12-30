@@ -21,8 +21,10 @@ pub const STRINGS: u32 = catalog.STRINGS
 pub const GRANULAR: u32 = catalog.GRANULAR
 /// The zones of an SF2 or SFZ instrument, 64 voices.
 pub const SAMPLED: u32 = catalog.SAMPLED
+/// Modal percussion: bars, tubes, plates, bowls, bells, glass and tines.
+pub const STRUCK: u32 = catalog.STRUCK
 /// Every kind of instrument.
-pub const KINDS: [u32; 10] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 11] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -62,6 +64,7 @@ pub struct Instrument {
     priv keys: Vec<organ.Instrument>
     priv strings_inst: Vec<strings.Instrument>
     priv grains_inst: Vec<granular.Instrument>
+    priv struck_inst: Vec<Struck>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
     priv lead: Lead = Lead {}
@@ -84,6 +87,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let keys: Vec<organ.Instrument> = []
     let strings_inst: Vec<strings.Instrument> = []
     let grains_inst: Vec<granular.Instrument> = []
+    let struck_inst: Vec<Struck> = []
     let voices: u64 = 0
     if kind == SYNTH {
         let cutoff = smoothed(kind, SYNTH_CUTOFF, values.target(SYNTH_CUTOFF))
@@ -118,6 +122,8 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == GRANULAR {
         let .Some(g) = granular.Instrument.new(rate) else { return .None }
         grains_inst.push(move g)
+    } else if kind == STRUCK {
+        struck_inst.push(Struck.new(hz))
     } else {
         return .None
     }
@@ -135,6 +141,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         keys: move keys
         strings_inst: move strings_inst
         grains_inst: move grains_inst
+        struck_inst: move struck_inst
     })
 }
 
@@ -158,6 +165,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     }
     for s in mut i.strings_inst { return s.set(param, value) }
     for g in mut i.grains_inst { return g.set(param, value) }
+    for s in mut i.struck_inst { return s.set(param, value) }
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
@@ -222,6 +230,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     }
     for k in mut i.keys { return k.press(pitch, place, velocity, live) }
     for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
+    for s in mut i.struck_inst { return s.press(pitch, place, velocity, live) }
     for g in mut i.grains_inst {
         if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
         if velocity == 0.0 {
@@ -284,6 +293,7 @@ priv fn Instrument.slide_by(mut i: Instrument, way: (u64, f64)) {
 pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for k in mut i.keys { k.hold_as(pitch, live) }
     for s in mut i.strings_inst { s.hold_as(pitch, live) }
+    for s in mut i.struck_inst { s.hold_as(pitch, live) }
     for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for s in mut i.sampled { s.hold_as(pitch, live) }
     for n in mut i.notes.slots { if n.held && n.pitch == pitch { n.live = live } }
@@ -293,6 +303,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
 pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for k in mut i.keys { k.note_off(pitch) }
     for s in mut i.strings_inst { s.note_off(pitch); return }
+    for s in mut i.struck_inst { s.note_off(pitch); return }
     for g in mut i.grains_inst { g.note_off(pitch); return }
     for s in mut i.sampled { s.lift(pitch, mut i.values) }
     if i.kind == DRUMS {
@@ -312,6 +323,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
 pub fn Instrument.release_all(mut i: Instrument) {
     for k in mut i.keys { k.release_all() }
     for s in mut i.strings_inst { s.release_all(); return }
+    for s in mut i.struck_inst { s.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(mut i.values) }
     if i.kind == DRUMS || i.kind == SAMPLER {
@@ -323,6 +335,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
 pub fn Instrument.silence(mut i: Instrument) {
     for k in mut i.keys { k.silence() }
     for s in mut i.strings_inst { s.silence(); return }
+    for s in mut i.struck_inst { s.silence(); return }
     for g in mut i.grains_inst { g.silence(); return }
     for s in mut i.sampled { s.silence() }
     i.notes.silence()
@@ -331,8 +344,8 @@ pub fn Instrument.silence(mut i: Instrument) {
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
     i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
-        i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
-        i.sampled.any({ s => s.active() })
+        i.strings_inst.any({ s => s.active() }) || i.struck_inst.any({ s => s.active() }) ||
+        i.grains_inst.any({ g => g.active() }) || i.sampled.any({ s => s.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -397,6 +410,27 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
             }
             s.tune_live(i.values.wheels.offset)
             s.tune_written(i.values.written.offset)
+            let moving = i.values.wheels.moving() || i.values.written.moving()
+            let end = if moving { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
+            let _ = s.render(mut left[done..end], mut right[done..end])
+            i.at = if moving { i.at + (end - done) } else { 0 }
+            done = end
+        }
+        return true
+    }
+    for s in mut i.struck_inst {
+        if left.len() != right.len() || left.len() > MAX_BLOCK || (sample_r.len() != 0 && sample_r.len() != sample_l.len()) { return false }
+        let done = 0u64
+        while done < left.len() {
+            if i.at == TICK {
+                i.at = 0
+                if i.values.wheels.moving() { i.values.wheels.advance() }
+                if i.values.written.moving() { i.values.written.advance() }
+            }
+            s.tune_live(i.values.wheels.offset)
+            s.tune_written(i.values.written.offset)
+            s.express_live(i.values.wheels.modulation, i.values.wheels.pressure)
+            s.express_written(i.values.written.modulation, i.values.written.pressure)
             let moving = i.values.wheels.moving() || i.values.written.moving()
             let end = if moving { std.num.min(left.len(), done + TICK - i.at) } else { left.len() }
             let _ = s.render(mut left[done..end], mut right[done..end])
@@ -523,6 +557,7 @@ pub fn Instrument.voices(i: Instrument) -> u64 {
     for k in i.keys { return k.voices() }
     for s in i.sampled { return s.sounding() }
     for s in i.strings_inst { return s.voices() }
+    for s in i.struck_inst { return s.voices() }
     for g in i.grains_inst { return g.voices() }
     let count: u64 = 0
     for n in i.notes.slots { if n.used && !n.fading { count += 1 } }
@@ -535,6 +570,7 @@ pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
     for k in i.keys { return k.quietest() }
     for s in i.sampled { return s.quietest() }
     for s in i.strings_inst { return s.quietest() }
+    for s in i.struck_inst { return s.quietest() }
     for g in i.grains_inst { return g.quietest() }
     let best: Option<(u64, f64)> = .None
     for slot in 0..i.notes.slots.len() {
@@ -567,6 +603,7 @@ pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
     for k in mut i.keys { k.fade_voice(voice) }
     for s in mut i.sampled { s.fade_voice(voice) }
     for s in mut i.strings_inst { s.fade_voice(voice) }
+    for s in mut i.struck_inst { s.fade_voice(voice) }
     for g in mut i.grains_inst { g.fade_voice(voice) }
     if voice < i.notes.slots.len() && i.notes.slots[voice].used { i.notes.slots[voice].fade_out() }
 }

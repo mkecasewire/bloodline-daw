@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Play bells, bars, bowls, glass and plates with Struck.** A calculated resonant body with seven shapes, morphing between two
+  shapes, mallet hardness and position, bowing for sustained tones, a tube resonator with optional tremolo, and hand-damping or
+  ring-on release. Read more in [Instruments](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

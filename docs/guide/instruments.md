@@ -51,6 +51,11 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
+- **Struck** builds bells, bars, tubes, plates, bowls, glass and tines from calculated resonances.
+  Choose **Shape** and blend towards **Shape B** with **Morph**. Raise **Hardness** for a brighter
+  strike, move **Position** to hit closer to the centre or edge, or raise **Bow** to keep it ringing
+  while a key is held. Set **Damp** to **By hand** to silence notes on release, or **Ring on** to let
+  them fade naturally.
 
 ## Make a synth wide or let it move
 
