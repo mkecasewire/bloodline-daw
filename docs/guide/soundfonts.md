@@ -31,6 +31,9 @@ list in every song, with its settings and recordings, and you do not need the fi
 
 ## Settings
 
+**Zones** shows which keys play a recording, and how hard you have to play them: soft at the bottom, hard at
+the top. The keys that sound light up.
+
 - **Tune** moves the pitch, in cents. 100 cents are one key.
 - **Release length** makes notes ring shorter or longer after you let go.
 - **Velocity** at 0 plays soft and hard notes equally loud. They still use different recordings.
@@ -40,15 +43,15 @@ list in every song, with its settings and recordings, and you do not need the fi
 
 Some instruments hold several ways of playing, such as sustained, short and plucked strings.
 
-- Click the name of the style, beside **SF2 or SFZ file…**, and choose another one.
+- Click its button under **Playing style**.
 - Or play its key. The keys that change the style show its name in the note editor, usually far below
   the notes. Such a key makes no sound, and the style stays until the next one.
 - A song that starts in the middle uses the style that was chosen last before that place.
 
 ## Sliders of the instrument
 
-An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become sliders beside the
-others, up to eight. The first ones with a name are used. Like every setting, they can be automated;
+An SFZ file can name its own controls, such as **Bow noise** or **Air**. They become knobs under
+**File's sliders**, up to eight. The first ones with a name are used. Like every setting, they can be automated;
 the list of settings there calls them **Slider 1** to **Slider 8**.
 
 The modulation wheel and pitch bend do what the file says, both live and from the notes in the song.
