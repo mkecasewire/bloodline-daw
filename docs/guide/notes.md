@@ -73,10 +73,22 @@ While the song plays, notes arrive at the playhead instead. If the dashed start 
 view, they arrive at the left of the grid. Notes that would start after the end of the clip are left
 out.
 
+## See the other parts
+
+**Other parts** shows the notes of the other tracks behind yours, in the colours of their tracks. Use
+it to write a bass line against the chords. You cannot select or change them by accident.
+
+- The arrow beside it lists the tracks with notes at this time. Click a coloured box to show or hide
+  that track, or click a name to go over to its notes.
+- If the other parts are higher or lower than what you see, scroll up or down.
+
 ## See several clips at once
 
 **Shift+click** the name strips of several note clips. The notes of one can be changed; those of the
 others are pale. Choose the clip to change under **Clips in view**.
+
+Clips of the same track stand in a row. Click in any of them to change its notes: there is no need
+to choose it first.
 
 **+ New note clip** adds a clip on the same track, at the start marker.
 
