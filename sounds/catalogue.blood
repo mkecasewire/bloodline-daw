@@ -162,7 +162,7 @@ pub const SOUNDS: [Sound; 122] = [
     Sound { id: "kick-live", name: "Live Kick", category: .Kick, tags: "rock acoustic beater", stereo: false, recipe: .Shot(.KickLive) },
     Sound { id: "kick-felt", name: "Felt Kick", category: .Kick, tags: "jazz acoustic soft quiet", stereo: false, recipe: .Shot(.KickFelt) },
     Sound { id: "kick-dry", name: "Dry Kick", category: .Kick, tags: "disco acoustic short", stereo: false, recipe: .Shot(.KickDry) },
-    Sound { id: "kick-bounce", name: "Bounce Kick", category: .Kick, tags: "garage round club", stereo: false, recipe: .Shot(.KickBounce) },
+    Sound { id: "kick-bounce", name: "Bounce Kick", category: .Kick, tags: "garage bouncy club", stereo: false, recipe: .Shot(.KickBounce) },
     Sound { id: "kick-gated", name: "Gated Kick", category: .Kick, tags: "eighties room big", stereo: true, recipe: .Shot(.KickGated) },
     Sound { id: "snare-knock", name: "Knock Snare", category: .Snare, tags: "hiphop boombap heavy", stereo: false, recipe: .Shot(.SnareKnock) },
     Sound { id: "snare-live", name: "Live Snare", category: .Snare, tags: "rock acoustic room", stereo: false, recipe: .Shot(.SnareLive) },

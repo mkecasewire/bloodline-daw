@@ -84,9 +84,8 @@ pub fn Model.kit_made(mut m: Model, device: u32, kit: u32, index: u64, sample: u
 /// Lets the wishes of a kit rest while its drum machine has another one, and asks again when undo or redo brings it back.
 pub fn Model.check_kits(mut m: Model) {
     if m.builtin.parked.is_empty() && !m.builtin.wishes.view_of().any({ w => w.goal is .Kit { .. } }) { return }
-    let (old, parked) = (m.builtin.wishes.clone(), m.builtin.parked.clone())
-    m.builtin.wishes = []
-    m.builtin.parked = []
+    let old = std.mem.take(mut m.builtin.wishes)
+    let parked = std.mem.take(mut m.builtin.parked)
     for w in old { if m.kit_rests(w, false) { m.builtin.parked.push(w.clone()) } else { m.builtin.wishes.push(w.clone()) } }
     for w in parked { if m.kit_rests(w, true) { m.builtin.parked.push(w.clone()) } else { m.wish_builtin(w.index, w.goal) } }
 }
