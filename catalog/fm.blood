@@ -15,11 +15,69 @@ pub const FM_KEY_SCALE: u32 = 4
 pub const FM_RELEASE: u32 = 5
 /// Four blocks of six settings follow the global controls, starting at this index.
 pub const FM_OP: u32 = 6
+/// Copies of each note, 1 to 7. Read when a note starts.
+pub const FM_UNISON: u32 = 30
+/// How far the outer copies are out of tune, either way.
+pub const FM_SPREAD: u32 = 31
+/// How far the copies lie apart, from 0 in the middle to 1.
+pub const FM_STEREO: u32 = 32
+/// 1 ends the note that sounds when another starts. With glide, a key pressed while another is down slides there instead.
+pub const FM_ONE_VOICE: u32 = 33
+/// Time to slide from the previous note's pitch, whatever the distance.
+pub const FM_GLIDE: u32 = 34
+/// How far the pitch envelope moves the pitch at its peak.
+pub const FM_PITCH_AMOUNT: u32 = 35
+/// Attack of the pitch envelope; decay, sustain and release follow.
+pub const FM_PITCH_ATTACK: u32 = 36
+/// Pitch envelope decay.
+pub const FM_PITCH_DECAY: u32 = 37
+/// Pitch envelope sustain.
+pub const FM_PITCH_SUSTAIN: u32 = 38
+/// Pitch envelope release.
+pub const FM_PITCH_RELEASE: u32 = 39
+/// Level of a sine an octave below the note, which follows the first operator's envelope.
+pub const FM_SUB: u32 = 40
+/// 0 none, 1 low pass, 2 band pass, 3 high pass, 4 notch. Read when a note starts.
+pub const FM_FILTER: u32 = 41
+/// 1 makes the filter cut 24 dB per octave instead of 12. Read when a note starts.
+pub const FM_STEEP: u32 = 42
+/// Filter cutoff.
+pub const FM_CUTOFF: u32 = 43
+/// Filter resonance.
+pub const FM_RESONANCE: u32 = 44
+/// The first LFO, a sine that starts at zero with each note.
+pub const FM_LFO_RATE: u32 = 45
+/// Period of LFO 1 in beats. 0 runs free, 1–7 select 1/8, 1/4, 1/2, 1, 2, 4 or 8 beats of the song.
+pub const FM_LFO_SYNC: u32 = 46
+/// LFO to pitch.
+pub const FM_LFO_PITCH: u32 = 47
+/// LFO to filter.
+pub const FM_LFO_FILTER: u32 = 48
+/// LFO to level.
+pub const FM_LFO_LEVEL: u32 = 49
+/// LFO to the depth of the modulation.
+pub const FM_LFO_TONE: u32 = 50
+/// LFO to pan.
+pub const FM_LFO_PAN: u32 = 51
+/// The second LFO, like the first.
+pub const FM_LFO_2_RATE: u32 = 52
+/// Period of LFO 2 in beats. 0 runs free, 1–7 select 1/8, 1/4, 1/2, 1, 2, 4 or 8 beats of the song.
+pub const FM_LFO_2_SYNC: u32 = 53
+/// LFO 2 to pitch.
+pub const FM_LFO_2_PITCH: u32 = 54
+/// LFO 2 to filter.
+pub const FM_LFO_2_FILTER: u32 = 55
+/// LFO 2 to level.
+pub const FM_LFO_2_LEVEL: u32 = 56
+/// LFO 2 to the depth of the modulation.
+pub const FM_LFO_2_TONE: u32 = 57
+/// LFO 2 to pan.
+pub const FM_LFO_2_PAN: u32 = 58
 
 /// What pressing a held key harder does: 0 vibrato, 1 brightness, 2 level, 3 nothing.
-pub const FM_PRESSURE: u32 = 30
+pub const FM_PRESSURE: u32 = 59
 
-priv const FM_PARAMS: [Param; 31] = [
+priv const FM_PARAMS: [Param; 60] = [
     Param { name: "Routing", unit: "", min: 0.0, max: 3.0, default: 1.0, whole: true },
     Param { name: "Feedback", unit: "", min: 0.0, max: 0.5, default: 0.05 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.75 },
@@ -50,5 +108,34 @@ priv const FM_PARAMS: [Param; 31] = [
     Param { name: "Op 4 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
     Param { name: "Op 4 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Op 4 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Unison", unit: "", min: 1.0, max: 7.0, default: 1.0, whole: true },
+    Param { name: "Unison detune", unit: "cents", min: 0.0, max: 100.0, default: 15.0 },
+    Param { name: "Unison width", unit: "", min: 0.0, max: 1.0, default: 0.5 },
+    Param { name: "One voice", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
+    Param { name: "Pitch envelope", unit: "semitones", min: -48.0, max: 48.0, default: 0.0 },
+    Param { name: "Pitch attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
+    Param { name: "Pitch decay", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Pitch sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Pitch release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
+    Param { name: "Sub", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "Filter", unit: "", min: 0.0, max: 4.0, default: 0.0, whole: true },
+    Param { name: "Steep filter", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 4000.0 },
+    Param { name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1 },
+    Param { name: "LFO rate", unit: "Hz", min: 0.05, max: 20.0, default: 5.0 },
+    Param { name: "LFO sync", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "LFO to pitch", unit: "cents", min: 0.0, max: 1200.0, default: 0.0 },
+    Param { name: "LFO to filter", unit: "octaves", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "LFO to level", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO to modulation", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO to pan", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 rate", unit: "Hz", min: 0.05, max: 20.0, default: 1.0 },
+    Param { name: "LFO 2 sync", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
+    Param { name: "LFO 2 to pitch", unit: "cents", min: 0.0, max: 1200.0, default: 0.0 },
+    Param { name: "LFO 2 to filter", unit: "octaves", min: 0.0, max: 4.0, default: 0.0 },
+    Param { name: "LFO 2 to level", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 to modulation", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "LFO 2 to pan", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]

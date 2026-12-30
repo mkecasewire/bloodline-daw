@@ -19,7 +19,7 @@ pub const WT_WARP_B: u32 = 6
 pub const WT_TUNE_B: u32 = 7
 /// 0 is A alone, 1 is B alone.
 pub const WT_MIX: u32 = 8
-/// Number of copies of each oscillator.
+/// Number of copies of each oscillator, 1 to 7.
 pub const WT_UNISON: u32 = 9
 /// Spread of the copies in cents.
 pub const WT_DETUNE: u32 = 10
@@ -77,16 +77,32 @@ pub const WT_SYNC_3: u32 = 35
 pub const WT_BPM: u32 = 36
 /// First of six connections, three settings apart. 0–2 select envelopes and 3–5 select LFOs.
 pub const WT_SOURCE: u32 = 37
-/// Parameter index, from oscillator A's table through tempo.
+/// Parameter index, from oscillator A's table through tempo, or `WT_TO_PITCH` or `WT_TO_PAN`.
 pub const WT_DESTINATION: u32 = 38
 /// Fraction of the destination's range. Cutoff frequencies move on a logarithmic scale.
 pub const WT_AMOUNT: u32 = 39
+/// How far the copies lie apart, from 0 in the middle to 1.
+pub const WT_STEREO: u32 = 55
+/// 1 ends the note that sounds when another starts. With glide, a key pressed while another is down slides there instead.
+pub const WT_ONE_VOICE: u32 = 56
+/// Time to slide from the previous note's pitch, whatever the distance.
+pub const WT_GLIDE: u32 = 57
+/// 0 low pass, 1 band pass, 2 high pass, 3 notch, in place of the low-pass filter. Read when a note starts.
+pub const WT_FILTER: u32 = 58
+/// 1 makes that filter cut 24 dB per octave instead of 12. Read when a note starts.
+pub const WT_STEEP: u32 = 59
+/// 1 lets the synchronised LFOs follow the tempo of the song instead of the instrument's own.
+pub const WT_FOLLOW: u32 = 60
+/// The destination that moves the pitch of everything, by 48 semitones at the most.
+pub const WT_TO_PITCH: u32 = 37
+/// The destination that moves the sound to the sides.
+pub const WT_TO_PAN: u32 = 38
 /// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
-pub const WT_PRESSURE: u32 = 55
-/// Number of settings including the six connections.
-pub const WT_COUNT: u32 = 56
+pub const WT_PRESSURE: u32 = 61
+/// Number of settings.
+pub const WT_COUNT: u32 = 62
 
-priv const WT_PARAMS: [Param; 56] = [
+priv const WT_PARAMS: [Param; 62] = [
     Param { name: "Osc A table", unit: "", min: 0.0, max: 20.0, default: 0.0, whole: true },
     Param { name: "Osc A position", unit: "", min: 0.0, max: 1.0, default: 0.5 },
     Param { name: "Osc A warp", unit: "", min: 0.0, max: 2.0, default: 0.0 },
@@ -96,7 +112,7 @@ priv const WT_PARAMS: [Param; 56] = [
     Param { name: "Osc B warp", unit: "", min: 0.0, max: 2.0, default: 0.0 },
     Param { name: "Osc B tune", unit: "cents", min: -2400.0, max: 2400.0, default: 7.0 },
     Param { name: "Mix", unit: "", min: 0.0, max: 1.0, default: 0.35 },
-    Param { name: "Unison", unit: "", min: 1.0, max: 4.0, default: 1.0, whole: true },
+    Param { name: "Unison", unit: "", min: 1.0, max: 7.0, default: 1.0, whole: true },
     Param { name: "Detune", unit: "cents", min: 0.0, max: 50.0, default: 10.0 },
     Param { name: "Sub", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Low-pass cutoff", unit: "Hz", min: 20.0, max: 20000.0, default: 8000.0 },
@@ -125,22 +141,28 @@ priv const WT_PARAMS: [Param; 56] = [
     Param { name: "LFO 3 sync", unit: "", min: 0.0, max: 7.0, default: 0.0, whole: true },
     Param { name: "Tempo", unit: "bpm", min: 20.0, max: 400.0, default: 120.0 },
     Param { name: "Mod 1 source", unit: "", min: 0.0, max: 5.0, default: 0.0, whole: true },
-    Param { name: "Mod 1 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 1 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 1 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
     Param { name: "Mod 2 source", unit: "", min: 0.0, max: 5.0, default: 1.0, whole: true },
-    Param { name: "Mod 2 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 2 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 2 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
     Param { name: "Mod 3 source", unit: "", min: 0.0, max: 5.0, default: 2.0, whole: true },
-    Param { name: "Mod 3 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 3 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 3 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
     Param { name: "Mod 4 source", unit: "", min: 0.0, max: 5.0, default: 3.0, whole: true },
-    Param { name: "Mod 4 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 4 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 4 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
     Param { name: "Mod 5 source", unit: "", min: 0.0, max: 5.0, default: 4.0, whole: true },
-    Param { name: "Mod 5 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 5 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 5 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
     Param { name: "Mod 6 source", unit: "", min: 0.0, max: 5.0, default: 5.0, whole: true },
-    Param { name: "Mod 6 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
+    Param { name: "Mod 6 destination", unit: "", min: 0.0, max: 38.0, default: 1.0, whole: true },
     Param { name: "Mod 6 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
+    Param { name: "Unison width", unit: "", min: 0.0, max: 1.0, default: 0.0 },
+    Param { name: "One voice", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
+    Param { name: "Filter type", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
+    Param { name: "Steep filter", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
+    Param { name: "Song tempo", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
     Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]

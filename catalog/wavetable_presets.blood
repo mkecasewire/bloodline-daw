@@ -2,11 +2,11 @@
 namespace catalog
 
 /// Number of factory sounds for the wavetable instrument.
-priv const WT_PRESET_COUNT: u32 = 30
+priv const WT_PRESET_COUNT: u32 = 35
 
 /// Fill in defaults for the unused envelopes, LFOs and connections.
 priv fn wt_sound(name: str, voice: [f64; 22], controls: [(u32, f64)], routes: [(u32, u32, f64)]) -> Preset {
-    let values: [f64; 56] = [0.0; 56]
+    let values: [f64; 62] = [0.0; 62]
     for k in 0..voice.len() { values[k] = voice[k] }
     for k in voice.len()..values.len() { values[k] = WT_PARAMS[k].default }
     for pair in controls { values[pair.0.to_u64()] = pair.1 }
@@ -208,6 +208,32 @@ priv fn wavetable_preset(index: u32) -> Option<Preset> {
         ], [(WT_SYNC, 3.0), (WT_SYNC_2, 4.0), (WT_SYNC_3, 5.0)], [
             (3, WT_LEVEL, 0.06), (4, WT_MIX, 0.24), (5, WT_POSITION_B, 0.22),
             (1, WT_WARP_A, 0.4), (2, WT_CUTOFF, 0.12), (0, WT_POSITION_A, 0.32),
+        ])
+        30 => wt_sound("Wide anthem lead", [
+            0.0, 0.85, 0.0, 0.0, 10.0, 0.7, 0.0, 1200.0, 0.25, 5.0, 8.0, 0.0,
+            5200.0, 0.1, 90.0, 0.0, 0.5, 0.86, 0.004, 0.5, 0.85, 0.3,
+        ], [(WT_STEREO, 0.9), (WT_RATE, 5.4)], [(3, WT_TO_PITCH, 0.0006), (1, WT_CUTOFF, 0.1)])
+        31 => wt_sound("Gliding sub bass", [
+            2.0, 0.3, 0.0, 0.0, 1.0, 0.25, 0.0, 0.0, 0.3, 1.0, 0.0, 0.5,
+            380.0, 0.1, 20.0, 0.0, 0.4, 0.217, 0.003, 0.6, 0.85, 0.15,
+        ], [(WT_ONE_VOICE, 1.0), (WT_GLIDE, 0.08), (WT_STEEP, 1.0), (WT_DECAY_2, 0.06)], [
+            (1, WT_TO_PITCH, 0.125), (1, WT_CUTOFF, 0.2),
+        ])
+        32 => wt_sound("Drifting pad", [
+            6.0, 0.35, 0.0, 0.0, 17.0, 0.6, 0.0, 5.0, 0.5, 5.0, 5.0, 0.0,
+            2600.0, 0.1, 110.0, 0.0, 0.4, 0.3, 0.9, 1.5, 0.9, 2.2,
+        ], [(WT_STEREO, 1.0), (WT_RATE, 0.12), (WT_SYNC_2, 7.0), (WT_FOLLOW, 1.0)], [
+            (3, WT_TO_PAN, 0.2), (4, WT_POSITION_A, 0.35), (4, WT_CUTOFF, 0.08),
+        ])
+        33 => wt_sound("Hollow pluck", [
+            9.0, 0.8, 0.3, 0.0, 14.0, 0.6, 0.0, 1200.0, 0.3, 3.0, 5.0, 0.0,
+            600.0, 0.2, 60.0, 0.0, 0.7, 0.43, 0.001, 0.8, 0.0, 0.5,
+        ], [(WT_STEREO, 0.8), (WT_DECAY_2, 0.25), (WT_STEEP, 1.0)], [(1, WT_CUTOFF, 0.35)])
+        34 => wt_sound("Swaying keys", [
+            15.0, 0.4, 0.0, 0.0, 7.0, 0.6, 0.0, 0.0, 0.25, 2.0, 5.0, 0.1,
+            3400.0, 0.05, 40.0, 0.0, 0.8, 0.325, 0.002, 2.4, 0.3, 0.4,
+        ], [(WT_STEREO, 0.6), (WT_SYNC, 4.0), (WT_FOLLOW, 1.0), (WT_DECAY_2, 0.4)], [
+            (3, WT_TO_PAN, 0.3), (1, WT_POSITION_B, 0.3),
         ])
         _ => return .None
     }

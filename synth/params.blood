@@ -81,6 +81,8 @@ priv const SAMPLED_TUNE: u32 = catalog.SAMPLED_TUNE
 priv const SAMPLED_RELEASE: u32 = catalog.SAMPLED_RELEASE
 priv const SAMPLED_VELOCITY: u32 = catalog.SAMPLED_VELOCITY
 priv const SAMPLED_LEVEL: u32 = catalog.SAMPLED_LEVEL
+priv const SAMPLED_STYLE: u32 = catalog.SAMPLED_STYLE
+priv const SAMPLED_SLIDER: u32 = catalog.SAMPLED_SLIDER
 
 priv fn param_count(kind: u32) -> u32 {
     if catalog.is_instrument(kind) { catalog.param_count(kind) } else { 0 }

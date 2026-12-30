@@ -109,9 +109,12 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
+        Command { name: "Export each part of the song…", msg: .ExportAct { act: .EachPart } },
+        Command { name: "Export the video with the music…", msg: .ExportAct { act: .WithFilm } },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Key of the song…", msg: .SongKey { msg: .Open } },
         Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
@@ -125,6 +128,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
         Command { name: "Launcher: Launch the cell", msg: .Launcher { act: .Do { action: .Launch } }, needs: .Launcher },
         Command { name: "Launcher: Launch the row", msg: .Launcher { act: .Do { action: .LaunchRow } }, needs: .Launcher },
+        Command { name: "Launcher: Assign to a controller…", msg: .Controllers { msg: .Pads }, needs: .Launcher },
         Command { name: "Launcher: Stop the track", msg: .Launcher { act: .Do { action: .Stop } }, needs: .Launcher },
         Command { name: "Launcher: Stop grid", msg: .Launcher { act: .Do { action: .StopAll } }, needs: .Launcher },
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
@@ -156,6 +160,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
+        Command { name: "Missing plugins…", msg: .Plugin { msg: .Stand { msg: .List } } },
         Command { name: "Preferences: Controllers", msg: .Preferences { page: .Controllers } },
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
@@ -197,6 +202,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
         Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
         Command { name: "Show pressure under the notes", msg: .Roll { msg: .Lane { lane: .Pressure } }, needs: .Notes, lanes: true },
+        Command { name: "Fold: only the keys that are used, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
+        Command { name: "Fold: only the keys of the scale, on or off", msg: .Roll { msg: .Fold { to: .Scale } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
     ]
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
@@ -315,6 +322,7 @@ priv fn track_commands(m: Model) -> Vec<Command> {
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
+        Command { name: "Match the level of the open effect", msg: .MatchLevel },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
     for kind in catalog.EFFECTS {

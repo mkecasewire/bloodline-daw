@@ -56,6 +56,12 @@ struct Line {
 	double at (uint32_t frame);
 };
 
+/** Where the song is at a frame of an audio message. It goes on from there at this tempo until the next one. */
+struct Place {
+	uint32_t at;
+	double tempo, beat, bar, beats_per_bar;
+};
+
 /** One plugin with its window. Members are used on the main thread unless they say otherwise. */
 class Plugin : public IComponentHandler, public IComponentHandler2, public IPlugFrame {
 public:
@@ -82,6 +88,9 @@ private:
 	HWND messages {nullptr}, window {nullptr};
 	bool sizing {false};
 	uint32_t latency {0};
+	// Channels of the second input, 0 for none that can be used. The audio thread reads `listens` while it holds `audio`.
+	int32 side {0};
+	bool listens {false};
 
 	// The audio thread uses these while it holds `audio`.
 	std::mutex audio;
@@ -118,6 +127,8 @@ private:
 	std::string settings ();
 	std::string texts (std::stringstream& words);
 	void restart ();
+	void tell_latency ();
+	void listen (bool on);
 	void send_event (const std::string& name, const std::string& more = "") {
 		pipe.send ("{\"event\":\"" + name + "\",\"plugin\":" + std::to_string (number) + more + "}");
 	}
@@ -190,7 +201,10 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 	int32 inputs = component->getBusCount (kAudio, kInput) ? 1 : 0;
 	bool keys = component->getBusCount (kEvent, kInput) > 0;
 	if ((!inputs && !keys) || !component->getBusCount (kAudio, kOutput)) return "This plugin is neither an audio effect nor an instrument";
-	processor->setBusArrangements (&stereo, inputs, &stereo, 1);
+	int32 all = component->getBusCount (kAudio, kInput);
+	std::vector<SpeakerArrangement> ways (std::max<int32> (all, 1), stereo);
+	for (int32 bus = 2; bus < all; bus++) processor->getBusArrangement (kInput, bus, ways[bus]);
+	if (all < 2 || processor->setBusArrangements (ways.data (), all, &stereo, 1) != kResultTrue) processor->setBusArrangements (&stereo, inputs, &stereo, 1);
 	if (keys) component->activateBus (kEvent, kInput, 0, true);
 	for (BusDirection way : {kInput, kOutput}) {
 		if (way == kInput && !inputs) continue;
@@ -198,6 +212,8 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 		if (component->getBusInfo (kAudio, way, 0, bus) != kResultOk || bus.channelCount != 2) return "This plugin does not work in stereo";
 		component->activateBus (kAudio, way, 0, true);
 	}
+	BusInfo second {};
+	if (all > 1 && component->getBusInfo (kAudio, kInput, 1, second) == kResultOk && (second.channelCount == 1 || second.channelCount == 2)) side = second.channelCount;
 	ProcessSetup setup {kRealtime, kSample32, BLOCK, rate};
 	if (processor->setupProcessing (setup) != kResultOk) return "The plugin refused this sample rate";
 	if (!switch_on (true)) return "The plugin could not be switched on";
@@ -246,7 +262,7 @@ std::string Plugin::about () {
 	bool has_window = shown && shown->isPlatformTypeSupported (kPlatformTypeHWND) == kResultTrue;
 	view = has_window ? shown : nullptr;
 	return "\"plugin\":" + std::to_string (number) + ",\"name\":" + quoted (info.name ()) + ",\"vendor\":" + quoted (info.vendor ()) + ",\"version\":" + quoted (info.version ()) +
-		",\"latency\":" + std::to_string (latency) + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
+		",\"latency\":" + std::to_string (latency) + ",\"side\":" + (side ? "true" : "false") + ",\"parameters\":" + std::to_string (controller->getParameterCount ()) + ",\"window\":" + (has_window ? "true}" : "false}");
 }
 
 void Plugin::close () {
@@ -300,6 +316,23 @@ void Plugin::restart () {
 		led.clear ();
 		if (component->getBusCount (kEvent, kInput) > 0) find_wheels ();
 	}
+	tell_latency ();
+}
+
+/** Some plugins follow a second input as soon as it is on, so it is only on while the page has something for it. */
+void Plugin::listen (bool on) {
+	if (!side || on == listens) return;
+	{
+		std::lock_guard<std::mutex> guard (audio);
+		switch_on (false);
+		listens = component->activateBus (kAudio, kInput, 1, on) == kResultOk && on;
+		switch_on (true);
+		led.clear ();
+	}
+	tell_latency ();
+}
+
+void Plugin::tell_latency () {
 	uint32_t now = processor->getLatencySamples ();
 	if (now != latency) send_event ("changed", ",\"latency\":" + std::to_string (now));
 	latency = now;
@@ -336,35 +369,56 @@ void Plugin::lead (Line& line, uint32_t first, uint32_t last) {
 	led[id] = end;
 }
 
+/** Takes the rows of the clock out of the lines. False if they do not fit together. */
+bool read_places (std::vector<Line>& lines, std::vector<Place>& places) {
+	auto first = std::find_if (lines.begin (), lines.end (), [] (Line& l) { return l.setting >= CLOCK; });
+	if (first == lines.end ()) return true;
+	if (lines.end () - first != 4) return false;
+	for (uint32_t row = 0; row < 4; row++) if (first[row].setting != CLOCK + row || first[row].count != first->count) return false;
+	for (uint32_t i = 0; i < first->count; i++) {
+		for (int row = 1; row < 4; row++) if (first[row].points[i].at != first->points[i].at) return false;
+		Place p {first->points[i].at, first[0].points[i].value, first[1].points[i].value, first[2].points[i].value, first[3].points[i].value};
+		if (p.tempo < 1 || p.tempo > 1000 || p.beats_per_bar < 1 || p.beats_per_bar > 64) return false;
+		places.push_back (p);
+	}
+	lines.erase (first, lines.end ());
+	return places.front ().at == 0;
+}
+
 void Plugin::process (Bytes& message) {
 	Head head;
 	memcpy (&head, message.data (), sizeof head);
 	auto refuse = [&] (const char* why) { pipe.send (failure (std::to_string (head.re), why)); };
 	bool sound = std::isfinite (head.at) && std::fabs (head.at) < 1e12 && head.bpm >= 1 && head.bpm <= 1000 && head.beats_per_bar >= 1 && head.beats_per_bar <= 64;
+	uint32_t inputs = head.kind == SIDE_AUDIO ? 4 : 2;
 	if (!sound || !head.frames || head.frames > MAX_FRAMES || head.extra > MAX_NOTES || head.count > MAX_MOVES ||
-		message.size () != sizeof head + head.frames * 2 * sizeof (float) + head.extra * sizeof (Note) + head.count * sizeof (Move)) return refuse ("The audio message is not right");
+		message.size () != sizeof head + head.frames * inputs * sizeof (float) + head.extra * sizeof (Note) + head.count * sizeof (Move)) return refuse ("The audio message is not right");
 
 	auto* samples = reinterpret_cast<float*> (message.data () + sizeof head);
 	float* channels[2] {samples, samples + head.frames};
+	std::vector<float> second (samples + head.frames * 2, samples + head.frames * inputs);
 	std::vector<Note> notes (head.extra);
-	if (head.extra) memcpy (notes.data (), samples + head.frames * 2, head.extra * sizeof (Note));
+	if (head.extra) memcpy (notes.data (), samples + head.frames * inputs, head.extra * sizeof (Note));
 	uint32_t latest = 0;
 	for (auto& n : notes) {
 		if (n.at < latest || n.at >= head.frames || n.key > 127 || !(n.velocity >= 0 && n.velocity <= 1)) return refuse ("The notes are not right");
 		latest = n.at;
 	}
 	std::vector<Move> moves (head.count);
-	if (head.count) memcpy (moves.data (), message.data () + sizeof head + head.frames * 2 * sizeof (float) + head.extra * sizeof (Note), head.count * sizeof (Move));
+	if (head.count) memcpy (moves.data (), message.data () + sizeof head + head.frames * inputs * sizeof (float) + head.extra * sizeof (Note), head.count * sizeof (Move));
 	std::vector<Line> lines;
 	for (auto& m : moves) {
 		bool more = !lines.empty () && lines.back ().points->setting == m.setting;
-		if (m.at >= head.frames || !(m.value >= 0 && m.value <= 1) || (more && m.at <= (&m - 1)->at)) return refuse ("The moves are not right");
+		if (m.at >= head.frames || !(m.value >= 0 && m.value <= (m.setting < CLOCK ? 1 : 1e9)) || (more && m.at <= (&m - 1)->at)) return refuse ("The moves are not right");
 		if (more) lines.back ().count++; else lines.push_back ({&m, 1, m.setting});
 	}
+	std::vector<Place> places;
+	if (!read_places (lines, places)) return refuse ("The tempo is not right");
 	// The answer holds only the audio.
 	message.resize (sizeof head + head.frames * 2 * sizeof (float));
 	head.extra = head.count = 0;
 	auto next = notes.begin ();
+	auto place = places.begin ();
 	std::map<ParamID, ParamValue> moved;
 	{
 		std::lock_guard<std::mutex> guard (audio);
@@ -378,8 +432,10 @@ void Plugin::process (Bytes& message) {
 			return std::any_of (moves.begin (), moves.end (), [&] (Move& m) { return m.setting == l.setting; });
 		}), lines.end ());
 		events_in.setMaxSize (std::max<int32> (1, static_cast<int32> (notes.size ())));
-		for (uint32_t from = 0; from < head.frames; from += BLOCK) {
-			auto count = static_cast<int32> (std::min<uint32_t> (BLOCK, head.frames - from));
+		for (uint32_t from = 0, count; from < head.frames; from += count) {
+			while (places.end () - place > 1 && place[1].at <= from) place++;
+			count = std::min<uint32_t> (BLOCK, head.frames - from);
+			if (places.end () - place > 1) count = std::min (count, place[1].at - from);
 			in.clearQueue ();
 			out.clearQueue ();
 			events_out.clear ();
@@ -398,22 +454,38 @@ void Plugin::process (Bytes& message) {
 				if (!from) head.count = edit_count;
 			}
 			for (auto& l : lines) lead (l, from, from + count - 1);
-			double at = head.at + from, beat = at / context.sampleRate * head.bpm / 60;
+			double at = head.at + from, tempo = head.bpm, beats = head.beats_per_bar, bar = 0, beat = at / context.sampleRate * tempo / 60;
+			if (place != places.end ()) {
+				tempo = place->tempo, beats = place->beats_per_bar, bar = place->bar;
+				beat = place->beat + (from - place->at) / context.sampleRate * tempo / 60;
+			}
 			context.state = ProcessContext::kPlaying | ProcessContext::kTempoValid | ProcessContext::kTimeSigValid | ProcessContext::kProjectTimeMusicValid | ProcessContext::kBarPositionValid;
 			context.projectTimeSamples = static_cast<TSamples> (at);
 			context.projectTimeMusic = beat;
-			context.barPositionMusic = std::floor (beat / head.beats_per_bar) * head.beats_per_bar;
-			context.tempo = head.bpm;
-			context.timeSigNumerator = static_cast<int32> (head.beats_per_bar);
+			context.barPositionMusic = bar + std::floor ((beat - bar) / beats) * beats;
+			context.tempo = tempo;
+			context.timeSigNumerator = static_cast<int32> (beats);
 			context.timeSigDenominator = 4;
 			if (data.numInputs) {
 				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
 				data.inputs[0].silenceFlags = 0;
 			}
+			if (listens) {
+				auto& bus = data.inputs[1];
+				bool heard = !second.empty ();
+				for (int32 c = 0; c < bus.numChannels; c++) {
+					if (!heard) { memset (bus.channelBuffers32[c], 0, count * sizeof (float)); continue; }
+					auto* from_here = second.data () + c * head.frames + from;
+					memcpy (bus.channelBuffers32[c], from_here, count * sizeof (float));
+					// One channel gets both sides.
+					if (bus.numChannels == 1) for (uint32_t i = 0; i < count; i++) bus.channelBuffers32[0][i] = (from_here[i] + from_here[head.frames + i]) / 2;
+				}
+				bus.silenceFlags = heard ? 0 : (uint64 (1) << bus.numChannels) - 1;
+			}
 			for (; next != notes.end () && next->at < from + count; next++) {
 				Event e {};
 				e.sampleOffset = static_cast<int32> (next->at - from);
-				e.ppqPosition = beat + e.sampleOffset / context.sampleRate * head.bpm / 60;
+				e.ppqPosition = beat + e.sampleOffset / context.sampleRate * tempo / 60;
 				e.type = next->velocity > 0 ? Event::kNoteOnEvent : Event::kNoteOffEvent;
 				auto key = static_cast<int16> (next->key);
 				if (next->velocity > 0) e.noteOn = {0, key, 0, next->velocity, 0, -1};
@@ -421,7 +493,7 @@ void Plugin::process (Bytes& message) {
 				events_in.addEvent (e);
 			}
 			data.outputs[0].silenceFlags = 0;
-			data.numSamples = count;
+			data.numSamples = static_cast<int32> (count);
 			bool done = processor->process (data) == kResultOk;
 			events_in.clear ();
 			if (!done) return refuse ("The plugin did not process the audio");
@@ -467,7 +539,7 @@ void Plugin::serve () {
 		Head head;
 		if (message.size () < sizeof head) break;
 		memcpy (&head, message.data (), sizeof head);
-		if (head.kind == AUDIO) { process (message); continue; }
+		if (head.kind == AUDIO || head.kind == SIDE_AUDIO) { process (message); continue; }
 		std::string why;
 		on_main ([&] { why = load (head, message); });
 		auto re = std::to_string (head.re);
@@ -547,6 +619,11 @@ void Plugin::request (const std::string& text) {
 		pipe.send ("{\"re\":" + re + "," + settings ());
 	} else if (word == "text") {
 		pipe.send ("{\"re\":" + re + "," + texts (stream));
+	} else if (word == "listen") {
+		std::string on;
+		stream >> on;
+		listen (on == "1");
+		pipe.send (side || on != "1" ? ok : failure (re, "This plugin has no second input"));
 	} else if (word == "reset") {
 		{
 			std::lock_guard<std::mutex> guard (audio);

@@ -36,6 +36,9 @@ pub struct OwnSound {
     pub name: str
     pub chain: bool
     pub devices: Vec<session.Device>
+    /// The macros of a chain. Their targets are places in it, counted from 1.
+    @std.Json(omit_empty)
+    pub macros: Vec<session.Macro> = []
 }
 
 /// All sounds, by name. This is also what is stored and put into files.
@@ -285,7 +288,7 @@ priv fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
     let devices = m.take_devices(from, chain)
     let id = if over == 0 { m.new_sound_id() } else { over }
     m.own.book.sounds.retain { s => s.id != id }
-    m.own.book.sounds.push(OwnSound { id, name: name.clone(), chain, devices })
+    m.own.book.sounds.push(OwnSound { id, name: name.clone(), chain, devices, macros: if chain && m.dock is .Some(d) { m.chain_macros(d.track) } else { [] } })
     m.own.picked = id
     m.store_sounds()
     m.ask(STORE_SOUNDS, 0.0)
@@ -340,8 +343,15 @@ priv fn place_sampled(mut m: Model, track: u32, from: session.Device, pairs: [(u
     }
     let words = from.zones()
     let zones: Vec<f64> = []
+    let kept = false
     for i in 0..words.len() / multisample.ZONE_WORDS {
         let zone = words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]
+        if !multisample.is_zone(zone) {
+            // What belongs to a zone goes with it.
+            if kept || !multisample.is_more(zone) { for x in zone { zones.push(x) } }
+            continue
+        }
+        kept = places[zone[0].to_u64()].is_some()
         let .Some(place) = places[zone[0].to_u64()] else { continue }
         zones.push(place.to_f64())
         for x in zone[1..] { zones.push(x) }
@@ -357,10 +367,16 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
     if s.chain {
         for d in m.chain(goal.track) { if !m.song.remove_device(d.id) { return .None } }
         let shown = 0u32
+        let ids: Vec<u32> = []
         for i in 0..s.devices.len() {
             let .Some(id) = add_saved(mut m, goal.track, s.devices[i], i) else { return .None }
             if !s.devices[i].on && !m.song.set_device_on(id, false) { return .None }
             if i == 0 { shown = id }
+            ids.push(id)
+        }
+        if !s.macros.is_empty() {
+            let macros = [session.Macro { moves: [session.Moved { target: ids[(x.target - 1).to_u64()], ..x.clone() } for x in k.moves if x.target > 0 && x.target.to_u64() <= ids.len()], ..k.clone() } for k in s.macros]
+            if !m.song.add_macros(goal.track, macros) { return .None }
         }
         return .Some(shown)
     }
@@ -681,7 +697,7 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     if !(catalog.is_effect(d.kind) || catalog.is_note_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
     let settings = catalog.params(d.kind)
     if d.kind == catalog.SAMPLED {
-        if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) { return false }
+        if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) || multisample.zone_count(d.zones()) == 0 { return false }
     } else if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
     for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
     if !d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) }) { return false }
@@ -715,7 +731,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         seen.insert(s.id, true)
         if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else { 1 }) { return .None }
         for d in mut s.devices {
-            d = session.fill_settings(d.clone())
+            d = session.fill_instrument(d.clone())
             d.id = 0
             session.extend_arpeggiator(mut d)
             if !valid_saved(mut scratch, track, d, s.chain, known) { return .None }

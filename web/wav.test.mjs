@@ -880,6 +880,7 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
   await import('./export-worker.js')
   const wasm = (await readFile(new URL('../dist/engine.wasm', import.meta.url))).buffer
 
+  const bytesOf = async ({ files }) => [new Uint8Array(await files[0].blob.arrayBuffer())]
   const runJob = (payload, onMsg) =>
     new Promise((resolve) => {
       const messages = []
@@ -904,7 +905,7 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
     settings: { range: 'song', format: 'flac', bits: 24, rate: 44100 },
   })
   assert.equal(first.final.type, 'done')
-  assert.equal(first.final.mime, 'audio/flac')
+  assert.equal(first.final.files[0].blob.type, 'audio/flac')
   const progress = first.messages.filter((m) => m.type === 'progress')
   assert.ok(progress.length >= 2, `expected multiple progress updates, got ${progress.length}`)
   assert.equal(progress.at(-1).value, 1)
@@ -912,7 +913,7 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
     assert.ok(progress[i].value >= progress[i - 1].value)
     assert.ok(typeof progress[i].stage === 'string' && progress[i].stage.length > 0)
   }
-  const decodedFirst = decodeFlac(first.final.buffers.map((b) => new Uint8Array(b)))
+  const decodedFirst = decodeFlac(await bytesOf(first.final))
   assert.equal(decodedFirst.frames, 44100 * 3)
 
   // 2. Sending `{ type: 'cancel' }` mid-export stops cleanly with `{ type: 'cancelled' }`.
@@ -946,7 +947,7 @@ test('export-worker handles export, progress, cancellation and follow-up jobs cl
     settings: { range: 'song', format: 'flac', bits: 24, rate: RATE },
   })
   assert.equal(followUp.final.type, 'done')
-  assert.equal(decodeFlac(followUp.final.buffers.map((b) => new Uint8Array(b))).frames, 12000)
+  assert.equal(decodeFlac(await bytesOf(followUp.final)).frames, 12000)
 
   // 4. Every track on its own asks for one recording at a time.
   let waiting = 0

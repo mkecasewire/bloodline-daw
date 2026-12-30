@@ -184,19 +184,27 @@ priv fn WaveGain.is_silent(g: WaveGain) -> bool { g.from == 0.0 && g.step == 0.0
 @inline
 priv fn WaveGain.at(g: WaveGain, frame: u64) -> f32 { g.from + frame.to_f32() * g.step }
 
+// Destinations of a connection: the settings through tempo, the pitch and the pan.
+priv const WT_PLACES: u64 = 39
+
 /// Each extra lane fades in as unison increases. Both oscillators share the same spread.
 priv struct WaveVoice {
-    lanes: [WaveOsc; 8] = [
-        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
-        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
+    lanes: [WaveOsc; 14] = [
+        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
+        WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {}, WaveOsc {},
     ]
-    gains: [WaveGain; 8] = [WaveGain {}; 8]
+    gains: [WaveGain; 14] = [WaveGain {}; 14]
+    /// The same for the right side, once the sides have differed.
+    gains_r: [WaveGain; 14] = [WaveGain {}; 14]
+    wide: bool = false
+    pan: [WaveGain; 2] = [WaveGain { from: 1.0 }; 2]
+    motion: Motion = Motion {}
     sub: f64 = 0.0
     sub_step: f64 = 0.0
     sub_gain: WaveGain = WaveGain {}
     level: WaveGain = WaveGain {}
-    low: audio.CytomicSvf = audio.CytomicSvf {}
-    high: audio.CytomicSvf = audio.CytomicSvf {}
+    low: Tone4 = Tone4 {}
+    high: [audio.CytomicSvf; 2] = [audio.CytomicSvf {}; 2]
     // Note owns the first envelope, so stealing also sees its current level.
     env: [Envelope; 2] = [Envelope {}; 2]
     phase: [f64; 3] = [0.0; 3]
@@ -208,7 +216,7 @@ priv struct WaveVoice {
 priv struct Wavetable {
     voices: Vec<WaveVoice>
     bank: WaveBank
-    ranges: [ControlRange; 37] = [ControlRange {}; 37]
+    ranges: [ControlRange; 39] = [ControlRange {}; 39]
     rate: f64
 }
 
@@ -221,6 +229,10 @@ priv fn new_wavetable(rate: f64, mut values: Values) -> Wavetable {
             w.ranges[k.to_u64()] = ControlRange { low: wavetable_value(k, p.min), high: wavetable_value(k, p.max) }
         }
     }
+    // A connection moves the unison as far as when four copies were the most, and pitch by up to four octaves either way.
+    w.ranges[catalog.WT_UNISON.to_u64()].high = 4.0
+    w.ranges[catalog.WT_TO_PITCH.to_u64()] = ControlRange { low: -48.0, high: 48.0 }
+    w.ranges[catalog.WT_TO_PAN.to_u64()] = ControlRange { low: -1.0, high: 1.0 }
     w
 }
 
@@ -231,8 +243,9 @@ pub fn Instrument.record_wavetable(mut i: Instrument, recording: [f32], cycle_fr
     false
 }
 
-priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values) {
-    w.voices[slot] = WaveVoice {}
+priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values, slide: f64) {
+    w.voices[slot] = WaveVoice { low: Tone4.new(values.target(catalog.WT_FILTER), values.target(catalog.WT_STEEP)) }
+    w.voices[slot].motion.slide_by(slide, values.target(catalog.WT_GLIDE) * w.rate / TICK.to_f64())
     w.voices[slot].aim(w.bank, w.ranges, values, w.rate, n, true)
 }
 
@@ -246,15 +259,16 @@ priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
 }
 
 /// Read all sources before applying any connection. Feedback into a source takes effect on the next tick.
-priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values, n: Note) -> [f64; 37] {
+priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values, n: Note) -> [f64; 39] {
     let source = [
         n.envelope.level, v.env[0].level, v.env[1].level,
         audio.fast_sin01(v.phase[0].to_f32()).to_f64(),
         audio.fast_sin01(v.phase[1].to_f32()).to_f64(),
         audio.fast_sin01(v.phase[2].to_f32()).to_f64(),
     ]
-    let p: [f64; 37] = [0.0; 37]
-    for k in 0..p.len() { p[k] = values.all[k].now }
+    let p: [f64; 39] = [0.0; 39]
+    for k in 0..catalog.WT_SOURCE.to_u64() { p[k] = values.all[k].now }
+    let copies = p[catalog.WT_UNISON.to_u64()]
     for r in 0..6u64 {
         let base = catalog.WT_SOURCE.to_u64() + 3 * r
         let amount = values.all[base + 2].now
@@ -263,25 +277,42 @@ priv fn WaveVoice.modulate(v: WaveVoice, ranges: [ControlRange], values: Values,
         let to = values.all[base + 1].target.to_u64()
         p[to] += source[from] * amount * (ranges[to].high - ranges[to].low)
     }
-    for k in 0..p.len() { p[k] = std.f64.clamp(p[k], ranges[k].low, ranges[k].high) }
+    for k in 0..WT_PLACES { p[k] = std.f64.clamp(p[k], ranges[k].low, if k == catalog.WT_UNISON.to_u64() { std.f64.max(ranges[k].high, copies) } else { ranges[k].high }) }
     p
 }
 
 priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], values: Values, rate: f64, n: Note, jump: bool) {
     let p = v.modulate(ranges, values, n)
-    let hz = 440.0 * std.f64.exp2((n.place + n.bend(values) - 69.0) / 12.0)
+    if !jump { v.motion.slide = if v.motion.slide.abs() <= v.motion.slide_step.abs() { 0.0 } else { v.motion.slide - v.motion.slide_step } }
+    let key = n.place + n.bend(values) + v.motion.slide + p[catalog.WT_TO_PITCH.to_u64()]
+    let hz = 440.0 * std.f64.exp2((key - 69.0) / 12.0)
+    let pan = p[catalog.WT_TO_PAN.to_u64()]
+    let stereo = values.now(catalog.WT_STEREO)
+    if !v.wide && (pan != 0.0 || (stereo > 0.0 && p[catalog.WT_UNISON.to_u64()] > 1.0)) {
+        v.wide = true
+        v.gains_r = v.gains
+        v.low.split()
+        v.high[1] = v.high[0]
+    }
+    let balance = sides(pan)
+    for s in 0..2 { v.pan[s].aim(balance[s], jump) }
     let copies = p[catalog.WT_UNISON.to_u64()]
     let mix = p[catalog.WT_MIX.to_u64()]
     for o in 0..2u64 {
         let base = 4 * o
+        let first = COPIES * o
         let part = if o == 0 { 1.0 - mix } else { mix }
-        for lane in 0..4u64 {
-            let k = base + lane
+        for lane in 0..COPIES {
+            let k = first + lane
             let share = std.f64.clamp(copies - lane.to_f64(), 0.0, 1.0) / copies
-            let silent = v.gains[k].is_silent()
-            v.gains[k].aim((part * share).to_f32(), jump)
-            if v.gains[k].is_silent() { continue }
-            let offset = (lane.to_f64() - (copies - 1.0) * 0.5) * p[catalog.WT_DETUNE.to_u64()]
+            let silent = v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent())
+            let away = lane.to_f64() - (copies - 1.0) * 0.5
+            // The copies lie from side to side in the order of their pitch.
+            let apart = if copies > 1.0 { sides(std.f64.clamp(2.0 * away / (copies - 1.0), -1.0, 1.0) * stereo) } else { [1.0f32, 1.0] }
+            v.gains[k].aim((part * share).to_f32() * apart[0], jump)
+            if v.wide { v.gains_r[k].aim((part * share).to_f32() * apart[1], jump) }
+            if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
+            let offset = away * p[catalog.WT_DETUNE.to_u64()]
             let speed = hz * std.f64.exp2((p[base + 3] + offset) / 1200.0) / rate
             aim_wave(mut v.lanes[k], bank, p[base], p[base + 1], p[base + 2], speed, jump || silent)
         }
@@ -294,8 +325,8 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
     let cutoff = catalog.WT_CUTOFF.to_u64()
     let low = std.f64.exp2(std.f64.min(ranges[cutoff].high, p[cutoff] + n.brighter(values))).to_f32()
     let high = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
-    v.low.set_params_at_sr(low, (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32(), rate.to_f32())
-    v.high.set_params_at_sr(high, (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32(), rate.to_f32())
+    v.low.aim(low, (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32(), rate.to_f32(), v.wide)
+    for s in 0..2 { v.high[s].set_params_at_sr(high, (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32(), rate.to_f32()) }
     let amp = catalog.WT_ATTACK.to_u64()
     v.amp = Rates.new(p[amp], p[amp + 1], p[amp + 3], rate)
     v.sustain = p[amp + 2]
@@ -309,7 +340,8 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
         for l in 0..3u64 {
             let a = catalog.WT_RATE.to_u64() + 2 * l
             let sync = std.f64.round(p[a + 1])
-            let speed = if sync == 0.0 { p[a] } else { p[catalog.WT_BPM.to_u64()] / 60.0 * std.f64.exp2(4.0 - sync) }
+            let beats = if values.target(catalog.WT_FOLLOW) == 1.0 { values.beat_rate } else { p[catalog.WT_BPM.to_u64()] / 60.0 }
+            let speed = if sync == 0.0 { p[a] } else { beats * std.f64.exp2(4.0 - sync) }
             v.phase[l] = std.f64.fract(v.phase[l] + elapsed * speed)
         }
     }
@@ -324,19 +356,30 @@ priv fn wavetable_render(mut w: Wavetable, mut notes: Notes, mut left: [f32], mu
 }
 
 priv fn WaveVoice.add(mut v: WaveVoice, mut n: Note, fade: f64, mut left: [f32], mut right: [f32]) {
-    let bus: [f32; 8] = [0.0; 8]
+    let bus: [[f32; 8]; 2] = [[0.0; 8]; 2]
     for k in 0..v.lanes.len() {
-        if v.gains[k].is_silent() { continue }
-        for j in 0..left.len() { bus[j] += next_wave(mut v.lanes[k]) * v.gains[k].at(v.frame + j) }
+        if v.gains[k].is_silent() && (!v.wide || v.gains_r[k].is_silent()) { continue }
+        for j in 0..left.len() {
+            let x = next_wave(mut v.lanes[k])
+            bus[0][j] += x * v.gains[k].at(v.frame + j)
+            if v.wide { bus[1][j] += x * v.gains_r[k].at(v.frame + j) }
+        }
     }
     for j in 0..left.len() {
         let sub = audio.fast_sin01(v.sub.to_f32()) * v.sub_gain.at(v.frame)
         v.sub = std.f64.fract(v.sub + v.sub_step)
-        let x = v.low.step(.LowPass, v.high.step(.HighPass, bus[j] + sub))
-        let out = std.f32.clamp(x, -3.0, 3.0) * v.level.at(v.frame) * n.step(v.amp, v.sustain, fade).to_f32()
-        left[j] += out
-        right[j] += out
+        let level = v.level.at(v.frame)
+        let envelope = n.step(v.amp, v.sustain, fade).to_f32()
+        let out = v.voiced(0, bus[0][j] + sub) * level * envelope
+        left[j] += out * v.pan[0].at(v.frame)
+        right[j] += (if v.wide { v.voiced(1, bus[1][j] + sub) * level * envelope } else { out }) * v.pan[1].at(v.frame)
         v.frame += 1
         if !n.used { break }
     }
+}
+
+/// One frame of a side through the two filters.
+@inline
+fn WaveVoice.voiced(mut v: WaveVoice, side: u64, x: f32) -> f32 {
+    std.f32.clamp(v.low.step(side, v.high[side].step(.HighPass, x)), -3.0, 3.0)
 }

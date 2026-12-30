@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBridge } from './companion-worker.js'
+import { CLOCK } from './plugin-clock.js'
 import { BEND, BusStream, MODULATION, PRESSURE, PlayedStream } from './played-stream.js'
 
 const BLOCK = 128
@@ -88,6 +89,26 @@ test('the plugin is told the place in the song where its sound will be', () => {
   const r = rig(3)
   for (const at of [undefined, undefined, 10000, 10128]) r.pull(at), r.answer()
   assert.deepEqual(r.seen, [128, 256, 10000 + 3 * BLOCK, 10128 + 3 * BLOCK])
+})
+
+test('while the song plays, the plugin is told its tempo where the sound will be, and nothing without a song', () => {
+  const asked = []
+  const port = { postMessage: ({ data }) => asked.push(new DataView(data)), close() {} }
+  // From 120 to 60 beats per minute at beat 1, which is frame 24,000.
+  const clock = { paces: [{ beat: 0, second: 0, bpm: 120, rise: 0 }, { beat: 1, second: 0.5, bpm: 60, rise: 0 }], bars: [{ beat: 0, second: 0, beats: 4 }] }
+  const stream = new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, clock, held: [] })
+  const rows = (at) => {
+    stream.pull(new Float32Array(BLOCK), new Float32Array(BLOCK), at)
+    const view = asked.pop()
+    const from = 48 + BLOCK * 8
+    return Array.from({ length: view.getUint32(40, true) }, (_, i) => [view.getUint32(from + i * 16, true), view.getUint32(from + i * 16 + 4, true) - CLOCK, view.getFloat64(from + i * 16 + 8, true)])
+  }
+  stream.note(60, 1, true)
+  asked.length = 0
+  assert.deepEqual(rows(undefined), [])
+  const place = 24000 - 2 * BLOCK - 28
+  const got = rows(place).filter(([, what]) => what === 0)
+  assert.deepEqual(got, [[0, 0, 120], [28, 0, 60]])
 })
 
 test('the wheels move in straight lines, start where the hand has them and rest at the end', () => {

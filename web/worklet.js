@@ -30,6 +30,8 @@ class Player extends AudioWorkletProcessor {
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
     this.measuring = false
+    // The effect the page looks at, or 0.
+    this.watching = 0
     this.load = createLoad(sampleRate)
     // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
     this.level = 0
@@ -42,6 +44,8 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    // How many outlets of the engine are on.
+    this.outlets = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -95,12 +99,21 @@ class Player extends AudioWorkletProcessor {
         this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
         this.report()
         return
+      case 'watch':
+        this.watching = x.bl_watch(handle, message.device) ? message.device >>> 0 : 0
+        this.report()
+        return
       case 'hear':
         this.heard.set(message.inputs)
         this.quiet = false
         return
       case 'clicks':
         x.bl_click(handle, message.level, message.sound, message.parts, message.song)
+        return
+      case 'outlets':
+        message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
+        for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
+        this.outlets = message.sources.length
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
@@ -221,7 +234,8 @@ class Player extends AudioWorkletProcessor {
   }
 
   answerLaunch(code, frame = -1, beat = 0) {
-    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame })
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame, latency: x.bl_latency(handle) })
   }
 
   dropLaunches() {
@@ -312,6 +326,7 @@ class Player extends AudioWorkletProcessor {
       state.switches = switches
     }
     if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     this.port.postMessage(state, [peaks.buffer])
   }
 
@@ -346,6 +361,8 @@ class Player extends AudioWorkletProcessor {
       left.set(this.engine.left)
       right.set(this.engine.right)
       this.next = currentFrame + left.length
+      const song = outputs[1]
+      for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length

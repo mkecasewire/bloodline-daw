@@ -103,8 +103,8 @@ function checks(root) {
       (file === 'workspace.blood' && !onlyMembers(root)))
     return {
       compare: build || changed.find((file) => watched.has(file)),
-      browser: build || changed.find((file) => file.startsWith('web/') || file.startsWith('tools/page_check/') ||
-        /^tools\/(browser|firefox|page_check(\.test)?|serve|song_check)\.mjs$/.test(file)),
+      browser: build || changed.find((file) => file.startsWith('web/') || file.startsWith('tools/page_check/') || file.startsWith('tools/restless/') ||
+        /^tools\/(browser|firefox|page_check(\.test)?|restless|serve|song_check)\.mjs$/.test(file)),
     }
   } catch (error) {
     const reason = `the list could not be worked out (${error.message})`

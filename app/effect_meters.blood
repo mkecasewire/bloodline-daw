@@ -1,0 +1,295 @@
+/// What the open effect does to the sound: how much it turns down, the level before and after, the spectrum behind the
+/// equaliser's curve, and the curve of the compressor and the gate. The engine measures only the effect that is open.
+namespace app;
+
+/// Request to the host: measure this effect, or none for 0.
+pub const WATCH: u32 = 227
+
+// Places in the engine's values; see docs/architecture.md.
+priv const CUT: u64 = 0
+priv const FOLLOWED: u64 = 1
+priv const LEVEL_IN: u64 = 2
+priv const LEVEL_OUT: u64 = 3
+priv const LOUD_IN: u64 = 4
+priv const LOUD_OUT: u64 = 5
+priv const BANDS_IN: u64 = 6
+priv const BANDS_OUT: u64 = BANDS_IN + BANDS
+priv const WATCHED: u64 = BANDS_OUT + BANDS
+
+// The host reports about 29 times a second. The most of the last three seconds is shown, and after a change the loudness of
+// three seconds counts only once all of them came after it.
+priv const KEPT_CUTS: u64 = 90
+/// The scale of the bar, in dB.
+priv const CUT_RANGE: f64 = 24.0
+/// The quietest level behind the equaliser's curve, in dB.
+priv const SPECTRUM_LOW: f64 = -84.0
+priv const TRANSFER_W: f64 = 300.0
+
+/// The newest values of the open effect.
+pub struct EffectMeters {
+    /// The effect the host measures, 0 for none.
+    pub device: u32 = 0
+    /// Empty until the engine has reported.
+    pub values: Vec<f32> = []
+    /// How much it turned down in the last reports, the newest last.
+    pub recent: Vec<f32> = []
+    /// Its settings, and the reports since they changed.
+    pub settings: Vec<f64> = []
+    pub steady: u64 = 0
+}
+
+/// Asks the host to measure the effect that is open now.
+pub fn Model.check_watch(mut m: Model) {
+    let open = if m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && x.on && catalog.is_effect(x.kind) { x.id } else { 0u32 }
+    if open == m.effect_meters.device { return }
+    m.effect_meters = EffectMeters { device: open }
+    m.ask(WATCH, open.to_f64())
+}
+
+/// Takes what the engine measured, in the layout of `bl_watched`. No values for device 0 say that nothing is measured now.
+/// False, changing nothing, for another effect or bad numbers.
+@export("app_effect_meters")
+pub fn app_effect_meters(handle: u64, device: u32, values: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.measured_effect(device, values)
+}
+
+/// See `app_effect_meters`.
+pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
+    if device == 0 && values.is_empty() {
+        if !m.effect_meters.values.is_empty() {
+            m.effect_meters.values = []
+            m.effect_meters.recent = []
+            m.effect_meters.steady = 0
+            m.stale = true
+        }
+        return true
+    }
+    if device == 0 || device != m.effect_meters.device || values.len() != WATCHED { return false }
+    for x in values { if !(x.abs() <= 1000.0) { return false } }
+    let .Some(x) = m.song.device(device) else { return false }
+    let settings = x.params.clone()
+    let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
+    m.effect_meters.settings = move settings
+    // At rest, what was before is over too.
+    let kept = if quiet { 0 } else { std.num.min(KEPT_CUTS - 1, m.effect_meters.recent.len()) }
+    let recent = m.effect_meters.recent[m.effect_meters.recent.len() - kept..].to_vec()
+    if !quiet { recent.push(values[CUT]) }
+    m.effect_meters.recent = move recent
+    m.effect_meters.values = [v for v in values]
+    m.stale = true
+    true
+}
+
+priv fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
+    if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
+}
+
+/// How much louder the effect makes the sound, in dB, once three seconds were heard with the settings as they are.
+pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {
+    let (before, after) = (e.at(LOUD_IN), e.at(LOUD_OUT))
+    if e.steady < KEPT_CUTS + 5 || before <= -70.0 || after <= -70.0 { .None } else { .Some(after - before) }
+}
+
+// The settings that change the level after everything else in an effect.
+priv fn output_settings(x: session.Device) -> Vec<u32> {
+    if x.kind == catalog.COMPRESSOR { return [catalog.COMP_MAKEUP.to_u32()] }
+    if x.kind == catalog.MULTIBAND {
+        // The gain of each band in use.
+        return [(catalog.MULTIBAND_GLOBALS + b * catalog.MULTIBAND_BAND_PARAMS + 5).to_u32() for b in 0..x.params[0].to_u64()]
+    }
+    [i.to_u32() for i in 0..x.params.len() if catalog.param(x.kind, i.to_u32()) is .Some(p) && p.name == "Output"]
+}
+
+/// Changes the output of the open effect so that it is as loud as what goes in.
+pub fn Model.match_level(mut m: Model) {
+    let device = m.effect_meters.device
+    let .Some(found) = m.song.device(device) else { m.notice = "Open an effect first."; return }
+    let x = found.to_owned()
+    let settings = output_settings(x)
+    if settings.is_empty() { m.notice = "This effect has no output level to change."; return }
+    let .Some(louder) = m.effect_meters.louder() else { m.notice = "Play the song for three seconds first."; return }
+    let short = false
+    m.song.begin()
+    for index in settings {
+        let .Some((p, value)) = m.setting(device, index) else { continue }
+        let want = std.f64.round((value - louder) * 10.0) / 10.0
+        let to = std.f64.clamp(want, p.min, p.max)
+        if to != want { short = true }
+        if to != value { let _ = write_setting(mut m, device, index, to) }
+    }
+    m.song.commit()
+    if short { m.notice = "The output cannot go any further, so the levels still differ." }
+    m.effect_meters.steady = 0
+}
+
+// Drawing
+
+priv fn turns_down(kind: u32) -> bool {
+    kind == catalog.COMPRESSOR || kind == catalog.LIMITER || kind == catalog.GATE || kind == catalog.DE_ESSER
+        || kind == catalog.MULTIBAND || kind == catalog.DYNAMIC_EQ || kind == catalog.DUCKER
+}
+
+/// Whether a drawing stands right of the settings.
+priv fn has_drawing(kind: u32) -> bool { kind == catalog.DUCKER || kind == catalog.COMPRESSOR || kind == catalog.GATE }
+
+priv fn short_level(db: f64) -> str { if db <= SILENT { "\u{2013}" } else { signed(db) } }
+
+/// The levels and the needle, between the tabs and Close.
+pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    let e = m.effect_meters
+    if d.instrument || e.device == 0 || e.device != d.device { return }
+    let .Some(x) = m.song.device(e.device) else { return }
+    // What the tabs, the two settings to compare and Close leave.
+    let (has_b, _) = m.song.compared(d.device)
+    let compare: f64 = 178.0 + (if has_b { 90.0 } else { 0.0 }) + (if has_b && m.w >= 1100.0 { 160.0 } else { 0.0 })
+    let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
+    let cuts = turns_down(x.kind)
+    let matches = !output_settings(x).is_empty()
+    let needle: f64 = if !cuts { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
+    let button_w: f64 = if matches { 84.0 } else { 0.0 }
+    let levels = room - needle - button_w >= 226.0
+    let words: f64 = if levels { 226.0 } else if room - needle - button_w >= 100.0 { 100.0 } else { 0.0 }
+    v.row("meters", ui.Box { w: px(needle + words + button_w), h: .Fill, align: .Center }) { mut v =>
+        let small = ui.Font.sized(11.0, 0)
+        let number = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        v.stack("shown", ui.Box { w: px(needle + words), h: .Fill }) { mut v =>
+            let now = e.at(CUT)
+            let most: f64 = 0.0
+            for r in e.recent { most = std.f64.max(most, r.to_f64()) }
+            let bar = needle > 200.0
+            if cuts && bar {
+                block(mut v, 66.0, 10.0, 64.0, 12.0, rgb(RULE))
+                block(mut v, 67.0, 11.0, 62.0, 10.0, rgb(TROUGH))
+                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
+                if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
+            }
+            if cuts {
+                write(mut v, "Turns down", 0.0, 9.0, 64.0, 14.0, TEXT, small)
+                write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 136.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
+            }
+            if words == 0.0 { return }
+            if levels {
+                write(mut v, "In ${short_level(e.at(LEVEL_IN))}", needle, 9.0, 56.0, 14.0, TEXT, small)
+                write(mut v, "Out ${short_level(e.at(LEVEL_OUT))} dB", needle + 56.0, 9.0, 78.0, 14.0, TEXT, small)
+            }
+            let difference = if e.louder() is .Some(db) {
+                let size = std.text.fmt_f64_fixed(std.f64.abs(db), 1)
+                if size == "0.0" { "Same level" } else { "$size dB ${if db > 0.0 { "louder" } else { "quieter" }}" }
+            } else if e.at(LEVEL_IN) > SILENT { "Listening…" } else { "" }
+            write(mut v, difference, needle + words - 92.0, 9.0, 88.0, 14.0, TEXT, number)
+        }
+        if matches {
+            button(mut v, "match", "Match level", if e.louder().is_some() { .Plain } else { .Off }, 80.0, 21.0, false, Msg.MatchLevel)
+            v.describe(0, "Changes the output so that the effect is as loud as what goes in")
+        }
+    }
+}
+
+/// How much a compressor or gate with these settings turns down a steady level, in dB. The same curves as in `fx/`, which
+/// this package cannot use.
+pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
+    if kind == catalog.GATE {
+        return std.f64.min(-v[catalog.GATE_FLOOR], std.f64.max(0.0, v[catalog.GATE_THRESHOLD] - db) * (v[catalog.GATE_RATIO] - 1.0))
+    }
+    let slope = 1.0 - 1.0 / v[catalog.COMP_RATIO]
+    let over = db - v[catalog.COMP_THRESHOLD]
+    let half = v[catalog.COMP_KNEE] / 2.0
+    if over >= half { slope * over } else if over <= -half { 0.0 } else { slope * (over + half) * (over + half) / (4.0 * half) }
+}
+
+/// Level in against level out, with a dot for the level now. Dragging moves the threshold.
+priv fn draw_transfer(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (columns, each) = m.columns(x)
+    let w = std.f64.min(TRANSFER_W, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    if w < 120.0 { return }
+    let index: u32 = if x.kind == catalog.GATE { catalog.GATE_THRESHOLD.to_u32() } else { catalog.COMP_THRESHOLD.to_u32() }
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let h = m.dock_h() - TABS_H - TITLE_H - 11.0
+    let (left, top, wide, high) = (30.0f64, 6.0f64, w - 38.0, h - 26.0)
+    let e = m.effect_meters
+    let id = x.id
+    v.col("transfer", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+            for i in 0..5 {
+                let part = i.to_f64() / 4.0
+                block(mut v, left, std.f64.round(top + high * part), wide, 1.0, rgb(MAP_VIEW))
+                block(mut v, std.f64.round(left + wide * part), top, 1.0, high, rgb(MAP_VIEW))
+            }
+            for i in 0..5 {
+                let part = i.to_f64() / 4.0
+                let text = level_name(p.max + (p.min - p.max) * part)
+                write(mut v, text, 0.0, std.f64.max(0.0, top + high * part - 7.0), left - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+                if i < 4 { write(mut v, text, left + wide * (1.0 - part) - 28.0, h - 17.0, 36.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
+            }
+            write(mut v, "Out", left + 4.0, top + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, "In, dB", left, h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+            let range = p.max - p.min
+            let steps: u64 = 100
+            let line = [{
+                let db = p.min + range * i.to_f64() / steps.to_f64()
+                db - steady_cut(x.kind, x.params, db)
+            } for i in 0..steps + 1]
+            let threshold = std.f64.round(left + wide * travel_of(p, x.params[index.to_u64()]))
+            block(mut v, threshold, top, 1.0, high, rgb(TEXT))
+            block(mut v, threshold - 4.0, top + high - 8.0, 9.0, 8.0, rgb(TEXT))
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
+                let pen = ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if x.on { ON } else { BUTTON_EDGE }) }
+                for i in 0..steps {
+                    let (a, b) = (line[i], line[i + 1])
+                    if a < p.min || b < p.min { continue }
+                    let from = left + wide * i.to_f64() / steps.to_f64()
+                    let to = left + wide * (i + 1).to_f64() / steps.to_f64()
+                    ctx.line(ui.canvas.Pt.new(from.to_f32(), (top + high * (p.max - a) / range).to_f32()), ui.canvas.Pt.new(to.to_f32(), (top + high * (p.max - b) / range).to_f32()), pen)
+                }
+            })
+            // The level of the sound it goes by, which is that of another track if it follows one.
+            let now = if e.device == id { std.f64.min(p.max, e.at(FOLLOWED)) } else { SILENT }
+            let out = std.f64.max(p.min, now - e.at(CUT))
+            v.stack("now", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                if now > p.min {
+                    let (a, b) = (std.f64.round(left + wide * (now - p.min) / range), std.f64.round(top + high * (p.max - out) / range))
+                    block(mut v, a - 5.0, b - 5.0, 11.0, 11.0, rgb(WHITE))
+                    block(mut v, a - 4.0, b - 4.0, 9.0, 9.0, rgb(TEXT))
+                }
+            }
+            let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+            v.col("hold", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+                v.rect("threshold", ui.Box { w: px(wide), h: px(high) })
+                v.on_input(|move t| { pointer(m, t, .Setting { id, index, strip: true }) })
+            }
+        }
+    }
+}
+
+priv fn level_name(db: f64) -> str { if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "0" } }
+
+/// The spectrum behind the equaliser's curve: areas for the sound before it, lines for the sound after it. Its bands lie on
+/// the same scale of frequencies.
+priv fn draw_spectra(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, w: f64, h: f64) {
+    let e = m.effect_meters
+    if e.device != x.id || e.values.len() != WATCHED { return }
+    let each = w / (BANDS - 1).to_f64()
+    let last: Option<f64> = .None
+    for i in 0..BANDS {
+        let from = std.f64.max(left, left + (i.to_f64() - 0.5) * each)
+        let to = std.f64.min(left + w, left + (i.to_f64() + 0.5) * each)
+        let before = spectrum_height(e.at(BANDS_IN + i), h)
+        let after = spectrum_height(e.at(BANDS_OUT + i), h)
+        block(mut v, from, top + h - before, to - from - 1.0, before, rgb(SOFT_RULE))
+        if after > 0.0 { block(mut v, from, top + h - after, to - from, 2.0, rgb(FILL)) }
+        if last is .Some(was) && std.f64.abs(was - after) > 2.0 {
+            block(mut v, from - 1.0, top + h - std.f64.max(was, after), 2.0, std.f64.abs(was - after) + (if std.f64.min(was, after) > 0.0 { 2.0 } else { 0.0 }), rgb(FILL))
+        }
+        last = .Some(after)
+    }
+    if e.at(LEVEL_IN) > SILENT {
+        write(mut v, "Sound: areas before, lines after", left + w - 190.0, top + 2.0, 186.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+}
+
+priv fn spectrum_height(db: f64, h: f64) -> f64 { std.f64.round(h * std.f64.clamp(1.0 - db / SPECTRUM_LOW, 0.0, 1.0)) }

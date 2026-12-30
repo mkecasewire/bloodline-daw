@@ -109,10 +109,10 @@ test "unknown kinds and rates are refused" {
 }
 
 test "parameter lists keep their order and accept their own defaults" {
-    assert params(SYNTH).len() == 24
+    assert params(SYNTH).len() == 47
     assert params(SAMPLER).len() == 32
     assert params(DRUMS).len() == 208 && DRUMS == 103
-    assert params(FM).len() == 31 && FM == 104
+    assert params(FM).len() == 60 && FM == 104
     // Saved projects will hold these numbers.
     for case in [
         (SYNTH, SYNTH_WAVE_1, "Osc 1 wave"), (SYNTH, SYNTH_CUTOFF, "Cutoff"), (SYNTH, SYNTH_ATTACK, "Attack"),
@@ -491,13 +491,13 @@ test "no parameter clicks when it moves" {
             let xs = play(mut i, sample, 2000)
             for round in 0..12u64 {
                 assert i.set(index, if round % 2 == 0 { high } else { low })
-                for x in play(mut i, sample, 300 + 97 * round) { xs.push(x) }
+                for x in play_stereo(mut i, sample, 300 + 97 * round).0 { xs.push(x) }
             }
             // A 55 Hz sine moves by 0.007 per frame, and two octaves up by 0.03. A cut would be near 1.
             assert largest_step(xs) < 0.05
         }
     }
-    assert checked == 55 + catalog.WT_COUNT
+    assert checked == 78 + catalog.WT_COUNT
 }
 
 test "noise fades in and out when it moves" {
@@ -544,7 +544,7 @@ test "a long release ends without subnormal values" {
 test "catalog instrument limits and defaults agree with what the instrument accepts and plays" {
     assert SYNTH == 101 && SAMPLER == 102
     assert catalog.sample_count(SYNTH) == 0 && catalog.sample_count(SAMPLER) == 1
-    assert catalog.preset_count(SYNTH) == 8
+    assert catalog.preset_count(SYNTH) == 18
     assert catalog.preset_count(SAMPLER) == 0 && catalog.preset(SAMPLER, 0) is .None
     let sample = tape()
     for kind in catalog.INSTRUMENTS {

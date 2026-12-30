@@ -12,10 +12,10 @@ const SHORTEST_MS = 150
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
- * and `report(text)` about problems.
+ * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report }) {
+export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
@@ -96,6 +96,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
       onDevices(now)
     },
     onProblem: report,
+    taken,
   })
 
   return {
