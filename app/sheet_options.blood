@@ -64,7 +64,7 @@ pub fn on_sheet(mut m: Model, msg: SheetMsg) {
 pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
     let p = sheet_part(m, id)
     let tab = p.paper is .Tab | .Both
-    let (w, h) = (456.0, if tab { 336.0 } else { 182.0 })
+    let (w, h) = (456.0f64, if tab { 336.0f64 } else { 182.0f64 })
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 9.0, pad: ui.Insets.all(15.0) }) { mut v =>
             line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
