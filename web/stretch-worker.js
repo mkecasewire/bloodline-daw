@@ -1,8 +1,10 @@
-// Stretches one recording away from the page, which would otherwise freeze for seconds.
-import { stretchPart } from './stretch-loop.js'
-import { instantiate } from './wasm.js'
+// Stretches a recording away from the page, which would otherwise freeze for seconds. The first message says what to do, and
+// each one after it brings the next frames of the recording and is answered with those of the result.
+import { openStretch } from './stretch-loop.js'
 
-onmessage = ({ data: { wasm, change, sample } }) => {
-  const channels = stretchPart(instantiate(new WebAssembly.Module(wasm)), change, sample)
-  postMessage(channels, channels.map((data) => data.buffer))
+let step
+onmessage = ({ data }) => {
+  if (!step) return (step = openStretch(data))
+  const channels = step(data)
+  postMessage(channels, channels.map((side) => side.buffer))
 }

@@ -58,10 +58,10 @@ async function openBuild(root) {
     for (const { id } of parse(save()).renders ?? []) if (!samples.has(id)) x.app_stretch_drop(handle, id)
     const worker = wasm.instantiate(engine)
     for (;;) {
-      const [id, source, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      const [id, source, speed, semitones, from, dur, part] = read('app_stretch_next', Float64Array)
       if (!id) return
       const { rate, channels } = samples.get(source)
-      const made = stretch(worker, { speed, semitones, from, dur }, { rate, channels })
+      const made = stretch(worker, { speed, semitones, from, dur, part }, { rate, channels })
       samples.set(id, { rate, channels: made })
       x.app_stretch_done(handle, id, made[0].length)
     }

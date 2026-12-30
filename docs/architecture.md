@@ -407,18 +407,28 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
   clip outside 0.25 to 4 is refused, and so is one while such a clip plays, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
-- The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
-  Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
-  there is: the host keeps the audio of those ids and may throw away the rest.
-- `next_stretch(beat)` says what to make now: clips that are heard before those on silent tracks, the next after `beat` first. The host asks after every change.
-  The same id means go on, and another or `.None` means stop. During a gesture nothing new is asked for. `end_stretch` hands
+- The host makes the stretched audio and keeps it under an id from the sequence of the samples. Of a sample over 30 seconds it
+  makes only a part (`Stretch.part`, with `from` and `dur`): what the clips play with 2 seconds of room, in steps of 8 seconds,
+  and parts that meet become one. Clips that need the same sample, speed and pitch share one that holds them all. It is saved as
+  `renders` (parts from version 55 on) and not undone. `stretches` lists what there is: the host keeps the audio of those ids and
+  may throw away the rest.
+- `next_stretches(beat, most)` says what to make now and how many seconds from `beat` each is needed: clips that are heard before
+  those on silent tracks, the next first. The host asks after every change and when the playhead jumps. After the first `most` it
+  lists what was begun and is still needed; what is not listed is to be thrown away. During a gesture nothing new is asked for.
+  `start_stretch` lets a clip play audio that is not complete, unless other audio of its pitch stands in. `end_stretch` hands
   the result in, with 0 frames if it failed; that one is not tried again until the project is loaded or `drop_stretch` is called.
   `drop_stretch` is also for audio that is no longer in storage.
 - Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, its sample included, or else its sample.
   `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
-- `web/stretches.js` does the host's part after every change: it asks `app_stretch_next`, has `web/stretch-worker.js` make it,
-  sends it to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the project does
-  not name. Another id ends the worker. Exports wait until nothing is missing. Project files leave stretched audio out.
+- `web/stretches.js` does the host's part. Each piece of audio has a worker (`web/stretch-worker.js`) with its own `stretch.wasm`,
+  which gets the recording in steps of 65,536 frames. The next step always goes to what would first be heard unstretched, so all
+  stems at the playhead get on together. One processor core stays free, and half of them while the song plays.
+- A result over 15 seconds goes to the engine as soon as its first piece is there, filled up with the recording at another speed,
+  and `audio.patch` replaces that piece by piece. Made without a jump of the playhead it is, bit for bit, what `bl_stretch` makes
+  at once. After a jump of more than 15 seconds the work goes on there, and the pieces meet in a blend of 30 ms.
+- The host sends audio to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the
+  project does not name. An export waits until no clip that is heard is missing, one of single tracks for all clips. Project files leave
+  stretched audio out.
 - When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
 - A cell of the launcher has `tempo` and `pitch` too. One that repeats needs its window as a loop: `Stretch.from` and `dur` name
   it, and `web/stretch-loop.js` stretches it with itself before and after and blends the last 20 ms into what comes before its
@@ -772,7 +782,8 @@ app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player st
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
-app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones, and the beginning and length of a loop in seconds, length 0 for the whole sample; 0 when nothing is missing, otherwise 6
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
+app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
 app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
 app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
@@ -1191,6 +1202,11 @@ says that they are no longer wanted. `web/slice-worker.js` sends the part that t
 
 ```
 stretch_hits(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32
+stretch_open(rate: f32, speed: f64, semitones: f64, frames: u32) -> u64   begins what `bl_stretch` does at once; 0 if refused
+stretch_frames(h: u64) -> u32                                             length of the result
+stretch_feed(h: u64, left: [f32], right: [f32]) -> u32                    the next frames of the recording; how many it took
+stretch_read(h: u64, mut left: [f32], mut right: [f32]) -> u32            the next frames of the result; how many there were
+stretch_close(h: u64) -> bool
 ```
 
 It writes three numbers for each slice: its first frame, the lowest sensitivity from 0 to 1 that finds the hit (2 for a

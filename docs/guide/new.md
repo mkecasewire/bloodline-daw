@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Play a song with many stretched clips almost at once.** Bloodline stretches what plays next first, several clips together, and
+  only the parts you use. The bottom line counts what is left. Read more in [Time and tempo](time.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and clicks only
   while you record. [Metronome sound and level…](app) Read more in [Time and tempo](time.md).
 - **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
