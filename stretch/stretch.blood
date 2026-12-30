@@ -1,2 +1,250 @@
 /// Changes the length and pitch of audio, and estimates its tempo.
+///
+/// `render` works on whole slices; a `Stretcher` takes a long file in pieces:
+///
+/// ```
+/// while !s.is_finished() {
+///     if s.next_frame() is .Some(at) { s.feed(left[at..], right[at..]) }
+///     let n = s.read(mut out_left, mut out_right)
+/// }
+/// ```
 namespace stretch
+
+/// What the sound is, which decides how it is stretched.
+@derive(Copy, Eq)
+pub enum Mode {
+    /// Drums and rhythmic loops: cuts and joins the sound itself, so hits stay as they are.
+    Rhythm
+    /// Sustained sounds and full mixes: smooth tones and chords, and the start of each hit or note untouched.
+    Full
+}
+
+/// What to do with a source.
+@derive(Copy)
+pub struct Settings {
+    /// Frames per second, 8000 to 192,000.
+    pub rate: f64
+    /// Length of the source.
+    pub frames: u64
+    /// New length divided by old, 0.25 to 4.
+    pub ratio: f64
+    /// Pitch change, -24 to 24.
+    pub semitones: f64 = 0.0
+    pub mode: Mode = .Full
+    /// Whether the source is a loop, so that the end must lead back into the start.
+    pub wrap: bool = false
+}
+
+priv const MAX_FRAMES: u64 = 4_294_967_295
+/// Samples louder than this are clipped, to keep every calculation finite.
+priv const LOUDEST: f32 = 1000.0
+/// Source frames taken in beyond those needed at once.
+priv const SLACK: i64 = 32_768
+
+/// Stretches one source. The output does not depend on the sizes of the pieces fed and read.
+pub struct Stretcher {
+    priv out_frames: u64
+    priv sent: u64
+    priv plain: bool
+    priv full: bool
+    priv source: Source
+    priv reader: Reader
+    /// The source at its new pitch.
+    priv shifted: Track
+    priv splitter: Splitter
+    /// The sustained part in bands, and what has just started.
+    priv held: Vec<Track>
+    priv struck: Track
+    priv vocoders: Vec<Vocoder>
+    priv splicer: Splicer
+    /// The stretched parts.
+    priv smooth: Vec<Track>
+    priv cut: Track
+}
+
+/// Checks the settings; none if one is out of range.
+pub fn Stretcher.new(settings: Settings) -> Option<Stretcher> {
+    let ok = in_range(settings.rate, 8000.0, 192_000.0) && in_range(settings.ratio, 0.25, 4.0)
+        && in_range(settings.semitones, -24.0, 24.0) && settings.frames >= 1 && settings.frames <= MAX_FRAMES
+    if !ok { return .None }
+    let source_frames = settings.frames.to_i64()
+    let out_frames = std.f64.floor(settings.frames.to_f64() * settings.ratio + 0.5).to_i64()
+    // Pitch is shifted by playing faster or slower, over a whole number of frames so that loops still close; the
+    // stretch makes up for the change in length.
+    let speed = std.f64.exp2(settings.semitones / 12.0)
+    let frames = std.num.max(1, std.f64.round(source_frames.to_f64() / speed).to_i64())
+    let reader = Reader.new(source_frames.to_f64() / frames.to_f64())
+    let plain = frames == out_frames || out_frames == 0
+    let full = settings.mode == .Full
+
+    let n: u64 = 64
+    let longest = std.f64.min(settings.rate * 0.12, 2.0 * std.num.max(frames, out_frames).to_f64())
+    while n.to_f64() < longest { n *= 2 }
+    let room = std.num.max(1, out_frames)
+    // Half the window for each band up.
+    let vocoders: Vec<Vocoder> = Vec.from_fn(CUTS_HZ.len() + 1) { i =>
+        Vocoder.new(frames, room, std.num.max(64, n >> i), settings.wrap)
+    }
+    let splicer = Splicer.new(frames, room, settings.rate)
+    let first = if full { std.num.min(Vocoder.first(vocoders[0]), Splicer.first(splicer)) } else { Splicer.first(splicer) }
+    let splitter = Splitter.new(frames, n / 2, settings.rate, first)
+    if full { first = Splitter.first(splitter) }
+    if plain { first = 0 }
+    // Input used after the end is at most what is used before the start, plus what the attack search looks ahead.
+    let reach = (reader.step * (Splicer.look_ahead(splicer) - first).to_f64()).to_i64() + 2 * reader.radius + SLACK
+    .Some(Stretcher {
+        out_frames: out_frames.to_u64()
+        sent: 0
+        plain
+        full
+        source: Source.new(source_frames, if settings.wrap { .Wrapped } else { .Mirrored }, reach)
+        reader: move reader
+        shifted: Track.new(first)
+        held: Vec.from_fn(vocoders.len()) { _ => Track.new(Splitter.output_start(splitter)) }
+        struck: Track.new(Splitter.output_start(splitter))
+        splitter: move splitter
+        smooth: vocoders.map({ v => Track.new(Vocoder.output_start(v)) })
+        vocoders: move vocoders
+        cut: Track.new(0)
+        splicer: move splicer
+    })
+}
+
+priv fn in_range(x: f64, low: f64, high: f64) -> bool { x >= low && x <= high }
+
+/// Length of the result: `round(frames * ratio)`.
+pub fn Stretcher.out_frames(s: Stretcher) -> u64 { s.out_frames }
+
+pub fn Stretcher.is_finished(s: Stretcher) -> bool { s.sent == s.out_frames }
+
+/// The source frame to feed next, or none if the rest of the source is not needed. Counts up from 0, except that a
+/// long loop starts near its end and goes round.
+pub fn Stretcher.next_frame(s: Stretcher) -> Option<u64> {
+    if s.is_finished() { return .None }
+    Source.next(s.source)
+}
+
+/// Takes source audio from `next_frame` on and returns how many frames it took. 0 means that output must be read
+/// first, or that nothing more is needed, or that the lengths differ. For mono, `right` is empty.
+pub fn Stretcher.feed(mut s: Stretcher, left: [f32], right: [f32]) -> u64 {
+    let mono = right.len() == 0
+    if !mono && right.len() != left.len() { return 0 }
+    let .Some(at) = s.next_frame() else { return 0 }
+    let start = Reader.first(s.reader, Track.end(s.shifted))
+    let room = std.num.max(0, start) + s.source.reach + SLACK - Track.end(s.source.held)
+    let n = std.num.min(left.len(), s.source.frames.to_u64() - at)
+    n = std.num.min(n, std.num.max(0, room).to_u64())
+    for i in 0..n {
+        Track.push(mut s.source.held, s.clean(left[i]), if mono { 0.0 } else { s.clean(right[i]) })
+    }
+    n
+}
+
+priv fn Stretcher.clean(s: Stretcher, x: f32) -> f32 {
+    if !std.f32.is_finite(x) { return 0.0 }
+    // An exact copy keeps even absurd values.
+    if s.plain && s.reader.radius == 0 { x } else { std.f32.clamp(x, -LOUDEST, LOUDEST) }
+}
+
+/// Writes the next output frames and returns how many: fewer than asked for if more source is needed or the end is
+/// reached. For mono, `right` may be empty.
+pub fn Stretcher.read(mut s: Stretcher, mut left: [f32], mut right: [f32]) -> u64 {
+    let mono = right.len() == 0
+    if !mono && right.len() != left.len() { return 0 }
+    let want = std.num.min(left.len(), s.out_frames - s.sent)
+    let done: u64 = 0
+    while done < want {
+        let ready = s.ready_end() - s.sent.to_i64()
+        if ready <= 0 {
+            if !s.work() { break }
+            continue
+        }
+        let n = std.num.min(want - done, ready.to_u64())
+        for i in 0..n {
+            let (l, r) = s.output_at((s.sent + i).to_i64())
+            left[done + i] = l
+            if !mono { right[done + i] = r }
+        }
+        done += n
+        s.sent += n
+        s.forget()
+    }
+    done
+}
+
+/// One past the last output frame that is complete.
+priv fn Stretcher.ready_end(s: Stretcher) -> i64 {
+    if s.plain { return Track.end(s.shifted) }
+    let end = Track.end(s.cut)
+    if s.full {
+        for part in s.smooth { end = std.num.min(end, Track.end(part)) }
+    }
+    end
+}
+
+priv fn Stretcher.output_at(s: Stretcher, frame: i64) -> (f32, f32) {
+    if s.plain {
+        let k = Track.at(s.shifted, frame)
+        return (s.shifted.left[k], s.shifted.right[k])
+    }
+    let k = Track.at(s.cut, frame)
+    let (l, r) = (s.cut.left[k], s.cut.right[k])
+    if s.full {
+        for part in s.smooth {
+            let j = Track.at(part, frame)
+            l += part.left[j]
+            r += part.right[j]
+        }
+    }
+    (l, r)
+}
+
+/// Does one step of whatever is holding up the output. False if source audio is missing.
+priv fn Stretcher.work(mut s: Stretcher) -> bool {
+    if !s.plain && !s.full {
+        if Splicer.advance(mut s.splicer, s.shifted, mut s.cut) { return true }
+    } else if !s.plain {
+        let end = s.ready_end()
+        for i in 0..s.vocoders.len() {
+            if Track.end(s.smooth[i]) == end && Vocoder.advance(mut s.vocoders[i], s.held[i], mut s.smooth[i]) {
+                return true
+            }
+        }
+        if Track.end(s.cut) == end && Splicer.advance(mut s.splicer, s.struck, mut s.cut) { return true }
+        if Splitter.advance(mut s.splitter, s.shifted, mut s.held, mut s.struck) { return true }
+    }
+    Reader.advance(mut s.reader, mut s.source, mut s.shifted)
+}
+
+/// Lets go of audio that will not be used again.
+priv fn Stretcher.forget(mut s: Stretcher) {
+    let sent = s.sent.to_i64()
+    if s.plain { return Track.drop_before(mut s.shifted, sent) }
+    Track.drop_before(mut s.cut, sent)
+    if s.full {
+        for i in 0..s.vocoders.len() {
+            Track.drop_before(mut s.smooth[i], sent)
+            Track.drop_before(mut s.held[i], Vocoder.first(s.vocoders[i]))
+        }
+        Track.drop_before(mut s.struck, Splicer.first(s.splicer))
+        Track.drop_before(mut s.shifted, Splitter.first(s.splitter))
+    } else {
+        Track.drop_before(mut s.shifted, Splicer.first(s.splicer))
+    }
+}
+
+/// Stretches a whole source at once. `settings.frames` must be the length of `left`, and `out_left` must hold
+/// `Stretcher.out_frames`. For mono, `right` and `out_right` are empty. False if anything does not fit.
+pub fn render(left: [f32], right: [f32], settings: Settings, mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let .Some(s) = Stretcher.new(settings) else { return false }
+    let n = s.out_frames()
+    let mono = right.len() == 0
+    if left.len() != settings.frames || out_left.len() != n { return false }
+    if !mono && right.len() != left.len() || out_right.len() != (if mono { 0 } else { n }) { return false }
+    let at: u64 = 0
+    while at < n {
+        at += s.read(mut out_left[at..], mut out_right[(if mono { 0 } else { at })..])
+        if s.next_frame() is .Some(from) { s.feed(left[from..], right[(if mono { 0 } else { from })..]) }
+    }
+    true
+}

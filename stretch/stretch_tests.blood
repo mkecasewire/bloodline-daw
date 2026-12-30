@@ -1,0 +1,460 @@
+namespace stretch
+
+/// Settings for a file of `frames` at 24 kHz.
+priv fn plain(frames: u64, ratio: f64, mode: Mode) -> Settings { Settings { rate: 24_000.0, frames, ratio, mode } }
+
+/// Both channels stretched at once.
+priv fn both(left: [f32], right: [f32], settings: Settings) -> (Vec<f32>, Vec<f32>) {
+    let n = if Stretcher.new(settings) is .Some(s) { s.out_frames() } else { 0 }
+    let l: Vec<f32> = Vec.filled(n, 9.0)
+    let r: Vec<f32> = Vec.filled(if right.len() == 0 { 0 } else { n }, 9.0)
+    assert render(left, right, settings, mut l, mut r)
+    (l, r)
+}
+
+priv fn mono(x: [f32], settings: Settings) -> Vec<f32> { both(x, [], settings).0 }
+
+priv fn sine(frames: u64, rate: f64, hz: f64, level: f64) -> Vec<f32> {
+    Vec.from_fn(frames) { i => (level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate)).to_f32() }
+}
+
+/// Level and phase of the part of `x` at `hz`, seen through a Hann window.
+priv fn part(x: [f32], rate: f64, hz: f64) -> (f64, f64) {
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..x.len() {
+        let window = 1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / x.len().to_f64())
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * hz * i.to_f64() / rate)
+        re += x[i].to_f64() * window * c
+        im += x[i].to_f64() * window * s
+    }
+    (2.0 * std.f64.hypot(re, im) / x.len().to_f64(), std.f64.atan2(re, im))
+}
+
+/// Error in pitch, in cents, and in level, in decibels, of a tone that should be at `hz`.
+priv fn tone_error(x: [f32], rate: f64, hz: f64, level: f64) -> (f64, f64) {
+    let quarter = x.len() / 4
+    let from = x[quarter..2 * quarter]
+    let to = x[2 * quarter..3 * quarter]
+    let (a, start) = part(from, rate, hz)
+    let (b, stop) = part(to, rate, hz)
+    // How much further the phase got than a tone at `hz` would have.
+    let turns = (stop - start) / std.f64.TAU - hz * quarter.to_f64() / rate
+    let slip = turns - std.f64.round(turns)
+    let cents = 1200.0 * std.f64.log2(1.0 + slip * rate / quarter.to_f64() / hz)
+    (cents.abs(), std.f64.max((20.0 * std.f64.log10(a / level)).abs(), (20.0 * std.f64.log10(b / level)).abs()))
+}
+
+priv fn rms(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for v in x { sum += v.to_f64() * v.to_f64() }
+    std.f64.sqrt(sum / std.num.max(1, x.len()).to_f64())
+}
+
+priv fn peak(x: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for v in x { most = std.f32.max(most, v.abs()) }
+    most
+}
+
+/// Where `x` is loudest between two frames.
+priv fn loudest_at(x: [f32], from: u64, to: u64) -> u64 {
+    let at = from
+    for i in from..to {
+        if x[i].abs() > x[at].abs() { at = i }
+    }
+    at
+}
+
+priv const RATIOS: [f64; 9] = [0.25, 0.5, 0.8, 0.97, 1.04, 1.25, 1.5, 2.0, 4.0]
+
+test "a tone keeps its pitch and level at every ratio" {
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for hz in [61.3f64, 443.7, 3001.0] {
+            let x = sine(48_000, 24_000.0, hz, 0.5)
+            for ratio in RATIOS {
+                let (cents, decibels) = tone_error(mono(x, plain(48_000, ratio, mode)), 24_000.0, hz, 0.5)
+                assert cents < 1.0
+                // Rhythm mode joins at whole frames, which blurs high tones a little.
+                assert decibels < (if mode == .Full { 0.1 } else { 1.0 })
+            }
+        }
+    }
+}
+
+test "pitch moves by the semitones asked for, whatever the ratio" {
+    let x = sine(48_000, 24_000.0, 443.7, 0.5)
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for semitones in [-24.0f64, -12.0, -0.5, 3.0, 7.0, 24.0] {
+            for ratio in [0.6f64, 1.0, 1.7] {
+                let y = mono(x, Settings { semitones, ..plain(48_000, ratio, mode) })
+                let hz = 443.7 * std.f64.exp2(semitones / 12.0)
+                let (cents, decibels) = tone_error(y, 24_000.0, hz, 0.5)
+                assert cents < 1.5
+                assert decibels < 0.2
+            }
+        }
+    }
+}
+
+test "shifting up folds nothing back down" {
+    // 9 kHz up an octave is beyond the 12 kHz a file at 24 kHz can hold.
+    let x = sine(24_000, 24_000.0, 9000.0, 0.5)
+    for mode in [Mode.Full, Mode.Rhythm] {
+        assert rms(mono(x, Settings { semitones: 12.0, ..plain(24_000, 1.0, mode) })) < 0.001
+    }
+}
+
+test "the notes of a low chord stay apart" {
+    let notes = [110.0f64, 138.6, 164.8, 220.0]
+    let x: Vec<f32> = Vec.filled(72_000, 0.0)
+    for hz in notes {
+        let note = sine(72_000, 24_000.0, hz, 0.2)
+        for i in 0..x.len() { x[i] += note[i] }
+    }
+    for ratio in [0.7f64, 1.3, 2.0] {
+        let y = mono(x, plain(72_000, ratio, .Full))
+        for hz in notes {
+            let (cents, decibels) = tone_error(y, 24_000.0, hz, 0.2)
+            assert cents < 2.0
+            assert decibels < 0.3
+        }
+    }
+}
+
+test "vibrato does not flutter" {
+    let (phase, rate) = (0.0f64, 24_000.0f64)
+    let x: Vec<f32> = Vec.from_fn(48_000) { i =>
+        // 30 cents up and down, 5.5 times a second.
+        let bend = 0.025 * std.f64.sin(std.f64.TAU * 5.5 * i.to_f64() / rate)
+        phase += std.f64.TAU * 1500.0 * std.f64.exp2(bend) / rate
+        (0.5 * std.f64.sin(phase)).to_f32()
+    }
+    for ratio in [0.7f64, 1.3, 2.0] {
+        let y = mono(x, plain(48_000, ratio, .Full))
+        for i in 10..y.len() / 480 - 10 {
+            let level = rms(y.view_of()[i * 480..(i + 1) * 480])
+            assert level > 0.31 && level < 0.4
+        }
+    }
+}
+
+test "noise keeps its power" {
+    let n = Noise { state: 5 }
+    let x: Vec<f32> = Vec.from_fn(48_000) { _ => (0.4 * Noise.next(mut n)).to_f32() }
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for ratio in RATIOS {
+            let decibels = 20.0 * std.f64.log10(rms(mono(x, plain(48_000, ratio, mode))) / rms(x))
+            assert decibels.abs() < 0.8
+        }
+    }
+}
+
+test "clicks land where they should at full height" {
+    let x: Vec<f32> = Vec.filled(48_000, 0.0)
+    let at = [2400u64, 9001, 14_477, 25_000, 31_313, 40_100]
+    for i in at { x[i] = 1.0 }
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for ratio in RATIOS {
+            let y = mono(x, plain(48_000, ratio, mode))
+            for i in at {
+                let want = (i.to_f64() * ratio).to_u64()
+                let side = std.num.min(want, 1200)
+                let found = loudest_at(y, want - side, want + std.num.min(1200, y.len() - want))
+                // 1 ms is 24 frames.
+                assert (found.to_f64() - want.to_f64()).abs() < 24.0
+                assert y[found].abs() > 0.95
+            }
+        }
+        // A shifted click is a short ripple, so only its place is certain.
+        for semitones in [-12.0f64, 7.0] {
+            let y = mono(x, Settings { semitones, ..plain(48_000, 1.3, mode) })
+            for i in at {
+                let want = (i.to_f64() * 1.3).to_u64()
+                let found = loudest_at(y, want - 1200, want + 1200)
+                assert (found.to_f64() - want.to_f64()).abs() < 72.0
+            }
+        }
+    }
+}
+
+test "drums and notes start as sharply as before" {
+    let start: u64 = 12_000
+    let n = Noise { state: 9 }
+    let sounds: Vec<Vec<f32>> = []
+    // Kick, snare, hi-hat and a plucked note: pitch, noise, fade.
+    for (hz, noise, fade) in [(55.0f64, 0.02f64, 9.0f64), (190.0, 0.6, 25.0), (9000.0, 0.9, 80.0), (196.0, 0.0, 4.0)] {
+        let x: Vec<f32> = Vec.filled(48_000, 0.0)
+        hit(mut x, 24_000.0, 0.5, hz, noise, fade, 0.8, mut n)
+        sounds.push(move x)
+    }
+    for x in sounds {
+        for mode in [Mode.Full, Mode.Rhythm] {
+            for ratio in [0.5f64, 0.8, 1.25, 2.0] {
+                let y = mono(x, plain(48_000, ratio, mode))
+                let to = (start.to_f64() * ratio).to_u64()
+                // The first 10 ms are the original, less than 1 ms from where they belong.
+                let best: f64 = 1.0
+                for shift in to - 24..to + 25 {
+                    let left: f64 = 0.0
+                    for i in 0..240u64 {
+                        let d = (y[shift + i] - x[start + i]).to_f64()
+                        left += d * d
+                    }
+                    best = std.f64.min(best, std.f64.sqrt(left / 240.0) / rms(x.view_of()[start..start + 240]))
+                }
+                assert best < 0.1
+                // Next to nothing is heard before: 30 dB down.
+                assert peak(y.view_of()[0..to - 48]) < 0.032 * peak(y)
+            }
+        }
+    }
+}
+
+test "quiet hits over a loud chord stay in time" {
+    let x = sine(72_000, 24_000.0, 110.0, 0.3)
+    let high = sine(72_000, 24_000.0, 277.2, 0.3)
+    for i in 0..x.len() { x[i] += high[i] }
+    let n = Noise { state: 3 }
+    for k in 0..8u64 { hit(mut x, 24_000.0, 0.31 + 0.3137 * k.to_f64(), 9000.0, 0.9, 90.0, 0.03, mut n) }
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for ratio in [0.7f64, 1.35] {
+            let y = mono(x, plain(72_000, ratio, mode))
+            // Second differences leave the hits and take away the chord.
+            let sharp: Vec<f32> = Vec.filled(y.len(), 0.0)
+            for i in 2..y.len() { sharp[i] = y[i] - 2.0 * y[i - 1] + y[i - 2] }
+            for k in 0..8u64 {
+                let want = ((0.31 + 0.3137 * k.to_f64()) * 24_000.0 * ratio).to_u64()
+                let level = peak(sharp.view_of()[want - 720..want + 720])
+                let i = want - 720
+                while sharp[i].abs() < 0.3 * level { i += 1 }
+                assert (i.to_f64() - want.to_f64()).abs() < 120.0
+            }
+        }
+    }
+}
+
+test "the length is exact" {
+    for (frames, ratio, want) in [(1000u64, 0.25f64, 250u64), (1001, 0.5, 501), (999, 1.0001, 999), (48_000, 1.0 / 3.0, 16_000), (12_345, 1.2345, 15_240), (7, 4.0, 28), (1, 0.25, 0), (2, 0.25, 1)] {
+        for mode in [Mode.Full, Mode.Rhythm] {
+            for semitones in [0.0f64, 5.0] {
+                let settings = Settings { semitones, ..plain(frames, ratio, mode) }
+                let .Some(s) = Stretcher.new(settings) else {
+                    assert false
+                    continue
+                }
+                assert s.out_frames() == want
+                let x: Vec<f32> = Vec.filled(frames, 0.1)
+                assert mono(x, settings).len() == want
+            }
+        }
+    }
+}
+
+test "ratio 1 and no shift change nothing" {
+    let n = Noise { state: 7 }
+    let l: Vec<f32> = Vec.from_fn(20_000) { _ => (3000.0 * Noise.next(mut n)).to_f32() }
+    let r: Vec<f32> = Vec.from_fn(20_000) { _ => Noise.next(mut n).to_f32() }
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for wrap in [false, true] {
+            let (a, b) = both(l, r, Settings { wrap, ..plain(20_000, 1.0, mode) })
+            assert a == l
+            assert b == r
+        }
+    }
+}
+
+test "the stereo image stays put" {
+    let rate = 24_000.0
+    let l = drums(Beat { rate, bpm: 120.0, beats: 4 })
+    // A phase difference of a quarter turn, which only a shared decision keeps.
+    for i in 0..l.len() { l[i] += (0.3 * std.f64.sin(std.f64.TAU * 330.0 * i.to_f64() / rate)).to_f32() }
+    let r: Vec<f32> = l.map({ v => v * -0.4 })
+    let late: Vec<f32> = Vec.from_fn(l.len()) { i => (0.3 * std.f64.cos(std.f64.TAU * 330.0 * i.to_f64() / rate)).to_f32() }
+    let tone = sine(l.len(), rate, 330.0, 0.3)
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for ratio in [0.7f64, 1.6] {
+            for semitones in [0.0f64, 4.0] {
+                let settings = Settings { semitones, ..plain(l.len(), ratio, mode) }
+                let (a, b) = both(l, r, settings)
+                let apart: Vec<f32> = Vec.from_fn(a.len()) { i => a[i] * -0.4 - b[i] }
+                assert rms(apart) < 1.0e-5
+                let (c, d) = both(tone, late, settings)
+                let hz = 330.0 * std.f64.exp2(semitones / 12.0)
+                let (level_c, phase_c) = part(c.view_of()[6000..18_000], rate, hz)
+                let (level_d, phase_d) = part(d.view_of()[6000..18_000], rate, hz)
+                assert (level_c - level_d).abs() < 0.003
+                assert std.f64.cos(phase_d - phase_c).abs() < 0.02
+            }
+        }
+    }
+}
+
+/// Feeds and reads in pieces whose sizes come from `sizes`, in turn.
+priv fn in_pieces(l: [f32], r: [f32], settings: Settings, sizes: [u64]) -> (Vec<f32>, Vec<f32>) {
+    let (a, b): (Vec<f32>, Vec<f32>) = ([], [])
+    let .Some(s) = Stretcher.new(settings) else { return (a, b) }
+    let turn: u64 = 0
+    while !s.is_finished() {
+        if s.next_frame() is .Some(at) {
+            let to = std.num.min(l.len(), at + sizes[turn % sizes.len()])
+            s.feed(l[at..to], r[at..to])
+        }
+        let size = sizes[(turn * 7 + 3) % sizes.len()]
+        let x: Vec<f32> = Vec.filled(size, 0.0)
+        let y: Vec<f32> = Vec.filled(size, 0.0)
+        let n = s.read(mut x, mut y)
+        for i in 0..n {
+            a.push(x[i])
+            b.push(y[i])
+        }
+        turn += 1
+    }
+    (a, b)
+}
+
+test "the sizes of the pieces do not matter" {
+    let l = drums(Beat { rate: 24_000.0, bpm: 130.0, beats: 3 })
+    let r = sine(l.len(), 24_000.0, 500.0, 0.2)
+    for mode in [Mode.Full, Mode.Rhythm] {
+        for wrap in [false, true] {
+            for (ratio, semitones) in [(0.6f64, 0.0f64), (1.7, -3.0), (1.0, 0.0)] {
+                let settings = Settings { semitones, wrap, ..plain(l.len(), ratio, mode) }
+                let (a, b) = both(l, r, settings)
+                for sizes in [[100_000u64, 100_000, 100_000], [1000, 1, 4097]] {
+                    let (c, d) = in_pieces(l, r, settings, sizes)
+                    assert a == c
+                    assert b == d
+                }
+            }
+        }
+    }
+}
+
+/// The sharpest bend in `x` near its middle, and anywhere else.
+priv fn bends(x: [f32]) -> (f32, f32) {
+    let (near, far) = (0.0f32, 0.0f32)
+    let middle = x.len() / 2
+    for i in 1..x.len() - 1 {
+        let bend = (x[i - 1] - 2.0 * x[i] + x[i + 1]).abs()
+        if i + 3 > middle && i < middle + 3 { near = std.f32.max(near, bend) } else { far = std.f32.max(far, bend) }
+    }
+    (near, far)
+}
+
+test "a seamless loop is still seamless when the result is repeated" {
+    // Whole numbers of waves that no longer fit after stretching, and drums whose tails go round the end.
+    let frames: u64 = 24_000
+    let tones: Vec<f32> = Vec.filled(frames, 0.0)
+    for hz in [55.0f64, 131.0, 220.0, 333.0, 1001.0] {
+        let tone = sine(frames, 24_000.0, hz, 0.15)
+        for i in 0..frames { tones[i] += tone[i] }
+    }
+    let beat = drums(Beat { rate: 24_000.0, bpm: 240.0, beats: 4 })
+    for x in [tones.view_of(), beat.view_of()] {
+        for mode in [Mode.Full, Mode.Rhythm] {
+            for (ratio, semitones) in [(0.5f64, 0.0f64), (0.93, 0.0), (1.7, 0.0), (1.0, 5.0), (1.3, -7.0)] {
+                let once = mono(x, Settings { semitones, wrap: true, ..plain(x.len(), ratio, mode) })
+                let twice = once.clone()
+                for v in once { twice.push(v) }
+                let (near, far) = bends(twice)
+                assert near < 1.1 * far
+                // No dip or bump either.
+                let around = rms(twice.view_of()[once.len() - 480..once.len() + 480])
+                if x.len() == frames && x[1] == tones[1] { assert around > 0.1 && around < 0.4 }
+            }
+        }
+    }
+}
+
+test "ten minutes stay in time without being held in memory" {
+    // A click about every five seconds over a quiet tone, made as it is needed.
+    let rate = 8000.0
+    let gap: u64 = 40_013
+    for (mode, minutes, ratio) in [(Mode.Rhythm, 10u64, 1.0373f64), (Mode.Full, 3, 0.9321)] {
+        let frames = minutes * 480_000
+        let .Some(s) = Stretcher.new(Settings { rate, frames, ratio, mode }) else {
+            assert false
+            continue
+        }
+        let out: Vec<f32> = Vec.filled(16_384, 0.0)
+        let none: Vec<f32> = []
+        let (done, clicks, late, held) = (0u64, 0u64, 0.0f64, 0u64)
+        while !s.is_finished() {
+            if s.next_frame() is .Some(at) {
+                let piece: Vec<f32> = Vec.from_fn(std.num.min(16_384, frames - at)) { i =>
+                    let hum = ((at + i) % 80).to_f32() / 8000.0
+                    if (at + i) % gap == 3000 { 1.0 } else { hum }
+                }
+                s.feed(piece, [])
+            }
+            held = std.num.max(held, s.source.held.left.len())
+            let n = s.read(mut out, mut none)
+            for i in 0..n {
+                if out[i].abs() < 0.5 { continue }
+                let from = (done + i).to_f64() / ratio
+                let nearest = std.f64.round((from - 3000.0) / gap.to_f64()) * gap.to_f64() + 3000.0
+                late = std.f64.max(late, (from - nearest).abs() * ratio / rate)
+                clicks += 1
+            }
+            done += n
+        }
+        assert clicks == (frames - 3000 + gap - 1) / gap
+        assert late < 0.001
+        assert held < 300_000
+    }
+}
+
+test "settings out of range are refused" {
+    let good = plain(1000, 1.5, .Full)
+    assert Stretcher.new(good) is .Some(_)
+    for rate in [0.0f64, 7999.0, 192_001.0, std.f64.NAN] { assert Stretcher.new(Settings { rate, ..good }) is .None }
+    for ratio in [0.0f64, 0.249, 4.001, -1.0, std.f64.NAN, std.f64.INFINITY] {
+        assert Stretcher.new(Settings { ratio, ..good }) is .None
+    }
+    for semitones in [-24.01f64, 24.01, std.f64.NAN] { assert Stretcher.new(Settings { semitones, ..good }) is .None }
+    assert Stretcher.new(Settings { frames: 0, ..good }) is .None
+    assert Stretcher.new(Settings { frames: std.u64.MAX, ..good }) is .None
+}
+
+test "slices that do not fit are refused" {
+    let x: Vec<f32> = Vec.filled(1000, 0.1)
+    let l: Vec<f32> = Vec.filled(1500, 0.0)
+    let r: Vec<f32> = Vec.filled(1500, 0.0)
+    let none: Vec<f32> = []
+    let good = plain(1000, 1.5, .Full)
+    assert render(x, x, good, mut l, mut r)
+    assert !render(x, x.view_of()[1..], good, mut l, mut r)
+    assert !render(x, [], good, mut l, mut r)
+    assert !render(x.view_of()[1..], [], good, mut l, mut none)
+    assert !render(x, [], good, mut l[1..], mut none)
+    let .Some(s) = Stretcher.new(good) else {
+        assert false
+        return
+    }
+    assert s.feed(x, x.view_of()[1..]) == 0
+    assert s.read(mut l, mut r[1..]) == 0
+    assert s.read(mut l, mut r) == 0
+    assert s.feed(x, x) == 1000
+    assert s.next_frame() is .None
+    assert s.feed(x, x) == 0
+    assert s.read(mut l, mut r) == 1500
+    assert s.is_finished() && s.read(mut l, mut r) == 0
+}
+
+test "tiny files, broken samples and extreme settings give finite sound" {
+    for rate in [8000.0f64, 192_000.0] {
+        for frames in [1u64, 2, 3, 17, 100, 1000] {
+            let x: Vec<f32> = Vec.from_fn(frames) { i =>
+                if i % 3 == 1 { std.f32.NAN } else if i % 5 == 2 { 3.0e38 } else if i % 7 == 3 { -std.f32.INFINITY } else { 0.5 }
+            }
+            for mode in [Mode.Full, Mode.Rhythm] {
+                for wrap in [false, true] {
+                    for (ratio, semitones) in [(0.25f64, 24.0f64), (0.25, -24.0), (4.0, 24.0), (4.0, -24.0)] {
+                        let y = mono(x, Settings { rate, frames, ratio, semitones, mode, wrap })
+                        assert y.all({ v => std.f32.is_finite(v) })
+                    }
+                }
+            }
+        }
+    }
+}
