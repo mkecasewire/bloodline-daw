@@ -36,6 +36,11 @@ struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
 		return StringConvert::convert (std::string ("Bloodline"), name) ? kResultOk : kInternalError;
 	}
+	tresult PLUGIN_API queryInterface (const TUID iid, void** object) override {
+		// Some plugins ask here instead of asking the frame of their view.
+		if ((*object = frame_interface (iid))) return kResultOk;
+		return HostApplication::queryInterface (iid, object);
+	}
 };
 
 std::string one_setting (const std::pair<const ParamID, ParamValue>& of) {
