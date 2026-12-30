@@ -90,6 +90,21 @@ pub fn Model.on_grid_area(m: Model, x: f64, y: f64) -> bool {
     m.launch.open && x >= m.timeline_x() && x < m.w && y >= BAR_H && y < BAR_H + m.launcher_h()
 }
 
+/// The track whose column of the grid a surface point lies in.
+pub fn Model.grid_track_at(m: Model, x: f64, y: f64) -> Option<u32> {
+    let g = m.launch.grid
+    if !m.on_grid_area(x, y) || x < FILES_W + GRID_LEFT { return .None }
+    let shown = ((x - FILES_W - GRID_LEFT) / GRID_TRACK).to_u64()
+    if shown < g.visible_cols() && g.first_col + shown < g.tracks.len() { .Some(g.tracks[g.first_col + shown].id) } else { .None }
+}
+
+/// Where the column of a track begins, if it is in view.
+pub fn Model.grid_track_x(m: Model, track: u32) -> Option<f64> {
+    let g = m.launch.grid
+    let col = g.tracks.find_index({ t => t.id == track }) ?? return .None
+    if col >= g.first_col && col < g.first_col + g.visible_cols() { .Some(FILES_W + GRID_LEFT + (col - g.first_col).to_f64() * GRID_TRACK) } else { .None }
+}
+
 /// Brings the grid up to date with the project and the engine's last report.
 pub fn Model.list_grid(mut m: Model) {
     if !m.launch.open { return }
@@ -318,12 +333,12 @@ pub fn Model.grid_action(mut m: Model) {
             let to = m.place_at(m.launch.grid.to)
             if from is .Some(a) && to is .Some(b) {
                 if a != b { m.ask_fill(if action is .Move { .Move { from: a } } else { .Copy { from: a } }, b) }
-                else if m.clip_at(from) is .Some(id) { m.launch.copied = .Clip { id } }
-                else if m.song.cell(a.row, a.track).is_some() { m.launch.copied = .Stop }
+                else if m.clip_at(from) is .Some(id) { m.launch.copied = .Clip { id }; m.desk.held.clear() }
+                else if m.song.cell(a.row, a.track).is_some() { m.launch.copied = .Stop; m.desk.held.clear() }
                 else { m.notice = "This cell is empty." }
             }
         }
-        .Paste => if from is .Some(to) {
+        .Paste => if !m.paste_on_track(track) && from is .Some(to) {
             match m.launch.copied {
                 .Nothing => m.notice = "Copy a cell first."
                 .Stop => m.ask_fill(.Stop, to)

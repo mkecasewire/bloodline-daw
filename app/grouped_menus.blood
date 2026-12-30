@@ -147,7 +147,13 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
     (.Track, "", "New note clip", "New note clip on the track")
-    (.Track, "", "Split all drums", "Split all drums")
+    (.Track, "Sound", "Copy the sound", "Copy the sound of the track")
+    (.Track, "Sound", "Cut the sound", "Cut the sound of the track")
+    (.Track, "Sound", "Paste", "Paste the sound onto the track")
+    (.Track, "Sound", "Paste settings only", "Paste only the settings onto the track")
+    (.Track, "Sound", "Duplicate without clips", "Duplicate the track without clips")
+    (.Track, "Sound", "Copy the instrument", "Copy the instrument")
+    (.Track, "Sound", "Split all drums", "Split all drums")
     (.Track, "Export", "Send as a file…", "Send tracks as a file…")
     (.Track, "Export", "Export MIDI", "Export MIDI of the track")
     (.Track, "Export", "Export sheet music", "Export sheet music of the track")
@@ -169,6 +175,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Row and track", "Delete row", "Launcher: Delete row")
     (.Cell, "Row and track", "Mute track", "Launcher: Mute the track")
     (.Cell, "Row and track", "Solo track", "Launcher: Solo the track")
+    (.Cell, "Row and track", "Copy the sound", "Copy the sound of the track")
+    (.Cell, "Row and track", "Paste onto the track", "Paste the sound onto the track")
     (.Cell, "Edit", "Edit notes", "Launcher: Edit notes of the cell")
     (.Cell, "Edit", "New notes", "Launcher: New notes in the cell")
     (.Cell, "Edit", "Rename", "Launcher: Rename the cell")
@@ -204,7 +212,7 @@ pub fn menu_paths() -> Vec<(str, str)> {
 pub fn entries(m: Model) -> Vec<Entry> {
     let .Some(kind) = kind_of(m) else { return [] }
     if kind is .Effects { return effect_entries(m) }
-    let id = if m.menu is .Track { id } { id } else { chosen_track(m) ?? 0 }
+    let id = if m.menu is .Track { id } { id } else if kind is .Cell && m.cursor_place() is .Some(p) { p.track } else { chosen_track(m) ?? 0 }
     let all = commands_on(m, id)
     let out: Vec<Entry> = []
     for (of, group, label, name) in menu_places() {
@@ -232,6 +240,8 @@ pub fn entries(m: Model) -> Vec<Entry> {
     } }
     out
 }
+
+priv const NOTHING_HELD: str = "Copy the sound of a track, an instrument or an effect first."
 
 // What a clip needs beyond its command.
 priv fn clip_entry(m: Model, mut e: Entry) {
@@ -262,6 +272,7 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Rename" => e.keys = m.key_or("F2", "")
         "Duplicate" => { e.label = "Duplicate$all"; e.keys = m.key_or("Ctrl+D", "") }
         "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
+        "Paste" | "Paste settings only" => { e.label = "${e.label}$all"; if m.desk.held.is_empty() { e.why = NOTHING_HELD } }
         "Group" => e.label = "Group$all"
         "Split all drums" => if !(m.song.track(id) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.DRUMS) { e.why = "Only a track with a drum machine has drums to split." }
         "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
@@ -291,6 +302,7 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
     match e.label {
         "Launch" | "Details…" | "What follows…" | "Rename" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Paste onto the track" => if m.desk.held.is_empty() { e.why = NOTHING_HELD }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
         "Record" => e.label = if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }
         "Edit notes" | "Groove…" => if !noted { e.why = "There are no notes in this cell." }

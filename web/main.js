@@ -11,6 +11,7 @@ import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
+import { createCopied } from './copied.js'
 import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
@@ -715,6 +716,16 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
 })
+const copied = createCopied({
+  app: {
+    json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_copied(ui.handle, ptr, length)),
+    place: (pairs) => lend(ui.exports, [Uint32Array.from(pairs.flat())], (...args) => ui.exports.app_copied_place(ui.handle, ...args)),
+  },
+  later: (ids) => store.later(ids),
+  song: songRecordings,
+  enqueue,
+  status,
+})
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const freezer = createFreezer({
   app: renderCalls(),
@@ -1299,7 +1310,7 @@ function perform(effect, argument) {
       return argument ? openGuide('new') : undefined
     case EFFECT.keepStandIns:
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
-    case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
+    case EFFECT.storeSounds: return argument < 0 ? copied.paste() : argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
@@ -3470,6 +3481,7 @@ async function switchSong(enter) {
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
+    copied.leave()
     if (store.writable()) session.close()
     audio.stop()
     audio.seek(0)

@@ -30,6 +30,27 @@ preset change or drag.
 **Remove instrument** leaves the notes and effects in place. The notes stay
 silent until you choose an instrument again.
 
+## Use an instrument on another track
+
+Open the instrument. The name of the track at the top left of the panel is its handle:
+
+- Click it for **Cut**, **Copy**, **Paste** and **Duplicate**, or use **Ctrl+X**, **Ctrl+C**, **Ctrl+V** and **Ctrl+D**.
+  **Duplicate** makes a new track with the same instrument and no clips.
+- Drag it onto another track, a strip of the mixer or a column of the clip launcher to move the instrument there. Hold **Ctrl** when
+  you let go to copy it.
+
+For everything that shapes the sound of a track, click the header of the track and press **Ctrl+C**, or choose **Sound › Copy the
+sound** in its menu. This takes its effects on notes, its instrument and its effects, but no clips and no volume, pan or sends. Then select one
+track or several, press **Ctrl+V**, and all of them get it in one step that **Undo** takes back. It takes the place of the instrument and the
+effects that are there. If the copied track had no instrument, the one that is there stays. **Sound › Duplicate without
+clips** makes a new track with the same sound.
+
+Settings **A** and **B**, movement and the macros that belong to it come along, and automation while **Move automation with clips** is on.
+To leave all of that behind, choose **Paste settings only**. Recordings are shared, so a copy takes no more space.
+
+You can also open another song and paste there. Its recordings come along. What followed the sound of another track no longer does. Copies
+last until you copy something else or close the page.
+
 ## Synths and keyboards
 
 - **Synth** mixes two oscillators and noise. Choose **Saw**, **Pulse**, **Triangle**
@@ -115,7 +136,7 @@ one hit cut off the other, as with a closed and open hi-hat.
 ## Give a drum its own track
 
 To put an effect on one drum, choose its pad and press **Own track**. To do this for every
-drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+drum that is played, open the menu of the track and choose **Sound › Split all drums**. The song sounds as before:
 the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
 same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
 

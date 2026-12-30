@@ -701,3 +701,20 @@ test('a page that closes before its last change is stored loses nothing, and nev
   assert.equal(await s.saveProject(song('still works')), true)
   delete globalThis.localStorage
 })
+
+test('audio of a song can be read after another one was opened, until no song has it', async () => {
+  const env = browser()
+  const s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('first', [{ id: 1 }]))
+  const first = s.song()
+  const later = s.later([1, 9])
+  assert.deepEqual([...later.keys()], [1])
+  await s.newSong()
+  // The same number stands for something else here.
+  await s.putSample(1, audio(2))
+  await s.saveProject(song('second', [{ id: 1 }]))
+  assert.deepEqual(await later.get(1)(), audio(1))
+  assert.equal(await s.deleteSong(first), true)
+  assert.equal(await later.get(1)(), undefined)
+})
