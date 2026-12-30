@@ -65,6 +65,7 @@ pub fn Model.show_effects(mut m: Model, track: u32) {
 
 /// Points the panel at a track.
 pub fn Model.target_effects(mut m: Model, track: u32) {
+    m.rec.open = false
     m.dock = .Some(Dock { track })
     m.check_dock()
 }

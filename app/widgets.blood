@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -113,6 +113,11 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
                 block(mut v, x + 7.0, y + 1.0, 3.0, 10.0, rgb(ink))
             }
             .Stop => block(mut v, x, y, 10.0, 10.0, rgb(ink))
+            .Record => for i in 0..20 {
+                let off = (i.to_f64() - 9.5) / 10.0
+                let half = 5.0 * std.f64.sqrt(1.0 - off * off)
+                block(mut v, x + 5.0 - half, y + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(if ink == TEXT { RED } else { ink }))
+            }
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
             .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
             .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
@@ -125,7 +130,7 @@ priv fn icon_size(icon: Icon) -> (f64, f64) {
     match icon {
         .Undo | .Redo | .Metronome => (14.0, 14.0)
         .Play | .Pause | .Tick => (12.0, 12.0)
-        .Stop | .Plus => (10.0, 10.0)
+        .Stop | .Plus | .Record => (10.0, 10.0)
         .Loop => (16.0, 14.0)
         .Follow => (16.0, 12.0)
         .Caret | .Fold => (8.0, 6.0)
@@ -195,17 +200,22 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(FILL))
         block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))
-        let clear = invisible(mut v)
-        v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
-        v.describe(0, text)
-        for shift in [false, true] {
-            v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
-            v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
-            v.on_key(.Left, ui.Mods { shift }, Msg.Nudge { knob, up: false })
-            v.on_key(.Down, ui.Mods { shift }, Msg.Nudge { knob, up: false })
-        }
-        v.on_input(|move e| { pointer(m, e, .Knob { knob }) })
+        knob_input(mut v, m, knob, label, text, .Knob { knob })
     }
+}
+
+/// Lets the container just opened change a value by dragging, double-clicking and the arrow keys.
+pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: str, area: Area) {
+    let clear = invisible(mut v)
+    v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
+    v.describe(0, text)
+    for shift in [false, true] {
+        v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+        v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+        v.on_key(.Left, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+        v.on_key(.Down, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+    }
+    v.on_input(|move e| { pointer(m, e, area) })
 }
 
 /// Two level bars. `first` is the left channel's place in the engine's peaks.
@@ -226,7 +236,8 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
 }
 
 // Sliders and meters share a scale: the square root of the gain, with 0 dB at `UNITY`.
-priv fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
+/// Where a gain lies on that scale.
+pub fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
 
 /// A number with at most `decimals` decimals and no trailing zeros.
 pub fn short_number(x: f64, decimals: u8) -> str {
@@ -252,7 +263,7 @@ pub fn pan_text(pan: f64) -> str {
 pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
     let t = Touch {
         phase: .Move, x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64()
-        left: e.rect.x.to_f64(), width: e.rect.w.to_f64()
+        left: e.rect.x.to_f64(), width: e.rect.w.to_f64(), top: e.rect.y.to_f64(), height: e.rect.h.to_f64()
         shift: e.mods.shift, cmd: e.mods.cmd, alt: e.mods.opt
     }
     match e.kind {
@@ -271,6 +282,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Fold { id } => .Fold { id }
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo
+                .Strip { id } => .Strip { id }
+                .Fader { knob } => .Fader { knob }
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
