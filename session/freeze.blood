@@ -49,7 +49,7 @@ pub fn Session.can_freeze(s: Session, id: u32) -> Vec<u32> {
 }
 
 priv fn freezes(s: Session, t: Track) -> bool {
-    t.kind == TRACK && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
+    t.kind == TRACK && !t.plays_outside() && !s.recording().contains(t.id) && !t.plays_frozen(s.p.bpm) && uses_devices(t)
         && s.p.clips.view_of().any({ c => c.track == t.id }) && !s.p.cells.view_of().any({ c => c.track == t.id })
 }
 

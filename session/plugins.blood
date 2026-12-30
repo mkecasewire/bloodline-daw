@@ -444,7 +444,7 @@ priv fn chain_devices(chain: Vec<Device>, render: Option<(Render, u64)>, outer: 
     let made: Vec<Device> = []
     for k in 0..chain.len() {
         let d = chain[k].clone()
-        if !d.on || catalog.is_note_effect(d.kind) || (k < first && !outer) { continue }
+        if !d.on || catalog.is_note_effect(d.kind) || d.kind == catalog.HARDWARE || (k < first && !outer) { continue }
         if d.kind != PLUGIN { made.push(move d) }
         else if k < first && runs(d) { made.push(Device { id: d.id, kind: PLUGIN, on: true, params: [] }) }
     }

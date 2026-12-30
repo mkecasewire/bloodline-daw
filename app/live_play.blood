@@ -98,6 +98,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
         else if sounds == 0 { "“${t.name}” has no instrument." }
         else if t.mute { "“${t.name}” is muted." }
         else if t.instrument is .Some(d) && d.kind == session.PLUGIN && !m.plugin_runs(d.id) { "${device_name(d)} is not connected. See its panel." }
+        else if t.instrument is .Some(d) && !m.outlet_problem(d).is_empty() { m.outlet_problem(d) }
         else { "Playing “${t.name}”" }
     } else { "Select a track to play its instrument." }
     write(mut v, text, 16.0, 13.0, if sounds == 0 { 230.0 } else { 270.0 }, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))

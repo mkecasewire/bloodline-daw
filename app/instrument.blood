@@ -96,11 +96,11 @@ priv fn name_after(mut m: Model, track: u32, instrument: str) {
 
 // Sample instruments have no factory banks. These variations use the catalog defaults and keep the files.
 priv fn sound_count(kind: u32) -> u32 {
-    if kind == catalog.SAMPLER || kind == catalog.DRUMS { 2 } else { catalog.preset_count(kind) }
+    if kind == catalog.HARDWARE { 1 } else if kind == catalog.SAMPLER || kind == catalog.DRUMS { 2 } else { catalog.preset_count(kind) }
 }
 
 priv fn sound(kind: u32, index: u32) -> Option<catalog.Preset> {
-    if kind != catalog.SAMPLER && kind != catalog.DRUMS { return catalog.preset(kind, index) }
+    if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.HARDWARE { return catalog.preset(kind, index) }
     if index >= sound_count(kind) { return .None }
     let values = [p.default for p in catalog.params(kind)]
     let name = if kind == catalog.SAMPLER { "Natural" } else { "Studio kit" }
@@ -157,6 +157,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
     if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
     m.song.commit()
     m.check_dock()
+    if kind == catalog.HARDWARE { m.ask(FIND_OUTPUTS, 0.0) }
 }
 
 priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
@@ -167,11 +168,12 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
-        .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 1).to_f64() * ITEM_H) { mut v =>
+        .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 2).to_f64() * ITEM_H) { mut v =>
             for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
             } }
             item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
+            item(mut v, "hardware", "Hardware synth", 160.0, kind == catalog.HARDWARE, Msg.Instrument { msg: .Choose { kind: catalog.HARDWARE } })
         }
         .Confirm { kind: new_kind, index } => {
             let replacing = kind != new_kind
@@ -243,6 +245,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
         if m.song.device(d.device) is .Some(x) {
             if x.kind == catalog.SAMPLED {
                 sampled_strip(mut v, m, x.to_owned())
+            } else if x.kind == catalog.HARDWARE {
+                hardware_strip(mut v, m, x.to_owned())
             } else if voice_grid(m, x.kind) {
                 voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
@@ -269,6 +273,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let x = dev.to_owned()
     if voice_grid(m, x.kind) { draw_voice(mut v, m, d, x); return }
     if x.kind == catalog.SAMPLED { draw_sampled(mut v, m, d, x); return }
+    if x.kind == catalog.HARDWARE { draw_hardware(mut v, m, d, x); return }
     if x.kind == session.PLUGIN {
         v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             button(mut v, "kind", device_name(x), .Field, 232.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })

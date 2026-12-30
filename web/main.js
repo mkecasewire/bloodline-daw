@@ -47,6 +47,7 @@ import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
+import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
 
@@ -104,6 +105,8 @@ const EFFECT = {
   adaptBeats: 114,
   pluginSettings: 195,
   pluginTexts: 196,
+  findOutputs: 213,
+  endNotes: 214,
   syncOff: 95,
   syncOn: 96,
   syncApply: 97,
@@ -613,11 +616,24 @@ const liveTake = createLiveTake({
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
+const midiOut = createMidiOut({
+  read: () => (appFailed ? '' : new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_hardware(ui.handle, ptr, length)))),
+  context: audio.opened,
+  tempo() {
+    const [, bpm, , , , from] = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_transport_state(ui.handle, ptr, length))
+    return { bpm, from }
+  },
+  onOutputs(access, names) {
+    lend(ui.exports, [new TextEncoder().encode(JSON.stringify(names))], (...slice) => ui.exports.app_midi_outputs(ui.handle, access, ...slice))
+    ui.wake()
+  },
+  missing: (text) => trouble('hardware', text),
+})
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
   context: audio.context,
-  play: (...note) => pluginTracks.play(...note) || audio.live(...note),
-  wheels: audio.wheels,
+  play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
+  wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)
@@ -655,6 +671,7 @@ const syncPanel = createSyncPanel({
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
   syncPanel.dispose()
+  midiOut.close()
   problems.playing(false)
   saveBeforeLeaving()
   if (store.writable()) session.close()
@@ -816,6 +833,7 @@ function update() {
     stretches.sync()
     syncPlugins()
     audio.planChanged()
+    midiOut.changed()
   })
   if (!saveTimer) saveBy = performance.now() + SAVE_WITHIN_MS
   clearTimeout(saveTimer)
@@ -1078,6 +1096,9 @@ function perform(effect, argument) {
       return pluginTracks.word(argument % 2 ** 31, Math.floor(argument / 2 ** 31))
     case EFFECT.syncOff:
       return syncPanel.disable()
+    case EFFECT.findOutputs:
+      return settle(Promise.resolve(midiOut.find()))
+    case EFFECT.endNotes: return midiOut.endNotes()
     case EFFECT.syncOn:
       return settle(syncPanel.enable())
     case EFFECT.syncApply:
@@ -1400,7 +1421,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, time, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1415,6 +1436,7 @@ function onState({ position, playing, mixing = false, peaks, measured, latency, 
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
+  midiOut.update({ position, time, playing, launches })
   pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
@@ -2468,6 +2490,7 @@ function tryTracks(on) {
   }
   if (!on) friend = null
   audio.planChanged()
+  midiOut.changed()
 }
 
 /** The song as `addTracks` needs it. `add` puts what uses the new recordings into it. */
@@ -2845,6 +2868,7 @@ async function restore(id) {
     stretches.sync()
     syncPlugins()
     audio.planChanged()
+    midiOut.changed()
     ui.wake()
   }
 }

@@ -262,8 +262,8 @@ pub fn Session.new_throw(mut s: Session) -> bool {
     finish(mut s, move before)
 }
 
-// Whether its notes are thrown here, once for all rounds, because effects on notes or a plugin take them from the plan.
-priv fn throws_once(t: Track) -> bool { changes_notes(t.effects) || (t.instrument is .Some(d) && d.plugin.is_some()) }
+// Whether its notes are thrown here, once for all rounds, because effects on notes, a plugin or a hardware synth take them from the plan.
+priv fn throws_once(t: Track) -> bool { changes_notes(t.effects) || (t.instrument is .Some(d) && (d.plugin.is_some() || d.kind == catalog.HARDWARE)) }
 
 // The words that stand for the pitches of a clip's notes in the plan, or nothing if they are the pitches themselves. Copies
 // of a clip throw apart, because they have ids of their own.

@@ -426,6 +426,8 @@ const CALLS = {
     app_follow_tempo: ['h', 'bpm'],
     app_transport_state: ['h', 'out64'],
     app_plugin_names: ['h', 'json'],
+    app_midi_outputs: ['h', 'channel', 'json'],
+    app_hardware: ['h', 'out8'],
     app_live_sets: ['h', 'json'],
     app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
