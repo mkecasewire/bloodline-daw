@@ -1,0 +1,180 @@
+/// Change a clip's duration and pitch without moving its start.
+namespace app
+
+/// Linked values for the five fields. The ratio is output duration divided by input duration.
+pub struct TempoPitch {
+    fields: Vec<ui.TextField> = []
+    original: f64 = 0.0
+    bpm: f64 = 0.0
+    ratio: f64 = 1.0
+    semitones: f64 = 0.0
+    error: str = ""
+}
+
+@derive(Copy, std.Json)
+priv struct StretchSettings { ratio: f64, semitones: f64 }
+
+// One audio clip offers the panel. Only a known source tempo also offers Fit.
+priv fn tempo_commands(m: Model) -> u32 {
+    if m.picked.len() != 1 { return 0 }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return 0 }
+    let .Some(s) = m.song.sample(c.sample) else { return 0 }
+    if s.bpm > 0.0 { 2 } else { 1 }
+}
+
+priv fn open_tempo_pitch(mut m: Model, fit: bool) {
+    if m.picked.len() != 1 { return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let .Some(s) = m.song.sample(c.sample) else { return }
+    if fit && s.bpm <= 0.0 { return }
+    if !m.tool.request.is_empty() { cancel_tool(mut m) }
+    let (bpm, beats) = time_of(m, c.start)
+    let original = if s.bpm > 0.0 { s.bpm } else { bpm }
+    let ratio = original / bpm
+    // A loop recorded to the nearest sample can miss a whole bar by half
+    // a frame. Remove that rounding error before stretching a slow song.
+    if fit {
+        let bars = (c.dur * original / 60.0 / beats).round()
+        let exact = bars * beats * 60.0 / original
+        if bars > 0.0 && (exact - c.dur).abs() * s.rate <= 0.5001 {
+            ratio = bars * beats * 60.0 / bpm / c.dur
+        }
+        m.menu = .None
+        let error = stretch_limit(c.dur, s.rate, ratio, 0.0)
+        if !error.is_empty() { m.notice = move error; return }
+        start_tool(mut m, .None, "stretch", std.json.encode(StretchSettings { ratio, semitones: 0.0 }))
+        m.tool.at_once = true
+        m.notice = "Fitting to the song…"
+        return
+    }
+    m.tempo_pitch = TempoPitch { fields: Vec.filled(5, ui.TextField {}), original, bpm, ratio }
+    m.menu = .TempoPitch
+    m.tool = ToolPanel { menu: .TempoPitch, clip: c.id, sample: c.sample, offset: c.offset, dur: c.dur }
+    refresh_stretch(mut m, 5)
+}
+
+priv fn stretch_error(mut m: Model, message: str) {
+    if !m.tool.request.is_empty() { m.ask(68, 0.0) }
+    m.tool.request = ""
+    m.tool.progress = -1.0
+    m.tempo_pitch.error = message.clone()
+}
+
+// Keep the edited text intact until another field changes. In particular,
+// typing a decimal point or moving the caret must not reset the selection.
+priv fn type_tempo_pitch(mut m: Model, index: u64, change: ui.FieldChange) {
+    if !(m.menu is .TempoPitch) || m.tool.applying || index >= m.tempo_pitch.fields.len() { return }
+    let old = m.tempo_pitch.fields[index].value.clone()
+    let _ = m.tempo_pitch.fields[index].apply_change(change)
+    let text = m.tempo_pitch.fields[index].value
+    if old == text { return }
+    let .Some(value) = parse_number(text, if index == 1 { "%" } else { "" }) else {
+        stretch_error(mut m, "Enter a number.")
+        return
+    }
+    set_tempo_pitch(mut m, index, value)
+}
+
+// The tempo and the beats of a bar at a beat. The panel fits a clip to those at its start.
+priv fn time_of(m: Model, beat: f64) -> (f64, f64) { (m.bpm().change(beat).bpm, m.bars().at(beat).to_f64()) }
+
+priv fn source_bars(m: Model) -> f64 {
+    let (bpm, beats) = time_of(m, if m.song.clip(m.tool.clip) is .Some(c) { c.start } else { 0.0 })
+    m.tool.dur * bpm / 60.0 / beats
+}
+
+priv fn set_tempo_pitch(mut m: Model, index: u64, value: f64) {
+    if !tool_valid(m) || m.tool.applying || !(m.menu is .TempoPitch) || index >= 5 { return }
+    if !value.is_finite() || (index != 4 && value <= 0.0) {
+        stretch_error(mut m, "Length and tempo must be positive numbers.")
+        return
+    }
+    let t = m.tempo_pitch
+    let original = if index == 2 { value } else { t.original }
+    let ratio = match index {
+        0 => value / source_bars(m)
+        1 => value / 100.0
+        2 => original / t.bpm
+        3 => original / value
+        _ => t.ratio
+    }
+    let bpm = if index == 3 { value } else { original / ratio }
+    if !(ratio > 0.0 && ratio.is_finite() && bpm > 0.0 && bpm.is_finite()) {
+        stretch_error(mut m, "Enter a usable length or tempo.")
+        return
+    }
+    if index == 4 {
+        if value.abs() > 48.0 || (value - (value * 100.0).round() / 100.0).abs() > 0.0000001 {
+            stretch_error(mut m, "Enter −48 to +48 semitones with up to two decimals.")
+            return
+        }
+        m.tempo_pitch.semitones = (value * 100.0).round() / 100.0
+    }
+    m.tempo_pitch.original = original
+    m.tempo_pitch.bpm = bpm
+    m.tempo_pitch.ratio = ratio
+    refresh_stretch(mut m, index)
+}
+
+priv fn refresh_stretch(mut m: Model, edited: u64) {
+    let ratio = m.tempo_pitch.ratio
+    let semitones = m.tempo_pitch.semitones
+    let values = [source_bars(m) * ratio, ratio * 100.0, m.tempo_pitch.original, m.tempo_pitch.bpm, semitones]
+    for i in 0..values.len() {
+        if i == edited { continue }
+        let label = short_number(values[i], if i == 0 { 6u8 } else { 2u8 })
+        if m.tempo_pitch.fields[i].value != label { m.tempo_pitch.fields[i].set(label) }
+    }
+    let .Some(s) = m.song.sample(m.tool.sample) else { return }
+    let error = stretch_limit(m.tool.dur, s.rate, ratio, semitones)
+    if !error.is_empty() { stretch_error(mut m, error); return }
+    m.tempo_pitch.error = ""
+    // The first valid edit has no previous job to cancel.
+    if m.tool.request.is_empty() { close_tool(mut m) }
+    start_tool(mut m, .TempoPitch, "stretch", std.json.encode(StretchSettings { ratio, semitones }))
+}
+
+// Match stretch.warped_frames. Pitch shifting consumes part of the
+// vocoder's range, even when the duration stays the same.
+priv fn stretch_limit(dur: f64, rate: f64, ratio: f64, semitones: f64) -> str {
+    let target = dur * ratio
+    let combined = target / dur * std.f64.exp2(semitones / 12.0)
+    if !(combined >= 0.25 && combined <= 4.0) {
+        return "Length and pitch together exceed the stretch limit."
+    }
+    if std.f64.max(target, dur) * rate > 200000000.0 {
+        return "The clip or its result exceeds 200 million frames."
+    }
+    if (target * rate).round() / rate < session.MIN_CLIP_S {
+        return "The result must last at least one millisecond."
+    }
+    ""
+}
+
+priv fn tempo_pitch_panel(mut v: ui.View<Msg>, m: Model) {
+    let t = m.tempo_pitch
+    tool_panel(mut v, m, "Tempo and pitch", 148.0) { mut v =>
+        let names: [str; 5] = ["Length (bars)", "Length (%)", "Original BPM", "New BPM", "Semitones"]
+        let label = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp
+            border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0)
+        })
+        let spec = ui.FieldSpec { w: px(94.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+        for row in 0..3u64 {
+            v.row_at("pair", row, ui.Box { w: .Fill, h: px(27.0), align: .Center, gap: 16.0 }) { mut v =>
+                for index in 2 * row..std.num.min(2 * row + 2, names.len()) {
+                    v.row_at("field", index, ui.Box { w: px(186.0), align: .Center }) { mut v =>
+                        v.text_box("label", names[index], px(92.0), px(16.0), label)
+                        v.text_field("value", names[index], t.fields[index], spec, |move change| Msg.TempoPitch { index, change })
+                        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                    }
+                }
+                if row == 2 { line(mut v, "pitch", "−48 to +48 in steps of 0.01", 11.0, 0, DIM_TEXT) }
+            }
+        }
+        line(mut v, "ratio", "Length ratio × 2^(semitones / 12) must be between 0.25 and 4.", 11.0, 0, DIM_TEXT)
+        line(mut v, "frames", "Input and output can each be up to 200 million frames.", 11.0, 0, DIM_TEXT)
+        if !t.error.is_empty() { line(mut v, "error", t.error, 11.0, ui.FACE_SEMIBOLD, RED) }
+    }
+}

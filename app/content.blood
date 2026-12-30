@@ -1,0 +1,176 @@
+/// Audio and projects that arrive from the host.
+namespace app;
+
+/// The tempo the host makes the demo loops for.
+pub const DEMO_BPM: f64 = 112.0
+
+/// Places an imported sample where it was dropped; see `app_import_end`. A drop on a track goes to that track,
+/// anything else to a new one. False if the sample is unknown or incomplete, or the project is full.
+pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
+    if !x.is_finite() || !y.is_finite() { return false }
+    m.finish_edit()
+    m.cancel_drag()
+    let first = m.song.project().clips.is_empty() && m.song.project().cells.is_empty()
+    if m.on_grid_area(x, y) {
+        if !m.import_in_grid(sample, x, y) { return false }
+        m.heed_tempo(sample, first)
+        m.stale = true
+        return true
+    }
+    let on_lanes = m.on_lanes(x, y)
+    let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
+    let target = if on_lanes { m.track_at(y) } else { empty_track(m) }
+    if x >= 0.0 && target.is_some() && m.dropped is .Some(d) && d.x == x && d.y == y {
+        target = .Some(d.track)
+        beat = d.beat
+    }
+    // Nothing can go onto a frozen track, so the audio gets one of its own.
+    if target is .Some(id) && !m.song.frozen_tracks(id).is_empty() { target = .None }
+    if !m.add_clip(sample, target, beat) { return false }
+    m.heed_tempo(sample, first)
+    if m.song.clip(m.picked[0]) is .Some(c) { m.dropped = .Some(Dropped { x, y, track: c.track, beat: c.end(m.bpm()) }) }
+    m.stale = true
+    true
+}
+
+// Says which tempo was recognised in new audio. The first audio of a project whose tempo nobody has set also sets it,
+// as an undo step of its own, because the recognition can be wrong.
+priv fn Model.heed_tempo(mut m: Model, sample: u32, first: bool) {
+    let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
+    if bpm == 0.0 { return }
+    let name = tempo_text(bpm)
+    if first && !m.taking() && m.bpm() == session.Tempo.steady(session.DEFAULT_BPM) && bpm != session.DEFAULT_BPM {
+        m.use_tempo(bpm)
+        m.notice = "Recognised $name and set the project to it. Undo goes back to ${short_number(session.DEFAULT_BPM, 2)}."
+    } else {
+        m.notice = "Recognised $name."
+    }
+}
+
+/// A tempo with its unit.
+pub fn tempo_text(bpm: f64) -> str { "${short_number(bpm, 2)} BPM" }
+
+/// Halves or doubles the tempo of an audio file. A project that had the same tempo follows.
+pub fn Model.scale_tempo(mut m: Model, sample: u32, by: f64) {
+    let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
+    // The clip shown was following by the tempo that was wrong.
+    if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && c.sample == sample && c.tempo == bpm {
+        let _ = m.song.set_clip_tempo(id, bpm * by)
+    }
+    if m.song.set_sample_bpm(sample, bpm * by) && m.tempo_here().bpm == bpm { m.use_tempo(bpm * by) }
+}
+
+/// Makes an audio clip or a cell follow the song's tempo by the tempo recognised in its file, or by the song's if none was. One that
+/// follows keeps its own speed again.
+pub fn Model.toggle_follow(mut m: Model, clip: u32) {
+    let place: Option<(u32, u32)> = if m.song.cell_of(clip) is .Some(c) { .Some((c.row, c.track)) } else { .None }
+    let (tempo, sample) = if m.song.clip(clip) is .Some(c) { (c.tempo, c.sample) }
+        else if m.song.cell_of(clip) is .Some(c) && c.clip is .Some(x) { (x.tempo, x.sample) } else { return }
+    let known = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
+    let new = if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else if m.song.clip(clip) is .Some(c) { m.bpm().change(c.start).bpm } else { m.bpm().start() }
+    if !(if place is .Some((row, track)) { m.song.set_cell_tempo(row, track, new) } else { m.song.set_clip_tempo(clip, new) }) {
+        m.notice = if m.song.clip(clip) is .Some(c) && !m.bpm().holds(c.start, c.end(m.bpm())) {
+            "This clip cannot follow the tempo, because the tempo changes while it plays."
+        } else { "The song's tempo is too far from that of the clip." }
+    }
+}
+
+/// Sets the project's tempo. Where that makes the first clip of a project longer than the view, it zooms out.
+pub fn Model.use_tempo(mut m: Model, bpm: f64) {
+    if !m.change_bpm(bpm) { return }
+    if m.song.project().clips.len() == 1 && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+}
+
+/// Adds a file of the project at the start marker: to the selected track if that is empty, otherwise to a new one.
+pub fn Model.add_file(mut m: Model, sample: u32) {
+    if m.launch.open { m.add_file_to_grid(sample); return }
+    if !m.add_clip(sample, empty_track(m), m.marker) {
+        m.notice = "The project is full."
+        return
+    }
+    let x = m.x_of(m.marker)
+    if x < 0.0 || x >= m.timeline_w() { m.left = m.marker }
+}
+
+// One undo step. The first clip of a project also brings the view to its length.
+pub fn Model.add_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
+    let first = m.song.project().clips.is_empty()
+    m.song.begin()
+    if !m.place_clip(sample, target, beat) {
+        m.song.cancel()
+        return false
+    }
+    m.song.commit()
+    if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+    m.clamp_view()
+    m.reveal_picked()
+    true
+}
+
+/// Puts a whole sample on a track, or on a new one named after it, and selects the clip. False if the sample is
+/// unknown or incomplete, or the project is full; the new track may then remain, so call it within a gesture.
+pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
+    let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
+    // Groups and returns hold no clips.
+    let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
+    let track = lane ?? m.song.add_track(name) ?? 0
+    let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
+    m.picked = [id]
+    m.range = .None
+    m.track = .Some(track)
+    m.on_track = false
+    true
+}
+
+// The selected track, if it has no clips yet.
+priv fn empty_track(m: Model) -> Option<u32> {
+    let .Some(id) = m.track else { return .None }
+    if m.song.project().clips.view_of().any({ c => c.track == id }) { .None } else { .Some(id) }
+}
+
+/// Replaces the project with a saved one; false leaves it untouched.
+pub fn Model.load(mut m: Model, json: str) -> bool {
+    try { m.song.load(json)? } catch { session.LoadError { .. } => return false }
+    m.reset_view()
+    m.fit()
+    true
+}
+
+/// Replaces the project with the demo song. `ids` are its loops: drums, bass, chords and lead.
+pub fn Model.demo(mut m: Model, ids: [u32]) -> bool {
+    if ids.len() != 4 || m.taking() { return false }
+    for id in ids { if !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    m.song.reset(ids)
+    m.reset_view()
+    m.song.begin()
+    m.song.set_name("Demo song")
+    m.song.set_bpm(DEMO_BPM)
+    for id in ids { m.song.set_sample_bpm(id, DEMO_BPM) }
+    m.song.set_loop(32.0, 64.0)
+    // Bars, counted from 0, and the track's gain and pan.
+    let parts: [(str, f64, f64, [(f64, f64); 2]); 4] = [
+        ("Drums", 0.9, 0.0, [(4.0, 12.0), (12.0, 20.0)]),
+        ("Bass", 0.8, 0.0, [(4.0, 12.0), (12.0, 20.0)]),
+        ("Chords", 0.7, -0.24, [(0.0, 12.0), (12.0, 24.0)]),
+        ("Lead", 0.6, 0.2, [(8.0, 12.0), (16.0, 24.0)]),
+    ]
+    for i in 0..ids.len() {
+        let (name, gain, pan, spans) = parts[i]
+        let .Some(track) = m.song.add_track(name) else { continue }
+        m.song.set_track_gain(track, gain)
+        m.song.set_track_pan(track, pan)
+        let length = if m.song.sample(ids[i]) is .Some(s) { session.seconds_to_beats(s.seconds(), session.Tempo.steady(DEMO_BPM)) } else { continue }
+        for (from, to) in spans {
+            let beat = from * 4.0
+            // Loop lengths are whole frames, so they may miss the bar by a hair.
+            while beat + length <= to * 4.0 + 0.01 {
+                m.song.add_clip(track, ids[i], beat)
+                beat = std.f64.round(beat + length)
+                if length < 1.0 { break }
+            }
+        }
+    }
+    m.song.commit()
+    m.fit()
+    true
+}

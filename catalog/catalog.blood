@@ -1,0 +1,222 @@
+/// Device kind numbers and parameter indices are saved in projects. Never change or reuse them.
+/// Append new parameters at the end. This package has no dependency on the audio devices.
+namespace catalog
+
+/// Device kinds. The codes are saved in projects, so they never change.
+pub const EQUALISER: u32 = 1
+/// Stereo-linked compressor.
+pub const COMPRESSOR: u32 = 2
+/// Echo with filtered feedback.
+pub const DELAY: u32 = 3
+/// Algorithmic room.
+pub const REVERB: u32 = 4
+/// Look-ahead peak limiter for the main track.
+pub const LIMITER: u32 = 5
+/// Oversampled waveshaper with four curves and a tone control.
+pub const SATURATOR: u32 = 6
+/// Modulated stereo delay chorus.
+pub const CHORUS: u32 = 7
+/// Short swept comb-filter flanger.
+pub const FLANGER: u32 = 8
+/// Cascaded all-pass stereo phaser.
+pub const PHASER: u32 = 9
+/// Bit-depth and sample-rate reducer.
+pub const BITCRUSHER: u32 = 10
+/// Stereo-linked noise gate and downward expander.
+pub const GATE: u32 = 11
+/// Dynamic sibilance reducer with listen mode.
+pub const DE_ESSER: u32 = 12
+/// Stereo width, balance, low-end mono and channel polarity utility.
+pub const STEREO_TOOL: u32 = 13
+/// Stereo-linked attack and sustain transient shaper.
+pub const TRANSIENT_SHAPER: u32 = 14
+/// Beat-synchronised repeat, reverse, tape, gate and sweep.
+pub const GLITCH: u32 = 15
+/// Six bands with level-dependent gain.
+pub const DYNAMIC_EQ: u32 = 16
+/// Guitar and bass amp with cabinet and microphone.
+pub const AMP: u32 = 17
+/// Two to four bands of linked stereo compression.
+pub const MULTIBAND: u32 = 18
+/// Turns the sound down on every beat.
+pub const DUCKER: u32 = 20
+/// Gives the sound the shape of a voice on another track.
+pub const VOCODER: u32 = 21
+/// Every effect, in menu order.
+pub const EFFECTS: [u32; 20] = [
+    EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
+    SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
+    GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
+    AMP, MULTIBAND, DUCKER, VOCODER,
+]
+
+/// Two oscillators and noise through a resonant low-pass filter, 16 voices.
+pub const SYNTH: u32 = 101
+/// Plays one recording at any pitch, 32 voices.
+pub const SAMPLER: u32 = 102
+/// Drum machine with sixteen pads.
+pub const DRUMS: u32 = 103
+/// Four-operator FM synth.
+pub const FM: u32 = 104
+/// Two scanning oscillators, a sub and a modulation matrix.
+pub const WAVETABLE: u32 = 105
+/// Drawbar organ with rotating speaker.
+pub const ORGAN: u32 = 106
+/// Struck electric piano with tremolo.
+pub const PIANO: u32 = 107
+/// Plucked and struck instruments made by calculation.
+pub const STRINGS: u32 = 108
+/// Plays a recording as a cloud of short grains.
+pub const GRANULAR: u32 = 109
+/// Plays the zones of an SF2 or SFZ instrument. The zones follow the settings in a device; see `multisample.read_zone`.
+pub const SAMPLED: u32 = 110
+/// Every kind of instrument.
+pub const INSTRUMENTS: [u32; 10] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED]
+
+/// One parameter of a kind. Its index is its position in `params`, and never changes.
+pub struct Param {
+    pub name: str
+    /// Display unit, empty for a plain number.
+    pub unit: str
+    pub min: f64
+    pub max: f64
+    pub default: f64
+    /// Only whole numbers are accepted: a switch (0 or 1) or a choice.
+    pub whole: bool = false
+}
+
+priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> Param {
+    Param { name: name.clone(), unit: unit.clone(), min, max, default, whole: false }
+}
+
+priv fn choice(name: str, max: f64, default: f64) -> Param {
+    Param { name: name.clone(), unit: "", min: 0.0, max, default, whole: true }
+}
+
+/// The name of a kind, or `.None` for an unknown code.
+pub fn kind_name(kind: u32) -> Option<str> {
+    match kind {
+        EQUALISER => .Some("Equaliser")
+        COMPRESSOR => .Some("Compressor")
+        DELAY => .Some("Delay")
+        REVERB => .Some("Reverb")
+        LIMITER => .Some("Limiter")
+        SATURATOR => .Some("Saturator")
+        CHORUS => .Some("Chorus")
+        FLANGER => .Some("Flanger")
+        PHASER => .Some("Phaser")
+        BITCRUSHER => .Some("Bitcrusher")
+        GATE => .Some("Gate")
+        DE_ESSER => .Some("De-esser")
+        STEREO_TOOL => .Some("Stereo tool")
+        TRANSIENT_SHAPER => .Some("Transient shaper")
+        GLITCH => .Some("Glitch")
+        DYNAMIC_EQ => .Some("Dynamic EQ")
+        AMP => .Some("Amp")
+        MULTIBAND => .Some("Multiband compressor")
+        DUCKER => .Some("Duck to the beat")
+        VOCODER => .Some("Vocoder")
+        NOTE_ARPEGGIATOR => .Some("Arpeggiator")
+        NOTE_CHORD => .Some("Chord")
+        NOTE_SCALE => .Some("Scale")
+        NOTE_ECHO => .Some("Note echo")
+        NOTE_VELOCITY => .Some("Velocity")
+        NOTE_LENGTH => .Some("Note length")
+        NOTE_PITCH => .Some("Pitch")
+        NOTE_RANDOM => .Some("Random")
+        ORGAN => .Some("Organ")
+        PIANO => .Some("Electric piano")
+        SYNTH => .Some("Synth")
+        SAMPLER => .Some("Sampler")
+        DRUMS => .Some("Drum machine")
+        FM => .Some("FM synth")
+        WAVETABLE => .Some("Wavetable")
+        STRINGS => .Some("Strings")
+        GRANULAR => .Some("Granular")
+        SAMPLED => .Some("SF2 / SFZ")
+        _ => .None
+    }
+}
+
+/// Describes one parameter, or `.None` if the kind or the index is unknown.
+pub fn param(kind: u32, index: u32) -> Option<Param> {
+    match kind {
+        EQUALISER => equaliser_param(index)
+        COMPRESSOR => compressor_param(index)
+        DELAY => delay_param(index)
+        REVERB => reverb_param(index)
+        LIMITER => limiter_param(index)
+        SATURATOR => saturator_param(index)
+        CHORUS => chorus_param(index)
+        FLANGER => flanger_param(index)
+        PHASER => phaser_param(index)
+        BITCRUSHER => bitcrusher_param(index)
+        GATE => gate_param(index)
+        DE_ESSER => de_esser_param(index)
+        STEREO_TOOL => stereo_tool_param(index)
+        TRANSIENT_SHAPER => transient_shaper_param(index)
+        GLITCH => glitch_param(index)
+        DYNAMIC_EQ => dynamic_eq_param(index)
+        AMP => amp_param(index)
+        MULTIBAND => multiband_param(index)
+        DUCKER => ducker_param(index)
+        VOCODER => vocoder_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
+        ORGAN | PIANO => keys_param(kind, index)
+        SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
+        WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
+        FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
+        SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }
+        SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
+        STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
+        GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        _ => .None
+    }
+}
+
+/// The parameters of a kind in index order, empty for an unknown kind.
+pub fn params(kind: u32) -> Vec<Param> {
+    let all: Vec<Param> = []
+    while param(kind, all.len().to_u32()) is .Some(p) { all.push(p.clone()) }
+    all
+}
+
+/// Whether the setting is in range and, for a switch or choice, a whole number.
+pub fn Param.accepts(p: Param, value: f64) -> bool {
+    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value)
+}
+
+/// Whether this is an effect.
+pub fn is_effect(kind: u32) -> bool {
+    for code in EFFECTS { if code == kind { return true } }
+    false
+}
+
+/// Whether an effect hears a moment ahead, which makes everything that much later.
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
+
+/// Whether another track can control this effect.
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }
+
+/// Whether this is an instrument.
+pub fn is_instrument(kind: u32) -> bool {
+    for code in INSTRUMENTS { if code == kind { return true } }
+    false
+}
+
+/// Sample slots in the project, zero for unknown kinds and for `SAMPLED`, which has as many as its zones need. Check the kind before loading a device.
+pub fn sample_count(kind: u32) -> u32 {
+    match kind {
+        SAMPLER | GRANULAR => 1
+        DRUMS => DRUM_PADS * PAD_LAYERS
+        _ => 0
+    }
+}
+
+/// Parameter count, zero for an unknown kind.
+pub fn param_count(kind: u32) -> u32 {
+    let count = 0u32
+    while param(kind, count) is .Some(_) { count += 1 }
+    count
+}

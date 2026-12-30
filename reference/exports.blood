@@ -1,0 +1,191 @@
+/// The `reference_*` WebAssembly exports. Zero host imports; all exports are non-trapping.
+namespace reference
+
+/// The most frames a suggest job takes: WebAssembly has 4 GB and fitting holds the mix and preview.
+priv const MAX_FRAMES: u64 = 130000000
+
+/// Numbers written by `reference_measure_finish`: bands_db[0..4], lufs, peak_dbtp, dynamics_db, width, usable.
+pub const PROFILE_LEN: u64 = 9
+
+/// Numbers written by `reference_suggest_report`:
+/// enabled, eq_db[0..4], threshold_db, ratio, makeup_db, ceiling_db, trim_db,
+/// before_gain, after_gain,
+/// mix bands_db[0..4], mix lufs, mix peak_dbtp, mix dynamics_db, mix width, mix usable.
+pub const REPORT_LEN: u64 = 21
+
+priv struct MeasureJob {
+    analyzer: Option<Analyzer>
+    profile: Option<Profile> = .None
+}
+
+priv struct SuggestJob {
+    rate: f32
+    frames: u64
+    left: Vec<f32>
+    right: Vec<f32>
+    settings: Option<Settings> = .None
+    mix: Option<Profile> = .None
+    preview: Option<Preview> = .None
+}
+
+priv fn pack_profile(p: Profile) -> [f64; 9] {
+    [
+        p.bands_db[0], p.bands_db[1], p.bands_db[2], p.bands_db[3],
+        p.lufs, p.peak_dbtp, p.dynamics_db, p.width, if p.usable { 1.0 } else { 0.0 }
+    ]
+}
+
+priv fn unpack_profile(values: [f64]) -> Option<Profile> {
+    if values.len() != PROFILE_LEN { return .None }
+    for x in values { if !std.f64.is_finite(x) { return .None } }
+    .Some(Profile {
+        bands_db: [values[0], values[1], values[2], values[3]],
+        lufs: values[4],
+        peak_dbtp: values[5],
+        dynamics_db: values[6],
+        width: values[7],
+        usable: values[8] != 0.0
+    })
+}
+
+priv fn preset_from_kind(kind: u32) -> Option<Preset> {
+    match kind {
+        0 => .Some(.Streaming)
+        1 => .Some(.Balanced)
+        2 => .Some(.Warm)
+        3 => .Some(.Bright)
+        _ => .None
+    }
+}
+
+/// Starts measuring a stereo recording in pieces at 8 to 192 kHz. Returns 0 if the rate is not supported.
+@export("reference_measure_open")
+pub fn reference_measure_open(rate: f32) -> u64 {
+    let a = try { Analyzer.new(rate)? } catch { Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Amount | Invalid.Setting => return 0 }
+    std.hot.box_new<MeasureJob>(MeasureJob { analyzer: .Some(move a) })
+}
+
+/// Feeds the next stereo block to a measure job. False for bad handle, finished job, unequal sides or non-finite samples.
+@export("reference_measure_feed")
+pub fn reference_measure_feed(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<MeasureJob>(handle) else { return false }
+    defer { std.hot.box_put<MeasureJob>(handle, move j) }
+    let .Some(a) = std.mem.replace(mut j.analyzer, .None) else { return false }
+    let ok = try {
+        a.feed(left, right)?
+        true
+    } catch { Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Amount | Invalid.Setting => false }
+    j.analyzer = .Some(move a)
+    ok
+}
+
+/// Finishes measuring and writes the 9 profile numbers into `out` if it has room. Returns the count needed (9), or 0 on bad handle.
+@export("reference_measure_finish")
+pub fn reference_measure_finish(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<MeasureJob>(handle) else { return 0 }
+    defer { std.hot.box_put<MeasureJob>(handle, move j) }
+    if j.profile.is_none() {
+        let .Some(a) = std.mem.replace(mut j.analyzer, .None) else { return 0 }
+        j.profile = .Some((move a).finish())
+    }
+    let .Some(p) = j.profile else { return 0 }
+    let values = pack_profile(p)
+    if out.len() >= values.len() {
+        for i in 0..values.len() { out[i] = values[i] }
+    }
+    values.len().to_u32()
+}
+
+/// Drops a measure job, finished or not.
+@export("reference_measure_close")
+pub fn reference_measure_close(handle: u64) -> bool { std.hot.try_box_drop<MeasureJob>(handle) }
+
+/// Starts a suggest/render job for a stereo mix of known length. Returns 0 if the rate or length is not supported.
+@export("reference_suggest_open")
+pub fn reference_suggest_open(rate: f32, frames: u32) -> u64 {
+    let n = frames.to_u64()
+    if n == 0 || n > MAX_FRAMES || meter.Meter.new(rate).is_none() { return 0 }
+    std.hot.box_new<SuggestJob>(SuggestJob { rate, frames: n, left: Vec.with_capacity(n), right: Vec.with_capacity(n) })
+}
+
+/// Adds the next stereo frames of the mix. False for unequal sides, overflow, finished job or non-finite samples.
+@export("reference_suggest_feed")
+pub fn reference_suggest_feed(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<SuggestJob>(handle) else { return false }
+    defer { std.hot.box_put<SuggestJob>(handle, move j) }
+    if j.settings.is_some() || left.len() != right.len() || left.len() > j.frames - j.left.len() { return false }
+    for i in 0..left.len() { if !std.f32.is_finite(left[i]) || !std.f32.is_finite(right[i]) { return false } }
+    for x in left { j.left.push(x) }
+    for x in right { j.right.push(x) }
+    true
+}
+
+/// Runs matching against preset `goal_kind` (0 Streaming, 1 Balanced, 2 Warm, 3 Bright) or measured profile (4, with 9 values in `goal_values`).
+/// `amount` is a percentage from 0 to 100. Computes both the settings and the equal-loudness preview.
+@export("reference_suggest_run")
+pub fn reference_suggest_run(handle: u64, goal_kind: u32, goal_values: [f64], amount: f64) -> bool {
+    let .Some(j) = std.hot.try_box_take<SuggestJob>(handle) else { return false }
+    defer { std.hot.box_put<SuggestJob>(handle, move j) }
+    if j.settings.is_some() || j.left.len() != j.frames { return false }
+    let goal: Target = if goal_kind == 4 {
+        let .Some(p) = unpack_profile(goal_values) else { return false }
+        p.target()
+    } else {
+        let .Some(kind) = preset_from_kind(goal_kind) else { return false }
+        preset(kind)
+    }
+    let ok = try {
+        let mix = measure(j.rate, j.left, j.right)?
+        let settings = suggest(j.rate, j.left, j.right, goal, amount)?
+        let preview = render(j.rate, j.left, j.right, settings)?
+        j.left = []
+        j.right = []
+        j.mix = .Some(mix)
+        j.settings = .Some(settings)
+        j.preview = .Some(move preview)
+        true
+    } catch { Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Amount | Invalid.Setting => false }
+    ok
+}
+
+/// Writes the 21 report numbers into `out` if it has room. Returns the count needed (21), or 0 before the job has run.
+@export("reference_suggest_report")
+pub fn reference_suggest_report(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<SuggestJob>(handle) else { return 0 }
+    defer { std.hot.box_put<SuggestJob>(handle, move j) }
+    let .Some(s) = j.settings else { return 0 }
+    let .Some(m) = j.mix else { return 0 }
+    let .Some(p) = j.preview else { return 0 }
+    let values: [f64; 21] = [
+        if s.enabled { 1.0 } else { 0.0 },
+        s.eq_db[0], s.eq_db[1], s.eq_db[2], s.eq_db[3],
+        s.threshold_db, s.ratio, s.makeup_db, s.ceiling_db, s.trim_db,
+        p.before_gain.to_f64(), p.after_gain.to_f64(),
+        m.bands_db[0], m.bands_db[1], m.bands_db[2], m.bands_db[3],
+        m.lufs, m.peak_dbtp, m.dynamics_db, m.width, if m.usable { 1.0 } else { 0.0 }
+    ]
+    if out.len() >= values.len() {
+        for i in 0..values.len() { out[i] = values[i] }
+    }
+    values.len().to_u32()
+}
+
+/// Copies the matched preview audio from frame `at` on. Returns the frames written.
+@export("reference_suggest_read")
+pub fn reference_suggest_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<SuggestJob>(handle) else { return 0 }
+    defer { std.hot.box_put<SuggestJob>(handle, move j) }
+    let .Some(p) = j.preview else { return 0 }
+    let from = at.to_u64()
+    if left.len() != right.len() || from >= p.left.len() { return 0 }
+    let n = std.num.min(left.len(), p.left.len() - from)
+    for i in 0..n {
+        left[i] = p.left[from + i]
+        right[i] = p.right[from + i]
+    }
+    n.to_u32()
+}
+
+/// Drops a suggest job, finished or not.
+@export("reference_suggest_close")
+pub fn reference_suggest_close(handle: u64) -> bool { std.hot.try_box_drop<SuggestJob>(handle) }

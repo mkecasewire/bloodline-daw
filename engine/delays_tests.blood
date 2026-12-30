@@ -1,0 +1,206 @@
+namespace engine
+
+// At 8 kHz a limiter is LATE frames late and passes quiet sound unchanged.
+priv fn limiter_delay() -> u64 {
+    let .Some(d) = fx.Device.new(catalog.LIMITER, 8000.0) else { return 0 }
+    d.latency().to_u64()
+}
+
+priv fn add_impulse(mut e: Engine) {
+    assert e.begin_sample(1, 1, 200)
+    assert e.write_sample(1, 0, 100, [0.01])
+    assert e.write_sample(1, 0, 101, Vec.filled(99, 0.0f32))
+}
+
+test "an impulse arrives on one frame down every path of random routings" {
+    let seed = 7u64
+    let late = 0u64
+    let several = 0u64
+    let followed = 0u64
+    for _ in 0..60 {
+        let n = 3 + pick(mut seed, 7)
+        let kinds: Vec<u64> = []
+        let outs: Vec<u64> = []
+        for i in 0..n {
+            let kind = pick(mut seed, 3)
+            let out = pick(mut seed, n + 1)
+            if kind == 2 || out >= i || kinds[out] != 1 { out = n }
+            kinds.push(kind)
+            outs.push(out)
+        }
+        // The last row can always play and send.
+        kinds[n - 1] = 0
+        let sends: Vec<f64> = []
+        let count = 0.0f64
+        for i in 0..n {
+            for k in 0..n {
+                if kinds[i] == 2 || kinds[k] != 2 || pick(mut seed, 3) == 0 { continue }
+                sends.append_copy([200.0 + count, i.to_f64(), k.to_f64(), 0.5])
+                count += 1.0
+            }
+        }
+        let devices: Vec<(f64, f64, u32)> = []
+        for i in 0..=n {
+            for _ in 0..pick(mut seed, 3) { devices.push((100.0 + devices.len().to_f64(), i.to_f64(), catalog.LIMITER)) }
+            // Far too quiet to be turned down.
+            if pick(mut seed, 2) == 0 { devices.push((100.0 + devices.len().to_f64(), i.to_f64(), catalog.COMPRESSOR)) }
+        }
+        let keys = [2.0 + pick(mut seed, 2 * n).to_f64() for _ in devices]
+        for from in 0..n {
+            if kinds[from] != 0 { continue }
+            let words = plan([(i + 1).to_f64() for i in 0..n], [clip(from.to_f64(), 1.0, 0.0, 0.0, 200.0)])
+            for i in 0..n {
+                words[24 + 6 * i] = kinds[i].to_f64()
+                words[25 + 6 * i] = outs[i].to_f64()
+            }
+            let at = 20 + 6 * n
+            let all = words[0..at].to_vec()
+            all.append_copy(sends)
+            for x in words[at..] { all.push(x) }
+            all[12] = count
+            let e = open()
+            add_impulse(mut e)
+            let words = with_devices(all, devices)
+            for k in 0..devices.len() { if devices[k].2 == catalog.COMPRESSOR { words[at + 6 * k + 2] = keys[k] } }
+            // Without the keys if they go round in a circle.
+            if e.set_plan(words) == PLAN_OK { followed += 1 } else {
+                assert e.set_plan(words) == PLAN_ROUTING && e.set_plan(with_devices(all, devices)) == PLAN_OK
+            }
+            assert e.play(0.0)
+            let (l, _) = render(mut e, 1200, 128)
+            let due = 100 + e.latency()
+            for i in 0..l.len() { assert (l[i] != 0.0) == (i == due) }
+            late = std.num.max(late, e.latency())
+            if l[due] > 0.0101 { several += 1 }
+        }
+    }
+    // The routings really had delays and more than one path.
+    assert late >= 4 * limiter_delay() && several > 20 && followed > 20
+}
+
+priv fn hear(mut e: Engine, mut heard: Vec<f32>, frames: u64) {
+    let (l, _) = render(mut e, frames, 50)
+    heard.append_copy(l)
+}
+
+test "a limiter added, taken back and kept during playback makes no click and leaves the tracks in time" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.25)
+    let dry = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0), clip(1.0, 1.0, 0.0, 0.0, 8000.0)])
+    let wet = with_devices(dry, [(9.0, 0.0, catalog.LIMITER)])
+    assert e.set_plan(dry) == PLAN_OK && e.play(0.0)
+    let heard: Vec<f32> = []
+    hear(mut e, mut heard, 100)
+    assert e.set_plan(wet) == PLAN_OK
+    // Taken back in the middle of the dip, then for good.
+    hear(mut e, mut heard, 10)
+    assert e.set_plan(dry) == PLAN_OK
+    hear(mut e, mut heard, 300)
+    assert e.latency() == 0
+    assert e.set_plan(wet) == PLAN_OK
+    hear(mut e, mut heard, 300)
+    assert e.latency() == limiter_delay()
+    assert near(heard[heard.len() - 1], 0.5)
+    // Other clips on the same tracks change no delay, so what is in the lines goes on.
+    let moved = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0), clip(1.0, 1.0, 0.0, 0.0, 7000.0)])
+    let before = heard.len()
+    assert e.set_plan(with_devices(moved, [(9.0, 0.0, catalog.LIMITER)])) == PLAN_OK
+    hear(mut e, mut heard, 300)
+    for x in heard[before..] { assert near(x, 0.5) }
+    // Off again, on the main track, which holds nothing else up, off, on the track once more.
+    let main = with_devices(dry, [(8.0, 2.0, catalog.LIMITER)])
+    for words in [dry.view_of(), main.view_of(), dry.view_of(), wet.view_of()] {
+        assert e.set_plan(words) == PLAN_OK
+        hear(mut e, mut heard, 200)
+        assert near(heard[heard.len() - 1], 0.5)
+    }
+    // Both tracks go.
+    assert e.set_plan(plan([], [])) == PLAN_OK
+    hear(mut e, mut heard, 200)
+    assert heard[heard.len() - 1] == 0.0
+    // Fades take 24 frames.
+    assert largest_step(heard) < 0.5 / 24.0 + 0.001
+}
+
+test "the playhead is where the sound is, through a loop and a stop" {
+    let e = open()
+    add_steps(mut e, 1, 400)
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)]), [(9.0, 1.0, catalog.LIMITER)])
+    words[4] = 1.0
+    words[5] = 100.0 / 8000.0
+    words[6] = 300.0 / 8000.0
+    assert e.set_plan(words) == PLAN_OK && e.play(20.0 / 8000.0)
+    let late = limiter_delay()
+    let left = [0.0f32; 1]
+    let right = [0.0f32; 1]
+    let _ = render(mut e, late, 7)
+    assert e.position() == 20.0 / 8000.0
+    let expected = 20u64
+    for i in 0..700u64 {
+        assert to_frame(e.position(), 8000.0) == expected
+        assert e.render(mut left, mut right) == 1
+        // Skips the fades at the start and at the loop.
+        let faded = i < 40 || expected < 108 || expected >= 292
+        assert faded || near(left[0], (expected + 1).to_f32() / 1024.0)
+        expected = if expected == 299 { 100 } else { expected + 1 }
+    }
+    e.stop()
+    assert to_frame(e.position(), 8000.0) == expected && e.is_ringing()
+    let (tail, _) = render(mut e, 200, 64)
+    assert !silent(tail[0..40 + late]) && silent(tail[40 + late..])
+    assert to_frame(e.position(), 8000.0) == expected && !e.is_ringing()
+}
+
+/// Two beats of count-in, then a quiet clip with the metronome.
+priv fn counted(late: bool, block: u64) -> Vec<f32> {
+    let e = open()
+    add_constant(mut e, 1, 400, 0.01)
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)])
+    words[3] = 1.0
+    words[1] = 600.0
+    if late { words = with_devices(words, [(9.0, 1.0, catalog.LIMITER)]) }
+    assert e.set_plan(words) == PLAN_OK
+    assert e.count_in(0.0, 2) == 1600
+    let (l, _) = render(mut e, 4000, block)
+    l
+}
+
+test "the metronome and a count-in are as late as the song, without allocating" {
+    let dry = counted(false, 128)
+    let wet = counted(true, 128)
+    let late = limiter_delay()
+    assert silent(wet[0..late]) && !silent(dry[1600..2000])
+    for i in late..4000 { assert near(wet[i], dry[i - late]) }
+    assert counted(true, 4000) == wet && counted(true, 7) == wet
+
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.1)
+    let words = with_devices(full_plan(), [(9.0, 0.0, catalog.LIMITER)])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render_without_heap(mut e, 4)
+    assert e.set_plan(full_plan()) == PLAN_OK
+    let before = std.perf.heap_allocs()
+    let _ = render_without_heap(mut e, 4)
+    e.stop()
+    let _ = render_without_heap(mut e, 4)
+    assert std.perf.heap_allocs() == before
+}
+
+test "a stand-in for a group or the main track is as late as what it stands in for, also after a loop" {
+    // Row 1 goes through a limiter into the group in row 0. An impulse at frame 100 stands in for the group, then for the main track.
+    for row in [0.0f64, 2.0] {
+        let words = plan([1.0, 2.0], [clip(row, 1.0, 0.0, 0.0, 200.0)])
+        words[24] = 1.0
+        words[31] = 0.0
+        words[4] = 1.0
+        words[6] = 104.0 / 8000.0
+        let e = open()
+        add_impulse(mut e)
+        assert e.set_plan(with_devices(words, [(9.0, 1.0, catalog.LIMITER), (10.0, 2.0, catalog.LIMITER)])) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 500, 50)
+        let due = 100 + 2 * limiter_delay()
+        assert e.latency() == 2 * limiter_delay()
+        for i in 0..l.len() { assert (l[i] != 0.0) == (i >= due && (i - due) % 104 == 0) }
+    }
+}

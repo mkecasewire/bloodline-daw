@@ -36,7 +36,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
 
 | Target | Action |
 |---|---|
-| Header, click | select the clip; Shift+click adds or removes clips |
+| Header, click | select the clip; Shift+click or Ctrl+click adds or removes clips |
 | Header, drag | move in time or to another track; all selected clips move together |
 | Header, Ctrl+drag | copy |
 | Left or right edge, drag | trim or extend, never past the ends of the source audio |
@@ -66,7 +66,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
   Clips also snap to other clips' edges and the start marker.
 - Ctrl+wheel and pinch zoom around the pointer. Shift+wheel scrolls sideways. Dragging the ruler sideways pans; vertically,
   it zooms. A press that moves less than 4 pixels is a click.
-- Drag the box on the song map to move around. One command fits the whole song.
+- Drag the box on the song map to move around. W, or a double-click on it, shows the whole song.
 - Following the playhead pauses when the user scrolls or edits, and resumes when playback restarts.
 
 ### Where we differ from Live
@@ -145,4 +145,6 @@ Bloodline is MIT licensed. Do not copy code from the AGPL or GPL projects.
 6. **Time and pitch.** Stretch clips to the tempo and change pitch.
    *Unlocks: mixing loops of different tempos, and changing tempo late in a song.*
 
-Not planned: accounts, live collaboration, desktop plugin hosting, stem separation.
+VST3 plugins run in a [companion app](design/companion.md) next to the browser.
+
+Not planned: accounts, live collaboration, stem separation.

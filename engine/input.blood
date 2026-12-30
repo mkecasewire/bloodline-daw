@@ -1,0 +1,95 @@
+/// The sound of a microphone or line input, or of an instrument outside the engine, heard through the effects, level, pan and sends of a track.
+namespace engine
+
+/// `left` and `right` hold what the next render hears; after it they count as empty, so nothing is heard twice.
+struct Input {
+    /// The track it goes to and the one it should go to, 0 for none.
+    track: u64 = 0
+    wanted: u64 = 0
+    level: Ramp = Ramp {}
+    left: Vec<f32>
+    right: Vec<f32>
+    frames: u64 = 0
+    /// How many of the frames this render has used.
+    at: u64 = 0
+}
+
+priv fn new_input() -> Input { Input { left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0) } }
+
+/// Sends the input to the track with this id, or nowhere for 0. It fades out and in.
+pub fn Engine.hear_on(mut e: Engine, track: u32) { e.input.wanted = track.to_u64() }
+
+/// Gives the input for the next render. What is missing from it is silent, and values that are not finite are too. False
+/// for bad lengths and while no track hears the input.
+pub fn Engine.give_input(mut e: Engine, left: [f32], right: [f32]) -> bool {
+    if !e.input.take(left, right, e.rate) { return false }
+    if !e.live() { e.ring() }
+    true
+}
+
+/// Gives the sound of an instrument outside the engine that is played by hand, for the next render of a track. As
+/// `give_input` otherwise. False for a track that is unknown or silent, too.
+pub fn Engine.give_played(mut e: Engine, track: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    if !e.current.plan.tracks[i].audible { return false }
+    e.played.wanted = track.to_u64()
+    if !e.played.take(left, right, e.rate) { return false }
+    if !e.live() { e.ring() }
+    true
+}
+
+priv fn Input.take(mut x: Input, left: [f32], right: [f32], rate: f64) -> bool {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
+    let settled = x.level.now == 0.0 && x.level.left == 0
+    if settled { x.track = x.wanted }
+    if x.track == 0 { return false }
+    let target: f32 = if x.track == x.wanted { 1.0 } else { 0.0 }
+    ramp_to(mut x.level, target, to_frame(SMOOTH_S, rate).to_u32())
+    for i in 0..n {
+        let level = ramp_next(mut x.level)
+        x.left[i] = finite_level(left[i]) * level
+        x.right[i] = finite_level(right[i]) * level
+    }
+    x.frames = n
+    true
+}
+
+/// Adds what was given for a strip to it, before its effects.
+fn Engine.mix_input(mut e: Engine, index: u64, n: u64) {
+    let id = e.current.strips[index].id
+    e.input.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n])
+    e.played.mix(id, mut e.mix_l[0..n], mut e.mix_r[0..n])
+}
+
+priv fn Input.mix(x: Input, track: u64, mut left: [f32], mut right: [f32]) {
+    if x.frames == 0 || x.track != track { return }
+    let count = std.num.min(left.len(), std.u64.saturating_sub(x.frames, x.at))
+    for i in 0..count {
+        left[i] += x.left[x.at + i]
+        right[i] += x.right[x.at + i]
+    }
+}
+
+/// Whether the next frames hold sound that was given.
+fn Engine.given(e: Engine) -> bool { e.input.frames > 0 || e.played.frames > 0 }
+
+/// Whether a track sounds by hand or has an input, but ends in a group or the main track whose sound was made ahead of playback.
+fn Engine.lost_by_hand(e: Engine) -> bool {
+    let m: view Mix = e.current
+    for i in 0..m.strips.len() {
+        let id = m.strips[i].id
+        let slot = m.players[i]
+        if !((slot != NO_UNIT && e.players[slot].live_keys > 0) || (e.input.frames > 0 && e.input.track == id) || (e.played.frames > 0 && e.played.track == id)) { continue }
+        if m.main_first < m.voices.len() { return true }
+        let at = i
+        while m.plan.tracks[at].out < m.strips.len() {
+            at = m.plan.tracks[at].out
+            if m.strips[at].first < m.strips[at].limit { return true }
+        }
+    }
+    false
+}
+
+/// Leaves out every effect that looks ahead, so nothing is late, or takes them back. The next whole plan does it.
+pub fn Engine.skip_late(mut e: Engine, on: bool) { e.skips_late = on }

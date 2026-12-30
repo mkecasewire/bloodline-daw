@@ -1,0 +1,276 @@
+/// Automation follows the timeline's steps, independent of the host buffer size.
+namespace engine
+
+priv const LANE_WORDS: u64 = 4
+priv const POINT_WORDS: u64 = 2
+// Two for the wheels of every track and every cell, besides those of automation.
+priv const MAX_LANES: u64 = 35_328
+priv const MAX_POINTS: u64 = 200_000
+/// `Lane.what` of the bend (0) and modulation (1) of the written notes on a track.
+priv const WHEELS: u64 = 3
+/// The same for the notes of a cell, by its place among the cells, with times from its beginning.
+priv const CELL_WHEELS: u64 = 4
+/// `Lane.what` of the line over a clip.
+priv const LINES: u64 = 5
+
+/// A track (0), device (1), send (2), the wheels of the notes on a track (3) or in a cell (4) or, while a plan is read, clip (5), and its run of points in the plan.
+/// Send indices follow the engine's order after grouping by source.
+@derive(Copy, Eq)
+priv struct Lane {
+    what: u64
+    index: u64
+    param: u64
+    first: u64
+    count: u64
+    whole: bool = false
+}
+
+/// Time in seconds, without rounding to the sample grid.
+@derive(Copy, Eq)
+priv struct Point {
+    at: f64
+    value: f64
+}
+
+/// Validate every lane before the plan can replace the current mix.
+priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceSpec], sends: [Send], cells: u64, clips: u64)
+        -> Option<(Vec<Lane>, Vec<Point>)> {
+    if rows.len() == 0 { return .Some(([], [])) }
+    let total = data.len() / POINT_WORDS
+    let lanes: Vec<Lane> = Vec.with_capacity(rows.len() / LANE_WORDS)
+    let points: Vec<Point> = Vec.with_capacity(total)
+    let send_index = Vec.filled(sends.len(), 0u64)
+    for i in 0..sends.len() { send_index[sends[i].row] = i }
+
+    for i in 0..rows.len() / LANE_WORDS {
+        let row = rows[i * LANE_WORDS..]
+        let .Some(what) = whole(row[0], LINES) else { return .None }
+        let limit = if what == 0 || what == WHEELS { tracks } else if what == 1 { devices.len() } else if what == 2 { sends.len() } else if what == CELL_WHEELS { cells } else { clips }
+        let .Some(index) = whole(row[1], limit) else { return .None }
+        let .Some(param) = whole(row[2], 4_294_967_295) else { return .None }
+        let first = points.len()
+        let .Some(count) = whole(row[3], total - first) else { return .None }
+        if count == 0 { return .None }
+        let lane = Lane { what, index, param, first, count }
+        let min = 0.0f64
+        let max = MAX_GAIN
+        if what == 0 {
+            if param > 1 || (index == tracks && param == 1) { return .None }
+            if param == 1 { min = -1.0; max = 1.0 }
+        } else if what == 1 {
+            if index >= devices.len() || param >= devices[index].count { return .None }
+            let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }
+            min = p.min
+            max = p.max
+            lane.whole = p.whole
+        } else if what == LINES {
+            if index >= clips || param != 0 { return .None }
+        } else if what >= WHEELS {
+            if index >= limit || param > 1 { return .None }
+            min = if param == 0 { -1.0 } else { 0.0 }
+            max = 1.0
+        } else {
+            if index >= sends.len() || param != 0 { return .None }
+            lane.index = send_index[index]
+        }
+
+        let latest = 0.0f64
+        for j in 0..count {
+            let at = data[points.len() * POINT_WORDS]
+            let value = data[points.len() * POINT_WORDS + 1]
+            if !in_range(at, latest, MAX_SECONDS) || !in_range(value, min, max) { return .None }
+            if lane.whole && std.f64.floor(value) != value { return .None }
+            // Two points at one instant make a jump. The third would be ambiguous.
+            if j >= 2 && points[points.len() - 2].at == at { return .None }
+            points.push(Point { at, value })
+            latest = at
+        }
+        lanes.push(lane)
+    }
+    if points.len() != total { return .None }
+    lanes.sort_by { a, b =>
+        if a.what != b.what { a.what.cmp(b.what) }
+        else if a.index != b.index { a.index.cmp(b.index) }
+        else { a.param.cmp(b.param) }
+    }
+    for i in 1..lanes.len() {
+        let a = lanes[i - 1]
+        let b = lanes[i]
+        if a.what == b.what && a.index == b.index && a.param == b.param { return .None }
+    }
+    .Some((move lanes, move points))
+}
+
+// Multiplies a run of frames from `from` with the line over a clip, whose points count in frames.
+priv fn shape(points: [Point], from: u64, mut out: [f32]) {
+    let k = 0u64
+    while k < points.len() && points[k].at <= from.to_f64() { k += 1 }
+    for i in 0..out.len() {
+        let at = (from + i).to_f64()
+        while k < points.len() && points[k].at <= at { k += 1 }
+        let level = if k == 0 { points[0].value } else if k == points.len() { points[k - 1].value } else {
+            let a = points[k - 1]
+            a.value + (points[k].value - a.value) * ((at - a.at) / (points[k].at - a.at))
+        }
+        out[i] *= level.to_f32()
+    }
+}
+
+// First point strictly later than the query. At a jump the earlier point ends
+// the incoming line and the later one starts the outgoing line.
+priv fn lane_value(points: [Point], time: f64) -> f64 {
+    let lo = 0u64
+    let hi = points.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if points[mid].at <= time { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return points[0].value }
+    let a = points[lo - 1]
+    if lo == points.len() { return a.value }
+    let b = points[lo]
+    let part = (time - a.at) / (b.at - a.at)
+    std.f64.clamp(a.value + (b.value - a.value) * part,
+                  std.num.min(a.value, b.value), std.num.max(a.value, b.value))
+}
+
+// Replace only the controls owned by lanes. Every new plan supplies all
+// stored settings, so deleting a lane automatically restores its knob.
+priv fn read_lanes(mut p: Plan, time: f64) {
+    let k = 0u64
+    while k < p.lanes.len() {
+        let row = p.lanes[k]
+        let i = row.index
+        let x = lane_value(p.points[row.first..row.first + row.count], time)
+        k += 1
+        if row.what >= WHEELS { break }
+        if row.what == 1 {
+            p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
+        } else if row.what == 2 {
+            p.sends[i].gain = x.to_f32()
+        } else if i == p.tracks.len() {
+            p.gain = x.to_f32()
+        } else {
+            // Volume and pan are adjacent when both target this strip.
+            let t = p.tracks[i]
+            let gain = t.gain
+            let pan = t.pan
+            if row.param == 0 {
+                gain = x.to_f32()
+                if k < p.lanes.len() && p.lanes[k].what == 0 && p.lanes[k].index == i {
+                    let next = p.lanes[k]
+                    pan = lane_value(p.points[next.first..next.first + next.count], time).to_f32()
+                    k += 1
+                }
+            } else { pan = x.to_f32() }
+            let (left, right) = stereo_levels(gain, pan, t.audible)
+            p.tracks[i].gain_now = gain
+            p.tracks[i].pan_now = pan
+            p.tracks[i].left = left
+            p.tracks[i].right = right
+        }
+    }
+}
+
+// A lane can take over an unfinished 10 ms manual ramp to the same target.
+priv fn aim_lane(mut r: Ramp, value: f32, frames: u32) {
+    if frames == 0 || r.now == value {
+        r = ramp_at(value)
+    } else {
+        r = Ramp { now: r.now, target: value, step: (value - r.now) / frames.to_f32(), left: frames }
+    }
+}
+
+// Send even a held target once per timeline step. The instrument owns
+// the glide and a repeated set can change its remaining trajectory.
+priv fn automate_device(mut e: Engine, row: u64, param: u64) {
+    let d = e.current.plan.devices[row]
+    let value = e.current.plan.params[d.first + param]
+    if d.instrument {
+        let slot = e.current.players[d.owner]
+        if slot == NO_UNIT { return }
+        e.players[slot].values[param] = value
+        let _ = e.players[slot].instrument.set(param.to_u32(), value)
+    } else {
+        let slot = e.current.slots[row]
+        if slot == NO_UNIT { return }
+        e.units[slot].values[param] = value
+        let _ = e.units[slot].device.set(param.to_u32(), value)
+    }
+}
+
+// The value of a lane at a time, or 0 where there is none.
+priv fn turn_at(p: Plan, what: u64, index: u64, param: u64, time: f64) -> f64 {
+    let k = std.slice.partition_point(p.lanes.view_of()) { l => l.what < what || (l.what == what && (l.index < index || (l.index == index && l.param < param))) }
+    if k == p.lanes.len() { return 0.0 }
+    let l = p.lanes[k]
+    if l.what != what || l.index != index || l.param != param { 0.0 } else { lane_value(p.points[l.first..l.first + l.count], time) }
+}
+
+// Moves the wheels of the written notes: those of the song, or on the time of a cell those of the cell. After a stop in the
+// launcher they stay, so what still rings keeps its pitch.
+priv fn turn_wheels(mut e: Engine, end: u64, frames: u32) {
+    let lanes = e.current.plan.lanes.len()
+    if lanes == 0 || e.current.plan.lanes[lanes - 1].what < WHEELS { return }
+    for i in 0..e.current.strips.len() {
+        let slot = e.current.players[i]
+        if slot == NO_UNIT { continue }
+        let k = e.current.strips[i].deck
+        let (what, index, at) = if k == NO_UNIT { (WHEELS, i, end) } else {
+            match e.grid.decks[k].now {
+                .Song => (WHEELS, i, end)
+                .Notes(c) => (CELL_WHEELS, c, e.grid.decks[k].at + frames.to_u64())
+                _ => continue
+            }
+        }
+        let time = at.to_f64() / e.rate
+        let bend = turn_at(e.current.plan, what, index, 0, time)
+        let modulation = turn_at(e.current.plan, what, index, 1, time)
+        let turned = bend != 0.0 || modulation != 0.0
+        if !turned && !e.players[slot].led { continue }
+        e.players[slot].led = turned
+        let _ = e.players[slot].instrument.song_wheels(bend, modulation)
+    }
+}
+
+priv fn is_moving(p: Plan) -> bool { !p.lanes.is_empty() || !p.motions.is_empty() }
+
+// Zero frames means a landing. While stopped the playhead stays where it
+// landed even as the tail clock advances.
+priv fn automate(mut e: Engine, frames: u32) {
+    if !is_moving(e.current.plan) { return }
+    let end = if e.playing { e.pos + frames.to_u64() } else { e.pos }
+    let clock = e.clock() + frames.to_u64()
+    if e.listened > 0 { move_levels(mut e.current.plan.followers, e.listened.to_f64() / e.rate) }
+    e.listened = 0
+    read_controls(mut e.current.plan, end, clock, e.rate)
+    let last_track = NO_UNIT
+    for k in 0..e.current.plan.lanes.len() {
+        let row = e.current.plan.lanes[k]
+        if row.what >= WHEELS { break }
+        if row.what == 0 && row.index == last_track { continue }
+        last_track = if row.what == 0 { row.index } else { NO_UNIT }
+        aim_control(mut e, row.what, row.index, row.param, frames)
+    }
+    for k in 0..e.current.plan.motions.len() {
+        let (what, index, param) = (e.current.plan.motions[k].what, e.current.plan.motions[k].index, e.current.plan.motions[k].param)
+        aim_control(mut e, what, index, param, frames)
+    }
+    turn_wheels(mut e, end, frames)
+}
+
+// Sends a control to the value the plan has for it now.
+priv fn aim_control(mut e: Engine, what: u64, i: u64, param: u64, frames: u32) {
+    if what == 1 {
+        automate_device(mut e, i, param)
+    } else if what == 2 {
+        aim_lane(mut e.current.taps[i].gain, e.current.plan.sends[i].gain, frames)
+    } else if i == e.current.strips.len() {
+        aim_lane(mut e.gain, e.current.plan.gain, frames)
+    } else {
+        let t = e.current.plan.tracks[i]
+        if !t.audible { return }
+        aim_lane(mut e.current.strips[i].left, t.left, frames)
+        aim_lane(mut e.current.strips[i].right, t.right, frames)
+    }
+}

@@ -1,0 +1,345 @@
+/// Drives the note editor with pointer, key and wheel input, and checks the lists it hands back.
+namespace app;
+
+// What a caller does with the editor: it keeps the list, and every one before it.
+priv struct Desk { roll: Roll, now: Vec<notes.Note>, past: Vec<Vec<notes.Note>> }
+
+priv struct RollRig { d: Desk, s: ui.web.Surface<Msg>, t: u64 }
+
+priv const GRID_X: f64 = FILES_W + KEYS_W
+priv const GRID_Y: f64 = ROLL_TOOLS_H + ROLL_RULER_H
+priv const BEAT: f64 = 64.0
+
+priv fn draw_desk(d: Desk, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
+    draw_roll(mut v, d.roll, true)
+}
+
+priv fn on_desk(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Roll { msg: asked } => return on_roll(mut d.roll, asked, move cmds)
+        .Undo => {
+            d.now = try { d.past.pop()? } catch { std.NotFound { .. } => return cmds }
+            assert d.roll.show(d.now, 16.0, 0.0, 16.0)
+        }
+        _ => ()
+    }
+    cmds
+}
+
+// C4 for a beat from beat 0 of the clip, E4 for two from 2 and G4 for one from 4. The clip lasts from beat 16 to 32.
+priv fn RollRig.new() -> RollRig { RollRig.with([roll_note(0.0, 1.0, 60), roll_note(2.0, 2.0, 64), roll_note(4.0, 1.0, 67)]) }
+
+priv fn RollRig.with(xs: [notes.Note]) -> RollRig {
+    let w = GRID_X + 16.0 * BEAT
+    let roll = Roll.new(ui.Id.root(), w, 338.0)
+    assert roll.show(xs, 16.0, 0.0, 16.0)
+    let r = RollRig { d: Desk { roll, now: xs.to_vec(), past: [] }, s: ui.web.Surface.open<Msg>(w.to_f32(), 338.0, false), t: 0 }
+    r.send(0, 0, 0.0, 0.0)
+    r
+}
+
+priv fn roll_note(start: f64, length: f64, pitch: i32) -> notes.Note { notes.Note { start, length, pitch, velocity: 0.5 } }
+
+priv fn RollRig.send(mut r: RollRig, kind: u32, mods: u32, a: f64, b: f64) {
+    r.t += 16000000
+    let k = if kind == 7 { 1.0 } else { 16.0 }
+    let _ = r.s.step_with(mut r.d, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw_desk, on_desk)
+    if r.d.roll.take() is .Some(xs) {
+        r.d.past.push(r.d.now.clone())
+        r.d.now = xs
+    }
+}
+
+priv fn RollRig.redraw(mut r: RollRig) {
+    r.s.win.invalidate()
+    r.send(0, 0, 0.0, 0.0)
+}
+
+priv fn RollRig.press(mut r: RollRig, mods: u32, at: (f64, f64)) {
+    r.send(3, mods, at.0, at.1)
+    r.send(4, mods, at.0, at.1)
+}
+
+priv fn RollRig.lift(mut r: RollRig, mods: u32, at: (f64, f64)) {
+    r.send(5, mods, at.0, at.1)
+    // Long enough for the next press not to be a double click.
+    r.t += 1000000000
+    r.redraw()
+}
+
+priv fn RollRig.click(mut r: RollRig, mods: u32, at: (f64, f64)) {
+    r.press(mods, at)
+    r.lift(mods, at)
+}
+
+priv fn RollRig.twice(mut r: RollRig, at: (f64, f64)) {
+    r.press(0, at)
+    r.send(5, 0, at.0, at.1)
+    r.click(0, at)
+}
+
+priv fn RollRig.drag(mut r: RollRig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+    r.press(mods, from)
+    r.send(3, mods, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
+    r.send(3, mods, to.0, to.1)
+    r.lift(mods, to)
+}
+
+priv fn RollRig.key(mut r: RollRig, mods: u32, code: f64) {
+    r.send(7, mods, code, 0.0)
+    r.redraw()
+}
+
+priv fn RollRig.push(mut r: RollRig, name: str) {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    r.s.copy_names(mut names)
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            r.click(0, ((n.x + n.w / 2.0).to_f64(), (n.y + n.h / 2.0).to_f64()))
+            return
+        }
+    }
+    assert false
+}
+
+// Types over what a field holds.
+priv fn RollRig.enter(mut r: RollRig, field: str, text: str) {
+    r.push(field)
+    let typed = ui.TextField {}
+    typed.set(text)
+    if r.d.roll.typing is .Some(x) { r.d.roll.typing = .Some(Typing { field: x.field, text: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+// A beat of the clip and a pitch on the screen.
+priv fn RollRig.at(r: RollRig, beat: f64, pitch: i32) -> (f64, f64) {
+    (GRID_X + r.d.roll.x_of(16.0 + beat), GRID_Y + r.d.roll.y_of(pitch) + PITCH_H / 2.0)
+}
+
+priv fn column(beat: f64, up: f64) -> (f64, f64) { (GRID_X + beat * BEAT + 3.0, GRID_Y + 338.0 - GRID_Y - up) }
+
+priv fn listed(xs: Vec<notes.Note>) -> str {
+    let out: str = ""
+    for n in xs {
+        if !out.is_empty() { out.push(" ") }
+        out.push("${pitch_text(n.pitch)}:${short_number(n.start, 2)}+${short_number(n.length, 2)}")
+    }
+    out
+}
+
+priv const FIRST: str = "C4:0+1 E4:2+2 G4:4+1"
+
+test "one gesture gives one list, and one undo takes it back" {
+    // Modifier, the drag as (beat, pitch) to (beat, pitch), and the list afterwards.
+    for (mods, from, to, want) in [
+        (0u32, (0.5f64, 60i32), (1.6f64, 62i32), "D4:1+1 E4:2+2 G4:4+1"),
+        (ALT, (0.5, 60), (1.62, 60), "C4:1.12+1 E4:2+2 G4:4+1"),
+        (CTRL, (0.5, 60), (6.5, 60), "C4:0+1 E4:2+2 G4:4+1 C4:6+1"),
+        // No further than the clip.
+        (0, (4.5, 67), (15.9, 67), "C4:0+1 E4:2+2 G4:15+1"),
+        // The right edge.
+        (0, (0.98, 60), (1.48, 60), "C4:0+1.5 E4:2+2 G4:4+1"),
+        (0, (3.98, 64), (0.5, 64), "C4:0+1 E4:2+0.25 G4:4+1"),
+        // Where a later note starts on the pitch, the earlier one ends.
+        (0, (4.5, 67), (3.5, 64), "C4:0+1 E4:2+1 E4:3+1"),
+        // Two notes cannot start at the same place.
+        (0, (4.5, 67), (2.5, 64), FIRST),
+        // In the empty grid, this selects.
+        (0, (1.5, 61), (4.5, 68), FIRST),
+    ] {
+        let r = RollRig.new()
+        r.drag(mods, r.at(from.0, from.1), r.at(to.0, to.1))
+        assert listed(r.d.now) == want
+        assert r.d.past.len() == if want == FIRST { 0 } else { 1 }
+        r.key(CTRL, 122.0)
+        assert listed(r.d.now) == FIRST && r.d.past.is_empty()
+    }
+}
+
+test "drawing" {
+    let r = RollRig.new()
+    r.push("Draw")
+    r.click(0, r.at(6.3, 62))
+    assert listed(r.d.now) == "C4:0+1 E4:2+2 G4:4+1 D4:6.25+0.25"
+    r.drag(0, r.at(8.1, 65), r.at(9.6, 65))
+    assert listed(r.d.now) == "C4:0+1 E4:2+2 G4:4+1 D4:6.25+0.25 F4:8+1.75" && r.d.past.len() == 2
+    // A note that is there already is moved instead, also with this tool.
+    r.drag(0, r.at(6.3, 62), r.at(7.3, 62))
+    assert listed(r.d.now) == "C4:0+1 E4:2+2 G4:4+1 D4:7.25+0.25 F4:8+1.75"
+    // V goes back to selecting, where a click adds nothing and a double click does, once.
+    r.key(0, 118.0)
+    r.click(0, r.at(12.0, 62))
+    assert r.d.past.len() == 3
+    r.twice(r.at(12.1, 62))
+    assert r.d.past.len() == 4 && r.d.now[5].start == 12.0 && r.d.now[5].pitch == 62
+    r.key(0, 100.0)
+    r.twice(r.at(13.1, 62))
+    assert r.d.past.len() == 5 && r.d.now[6].start == 13.0 && !r.d.roll.busy()
+}
+
+test "Escape takes back a drag of a note" {
+    let r = RollRig.new()
+    r.press(0, r.at(0.5, 60))
+    let to = r.at(6.5, 62)
+    r.send(3, 0, to.0, to.1)
+    assert listed(r.d.roll.chosen()) == "D4:6+1"
+    r.key(0, 27.0)
+    r.lift(0, to)
+    assert listed(r.d.now) == FIRST && r.d.past.is_empty() && r.d.roll.chosen().is_empty()
+}
+
+test "selecting, and what acts on the selection" {
+    let r = RollRig.new()
+    r.click(0, r.at(0.5, 60))
+    r.click(SHIFT, r.at(3.0, 64))
+    assert listed(r.d.roll.chosen()) == "C4:0+1 E4:2+2"
+    r.click(SHIFT, r.at(0.5, 60))
+    assert listed(r.d.roll.chosen()) == "E4:2+2"
+    // A box, from an empty place over two notes.
+    r.drag(0, r.at(1.5, 62), r.at(4.5, 68))
+    assert listed(r.d.roll.chosen()) == "E4:2+2 G4:4+1"
+    r.drag(0, r.at(3.0, 64), r.at(4.0, 65))
+    assert listed(r.d.now) == "C4:0+1 F4:3+2 G#4:5+1"
+    r.key(0, 63233.0)
+    r.key(0, LEFT)
+    assert listed(r.d.now) == "C4:0+1 E4:2.75+2 G4:4.75+1"
+    r.key(SHIFT, 63235.0)
+    assert listed(r.d.now) == "C4:0+1 E4:2.75+2.25 G4:4.75+1.25"
+    // A copy goes after what is selected, and is selected in turn.
+    r.key(CTRL, 100.0)
+    assert listed(r.d.now) == "C4:0+1 E4:2.75+2.25 G4:4.75+1.25 E4:6+2.25 G4:8+1.25"
+    r.key(0, DELETE)
+    assert listed(r.d.now) == "C4:0+1 E4:2.75+2.25 G4:4.75+1.25" && r.d.past.len() == 6
+    r.key(CTRL, 97.0)
+    r.key(0, DELETE)
+    assert r.d.now.is_empty()
+    for _ in 0..7 { r.key(CTRL, 122.0) }
+    assert listed(r.d.now) == FIRST
+}
+
+test "velocity" {
+    let r = RollRig.with([roll_note(0.0, 1.0, 60), roll_note(0.0, 1.0, 64), roll_note(2.0, 1.0, 60)])
+    // Half the lane's height more. Of a chord it is the selected note.
+    r.click(0, r.at(0.5, 64))
+    r.drag(0, column(0.0, 20.0), column(0.0, 33.5))
+    assert short_number(r.d.now[0].velocity, 2) == "0.5" && short_number(r.d.now[1].velocity, 2) == "0.75" && r.d.past.len() == 1
+    r.drag(0, column(2.0, 20.0), column(2.0, 200.0))
+    assert r.d.now[2].velocity == 1.0
+    // Down to the softest, not to silence.
+    r.drag(0, column(2.0, 20.0), column(2.0, -200.0))
+    assert r.d.roll.field_text(r.d.now[2], .Velocity) == "1"
+}
+
+// The velocities of the kept list.
+priv fn velocities(r: RollRig) -> str { std.text.join([short_number(n.velocity, 1) for n in r.d.now], " ") }
+
+test "a drag puts the velocities of chords on a line or draws them, of the selected notes if there are several" {
+    let r = RollRig.with([roll_note(1.0 + 4.0 * (i / 2).to_f64(), 1.0, if i % 2 == 0 { 60 } else { 64 }) for i in 0..6u64])
+    r.click(0, r.at(1.5, 64))
+    // From the bottom before the first chord to half way up at the last.
+    let (from, to) = (column(0.5, 1.0), column(9.0, 27.0))
+    r.drag(0, from, to)
+    assert velocities(r) == "0 0 0.3 0.3 0.5 0.5" && r.d.past.len() == 1
+    r.key(CTRL, 122.0)
+    assert velocities(r) == "0.5 0.5 0.5 0.5 0.5 0.5"
+    // Only the upper notes of the first two chords.
+    r.click(0, r.at(1.5, 64))
+    r.click(2, r.at(5.5, 64))
+    r.drag(0, column(3.0, 53.9), column(11.0, 53.9))
+    assert velocities(r) == "0.5 0.5 0.5 1 0.5 0.5" && r.d.roll.chosen().len() == 2
+    // A click beside the columns selects nothing, and the pencil draws each column where it passes.
+    r.click(0, column(3.0, 20.0))
+    assert r.d.roll.chosen().is_empty()
+    r.push("Draw")
+    r.press(0, column(0.5, 53.9))
+    for (beat, up) in [(3.0f64, 53.9f64), (4.0, 27.0), (10.0, 27.0)] { r.send(3, 0, column(beat, up).0, column(beat, up).1) }
+    r.lift(0, column(10.0, 27.0))
+    assert velocities(r) == "1 1 0.5 0.5 0.5 0.5" && r.d.past.len() == 2
+}
+
+test "with the scale on, drawn and moved notes stay in it and others are left alone" {
+    let r = RollRig.with([roll_note(0.0, 1.0, 60), roll_note(0.0, 1.0, 64), roll_note(2.0, 1.0, 61)])
+    r.push("Scale")
+    r.push("Draw")
+    r.click(0, r.at(6.1, 66))
+    assert listed(r.d.now) == "C4:0+1 E4:0+1 C#4:2+1 F4:6+0.25"
+    // A chord moves by steps of the scale: C and E become D and F.
+    r.click(0, r.at(0.5, 60))
+    r.click(SHIFT, r.at(0.5, 64))
+    r.drag(0, r.at(0.5, 60), r.at(0.5, 62))
+    assert listed(r.d.now) == "D4:0+1 F4:0+1 C#4:2+1 F4:6+0.25"
+    r.key(0, 63232.0)
+    assert listed(r.d.now) == "E4:0+1 G4:0+1 C#4:2+1 F4:6+0.25"
+    // Sideways, a note outside the scale keeps its pitch.
+    r.drag(0, r.at(2.5, 61), r.at(3.5, 61))
+    assert listed(r.d.now) == "E4:0+1 G4:0+1 C#4:3+1 F4:6+0.25"
+    // Another key, from the menu.
+    r.push("C major")
+    r.push("D")
+    r.push("D major")
+    r.push("minor")
+    r.click(0, r.at(8.1, 66))
+    assert r.d.now[4].pitch == 65
+}
+
+test "quantising shows its effect before it is applied" {
+    let r = RollRig.with([roll_note(0.1, 1.0, 60), roll_note(2.1, 1.0, 64), roll_note(15.95, 0.05, 67)])
+    r.push("Quantise")
+    assert r.d.roll.chosen().is_empty() && r.d.past.is_empty()
+    r.key(0, 27.0)
+    assert !r.d.roll.busy() && r.d.past.is_empty()
+    r.click(0, r.at(0.5, 60))
+    r.push("Quantise")
+    r.push("50%")
+    r.push("Apply")
+    assert listed(r.d.now) == "C4:0.05+1 E4:2.1+1 G4:15.95+0.05" && r.d.past.len() == 1
+    r.click(0, r.at(12.0, 60))
+    r.push("Quantise")
+    r.push("Apply")
+    // The last one would start where the clip ends.
+    assert listed(r.d.now) == "C4:0+1 E4:2+1 G4:15.75+0.05" && r.d.past.len() == 2
+}
+
+test "typed values" {
+    let r = RollRig.new()
+    r.click(0, r.at(0.5, 60))
+    r.enter("Pitch", "Eb4")
+    r.enter("Start", "5.2.1")
+    r.enter("Length", "0.0.2")
+    r.enter("Velocity", "127")
+    assert listed(r.d.now) == "D#4:1+0.5 E4:2+2 G4:4+1" && r.d.now[0].velocity == 1.0 && r.d.past.len() == 4
+    r.enter("Velocity", "loud")
+    assert r.d.past.len() == 4 && r.d.roll.hint() == "Type a velocity from 1 to 127."
+    // A double click on a note opens its pitch.
+    r.twice(r.at(3.0, 64))
+    assert r.d.roll.busy()
+    for (text, want) in [("c4", Option.Some(60i32)), ("Cb4", .Some(59)), ("G9", .Some(127)), ("G#9", .None), ("C-1", .Some(0)), ("H2", .None), ("", .None), ("c\u{e9}", .None), ("4", .None)] {
+        assert parse_pitch(text) == want
+    }
+}
+
+test "the wheel scrolls and zooms, and a clip may start between grid lines" {
+    let r = RollRig.new()
+    let (x, y) = r.at(4.0, 60)
+    let old = r.d.roll.y_of(60)
+    assert r.d.roll.wheel(x, y, 0.0, 32.0, 0) && r.d.roll.y_of(60) == old - 32.0
+    assert r.d.roll.wheel(x, y, 0.0, -200.0, 1) && std.f64.abs(r.at(4.0, 60).0 - x) < 0.001 && r.at(5.0, 60).0 - x > 100.0
+    assert r.d.roll.wheel(x, y, 0.0, 64.0, 2) && r.at(4.0, 60).0 < x
+    assert !r.d.roll.wheel(20.0, y, 0.0, 32.0, 0) && !r.d.roll.wheel(std.f64.NAN, y, 0.0, 32.0, 0)
+    // A window from beat 3 of the list on, at beat 1.1 of the song.
+    let xs = [roll_note(3.2, 1.0, 60), roll_note(1.0, 1.0, 62)]
+    assert r.d.roll.show(xs, 1.1, 3.0, 8.0)
+    r.redraw()
+    let row = GRID_Y + r.d.roll.y_of(60) + 8.0
+    r.drag(0, (GRID_X + r.d.roll.x_of(1.8), row), (GRID_X + r.d.roll.x_of(2.8), row))
+    // From beat 1.3 of the song to 2.25.
+    assert listed(r.d.now) == "D4:1+1 C4:4.15+1"
+    // Bad input changes nothing.
+    assert !r.d.roll.show([roll_note(std.f64.NAN, 1.0, 60)], 0.0, 0.0, 4.0) && !r.d.roll.show([roll_note(0.0, 1.0, 128)], 0.0, 0.0, 4.0)
+    assert !r.d.roll.show([], std.f64.NAN, 0.0, 4.0) && !r.d.roll.show([], 0.0, 0.0, 0.0)
+}
