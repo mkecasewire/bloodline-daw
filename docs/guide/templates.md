@@ -6,6 +6,8 @@ A template gives you a song to change instead of an empty page. In an empty song
 the middle of the screen. At any other time, click the song's name at the top left and choose
 **Project › New from template…**. Bloodline asks before it replaces a song that has tracks.
 
+![Choose New from template in the Project submenu below Back up all songs.](templates.png)
+
 | Template | What you get |
 | --- | --- |
 | **Beat** | Eight bars of drums and bass that repeat, at 94 BPM |

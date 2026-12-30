@@ -3,10 +3,12 @@
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
 Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
-plugins installed on your computer, run **Bloodline Companion** on it. The companion is currently
-built for Windows only.
+plugins installed on your computer, run **Bloodline Companion** on it. The download is currently
+for Windows only.
 
 ## Connect the companion
+
+![Open Preferences and choose Plugins between Files and Controllers.](plugins.png)
 
 1. On Windows, click **Launch Bloodline Companion App** at the top of the window (**Companion** if the window
    is narrow). The page **Plugins** of the **Preferences** opens too. The first time, click
@@ -117,5 +119,5 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 - A plugin can listen to one track only, also if it has more inputs.
 - VST2 plugins are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.
-- The companion is currently built for Windows only. On macOS and Linux, songs still play stored
+- There is no download for macOS or Linux yet. On macOS and Linux, songs still play stored
   plugin audio, and **Look again** finds a companion you built yourself.

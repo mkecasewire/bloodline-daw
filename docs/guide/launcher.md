@@ -4,7 +4,9 @@
 
 The launcher is a grid of loops, recorded or written as notes, that you can start and stop while the song plays. Try a different
 drum loop on one track while the others follow the song. Click **Launch** at the top right or
-press **G** to open it, and again to go back.
+press **G** to open it, and again to go back. In a narrow window choose **Clip launcher** in the project menu.
+
+![Click Launch between Export and the piano button above the tracks.](launcher.png)
 
 Each column is a track. Each row is a set of loops that belong together, such as a verse.
 

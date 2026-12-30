@@ -5,6 +5,10 @@
 After an update, a line at the bottom left names what was added. The buttons on this page open the
 place in the app. Some need a clip or a track first, and the line at the bottom then says which.
 
+![To find this page again, click the project name and choose Guide at the bottom of the menu.](new.png)
+
+Open the project menu and choose **Guide**, then **Pages › What is new** to return here.
+
 ## 30 December 2026
 
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
@@ -66,9 +70,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
   recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
   Read more in [Choose an instrument](instruments.md).
-- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
-  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
-  [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

@@ -19,6 +19,8 @@ is selected. **Shift+Z** goes back to the previous view.
 
 ## Grab the right part
 
+![The name strip across the top of the pink Backbeat melody clip. Drag here to move it.](arrangement.png)
+
 | Grab here | What happens |
 | --- | --- |
 | Name strip across the top of a clip | Click to select. The start marker goes to the beginning of the clip, so **Space** plays from there; a song that is playing goes on. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
