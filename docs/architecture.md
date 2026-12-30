@@ -294,6 +294,13 @@ bl_flac_finish(h) -> bool                                          flushes final
 bl_flac_take(h, mut out: [u8]) -> u32                              bytes waiting; copies and clears only if `out` holds them
 bl_flac_header(h, mut out: [u8]) -> u32                            42 once finished (0 before); writes only if `out` holds it
 bl_flac_close(h) -> bool
+bl_flac_dec_open() -> u64                                          streaming FLAC decoder; non-zero handle
+bl_flac_dec_push(h, data: [u8]) -> bool                            feeds FLAC bytes when the decoder needs more input (up to 16 MB)
+bl_flac_dec_finish(h) -> bool                                      marks end of input so trailing blocks and MD5 are checked
+bl_flac_dec_step(h) -> u32                                         0 needs more input, 1 audio ready, 2 end (MD5 verified), 3 error
+bl_flac_dec_info(h, mut out: [u32]) -> u32                         5 once STREAMINFO is read (`rate, channels, bits, frames_lo, frames_hi`)
+bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved signed samples waiting; copies and clears if `out` holds them
+bl_flac_dec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
 bl_dither_close(h) -> bool
@@ -1020,7 +1027,11 @@ same stale material triggers just one whole plan. A rejected whole plan is repor
 times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
-Projects and decoded samples are kept in IndexedDB.
+Projects and decoded samples are kept in IndexedDB. `web/store.js` always writes raw 32-bit float audio immediately so saving
+is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
+24-bit recordings with `bl_flac_*`, decode them back with `bl_flac_dec_*`, and replace the stored entry in one atomic
+transaction only when every float32 bit matches and the FLAC data is smaller. Anything that cannot round-trip bit for bit
+stays raw; old raw entries remain readable and are converted when idle.
 
 ### Offline startup and updates
 

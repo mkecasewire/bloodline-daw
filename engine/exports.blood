@@ -327,6 +327,120 @@ pub fn bl_flac_header(handle: u64, mut out: [u8]) -> u32 {
 @export("bl_flac_close")
 pub fn bl_flac_close(handle: u64) -> bool { std.hot.try_box_drop<FlacState>(handle) }
 
+// Bounds buffered decoder input so undrained or hostile streams cannot exhaust memory.
+priv const MAX_FLAC_DEC_BUF: u64 = 16 * 1024 * 1024
+priv const FLAC_DEC_MORE: u32 = 0
+priv const FLAC_DEC_AUDIO: u32 = 1
+priv const FLAC_DEC_END: u32 = 2
+priv const FLAC_DEC_ERROR: u32 = 3
+
+priv struct FlacDecState {
+    dec: flac_stream.Decoder
+    out: Vec<i32>
+    queued: u64 = 0
+    needs_more: bool = true
+    finished: bool = false
+    done: bool = false
+    failed: bool = false
+}
+
+/// Opens a streaming FLAC decoder; returns a non-zero handle.
+@export("bl_flac_dec_open")
+pub fn bl_flac_dec_open() -> u64 {
+    std.hot.box_new<FlacDecState>(FlacDecState { dec: flac_stream.Decoder.new(), out: [] })
+}
+
+/// Feeds the next FLAC bytes when the decoder needs more input; false on bad handle, state or buffer limit.
+@export("bl_flac_dec_push")
+pub fn bl_flac_dec_push(handle: u64, data: [u8]) -> bool {
+    let .Some(d) = std.hot.try_box_take<FlacDecState>(handle) else { return false }
+    defer { std.hot.box_put<FlacDecState>(handle, move d) }
+    if d.failed || d.done || d.finished || !d.needs_more { return false }
+    if data.len() > MAX_FLAC_DEC_BUF || d.queued > MAX_FLAC_DEC_BUF - data.len() { return false }
+    if !data.is_empty() {
+        d.dec.push(data)
+        d.queued += data.len()
+    }
+    true
+}
+
+/// Marks the end of FLAC input so the final block and MD5 checksum are checked; false on bad handle or state.
+@export("bl_flac_dec_finish")
+pub fn bl_flac_dec_finish(handle: u64) -> bool {
+    let .Some(d) = std.hot.try_box_take<FlacDecState>(handle) else { return false }
+    defer { std.hot.box_put<FlacDecState>(handle, move d) }
+    if d.failed || d.done || d.finished { return false }
+    d.dec.finish()
+    d.finished = true
+    true
+}
+
+/// Decodes the next FLAC block: 0 needs more input, 1 audio ready, 2 finished and verified, 3 error or bad handle.
+@export("bl_flac_dec_step")
+pub fn bl_flac_dec_step(handle: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<FlacDecState>(handle) else { return FLAC_DEC_ERROR }
+    defer { std.hot.box_put<FlacDecState>(handle, move d) }
+    if d.failed { return FLAC_DEC_ERROR }
+    if d.done { return FLAC_DEC_END }
+    match try d.dec.next(mut d.out) {
+        .Ok(.More) => {
+            d.needs_more = true
+            d.queued = 0
+            FLAC_DEC_MORE
+        }
+        .Ok(.Audio) => {
+            d.needs_more = false
+            FLAC_DEC_AUDIO
+        }
+        .Ok(.End) => {
+            d.done = true
+            d.needs_more = false
+            FLAC_DEC_END
+        }
+        .Err(_) => {
+            d.out.clear()
+            d.failed = true
+            FLAC_DEC_ERROR
+        }
+    }
+}
+
+/// Writes `[rate, channels, bits, frames_lo, frames_hi]` once STREAMINFO is read; returns 5, or 0 before or on error.
+@export("bl_flac_dec_info")
+pub fn bl_flac_dec_info(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<FlacDecState>(handle) else { return 0 }
+    defer { std.hot.box_put<FlacDecState>(handle, move d) }
+    if d.failed { return 0 }
+    let .Some(info) = d.dec.info() else { return 0 }
+    if out.len() >= 5 {
+        let frames = info.frames ?? 0
+        out[0] = info.rate
+        out[1] = info.channels
+        out[2] = info.bits
+        out[3] = (frames & 0xffff_ffff).to_u32()
+        out[4] = (frames >> 32).to_u32()
+    }
+    5
+}
+
+/// Takes decoded interleaved signed samples from the latest block; returns count waiting, copying and clearing only if `out` holds them.
+@export("bl_flac_dec_take")
+pub fn bl_flac_dec_take(handle: u64, mut out: [i32]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<FlacDecState>(handle) else { return 0 }
+    defer { std.hot.box_put<FlacDecState>(handle, move d) }
+    if d.failed { return 0 }
+    let need = d.out.len()
+    if need > 0 && out.len() >= need {
+        for i in 0..need { out[i] = d.out[i] }
+        d.out.clear()
+    }
+    need.to_u32()
+}
+
+/// Frees a FLAC decoder and its buffers.
+@export("bl_flac_dec_close")
+pub fn bl_flac_dec_close(handle: u64) -> bool { std.hot.try_box_drop<FlacDecState>(handle) }
+
 /// Opens a streaming `convert.Dither` for 16 or 24 bits (mode 0 round, 1 triangular, 2 shaped); 0 on failure.
 @export("bl_dither_open")
 pub fn bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64 {

@@ -322,6 +322,13 @@ const CALLS = {
     bl_tempo: ['f32', 'same', 'rate'],
     bl_stretch: ['rate', 'speed', 'semitones', 'f32', 'same', 'out', 'same'],
     bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
+    bl_flac_dec_open: [],
+    bl_flac_dec_push: ['h', 'text'],
+    bl_flac_dec_finish: ['h'],
+    bl_flac_dec_step: ['h'],
+    bl_flac_dec_info: ['h', 'ids'],
+    bl_flac_dec_take: ['h', 'ids'],
+    bl_flac_dec_close: ['h'],
   },
   app: {
     app_revision: ['h'],

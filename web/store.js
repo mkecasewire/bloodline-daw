@@ -1,11 +1,15 @@
 // The autosaved project and its decoded samples in IndexedDB. Only JSON and links go into a version.
+import { startFlacConversion } from './flac-storage.js'
 import { expiredVersions, summary } from './history.js'
 
 const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
+const FLAC_KEY = 'flac-checked'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
+// Compressed samples larger than this are stored in pieces too, under `[key, 'flac', byteOffset]`.
+const FLAC_PIECE = 32 * 1024 * 1024
 
 /** Whether this page is the only one that may write; other tabs would overwrite each other's samples. */
 async function claimStorage() {
@@ -80,16 +84,60 @@ function putSample(samples, key, sample, done) {
   next()
 }
 
-/** Has the sample as its `result` when the transaction ends. */
-function getSample(samples, key) {
+/** Atomically replaces a raw entry (and any raw pieces) with a verified FLAC entry inside a readwrite transaction. */
+function putFlac(samples, key, record, oldHead, done) {
+  if (oldHead?.frames && !oldHead.format) {
+    for (let at = 0; at < oldHead.frames; at += PIECE) samples.delete([key, at])
+  }
+  const { data, ...head } = record
+  if (data.byteLength <= FLAC_PIECE) {
+    samples.put(record, key).onsuccess = done
+    return
+  }
+  samples.put({ ...head, bytes: data.byteLength, piece: FLAC_PIECE }, key)
+  let at = 0
+  const next = () => {
+    if (at >= data.byteLength) return done?.()
+    samples.put(data.slice(at, at + FLAC_PIECE), [key, 'flac', at]).onsuccess = next
+    at += FLAC_PIECE
+  }
+  next()
+}
+
+/** Has the sample (or raw FLAC record) as its `result` when the transaction ends. */
+function getSample(samples, key, rawOnly = false) {
   const found = {}
   samples.get(key).onsuccess = ({ target: { result: head } }) => {
     found.result = head
+    if (head?.format === 'flac') {
+      if (rawOnly || !head.bytes || !head.piece) return
+      const count = Math.ceil(head.bytes / head.piece)
+      const parts = new Array(count)
+      let missing = false
+      for (let i = 0, at = 0; i < count; i++, at += head.piece) {
+        samples.get([key, 'flac', at]).onsuccess = ({ target }) => {
+          if (!target.result) {
+            missing = true
+            found.result = undefined
+            return
+          }
+          if (!missing) parts[i] = target.result
+        }
+      }
+      found.result = { ...head, parts }
+      return
+    }
     if (!head?.frames) return
     const channels = Array.from({ length: head.count }, () => new Float32Array(head.frames))
+    let missing = false
     for (let at = 0; at < head.frames; at += PIECE) {
       samples.get([key, at]).onsuccess = ({ target }) => {
-        channels.forEach((data, channel) => data.set(target.result[channel], at))
+        if (!target.result) {
+          missing = true
+          found.result = undefined
+          return
+        }
+        if (!missing) channels.forEach((data, channel) => data.set(target.result[channel], at))
       }
     }
     found.result = { rate: head.rate, channels }
@@ -97,11 +145,16 @@ function getSample(samples, key) {
   return found
 }
 
-function collect(samples, history) {
+function liveKeys(history) {
   const used = new Set([...history.links.values(), ...history.staged.values()])
   for (const version of history.versions) {
     for (const key of version.links.values()) used.add(key)
   }
+  return used
+}
+
+function collect(samples, history) {
+  const used = liveKeys(history)
   const keys = samples.getAllKeys()
   keys.onsuccess = () => {
     for (const key of keys.result) if (!used.has(Array.isArray(key) ? key[0] : key)) samples.delete(key)
@@ -140,9 +193,10 @@ function transaction(db, mode, run) {
 }
 
 /** Opens storage. The optional clock returns milliseconds since the epoch. */
-export async function openStore(report, now = Date.now) {
+export async function openStore(report, now = Date.now, { flac } = {}) {
   const owner = await claimStorage()
   let db, current, history
+  let checked = new Set()
   try {
     db = await openDatabase()
     db.onversionchange = () => db.close()
@@ -151,6 +205,8 @@ export async function openStore(report, now = Date.now) {
       saved.onsuccess = () => { current = saved.result }
       const index = projects.get(HISTORY_KEY)
       index.onsuccess = () => { history = index.result }
+      const done = projects.get(FLAC_KEY)
+      done.onsuccess = () => { if (Array.isArray(done.result)) checked = new Set(done.result) }
     })
   } catch (error) {
     db = null
@@ -272,7 +328,84 @@ export async function openStore(report, now = Date.now) {
     const key = `audio:${next.revision}:${id}`
     putSample(samples, key, sample)
     next.staged.set(id, key)
+    return key
   }
+
+  function prunedChecked(add) {
+    const live = liveKeys(history)
+    const next = new Set()
+    for (const k of checked) if (live.has(k)) next.add(k)
+    if (add !== undefined && live.has(add)) next.add(add)
+    return next
+  }
+
+  // Background FLAC conversion: replaces a live raw entry only after bit-for-bit verification.
+  const converter = flac && startFlacConversion({
+    flac,
+    checked,
+    isLive: (key) => liveKeys(history).has(key),
+    canWrite: () => writable && !!db,
+    readRaw: (key) => transaction(db, 'readonly', (_, samples) => getSample(samples, key, true)),
+    async swapToFlac(key, encoded) {
+      try {
+        await enqueue(async () => {
+          if (!writable || !db || !liveKeys(history).has(key)) return
+          let swapped = false
+          const nextChecked = prunedChecked(key)
+          await transaction(db, 'readwrite', (projects, samples, _, tx) => {
+            const index = projects.get(HISTORY_KEY)
+            index.onsuccess = () => {
+              if ((index.result?.revision ?? 0) !== history.revision) {
+                writable = false
+                tx.abort()
+                return
+              }
+              const current = samples.get(key)
+              current.onsuccess = () => {
+                const head = current.result
+                if (!head || head.format === 'flac') return
+                putFlac(samples, key, encoded, head, () => {
+                  projects.put([...nextChecked], FLAC_KEY)
+                  swapped = true
+                })
+              }
+            }
+          })
+          if (swapped) {
+            checked.clear()
+            for (const k of nextChecked) checked.add(k)
+          }
+        })
+      } catch {
+        // Aborted or out of quota during swap: the transaction rolled back, leaving raw audio intact.
+      }
+    },
+    async markChecked(key) {
+      checked.add(key)
+      try {
+        await enqueue(async () => {
+          if (!writable || !db) return
+          const nextChecked = prunedChecked(key)
+          await transaction(db, 'readwrite', (projects, _, __, tx) => {
+            const index = projects.get(HISTORY_KEY)
+            index.onsuccess = () => {
+              if ((index.result?.revision ?? 0) !== history.revision) {
+                writable = false
+                tx.abort()
+                return
+              }
+              projects.put([...nextChecked], FLAC_KEY)
+            }
+          })
+          checked.clear()
+          for (const k of nextChecked) checked.add(k)
+        })
+      } catch {
+        // Best-effort cache; raw audio stays untouched.
+      }
+    },
+  })
+  converter?.schedule(liveKeys(history))
 
   async function save(json) {
     if (!writable) return false
@@ -284,10 +417,11 @@ export async function openStore(report, now = Date.now) {
       const changed = !sameBytes(current, json)
       const first = !current
       if (changed || history.staged.size || unsaved.size) {
-        await write((next, versions, projects, samples) => {
+        const added = await write((next, versions, projects, samples) => {
           const links = new Map()
+          const stagedKeys = []
           for (const id of listed) {
-            if (unsaved.has(id)) stage(next, samples, id, unsaved.get(id))
+            if (unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
             const key = next.staged.get(id) ?? next.links.get(id)
             if (key !== undefined) links.set(id, key)
             if (next.staged.has(id)) next.snapshot = undefined
@@ -296,9 +430,11 @@ export async function openStore(report, now = Date.now) {
           next.staged.clear()
           if (changed) next.snapshot = undefined
           projects.put(json, PROJECT_KEY)
+          return stagedKeys
         })
         current = json
         unsaved.clear()
+        if (added.length) converter?.schedule(added)
       }
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
@@ -331,6 +467,7 @@ export async function openStore(report, now = Date.now) {
       unreadable = false
       unsaved.clear()
       last = time
+      if (restoring) converter?.schedule(history.links.values())
       return true
     } catch (error) {
       report(`Could not replace the saved project: ${explain(error)}.`, error)
@@ -351,14 +488,19 @@ export async function openStore(report, now = Date.now) {
     },
 
     /** Read a sample from the active project or preview a version without restoring it. */
-    sample: (id, version) => enqueue(() => {
-      if (version === undefined && unsaved.has(id)) return unsaved.get(id)
-      const key = version === undefined
-        ? history?.staged.get(id) ?? history?.links.get(id)
-        : history?.versions.find((v) => v.id === version)?.links.get(id)
-      if (key === undefined) return
-      return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
-    }),
+    sample: async (id, version) => {
+      const record = await enqueue(() => {
+        if (version === undefined && unsaved.has(id)) return unsaved.get(id)
+        const key = version === undefined
+          ? history?.staged.get(id) ?? history?.links.get(id)
+          : history?.versions.find((v) => v.id === version)?.links.get(id)
+        if (key === undefined) return
+        return transaction(db, 'readonly', (_, samples) => getSample(samples, key))
+      })
+      if (!record || record.format !== 'flac') return record
+      if (!flac) throw Error('Cannot read FLAC audio without a FLAC decoder')
+      return flac.decode(record)
+    },
 
     /** Whether there is audio for an id in the active project, without reading it. */
     has: (id) => unsaved.has(id) || history.staged.has(id) || history.links.has(id),
@@ -368,8 +510,9 @@ export async function openStore(report, now = Date.now) {
       unsaved.set(id, sample)
       if (!writable) return
       try {
-        await write((next, versions, projects, samples) => stage(next, samples, id, sample))
+        const key = await write((next, versions, projects, samples) => stage(next, samples, id, sample))
         unsaved.delete(id)
+        converter?.schedule([key])
       } catch (error) {
         report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
       }
@@ -424,6 +567,7 @@ export async function openStore(report, now = Date.now) {
         unreadable = false
         unsaved.clear()
         last = time
+        converter?.schedule(history.links.values())
         return true
       } catch (error) {
         writable &&= before
@@ -447,5 +591,9 @@ export async function openStore(report, now = Date.now) {
         return false
       }
     }),
+    /** Resolves once queued background FLAC conversions have finished. */
+    settled: () => converter?.settled() ?? Promise.resolve(),
+    /** Stops background FLAC conversion and frees its workers. */
+    close: () => converter?.close(),
   }
 }

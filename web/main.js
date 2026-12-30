@@ -9,6 +9,7 @@ import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
+import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
@@ -224,13 +225,17 @@ async function editor() {
 let appFailed = false
 let openingError
 const loading = editor().catch(error => ({ error }))
-const store = await openStore((text, error) => {
-  show(text)
-  if (error) {
-    if (ui) storageProblem(error)
-    else openingError = error
-  }
-})
+const store = await openStore(
+  (text, error) => {
+    show(text)
+    if (error) {
+      if (ui) storageProblem(error)
+      else openingError = error
+    }
+  },
+  Date.now,
+  { flac: createFlacStorage(loadEngine) },
+)
 const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
@@ -402,6 +407,7 @@ addEventListener('pagehide', (event) => {
   problems.playing(false)
   saveBeforeLeaving()
   if (event.persisted) return
+  store.close()
   problems.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
