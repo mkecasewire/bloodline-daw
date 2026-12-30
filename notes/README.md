@@ -50,6 +50,52 @@ note out of range.
 Run `blood test notes/` for examples and random selections. Run `blood bench notes/`
 to measure quantising both edges of 10,000 notes independently of compiler and test startup time.
 
+## Shaping a selection
+
+The menu can pass a borrowed selection to these functions. Times and step sizes are in beats.
+Velocity changes are additive unless described as multipliers. Include muted notes and keep their
+mute flags. Chords use the same rule as `legato`. A chord includes starts strictly less than one
+tick from its first start. Equal pitches keep their order.
+
+| Menu name | Call | Settings, ranges and suggested defaults |
+|---|---|---|
+| Strum | `strum` | `Strum` defaults to Up, span 0.05, curve 1, change 0. Choose Up, Down or Alternate. Span 0–1 billion, curve 0.25–4, change −1–1. |
+| Repeat | `repeat` | `Roll` defaults to count 2, curve 1, change 0, pitch 0. Count 2–32, curve 0.25–4, final velocity change −1–1 and final pitch change −127–127 semitones. |
+| Flam / Drag | `grace` | `Grace` defaults to count 1, spacing 0.0625, strength 0.5. Count 1 or 2, spacing one tick to 1 billion, multiplier 0–1. |
+| Echo | `echo` | `Echo` defaults to 3 copies, distance 0.5, fade 0.5, pitch 0. Count is a non-negative integer, distance one tick to 1 billion, multiplier 0–1 and pitch per copy −127–127 semitones. |
+| Mirror | `mirror` | Pivot 0–127 (60). Use `.None` for semitones by default or `.Some((tonic, scale))` with tonic 0–11 and any `Scale`. |
+| Rotate | `rotate` | Signed step count (1), step size (0.25) and window length (4). Each window is one tick to 1 billion beats. Step size is one tick to the window length. |
+| Thin | `thin` | `Keep.Every(2)` by default, stride at least 1. Alternatively use Strongest or Random with a share 0–1 (0.5) and a 64-bit seed for Random (0). |
+| Double | `thicken` | Signed interval −127–127 semitones (+12). Zero makes no change. |
+| Strength | `strength` | `Strength` defaults to middle 0.5, factor 1, floor 0 and ceiling 1. Middle, floor and ceiling 0–1, floor at most ceiling. Factor is finite and non-negative. |
+| Length | `lengths` | `Length.Set` one tick to 1 billion (1), `Scale` positive finite factor (1), or `ToNext` share 0–1 (0.9). |
+| Take voice | `take_voice` | Count from 1 at the bottom or −1 at the top (default). Any nonzero signed rank, omitting chords without that voice. |
+| Split at key | `split_at_key` | MIDI key 0–127 (60). Returns the two lists below and at or above that key, in input order. |
+| Join touching | `join_touching` | No settings. Merge touching or overlapping notes of the same pitch and mute state in time order. Keep the first velocity. |
+| Smooth chords | `smooth_chords` | Inclusive low and high MIDI keys 0–127 (36 and 84). Low must be at most high. |
+
+Strum delays the strings following the first and changes velocity linearly by rank. Alternation
+advances on chords of two or more notes. Repeat reserves one tick per slice and refuses a note too
+short for that. Curve 1 gives even spacing. Smaller curves speed up, larger ones slow down.
+A flam or drag omits only the grace notes that would cross beat zero. Echo multiplies the velocity
+at each step and stops when it leaves MIDI range. These expansions group each original with its
+generated notes. Other edits keep input order except Join touching.
+
+Scale mirror snaps the pivot and notes to the nearest scale degree before reflection. Rotate wraps
+each start inside its own window, counted from beat zero. Thin starts with the first note for Every,
+rounds shares to the nearest count, and breaks velocity ties by input order. Random shuffles indices
+with Blood 0.0.24's seeded generator and restores input order. Length to next keeps the last chord.
+
+Smooth chords matches voices low to high and sums absolute semitone differences, comparing as many
+voices as both chords have. It keeps an in-range first chord and uses dynamic programming to find the
+lowest total motion over all later inversions and octave shifts. Each note keeps its pitch class,
+velocity and timing. If no voicing fits, the edit returns `Invalid.BadSetting`. When the
+requested range forces more motion than the original, it returns the legal sequence with the least
+movement.
+
+The selection and each expansion are limited to one million notes. The size is checked before
+allocating the output. A start or length above one billion beats gives `Invalid.TooLarge`.
+
 ## Groove transfer
 
 A groove is a repeating bar anchored at beat zero. Choose the bar length in
