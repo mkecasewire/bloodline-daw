@@ -328,12 +328,14 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo
                 .Strip { id } => .Strip { id }
+                .StripEffect { track, id } => .StripEffect { track, id }
                 .Fader { knob } => .Fader { knob }
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
                 .Steps => .Steps
                 .NotesEdge => .NotesEdge
+                .Chords => m.grab_chords(t.x)
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }

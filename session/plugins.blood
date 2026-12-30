@@ -387,6 +387,7 @@ priv fn sources(p: Project, track: u32) -> Vec<u32> {
 
 priv fn chain_end(p: Project, track: u32) -> f64 {
     let from = sources(p, track)
+    for id in from.clone() { from.append_move(note_sources(p, id)) }
     let end: f64 = 0.0
     for c in p.clips { if has(from, c.track) { end = std.f64.max(end, beats_to_seconds(c.end(p.bpm), p.bpm)) } }
     end
@@ -477,6 +478,7 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
         if track_index(p, track) is .Some(i) && p.tracks[i].plays_frozen(p.bpm) { t.frozen = p.tracks[i].frozen.clone() }
         t.lanes = move lanes
         t.delay = delay
+        if track_index(p, track) is .Some(i) { t.layer = p.tracks[i].layer }
         alone.tracks = [t]
         if after.is_none() { alone.clips = [c.clone() for c in p.clips if c.track == track] }
         return finish_input(s, p, track, known, end, move alone, Take {}, mut out)
@@ -516,6 +518,7 @@ priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end
         for t in mut alone.tracks { t.side = if t.id != track && track_index(p, t.id) is .Some(i) { sides[i] } else { .None } }
     }
     let seconds = std.f64.max(end, add_keys(p, track, mut alone)) + RENDER_TAIL_S
+    add_note_sources(p, mut alone)
     take_fader(p, mut alone)
     // The sounds of plugins are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in known if r.cell == 0]

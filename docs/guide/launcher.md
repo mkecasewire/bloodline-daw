@@ -164,7 +164,8 @@ four tempos in a song, recorded loops sound a little higher or lower at some of 
 Put some tracks on side **A** and others on side **B**, and one wide fader takes you from one to the other.
 
 1. Click **AB** below a track, in the launcher or in the mixer. It becomes **A**, then **B**, then **AB** again for neither. Groups and
-   returns have the button in the mixer.
+   returns have the button in the mixer. For a narrow strip there, right-click it and choose **Send and delay › Crossfader side A** or
+   **B**.
 2. As soon as a track is on a side, the **Crossfader** lies below the tracks. Drag it, or click it and press the arrow keys. A
    double click brings it to the middle.
 3. **A**, **Middle** and **B** bring it there at once. Choose **1** to **16** under **Beats** and they take that long, at the

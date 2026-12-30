@@ -68,7 +68,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
         let x = Track {
             id, name, colour: t.colour, gain: 1.0, pan: 0.0, mute: false, solo: false, group: if grouped { track } else { t.group }
             side: if grouped { .None } else { t.side }
-            instrument: .Some(kit_with(kit, device, pads[..]))
+            instrument: .Some(kit_with(kit, device, pads[..])), layer: t.layer
         }
         for l in t.lanes {
             if l.target == kit.id && has(pads[..], l.param / catalog.PAD_PARAMS) { x.lanes.push(Lane { target: device, ..l.clone() }) }

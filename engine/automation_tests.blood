@@ -287,7 +287,7 @@ test "the count does not move automation ahead of a start inside a ramp" {
     let _ = render(mut direct, 40, 7)
     let at = 523.0 / RATE
     assert direct.play(at)
-    assert counted.count_in(at, 1) == 4000
+    assert counted.count_in(at, 1.0) == 4000
     let _ = render(mut counted, 4000, 37)
     let (l, r) = render(mut direct, 1300, 4096)
     let (a, b) = render(mut counted, 1300, 7)

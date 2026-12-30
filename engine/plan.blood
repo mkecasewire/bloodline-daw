@@ -142,7 +142,7 @@ priv struct Plan {
     material: u64 = 0
     whole: bool = true
     bpm: f64 = 120.0
-    beats_per_bar: u64 = 4
+    signature: Bars = Bars { beat: 0.0 }
     metronome: bool = false
     /// Loop end in frames; 0 when looping is off.
     loop_start: u64 = 0
@@ -177,7 +177,7 @@ priv struct Plan {
     cell_notes_at: u64 = 0
     /// Tempos and time signatures, at least one of each and the first on beat 0.
     paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
-    bars: Vec<Bars> = [Bars { beat: 0, beats: 4 }]
+    bars: Vec<Bars> = [Bars { beat: 0.0 }]
     /// While a row of the launcher has its own tempo, that is in `paces` and the song's are here.
     spare: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
     paced: bool = false
@@ -188,7 +188,7 @@ priv struct Plan {
 /// After taking the material of another plan: a song without changes keeps them in the head, which every plan has.
 priv fn settle(mut p: Plan) {
     if p.paces.len() == 1 { p.paces[0].bpm = p.bpm }
-    if p.bars.len() == 1 { p.bars[0].beats = p.beats_per_bar }
+    if p.bars.len() == 1 { p.bars[0] = p.signature }
 }
 
 priv fn in_range(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
@@ -279,10 +279,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     // Motions have no count of their own: they fill the space that is left.
     let cell_notes_at = cells_at - cell_notes * NOTE_WORDS
     if !fills_motions(words[motions_at..cell_notes_at]) { return .Err(PLAN_LENGTH) }
-    let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
+    let .Some(signature) = read_bars(0.0, words[2]) else { return .Err(PLAN_HEADER) }
     let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
     let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
-    if beats_per_bar == 0 || !in_range(words[1], 1.0, 1000.0) || !in_range(words[7], 0.0, MAX_GAIN) {
+    if !in_range(words[1], 1.0, 1000.0) || !in_range(words[7], 0.0, MAX_GAIN) {
         return .Err(PLAN_HEADER)
     }
     if !in_range(words[5], 0.0, MAX_SECONDS) || !in_range(words[6], 0.0, MAX_SECONDS) {
@@ -291,7 +291,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if looping && words[6] < words[5] { return .Err(PLAN_HEADER) }
     let table = words[changes_at..]
     let .Some(ruled) = if cell_count > 0 { rule_words(table) } else { Option<u64>.Some(0) } else { return .Err(PLAN_CELL) }
-    let (paces, bars) = match read_changes(table[ruled..], words[1], beats_per_bar) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let (paces, bars) = match read_changes(table[ruled..], words[1], signature) { .Ok(x) => x, .Err(why) => return .Err(why) }
 
     let ids = std.Set.with_capacity<u64>(track_count + device_count + send_count)
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
@@ -444,7 +444,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         material
         whole: full
         bpm: words[1]
-        beats_per_bar
+        signature
         metronome
         loop_start
         loop_end: if looping { std.num.max(to_frame(words[6], rate), loop_start + shortest) } else { 0 }
