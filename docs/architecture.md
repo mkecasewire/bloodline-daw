@@ -180,11 +180,10 @@ Groups, sends and keys together may not go round in a circle (code 8).
 - Groups and returns are tracks. A group stands above its members in the list and may be in another group. Moving,
   copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
 - A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
-- `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
-  In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
-  track. The plan then leaves out that track's clips.
-- `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
-  both as one undo step. A take of notes alone keeps the loop.
+- `begin_takes(audio, keys, beat)` starts a take on any number of audio tracks, an instrument track or both. `end_takes` gets
+  a sample for each audio track, in the same order, and places everything as one undo step. In between, `session` refuses
+  undo, redo, tempo and loop changes, loading, replacing the project and deleting those tracks. The plan then leaves out
+  the clips of those tracks. A take of notes alone keeps the loop. `rescue_takes` puts samples on a new track each, or none.
 - A take that goes round the loop starts at its beginning, and each round is a take. All of them are in one sample or list
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
@@ -398,7 +397,7 @@ bl_seek(h, at_s: f64) -> bool                    keeps playing if it was
 bl_render(h, mut left: [f32], mut right: [f32]) -> u32              frames written (equal lengths, up to 4096)
 bl_position(h) -> f64                            seconds; what is heard, so bl_latency behind the timeline
 bl_playing(h) -> bool
-bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
+bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure; without beats it starts after one frame
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
@@ -407,8 +406,8 @@ bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or 
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
 bl_note_keys(h, frames: u32, mut out: [f64]) -> u32         what comes out in the next frames, as pairs of key and velocity, 0 for an end
-bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
-bl_input(h, left: [f32], right: [f32]) -> bool   the input for the next render; false while no track hears it
+bl_hear(h, input: u32, track: u32) -> bool       sends an input (0 to 63) through a track, 0 for nowhere, as at first
+bl_input(h, input: u32, left: [f32], right: [f32]) -> bool   that input for the next render; false while no track hears it
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -509,17 +508,28 @@ A VST3 instrument plays through the companion instead, together with the plugins
 
 ### Hearing the input
 
-`bl_input` gives the sound of a microphone or line input to the next `bl_render`, which adds it to the track of `bl_hear`
-before its effects. So it goes through the effects, level, pan and sends, playing or stopped, in the same block. Turning it
+`bl_input` gives the sound of an input to the next `bl_render`, which adds it to the track that `bl_hear` chose for that
+input, before its effects. Several inputs can be heard at once, each through its track. So it goes through the effects, level, pan and sends, playing or stopped, in the same block. Turning it
 on, off or to another track fades. A render without input is silent there, and nothing is heard twice. Exports have an
 engine of their own and never hold the input.
 
-The recorder's own node takes the input before any of this, so recordings stay dry. `web/audio.js` connects the input to the
-engine's node (`connectInput`), and the worklet gets `{ type: 'hear', track }` and `{ type: 'skipLate', on }`. While it hears,
+The recorder's own node takes the input before any of this, so recordings stay dry. `web/audio.js` connects all channels of the
+device to the engine's node (`connectInput`), and the worklet gets `{ type: 'hear', inputs }`, a list of `{ track, left, right }`
+with channels from 0, and `{ type: 'skipLate', on }`. `web/heard-inputs.js` gives each of them an input number of the engine and
+keeps the number until the sound has faded out. While it hears,
 its reports carry `latency`. You hear yourself after the delay from playing a sound to having it recorded plus `bl_latency`.
 
 `catalog.looks_ahead` names the effects that `bl_skip_late` leaves out, on every track, because all tracks wait for the
 latest. The page sends a whole plan after it. The app never changes it during a take, whose timing would move.
+
+### Recording several inputs
+
+One device is open at a time, with every channel the browser offers (`channelCount` up to 32), never mixed. So all inputs of a
+take share one clock and one first frame. `app/armed.blood` keeps the armed tracks and the input of each, one channel or a
+pair; `app_input_routes` tells the page. `startTake` gets the channels in use, and `app_take` a sample for each armed track.
+Chrome offers two channels at most, and Firefox what the system gives it. When a track needs a channel that is not there, the
+take does not start and the app says so. Eight channels for ten minutes are 922 MB, held once by the recorder and once by
+the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
 
 ### Recording notes
 
@@ -537,8 +547,9 @@ before `9` that the take has notes. A take of notes alone ends at once in the ap
 that was played to its end is heard first; a rest of less than a quarter of a second is dropped.
 
 While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
-among the samples, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
-page finds one when it starts, it imports it and calls `app_rescue`. `web/live-take.js` hands over the
+among the samples, one entry for each channel, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
+page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
+for each recording. `web/live-take.js` hands over the
 played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
 
 ### When the page ends without warning
@@ -698,12 +709,13 @@ app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) an
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_live_midi(h, names: [u8]) -> bool            MIDI keyboards are allowed; those that are connected, one a line
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
-app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
+app_input(h, state: u32, channels: u32)          the recording device: 0 closed, 1 open, 2 refused, and how many channels the browser offers
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
-app_input_level(h, peak: f32)                    the input's peak since the last call
+app_input_levels(h, levels: [f32])               the peak of each channel since the last call
+app_input_routes(h, mut out: [u32]) -> u32       three words for each armed audio track: id, first channel from 1, channels (1 or 2); words needed
 app_input_delay(h, trip_s: f64, late_s: f64, measured: bool) -> bool     how late you hear yourself: from playing a sound to having it recorded, and what effects add
-app_take(h, id: u32, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take; id 0 when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
-app_rescue(h, id: u32, at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for a recording that was cut off, on a new track from second `at_s` of the song
+app_take(h, ids: [u32], offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    ends a take, with a sample for each of `app_input_routes`; none when nothing was recorded; `takes` rounds of `pass_s`, of which `take` (from 0) plays
+app_rescue(h, ids: [u32], at_s: f64, offset_s: f64, pass_s: f64, takes: u32, take: u32) -> bool    the same for recordings that were cut off, each on a new track from second `at_s` of the song
 app_rescue_notes(h, track: u32, at_s: f64, whole_s: f64, loops: bool, events: [f64]) -> bool    the notes of a take that was cut off; four numbers an event: 0 key up, 1 key down, 2 wheels, then the second of the take and pitch and velocity or bend and modulation
 app_take_note(h, at_s: f64, pitch: u32, velocity: f64, on: bool) -> bool     a key played during a take, from its first beat; negative in the count-in
 app_take_wheels(h, at_s: f64, bend: f64, modulation: f64) -> bool     where both wheels are from a second of the take on
@@ -772,9 +784,9 @@ filesystem or network access. `app/reaper.blood` checks the folder layout and tr
 resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
 a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
 
-Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
+Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
-delay from playing a sound to recording it, `190` hear the input through the track with id arg (0 is off, as at first and after
+delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
 `8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1). `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with

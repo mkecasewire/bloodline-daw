@@ -48,14 +48,17 @@ pub fn Session.choose_take(mut s: Session, id: u32, take: u32) -> bool {
     }
 }
 
-/// Places a recording that was cut off, for example by a crash, on a new track, as `end_takes` would have placed it.
-/// `.None` if there is nothing in it, during a take, and when the project is full.
-pub fn Session.rescue_take(mut s: Session, sample: u32, beat: f64, offset: f64, takes: Option<Takes>) -> Option<u32> {
-    if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return .None }
+/// Places recordings of one take that was cut off, for example by a crash, each on a new track, as `end_takes` would have
+/// placed them. Returns the clips. None if there is nothing in one of them, during a take, and when the project is full.
+pub fn Session.rescue_takes(mut s: Session, samples: [u32], beat: f64, offset: f64, takes: Option<Takes>) -> Vec<u32> {
+    if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return [] }
     s.begin()
-    let made: Option<u32> = if s.add_track("Rescued recording") is .Some(track) {
-        place_take(mut s, Take { audio: track, beat }, sample, offset, takes)
-    } else { .None }
-    if made.is_some() { s.commit() } else { s.cancel() }
-    made
+    let made: Vec<u32> = []
+    for i in 0..samples.len() {
+        let name = if samples.len() == 1 { "Rescued recording" } else { "Rescued recording ${i + 1}" }
+        if s.add_track(name) is .Some(track) && place_take(mut s, track, beat, samples[i], offset, takes) is .Some(id) { made.push(id) }
+    }
+    if !samples.is_empty() && made.len() == samples.len() { s.commit(); return made }
+    s.cancel()
+    []
 }

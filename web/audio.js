@@ -127,9 +127,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let opening = null
   let port = null
   let engineNode = null
-  // The input of the recorder, the track that hears it, 0 for none, and whether effects that look ahead are left out.
+  // The input of the recorder, which of its channels are heard through which tracks, and whether effects that look ahead are left out.
   let input = null
-  let hearing = 0
+  let hearing = []
   let skipping = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
@@ -221,10 +221,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
     if (target !== context) return open()
     const node = new AudioWorkletNode(target, 'bloodline-engine', {
-      // The input of the recorder, mono or stereo. The engine gets the channels as they are.
+      // The input of the recorder. The worklet gets its channels as they are.
       numberOfInputs: 1,
-      channelCount: 2,
+      channelCount: 32,
       channelCountMode: 'clamped-max',
+      channelInterpretation: 'discrete',
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
@@ -237,7 +238,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     engineNode = node
     input?.connect(node)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
-    if (hearing) port.postMessage({ type: 'hear', track: hearing })
+    if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (turning) port.postMessage(turning)
     // One that takes the place of another goes on at the same place in the song.
     if (position) port.postMessage({ type: 'seek', at: position, seq })
@@ -492,10 +493,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (engineNode) input.connect(engineNode)
     },
 
-    /** Sends the input through the effects of a track, or nowhere for 0. */
-    hear(track) {
-      hearing = track
-      if (port) return port.postMessage({ type: 'hear', track })
+    /** Sends channels of the input through the effects of tracks: `{ track, left, right }` for each, or none. */
+    hear(inputs) {
+      hearing = inputs
+      if (port) return port.postMessage({ type: 'hear', inputs })
       open().catch((error) => report(error.message))
     },
 
