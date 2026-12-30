@@ -160,6 +160,23 @@ export function warp(x, { map, semitones }, { rate, channels }) {
   })
 }
 
+/** Plays a whole sample `speed` times as fast and `semitones` higher, with as many channels. See `bl_stretch`. */
+export function stretch(x, { speed, semitones }, { rate, channels }) {
+  const mono = channels.length === 1
+  return lend(x, [channels[0], mono ? new Float32Array(0) : channels[1]], (left, frames, right, other) => {
+    const run = (outL, lengthL, outR, lengthR) => x.bl_stretch(rate, speed, semitones, left, frames, right, other, outL, lengthL, outR, lengthR) >>> 0
+    const need = run(0, 0, 0, 0)
+    if (!need) throw Error('its tempo or pitch is beyond what Bloodline can do')
+    const ptrs = channels.map(() => alloc(x, need * 4))
+    if (run(ptrs[0], need, ptrs[1] ?? 0, mono ? 0 : need) !== need) throw Error('it could not be stretched')
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
+  })
+}
+
 /** Synthesises one of the demo song's loops, as two channels. Takes up to a second. */
 /** The tempo in beats per minute, or 0 if there is no clear one. */
 export function recogniseTempo(x, channels, rate) {

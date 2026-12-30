@@ -290,6 +290,7 @@ priv fn draw_voice(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let titles = if sampler { ["", "", "", "Pitch and output", "Amplitude"] }
         else { ["Oscillators", "Filter", "Filter envelope", "Amplitude", "Modulation and output"] }
     let shown = instrument_indices(m, d, x)
+    let heard = m.heard(x)
     v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("fields", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             v.stack("titles", ui.Box { h: px(26.0) }) { mut v =>
@@ -302,9 +303,9 @@ priv fn draw_voice(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             }
             for row in 0..shown.len() / 5 { v.row_at("row", row, ui.Box { h: px(voice_row(m)), gap: CELL_GAP.to_f32() }) { mut v =>
                 for i in row * 5..row * 5 + 5 {
-                    if shown[i].to_u64() < x.params.len() { draw_setting(mut v, m, x, shown[i], i) }
+                    if shown[i].to_u64() < x.params.len() { draw_setting(mut v, m, heard, shown[i], i) }
                     else { v.stack_at("blank", i, ui.Box { w: px(w), h: .Fill }) { mut v =>
-                        if !sampler && i == 21 { filter_sketch(mut v, x, w, voice_row(m) * 2.0 - 6.0) }
+                        if !sampler && i == 21 { filter_sketch(mut v, heard, w, voice_row(m) * 2.0 - 6.0) }
                     } }
                 }
             } }
@@ -361,6 +362,7 @@ priv fn select_layer(mut m: Model, layer: u32) {
 // while typing or pressing an arrow needs one for the whole window.
 priv fn write_setting(mut m: Model, id: u32, index: u32, value: f64) -> bool {
     if !value.is_finite() { return false }
+    if m.refuse_led(m.setting_control(id, index)) { return true }
     let .Some(dev) = m.song.device(id) else { return false }
     if dev.kind != catalog.SAMPLER || index < catalog.SAMPLER_START || index > catalog.SAMPLER_CROSSFADE {
         return m.song.set_device_param(id, index, value)

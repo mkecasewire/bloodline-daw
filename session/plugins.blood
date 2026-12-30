@@ -181,7 +181,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         t.lanes = move lanes
         alone.tracks = [t]
         prune_lanes(mut alone)
-        return write_plan(alone, s.lists, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, 0, mut out)
+        return write_plan(alone, s.lists, s.stretches, [Render { device: id, sample: FIRST_RENDER, seconds }], 1.0, true, Take {}, mut out)
     }
     if kind_of(s.p, track) == .Some(TRACK) {
         // An instrument in front of the plugin is the first of these devices, which is all the plan asks for.
@@ -190,7 +190,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks = [t]
         alone.clips = [c.clone() for c in s.p.clips if c.track == track]
         prune_lanes(mut alone)
-        return write_plan(alone, s.lists, [], 1.0, true, 0, mut out)
+        return write_plan(alone, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
     }
     // The sounds of plugins before it are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in s.renders if !has([d.id for d in chain], r.device)]
@@ -220,7 +220,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })
     }
     prune_lanes(mut alone)
-    write_plan(alone, s.lists, renders, 1.0, true, s.recording() ?? 0, mut out)
+    write_plan(alone, s.lists, s.stretches, renders, 1.0, true, s.take ?? Take {}, mut out)
 }
 
 priv fn plain_track(id: u32, kind: u32, move effects: Vec<Device>) -> Track {

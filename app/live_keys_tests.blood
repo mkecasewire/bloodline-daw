@@ -1,0 +1,155 @@
+/// Records made-up notes, with the test in the place of the host.
+namespace app;
+
+// An armed synth track "Keys", with the count-in just over. The song is at 120 or `bpm`.
+priv fn keyed(bpm: f64) -> (Rig, u32) {
+    let r = Rig.empty()
+    assert r.m.song.set_bpm(bpm)
+    r.click_on(0, "Keyboard: play an instrument")
+    r.click_on(0, "Add a synth")
+    let id = r.m.live_track()
+    r.click_on(0, "R")
+    assert r.m.rec.keys == .Some(id) && r.m.rec.open && r.m.rec.armed.is_none()
+    r.m.effects.clear()
+    (r, id)
+}
+
+// Moves time on by seconds in steps, as frames do.
+priv fn pass(mut r: Rig, seconds: f64) { r.m.tick(r.m.clock.now + (seconds * 1000000000.0).to_u64()) }
+
+priv fn seconds_in(r: Rig, beat: f64) -> f64 { session.beats_to_seconds(beat, r.m.bpm()) }
+
+priv fn run_from(mut r: Rig, beat: f64) {
+    r.m.marker = beat
+    r.m.record()
+    assert r.m.rec.stage is .CountIn && r.m.effects[r.m.effects.len() - 1].0 == 9
+    r.m.effects.clear()
+}
+
+priv fn begin_song(mut r: Rig) { r.m.transport(seconds_in(r, r.m.rec.from) + 0.000001, true) }
+
+// The clips of a track as start+length and then start:length:pitch of each note, in beats.
+priv fn sheet(r: Rig, track: u32) -> str {
+    let out: Vec<str> = []
+    for c in r.m.song.project().clips {
+        if c.track != track { continue }
+        out.push("${short_number(c.start, 2)}+${short_number(c.end(r.m.bpm()) - c.start, 2)}")
+        for n in r.m.song.clip_notes(c.id) ?? [] { out.push("${short_number(n.start, 2)}:${short_number(n.length, 1)}:${n.pitch}") }
+    }
+    std.text.join(out, " ")
+}
+
+test "chords land where they were heard at two tempos, held keys end with the take, and it is one undo step" {
+    for bpm in [120.0f64, 90.0] {
+        let (r, id) = keyed(bpm)
+        let before = r.m.song.save()
+        run_from(mut r, 4.0)
+        let beat = 60.0 / bpm
+        // In the count-in: one much too early, one meant for the first beat, one held into it.
+        assert r.m.take_note(-3.0 * beat, 40, 0.5, true) && r.m.take_note(-2.0 * beat, 40, 0.5, false)
+        assert r.m.take_note(-0.25 * beat, 60, 0.5, true)
+        begin_song(mut r)
+        assert r.m.live_track() == id
+        assert r.m.take_note(0.7 * beat, 60, 0.0, false)
+        for key in [64u32, 67] { assert r.m.take_note(1.3 * beat, key, 0.8, true) }
+        assert r.m.take_note(2.3 * beat, 64, 0.0, false)
+        r.redraw()
+        pass(mut r, 3.0 * beat)
+        r.redraw()
+        r.m.record()
+        assert !r.m.taking() && r.m.effects[r.m.effects.len() - 1] == (2, 0.0)
+        assert sheet(r, id) == "4+4 0:0.7:60 1.3:1:64 1.3:1.7:67"
+        assert r.m.picked.len() == 1 && r.m.track == .Some(id)
+        assert r.m.song.undo() && r.m.song.save() == before
+    }
+}
+
+test "a loop keeps its last round with notes, and a hand early for the next round counts there" {
+    let (r, id) = keyed(120.0)
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    assert r.m.take_note(0.5, 50, 0.5, true) && r.m.take_note(0.75, 50, 0.5, false)
+    // Beat 3.95 and beat 5 of the take, then a long note over the end of the round.
+    assert r.m.take_note(1.975, 60, 0.5, true) && r.m.take_note(2.275, 60, 0.5, false)
+    assert r.m.take_note(2.5, 62, 0.5, true)
+    assert r.m.take_note(3.5, 64, 0.5, true) && r.m.take_note(4.5, 64, 0.5, false)
+    for _ in 0..9 { pass(mut r, 0.5) }
+    r.redraw()
+    r.m.record()
+    assert sheet(r, id) == "0+4 0:0.6:60 1:3:62 3:1:64"
+    let p = r.m.song.project()
+    assert p.loop_on && p.loop_end == 4.0
+}
+
+test "on the grid moves the starts, and the choice is off at first" {
+    let (r, id) = keyed(120.0)
+    assert !r.m.rec.on_grid
+    r.redraw()
+    r.click_on(0, "On the grid")
+    assert r.m.rec.on_grid
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    let step = if r.m.step() > 0.0 { r.m.step() } else { 0.25 }
+    assert r.m.take_note(seconds_in(r, step * 1.2), 60, 0.5, true) && r.m.take_note(seconds_in(r, step * 2.2), 60, 0.5, false)
+    pass(mut r, seconds_in(r, step * 3.0))
+    r.m.record()
+    assert r.m.song.project().clips.len() == 1
+    let .Some(kept) = r.m.song.clip_notes(r.m.picked[0]) else { return }
+    let n = kept[0]
+    assert n.start == step && (n.length - step).abs() < 0.000001 && r.m.song.track(id).is_some()
+}
+
+test "stopping in the count-in or without notes makes no clip, and disarming needs no host" {
+    let (r, id) = keyed(120.0)
+    let before = r.m.song.save()
+    run_from(mut r, 0.0)
+    assert r.m.take_note(-0.1, 60, 0.5, true)
+    r.key(0, 27.0)
+    assert !r.m.taking() && r.m.song.save() == before
+    run_from(mut r, 0.0)
+    begin_song(mut r)
+    pass(mut r, 1.0)
+    r.m.record()
+    assert !r.m.taking() && r.m.song.save() == before && r.m.notice == "No notes were played."
+    r.m.effects.clear()
+    assert !r.m.take_note(0.5, 60, 0.5, true)
+    r.m.arm(id)
+    assert r.m.rec.keys.is_none() && !r.m.rec.open && r.m.effects.is_empty()
+}
+
+test "audio and notes are recorded together and undone together, and the notes stay if the audio fails" {
+    for good in [true, false] {
+        let (r, keys) = keyed(120.0)
+        let voice = r.m.song.add_track("Voice") ?? 0
+        r.m.arm(voice)
+        r.m.input_state(INPUT_OPEN)
+        assert r.m.rec.keys == .Some(keys) && r.m.rec.armed == .Some(voice)
+        r.m.effects.clear()
+        r.redraw()
+        r.m.marker = 0.0
+        r.m.record()
+        assert [x.0 for x in r.m.effects] == [86, 171, 9] && r.m.effects[1].1 == 1.0
+        begin_song(mut r)
+        assert r.m.take_note(0.5, 60, 0.5, true)
+        pass(mut r, 1.0)
+        r.redraw()
+        r.m.record()
+        assert r.m.rec.stage is .Saving && !r.m.take_note(1.0, 62, 0.5, true)
+        let id = if good { sample(mut r.m, "take", 1.0) } else { 0 }
+        assert r.m.take(id, 0.0, 0.0, 1) == good && !r.m.taking()
+        assert sheet(r, keys) == "0+4 1:1:60"
+        assert r.m.song.project().clips.len() == if good { 2 } else { 1 }
+        assert r.m.song.undo() && r.m.song.project().clips.is_empty() && r.m.song.project().tracks.len() == 2
+    }
+}
+
+test "the export for played notes refuses damaged input" {
+    let (r, _) = keyed(120.0)
+    assert !r.m.take_note(0.0, 60, 0.5, true)
+    run_from(mut r, 0.0)
+    assert !r.m.take_note(std.f64.NAN, 60, 0.5, true) && !r.m.take_note(1.0e300, 60, 0.5, true)
+    assert !r.m.take_note(0.0, 128, 0.5, true) && !r.m.take_note(0.0, 60, std.f64.NAN, true) && !r.m.take_note(0.0, 60, 2.0, true)
+    r.m.transport(1.0e300, true)
+    assert !app_take_note(0, 0.0, 60, 0.5, true)
+}
