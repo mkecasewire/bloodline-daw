@@ -234,6 +234,11 @@ Groups, sends and keys together may not go round in a circle (code 8).
   becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
   the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
+- `copy_effects` takes several effects with their lanes out of a song, and `paste_effects` and `move_effects` place all or none.
+  In another chain they get new ids, because the sound made for a plugin belongs to its id. One that would hear itself lets go of
+  the track it follows; `Placed.cut_off` counts them.
+- `switch_settings` swaps the settings of a device with those that wait in `Project.others` (A and B). That is no undo step: the
+  steps with the same settings switch along. `others` is part of undo, but `encoded` leaves it out of files and `load` ignores it.
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.

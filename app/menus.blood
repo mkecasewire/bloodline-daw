@@ -72,6 +72,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
+        .Effect { x, y } => effect_menu(mut v, m, x, y)
         .AddEffect => {
             // Effects on notes have a column of their own, so that the menu fits a small window.
             let columns = if m.note_kinds() > 0 { 2.0 } else { 1.0 }

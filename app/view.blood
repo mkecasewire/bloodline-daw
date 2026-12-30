@@ -67,6 +67,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
             return
         }
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
+        draw_effect_goal(mut v, m)
         if m.mixer {
             if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(SIGNAL)) }
             return
@@ -167,7 +168,7 @@ pub fn status_text(m: Model) -> str {
         .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
         .Strip { .. } => "Click to select the track. Double-click to rename, right-click for more."
         .Fader { .. } => "Drag to change. Double-click to reset. Click the number to type it."
-        .Device { .. } => "Drag a name to reorder. Delete removes the effect."
+        .Device { .. } => "Drag a name to reorder or onto a track, with Ctrl to copy. Right-click for more."
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }

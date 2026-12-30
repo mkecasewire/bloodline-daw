@@ -23,7 +23,7 @@ pub enum Reach { Song, Fields, Page }
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, AutoRange, AutoLane }
 
 /// What the search finds.
 @derive(Eq)
@@ -306,6 +306,12 @@ priv fn track_commands(m: Model) -> Vec<Command> {
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
+        Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
+        Command { name: "Paste effects", msg: .Chain { msg: .Paste } },
+        Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
+        Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -347,6 +353,8 @@ pub fn missing(m: Model, needs: Need) -> str {
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
+        .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")

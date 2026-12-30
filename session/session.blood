@@ -149,6 +149,9 @@ pub struct Project {
     /// The pitches of the keys; none for equal temperament.
     @std.Json(omit_empty)
     pub tuning: Option<Tuning> = .None
+    // The settings that wait behind devices; see compare.blood. Never in a file.
+    @std.Json(omit_empty)
+    priv others: Vec<Other> = []
     /// How often `new_throw` was used. Notes that play by chance depend on it.
     pub throws: u32 = 0
     /// The video that the song is written for.
@@ -401,6 +404,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     prune_lanes(mut s.p)
+    prune_others(mut s.p)
     fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
@@ -448,6 +452,7 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
+    for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
     p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
 }
 

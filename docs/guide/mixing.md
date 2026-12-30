@@ -120,6 +120,28 @@ Hold **Alt** and use the arrows to move the selected effect. **Delete**
 removes it. In a short window the mixer hides the effects list.
 Use **FX** in the arrangement to reach it.
 
+## Use an effect on another track
+
+Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Hold **Ctrl** when you let go to copy it instead.
+
+Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
+**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
+To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+
+Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
+goes back to its own sound, and the line at the bottom says so.
+
+## Compare two settings
+
+Every effect and instrument has two settings, **A** and **B**, at the top right of its panel. Press **B** for a second
+one, which begins as a copy, and change it. Then switch between them while the song plays. **Copy B to A** makes them the
+same again. Switching is no undo step. Settings that are automated follow their lane in both.
+
+Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
+**Reset settings** brings back the settings that the effect or instrument began with.
+
 ## Choose a built-in effect
 
 | Effect | What to try |

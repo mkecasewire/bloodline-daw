@@ -100,7 +100,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
-    let project = f.project.clone()
+    let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
