@@ -1,0 +1,99 @@
+/// Local parameter indices. The device kind will be assigned when the engine connects it.
+namespace granular
+
+/// Position in the active region.
+pub const POSITION: u32 = 0
+/// Scan speed, independent of pitch.
+pub const SPEED: u32 = 1
+/// Wrap the scan head between the loop points.
+pub const LOOP: u32 = 2
+/// Start of the loop, as a fraction of the sample.
+pub const LOOP_START: u32 = 3
+/// End of the loop, as a fraction of the sample.
+pub const LOOP_END: u32 = 4
+/// Play the individual grains backwards.
+pub const REVERSE: u32 = 5
+/// Duration of a grain in milliseconds.
+pub const LENGTH: u32 = 6
+/// Target simultaneous grains per key, subject to the global budget.
+pub const DENSITY: u32 = 7
+/// Fraction of the window used by each smooth edge.
+pub const EDGE: u32 = 8
+/// Random displacement as a fraction of the region.
+pub const POSITION_SPREAD: u32 = 9
+/// Maximum random pitch shift in cents.
+pub const PITCH_SPREAD: u32 = 10
+/// Random displacement of the next launch as a fraction of the interval.
+pub const TIME_SPREAD: u32 = 11
+/// Maximum random reduction of a grain's level.
+pub const LEVEL_SPREAD: u32 = 12
+/// Width of the stereo field.
+pub const PAN_SPREAD: u32 = 13
+/// MIDI key that plays the sample at its recorded pitch.
+pub const ROOT: u32 = 14
+/// Fine tuning in cents.
+pub const TUNE: u32 = 15
+/// Time to rise to full level, in seconds.
+pub const ATTACK: u32 = 16
+/// Time to fall to sustain, in seconds.
+pub const DECAY: u32 = 17
+/// Level held until release.
+pub const SUSTAIN: u32 = 18
+/// Time to fall to silence, in seconds.
+pub const RELEASE: u32 = 19
+/// Low-pass corner in Hz, zero to bypass.
+pub const CUTOFF: u32 = 20
+/// Overall gain.
+pub const LEVEL: u32 = 21
+/// Reproducible sequence for the random spreads.
+pub const SEED: u32 = 22
+
+/// A parameter in index order, as in catalog.
+pub struct Param {
+    pub name: str
+    pub unit: str = ""
+    pub min: f64 = 0.0
+    pub max: f64 = 1.0
+    pub default: f64 = 0.0
+    pub whole: bool = false
+}
+
+priv const PARAMS: [Param; 23] = [
+    Param { name: "Position" },
+    Param { name: "Speed", min: -4.0, max: 4.0, default: 1.0 },
+    Param { name: "Loop", whole: true, default: 1.0 },
+    Param { name: "Loop start" },
+    Param { name: "Loop end", default: 1.0 },
+    Param { name: "Reverse", whole: true },
+    Param { name: "Length", unit: "ms", min: 5.0, max: 500.0, default: 100.0 },
+    Param { name: "Grains", min: 1.0, max: 64.0, default: 8.0, whole: true },
+    Param { name: "Edge", min: 0.05, max: 0.5, default: 0.25 },
+    Param { name: "Position spread" },
+    Param { name: "Pitch spread", unit: "cents", max: 1200.0 },
+    Param { name: "Time spread" },
+    Param { name: "Level spread" },
+    Param { name: "Pan spread" },
+    Param { name: "Root", max: 127.0, default: 60.0, whole: true },
+    Param { name: "Tune", unit: "cents", min: -100.0, max: 100.0 },
+    Param { name: "Attack", unit: "s", min: 0.001, max: 5.0, default: 0.01 },
+    Param { name: "Decay", unit: "s", min: 0.001, max: 5.0, default: 0.2 },
+    Param { name: "Sustain", default: 1.0 },
+    Param { name: "Release", unit: "s", min: 0.005, max: 8.0, default: 0.15 },
+    Param { name: "Cutoff", unit: "Hz", max: 20_000.0 },
+    Param { name: "Level", default: 0.4 },
+    Param { name: "Seed", max: 4294967295.0, default: 42.0, whole: true },
+]
+
+/// Whether a setting can be applied.
+pub fn Param.accepts(p: Param, value: f64) -> bool {
+    value >= p.min && value <= p.max && (!p.whole || value == std.f64.floor(value))
+}
+
+/// One parameter, or none for an unknown index.
+pub fn param(index: u32) -> Option<Param> {
+    if index.to_u64() >= PARAMS.len() { return .None }
+    .Some(PARAMS[index.to_u64()].clone())
+}
+
+/// All controls, for building the interface outside the audio thread.
+pub fn params() -> Vec<Param> { PARAMS.to_vec() }

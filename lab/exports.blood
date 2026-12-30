@@ -1,0 +1,97 @@
+/// The `lab_*` WebAssembly exports. A job is opened, run in pieces, read and closed.
+namespace lab
+
+/// Starts one part of a pattern: 0 drums, 1 chords, 2 bass, 3 melody. Modes are major, minor, dorian and mixolydian.
+/// 0 if a setting is out of range or the audio would be too long.
+@export("lab_part")
+pub fn lab_part(part: u32, style: u32, mode: u32, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32,
+    bpm: f64, rate: f64) -> u64 {
+    if mode > 3 || tonic > 11 { return 0 }
+    let .Some(groove) = patterns.style(style) else { return 0 }
+    let modes = [patterns.Mode.Major, patterns.Mode.Minor, patterns.Mode.Dorian, patterns.Mode.Mixolydian]
+    let settings = patterns.Settings { style, mode: modes[mode.to_u64()], tonic: tonic.to_i32(), bars, density, complexity }
+    let .Some(p) = patterns.generate(settings, seed.to_u64()) else { return 0 }
+    let beats = bars.to_f64() * groove.numerator.to_f64() * 4.0 / groove.denominator.to_f64()
+    let timing = Timing { rate, bpm, beats }
+    let job = match part {
+        0 => drum_job(p.drums, timing)
+        1 => synth_job(p.chords, timing, preset_values(4))
+        2 => synth_job(p.bass, timing, preset_values(0))
+        3 => {
+            let lead = preset_values(2)
+            // On its own the preset is far quieter than the other parts.
+            lead[synth.SYNTH_LEVEL.to_u64()] = 0.3
+            synth_job(p.melody, timing, lead)
+        }
+        _ => Option<Job>.None
+    }
+    keep(move job)
+}
+
+/// Starts any notes: start, length, pitch and velocity (0 to 1) for each, in quarter notes. The sound is a value for each
+/// synth parameter, or the numbered preset if `settings` is empty. 0 if anything is out of range.
+@export("lab_notes")
+pub fn lab_notes(notes: [f64], preset: u32, settings: [f64], beats: f64, bpm: f64, rate: f64) -> u64 {
+    if notes.len() % 4 != 0 || notes.len() / 4 > MAX_NOTES { return 0 }
+    let list: Vec<patterns.Note> = Vec.with_capacity(notes.len() / 4)
+    for i in 0..notes.len() / 4 {
+        let pitch = notes[i * 4 + 2]
+        if !(pitch >= 0.0 && pitch <= 127.0) { return 0 }
+        list.push(patterns.Note { start: notes[i * 4], length: notes[i * 4 + 1], pitch: pitch.to_i32(), velocity: notes[i * 4 + 3] })
+    }
+    let timing = Timing { rate, bpm, beats }
+    keep(if settings.is_empty() { synth_job(list, timing, preset_values(preset)) } else { synth_job(list, timing, settings) })
+}
+
+/// A preset's settings, empty for an unknown one.
+priv fn preset_values(index: u32) -> Vec<f64> {
+    let values: Vec<f64> = []
+    let .Some(p) = synth.preset(index) else { return values }
+    for v in p.values { values.push(v) }
+    values
+}
+
+priv fn keep(move job: Option<Job>) -> u64 {
+    match move job {
+        .Some(j) => std.hot.box_new<Job>(move j)
+        .None => 0
+    }
+}
+
+/// Makes up to `frames` more frames. The part done, 1 when the audio can be read, or -1 for a bad handle.
+@export("lab_run")
+pub fn lab_run(handle: u64, frames: u32) -> f64 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return -1.0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    j.run(frames)
+}
+
+/// The length in frames. Writes the finished audio if both slices have this length.
+@export("lab_read")
+pub fn lab_read(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(handle) else { return 0 }
+    defer { std.hot.box_put<Job>(handle, move j) }
+    let n = j.left.len()
+    if j.ready() && left.len() == n && right.len() == n {
+        for i in 0..n {
+            left[i] = j.left[i]
+            right[i] = j.right[i]
+        }
+    }
+    n.to_u32()
+}
+
+/// Forgets a job, finished or not.
+@export("lab_close")
+pub fn lab_close(handle: u64) -> bool { std.hot.try_box_drop<Job>(handle) }
+
+/// The bytes in a style's name, 0 past the last style. Writes them if `out` holds them.
+@export("lab_style")
+pub fn lab_style(index: u32, mut out: [u8]) -> u32 {
+    let .Some(s) = patterns.style(index) else { return 0 }
+    let n = s.name.len()
+    if out.len() >= n {
+        for i in 0..n { out[i] = s.name.byte(i) }
+    }
+    n.to_u32()
+}
