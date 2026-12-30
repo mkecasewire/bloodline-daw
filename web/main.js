@@ -190,6 +190,7 @@ const EFFECT = {
   takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
+  fingers: 232,
   storeSounds: 175,
   soundFile: 176,
 }
@@ -197,6 +198,9 @@ const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
+// How the fingers of MIDI keyboards are told apart, and what `setFingers` calls it.
+const FINGERS_KEY = 'midiFingers'
+const FINGER_MODES = ['auto', 'on', 'off']
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -1298,6 +1302,9 @@ function perform(effect, argument) {
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.fingers:
+      settings.set(FINGERS_KEY, argument)
+      return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.news:
@@ -1454,6 +1461,8 @@ async function useMidi() {
 
 /** Uses MIDI keyboards again after a reload, if that needs no question. */
 async function resumeMidi() {
+  const fingers = settings.get(FINGERS_KEY)
+  if (fingers && ui.exports.app_finger_mode(ui.handle, fingers)) livePlay.setFingers(FINGER_MODES[fingers])
   if (!settings.get(MIDI_KEY)) return
   const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
   if (answer?.state === 'granted') await livePlay.useMidi()

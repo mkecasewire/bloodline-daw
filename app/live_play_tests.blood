@@ -54,5 +54,23 @@ test "the exports for playing refuse damaged input" {
     assert !app_live_keys(h, 10, 0.5) && !app_live_keys(h, -2, 0.5) && !app_live_keys(h, 5, std.f64.NAN)
     assert app_live_note(h, 127, true) && !app_live_note(h, 128, true) && !app_live_note(0, 1, true)
     assert app_live_midi(h, std.bytes.of_str("Keys\nPads")) && !app_live_midi(h, [255u8]) && !app_live_midi(0, [])
+    assert app_finger_mode(h, 2) && !app_finger_mode(h, 3) && !app_finger_mode(0, 1)
     let _ = close_surface(h)
+}
+
+test "how fingers are told apart is chosen in the panel, which says when an instrument bends all notes together" {
+    let r = Rig.empty()
+    r.click_on(0, "Keyboard: play an instrument")
+    r.click_on(0, "Add a synth")
+    r.m.live_play.midi = true
+    r.redraw()
+    r.m.effects.clear()
+    r.click_on(0, "Always")
+    assert r.m.effects == [(232, 1.0)] && r.m.live_play.fingers == 1
+    assert r.m.fingers_h() == 28.0
+    assert r.m.song.set_instrument(r.m.live_track(), catalog.DRUMS).is_some()
+    assert r.m.fingers_h() == 46.0
+    r.redraw()
+    r.click_on(0, "Never")
+    assert r.m.fingers_h() == 28.0
 }

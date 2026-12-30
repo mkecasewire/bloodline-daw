@@ -4,7 +4,7 @@ namespace app;
 priv const USE_KEYS: u32 = 169
 priv const USE_MIDI: u32 = 170
 
-priv const PLAY_W: f64 = 420.0
+pub const PLAY_W: f64 = 420.0
 priv const PLAY_H: f64 = 176.0
 priv const KEY_W: f64 = 34.0
 priv const KEY_H: f64 = 72.0
@@ -22,6 +22,8 @@ pub enum LiveMsg {
     AddSynth
     /// New recordings start their notes on the grid.
     ToggleGrid
+    /// Tells the fingers of a MIDI keyboard apart (MPE): 0 where they are found by themselves, 1 always, 2 never.
+    Fingers { mode: u32 }
 }
 
 /// What is played by hand. None of it is in the project.
@@ -33,6 +35,8 @@ pub struct LivePlay {
     /// The person has allowed MIDI keyboards, and the names of those that are connected.
     pub midi: bool = false
     pub names: Vec<str> = []
+    /// How the fingers of a MIDI keyboard are told apart; see `LiveMsg.Fingers`.
+    pub fingers: u32 = 0
     pub held: [bool; 128] = [false; 128]
 }
 
@@ -56,6 +60,7 @@ pub fn Model.on_live(mut m: Model, msg: LiveMsg) {
         .Toggle => m.use_keys(!m.live_play.on)
         .ToggleGrid => m.rec.on_grid = !m.rec.on_grid
         .UseMidi => m.ask(USE_MIDI, 0.0)
+        .Fingers { mode } => m.choose_fingers(mode)
         .AddSynth => {
             m.song.begin()
             if m.song.add_track("Synth") is .Some(id) && m.song.set_instrument(id, catalog.SYNTH).is_some() {
@@ -80,17 +85,18 @@ pub fn Model.use_keys(mut m: Model, on: bool) {
 /// Draws the panel at the bottom of the lanes. Everything around it stays in use.
 pub fn draw_live(mut v: ui.View<Msg>, m: Model) {
     if !m.live_play.on { return }
+    let play_h = PLAY_H + m.fingers_h()
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let x = std.f64.max(0.0, (m.w - PLAY_W) / 2.0)
-    let y = std.f64.max(BAR_H, m.h - STATUS_H - m.detail_h() - PLAY_H - 8.0)
+    let y = std.f64.max(BAR_H, m.h - STATUS_H - m.detail_h() - play_h - 8.0)
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("live", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(PLAY_W), h: px(PLAY_H), style: frame }) { mut v => draw_play(mut v, m, m.live_play) }
+        v.stack("box", ui.Box { w: px(PLAY_W), h: px(play_h), style: frame }) { mut v => draw_play(mut v, m, m.live_play, play_h) }
     }
 }
 
-priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
+priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay, h: f64) {
     let chosen: Option<u32> = if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(id) } else { .None }
     let sounds = m.live_track()
     let text = if chosen is .Some(id) && m.song.track(id) is .Some(t) {
@@ -107,8 +113,9 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
     if sounds != 0 { write(mut v, "C${x.octave}, loudness ${(x.velocity * 100.0 + 0.5).to_u32()}%", PLAY_W - 126.0, 14.0, 110.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
     write(mut v, "Z and X change the octave, C and V the loudness. Esc ends playing.", 16.0, PIANO_Y + KEY_H + 6.0, PLAY_W - 32.0, 14.0, DIM_TEXT, small)
     if x.midi {
+        draw_fingers(mut v, m, PIANO_Y + KEY_H + 26.0)
         let names = if x.names.is_empty() { "No MIDI keyboard is connected." } else { "MIDI: ${std.text.join(x.names, ", ")}" }
-        write(mut v, names, 16.0, PLAY_H - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
+        write(mut v, names, 16.0, h - 30.0, PLAY_W - 248.0, 14.0, TEXT, small)
     }
     if sounds == 0 {
         let pad = ui.Insets { left: PLAY_W.to_f32() - 96.0, top: 9.0, right: 0.0, bottom: 0.0 }
@@ -118,7 +125,7 @@ priv fn draw_play(mut v: ui.View<Msg>, m: Model, x: LivePlay) {
             else { button(mut v, "add", "Add a synth", .On, 80.0, 22.0, false, Msg.Live { msg: .AddSynth }) }
         }
     }
-    let pad = ui.Insets { left: 16.0, top: (PLAY_H - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
+    let pad = ui.Insets { left: 16.0, top: (h - 36.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
         if !x.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 24.0, false, Msg.Live { msg: .UseMidi }) }
         v.space()
