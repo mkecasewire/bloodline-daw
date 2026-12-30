@@ -154,6 +154,10 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Curve => m.grab_band(t.x, t.y)
         .Steps => .Steps
     }
+    if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
+        m.choose_more(id, t.shift)
+        return
+    }
     if grab is .Body { clip } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .Head { id } {
@@ -197,12 +201,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Head { id } | .Strip { id } => {
-            m.picked.clear()
-            m.range = .None
-            m.track = .Some(id)
-            m.on_track = true
-        }
+        .Head { id } | .Strip { id } => choose_track(mut m, id)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()

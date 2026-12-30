@@ -1,0 +1,104 @@
+/// Several selected tracks, and what is done to all of them as one undo step.
+namespace app;
+
+/// The tracks selected by their headers or strips, in the order of the project. Empty while clips or time are selected.
+pub fn Model.chosen_tracks(m: Model) -> Vec<u32> {
+    let .Some(one) = m.track else { return [] }
+    if !m.on_track { return [] }
+    // Everything else that chooses a track sets `track` alone, which ends a selection of several.
+    if !m.tracks_picked.contains(one) { return [one] }
+    [t.id for t in m.song.project().tracks if m.tracks_picked.contains(t.id)]
+}
+
+/// Whether a header or a strip shows as selected.
+pub fn Model.shows_chosen(m: Model, id: u32) -> bool { m.track == .Some(id) || m.chosen_tracks().contains(id) }
+
+/// The tracks that a command on one of them is meant for: the whole selection if it is part of it.
+pub fn Model.along(m: Model, id: u32) -> Vec<u32> {
+    let all = m.chosen_tracks()
+    if all.contains(id) { all } else { [id] }
+}
+
+/// A click on a header or strip with Shift, which selects all tracks from the last chosen one, or with Ctrl, which adds
+/// one or takes it out.
+pub fn Model.choose_more(mut m: Model, id: u32, through: bool) {
+    let all = m.chosen_tracks()
+    let rows = [t.id for t in m.song.project().tracks]
+    let from = if m.track is .Some(x) { rows.find_index({ y => y == x }) } else { Option<u64>.None }
+    let anchor = m.track
+    if through && from is .Some(a) && rows.find_index({ y => y == id }) is .Some(b) {
+        all = rows[std.num.min(a, b)..std.num.max(a, b) + 1].to_vec()
+    } else if all.contains(id) {
+        // One stays selected.
+        if all.len() == 1 { return }
+        all.retain { x => x != id }
+        if anchor == .Some(id) { anchor = .Some(all[all.len() - 1]) }
+    } else {
+        all.push(id)
+        anchor = .Some(id)
+    }
+    m.picked.clear()
+    m.range = .None
+    m.track = anchor
+    m.on_track = true
+    m.tracks_picked = all
+}
+
+/// Mutes or solos the track and those selected with it, all to the state that the track itself gets.
+pub fn Model.switch_tracks(mut m: Model, id: u32, solo: bool) {
+    let on = if m.song.track(id) is .Some(t) { if solo { !t.solo } else { !t.mute } } else { return }
+    m.song.begin()
+    for x in m.along(id) { let _ = if solo { m.song.set_track_solo(x, on) } else { m.song.set_track_mute(x, on) } }
+    m.song.commit()
+}
+
+/// Colours the track and those selected with it.
+pub fn Model.colour_tracks(mut m: Model, id: u32, colour: u32) {
+    m.song.begin()
+    for x in m.along(id) { let _ = m.song.set_track_colour(x, colour) }
+    m.song.commit()
+}
+
+// Whether a track is in one of these groups, at any depth.
+priv fn Model.inside(m: Model, id: u32, groups: Vec<u32>) -> bool {
+    let at = if m.song.track(id) is .Some(t) { t.group } else { 0 }
+    while m.song.track(at) is .Some(t) {
+        if groups.contains(at) { return true }
+        at = t.group
+    }
+    false
+}
+
+/// Copies several tracks and selects the copies. A group takes the tracks in it along.
+pub fn Model.duplicate_tracks(mut m: Model, all: Vec<u32>) {
+    let ids = [id for id in all if !m.inside(id, all)]
+    let made: Vec<u32> = []
+    m.song.begin()
+    for id in ids {
+        let height = m.height(id)
+        if m.song.duplicate_track(id) is .Some(copy) {
+            m.set_height(copy, height)
+            made.push(copy)
+        }
+    }
+    m.song.commit()
+    if made.len() < ids.len() { m.notice = "Not all tracks could be duplicated. The project is full." }
+    if made.is_empty() { return }
+    choose_track(mut m, made[made.len() - 1])
+    m.tracks_picked = made
+}
+
+/// Deletes several tracks. A group takes the tracks in it along.
+pub fn Model.delete_tracks(mut m: Model, ids: Vec<u32>) {
+    let before = m.song.project().tracks.len()
+    m.song.begin()
+    for id in ids {
+        // It may have gone with its group.
+        if m.song.track(id).is_none() || m.song.delete_track(id) { continue }
+        m.song.cancel()
+        if m.taking() { m.notice = stop_first("delete these tracks") }
+        return
+    }
+    m.song.commit()
+    m.notice = "Deleted ${before - m.song.project().tracks.len()} tracks. Undo brings them back."
+}

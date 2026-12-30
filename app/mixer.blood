@@ -150,7 +150,7 @@ pub fn Model.step_strip(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
 pub fn Model.add_group(mut m: Model) {
     let wanted: Vec<u32> = if m.range is .Some(r) { r.tracks.clone() }
         else if !m.picked.is_empty() { [c.track for c in m.song.project().clips if m.is_picked(c.id)] }
-        else if m.track is .Some(id) { [id] } else { [] }
+        else if m.track is .Some(id) { m.along(id) } else { [] }
     let members = [t.id for t in m.song.project().tracks if t.kind == session.TRACK && wanted.contains(t.id)]
     let n = [t.id for t in m.song.project().tracks if t.kind == session.GROUP].len() + 1
     m.song.begin()
@@ -219,7 +219,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
     let p = m.song.project()
     let t = p.tracks[ix]
     let id = t.id
-    let chosen = m.track == .Some(id)
+    let chosen = m.shows_chosen(id)
     let sends = t.kind != session.RETURN
     let hue = track_colour(t.colour)
     let bg = fill(mut v, if chosen { ROW_PICKED } else if sends { PANEL } else { MAIN })

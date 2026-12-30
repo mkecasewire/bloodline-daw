@@ -410,6 +410,8 @@ pub struct Model {
     pub track: Option<u32>
     /// The track was chosen by its header, so Delete and Duplicate act on it.
     pub on_track: bool
+    /// Several tracks chosen together, with `track` among them; read them through `chosen_tracks`.
+    pub tracks_picked: Vec<u32> = []
     pub clock: Clock
     pub taps: Taps
     pub follow: bool
@@ -521,6 +523,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.range = .None
     m.track = .None
     m.on_track = false
+    m.tracks_picked.clear()
     m.drag = .None
     m.dock = .None
     m.notes = .None
