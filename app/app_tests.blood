@@ -2,25 +2,25 @@
 namespace app;
 
 // Modifier bits of the host.
-priv const CTRL: u32 = 1
-priv const SHIFT: u32 = 2
-priv const ALT: u32 = 4
+pub const CTRL: u32 = 1
+pub const SHIFT: u32 = 2
+pub const ALT: u32 = 4
 
 // Key codes of the host for keys without a character.
 priv const HOME: f64 = 63273.0
-priv const DELETE: f64 = 63272.0
+pub const DELETE: f64 = 63272.0
 priv const LEFT: f64 = 63234.0
 
-priv struct Rig { m: Model, s: ui.web.Surface<Msg>, t: u64 }
+pub struct Rig { pub m: Model, pub s: ui.web.Surface<Msg>, pub t: u64 }
 
-priv fn Rig.empty() -> Rig {
+pub fn Rig.empty() -> Rig {
     let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
     r.send(0, 0, 0.0, 0.0)
     r
 }
 
 // Clips of 4 beats: one at beat 0 and one at 8 on the first track, one at 4 on the second. A beat is 24 pixels.
-priv fn Rig.new() -> Rig {
+pub fn Rig.new() -> Rig {
     let r = Rig.empty()
     let id = sample(mut r.m, "loop", 2.0)
     let a = r.m.song.add_track("A") ?? 0
@@ -40,38 +40,38 @@ priv fn sample(mut m: Model, name: str, seconds: f64) -> u32 {
     id
 }
 
-priv fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
+pub fn Rig.send(mut r: Rig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
     let k = if kind == 7 { 1.0 } else { 16.0 }
     r.m.tick(r.t)
     let _ = r.s.step_with(mut r.m, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw, on)
 }
 
-priv fn Rig.redraw(mut r: Rig) {
+pub fn Rig.redraw(mut r: Rig) {
     r.s.win.invalidate()
     r.send(0, 0, 0.0, 0.0)
 }
 
-priv fn Rig.press(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.press(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.send(3, mods, x, y)
     r.send(4, mods, x, y)
 }
 
-priv fn Rig.move_to(mut r: Rig, mods: u32, x: f64, y: f64) { r.send(3, mods, x, y) }
+pub fn Rig.move_to(mut r: Rig, mods: u32, x: f64, y: f64) { r.send(3, mods, x, y) }
 
-priv fn Rig.lift(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.lift(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.send(5, mods, x, y)
     // Long enough for the next press not to be a double click.
     r.t += 1000000000
     r.redraw()
 }
 
-priv fn Rig.click(mut r: Rig, mods: u32, x: f64, y: f64) {
+pub fn Rig.click(mut r: Rig, mods: u32, x: f64, y: f64) {
     r.press(mods, x, y)
     r.lift(mods, x, y)
 }
 
-priv fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+pub fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
     r.press(mods, from.0, from.1)
     // Through a point on the way, as a hand does.
     r.move_to(mods, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
@@ -80,7 +80,7 @@ priv fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
 }
 
 // Every control with this name, or all, as left, top, width and height.
-priv fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
+pub fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()
@@ -95,9 +95,9 @@ priv fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-priv fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
+pub fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
 
-priv fn Rig.key(mut r: Rig, mods: u32, code: f64) {
+pub fn Rig.key(mut r: Rig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
     r.redraw()
 }
@@ -106,7 +106,7 @@ priv fn Rig.key(mut r: Rig, mods: u32, code: f64) {
 priv fn at(beat: f64) -> f64 { TIMELINE_X + beat * 24.0 }
 priv fn strip(row: f64) -> f64 { LANES_Y + row * ROW_H + 7.0 }
 priv fn wave(row: f64) -> f64 { LANES_Y + row * ROW_H + 45.0 }
-priv fn head(row: f64) -> f64 { LANES_Y + row * ROW_H + 18.0 }
+pub fn head(row: f64) -> f64 { LANES_Y + row * ROW_H + 18.0 }
 
 // Every clip as row:start+beats, in order of row and time.
 priv fn clips(r: Rig) -> str {
@@ -141,6 +141,25 @@ test "a click on a name selects, Shift adds and takes away" {
     assert clips(r) == START && !r.m.song.in_gesture()
 }
 
+test "Ctrl+click picks clips in any order, and Ctrl+D copies them together" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(1.0), strip(0.0))
+    assert r.m.picked.len() == 3 && clips(r) == START
+    r.key(CTRL, 100.0)
+    assert r.m.picked.len() == 3 && clips(r) == "0:0+4 0:8+4 0:12+4 0:20+4 1:4+4 1:16+4"
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    // A second click takes a clip away. A drag of a clip that was not selected copies only that one.
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && !r.m.is_picked(r.m.song.project().clips[1].id)
+    r.drag(CTRL, (at(1.0), strip(0.0)), (at(17.0), strip(0.0)))
+    assert r.m.picked.len() == 1 && clips(r) == "0:0+4 0:8+4 0:16+4 1:4+4"
+}
+
 test "dragging clips" {
     // Modifier, from and to as (beat, row), and the clips afterwards.
     for (mods, from, to, want) in [
@@ -168,6 +187,62 @@ test "dragging one of several selected clips moves them all" {
     assert clips(r) == "0:8+4 0:12+4 1:16+4"
 }
 
+test "Alt and Shift on a right edge repeat only that clip and undo the whole drag" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = wave(0.0)
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    r.press(mods, at(4.0) - 2.0, y)
+    r.move_to(mods, at(14.2), y)
+    assert clips(r) == "0:0+4 0:4+4 0:8+4 0:12+2 1:4+4"
+    // Retract the preview into the clip it covered, then release the modifiers before the mouse.
+    r.move_to(0, at(10.2), y)
+    let want = "0:0+4 0:4+4 0:8+2 0:10+2 1:4+4"
+    assert clips(r) == want && r.m.picked.len() == 2
+    r.lift(0, at(10.2), y)
+    assert clips(r) == want && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "a repeat can shrink to nothing or be cancelled, and works with snapping off" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = strip(0.0)
+    let edge = at(4.0) - 2.0
+    r.m.snapping = false
+    r.press(mods, edge, y)
+    r.move_to(mods, at(7.25) - 2.0, y)
+    assert clips(r) == "0:0+4 0:4+3.25 0:8+4 1:4+4"
+    r.move_to(mods, at(3.0), y)
+    r.lift(mods, at(3.0), y)
+    assert clips(r) == START
+    r.press(mods, edge, y)
+    r.move_to(mods, at(16.0), y)
+    assert clips(r) != START
+    r.key(0, 27.0)
+    r.lift(0, at(16.0), y)
+    assert clips(r) == START && !r.m.song.in_gesture()
+}
+
+test "a repeat can scroll past the end of a short song to reach 32 bars" {
+    let r = Rig.new()
+    let mods = ALT | SHIFT
+    let y = wave(0.0)
+    r.press(mods, at(4.0) - 2.0, y)
+    r.move_to(mods, r.m.w - 5.0, y)
+    r.wait(50)
+    r.move_to(mods, r.m.w - HEADS_W - 10.0, y)
+    let x = TIMELINE_X + r.m.x_of(128.0) - 2.0
+    assert r.m.on_lanes(x, y)
+    r.move_to(mods, x, y)
+    r.lift(mods, x, y)
+    assert r.m.song.project().length() == 128.0 && r.m.picked.len() == 31
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
 test "edges trim and corners fade" {
     let r = Rig.new()
     r.drag(0, (at(4.0) - 2.0, wave(0.0)), (at(3.0) - 2.0, wave(0.0)))
@@ -179,6 +254,34 @@ test "edges trim and corners fade" {
     r.drag(0, (at(8.0) - 3.0, corner), (at(6.0) - 3.0, corner))
     let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
     assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "1"
+}
+
+test "a fade handle dragged over the edge makes a crossfade, and the menu makes one or takes it away" {
+    let r = Rig.new()
+    // Halves of the clip at 8, which meet at 10 and have sound beyond it.
+    r.m.marker = 10.0
+    r.click(0, at(9.0), strip(0.0))
+    r.key(CTRL, 101.0)
+    let corner = LANES_Y + CLIP_HEAD_H + 4.0
+    r.drag(0, (at(10.0) - 3.0, corner), (at(10.5) - 3.0, corner))
+    let made = r.m.song.crossfades()
+    assert made.len() == 1 && short_number(made[0].before, 2) == "0.25" && short_number(made[0].after, 2) == "0.25"
+    assert clips(r) == "0:0+4 0:8+2 0:10+2 1:4+4"
+    // Its handle is where it ends. Dragged back to the edge, it takes the crossfade with it.
+    r.drag(0, (at(10.5) + 3.0, corner), (at(9.8) + 3.0, corner))
+    assert r.m.song.crossfades().is_empty()
+    r.m.picked = [made[0].left, made[0].right]
+    r.send(6, 0, at(9.0), strip(0.0))
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.song.crossfades().len() == 1 && r.m.blends_picked()
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.song.crossfades().is_empty() && r.m.notice.is_empty()
+    // Two whole recordings have nothing to blend with, and it says so.
+    let other = r.m.song.add_clip(1, 1, 4.0) ?? 0
+    let first = r.m.song.neighbour(other, false) ?? 0
+    r.m.picked = [first, other]
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.notice.starts_with("There is no crossfade")
 }
 
 test "Escape takes a drag back" {
@@ -225,6 +328,32 @@ test "the loop bar moves and its ends resize it" {
     assert r.m.song.project().loop_start == 2.0 && r.m.song.project().loop_end == end + 2.0
     r.drag(0, (at(end + 2.0) - 1.0, y), (at(10.0) - 1.0, y))
     assert r.m.song.project().loop_start == 2.0 && r.m.song.project().loop_end == 10.0
+}
+
+test "with many tracks the song map paints each pixel once, and the lowest track on top" {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "loop", 2.0)
+    // Eighty tracks share 25 lines of the map. Clips of 4 beats, each track half a clip later than the one above.
+    for i in 0..80u64 {
+        let track = r.m.song.add_track("T") ?? 0
+        r.m.song.set_track_colour(track, (i % 12).to_u32())
+        for k in 0..5u64 { assert r.m.song.add_clip(track, id, (i % 4).to_f64() * 2.0 + k.to_f64() * 8.0).is_some() }
+    }
+    r.redraw()
+    let rows: Vec<(f64, f64, f64)> = []
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        let y = at[1].to_f64()
+        if at[3] == 1.0 && y >= BAR_H + 2.0 && y < BAR_H + 27.0 { rows.push((at[0].to_f64(), y, at[2].to_f64())) }
+    }
+    assert rows.len() > 50
+    for i in 0..rows.len() {
+        for k in 0..i { assert rows[i].1 != rows[k].1 || rows[i].0 >= rows[k].0 + rows[k].2 || rows[k].0 >= rows[i].0 + rows[i].2 }
+    }
+    // The last track has its line to itself wherever it plays.
+    let scale = r.m.map_zoom()
+    let last = [x for x in rows if x.1 == BAR_H + 26.0]
+    assert last.any({ x => x.0 == std.f64.round(6.0 * scale) && x.2 == std.f64.round(10.0 * scale) - std.f64.round(6.0 * scale) - 1.0 })
 }
 
 test "the song map scrolls, resizes and fits the view" {
@@ -276,9 +405,14 @@ test "the wheel scrolls, and zooms around the pointer" {
     assert !r.m.wheel(x, 10.0, 0.0, 100.0, 0) && !r.m.wheel(20.0, 10.0, 0.0, 100.0, 0)
     assert !r.m.wheel(std.f64.NAN, y, 0.0, 1.0, 0)
     for _ in 0..12 { r.m.song.add_track("more") }
-    assert r.m.wheel(x, y, 0.0, 100.0, 0) && r.m.top == 1
+    // By the pixel, and no further than the button below the tracks.
+    assert r.m.wheel(x, y, 0.0, 100.0, 0) && r.m.top == 100.0
+    assert r.m.wheel(x, y, 0.0, -30.0, 0) && r.m.row_y(1) == -4.0 && r.m.row_at(LANES_Y) == 1
+    r.redraw()
+    r.click(0, r.m.w - HEADS_W + 180.0, LANES_Y - 4.0 + 18.0)
+    assert r.m.song.project().tracks[1].mute
     r.m.wheel(x, y, 0.0, 9000.0, 0)
-    assert r.m.track_at(LANES_Y + 5.0 * ROW_H).is_some()
+    assert r.m.row_y(14) + ADD_H == r.m.lanes_h()
 }
 
 test "imported audio goes where it was dropped" {
@@ -305,25 +439,25 @@ test "the first audio sets the tempo of a project that nobody has set" {
         let id = sample(mut r.m, "loop", 2.0)
         assert r.m.song.set_sample_bpm(id, found) == (found > 0.0)
         assert r.m.import_end(id, -1.0, 0.0)
-        assert r.m.bpm() == after
+        assert r.m.bpm().start() == after
         assert r.m.notice.contains("Recognised") == (found > 0.0)
         if before != after {
             // Undo takes back the tempo and keeps the clip.
             r.key(CTRL, 122.0)
-            assert r.m.bpm() == before && r.m.song.project().clips.len() == 1
+            assert r.m.bpm().start() == before && r.m.song.project().clips.len() == 1
         }
     }
     // Later audio only says what it is, and the detail offers its tempo.
     let r = Rig.new()
     let id = sample(mut r.m, "new", 2.0)
     assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
-    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
+    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm().start() == 120.0
     r.redraw()
     // The button, then the tempo of the project and the file.
     for (name, project, file) in [("\u{00d7}2", 120.0f64, 197.0f64), ("\u{00f7}2", 120.0, 98.5), ("Use 98.5 BPM", 98.5, 98.5), ("\u{00d7}2", 197.0, 197.0), ("\u{00d7}2", 394.0, 394.0), ("\u{00d7}2", 394.0, 394.0)] {
         let (x, y, w, h) = r.control(name)
         r.click(0, x + w / 2.0, y + h / 2.0)
-        assert r.m.bpm() == project
+        assert r.m.bpm().start() == project
         assert r.m.song.sample(id) is .Some(s) && s.bpm == file
     }
     assert r.controls("Use 98.5 BPM").is_empty()
@@ -345,6 +479,114 @@ test "several files of one drop follow each other, and picked files get a track 
     assert !r.m.import_end(half, -1.0, 0.0) && r.m.song.project().tracks.is_empty()
 }
 
+priv fn Rig.group_a(mut r: Rig) {
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 3 && tracks[0].kind == session.GROUP && tracks[0].name == "Group 1"
+    assert tracks[1].name == "A" && tracks[1].group == tracks[0].id
+    assert tracks[2].name == "B" && tracks[2].group == 0
+    assert r.control("A").0 > r.control("Group 1").0
+}
+
+// The rectangles in the first row sent to the renderer, filtered by colour.
+priv fn Rig.group_shapes(r: Rig, ink: ui.Color) -> Vec<[f32; 4]> {
+    let shapes: Vec<[f32; 4]> = []
+    let bottom = LANES_Y + r.m.height(r.m.song.project().tracks[0].id)
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[1] < LANES_Y.to_f32() || rect[1] >= bottom.to_f32() { continue }
+        let colour = std.simd.f16x4.to_array(q.fill)
+        if colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { shapes.push(rect) }
+    }
+    shapes
+}
+
+test "dragging a header into a group and back out takes one undo step each" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.group_a()
+    let grouped = r.m.song.save()
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(2.0)), (x, head(0.0)))
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks[2].name == "B" && tracks[2].group == tracks[0].id
+    let both = r.m.song.save()
+    r.drag(0, (x, head(2.0)), (x, head(3.0)))
+    assert r.m.song.save() == grouped
+    for want in [both, grouped, before] {
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == want
+    }
+}
+
+test "folding a group hides its members and keeps the next track in reach" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("A menu").is_empty() && r.controls("Open Group 1").len() == 1
+    let shapes = r.group_shapes(track_colour(r.m.song.project().tracks[1].colour))
+    assert [box[0] for box in shapes if box[0].to_f64() < r.m.w - HEADS_W] == [at(0.0).to_f32(), at(8.0).to_f32()]
+    let (_, y, _, h) = r.control("B")
+    assert y == LANES_Y + FOLD_H
+    r.click(0, at(5.0), y + h / 2.0)
+    assert r.m.track == .Some(r.m.song.project().tracks[2].id)
+    r.click_on(0, "Open Group 1")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
+}
+
+test "deleting a group removes its tracks and clips while Ungroup keeps them" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click(0, r.m.w - HEADS_W + 60.0, head(0.0))
+    r.key(0, DELETE)
+    assert r.m.menu is .DeleteGroup { .. } && r.m.song.save() == before
+    r.click_on(0, "Delete all")
+    assert r.m.song.project().tracks.len() == 1 && clips(r) == "0:4+4"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Group 1 menu")
+    r.click_on(0, "Ungroup")
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[0].group == 0
+    assert clips(r) == START
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "group meters draw the group's own stereo peaks above its member" {
+    let r = Rig.new()
+    r.group_a()
+    assert r.controls("Group 1 volume").len() == 1 && r.controls("Group 1 pan").len() == 1
+    // Only the group has signal. Inspect the actual two level bars sent to the renderer.
+    r.m.meters([0.0, 0.0, 1.0, 0.25, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    let bars = r.group_shapes(rgb(METER_LEVEL))
+    assert [box[3] for box in bars] == [40.0, 20.0]
+}
+
+test "a group stays foldable at the bottom of a hundred tracks and Add a return works there" {
+    let r = Rig.empty()
+    for i in 1..=100 { assert r.m.song.add_track("T${i}").is_some() }
+    r.redraw()
+    assert r.m.wheel(r.m.w - 40.0, head(0.0), 0.0, 10000.0, 0)
+    r.redraw()
+    r.click_on(0, "T100 menu")
+    r.click_on(0, "Group")
+    assert r.m.song.project().tracks.len() == 101
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("T100 menu").is_empty() && r.controls("T99 menu").len() == 1
+    let before = r.m.song.save()
+    r.click_on(0, "Add a return")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 102 && tracks[101].kind == session.RETURN && tracks[101].name == "Return 1"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Audio track")
+    assert r.m.song.project().tracks.len() == 102 && r.m.song.project().tracks[101].kind == session.TRACK
+}
+
 test "track headers mute, solo, reorder, rename and delete" {
     let r = Rig.new()
     let left = r.m.w - HEADS_W
@@ -354,10 +596,8 @@ test "track headers mute, solo, reorder, rename and delete" {
     assert p.tracks[0].mute && !p.tracks[1].mute && p.tracks[1].solo && !p.tracks[0].solo
     r.drag(0, (left + 60.0, head(0.0)), (left + 60.0, head(1.0)))
     assert r.m.song.project().tracks[1].name == "A"
-    r.press(0, left + 60.0, head(1.0))
-    r.send(5, 0, left + 60.0, head(1.0))
-    r.press(0, left + 60.0, head(1.0))
-    r.lift(0, left + 60.0, head(1.0))
+    r.click(0, left + 60.0, head(1.0))
+    r.key(0, F2)
     assert r.m.edit.is_some()
     let change = ui.TextField {}
     change.set("Bass")
@@ -378,7 +618,7 @@ test "sliders drag, step and reset" {
     assert low > 0.0 && low < 0.2
     r.drag(0, (left + 60.0, y), (left - 500.0, y))
     assert r.m.song.project().tracks[0].gain == 0.0
-    r.drag(0, (left + 60.0, y), (left + 130.0 * UNITY, y))
+    r.drag(0, (left + 60.0, y), (left + 10.0 + 119.0 * UNITY, y))
     assert r.m.song.project().tracks[0].gain == 1.0
     r.drag(0, (left + 150.0, y), (left + 600.0, y))
     assert r.m.song.project().tracks[0].pan == 1.0
@@ -420,6 +660,36 @@ test "every shortcut does its job" {
     assert r.m.marker == 0.0
 }
 
+test "dragging the tempo up or down is one undo step and respects both limits" {
+    for (dy, want) in [(-40.0f64, 140.0f64), (40.0, 100.0), (-600.0, 400.0), (300.0, 20.0)] {
+        let r = Rig.empty()
+        let (x, y, w, h) = r.control("Tempo, beats per minute")
+        r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + dy))
+        assert r.m.bpm().start() == want
+        assert r.m.edit is .None && !r.m.song.in_gesture()
+        r.key(CTRL, 122.0)
+        assert r.m.bpm().start() == 120.0 && !r.m.song.can_undo()
+    }
+}
+
+test "clicking the tempo opens the field for typing" {
+    let r = Rig.empty()
+    r.press_button("Tempo, beats per minute")
+    assert r.m.edit is .Some(e) && e.what is .Tempo
+    assert r.m.bpm().start() == 120.0 && !r.m.song.can_undo()
+}
+
+test "Enter and Space on the focused tempo open the field without starting playback" {
+    for key in [13.0f64, 32.0] {
+        let r = Rig.empty()
+        let (x, y, w, h) = r.control("Tempo, beats per minute")
+        r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 + 20.0))
+        r.key(0, key)
+        assert r.m.edit is .Some(e) && e.what is .Tempo
+        assert !r.m.clock.playing
+    }
+}
+
 test "taps set the tempo from the time between them" {
     // Milliseconds between taps, and the tempo after them.
     let cases: Vec<(Vec<u64>, f64)> = [
@@ -444,7 +714,7 @@ test "taps set the tempo from the time between them" {
             now += gap * 1000000
             m.tap(now)
         }
-        assert m.bpm() == want
+        assert m.bpm().start() == want
     }
 }
 
@@ -455,21 +725,21 @@ test "pressing Tap counts once, and a series is one undo step" {
         r.t = 5000000000 + i * 400000000
         r.press(0, x + w / 2.0, y + h / 2.0)
         r.send(5, 0, x + w / 2.0, y + h / 2.0)
-        assert r.m.bpm() == if i == 0 { 120.0 } else { 150.0 }
+        assert r.m.bpm().start() == if i == 0 { 120.0 } else { 150.0 }
     }
     r.key(CTRL, 122.0)
-    assert r.m.bpm() == 120.0 && r.m.song.can_undo()
+    assert r.m.bpm().start() == 120.0 && r.m.song.can_undo()
     // An edit between two taps is not undone by the second.
     let now: u64 = 20000000000
     r.m.tap(now)
     r.m.tap(now + 400000000)
     assert r.m.song.add_track("C").is_some()
     r.m.tap(now + 800000000)
-    assert r.m.song.project().tracks.len() == 3 && r.m.bpm() == 150.0
+    assert r.m.song.project().tracks.len() == 3 && r.m.bpm().start() == 150.0
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
-    let widths: [f64; 8] = [830.0, 929.0, 930.0, 1119.0, 1120.0, 1239.0, 1240.0, 1440.0]
+    let widths: [f64; 16] = [830.0, 864.0, 865.0, 994.0, 995.0, 1049.0, 1050.0, 1109.0, 1110.0, 1294.0, 1295.0, 1364.0, 1365.0, 1424.0, 1425.0, 1440.0]
     for w in widths {
         for name in ["A", "A long project name that is cut off"] {
             let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
@@ -494,7 +764,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 326.0
+    let grid = r.m.w - 475.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)
@@ -513,6 +783,33 @@ test "a project with tracks is only replaced after a question" {
     assert r.m.menu == (Menu.Replace { demo: true }) && r.m.effects.is_empty()
     on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
     assert r.m.song.project().tracks.is_empty() && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+}
+
+test "a project file opens at once only when nothing would be lost" {
+    let h = open_surface(1440.0, 900.0, false)
+    app_file_ready(h)
+    assert app_effect(h) == 26 && app_effect(h) == 0
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
+    assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
+    app_file_ready(h)
+    assert app_effect(h) == 0
+    app_file_saved(h, app_revision(h))
+    app_file_ready(h)
+    assert app_effect(h) == 26
+    // A copy of an older state does not count.
+    app_file_saved(h, app_revision(h) - 1)
+    app_file_ready(h)
+    assert app_effect(h) == 0
+    app_file_ready(0)
+    app_file_saved(0, 1)
+    let _ = close_surface(h)
+
+    let r = Rig.new()
+    r.m.menu = .OpenFile
+    r.redraw()
+    r.click(0, 835.0, 390.0)
+    assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 26
 }
 
 test "the playhead runs smoothly, corrects itself and wraps in the loop" {
@@ -541,7 +838,7 @@ test "following turns the page and pauses after a scroll" {
     let r = Rig.new()
     let page = r.m.timeline_w() / r.m.zoom
     r.m.song.add_clip(r.m.song.project().tracks[0].id, 1, page + 40.0)
-    let later = session.beats_to_seconds(page + 1.0, 120.0)
+    let later = session.beats_to_seconds(page + 1.0, session.Tempo.steady(120.0))
     r.m.place(later, true)
     r.m.tick(r.t)
     assert std.f64.abs(r.m.left - page - 1.0) < 0.1
@@ -597,7 +894,7 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
 
-// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` is 250 pixels per beat there.
+// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` fills it with four beats.
 priv const DETAIL_Y: f64 = 900.0 - STATUS_H - DETAIL_H
 
 priv fn Rig.type_in(mut r: Rig, x: f64, y: f64, text: str) {
@@ -619,6 +916,8 @@ test "the clip detail shows for a selected clip when there is room" {
     r.lift(0, at(1.0), strip(0.0))
     assert r.m.detail_h() == DETAIL_H && r.m.lanes_h() == tall - DETAIL_H
     r.m.h = 720.0
+    assert r.m.detail_h() == DETAIL_H
+    r.m.h = 590.0
     assert r.m.detail_h() == 0.0
 }
 
@@ -693,11 +992,12 @@ test "the detail's handles fade, a click in it places the marker, and its button
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     let y = DETAIL_Y + 25.0
-    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 253.0, y))
-    r.drag(0, (DETAIL_X + 997.0, y), (DETAIL_X + 747.0, y))
+    let w = 1440.0 - DETAIL_X
+    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 3.0 + w / 4.0, y))
+    r.drag(0, (1437.0, y), (1437.0 - w / 4.0, y))
     let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
     assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "0.5"
-    r.click(0, DETAIL_X + 510.0, DETAIL_Y + 100.0)
+    r.click(0, DETAIL_X + w * 0.51, DETAIL_Y + 100.0)
     assert r.m.marker == 2.0 && r.m.picked.len() == 1
     r.click(0, 40.0, DETAIL_Y + 135.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
@@ -708,11 +1008,44 @@ test "the detail's handles fade, a click in it places the marker, and its button
     assert clips(r) == "0:8+4 0:12+4 1:4+4"
 }
 
+test "a clip follows the tempo from the detail, keeps its picture and shows that it waits" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    let third = FILES_W + 280.0
+    // At its own tempo it needs nothing. The song's stands in, because none was recognised in the file.
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 120.0 && !r.m.song.clip_waits(c)
+    r.m.song.set_bpm(60.0)
+    r.redraw()
+    assert clips(r) == "0:0+4 0:8+2 1:4+2"
+    assert r.m.song.clip(id) is .Some(c) && r.m.song.clip_waits(c)
+    // A fade is typed and dragged in seconds of the song, twice those of the file.
+    r.type_in(FILES_W + 60.0, DETAIL_Y + 126.0, "1")
+    assert r.m.song.clip(id) is .Some(c) && short_number(c.fade_in, 2) == "0.5" && r.m.clip_text(c, .FadeIn) == "1.00 s"
+    for (row, text, tempo, pitch, ok) in [
+        (1.0f64, "90", 90.0f64, 0.0f64, true), (1.0, "off", 0.0, 0.0, true), (1.0, "fast", 120.0, 0.0, false), (1.0, "10", 120.0, 0.0, false)
+        (1.0, "300", 120.0, 0.0, false), (2.0, "-0.5 st", 120.0, -0.5, true), (2.0, "+3", 120.0, 3.0, true), (2.0, "high", 120.0, 0.0, false),
+    ] {
+        r.m.song.begin()
+        r.type_in(third, DETAIL_Y + 36.0 + 45.0 * row, text)
+        let .Some(c) = r.m.song.clip(id) else { assert false; return }
+        assert "$text ${c.tempo} ${c.pitch} ${r.m.notice.is_empty()}" == "$text $tempo $pitch $ok"
+        r.m.song.cancel()
+        r.m.notice = ""
+        r.redraw()
+    }
+    // The song's tempo stops where the clip cannot follow.
+    assert !r.m.song.set_bpm(20.0)
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 0.0
+}
+
 test "ruler labels get finer with the zoom" {
     for (zoom, label, tick) in [(6.0f64, 8.0f64, 4.0f64), (0.05, 1024.0, 512.0), (31.25, 4.0, 1.0), (100.0, 1.0, 0.25), (800.0, 0.25, 0.25)] {
         assert ruler_steps(4, zoom) == (label, tick)
     }
-    for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, 4) == text }
+    for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, session.Meter.steady(4)) == text }
 }
 
 // A row of the audio list.
@@ -833,5 +1166,2316 @@ test "a click, a clip, a track or Escape ends the time range" {
             r.key(0, 27.0)
         }
         assert range(r) == ""
+    }
+}
+
+priv const RIGHT_BUTTON: u32 = 1 << 16
+priv const F2: f64 = 63237.0
+
+test "paste wins over clips, advances the marker and survives undo" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(CTRL, 99.0)
+    r.click(0, at(6.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+2 1:6+4"
+    assert r.m.marker == 10.0
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+2 1:6+4 1:10+4"
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:14+4"
+}
+
+test "select all and cut preserve spacing and paste makes tracks in the same undo step" {
+    let r = Rig.new()
+    r.key(CTRL, 97.0)
+    assert r.m.picked.len() == 3
+    r.key(CTRL, 120.0)
+    assert clips(r) == ""
+    r.click(0, at(2.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "1:2+4 1:10+4 2:6+4" && r.m.marker == 14.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2 && clips(r) == ""
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "cutting selected time trims edges and includes the silent end when pasting" {
+    let r = Rig.new()
+    r.drag(0, (at(2.0), wave(0.0)), (at(7.0), wave(1.0)))
+    r.key(CTRL, 120.0)
+    assert clips(r) == "0:0+2 0:8+4 1:7+1"
+    r.click(0, at(12.0), wave(0.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+2 0:8+4 0:12+2 1:7+1 1:14+3"
+    assert r.m.marker == 17.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    r.drag(0, (at(2.0), wave(0.0)), (at(7.0), wave(0.0)))
+    r.key(CTRL, 99.0)
+    r.click(0, at(12.0), wave(1.0))
+    r.key(CTRL, 118.0)
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:12+2 1:17+2" && r.m.marker == 22.0
+}
+
+test "arrows move clips in rows and grid steps without moving past zero" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let rev = r.m.song.revision()
+    r.key(0, LEFT)
+    assert clips(r) == START && r.m.song.revision() == rev && !r.m.notice.is_empty()
+    r.key(0, 63235.0)
+    r.key(SHIFT, LEFT)
+    assert clips(r) == "0:0.9+4 0:8+4 1:4+4"
+    r.m.grid = .Off
+    r.key(0, 63235.0)
+    assert clips(r) == "0:1.15+4 0:8+4 1:4+4"
+    r.key(0, 63233.0)
+    assert clips(r) == "0:8+4 1:1.15+4 1:5.15+2.85"
+    r.key(0, 63232.0)
+    assert clips(r) == "0:1.15+4 0:8+4 1:5.15+2.85"
+}
+
+test "join puts a split back together but refuses unrelated clips" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(9.0), strip(0.0))
+    r.key(CTRL, 106.0)
+    assert clips(r) == START && !r.m.notice.is_empty()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(0, at(2.0), RULER_Y + 22.0)
+    r.key(CTRL, 101.0)
+    assert r.m.picked.len() == 2
+    r.key(CTRL, 106.0)
+    assert clips(r) == START && r.m.picked.len() == 1
+    r.key(CTRL, 122.0)
+    assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+}
+
+test "F2 opens the clip name on the lane or the selected track name" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(0, F2)
+    assert r.m.edit.is_some()
+    let (_, y, _, _) = r.control("Clip name")
+    assert y >= LANES_Y && y < wave(0.0)
+    let typed = ui.TextField {}
+    typed.set("Intro")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move typed, focused: true }) }
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.song.project().clips[0].name == "Intro" && r.m.edit.is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().clips[0].name == "loop"
+    r.click(0, r.m.w - HEADS_W + 60.0, head(1.0))
+    r.key(0, F2)
+    assert !r.controls("Track name").is_empty()
+}
+
+test "a double click on a track header opens its effects, with its clip one click away" {
+    let r = Rig.new()
+    let x = r.m.w - HEADS_W + 60.0
+    // Twice, because a second double click leaves the panel open.
+    for _ in 0..2 {
+        r.press(0, x, head(0.0))
+        r.send(5, 0, x, head(0.0))
+        r.press(0, x, head(0.0))
+        r.lift(0, x, head(0.0))
+        assert r.m.edit.is_none()
+        assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[0].id
+    }
+    // The start marker lies in the second clip of the track, then in none.
+    for (marker, clip) in [(9.0f64, 1u64), (6.0f64, 0u64)] {
+        r.m.marker = marker
+        r.click(0, x, head(0.0))
+        if r.m.dock.is_none() {
+            let (fx, fy, fw, fh) = r.control("Effects of A")
+            r.click(0, fx + fw / 2.0, fy + fh / 2.0)
+        }
+        let (cx, cy, cw, ch) = r.control("Clip")
+        r.click(0, cx + cw / 2.0, cy + ch / 2.0)
+        assert r.m.dock.is_none() && r.m.detail_clip() == .Some(r.m.song.project().clips[clip].id)
+    }
+}
+
+test "right click selects the target, preserves groups and shares the keyboard menu" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    r.click(RIGHT_BUTTON, at(1.0), wave(0.0))
+    assert r.m.picked.len() == 2 && !r.controls("Copy").is_empty()
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, at(9.0), wave(0.0))
+    assert r.m.picked.len() == 1 && r.m.is_picked(r.m.song.project().clips[1].id)
+    let (x, y, w, h) = r.control("Copy")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.click(RIGHT_BUTTON, at(14.0), wave(1.0))
+    assert r.m.marker == 14.0 && r.m.picked.is_empty() && r.controls("Copy").is_empty()
+    let (px, py, pw, ph) = r.control("Paste")
+    r.click(0, px + pw / 2.0, py + ph / 2.0)
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:14+4"
+    r.key(SHIFT, 63245.0)
+    assert !r.controls("Copy").is_empty()
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, r.m.w - HEADS_W + 60.0, head(0.0))
+    assert r.m.menu is .Track { id } && id == r.m.song.project().tracks[0].id
+    assert r.m.on_track && r.m.picked.is_empty()
+}
+
+test "Repeat uses an extra copy count or the end of the song or loop in one step" {
+    for (action, want) in [
+        ("Repeat", "0:0+4 0:4+4 0:8+4 0:12+4 0:16+4 1:4+4"),
+        ("To the end of the song", "0:0+4 0:4+4 0:8+4 1:4+4"),
+        ("To the end of the loop", "0:0+4 0:4+4 0:8+4 0:12+4 1:4+4"),
+    ] {
+        let r = Rig.new()
+        r.click(RIGHT_BUTTON, at(1.0), wave(0.0))
+        r.click_on(0, "Repeat…")
+        assert r.m.menu is .Repeat && !r.controls("Extra copies").is_empty()
+        r.m.repeat_count.set("4")
+        r.redraw()
+        r.click_on(0, action)
+        assert clips(r) == want && r.m.menu is .None
+        r.key(CTRL, 122.0)
+        assert clips(r) == START
+    }
+}
+
+test "Repeat accepts a time range and rejects a bad count without changing the song" {
+    let r = Rig.new()
+    r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(0.0)))
+    for count in ["0", "-2", "1.3", "18446744073709551616"] {
+        r.key(SHIFT, 63245.0)
+        r.click_on(0, "Repeat…")
+        r.m.repeat_count.set(count)
+        r.redraw()
+        r.click_on(0, "Repeat")
+        assert clips(r) == START && !r.m.notice.is_empty()
+    }
+    r.key(SHIFT, 63245.0)
+    r.click_on(0, "Repeat…")
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+    r.key(SHIFT, 63245.0)
+    r.click_on(0, "Repeat…")
+    r.key(0, 13.0)
+    assert clips(r) == "0:0+3 0:3+2 0:8+4 1:4+4"
+    assert r.m.range.is_none() && r.m.picked.len() == 1
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "copy survives deleting the original but not opening a different project" {
+    let r = Rig.new()
+    let saved = r.m.song.save()
+    r.click(0, at(1.0), strip(0.0))
+    r.key(CTRL, 99.0)
+    assert r.m.song.save() == saved
+    r.key(0, DELETE)
+    r.click(0, at(14.0), wave(0.0))
+    r.key(CTRL, 118.0)
+    assert clips(r) == "0:8+4 0:14+4 1:4+4"
+    assert r.m.load(saved)
+    r.redraw()
+    let rev = r.m.song.revision()
+    r.key(CTRL, 118.0)
+    assert r.m.song.revision() == rev && !r.m.notice.is_empty()
+}
+
+test "a right click inside a range keeps the range and a focused slider owns Shift arrows" {
+    let r = Rig.new()
+    r.drag(0, (at(1.0), wave(0.0)), (at(6.0), wave(1.0)))
+    r.click(RIGHT_BUTTON, at(5.0), wave(1.0))
+    assert range(r) == "1-6:2" && !r.controls("Cut").is_empty()
+    r.key(0, 27.0)
+    r.click(0, at(1.0), strip(0.0))
+    r.click(0, r.m.w - HEADS_W + 186.0, LANES_Y + 53.0)
+    let before = r.m.song.project().tracks[0].pan
+    r.key(SHIFT, 63235.0)
+    assert r.m.song.project().tracks[0].pan > before && clips(r) == START
+}
+
+// Holds a drag still for some frames of 16 ms.
+pub fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
+
+// The beat under a surface x, on a quarter-note grid.
+priv fn near(r: Rig, x: f64) -> f64 { std.f64.round(r.m.beat_at(x)) }
+
+test "a drag past the edge scrolls while the pointer is still, and lands under it" {
+    let r = Rig.new()
+    let y = strip(0.0)
+    let edge = r.m.w - HEADS_W
+    r.press(0, at(1.0), y)
+    r.move_to(0, at(20.0), y)
+    r.wait(30)
+    // Over the lanes nothing scrolls.
+    assert r.m.left == 0.0 && !r.m.drag_scrolls()
+    r.move_to(0, edge + 10.0, y)
+    assert r.m.drag_scrolls()
+    r.wait(10)
+    let slow = r.m.left
+    assert slow > 0.0
+    r.move_to(0, edge + 110.0, y)
+    let from = r.m.left
+    r.wait(10)
+    assert r.m.left - from > 3.0 * slow
+    r.lift(0, edge + 110.0, y)
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    assert c.start == near(r, edge + 110.0) - 1.0 && c.start > 41.0
+    // Back again, past the left edge to the start.
+    r.m.left = c.start
+    r.redraw()
+    r.press(0, at(1.0), y)
+    r.move_to(0, at(-4.0), y)
+    r.wait(400)
+    assert r.m.left == 0.0 && !r.m.drag_scrolls()
+    r.move_to(0, at(2.0), y)
+    r.lift(0, at(2.0), y)
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    assert c.start == 1.0
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "a scrolling drag stops one screen after the song's old end" {
+    // A clip, the end of the loop and selected time.
+    for (x, y) in [(at(1.0), strip(0.0)), (at(16.0) - 1.0, RULER_Y + 5.0), (at(1.0), wave(0.0))] {
+        let r = Rig.new()
+        r.press(0, x, y)
+        r.move_to(0, r.m.w - 5.0, y)
+        r.wait(200)
+        assert r.m.left == 16.0 && !r.m.drag_scrolls()
+        r.key(0, 27.0)
+        assert clips(r) == START && r.m.song.project().loop_end == 16.0 && r.m.range.is_none()
+    }
+}
+
+// Two tracks with a clip and 20 without, on a window too low for the clip detail.
+priv fn Rig.many() -> Rig {
+    let r = Rig { m: Model.new(1440.0, 590.0), s: ui.web.Surface.open<Msg>(1440.0, 590.0, false), t: 0 }
+    let id = sample(mut r.m, "loop", 2.0)
+    for i in 0..22 {
+        let track = r.m.song.add_track("T${i}") ?? 0
+        if i < 2 { r.m.song.add_clip(track, id, 0.0) }
+    }
+    r.m.zoom = 24.0
+    r.m.grid = .Quarter
+    r.redraw()
+    r
+}
+
+test "clips, selected time and tracks take the view down with them" {
+    let low = 590.0 - STATUS_H - 10.0
+    let r = Rig.many()
+    r.press(0, at(1.0), strip(0.0))
+    r.move_to(0, at(1.0), low)
+    r.wait(20)
+    assert r.m.top > 100.0 && r.m.left == 0.0
+    r.lift(0, at(1.0), low)
+    let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    assert r.m.track_at(low) == .Some(c.track) && c.start == 0.0
+    // Selected time, to the last track.
+    let r = Rig.many()
+    r.press(0, at(8.0), wave(0.0))
+    r.move_to(0, at(9.0), low)
+    r.wait(400)
+    assert !r.m.drag_scrolls() && r.m.top == r.m.lowest()
+    r.lift(0, at(9.0), low)
+    assert range(r) == "8-9:22"
+    // A track, sideways of the lanes, and only up or down.
+    let r = Rig.many()
+    let x = r.m.w - HEADS_W + 60.0
+    r.press(0, x, head(0.0))
+    r.move_to(0, x, low)
+    r.wait(30)
+    let row = r.m.row_at(low)
+    assert r.m.left == 0.0 && row > 9
+    r.send(5, 0, x, low)
+    row = r.m.row_at(low)
+    assert r.m.song.project().tracks[row.to_u64()].name == "T0"
+}
+
+test "a file scrolls the view only once it has been over the lanes" {
+    let r = Rig.new()
+    r.m.left = 10.0
+    r.redraw()
+    let y = RULER_Y + RULER_H + 34.0 + 12.0
+    r.press(0, 60.0, y)
+    r.move_to(0, 100.0, y + 200.0)
+    r.wait(50)
+    assert r.m.left == 10.0
+    r.move_to(0, at(4.0), strip(1.0))
+    r.wait(50)
+    assert r.m.left == 10.0
+    r.move_to(0, 200.0, strip(1.0))
+    r.wait(400)
+    assert r.m.left == 0.0
+    r.move_to(0, at(12.0), strip(1.0))
+    r.lift(0, at(12.0), strip(1.0))
+    assert clips(r) == "0:0+4 0:8+4 1:4+4 1:12+4"
+}
+
+test "the host is asked for frames only while a drag scrolls" {
+    let h = open_surface(1440.0, 900.0, false)
+    let header: [u32; 32] = [0u32; 32]
+    let now: u64 = 0
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = app_import_begin(h, std.bytes.of_str("one"), 8000.0, 1, 16000)
+    assert app_import_feed(h, id, data, data) && app_import_end(h, id, TIMELINE_X.to_f32() + 48.0, 120.0)
+    // Presses the new clip, pulls it below the lanes, where there is nothing to scroll to, and then past the right edge.
+    for (kind, x, y, busy) in [
+        (0u32, 0.0f64, 0.0f64, false), (3, TIMELINE_X + 60.0, strip(0.0), false), (4, TIMELINE_X + 60.0, strip(0.0), false),
+        (3, 600.0, 860.0, false), (3, 1400.0, strip(0.0), true), (3, 600.0, strip(0.0), false),
+    ] {
+        now += 1000000000
+        assert step_surface(h, now, kind, 0, (x * 16.0).to_i32(), (y * 16.0).to_i32(), mut header) == 1
+        // The bit for "draw again now".
+        assert (header[1] & ui.web.FLAG_ANIMATING != 0) == busy
+    }
+    assert app_cursor(h) == 1 && app_cursor(0) == 0
+    assert close_surface(h) && app_cursor(h) == 0
+}
+
+// The heights of all rows.
+priv fn heights(r: Rig) -> str {
+    let out: str = ""
+    for t in r.m.song.project().tracks { out.push("${t.name}${short_number(r.m.height(t.id), 2)} ") }
+    out
+}
+
+pub fn Rig.click_on(mut r: Rig, mods: u32, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(mods, x + w / 2.0, y + h / 2.0)
+}
+
+test "a triangle folds its track, with Alt all of them, and folded rows are hit" {
+    let r = Rig.new()
+    r.click_on(0, "Fold A")
+    assert heights(r) == "A27 B66 "
+    // B begins right below. All of a folded clip moves it, and it has no fade handles.
+    r.click(0, at(5.0), LANES_Y + 27.0 + 7.0)
+    assert r.m.track == .Some(r.m.song.project().tracks[1].id) && r.m.picked.len() == 1
+    assert r.m.grab_lane(at(1.0), LANES_Y + 20.0) is .Header { .. } && r.m.grab_lane(at(0.0) + 7.0, LANES_Y + 20.0) is .Header { .. }
+    assert r.m.grab_lane(at(4.0) - 2.0, LANES_Y + 20.0) is .Edge { .. } && r.m.grab_lane(at(5.0), LANES_Y + 27.0 + 40.0) is .Body { .. }
+    r.drag(0, (at(1.0), LANES_Y + 20.0), (at(13.0), LANES_Y + 30.0))
+    assert clips(r) == "0:8+4 1:4+4 1:12+4"
+    r.click(0, at(20.0), LANES_Y + 20.0)
+    assert r.m.marker == 20.0 && r.m.track == .Some(r.m.song.project().tracks[0].id)
+    // Sliders have no room, the other controls still work.
+    assert r.controls("A volume").is_empty() && r.controls("B volume").len() == 1
+    r.click_on(0, "M")
+    assert r.m.song.project().tracks[0].mute
+    r.click_on(ALT, "Fold B")
+    assert heights(r) == "A27 B27 "
+    r.click_on(ALT, "Open A")
+    assert heights(r) == "A66 B66 " && !r.m.song.in_gesture()
+}
+
+test "the lower edge of a header changes the height, which Escape takes back" {
+    let r = Rig.new()
+    let x = r.m.w - HEADS_W + 100.0
+    // Pixels pulled, and the height: from folded to four rows.
+    for (by, want) in [(34.0f64, "A100 B66 "), (-20.0, "A46 B66 "), (-30.0, "A27 B66 "), (-300.0, "A27 B66 "), (500.0, "A264 B66 ")] {
+        let r = Rig.new()
+        let rev = r.m.song.revision()
+        r.drag(0, (x, LANES_Y + 64.0), (x, LANES_Y + 64.0 + by))
+        assert heights(r) == want && r.m.song.revision() == rev
+        // The next row follows.
+        assert r.m.track_at(LANES_Y + r.m.height(r.m.song.project().tracks[0].id) + 1.0) == .Some(r.m.song.project().tracks[1].id)
+    }
+    r.press(0, x, LANES_Y + 64.0)
+    r.move_to(0, x, LANES_Y + 90.0)
+    assert heights(r) == "A92 B66 " && r.m.cursor() == 4
+    r.key(0, 27.0)
+    assert heights(r) == "A66 B66 "
+    // A track opens to the height it was folded from.
+    r.lift(0, x, LANES_Y + 90.0)
+    r.drag(0, (x, LANES_Y + 64.0), (x, LANES_Y + 98.0))
+    r.drag(0, (x, LANES_Y + 98.0), (x, LANES_Y + 10.0))
+    assert heights(r) == "A27 B66 "
+    r.click_on(0, "Open A")
+    assert heights(r) == "A100 B66 "
+}
+
+test "heights stay with their tracks, and undo leaves them alone" {
+    let r = Rig.new()
+    let tracks = [t.id for t in r.m.song.project().tracks]
+    r.click_on(0, "Fold A")
+    r.m.set_height(tracks[1], 150.0)
+    r.redraw()
+    r.key(ALT, 116.0)
+    assert heights(r) == "A27 B150 Track 366 "
+    // B is dragged up over A, then deleted.
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, LANES_Y + 45.0), (x, LANES_Y + 5.0))
+    assert heights(r) == "B150 A27 Track 366 "
+    r.key(0, DELETE)
+    assert heights(r) == "A27 Track 366 "
+    r.key(CTRL, 122.0)
+    assert heights(r) == "B150 A27 Track 366 "
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert heights(r) == "A27 B150 "
+    on(mut r.m, .DuplicateTrack { id: tracks[1] }, ui.Cmds.new())
+    assert heights(r) == "A27 B150 B150 "
+    r.key(CTRL, 122.0)
+    r.key(ALT, 116.0)
+    assert heights(r) == "A27 B150 Track 366 "
+    on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
+    assert r.m.heights.is_empty()
+}
+
+test "a track dragged past others of another height ends under the pointer" {
+    // Heights of three tracks, which one is dragged, from and to a distance from the top, and the order.
+    for (hs, from, to, want) in [
+        ([264.0f64, 66.0, 66.0], 20.0f64, 200.0f64, "ABC"),
+        ([264.0, 66.0, 66.0], 200.0, 270.0, "BAC"),
+        ([66.0, 264.0, 66.0], 20.0, 100.0, "ABC"),
+        ([66.0, 264.0, 66.0], 20.0, 270.0, "BAC"),
+        ([66.0, 264.0, 66.0], 20.0, 390.0, "BCA"),
+        ([66.0, 264.0, 66.0], 350.0, 310.0, "ABC"),
+        ([66.0, 264.0, 66.0], 350.0, 120.0, "ACB"),
+        ([66.0, 264.0, 66.0], 350.0, 10.0, "CAB"),
+    ] {
+        let r = Rig.new()
+        r.m.song.add_track("C")
+        let tracks = [t.id for t in r.m.song.project().tracks]
+        for i in 0..3 { r.m.set_height(tracks[i], hs[i]) }
+        r.redraw()
+        let x = r.m.w - HEADS_W + 100.0
+        r.drag(0, (x, LANES_Y + from), (x, LANES_Y + to))
+        let order: str = ""
+        for t in r.m.song.project().tracks { order.push(t.name) }
+        assert order == want
+        if want != "ABC" { assert r.m.track_at(LANES_Y + to) == r.m.track }
+    }
+}
+
+test "Alt+wheel over the headers changes all heights around the pointer" {
+    let r = Rig.many()
+    let x = r.m.w - 40.0
+    r.m.wheel(x, wave(2.0), 0.0, 400.0, 0)
+    let y = wave(2.0)
+    let row = r.m.row_at(y)
+    for _ in 0..3 { assert r.m.wheel(x, y, 0.0, -100.0, 4) && r.m.row_at(y) == row }
+    assert r.m.height(1) == ROW_H * 2.0 && r.m.height(r.m.song.project().tracks[21].id) == ROW_H * 2.0
+    // Steps too small to see add up.
+    for _ in 0..100 { r.m.wheel(x, y, 0.0, -3.0, 4) }
+    assert r.m.height(r.m.song.project().tracks[0].id) == MAX_ROW_H
+    for _ in 0..20 { r.m.wheel(x, y, 0.0, 300.0, 4) }
+    for t in r.m.song.project().tracks { assert r.m.height(t.id) == FOLD_H }
+    r.redraw()
+    r.m.wheel(x, y, 0.0, -300.0, 4)
+    for t in r.m.song.project().tracks { assert r.m.height(t.id) == 2.0 * FOLD_H }
+    // Over the lanes it only scrolls.
+    r.m.wheel(at(4.0), y, 0.0, -300.0, 4)
+    assert r.m.height(r.m.song.project().tracks[0].id) == 2.0 * FOLD_H
+}
+
+test "the mouse cursor tells what a drag will do" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let left = r.m.w - HEADS_W
+    for (x, y, want) in [
+        (at(1.0), strip(0.0), 1u32), (at(4.0) - 2.0, strip(0.0), 2), (3.0 + at(0.0) + 1.0, LANES_Y + CLIP_HEAD_H + 4.0, 3),
+        (left + 100.0, LANES_Y + 63.0, 4), (left + 100.0, head(0.0), 1), (at(2.0), wave(0.0), 5), (at(20.0), wave(4.0), 5),
+        (at(6.0), RULER_Y + 22.0, 6), (at(6.0), RULER_Y + 5.0, 1), (at(16.0) - 1.0, RULER_Y + 5.0, 2), (30.0, BAR_H + 12.0, 6), (60.0, file(0.0), 1),
+        (left + 60.0, LANES_Y + 53.0, 0), (400.0, 890.0, 0),
+    ] {
+        r.move_to(0, x, y)
+        assert r.m.cursor() == want
+    }
+    // It stays while the drag leaves what it took hold of.
+    r.press(0, at(4.0) - 2.0, wave(0.0))
+    r.move_to(0, at(3.0), RULER_Y + 22.0)
+    assert r.m.cursor() == 2
+}
+
+test "a high row fills with the waveform, and is shown from its top" {
+    let r = Rig.many()
+    let tracks = [t.id for t in r.m.song.project().tracks]
+    for id in tracks { r.m.set_height(id, MAX_ROW_H) }
+    r.m.reveal_row(9)
+    r.m.clamp_view()
+    assert r.m.row_y(9) + MAX_ROW_H == r.m.lanes_h()
+    r.m.h = 400.0
+    r.m.reveal_row(9)
+    assert r.m.row_y(9) == 0.0
+    r.m.h = 700.0
+    r.m.top = 0.0
+    r.redraw()
+    assert r.m.grab_lane(at(1.0), LANES_Y + 250.0) is .Body { .. } && r.m.track_at(LANES_Y + 265.0) == .Some(tracks[1])
+}
+
+test "row positions stay invertible below the last track after folding" {
+    let r = Rig.new()
+    r.m.fold(r.m.song.project().tracks[0].id, false)
+    for i in 0..5u64 {
+        let y = LANES_Y + r.m.row_y(i)
+        assert r.m.row_at(y) == i.to_i64()
+        assert r.m.track_at(y).is_some() == (i < 2)
+    }
+}
+
+test "a Live set replaces the project once its audio is there" {
+    let clip = "<AudioClip><CurrentStart Value=\"4\" /><CurrentEnd Value=\"6\" /><Loop><LoopStart Value=\"0\" /><LoopEnd Value=\"1\" /><LoopOn Value=\"false\" /></Loop><Name Value=\"clap\" /><SampleRef><FileRef><Path Value=\"D:/kit/clap.wav\" /></FileRef><DefaultDuration Value=\"8000\" /><DefaultSampleRate Value=\"8000\" /></SampleRef></AudioClip>"
+    let track = "<AudioTrack><Name><UserName Value=\"Claps\" /></Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
+    let set = std.bytes.of_str("<Ableton><LiveSet><Tracks>$track</Tracks></LiveSet></Ableton>")
+    let r = Rig.new()
+    let before = r.m.song.revision()
+    assert !r.m.open_live("Bad", std.bytes.of_str("<x/>")) && r.m.menu is .None && r.m.notice.contains("Bad")
+    assert r.m.open_live("Song", set) && r.m.menu is .LiveSet
+    assert r.m.live_needs().contains("D:/kit/clap.wav")
+    assert !r.m.live_found([1, 1]) && r.m.live_found([1])
+    r.redraw()
+    // A wrong number of samples or an unknown one changes nothing.
+    assert !r.m.build_live([]) && !r.m.build_live([99]) && r.m.song.revision() == before
+    let id = sample(mut r.m, "clap", 1.0)
+    assert r.m.build_live([id])
+    let p = r.m.song.project()
+    assert p.name == "Song" && p.tracks.len() == 1 && p.tracks[0].name == "Claps"
+    assert p.clips.len() == 1 && p.clips[0].start == 4.0 && p.clips[0].dur == 1.0 && p.clips[0].sample == id
+    assert r.m.menu is .LeftOut && !r.m.song.can_undo()
+    if r.m.live is .Some(x) { assert x.report.came.len() == 2 && x.report.left_out.is_empty() }
+    r.redraw()
+
+    // Without the file, the track comes across empty and the file is named.
+    assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
+    assert r.m.song.project().clips.is_empty()
+    if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
+    r.redraw()
+}
+
+// Hand-written, including an unselected take and a recording that is not supplied.
+priv const REAPER_SONG: str = """
+<REAPER_PROJECT 0.1 "7.0" 0
+  TEMPO 90 6 8
+  <TRACK
+    NAME Vocals
+    ISBUS 1 1
+    VOLPAN 0.75 -0.125
+    MUTESOLO 1 0
+  >
+  <TRACK
+    NAME Lead
+    PEAKCOL 16777471
+    MUTESOLO 0 2
+    ISBUS 2 -1
+    <ITEM
+      POSITION 2
+      LENGTH 1
+      FADEIN 0 0.125
+      FADEOUT 0 0.25
+      VOLPAN 0.5 0 1 -1
+      <SOURCE WAVE
+        FILE old.wav
+      >
+      TAKE SEL
+      NAME "New take"
+      SOFFS 0.5
+      TAKEVOLPAN 0 0.75 -1
+      <SOURCE WAVE
+        FILE "Audio/lead.wav"
+      >
+    >
+  >
+  <TRACK
+    NAME Room
+    <ITEM
+      LENGTH 1
+      PLAYRATE 1.25 1 2
+      <SOURCE WAVE
+        FILE room.wav
+      >
+    >
+  >
+>
+"""
+
+test "REAPER shows the selected take and missing recording before replacing the song" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.press_button("Project menu")
+    r.press_button("Import REAPER project…")
+    assert r.m.effects[0].0 == 151
+    let data = std.bytes.of_str(REAPER_SONG)
+    assert r.m.open_reaper("Session", data) && r.m.menu is .Reaper
+    assert r.m.reaper_needs() == "[\"Audio/lead.wav\",\"room.wav\"]"
+    assert !r.m.reaper_found([1]) && r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Add recordings")
+    assert r.m.effects[1].0 == 152
+    r.press_button("Cancel")
+    assert r.m.menu is .None && !r.m.build_reaper([0, 0]) && r.m.song.save() == before
+
+    assert r.m.open_reaper("Session", data) && r.m.reaper_found([1, 0])
+    let .Some(info) = r.m.reaper else { assert false; return }
+    assert info.found == [true, false]
+    assert info.set.left_out.view_of().any { note => note.contains("Unselected takes") }
+    assert info.set.left_out.view_of().any { note => note.contains("rate") }
+    assert info.set.left_out.view_of().any { note => note.contains("pitch") }
+    r.redraw()
+    assert !r.m.build_reaper([0, 0])
+    r.press_button("Import")
+    assert r.m.effects[r.m.effects.len() - 1].0 == 153 && r.m.song.save() == before
+    assert !r.m.build_reaper([]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    assert !r.m.build_reaper([99, 0]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    let id = sample(mut r.m, "lead", 2.0)
+    assert r.m.build_reaper([id, 0])
+    let p = r.m.song.project()
+    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3
+    assert p.tracks.len() == 3 && p.clips.len() == 1
+    let group = p.tracks[0]
+    let lead = p.tracks[1]
+    assert group.kind == session.GROUP && group.name == "Vocals" && group.mute
+    assert group.gain == 0.75 && group.pan == -0.125
+    assert lead.name == "Lead" && lead.group == group.id && lead.solo && lead.colour == 0
+    assert p.tracks[2].name == "Room" && p.tracks[2].group == 0
+    let c = p.clips[0]
+    assert c.name == "New take" && c.sample == id && c.track == lead.id
+    assert c.start == 3.0 && c.dur == 1.0 && c.offset == 0.5
+    assert c.gain == 0.375 && c.fade_in == 0.125 && c.fade_out == 0.25
+}
+
+test "cancelling a REAPER import while the host decodes ignores the late result" {
+    let r = Rig.new()
+    let id = sample(mut r.m, "lead", 2.0)
+    let before = r.m.song.save()
+    assert r.m.open_reaper("Session", std.bytes.of_str(REAPER_SONG)) && r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Import")
+    assert r.controls("Import").is_empty()
+    // The host could not stage the supplied file. Only another explicit Import can replace the song.
+    assert r.m.reaper_found([0, 0]) && !r.m.build_reaper([id, 0]) && r.m.song.save() == before
+    r.redraw()
+    r.press_button("Import")
+    r.press_button("Cancel")
+    assert !r.m.build_reaper([id, 0]) && r.m.menu is .None && r.m.song.save() == before
+}
+
+test "nested REAPER folders keep their own audio separate from the group controls" {
+    let r = Rig.new()
+    let id = sample(mut r.m, "lead", 2.0)
+    let text = REAPER_SONG.replace("ISBUS 2 -1", "ISBUS 1 1").replace("NAME Room", "NAME Room\n    ISBUS 2 -2")
+    assert r.m.open_reaper("Nested", std.bytes.of_str(text))
+    assert r.m.reaper_found([1, 0])
+    r.redraw()
+    r.press_button("Import")
+    assert r.m.build_reaper([id, 0])
+    let p = r.m.song.project()
+    assert p.tracks.len() == 4 && p.clips.len() == 1
+    let folder = p.tracks[1]
+    assert folder.name == "Lead" && folder.kind == session.GROUP && folder.group == p.tracks[0].id
+    let child = p.tracks[2]
+    assert child.kind == session.TRACK && child.group == folder.id && !child.solo && child.gain == 1.0
+    assert p.clips[0].track == child.id && p.tracks[3].group == folder.id && p.tracks[3].name == "Room"
+}
+
+test "a damaged REAPER file leaves the song untouched" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    for text in ["<REAPER_PROJECT\n<TRACK", "<REAPER_PROJECT\nTEMPO nan 4 4\n>"] {
+        assert !r.m.open_reaper("Bad", std.bytes.of_str(text))
+        assert r.m.menu is .None && !r.m.notice.is_empty() && r.m.song.save() == before
+    }
+}
+
+test "Tuner closes the project menu without changing the song or interrupting playback" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.key(0, 32.0)
+    r.click_on(0, "Project menu")
+    assert r.m.effects.len() == 1 && r.m.effects[0].0 == 1
+    r.click_on(0, "Tuner")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (90, 0.0)
+    assert r.m.menu is .None && r.m.clock.playing && r.m.song.save() == before
+}
+
+test "Guide asks the host once and closes the project menu without changing the song or stopping playback" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.key(0, 32.0)
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Guide")
+    assert r.m.menu is .None && r.m.clock.playing
+    assert r.m.effects.len() == 2 && r.m.effects[0].0 == 1 && r.m.effects[1] == (136, 0.0)
+    assert r.m.song.save() == before
+}
+
+test "preferences open from the project menu, change pages and pass on what is chosen" {
+    let r = Rig.new()
+    assert r.m.set_outputs(2, 1, "Speakers\nHeadphones")
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Preferences")
+    assert r.m.menu == (Menu.Preferences { page: .Audio })
+    r.click_on(0, "Headphones")
+    r.click_on(0, "The computer's default output")
+    r.click_on(0, "Files")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert r.m.set_storage(1250000000.0, 60000000000.0, 0)
+    r.redraw()
+    r.click_on(0, "Ask the browser to keep them")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert [e.0 for e in r.m.effects] == [40, 42, 42, 40, 43] && r.m.effects[1].1 == 2.0 && r.m.effects[2].1 == 0.0
+    r.click_on(0, "Close")
+    assert r.m.menu is .None
+}
+
+test "the button at the top right opens the preferences and leaves the song alone" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    let (x, y, w, _) = r.control("Open preferences")
+    assert x + w == r.m.w - 8.0 && y < BAR_H
+    r.click_on(0, "Open preferences")
+    assert r.m.menu == (Menu.Preferences { page: .Audio })
+    assert [e.0 for e in r.m.effects] == [40]
+    r.click_on(0, "Close")
+    assert r.m.menu is .None && r.m.song.save() == before
+}
+
+test "the plugins page pairs with the companion and shows what it found" {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Preferences")
+    r.click_on(0, "Plugins")
+    assert r.m.menu == (Menu.Preferences { page: .Plugins })
+    assert r.m.set_companion(1, 0, "")
+    r.redraw()
+    r.click_on(0, "Look again")
+    assert r.m.set_companion(2, 0, "")
+    r.redraw()
+    r.click_on(0, "Show a code")
+    assert r.m.set_companion(3, 0, "")
+    r.redraw()
+    r.click_on(0, "Pair")
+    assert r.m.prefs.refused == "The code has six digits."
+    r.m.prefs.code.set("012 345")
+    r.redraw()
+    r.click_on(0, "Pair")
+    assert r.m.set_companion(3, 0, "That code is not right") && r.m.prefs.code.value.is_empty() && r.m.prefs.refused == "That code is not right"
+    assert r.m.set_companion(4, 863, "One.vst3: broken\nTwo.vst3: broken")
+    r.redraw()
+    r.click_on(0, "Look for new plugins")
+    assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
+    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 45, 46, 47] && r.m.effects[6].1 == 12345.0
+    assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
+}
+
+test "a code is exactly six digits" {
+    assert code_number("012345") == .Some(12345.0) && code_number(" 123 456 ") == .Some(123456.0)
+    for wrong in ["", "12345", "1234567", "12345a", "-12345", "1.2345"] { assert code_number(wrong) is .None }
+}
+
+test "sixteen devices fit in the smallest window" {
+    let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
+    let names = "Device 1"
+    for i in 2..17 { names = "${names}\nDevice ${i}" }
+    assert r.m.set_outputs(2, 0, names)
+    on(mut r.m, .Preferences { page: .Audio }, ui.Cmds.new())
+    r.redraw()
+    let (_, last, _, h) = r.control("Device 16")
+    let (_, close, _, high) = r.control("Close")
+    assert last + h <= close && close + high <= 620.0
+}
+
+test "device lists and storage that make no sense are refused" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.set_outputs(2, 1, "Speakers") && m.set_storage(5.0, 10.0, 1)
+    assert !m.set_outputs(3, 0, "") && !m.set_outputs(2, 2, "Speakers") && !m.set_outputs(2, 1, "")
+    assert !m.set_storage(std.f64.NAN, 1.0, 0) && !m.set_storage(1.0, std.f64.INFINITY, 0) && !m.set_storage(1.0, 1.0, 4)
+    assert m.prefs.names.len() == 1 && m.prefs.chosen == 1 && m.prefs.used == 5.0 && m.prefs.kept is .Never
+    assert size_text(2400000.0) == "2.4 MB" && size_text(1250000000.0) == "1.3 GB"
+}
+
+test "the export dialog shows only supported formats, computes exact WAV sizes and runs or stops" {
+    // Empty project refuses to open the dialog.
+    let empty = Rig.empty()
+    empty.click_on(0, "Export\u{2026}")
+    assert empty.m.menu is .None && empty.m.notice.contains("nothing to export")
+
+    let r = Rig.new()
+    r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    assert r.m.menu is .Export
+    // Initially only WAV and FLAC are shown.
+    assert r.controls("WAV").len() == 1 && r.controls("FLAC").len() == 1
+    assert r.controls("Opus").is_empty() && r.controls("AAC").is_empty()
+
+    // Default choice is whole song (12 beats = 6.0 s at 120 bpm), 24-bit WAV at 48 kHz: exact 44 + 288000 * 6 bytes.
+    let (bytes24, exact24) = r.m.export_expected_bytes()
+    assert exact24 && bytes24 == 44 + 6 * 48000 * 6
+    let (_, ey0, _, eh0) = r.control("Export")
+    let top0 = (r.m.h - 364.0) / 2.0
+    assert ey0 + eh0 <= top0 + 364.0
+
+    // Bit depth and sample rate update expected WAV size exactly.
+    r.click_on(0, "16-bit")
+    assert r.m.export_expected_bytes() == (44 + 6 * 48000 * 4, true)
+    r.click_on(0, "32-bit float")
+    assert r.m.export_expected_bytes() == (58 + 6 * 48000 * 8, true)
+    r.click_on(0, "96 kHz")
+    assert r.m.export_expected_bytes() == (58 + 6 * 96000 * 8, true)
+
+    // Switching to FLAC drops 32-bit down to 24-bit and gives an approximate estimate.
+    r.click_on(0, "FLAC")
+    assert r.m.export_effective_bits() == 24 && r.controls("32-bit float").is_empty()
+    let (flac_est, flac_exact) = r.m.export_expected_bytes()
+    assert !flac_exact && flac_est > 0 && flac_est < 6 * 96000 * 6
+
+    // Loop range shows the fold-tail toggle and uses the loop bounds.
+    r.click_on(0, "Loop")
+    assert r.controls("Fold tail to start").len() == 1 && !r.m.export_ui.fold_tail
+    let (_, ey1, _, eh1) = r.control("Export")
+    let top1 = (r.m.h - 396.0) / 2.0
+    assert ey1 + eh1 <= top1 + 396.0
+    r.click_on(0, "Fold tail to start")
+    assert r.m.export_ui.fold_tail
+    let (ls, le) = r.m.export_bounds_s()
+    assert ls == 0.0 && le == 8.0
+
+    // Browser codec availability controls Opus and AAC visibility and falls back safely.
+    r.m.set_export_formats(FORMAT_OPUS)
+    r.redraw()
+    assert r.controls("Opus").len() == 1 && r.controls("AAC").is_empty()
+    r.click_on(0, "Opus")
+    assert r.m.export_effective_rate() == 48000
+    r.click_on(0, "192 kbps")
+    assert r.m.export_ui.bitrate == 192000
+    r.m.set_export_formats(0)
+    r.redraw()
+    assert r.m.export_effective_format() is .Wav && r.controls("Opus").is_empty()
+
+    // Normalise peak choices.
+    r.click_on(0, "\u{2212}1 dB")
+    assert r.m.export_ui.normalize && r.m.export_ui.target_tenths == -10
+    r.click_on(0, "Off")
+    assert !r.m.export_ui.normalize
+
+    // Start export emits effect 5; Escape does not close while running; Stop emits effect 16.
+    r.m.effects.clear()
+    r.click_on(0, "Export")
+    assert r.m.export_ui.is_running() && r.m.effects.len() == 1 && r.m.effects[0].0 == 5
+    r.key(0, 27.0)
+    assert r.m.menu is .Export && r.m.export_ui.is_running()
+    r.m.set_export_state(1, 0.5, -200.0, -200.0, 0, "Encoding\u{2026}")
+    r.redraw()
+    r.click_on(0, "Stop")
+    assert r.m.effects.len() == 2 && r.m.effects[1].0 == 16
+
+    // Finished state reports peak, loudness and size; Escape closes once finished.
+    r.m.set_export_state(2, 1.0, -1.0, -14.2, 123456, "")
+    r.redraw()
+    assert r.m.export_ui.run is .Done && r.m.export_ui.bytes == 123456
+    r.key(0, 27.0)
+    assert r.m.menu is .None
+}
+
+test "every track on its own is a choice of the export dialog, and the format of the mix is remembered" {
+    let r = Rig.new()
+    r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
+    r.redraw()
+    r.click_on(0, "Export\u{2026}")
+    let (one, _) = r.m.export_expected_bytes()
+    r.click_on(0, "FLAC")
+    r.click_on(0, "Every track on its own")
+    // Stereo 24-bit WAV files, one for each track that is heard.
+    assert r.controls("FLAC").is_empty() && r.controls("Off").is_empty()
+    let files = r.m.export_files()
+    assert files == r.m.song.project().tracks.len() && r.m.export_expected_bytes() == (one * files, false)
+    let first = r.m.song.project().tracks[0].id
+    assert r.m.song.set_track_mute(first, true)
+    assert r.m.export_files() == files - 1
+    r.click_on(0, "Without effects")
+    r.click_on(0, "Groups too")
+    let (_, y, _, h) = r.control("Export")
+    assert y + h <= (r.m.h + 330.0) / 2.0
+    let json = r.m.export_settings_json()
+    assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
+
+    let other = Rig.new()
+    assert other.m.load_export_prefs(std.bytes.of_str(json))
+    assert other.m.export_ui.stems && other.m.export_ui.plain && other.m.export_ui.groups
+    // Choices saved before there were tracks.
+    assert other.m.load_export_prefs(std.bytes.of_str("{\"format\":\"flac\"}"))
+    assert !other.m.export_ui.stems && !other.m.export_ui.plain && !other.m.export_ui.groups
+
+    r.click_on(0, "Export")
+    r.click_on(0, "Stop")
+    assert [e.0 for e in r.m.effects] == [5, 16]
+}
+
+test "export selection uses picked clips or a time range, and remembered choices round-trip safely" {
+    let r = Rig.new()
+    // Clip 2 is at beat 4..8 (2..4 s at 120 bpm).
+    r.click(0, at(5.0), strip(1.0))
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Selection")
+    assert r.m.export_effective_range() is .Selection && r.m.export_bounds_s() == (2.0, 4.0)
+
+    // Without selection, Selection falls back to Whole song.
+    r.click_on(0, "Close")
+    r.click(0, at(20.0), wave(0.0))
+    r.click_on(0, "Export\u{2026}")
+    assert r.m.export_effective_range() is .Song
+
+    // Export wasm surface: round-trip saved preferences and refuse bad input without trapping.
+    let h = open_surface(1440.0, 900.0, false)
+    assert !app_export_load(h, std.bytes.of_str("not json"))
+    assert !app_export_load(0, std.bytes.of_str("{}"))
+    // Loading Opus before formats are known preserves it once Opus is announced, and falls back if not.
+    let prefs = std.bytes.of_str("{\"range\":\"loop\",\"format\":\"opus\",\"bits\":16,\"bitrate\":256000,\"rate\":44100,\"normalize\":true,\"target_db\":-3.0,\"fold_tail\":true}")
+    assert app_export_load(h, prefs)
+    app_export_formats(h, FORMAT_OPUS | FORMAT_AAC)
+    let empty_buf: Vec<u8> = []
+    let need = app_export_settings(h, mut empty_buf)
+    assert need > 0
+    let buf: Vec<u8> = Vec.filled(need.to_u64(), 0)
+    assert app_export_settings(h, mut buf) == need
+    let json = std.text.from_utf8_slice(buf)?
+    assert json.contains("\"format\":\"opus\"") && json.contains("\"range\":\"loop\"") && json.contains("\"fold_tail\":true")
+    assert json.contains("\"normalize\":true") && json.contains("\"bitrate\":256000")
+    // Removing Opus support falls back to WAV cleanly.
+    app_export_formats(h, FORMAT_AAC)
+    let need2 = app_export_settings(h, mut empty_buf)
+    let buf2: Vec<u8> = Vec.filled(need2.to_u64(), 0)
+    assert app_export_settings(h, mut buf2) == need2
+    let json2 = std.text.from_utf8_slice(buf2)?
+    assert json2.contains("\"format\":\"wav\"")
+    // Bad handles and non-finite numbers never trap.
+    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0, [])
+    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42, [0xff, 0xfe])
+    assert close_surface(h)
+}
+
+pub fn Rig.press_button(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+test "the project menu can import a folder and stop it from the status bar" {
+    let r = Rig.empty()
+    r.press_button("Project menu")
+    assert r.controls("Import a folder…").len() == 1
+    r.press_button("Import a folder…")
+    assert r.m.effects == [(65u32, 0.0f64)]
+    r.m.host_notice("\u{1f}Importing 1 of 4")
+    let id = sample(mut r.m, "From a folder", 1.0)
+    r.redraw()
+    assert r.m.files == [id] && r.m.song.project().tracks.is_empty()
+    assert r.controls("Stop import").len() == 1
+    r.press_button("Stop import")
+    assert r.m.effects[1] == (66, 0.0)
+    r.m.host_notice("\u{1f}")
+    r.redraw()
+    assert r.controls("Stop import").is_empty()
+    r.m.host_notice("Exporting the mix…")
+    assert r.m.notice == "Exporting the mix…"
+}
+
+test "the loudness panel asks for measurements, shows them and drops those of an older song" {
+    let r = Rig.new()
+    let values: Vec<f32> = [-14.0f32 for _ in 0..43]
+    assert !r.m.measured(values, false)
+    r.press_button("LUFS")
+    assert r.m.effects == [(MEASURE, 1.0)]
+    assert r.m.measured(values, false) && !r.m.measured([1.0], false) && !r.m.measured([], false)
+
+    // The panel keeps clicks from the clips below it; the lanes beside it stay in use.
+    let (x, y, _, _) = r.control("Measure the song")
+    let marker = r.m.marker
+    r.click(0, x, y - 60.0)
+    assert r.m.marker == marker && r.m.loudness.is_some()
+    r.click(0, at(6.0), wave(0.0))
+    assert r.m.marker == 6.0
+
+    r.press_button("Measure the song")
+    r.press_button("Measuring…")
+    assert r.m.effects == [(MEASURE, 1.0), (MEASURE_FILE, 0.0)]
+    assert r.m.measured(values, true) && r.m.file_loudness().len() == 43
+    assert r.m.song.set_bpm(90.0) && r.m.file_loudness().len() == 0
+    r.redraw()
+    assert r.controls("Measure the song").len() == 1
+    r.press_button("Start again")
+    r.press_button("LUFS")
+    assert r.m.loudness.is_none()
+    assert r.m.effects == [(MEASURE, 1.0), (MEASURE_FILE, 0.0), (MEASURE, 1.0), (MEASURE, 0.0)]
+}
+
+test "file player selects by click and arrow, previews independently, and Enter still places" {
+    let r = Rig.new()
+    let other = sample(mut r.m, "Bass", 1.0)
+    r.redraw()
+    r.click(0, 50.0, file(0.0))
+    assert r.m.preview.sample == other && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.preview.playing && r.m.effects[0] == (20, other.to_f64())
+    r.press_button("Stop preview")
+    assert !r.m.preview.playing && r.m.effects[1].0 == 21
+    r.press_button("Auto")
+    assert r.m.preview.auto
+    r.click(0, 50.0, file(1.0))
+    assert r.m.preview.sample == 1 && r.m.preview.playing
+    r.key(0, 63232.0)
+    assert r.m.preview.sample == other && r.m.preview.playing
+    r.key(0, 63233.0)
+    assert r.m.preview.sample == 1
+    r.key(0, 63232.0)
+    let n = r.m.song.project().clips.len()
+    r.key(0, 13.0)
+    assert r.m.song.project().clips.len() == n + 1
+    assert r.m.song.project().clips[n].sample == other
+    r.click(0, at(1.0), strip(0.0))
+    assert r.m.preview.sample == 1 && !r.m.preview.playing
+    r.press_button("Play preview")
+    r.key(0, 32.0)
+    assert r.m.clock.playing && !r.m.preview.playing
+    r.press_button("Play preview")
+    assert r.m.clock.playing && r.m.preview.playing
+    let (x, y, w, h) = r.control("Preview volume")
+    r.click(0, x + w / 4.0, y + h / 2.0)
+    assert r.m.preview.gain < 0.5 && r.m.song.project().master_gain == 1.0
+}
+
+test "removing unused files asks first and protects the song and its history" {
+    let r = Rig.new()
+    let keep = sample(mut r.m, "History", 1.0)
+    let remove = sample(mut r.m, "Discard", 1.0)
+    let clip = r.m.song.add_clip(1, keep, 30.0) ?? 0
+    assert r.m.song.delete_clips([clip])
+    r.redraw()
+    r.click(0, 40.0, file(0.0))
+    assert r.m.preview.sample == remove
+    r.press_button("Remove unused")
+    assert r.m.menu is .RemoveUnused
+    r.press_button("Cancel")
+    assert r.m.song.sample(remove).is_some()
+    r.press_button("Remove unused")
+    r.press_button("Remove files")
+    assert r.m.song.sample(remove).is_none() && r.m.preview.sample == 0
+    assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
+    assert r.m.notice.contains("Kept 1")
+    assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
+
+test "the project menu asks for earlier versions and Escape returns to the song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    assert r.controls("Earlier versions…").len() == 1
+    r.press_button("Earlier versions…")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+}
+
+priv fn Rig.versions(mut r: Rig, writable: bool) {
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..7 {
+        rows.push("{\"id\":${40-i},\"name\":\"Mix ${i}\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":${writable},\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "versions page by date and ask before deleting the displayed version" {
+    let r = Rig.new()
+    r.versions(true)
+    assert r.controls("Restore").len() == 6
+    let (_, y, _, h) = r.control("Close")
+    assert y + h <= (r.m.h + 390.0) / 2.0
+    r.press_button("Older")
+    assert r.controls("Restore").len() == 1
+    r.press_button("Delete…")
+    assert r.m.effects.len() == 1
+    r.press_button("Cancel")
+    assert r.controls("Delete version").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete version")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (53, 34.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .Versions && clips(r) == START
+}
+
+test "restore uses the version id and the newest version comes first" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Restore")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (52, 40.0)
+    assert r.m.versions.busy && clips(r) == START
+}
+
+test "keeping a version needs a name and Enter submits it" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Keep this version")
+    assert r.m.effects.len() == 1
+    r.press_button("Version name")
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (51, 0.0)
+    assert r.m.versions.field.value == "Bridge"
+}
+
+test "a read-only tab can page through versions but cannot change history" {
+    let r = Rig.new()
+    r.versions(false)
+    assert r.controls("Restore").is_empty() && r.controls("Delete…").is_empty()
+    assert r.controls("Keep this version").is_empty()
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Close")
+    assert r.m.menu is .None && r.m.effects.len() == 1
+}
+
+test "malformed version lists and ids that cannot round trip are refused" {
+    let r = Rig.new()
+    r.versions(false)
+    assert !r.m.show_versions([255])
+    assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
+    r.redraw()
+    assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+test "restoring an earlier version is refused while a take is in progress" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    r.m.transport(1.5, true)
+    r.redraw()
+    r.versions(true)
+    assert asked(mut r) == "50:0"
+    r.press_button("Restore")
+    assert asked(mut r) == "" && r.m.taking() && !r.m.versions.busy
+    assert r.m.notice == "Stop recording before you open another project."
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0"
+}
+
+// Recording, with the test in the place of the host.
+
+// The requests to the host since the last call, as effect:argument.
+priv fn asked(mut r: Rig) -> str {
+    let out = std.text.join(["${effect}:${short_number(arg, 3)}" for (effect, arg) in r.m.effects], " ")
+    r.m.effects.clear()
+    out
+}
+
+priv fn Rig.push(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn Rig.refuses(mut r: Rig, move msg: Msg, what: str) {
+    let _ = on(mut r.m, move msg, ui.Cmds.new())
+    assert r.m.notice == "Stop recording before you ${what}."
+    assert r.m.taking() && asked(mut r) == ""
+}
+
+// The first track is armed and its input open. The start marker is at beat 2.
+priv fn ready() -> Rig {
+    let r = Rig.new()
+    r.m.marker = 2.0
+    let (x, y, _, _) = r.controls("R")[0]
+    r.click(0, x + 5.0, y + 5.0)
+    assert r.m.rec.open && asked(mut r) == "8:1"
+    r.m.input_names("Interface\nWebcam", 0)
+    r.m.input_state(INPUT_OPEN)
+    r.redraw()
+    r
+}
+
+test "a take is armed, counted in, recorded and placed as one undo step" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    // The song waits at the start marker during the count-in.
+    r.m.transport(1.0, true)
+    r.redraw()
+    assert r.m.playhead() == 2.0 && status_text(r.m).contains("beats. Escape cancels")
+    r.m.input_level(0.5)
+    r.m.transport(1.5, true)
+    r.m.input_level(0.5)
+    assert r.m.playhead() == 3.0 && r.m.rec.wave.len() == 1
+    r.redraw()
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving && !r.m.clock.playing
+    // Half a second was recorded before the song began, and one second after that.
+    let id = sample(mut r.m, "take", 1.5)
+    assert !r.m.take(id, 0.5, 0.0, 1000, 0) && r.m.taking()
+    assert r.m.take(id, 0.5, 0.0, 1, 0) && !r.m.taking()
+    assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+}
+
+test "what a take does not allow is refused with the reason" {
+    let r = ready()
+    r.m.song.set_track_gain(r.m.song.project().tracks[1].id, 0.5)
+    r.push("Record")
+    let _ = asked(mut r)
+    let id = r.m.song.project().tracks[0].id
+    r.refuses(.Undo, "undo or redo")
+    r.refuses(.Tap, "change the tempo")
+    r.refuses(.ToggleLoop, "change the loop")
+    r.refuses(.Demo, "open another project")
+    r.refuses(.NewProject, "open another project")
+    r.refuses(.OpenLiveSet, "open another project")
+    r.refuses(.Export, "export")
+    assert !r.m.import_midi("song", file_of(midi.Song { tracks: [part("One", 0, run(4))] }), -1.0, -1.0)
+    assert r.m.notice == "Stop recording before you import MIDI." && clips(r) == START
+    r.refuses(.DeleteTrack { id }, "delete this track")
+    r.refuses(.ChooseChannel { channel: 2 }, "change the input or the count-in")
+    r.drag(0, (at(6.0), RULER_Y + 5.0), (at(9.0), RULER_Y + 5.0))
+    assert r.m.song.project().loop_start == 0.0 && r.m.notice == "Stop recording before you change the loop."
+    r.click(0, at(6.0), RULER_Y + 22.0)
+    assert asked(mut r) == "" && r.m.notice == "Stop recording before you move the playhead."
+    // Escape in the count-in ends the take without a clip.
+    r.key(0, 27.0)
+    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1, 0) && !r.m.taking()
+    assert clips(r) == START && r.m.song.can_undo()
+}
+
+test "playback or an input that ends by itself keeps the take, and disarming closes the input" {
+    let r = ready()
+    r.push("Record")
+    r.m.transport(1.5, true)
+    let _ = asked(mut r)
+    r.m.input_state(INPUT_CLOSED)
+    r.m.transport(1.75, false)
+    assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving
+    let id = sample(mut r.m, "take", 1.0)
+    assert r.m.take(id, 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    r.redraw()
+    r.push("Record")
+    assert !r.m.taking() && r.m.notice.contains("Try again") && asked(mut r) == ""
+    r.push("Try again")
+    assert asked(mut r) == "8:1"
+    r.push("A is armed")
+    assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_none()
+    r.push("Record")
+    assert r.m.rec.open && !r.m.taking() && r.m.notice.contains("Press R")
+    // The effects and the recording panel take each other's place, and the panel also shows under the mixer.
+    r.push("Effects of A")
+    assert !r.m.rec.open && r.m.dock.is_some()
+    r.push("Record")
+    assert r.m.rec.open && r.m.dock.is_none()
+    r.key(0, 109.0)
+    assert r.m.mixer && r.controls("Start recording").len() == 1
+    let (_, below, _, high) = r.control("M")
+    assert below + high <= 900.0 - STATUS_H - DETAIL_H
+}
+
+// The mixer
+
+// Tracks A and B with clips, C without, and the returns Room and Echo, in the mixer.
+priv fn desk() -> Rig {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    assert r.m.song.add_return("Room").is_some() && r.m.song.add_return("Echo").is_some()
+    r.key(0, 109.0)
+    assert r.m.mixer
+    r
+}
+
+priv fn id_of(r: Rig, name: str) -> u32 {
+    for t in r.m.song.project().tracks { if t.name == name { return t.id } }
+    0
+}
+
+priv fn names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], " ") }
+
+priv fn group_of(r: Rig, name: str) -> u32 { if r.m.song.track(id_of(r, name)) is .Some(t) { t.group } else { 0 } }
+
+priv fn gain(r: Rig, name: str) -> f64 { r.m.knob(.Volume { id: id_of(r, name) }) }
+
+// Clicks a control at a part of its width and height.
+priv fn hit(mut r: Rig, name: str, across: f64, down: f64) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w * across, y + h * down)
+}
+
+test "every mixer control changes what the arrangement shows, one undo step each" {
+    let r = desk()
+    let before = r.m.song.save()
+    // The top and the bottom of the rail are +6 dB and silence.
+    let (x, y, w, h) = r.control("A level")
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y - 40.0))
+    assert std.f64.abs(gain(r, "A") - 1.9953) < 0.001
+    r.m.song.undo()
+    assert r.m.song.save() == before
+    r.redraw()
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y + h + 40.0))
+    assert gain(r, "A") == 0.0
+    // The handle moves with the pointer from where it was taken.
+    r.m.song.undo()
+    r.redraw()
+    let unity = y + FADER_PAD + (h - 2.0 * FADER_PAD) / 8.0
+    r.click(0, x + w / 2.0, unity + 4.0)
+    assert r.m.song.save() == before
+    r.drag(0, (x + w / 2.0, unity + 4.0), (x + w / 2.0, unity + 4.0 + (h - 2.0 * FADER_PAD) / 8.0))
+    assert std.f64.abs(gain(r, "A") - 0.5012) < 0.001
+    hit(mut r, "A pan", 0.99, 0.5)
+    assert r.m.knob(.Pan { id: id_of(r, "A") }) > 0.95
+    hit(mut r, "M", 0.5, 0.5)
+    hit(mut r, "S", 0.5, 0.5)
+    let a = id_of(r, "A")
+    assert r.m.song.track(a) is .Some(t) && t.mute && t.solo
+    // The same values in the arrangement.
+    r.key(0, 109.0)
+    assert !r.m.mixer && r.controls("A volume").len() == 1
+    hit(mut r, "A volume", UNITY, 0.5)
+    r.key(0, 109.0)
+    assert gain(r, "A") == 1.0
+    hit(mut r, "Main level", 0.5, 0.999)
+    assert r.m.song.project().master_gain == 0.0
+}
+
+test "a level is typed, and nonsense changes nothing" {
+    let r = desk()
+    let what = Editing.Level { knob: .Volume { id: id_of(r, "B") } }
+    let (x, y, w, h) = r.controls("0.0 dB")[1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.edit is .Some(e) && e.what == what && r.controls("B level").len() == 2
+    let field = ui.TextField {}
+    field.set("-6")
+    r.m.edit = .Some(Edit { what, field, focused: true })
+    r.key(0, 13.0)
+    assert std.f64.abs(gain(r, "B") - 0.5012) < 0.001
+    r.m.start_edit(what)
+    let bad = ui.TextField {}
+    bad.set("loud")
+    r.m.edit = .Some(Edit { what, field: bad, focused: true })
+    r.m.finish_edit()
+    assert std.f64.abs(gain(r, "B") - 0.5012) < 0.001 && !r.m.notice.is_empty()
+}
+
+test "sends turn on, move, reset and go" {
+    let r = desk()
+    let a = id_of(r, "A")
+    let room = id_of(r, "Room")
+    assert r.controls("Off").len() == 6
+    hit(mut r, "Off", 0.5, 0.5)
+    assert r.m.send(a, room) == .Some(1.0)
+    hit(mut r, "A to Room", 0.0, 0.5)
+    assert r.m.send(a, room) == .Some(0.0)
+    // A send at no level is still a send.
+    hit(mut r, "\u{2212}\u{221E} dB", 0.5, 0.5)
+    hit(mut r, "Reset to 0 dB", 0.5, 0.5)
+    assert r.m.send(a, room) == .Some(1.0)
+    let (x, y, w, h) = r.control("A to Room")
+    r.send(3, 0, x + w / 2.0, y + h / 2.0)
+    r.m.menu = .Send { track: a, to: room }
+    r.redraw()
+    hit(mut r, "Remove", 0.5, 0.5)
+    assert r.m.send(a, room).is_none()
+    r.m.song.undo()
+    assert r.m.send(a, room) == .Some(1.0)
+    // Deleting the return says whose sends went.
+    r.redraw()
+    hit(mut r, "Room", 0.5, 0.01)
+    r.key(0, DELETE)
+    assert names(r) == "A B C Echo" && r.m.notice.contains("A")
+}
+
+test "the selection is the arrangement's, and arrows step through the strips" {
+    let r = desk()
+    hit(mut r, "B", 0.5, 0.01)
+    assert r.m.track == .Some(id_of(r, "B"))
+    // The strip has the focus after the click.
+    r.key(0, 63235.0)
+    assert r.m.track == .Some(id_of(r, "C"))
+    r.key(0, LEFT)
+    r.key(0, LEFT)
+    assert r.m.track == .Some(id_of(r, "A"))
+    assert clips(r) == START
+    let (left, top, zoom) = (r.m.left, r.m.top, r.m.zoom)
+    r.key(0, 27.0)
+    assert !r.m.mixer && r.m.track == .Some(id_of(r, "A")) && (left, top, zoom) == (r.m.left, r.m.top, r.m.zoom)
+}
+
+test "strips stand in the order of the tracks" {
+    let r = desk()
+    assert r.control("A level").0 < r.control("B level").0
+    r.m.song.reorder_track(id_of(r, "A"), 1)
+    r.redraw()
+    assert r.control("A level").0 > r.control("B level").0 && r.control("A level").0 < r.control("C level").0
+}
+
+test "groups take the selected tracks, routes change, and deleting a full group asks" {
+    let r = desk()
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    r.redraw()
+    hit(mut r, "+ Group", 0.5, 0.5)
+    let group = id_of(r, "Group 1")
+    assert names(r) == "Group 1 A B C Room Echo" && r.m.track == .Some(group)
+    assert group_of(r, "A") == group && group_of(r, "B") == group && group_of(r, "C") == 0
+    r.m.song.undo()
+    assert names(r) == "A B C Room Echo"
+    r.m.song.redo()
+    r.redraw()
+    hit(mut r, "C goes to", 0.5, 0.5)
+    hit(mut r, "    Group 1", 0.5, 0.5)
+    assert group_of(r, "C") == group
+    hit(mut r, "A goes to", 0.5, 0.5)
+    hit(mut r, "Main", 0.5, 0.5)
+    assert group_of(r, "A") == 0
+    r.m.track = .Some(group)
+    r.redraw()
+    r.key(0, DELETE)
+    assert r.m.song.track(group).is_some()
+    hit(mut r, "Delete all", 0.5, 0.5)
+    assert names(r) == "A Room Echo"
+    r.m.song.undo()
+    r.m.track = .Some(group)
+    r.redraw()
+    r.key(0, DELETE)
+    hit(mut r, "Ungroup", 0.5, 0.5)
+    assert r.m.song.track(group).is_none() && r.m.song.track(id_of(r, "B")).is_some()
+}
+
+test "audio for a group goes to a track of its own" {
+    let r = desk()
+    r.m.song.add_group("G")
+    r.m.track = .Some(id_of(r, "G"))
+    let id = r.m.song.samples()[0].id
+    r.m.add_file(id)
+    assert names(r) == "A B C Room Echo G loop"
+}
+
+test "an overload stays marked until it is clicked" {
+    let r = desk()
+    r.m.meters([0.5, 0.5, 0.2, 1.5, 0.1, 0.1])
+    r.m.meters([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.controls("Clear the overload mark").len() == 1
+    hit(mut r, "Clear the overload mark", 0.5, 0.3)
+    assert r.controls("Clear the overload mark").is_empty()
+}
+
+test "a hundred strips scroll, and the selected one comes into view" {
+    let r = Rig.empty()
+    for i in 0..100 { assert r.m.song.add_track("T$i").is_some() }
+    r.key(0, 109.0)
+    let shown = r.controls("M").len()
+    assert shown >= 9 && shown <= 11 && r.controls("T0").len() == 1
+    assert r.m.wheel(600.0, 400.0, 0.0, 550.0, SHIFT)
+    r.redraw()
+    assert r.m.desk_first == 5 && r.controls("T4").is_empty() && r.controls("T5").len() == 1
+    r.m.wheel(600.0, 400.0, 10000.0, 0.0, 0)
+    r.m.wheel(600.0, 400.0, 10000.0, 0.0, 0)
+    r.redraw()
+    assert r.controls("T99").len() == 1 && r.controls("Main level").len() == 1
+    r.key(0, 109.0)
+    r.m.track = .Some(id_of(r, "T3"))
+    r.key(0, 109.0)
+    assert r.controls("T3").len() == 1
+}
+
+test "small windows keep every fader above the buttons, and many sends scroll together" {
+    let sizes: [(f64, f64); 4] = [(1440.0, 900.0), (1280.0, 720.0), (1000.0, 640.0), (900.0, 500.0)]
+    for (w, h) in sizes {
+        let r = desk()
+        for i in 0..8 { assert r.m.song.add_return("R$i").is_some() }
+        r.m.w = w
+        r.m.h = h
+        r.m.clamp_view()
+        let s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        let small = Rig { m: r.m, s, t: 0 }
+        small.redraw()
+        let (_, y, _, tall) = small.control("A level")
+        let (_, below, _, high) = small.control("M")
+        assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
+        if h < 640.0 {
+            hit(mut small, "0 sends", 0.5, 0.5)
+            hit(mut small, "Off", 0.5, 0.5)
+            assert small.m.send(id_of(small, "A"), id_of(small, "Room")) == .Some(1.0)
+            // The list stays open.
+            hit(mut small, "0.0 dB", 0.5, 0.5)
+            continue
+        }
+        assert small.controls("A to Room").len() == 1 && small.controls("A to R7").is_empty()
+        let (sx, sy, _, _) = small.control("A to Room")
+        small.m.wheel(sx + 4.0, sy, 0.0, 5000.0, 0)
+        small.redraw()
+        assert small.controls("A to R7").len() == 1 && small.controls("B to R7").len() == 1
+    }
+}
+
+test "the mixer lists the effects of a track and opens them in the panel under the strips" {
+    let r = desk()
+    let a = id_of(r, "A")
+    for i in 0..7 { assert r.m.song.add_effect(a, catalog.DELAY, i).is_some() }
+    r.redraw()
+    assert r.controls("Delay of A").len() == 4 && r.controls("3 more").len() == 1
+    let third = if r.m.song.track(a) is .Some(t) { t.effects[2].id } else { 0 }
+    let (x, y, w, h) = r.controls("Delay of A")[2]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.mixer && r.m.dock is .Some(d) && d.track == a && d.device == third
+    // The strips end above the panel, which follows the strip that is clicked.
+    let (_, below, _, high) = r.control("M")
+    assert below + high <= 900.0 - STATUS_H - r.m.dock_h()
+    hit(mut r, "B", 0.5, 0.01)
+    assert r.m.dock is .Some(d) && d.track == id_of(r, "B")
+    r.key(0, 27.0)
+    assert r.m.dock.is_none() && r.m.mixer
+    hit(mut r, "Add an effect to Main", 0.5, 0.5)
+    assert r.m.menu is .AddEffect
+    hit(mut r, "Limiter", 0.5, 0.5)
+    assert r.m.song.project().main_effects.len() == 1 && r.controls("Limiter of Main").len() == 1
+}
+test "ripple commands appear for a range and edit even the unselected track in one step" {
+    for (label, want) in [
+        ("Insert silence here", "0:0+1 0:3+3 0:10+4 1:6+4"),
+        ("Remove this time", "0:0+1 0:1+1 0:6+4 1:2+4"),
+        ("Repeat this time", "0:0+3 0:3+2 0:5+1 0:10+4 1:6+4"),
+    ] {
+        let r = Rig.new()
+        r.click(RIGHT_BUTTON, at(2.0), wave(0.0))
+        assert r.controls(label).is_empty()
+        r.key(0, 27.0)
+        r.drag(0, (at(1.0), wave(0.0)), (at(3.0), wave(0.0)))
+        r.click(RIGHT_BUTTON, at(2.0), wave(0.0))
+        assert range(r) == "1-3:1"
+        r.press_button(label)
+        assert clips(r) == want && r.m.range.is_none() && r.controls(label).is_empty()
+        r.key(CTRL, 122.0)
+        assert clips(r) == START
+    }
+}
+
+// MIDI files
+
+priv fn part(name: str, channel: u8, xs: [(f64, f64, u8)]) -> midi.Track {
+    midi.Track { name: name.clone(), channel, notes: [midi.Note { start: x.0, length: x.1, pitch: x.2, velocity: 100 } for x in xs] }
+}
+
+priv fn file_of(song: midi.Song) -> Vec<u8> {
+    let .Ok(file) = midi.write(song) else { assert false; return [] }
+    file.bytes
+}
+
+// The parts of the file made last: name, channel, and each note as pitch:start+length@velocity.
+priv fn exported(m: Model) -> Vec<str> {
+    let .Ok(got) = midi.read(m.midi_file) else { assert false; return [] }
+    [ "${t.name} ${t.channel} ${std.text.join([ "${n.pitch}:${short_number(n.start, 3)}+${short_number(n.length, 3)}@${n.velocity}" for n in t.notes], " ")}" for t in got.song.tracks]
+}
+
+// Notes from beat `from` on, one after another on 12 keys.
+priv fn run(count: u64) -> Vec<(f64, f64, u8)> { [(i.to_f64() / 4.0, 0.25, (60 + i % 12).to_u8()) for i in 0..count] }
+
+test "a file becomes tracks with instruments, in one step, and comes out the same" {
+    let song = midi.Song {
+        tracks: [
+            part("Piano", 0, [(0.0, 1.5, 60), (0.5, 0.25, 64), (7.0, 1.0, 67)]),
+            part("Conductor", 3, []),
+            part("Bass", 1, [(13.0, 3.0, 36)]),
+            part("Kit", 9, [(0.0, 0.1, 35), (1.0, 0.1, 38), (2.0, 0.1, 80)]),
+        ]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 96.0 }, midi.Tempo { beat: 8.0, bpm: 150.0 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 6, denominator: 8 }]
+    }
+    song.tracks[0].controls.push(midi.Control { beat: 7.5, number: 1, value: 0 })
+    let r = Rig.empty()
+    let before = r.m.song.project().to_owned()
+    assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
+    r.redraw()
+    let p = r.m.song.project()
+    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3
+    assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
+    assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
+    assert p.tracks.view_of().all({ t => t.gain == 0.5 })
+    // Whole bars, from the first note's to the last one's.
+    assert clips(r) == "0:0+9 1:12+6 2:0+3"
+    assert r.m.picked.len() == 3
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: the sound of 1 drum note that no pad plays."
+
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)
+    let piano = "60:0+1.5@100 64:0.5+0.25@100 67:7+1@100"
+    assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
+    let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    assert got.song.tempos.len() == 2 && got.song.tempos[1].beat == 8.0 && got.song.tempos[1].bpm == 150.0
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+
+    // A second file joins the song at its tempo, and one undo takes each away.
+    assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
+    assert r.m.song.project().tracks.len() == 6 && r.m.bpm().start() == 96.0
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 3
+    assert r.m.song.undo() && r.m.song.project() == before && !r.m.song.can_undo()
+}
+
+test "a track or selected clips alone, as they are cut and heard" {
+    let r = Rig.new()
+    assert r.m.import_midi("two", file_of(midi.Song { tracks: [part("One", 0, run(16)), part("Two", 0, [(1.0, 2.0, 50)])] }), at(4.0), 400.0)
+    let p = r.m.song.project()
+    assert p.bpm.start() == 120.0 && clips(r) == "$START 2:4+4 3:4+4"
+    assert r.m.notice == "Imported 2 parts from two at 120 BPM."
+    let (one, two) = (r.m.picked[0], r.m.picked[1])
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[3].id } }, ui.Cmds.new())
+    assert exported(r.m) == ["Two 0 50:5+2@100"]
+    r.m.song.trim_start(one, 7.5)
+    r.m.song.trim_end(two, 6.0)
+    r.m.picked = [one, two]
+    on(mut r.m, .ExportMidi { scope: .Clips }, ui.Cmds.new())
+    assert exported(r.m) == ["One 0 62:3.5+0.25@100 63:3.75+0.25@100", "Two 1 50:1+1@100"]
+    // Audio alone makes no file.
+    let made = r.m.effects.len()
+    on(mut r.m, .ExportMidi { scope: .Track { id: r.m.song.project().tracks[0].id } }, ui.Cmds.new())
+    assert r.m.effects.len() == made && r.m.notice == "There are no notes to export."
+}
+
+test "more tracks than channels, and more parts than fit" {
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Part ${i + 1}", (i % 16).to_u8(), [(i.to_f64(), 1.0, (40 + i).to_u8())]) for i in 0..40u64] }
+    assert r.m.import_midi("forty", file_of(song), -1.0, -1.0)
+    r.redraw()
+    assert r.m.song.project().tracks.len() == 40
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let got = exported(r.m)
+    assert got.len() == 40 && got[0] == "Part 1 0 40:0+1@100" && got[39].ends_with("79:39+1@100")
+
+    let many = midi.Song { tracks: [part("", 0, run(1)) for _ in 0..300u64] }
+    assert r.m.import_midi("many", file_of(many), -1.0, -1.0)
+    assert r.m.song.project().tracks.len() == session.MAX_TRACKS && r.m.notice.contains("Left out: 84 parts without room")
+    // Nothing fits any more.
+    let full = r.m.song.project().to_owned()
+    assert !r.m.import_midi("more", file_of(song), -1.0, -1.0) && r.m.notice.contains("no room")
+    assert r.m.song.project() == full
+    assert r.m.song.undo() && r.m.song.project().tracks.len() == 40
+}
+
+test "a hundred thousand notes" {
+    // The reader and writer take 200,000 events, two for a note.
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
+    r.redraw()
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1
+    let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
+    assert back.song.tracks[0].notes == song.tracks[0].notes
+    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
+    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
+    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+}
+
+test "files without a tempo or an end, with several channels in a track, and with nothing to use" {
+    // One track at 96 ticks a beat; the count of bytes goes in the middle.
+    let head: [u8; 21] = [77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 77, 84, 114, 107, 0, 0, 0]
+    // Two notes, one on the drum channel and one still held where the file stops.
+    let events: [u8; 13] = [0, 0x90, 60, 100, 0, 0x99, 36, 127, 96, 0x89, 36, 0, 0]
+    let file: Vec<u8> = [b for b in head]
+    file.push(12)
+    for b in events[0..12] { file.push(b) }
+    let r = Rig.empty()
+    r.m.song.set_bpm(140.0)
+    assert r.m.import_midi("raw", file, -1.0, -1.0)
+    let p = r.m.song.project()
+    assert p.bpm.start() == 140.0 && [t.name.clone() for t in p.tracks] == ["raw 1", "raw drums"] && clips(r) == "0:0+4 1:0+4"
+    assert (r.m.song.clip_notes(p.clips[0].id) ?? [])[0].length == 1.0
+
+    let before = r.m.song.revision()
+    for bad in [Vec.new<u8>(), file[0..20].to_vec(), file[0..30].to_vec(), file_of(midi.Song {})] {
+        assert !r.m.import_midi("bad", bad, -1.0, -1.0) && r.m.notice.starts_with("bad was not imported")
+    }
+    assert !r.m.import_midi("raw", file, std.f64.NAN, 0.0) && r.m.song.revision() == before
+}
+
+test "Z zooms a tiny clip to the limit and Shift+Z restores the exact view" {
+    let r = Rig.new()
+    for _ in 0..18 { r.m.song.add_track("more") }
+    r.redraw()
+    r.click(0, at(9.0), strip(0.0))
+    assert r.m.song.trim_end(r.m.picked[0], 8.125)
+    r.m.zoom = 38.75
+    assert r.m.wheel(at(5.0), wave(0.0), 37.5, 92.25, 0)
+    let before = (r.m.left, r.m.top, r.m.zoom)
+    let revision = r.m.song.revision()
+    r.key(0, 122.0)
+    assert r.m.zoom == MAX_ZOOM
+    assert r.m.x_of(8.0) >= 0.0 && r.m.x_of(8.125) <= r.m.timeline_w()
+    assert r.m.wheel(at(5.0), wave(0.0), 15.0, 177.0, 0)
+    assert r.m.top != before.1
+    r.key(SHIFT, 122.0)
+    assert (r.m.left, r.m.top, r.m.zoom) == before
+    assert r.m.song.revision() == revision
+}
+
+test "Z fits all selected clips, a time range or the loop with room to spare" {
+    let r = Rig.new()
+    let width = r.m.timeline_w()
+    assert r.m.song.set_loop(8.0, 32.0)
+    r.key(CTRL, 97.0)
+    assert r.m.picked.len() == 3
+    r.key(0, 122.0)
+    assert r.m.left == 0.0 && r.m.x_of(12.0) > width * 0.9 && r.m.x_of(12.0) < width
+    r.key(SHIFT, 122.0)
+    r.drag(0, (at(3.0), wave(0.0)), (at(9.0), wave(1.0)))
+    assert range(r) == "3-9:2"
+    r.key(0, 122.0)
+    assert (r.m.x_of(3.0) - width * 0.04).abs() < 0.001
+    assert (r.m.x_of(9.0) - width * 0.96).abs() < 0.001
+    r.key(SHIFT, 122.0)
+    r.click(0, at(6.0), wave(0.0))
+    assert r.m.picked.is_empty() && r.m.range.is_none()
+    r.key(0, 122.0)
+    assert (r.m.x_of(8.0) - width * 0.04).abs() < 0.001
+    assert (r.m.x_of(32.0) - width * 0.96).abs() < 0.001
+    assert r.m.song.set_loop(0.0, 50000.0)
+    r.key(0, 122.0)
+    assert r.m.zoom == MIN_ZOOM
+}
+
+test "plus and minus zoom about the marker when stopped and the playhead when playing" {
+    for playing in [false, true] {
+        let r = Rig.new()
+        r.m.marker = 3.0
+        r.m.left = 2.0
+        r.m.place(4.0, playing)
+        for (mods, code) in [(SHIFT, 43.0f64), (0, 45.0)] {
+            let (left, zoom) = (r.m.left, r.m.zoom)
+            // Read the moving playhead at the event, before the next redraw advances the clock.
+            r.send(7, mods, code, 0.0)
+            let beat = if playing { r.m.playhead() } else { r.m.marker }
+            assert (r.m.x_of(beat) - (beat - left) * zoom).abs() < 0.001
+            if code == 43.0 { assert r.m.zoom > zoom } else { assert r.m.zoom < zoom }
+        }
+    }
+}
+
+test "Page Down and Page Up move one visible timeline width at the current zoom" {
+    let r = Rig.new()
+    assert r.m.song.set_loop(0.0, 200.0)
+    r.m.zoom = 37.5
+    r.m.left = 1.5
+    r.key(0, 63277.0)
+    assert (r.m.x_of(1.5) + r.m.timeline_w()).abs() < 0.001
+    r.key(0, 63276.0)
+    assert (r.m.left - 1.5).abs() < 0.000001 && r.m.zoom == 37.5
+}
+
+test "zoom and page keys leave the view alone while editing a clip name" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.key(0, 122.0)
+    r.key(0, F2)
+    let before = (r.m.left, r.m.top, r.m.zoom)
+    for (mods, code) in [(SHIFT, 122.0f64), (0, 122.0), (SHIFT, 43.0), (0, 45.0), (0, 63276.0), (0, 63277.0)] {
+        r.key(mods, code)
+        assert r.m.edit is .Some(e) && e.what is .ClipName { .. }
+        assert (r.m.left, r.m.top, r.m.zoom) == before
+    }
+}
+
+test "Follow menu centres during play, pauses on scroll and can switch to pages or off" {
+    let r = Rig.new()
+    assert r.m.song.set_loop(0.0, 300.0)
+    let revision = r.m.song.revision()
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Centre the playhead")
+    r.m.marker = 50.0
+    r.key(0, 32.0)
+    for _ in 0..4 {
+        r.redraw()
+        assert (r.m.x_of(r.m.playhead()) - r.m.timeline_w() / 2.0).abs() < 0.01
+    }
+    assert r.m.wheel(at(1.0), wave(0.0), -96.0, 0.0, 0)
+    let left = r.m.left
+    r.redraw()
+    assert r.m.left == left
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Follow by pages")
+    r.m.place(80.0, true)
+    r.redraw()
+    assert r.m.x_of(r.m.playhead()).abs() < 0.01
+    r.click_on(0, "Follow the playhead")
+    r.click_on(0, "Turn follow off")
+    let stay = r.m.left
+    r.m.place(0.0, true)
+    r.redraw()
+    assert r.m.left == stay && !r.m.follow && r.m.song.revision() == revision
+}
+
+test "a browser view clamps to the loaded song and never changes the project" {
+    let h = open_surface(1280.0, 720.0, false)
+    let rev = app_revision(h)
+    assert app_restore_view(h, 72.25, 3.5, 400.0)
+    assert app_view(h, 0) == 72.25 && app_view(h, 1) == 3.5 && app_view(h, 2) == 0.0
+    assert app_view(h, 3) == 0.0 && app_view(0, 0) == 0.0
+    assert !app_restore_view(0, 12.0, 0.0, 0.0)
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0] {
+        assert !app_restore_view(h, bad, 0.0, 0.0)
+        assert !app_restore_view(h, 12.0, bad, 0.0)
+        assert !app_restore_view(h, 12.0, 0.0, bad)
+    }
+    assert !app_restore_view(h, 0.0, 0.0, 0.0)
+    assert app_view(h, 0) == 72.25 && app_view(h, 1) == 3.5
+    assert app_revision(h) == rev && close_surface(h)
+}
+
+test "the arrangement and mixer share the same send and its undo history" {
+    let r = Rig.new()
+    r.click_on(0, "Add a return")
+    let track = id_of(r, "A")
+    let to = id_of(r, "Return 1")
+    r.click_on(0, "A menu")
+    r.click_on(0, "Send to…")
+    r.click_on(0, "Off")
+    assert r.m.send(track, to) == .Some(1.0)
+    r.click_on(0, "A to Return 1")
+    let level = r.m.knob(.Send { track, to })
+    assert level > 0.0 && level < 1.0
+    r.click_on(0, gain_text(level))
+    assert r.m.send(track, to).is_none()
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    r.key(0, 109.0)
+    assert r.m.mixer && r.controls("A to Return 1").len() == 1 && r.m.send(track, to) == .Some(level)
+    r.key(CTRL, 122.0)
+    assert r.m.send(track, to) == .Some(1.0)
+    r.key(CTRL, 122.0)
+    assert r.m.send(track, to).is_none()
+    r.key(0, 109.0)
+    r.click_on(0, "Return 1 menu")
+    assert r.controls("Group").is_empty() && r.controls("Send to…").is_empty()
+}
+
+test "a group's send menu scrolls to the last return without moving the arrangement" {
+    let r = Rig.new()
+    r.group_a()
+    for n in 1..=20 { assert r.m.song.add_return("Room $n").is_some() }
+    r.redraw()
+    r.click_on(0, "Group 1 menu")
+    r.click_on(0, "Send to…")
+    assert r.controls("Group 1 to Room 20").is_empty()
+    let (x, y, _, _) = r.control("Group 1 to Room 1")
+    let before = r.m.top
+    assert r.m.wheel(x + 4.0, y + 4.0, 0.0, 5000.0, 0)
+    r.redraw()
+    assert r.m.top == before && r.controls("Group 1 to Room 1").is_empty()
+    r.click_on(0, "Group 1 to Room 20")
+    assert r.m.send(id_of(r, "Group 1"), id_of(r, "Room 20")).is_some()
+}
+
+test "folds inside groups survive reopening and a group cannot be dragged into a child" {
+    let r = Rig.new()
+    r.group_a()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let before = r.m.song.save()
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 4 && tracks[1].group == tracks[0].id && tracks[2].group == tracks[1].id
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(0.0)), (x, head(1.0)))
+    assert r.m.song.save() == before
+    r.click_on(0, "Fold Group 2")
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("Group 2 menu").is_empty() && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 1")
+    assert r.controls("Open Group 2").len() == 1 && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 2")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
+}
+
+// At 720 high the automatic detail is hidden. An explicit request for an instrument must still work.
+priv fn instrument_rig(kind: u32) -> Rig {
+    let r = Rig.new()
+    r.m.w = 1280.0
+    r.m.h = 720.0
+    r.s = ui.web.Surface.open<Msg>(1280.0, 720.0, false)
+    let track = id_of(r, "A")
+    assert r.m.song.add_effect(track, catalog.DELAY, 0).is_some()
+    r.redraw()
+    r.press_button("A menu")
+    r.press_button("Instrument")
+    r.press_button(catalog.kind_name(kind) ?? "")
+    assert r.m.song.project().tracks[0].instrument is .Some(x) && x.kind == kind
+    assert r.m.dock is .Some(d) && d.track == track && d.instrument && d.device != 0
+    r
+}
+
+test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
+    for (kind, index) in [
+        (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+    ] {
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        let first = r.m.song.save()
+        r.press_button("Next")
+        let second = r.m.song.save()
+        assert second != first
+        if catalog.preset(kind, 1) is .Some(p) {
+            assert r.m.song.device(id) is .Some(x) && x.params == p.values
+        }
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.key(CTRL | SHIFT, 122.0)
+        assert r.m.song.save() == second
+        r.press_button("Previous")
+        assert r.m.song.save() == first
+
+        let .Some(p) = catalog.param(kind, index) else { assert false; return }
+        let (x, y, w, h) = r.control(p.name)
+        assert x >= 0.0 && x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+        r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 200.0, y + 23.0))
+        assert r.m.song.device(id) is .Some(d) && d.params[index.to_u64()] == p.max
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+        r.press_button("Remove instrument")
+        assert r.m.song.project().tracks[0].instrument.is_none() && kinds(r) == [catalog.DELAY]
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == first
+    }
+}
+
+test "the last wavetable setting is editable and paging the instrument adds no undo step" {
+    let r = instrument_rig(catalog.WAVETABLE)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("More")
+    r.press_button("More")
+    let (x, y, w, h) = r.control("Mod 6 amount")
+    assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
+    r.drag(0, (x + w / 2.0, y + 23.0), (x - 50.0, y + 23.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == -1.0
+    r.press_button("Earlier")
+    r.press_button("Earlier")
+    assert r.controls("Osc A position").len() == 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "changing the instrument or its sound asks before discarding edits" {
+    let r = instrument_rig(catalog.SYNTH)
+    let id = edited(r)
+    r.press_button("Bass")
+    r.press_button("Lead")
+    let .Some(p) = catalog.preset(catalog.SYNTH, 2) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    let (x, y, w, _) = r.control("Detune")
+    r.drag(0, (x + w / 2.0, y + 23.0), (x + w * 0.75, y + 23.0))
+    let changed = r.m.song.save()
+    r.press_button("Next")
+    assert r.m.song.save() == changed
+    r.press_button("Replace sound")
+    assert r.m.song.save() != changed
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+    for action in ["Cancel", "Replace instrument"] {
+        r.press_button("Synth")
+        r.press_button("Sampler")
+        assert r.m.song.save() == changed
+        r.press_button(action)
+        if action == "Cancel" { assert r.m.song.save() == changed }
+    }
+    assert r.m.song.project().tracks[0].instrument is .Some(d) && d.kind == catalog.SAMPLER
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == changed
+}
+
+test "a file dropped onto an instrument pad changes the source and recording together" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Pad 3")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.dock is .Some(d) && d.pad == 2 && d.layer == 0
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
+    assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    // It plays to its end, although the drum before it was short.
+    assert d.params[(2 * catalog.PAD_PARAMS + 4).to_u64()] == 8.0
+    assert clips(r) == START && names(r) == "A B"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.press_button("Pad 3")
+    r.press_button("2")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    let .Some(layered) = r.m.song.device(id) else { assert false; return }
+    assert layered.samples[16] == 0 && layered.samples[17] == 1
+    assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a recording on the pad of a tuned drum keeps its own pitch, and what was set by hand stays" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    // The lowest tom.
+    let at = (5 * catalog.PAD_PARAMS).to_u64()
+    assert r.m.song.device(id) is .Some(d) && d.params[at + 1] < 0.0 && d.params[at + 5] > 0.0
+    r.m.song.set_device_param(id, (at + 5).to_u32(), -0.5)
+    let (x, y, w, h) = r.control("Pad 6")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[at] == catalog.PAD_SAMPLE.to_f64() && d.params[at + 1] == 0.0 && d.params[at + 5] == -0.5
+}
+
+test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    let next = sample(mut r.m, "snap", 1.0)
+    r.redraw()
+    assert r.m.files == [1u32, next]
+    let (x, y, w, h) = r.control("Pad 3")
+    let pad = (x + w / 2.0, y + h / 2.0)
+    r.drag(0, (60.0, file(0.0)), pad)
+    let first = r.m.song.save()
+    r.press_button("2")
+    r.drag(0, (60.0, file(1.0)), pad)
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+    let (left, top, wide, high) = r.control("3")
+    r.drag(0, (60.0, file(1.0)), (left + wide / 2.0, top + high / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.samples[16] == 1 && d.samples[17] == 0 && d.samples[18] == next
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+}
+
+test "the sampler instrument takes a file by choice or by dropping it" {
+    let r = instrument_rig(catalog.SAMPLER)
+    let id = edited(r)
+    let before = r.m.song.save()
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.controls("Reveal file").len() == 1 && clips(r) == START
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.drag(0, (60.0, file(0.0)), (420.0, 540.0))
+    assert r.m.song.save() == assigned
+    let (left, top, w, h) = r.control("Start handle")
+    let (right, _, end_w, _) = r.control("End handle")
+    let start = (left + w / 2.0, top + h / 2.0)
+    let quarter = (right + end_w - left) / 4.0
+    r.drag(0, start, (start.0 + quarter, start.1))
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let at = d.params[catalog.SAMPLER_START.to_u64()]
+    assert std.f64.abs(at - 0.25) < 0.01 && d.params[catalog.SAMPLER_LOOP_START.to_u64()] == at
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == assigned
+    r.tab_to("Start handle")
+    r.key(0, 63235.0)
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.SAMPLER_START.to_u64()] == 1.0 / 16000.0
+}
+
+test "the sampler instrument accepts a root by name or key number" {
+    let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_ROOT) else { assert false; return }
+    assert parse_setting(p, "C#4") == .Some(61.0)
+    assert parse_setting(p, "61") == .Some(61.0)
+    assert parse_setting(p, "H4").is_none()
+}
+
+test "the strings instrument names its three models" {
+    let r = instrument_rig(catalog.STRINGS)
+    let id = edited(r)
+    r.press_button("Model")
+    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
+    r.press_button("Struck bar")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
+    r.press_button("Model")
+    r.press_button("Electric piano")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
+}
+
+priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            let vat = n.value_at.to_u64()
+            if names[vat..vat + n.value_len.to_u64()] == std.bytes.of_str(value) { return true }
+        }
+    }
+    false
+}
+
+test "the granular instrument warns when silent and takes a file by choice or drop" {
+    let r = instrument_rig(catalog.GRANULAR)
+    let id = edited(r)
+    let before = r.m.song.save()
+    assert r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.has_control_value("Replace", "loop") && r.controls("Reveal file").len() == 1
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.drag(0, (60.0, file(0.0)), (100.0, 560.0))
+    assert r.m.song.save() == assigned && r.has_control_value("Replace", "loop")
+}
+
+test "groups and returns explain why they cannot take an instrument" {
+    let r = Rig.new()
+    assert r.m.song.add_group("Bus").is_some() && r.m.song.add_return("Room").is_some()
+    r.redraw()
+    let before = r.m.song.save()
+    for menu in ["Bus menu", "Room menu"] {
+        r.press_button(menu)
+        r.press_button("Instrument")
+        assert r.m.notice.contains("instrument") && r.m.song.save() == before
+    }
+}
+
+// Find the control by its accessible name, then reach it using only Tab.
+pub fn Rig.tab_to(mut r: Rig, name: str) {
+    let labels = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut labels).to_u64() <= labels.len()
+    let id = 0u64
+    for n in r.s.controls {
+        let at = n.label_at.to_u64()
+        if labels[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { id = n.id }
+    }
+    assert id != 0
+    // One more, because the control that had the focus may be gone.
+    for _ in 0..=r.s.controls.len() {
+        if r.s.win.focused().bits == id { return }
+        r.send(7, 0, 9.0, 0.0)
+    }
+    assert r.s.win.focused().bits == id
+}
+
+test "the keyboard alone can choose, edit and remove an instrument" {
+    let r = Rig.new()
+    for name in ["A menu", "Instrument", "Synth", "Next"] {
+        r.tab_to(name)
+        r.key(0, 13.0)
+    }
+    let id = edited(r)
+    let .Some(p) = catalog.preset(catalog.SYNTH, 1) else { assert false; return }
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, HOME)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_DETUNE.to_u64()] == -2400.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.params == p.values
+    r.tab_to("Detune")
+    r.key(0, 13.0)
+    assert r.m.edit is .Some(e) && e.focused && r.s.win.focused() == edit_id(r.m, e.what)
+    r.key(0, 27.0)
+    assert r.m.edit.is_none() && r.m.dock.is_some()
+    r.tab_to("Remove instrument")
+    r.key(0, 13.0)
+    assert r.m.song.project().tracks[0].instrument.is_none()
+}
+
+// Start from the second recording on A. The host replies in seconds from its trimmed start.
+priv fn Rig.hear(mut r: Rig, action: str, grid: bool) -> u32 {
+    r.click(RIGHT_BUTTON, at(9.5), wave(0.0))
+    assert r.m.picked.len() == 1
+    let clip = r.m.picked[0]
+    r.click_on(0, "Turn into notes…")
+    assert r.m.menu is .HearNotes && asked(mut r) == ""
+    if grid { r.click_on(0, "On the grid") }
+    r.click_on(0, action)
+    assert asked(mut r) == "163:$clip"
+    clip
+}
+
+test "Turn into notes places the melody of a trimmed recording below it in one undo step" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(90.0)
+    r.m.grid = .Sixteenth
+    r.redraw()
+    r.drag(0, (at(8.0) + 2.0, strip(0.0)), (at(8.75) + 2.0, strip(0.0)))
+    r.drag(0, (at(11.0) - 2.0, wave(0.0)), (at(10.25) - 2.0, wave(0.0)))
+    let before = r.m.song.save()
+    let id = r.hear("Melody", false)
+    let .Some(c) = r.m.song.clip(id) else { assert false; return }
+    let source = c.to_owned()
+    assert source.offset == 0.5 && source.dur == 1.0 && r.m.song.save() == before
+    assert place_heard(mut r.m, [0.125, 0.25, 60.0, 127.0, 0.625, 0.25, 64.0, 80.0])
+    let p = r.m.song.project()
+    assert p.tracks.len() == 3 && p.tracks[0].name == "A" && p.tracks[2].name == "B"
+    assert p.tracks[1].instrument is .Some(d) && d.kind == catalog.SYNTH
+    assert r.m.song.clip(id) is .Some(original) && original == source
+    assert clips(r) == "0:0+3 0:8.75+1.5 1:8.75+1.5 2:4+3"
+    let made = [x.id for x in p.clips if x.track == p.tracks[1].id]
+    let xs = r.m.song.clip_notes(made[0]) ?? []
+    assert xs.len() == 2 && xs[0].pitch == 60 && xs[1].pitch == 64
+    assert xs[0].start == 0.1875 && xs[0].length == 0.375 && xs[0].velocity == 1.0
+    assert xs[1].start == 0.9375 && xs[1].length == 0.375 && xs[1].velocity == 80.0 / 127.0
+    r.redraw()
+    r.click(RIGHT_BUTTON, at(9.5), wave(1.0))
+    assert r.controls("Turn into notes…").is_empty() && r.controls("Edit notes").len() == 1
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "Turn into notes snaps drum hits to the song grid even when the recording starts between lines" {
+    let r = Rig.new()
+    r.m.grid = .Eighth
+    assert r.m.song.trim_start(r.m.song.project().clips[1].id, 8.25)
+    r.redraw()
+    let before = r.m.song.save()
+    r.hear("Drums", true)
+    assert place_heard(mut r.m, [0.15, 0.125, 36.0, 90.0, 1.55, 0.3, 38.0, 120.0])
+    let p = r.m.song.project()
+    assert p.tracks[1].instrument is .Some(d) && d.kind == catalog.DRUMS
+    // Beat 8.55 rounds to 8.5. The last hit rounds to 11.5 and ends at the edge of the clip.
+    assert written(r) == "8.25+3.75: C2:0.25+0.25 D2:3.25+0.5"
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "Turn into notes ignores late results after Stop or deletion of the recording" {
+    for stop in [true, false] {
+        let r = Rig.new()
+        let id = r.hear("Melody", false)
+        hear_progress(mut r.m, 0.5)
+        r.redraw()
+        if stop {
+            r.click_on(0, "Stop")
+            assert asked(mut r) == "164:0"
+        } else {
+            assert r.m.song.delete_clips([id])
+        }
+        let before = r.m.song.save()
+        assert !place_heard(mut r.m, [0.0, 0.5, 60.0, 100.0])
+        assert r.m.song.save() == before
+    }
+}
+
+test "Turn into notes leaves the song alone for silence or a damaged reply" {
+    let replies: Vec<Vec<f64>> = [
+        [], [0.0, 0.5, 60.0], [std.f64.NAN, 0.5, 60.0, 100.0], [0.0, std.f64.INFINITY, 60.0, 100.0],
+        [0.0, 0.5, 60.5, 100.0], [0.0, 0.5, 60.0, 0.0], [0.0, 0.5, 60.0, 100.0, 0.5, 0.1, 128.0, 90.0],
+    ]
+    for data in replies {
+        let r = Rig.new()
+        let before = r.m.song.save()
+        r.hear("Melody", false)
+        assert !place_heard(mut r.m, data) && r.m.song.save() == before
+        if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
 }

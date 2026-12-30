@@ -152,7 +152,8 @@ priv enum Voice {
 }
 
 /// Plays one note at `at`, held for `held` frames.
-fn Bus.note(mut b: Bus, at: u64, held: u64, voice: Voice, midi: f32, vel: f32, pan: f32, seed: u64) {
+fn Bus.note(mut b: Bus, at: u64, held: u64, voice: Voice, written: f32, vel: f32, pan: f32, seed: u64) {
+    let midi = written + b.shift
     let hz = audio.midi_to_hz(midi)
     let (gl, gr) = audio.equal_power_pan(pan)
     match voice {

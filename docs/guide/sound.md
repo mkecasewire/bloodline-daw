@@ -1,31 +1,89 @@
 # Sound problems
 
-[First song and guide index](README.md) · [Mixing](mixing.md) · [Saving and backups](storage.md)
+[First song and guide index](README.md) · [Mixing](mixing.md) · [Recording](recording.md)
 
 ## Nothing plays
 
-Check the bottom right. **Sound off** can be normal when you first open the page.
-Click the numbered ruler above a clip, then click the **Play** triangle. Look for
-**Sound on** and a moving red line. That line is the playhead. It can keep moving
-in silence past the last clip.
+**Sound off** at the bottom right can be normal when you first open the page.
+Click the numbered ruler above a clip, then click the **Play** triangle. Look
+for **Sound on** and a moving red line. This playhead can carry on past the last
+clip in silence.
 
-While the playhead crosses a clip, check the pairs of vertical bars on the right.
+While the line crosses a clip, check the pairs of vertical meters on the right.
 
 | What you see | What to try |
 | --- | --- |
-| **Main** meters move but you hear nothing | Check the tab’s mute setting, your output device and its volume. |
-| Track meters move but **Main** stays dark | Raise the **Main** slider from **Off**. |
-| A track says **Muted** | Click its highlighted **M**. Mute wins even when the same track is soloed. |
-| A track says **Silent** | Click **Clear solo** above the tracks. |
+| The **Main** meters move but you hear nothing | Check the tab's mute setting, your device volume and the output below. |
+| Track meters move but **Main** stays dark | Raise the **Main** slider from **Off**. Check the level of any group the track plays through. |
+| A track says **Muted** | Click its highlighted **M**. Soloing a muted track leaves it muted. |
+| A track says **Silent** | Click **Clear solo** above the tracks. Check the **M** button on the group too. |
 | Just one clip is quiet | Click its name strip. If **Gain** reads **Off**, enter `0` and press **Enter**. |
+| A note clip is quiet | Check the track's [instrument](instruments.md). For drums, use notes from C2 to D♯3. |
+
+## Choose where sound goes
+
+Click the gear at the top right, or choose **Preferences** in the project menu.
+Under **Audio**, choose a device or **The computer's default output**.
+
+If you see **Show my devices**, click it and allow the browser to use the microphone
+to list devices. Bloodline releases that microphone access straight away. If the
+browser can't switch outputs, use your computer's sound settings instead.
+
+## Save your own sounds
+
+Turn the knobs of an instrument or effect and its sound is called **Modified**. To use it in
+other songs, click that name and choose **Save sound…**. Type a name and press **Enter**. Your
+sounds come first in the same list. The recordings of an instrument are kept too.
+
+To keep all effects of a track together, open **FX**, click **Chains** and choose
+**Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
+
+**My sounds…**, in the same lists, is where you rename, replace and delete them. They live
+in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
+click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
+into one file. Their recordings are always included.
+
+Click **Add from a file…** or drop the file on the page to bring sounds back, or to use them on
+another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
+not want and click **Add**. Sounds you already have are marked and start unticked. If a different
+sound of yours has the same name, the new one gets a number.
+
+## Play a clip as an instrument
+
+Right-click an audio clip and choose **Play as instrument**. A new track below plays that part of
+the recording with the **Sampler**, and the computer keyboard plays it at once. **Esc** gives the
+keys back. If the clip holds one clear pitch, the keys are in tune with your song. If not, C4
+plays the clip as recorded and the panel says so. Turn **Root** and **Tune** to correct it by ear.
+
+**Put on a drum pad…** puts the clip on the next free pad of a drum machine. You can also drag
+a clip by its name onto an open sampler or onto a pad.
+
+## Turn a loop into a new beat
+
+Right-click an audio clip and choose **New beat from this loop…**. The upper waveform shows where
+the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a grid for a loop without
+clear hits.
+
+- **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
+- **Density** leaves hits out or repeats some.
+- **Fill at the end** makes the last beats busier.
+- **Another one** makes a new beat, and **Previous** goes back. The same number with the same choices
+  always gives the same beat, so you can note the number down.
+
+**Hear before** and **Hear after** repeat the loop in your song. **Use this beat** puts it there as
+ordinary clips, in place of the loop or on a new track below. On a new track both play together.
+**Undo** takes it back.
 
 ## A recording is missing
 
-A clip can still show its waveform after the browser loses the audio. If Bloodline
-reports a file missing from storage, check which tracks are quiet. [Import](files.md)
-the original recording again and rebuild those clips. Check the result before exporting.
+A waveform can still be visible when the recording is missing. If you have a
+[project copy](storage.md) with the audio, save your current work before opening it.
+Otherwise, [import](files.md) the original recording again and rebuild the affected
+clips. Check the result before exporting.
 
 ## The sound breaks up
 
-If you see red lines on the **Main** meters, turn down **Main** and replay the passage.
-If a click always occurs at a cut, try a short [fade](arrangement.md) on that edge.
+If you see red marks on the **Main** meters, turn down **Main** and replay the
+passage. If a click always occurs at a cut, try a short [fade](arrangement.md)
+on that edge. If the problem is in a new take, check the [input level](recording.md)
+and keep the page in view while recording.

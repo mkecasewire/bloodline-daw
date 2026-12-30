@@ -1,0 +1,116 @@
+/// Drives "Correct pitch…" with real events. The test plays the host's part.
+namespace app;
+
+// The first clip of the rig, two seconds at beat 0, with the panel opened from its menu.
+priv fn tune_rig() -> Rig {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.m.menu = .Lane { x: at(1.0), y: strip(0.0) }
+    r.redraw()
+    press_on(mut r, "Correct pitch…", 0)
+    r
+}
+
+// What the worker found: two notes, 40 and 10 hundredths flat, and one a little sharp.
+priv fn notes_found(mut r: Rig) {
+    assert take_tune_notes(mut r.m, r.m.picked[0], [0.1, 0.6, 56.6, 57.0, 0.7, 1.2, 59.9, 60.0, 1.3, 1.9, 64.2, 64.0])
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+}
+
+test "the panel starts at once, with all twelve notes, so that no key can be wrong" {
+    let r = tune_rig()
+    let clip = r.m.picked[0]
+    assert r.m.menu is .Tune && r.m.effects == [(67, 0.0)]
+    assert job_request(r.m) == "{\"tool\":\"Correct pitch\",\"clip\":$clip,\"settings\":{\"root\":0,\"steps\":4095,\"strength\":1.0,\"glide\":0.08,\"vibrato\":1,\"own\":[]}}"
+    press_on(mut r, "Key up", 0)
+    press_on(mut r, "Key up", 0)
+    press_on(mut r, "Scale up", 0)
+    press_on(mut r, "Strength down", 0)
+    press_on(mut r, "Speed up", 0)
+    press_on(mut r, "Keep vibrato", 0)
+    // D major, as steps above its root.
+    assert job_request(r.m).contains("{\"root\":2,\"steps\":2741,\"strength\":0.9,\"glide\":0.03,\"vibrato\":0,\"own\":[]}")
+    press_on(mut r, "Scale down", 0)
+    press_on(mut r, "Scale down", 0)
+    assert job_request(r.m).contains("\"steps\":1257,")
+}
+
+test "a note is moved, left alone and given back to the scale" {
+    let r = tune_rig()
+    notes_found(mut r)
+    press_on(mut r, "Note 2", 0)
+    r.m.effects.clear()
+    press_on(mut r, "Higher", 0)
+    assert r.m.effects == [(68, 0.0), (67, 0.0)] && job_request(r.m).contains("\"own\":[0.0,61.0,0.0]")
+    // The notes come again with the new result, and the choice holds.
+    assert take_tune_notes(mut r.m, r.m.picked[0], [0.1, 0.6, 56.6, 57.0, 0.7, 1.2, 59.9, 61.0, 1.3, 1.9, 64.2, 64.0])
+    r.redraw()
+    press_on(mut r, "Note 2", 0)
+    r.key(0, 63233.0)
+    r.key(0, 63233.0)
+    assert job_request(r.m).contains("\"own\":[0.0,59.0,0.0]")
+    r.key(0, 63235.0)
+    press_on(mut r, "Leave alone", 0)
+    assert job_request(r.m).contains("\"own\":[0.0,59.0,-1.0]") && r.m.tune.notes[2].target == 64.2
+    press_on(mut r, "Previous", 0)
+    press_on(mut r, "Use scale", 0)
+    assert job_request(r.m).contains("\"own\":[0.0,0.0,-1.0]")
+    // An octave is the limit.
+    for _ in 0..20 { edit_tune(mut r.m, .Move { up: true }) }
+    assert r.m.tune.notes[1].target == 71.0
+    assert clips(r) == START
+}
+
+test "the result waits for Apply and is one undo step" {
+    let r = tune_rig()
+    let clip = r.m.picked[0]
+    let before = r.m.song.project().clips.clone()
+    notes_found(mut r)
+    r.m.effects.clear()
+    press_on(mut r, "Apply", 0)
+    assert r.m.effects == [(67, 1.0)]
+    // Nothing can be changed while it is being applied.
+    edit_tune(mut r.m, .Root { up: true })
+    assert r.m.tune.root == 0 && r.m.effects.len() == 1
+    put(mut r, clip)
+    assert r.m.menu is .None && clips(r) == START && r.m.song.project().clips != before
+    assert r.m.song.undo() && r.m.song.project().clips == before
+}
+
+test "stopping and closing leave the clip as it was" {
+    let r = tune_rig()
+    let before = r.m.song.revision()
+    job_progress(mut r.m, 0.4)
+    r.redraw()
+    r.m.effects.clear()
+    press_on(mut r, "Stop", r.controls("Stop").len() - 1)
+    assert r.m.effects == [(68, 0.0)] && r.m.menu is .Tune && r.m.tool.progress < 0.0
+    press_on(mut r, "Retry", 0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && job_request(r.m) == "" && r.m.song.revision() == before
+    assert !take_tune_notes(mut r.m, r.m.picked[0], [0.1, 0.6, 56.6, 57.0])
+}
+
+test "notes that make no sense are refused" {
+    let r = tune_rig()
+    let clip = r.m.picked[0]
+    let bad: Vec<Vec<f64>> = [[], [0.0, 1.0, 60.0], [0.0, 1.0, std.f64.NAN, 60.0], [1.0, 0.0, 60.0, 60.0], [0.0, 1.0, 200.0, 60.0], [0.0, std.f64.INFINITY, 60.0, 60.0]]
+    for rows in bad { assert !take_tune_notes(mut r.m, clip, rows) }
+    assert !take_tune_notes(mut r.m, clip + 1, [0.0, 1.0, 60.0, 60.0]) && r.m.tune.notes.is_empty()
+    r.redraw()
+    // A long clip is shown a part at a time, around the chosen note.
+    assert take_tune_notes(mut r.m, clip, [0.0, 1.0, 60.0, 60.0, 90.0, 91.0, 62.0, 62.0])
+    r.redraw()
+    assert r.controls("Note 1").len() == 1 && r.controls("Note 2").is_empty()
+    press_on(mut r, "Next", 0)
+    assert r.controls("Note 1").is_empty() && r.controls("Note 2").len() == 1
+}
+
+test "only one recording can be corrected at a time" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(SHIFT, at(5.0), strip(1.0))
+    edit_tune(mut r.m, .Open)
+    assert r.m.menu is .None && r.m.notice == "Select one audio clip to correct its pitch."
+}

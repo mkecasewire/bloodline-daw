@@ -1,0 +1,58 @@
+/// Drives the panel for playing by hand with real events.
+namespace app;
+
+test "the keyboard is switched on and off, and tells which track sounds" {
+    for (w, h) in [(1440.0f64, 900.0f64), (1280.0, 720.0)] {
+        let r = Rig.new()
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        let song = r.m.song.save()
+        r.click_on(0, "Keyboard: play an instrument")
+        assert r.m.live_play.on && r.m.effects == [(169, 1.0)] && r.m.live_track() == 0
+        let (x, y, bw, bh) = r.control("Use a MIDI keyboard")
+        assert x >= 0.0 && x + bw <= w && y + bh <= h - STATUS_H
+        r.click_on(0, "Use a MIDI keyboard")
+        assert r.m.effects == [(169, 1.0), (170, 0.0)]
+        // Everything around the panel stays in use, and Escape turns the keys into shortcuts again.
+        r.click(0, w - 200.0, head(0.0))
+        assert r.m.track.is_some() && r.m.live_track() == 0
+        assert !r.controls("Choose one").is_empty()
+        r.key(0, 27.0)
+        assert !r.m.live_play.on && r.m.effects[2] == (169, 0.0)
+        assert r.m.song.save() == song
+    }
+}
+
+test "a synth is added in one undo step, and the chosen clip or header names the track that sounds" {
+    let r = Rig.empty()
+    r.click_on(0, "Keyboard: play an instrument")
+    let empty = r.m.song.save()
+    r.click_on(0, "Add a synth")
+    let track = r.m.live_track()
+    assert track != 0 && r.m.song.track(track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.SYNTH
+    assert r.controls("Add a synth").is_empty()
+    let other = r.m.song.add_track("Audio") ?? 0
+    choose_track(mut r.m, other)
+    assert r.m.live_track() == 0
+    let clip = r.m.song.add_note_clip(track, "Notes", 0.0, 4.0, []) ?? 0
+    r.m.picked = [clip]
+    assert r.m.live_track() == track
+    let _ = r.m.song.undo()
+    let _ = r.m.song.undo()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == empty
+    r.redraw()
+    assert r.m.live_track() == 0
+}
+
+test "the exports for playing refuse damaged input" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_live_track(0) == 0 && app_live_track(h) == 0
+    assert app_live_keys(h, 5, 0.5) && !app_live_keys(0, 5, 0.5)
+    assert !app_live_keys(h, 10, 0.5) && !app_live_keys(h, -2, 0.5) && !app_live_keys(h, 5, std.f64.NAN)
+    assert app_live_note(h, 127, true) && !app_live_note(h, 128, true) && !app_live_note(0, 1, true)
+    assert app_live_midi(h, std.bytes.of_str("Keys\nPads")) && !app_live_midi(h, [255u8]) && !app_live_midi(0, [])
+    let _ = close_surface(h)
+}

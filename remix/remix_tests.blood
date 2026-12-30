@@ -1,0 +1,114 @@
+namespace remix
+
+priv const MODES: [Mode; 6] = [.Shuffle, .Roll, .Stutter, .HalfTime, .Drop, .Fill]
+
+priv fn fixture() -> Vec<Cut> {
+    let cuts: Vec<Cut> = []
+    for i in 0..16 {
+        let grid = i * 128
+        cuts.push(Cut { frame: grid + i % 2 * 7, grid, downbeat: i % 8 == 0, strong: i % 4 == 0 })
+    }
+    cuts
+}
+
+test "untouched cuts reconstruct the original sample for sample" {
+    let cuts = fixture()
+    let input: Vec<f32> = []
+    for i in 0..2048 { input.push((i % 97).to_f32() / 97.0 - 0.5) }
+    let .Some(steps) = move make(cuts, 2048, 12, amount: 0) else { assert false; return }
+    let output = Vec.filled<f32>(2048, 0.0)
+    assert render(input, cuts, steps, mut output)
+    assert input == output
+}
+
+test "ten thousand seeded changes stay inside bars and protect accents" {
+    let cuts = fixture()
+    for seed in 0..10_000 {
+        let mode = MODES[seed % 6]
+        let settings = Settings { mode, amount: 90, groove: seed % 2 == 0 }
+        let .Some(steps) = move make(cuts, 2048, seed, settings) else { assert false; return }
+        let .Some(same) = move make(cuts, 2048, seed, settings) else { assert false; return }
+        assert steps == same
+        let frame: u64 = 0
+        for i in 0..16 {
+            let s = steps[i]
+            assert s.slice / 8 == i / 8 && s.length >= s.repeats && s.repeats > 0
+            if i % 8 == 0 { assert frame == i * 128 }
+            if cuts[i].strong { assert s.slice == i && !s.silent && s.repeats == 1 }
+            frame += s.length
+        }
+        assert frame == 2048
+    }
+}
+
+test "groove follows the moved slice and another touches just one bar" {
+    let cuts = fixture()
+    let .Some(stutter) = move make(cuts, 2048, 22, mode: .Stutter, amount: 100) else { assert false; return }
+    assert stutter[1].slice == 0 && stutter[0].length == 128
+    assert stutter[2].slice == 1 && stutter[1].length == 135
+    let .Some(straight) = move make(cuts, 2048, 22, mode: .Stutter, amount: 100, groove: false) else { assert false; return }
+    for s in straight { assert s.length == 128 }
+    let .Some(other) = move another(stutter, cuts, 2048, 1, 23, mode: .Drop, amount: 100) else { assert false; return }
+    for i in 0..8 { assert other[i] == stutter[i] }
+    assert other[9].silent && !other[8].silent
+    assert another(stutter, cuts, 2048, 2, 23, Settings {}) is .None
+}
+
+test "the last bar fills and shuffle is a permutation" {
+    let cuts = fixture()
+    let .Some(fill) = move make(cuts, 2048, 4321, mode: .Fill, amount: 100) else { assert false; return }
+    for i in 0..8 { assert fill[i].slice == i && fill[i].repeats == 1 }
+    assert fill[15].repeats == 4
+    let .Some(order) = move make(cuts, 2048, 4321, amount: 100) else { assert false; return }
+    let changed = false
+    for i in 0..16 {
+        if order[i].slice != i { changed = true }
+        for j in 0..i { assert order[i].slice != order[j].slice }
+    }
+    assert changed
+    let .Some(half) = move make(cuts, 2048, 34, mode: .HalfTime, amount: 100, protect: false) else { assert false; return }
+    assert half[1].silent && half[2].slice == 1 && half[3].silent
+}
+
+test "odd repeats produce the same note and audio boundaries with quiet joins" {
+    let input = Vec.filled<f32>(1024, 1.0)
+    for i in 512..1024 { input[i] = -1.0 }
+    let cuts = [Cut { frame: 0, grid: 0 }, Cut { frame: 512, grid: 512 }]
+    let steps = [
+        Step { slice: 1, repeats: 3, length: 770, gain: 0.5 },
+        Step { slice: 0, length: 250, reverse: true, pitch: 12 },
+        Step { slice: 1, length: 3, silent: true }
+    ]
+    let .Some(events) = move notes(steps, 2, 36) else { assert false; return }
+    assert events.len() == 4 && events[0].length == 256
+    assert events[1].start == 256 && events[2].start == 513
+    assert events[2].key == 37 && events[3].start == 770 && events[3].reverse && events[3].pitch == 12
+    let out = Vec.filled<f32>(1023, 8.0)
+    assert render(input, cuts, steps, mut out)
+    assert out.len() == 1023 && out[100] == -0.5 && out[900] == 1.0
+    for n in events {
+        assert out[n.start] == 0.0 && out[n.start + n.length - 1] == 0.0
+    }
+    for i in 1..out.len() { assert (out[i] - out[i - 1]).abs() <= 1.0 / 64.0 }
+    assert out[1022] == 0.0
+}
+
+test "empty, single and invalid cuts, shortened output and sampler bounds" {
+    let .Some(empty) = move make([], 0, 0, Settings {}) else { assert false; return }
+    assert empty.is_empty()
+    let out = Vec.filled<f32>(200, 8.0)
+    assert render([], [], empty, mut out)
+    for x in out { assert x == 0.0 }
+    let cuts = [Cut { frame: 0, grid: 0 }]
+    let input: Vec<f32> = []
+    for i in 0..512 { input.push(i.to_f32() / 512.0) }
+    let .Some(single) = move make(cuts, 512, 0, Settings {}) else { assert false; return }
+    assert single.len() == 1 && single[0].length == 512
+    assert render(input, cuts, [Step { slice: 0, length: 512, reverse: true, pitch: 12 }], mut out)
+    assert out[100] == input[311] && out[199] == 0.0
+    assert make([cuts[0], cuts[0]], 512, 0, Settings {}) is .None
+    assert make(cuts, 512, 0, amount: 101) is .None
+    assert notes(single, 1, 128) is .None
+    assert !render(input, cuts, [Step { slice: 1, length: 1 }], mut out)
+    assert !render(input, cuts, [Step { slice: 0, length: 1, repeats: 0 }], mut out)
+}

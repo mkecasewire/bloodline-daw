@@ -1,0 +1,206 @@
+namespace stretch
+
+// Sharp attacks over long, overlapping bass tails. Alternate sides, play a soft
+// ghost on the third eighth, and add another hit 28 ms after the fourth.
+priv fn slice_pattern(rate: f64, bpm: f64) -> (Vec<f32>, Vec<f32>, Vec<u64>) {
+    let step = 30.0 * rate / bpm
+    let size = std.f64.round(8.0 * step).to_u64()
+    let left: Vec<f32> = Vec.filled(size, 0.0)
+    let right: Vec<f32> = Vec.filled(size, 0.0)
+    let starts: Vec<u64> = []
+    for i in 0..8u64 {
+        let frame = std.f64.round(step * i.to_f64()).to_u64()
+        starts.push(frame)
+        if i == 3 { starts.push(frame + std.f64.round(0.028 * rate).to_u64()) }
+    }
+    let state: u64 = 70
+    for i in 0..starts.len() {
+        let start = starts[i]
+        let loud = if i == 2 { 0.024f64 } else { 0.8f64 }
+        for j in start..size {
+            let t = (j - start).to_f64() / rate
+            let attack = if j == start { 1.0 } else { audio.rng_bipolar(mut state).to_f64() }
+            let strike = (attack * loud * std.f64.exp(-250.0 * t)).to_f32()
+            let ring = (0.5 * loud * std.f64.exp(-4.0 * t) * std.f64.sin(370.0 * t)).to_f32()
+            left[j] += ring + (if i % 2 == 0 { strike } else { 0.0 })
+            right[j] -= ring + (if i % 2 == 1 { strike } else { 0.0 })
+        }
+    }
+    (left, right, starts)
+}
+
+test "slices keep ghost notes and close hits ahead of the fades at several tempos" {
+    for (rate, bpm) in [(8000.0f64, 72.0f64), (44_100.0, 117.0), (48_000.0, 160.0), (96_000.0, 90.0), (192_000.0, 185.0)] {
+        let (left, right, starts) = slice_pattern(rate, bpm)
+        let .Some(cuts) = move hit_cuts(left, right, rate, 0.85) else { assert false; return }
+        let earliest: u64 = 0
+        assert cuts.len() == starts.len()
+        for i in 0..starts.len() {
+            let c = cuts[i]
+            assert c.strength > 0.0 && c.strength <= 1.0
+            assert c.frame + c.fade_in <= starts[i]
+            assert (starts[i] - c.frame).to_f64() <= 0.005 * rate
+            earliest = std.num.max(earliest, starts[i] - c.frame)
+        }
+        dbg((rate, bpm, cuts.len(), 1000.0 * earliest.to_f64() / rate))
+        assert cuts[2].strength < cuts[1].strength
+        let .Some(strong) = move hit_cuts(left, right, rate, 0.0) else { assert false; return }
+        assert strong.len() < cuts.len()
+    }
+}
+
+test "a cut chooses a common quiet point in both channels" {
+    let rate = 48_000.0
+    let left = sine(24_000, rate, 500.0, 0.3)
+    let right = sine(24_000, rate, 1000.0, 0.3)
+    left[12_071] += 1.0
+    let .Some(cuts) = move hit_cuts(left, right, rate, 0.5) else { assert false; return }
+    assert cuts.len() == 2
+    let frame = cuts[1].frame
+    assert frame >= 11_831 && frame < 12_071
+    assert left[frame].abs() < 0.05 && right[frame].abs() < 0.05
+}
+
+test "held chords and speech-like syllables make few cuts" {
+    let rate = 24_000.0
+    let chord: Vec<f32> = Vec.filled(96_000, 0.0)
+    for hz in [110.0f64, 138.59, 164.81, 220.0] {
+        let wave = sine(chord.len(), rate, hz, 0.2)
+        for i in 0..wave.len() { chord[i] += wave[i] }
+    }
+    let .Some(held) = move hit_cuts(chord, [], rate, 0.5) else { assert false; return }
+    assert held.len() <= 2
+
+    let speech: Vec<f32> = Vec.filled(96_000, 0.0)
+    let state: u64 = 747
+    for i in 0..16u64 {
+        let hz = 155.0 + 36.0 * audio.rng_bipolar(mut state).to_f64()
+        let start = i * 6000 + (800.0 * (1.0 + audio.rng_bipolar(mut state).to_f64())).to_u64()
+        for j in 0..4200u64 {
+            let t = j.to_f64() / rate
+            let envelope = std.f64.sin(std.f64.PI * j.to_f64() / 4200.0)
+            let phase = std.f64.TAU * t * (hz + 30.0 * t)
+            let voice = 0.3 * std.f64.sin(phase) + 0.12 * std.f64.sin(3.0 * phase)
+            let breath = 0.05 * audio.rng_bipolar(mut state).to_f64()
+            speech[start + j] = (envelope * envelope * (voice + breath)).to_f32()
+        }
+    }
+    let .Some(words) = move hit_cuts(speech, [], rate, 0.5) else { assert false; return }
+    dbg((held.len(), words.len()))
+    assert words.len() <= 3
+}
+
+test "beat subdivisions snap to the nearest hit inside the window and keep its strength" {
+    let hits = [Cut { frame: 0 }, Cut { frame: 5900, strength: 0.7 }, Cut { frame: 6050, strength: 0.4 }, Cut { frame: 12_500 }]
+    let .Some(cuts) = move grid_cuts(48_000, 48_000.0, 120.0, 4, 5.0, hits) else { assert false; return }
+    assert cuts.len() == 8
+    assert cuts[1].frame == 6050 && cuts[1].strength == 0.4
+    assert cuts[2].frame == 12_000 && cuts[2].strength == 0.0
+    for parts in [1u32, 2, 4, 8] {
+        let .Some(grid) = move grid_cuts(441_000, 44_100.0, 111.0, parts, 0.0, []) else { assert false; return }
+        for i in 0..grid.len() {
+            let want = i.to_f64() * 60.0 * 44_100.0 / (111.0 * parts.to_f64())
+            assert (grid[i].frame.to_f64() - want).abs() <= 0.5
+        }
+    }
+}
+
+test "the original tempo rebuilds every frame exactly, including edited cuts" {
+    let (l, r, _) = slice_pattern(44_100.0, 119.0)
+    let .Some(cuts) = move hit_cuts(l, r, 44_100.0, 0.75) else { assert false; return }
+    assert cuts.len() > 2
+    cuts[1].frame += 9
+    let a: Vec<f32> = Vec.filled(l.len(), 9.0)
+    let b: Vec<f32> = Vec.filled(r.len(), 9.0)
+    for gap in [Gap.Silence, .Tail] {
+        let fit = Fit { rate: 44_100.0, from_bpm: 119.0, to_bpm: 119.0, gap }
+        assert fit_slices(l, r, cuts, fit, mut a, mut b)
+        assert a == l && b == r
+    }
+}
+
+test "tempo changes move starts without stretching and hide seams, with optional short tails" {
+    let rate = 8000.0
+    let .Some(cuts) = move grid_cuts(8000, rate, 120.0, 1, 0.0, []) else { assert false; return }
+    let x: Vec<f32> = Vec.from_fn(8000) { i => if i < 4000 { 0.5f32 } else { -0.5f32 } }
+    x[4100] = -1.0
+    let mono: Vec<f32> = []
+    for bpm in [80.0f64, 160.0] {
+        for gap in [Gap.Silence, .Tail] {
+            let fit = Fit { rate, from_bpm: 120.0, to_bpm: bpm, gap }
+            let size = fit.frames(x.len()) ?? 0
+            assert size == (if bpm == 80.0 { 12_000 } else { 6000 })
+            let y: Vec<f32> = Vec.filled(size, 9.0)
+            assert fit_slices(x, [], cuts, fit, mut y, mut mono)
+            let seam = size / 2
+            assert y[seam + 100] == -1.0
+            assert y[seam + 101] == -0.5
+            for i in seam - 40..seam + 40 { assert (y[i] - y[i - 1]).abs() <= 0.08 }
+            if bpm == 80.0 {
+                if gap == .Tail { assert y[4050] > 0.05 } else { assert y[4050] == 0.0 }
+                assert y[5000] == 0.0
+                for i in 3960..4400u64 { assert (y[i] - y[i - 1]).abs() <= 0.08 }
+            }
+        }
+    }
+}
+
+test "invalid slice inputs return failure before writing anything" {
+    let x: [f32; 4] = [0.5; 4]
+    let none: Vec<f32> = []
+    let out: [f32; 4] = [1.0; 4]
+    let fit = Fit { rate: 8000.0, from_bpm: 100.0, to_bpm: 100.0 }
+    assert hit_cuts([], [], 8000.0, 0.5) is .None
+    assert hit_cuts(x, [0.0], 8000.0, 0.5) is .None
+    assert hit_cuts(x, [], std.f64.NAN, 0.5) is .None
+    assert hit_cuts(x, [], 8000.0, std.f64.INFINITY) is .None
+    assert grid_cuts(4, 8000.0, 0.0, 1, 0.0, []) is .None
+    assert grid_cuts(4, 8000.0, 100.0, 0, 0.0, []) is .None
+    assert grid_cuts(4, 8000.0, 100.0, 4, std.f64.NAN, []) is .None
+    assert !fit_slices(x, [], [], fit, mut out, mut none)
+    assert !fit_slices(x, [], [Cut { frame: 1 }], fit, mut out, mut none)
+    assert !fit_slices(x, [], [Cut { frame: 0 }, Cut { frame: 0 }], fit, mut out, mut none)
+    assert !fit_slices(x, [], [Cut { frame: 0 }, Cut { frame: std.u64.MAX }], fit, mut out, mut none)
+    assert !fit_slices(x, [], [Cut { frame: 0 }], Fit { to_bpm: 0.0, ..fit }, mut out, mut none)
+    // Two adjacent cuts must not silently collapse onto the same destination frame.
+    let fast = Fit { to_bpm: 400.0, ..fit }
+    assert !fit_slices(x, [], [Cut { frame: 0 }, Cut { frame: 1 }], fast, mut out[0..1], mut none)
+    for value in out { assert value == 1.0 }
+    let .Some(tiny) = move hit_cuts([0.25], [], 8000.0, 0.5) else { assert false; return }
+    assert tiny.len() == 1 && tiny[0].frame == 0
+}
+
+test "tempo fitting keeps stereo offsets and complete attacks at fractional beat positions" {
+    let rate = 44_100.0
+    let (l, r, starts) = slice_pattern(rate, 117.0)
+    let .Some(cuts) = move hit_cuts(l, r, rate, 0.85) else { assert false; return }
+    assert cuts.len() == starts.len()
+    for bpm in [87.5f64, 139.2] {
+        let fit = Fit { rate, from_bpm: 117.0, to_bpm: bpm, gap: .Tail }
+        let n = fit.frames(l.len()) ?? 0
+        let a: Vec<f32> = Vec.filled(n, 0.0)
+        let b: Vec<f32> = Vec.filled(n, 0.0)
+        assert fit_slices(l, r, cuts, fit, mut a, mut b)
+        for i in 0..cuts.len() {
+            let start = std.f64.round(cuts[i].frame.to_f64() * 117.0 / bpm).to_u64()
+            let attack = start + starts[i] - cuts[i].frame
+            for j in 0..220u64 {
+                assert a[attack + j] == l[starts[i] + j]
+                assert b[attack + j] == r[starts[i] + j]
+            }
+        }
+    }
+}
+
+test "silence, bad samples and very short recordings are safe" {
+    let silence: Vec<f32> = Vec.filled(50_000, 0.0)
+    for n in [1u64, 2, 8, 16, 1024, 50_000] {
+        let .Some(cuts) = move hit_cuts(silence[0..n], [], 192_000.0, 1.0) else { assert false; return }
+        assert cuts.len() == 1 && cuts[0].frame == 0 && cuts[0].strength == 0.0
+    }
+    silence[9000] = std.f32.NAN
+    silence[9100] = std.f32.INFINITY
+    silence[9200] = -std.f32.INFINITY
+    let .Some(cuts) = move hit_cuts(silence, [], 44_100.0, 0.8) else { assert false; return }
+    assert cuts.len() == 1
+}

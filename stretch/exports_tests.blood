@@ -1,0 +1,40 @@
+/// Tests for the exports.
+namespace stretch
+
+// A decaying click at each of these seconds, with its level.
+priv fn clicks(seconds: f64, hits: [(f64, f64)]) -> Vec<f32> {
+    let out = Vec.filled<f32>((seconds * 8000.0).to_u64(), 0.0)
+    for (at, level) in hits {
+        for i in 0..1200u64 {
+            let k = (at * 8000.0).to_u64() + i
+            if k < out.len() { out[k] += (level * std.f64.exp(-i.to_f64() / 200.0) * std.f64.sin(1.1 * i.to_f64())).to_f32() }
+        }
+    }
+    out
+}
+
+test "the export names the sensitivity from which each hit is found" {
+    let xs = clicks(2.0, [(0.5, 0.8), (1.0, 0.8), (1.5, 0.8)])
+    let empty: Vec<f64> = []
+    let need = stretch_hits(8000.0, xs, [], mut empty)
+    let out = Vec.filled<f64>(need.to_u64(), 0.0)
+    assert need == 12 && stretch_hits(8000.0, xs, [], mut out) == need
+    assert out[0] == 0.0 && out[1] == 2.0
+    for i in 1..4u64 {
+        let ahead = 0.5 * i.to_f64() - out[3 * i] / 8000.0
+        assert ahead >= 0.0 && ahead < 0.006 && out[3 * i + 1] <= 1.0 && out[3 * i + 2] >= 0.0
+    }
+    for s in [0.0f64, 0.3, 0.6, 1.0] {
+        let direct = hit_cuts(xs, [], 8000.0, s) ?? []
+        let count: u64 = 1
+        for i in 1..4u64 { if out[3 * i + 1] <= s + 0.000001 { count += 1 } }
+        assert direct.len() == count
+    }
+}
+
+test "silence is one slice, and what cannot be read is refused" {
+    let none = Vec.filled<f64>(3, 0.0)
+    assert stretch_hits(8000.0, Vec.filled<f32>(8000, 0.0), [], mut none) == 3 && none[1] == 2.0
+    assert stretch_hits(8000.0, [], [], mut none) == 0 && stretch_hits(100.0, [0.0], [], mut none) == 0
+    assert stretch_hits(8000.0, [0.0, 0.0], [0.0], mut none) == 0 && stretch_hits(std.f32.NAN, [0.0], [], mut none) == 0
+}

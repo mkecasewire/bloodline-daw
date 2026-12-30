@@ -1,0 +1,77 @@
+// Notes played by hand during a take. See "Recording notes" in docs/architecture.md.
+
+// How long a note waits at most until `keep` gets it.
+const KEEP_MS = 250
+
+/**
+ * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on)` gets each one, in seconds from
+ * when the player heard that beat; notes of the count-in come before 0. `turn(seconds, bend, modulation)` gets the wheels. `rate()` is the sample rate of the audio clock.
+ * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
+ * that goes up, 1 for one that goes down (pitch, velocity) and 2 for the wheels (bend, modulation); `seconds` is how far
+ * the take was.
+ */
+export function createLiveTake({ rate, send, turn, now, keep }) {
+  // The take under way: when its first beat is heard, and the notes that came before that was known.
+  let take = null
+  // Where the wheels are, which a take that begins has to know.
+  let wheels = null
+
+  let fresh = []
+  let timer = 0
+
+  function hand() {
+    clearTimeout(timer)
+    timer = 0
+    if (fresh.length) keep(fresh, Math.max(fresh.at(-1)[1], now() - take.from))
+    fresh = []
+  }
+
+  function pass(from, { type, pitch, velocity, time, bend, modulation }) {
+    const at = time - from
+    const wheels = type === 'wheels'
+    if (wheels) turn(at, bend, modulation)
+    else send(at, pitch, velocity, type === 'on')
+    fresh.push(wheels ? [2, at, bend, modulation] : [type === 'on' ? 1 : 0, at, pitch, velocity ?? 0])
+    timer ||= setTimeout(hand, KEEP_MS)
+  }
+
+  function hear(event) {
+    if (!take) return
+    if (take.from === null) take.early.push(event)
+    else pass(take.from, event)
+  }
+
+  return {
+    /**
+     * Begins a take. `counted` resolves to the context's `{ frame, latency }` of the song's first frame (see `count` in
+     * audio.js). Resolves once the song is counted in; rejects if it cannot start.
+     */
+    async begin(counted) {
+      const mine = (take = { from: null, early: wheels ? [wheels] : [] })
+      const { frame, latency } = await counted
+      if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
+      if (take !== mine) return
+      mine.from = (frame + latency) / rate()
+      for (const note of mine.early.splice(0)) pass(mine.from, note)
+    },
+
+    /** Hears every note, as `onNote` of live-play.js gives it. Without a take it does nothing. */
+    note: hear,
+
+    /** Hears every move of the wheels, as `onWheels` of live-play.js gives it. */
+    wheels({ bend, modulation, time }) {
+      wheels = { type: 'wheels', bend, modulation, time }
+      hear(wheels)
+    },
+
+    /** Whether a take is under way. */
+    active: () => !!take,
+
+    end() {
+      clearTimeout(timer)
+      timer = 0
+      fresh = []
+      take = null
+    },
+  }
+}

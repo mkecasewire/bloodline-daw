@@ -1,0 +1,128 @@
+/// The wheels of written notes.
+namespace engine
+
+// Adds the wheels of track 0 to a plan without lanes: points in frames.
+priv fn with_wheels(move words: Vec<f64>, bend: [(f64, f64)], modulation: [(f64, f64)]) -> Vec<f64> {
+    for (param, xs) in [(0.0f64, bend), (1.0, modulation)] {
+        if xs.is_empty() { continue }
+        words[17] += 1.0
+        words[18] += xs.len().to_f64()
+        words.append_copy([3.0, 0.0, param, xs.len().to_f64()])
+    }
+    for xs in [bend, modulation] { for (at, value) in xs { words.append_copy([at / RATE, value]) } }
+    words
+}
+
+priv fn wheel_words(kind: u32, bend: [(f64, f64)], modulation: [(f64, f64)]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 20000, if kind == catalog.DRUMS { catalog.DRUM_FIRST } else { 57 })]), [(9.0, 0.0, kind)])
+    tune_simply(mut words, kind)
+    with_wheels(move words, bend, modulation)
+}
+
+test "a written bend sounds as the same move did live, on every instrument and for every block size" {
+    for kind in synth.KINDS {
+        let live = sweep_wheels(kind, 128, 0.0)
+        let moves: [(f64, f64)] = [(0.0, 0.0), (4101.0, 0.0), (4101.0, 1.0), (8202.0, 1.0), (8202.0, -1.0), (12303.0, -1.0), (12303.0, 0.0)]
+        let once: Vec<f32> = []
+        for block in [128u64, 7, 4096] {
+            let e = wheel_player(kind, [])
+            assert e.set_plan(wheel_words(kind, moves, [])) == PLAN_OK && e.play(0.0)
+            let (l, _) = render(mut e, 5 * HOLD, block)
+            if block == 128 { once = move l } else { assert l == once }
+        }
+        for i in 0..4u64 {
+            let (from, to) = (i * HOLD + 1024, (i + 1) * HOLD - if kind == catalog.GRANULAR { 600 } else { 64 })
+            assert (wheel_pitch(once[from..to]) - wheel_pitch(live[from..to])).abs() < 0.2
+        }
+    }
+}
+
+test "written vibrato moves the written note only, and the hand's wheels the played one only" {
+    let e = wheel_player(catalog.SYNTH, [])
+    assert e.set_plan(wheel_words(catalog.SYNTH, [(0.0, 1.0)], [])) == PLAN_OK && e.play(0.0)
+    press(mut e, 64)
+    assert e.wheels(1, -1.0, 0.0)
+    let _ = render(mut e, 1024, 128)
+    let (l, _) = render(mut e, 4096, 128)
+    // The song's A3 is two semitones up and the hand's E4 two down.
+    for hz in [246.94165f64, 293.66477] { assert wheel_level(l, hz) > 0.03 }
+    for hz in [220.0f64, 329.62756] { assert wheel_level(l, hz) < 0.001 }
+    let shaking = wheel_player(catalog.SYNTH, [])
+    assert shaking.set_plan(wheel_words(catalog.SYNTH, [], [(0.0, 1.0)])) == PLAN_OK && shaking.play(0.0)
+    let still = wheel_player(catalog.SYNTH, [note(0, 20000, 57)])
+    assert still.play(0.0)
+    let (x, _) = render(mut shaking, 8000, 128)
+    let (y, _) = render(mut still, 8000, 128)
+    // Vibrato spreads the tone over the frequencies beside it.
+    assert wheel_level(x, 220.0) < 0.8 * wheel_level(y, 220.0)
+}
+
+test "a seek lands in the middle of a bend, and taking the curve out brings the note back in tune" {
+    let e = wheel_player(catalog.SYNTH, [])
+    let words = wheel_words(catalog.SYNTH, [(0.0, 0.0), (16000.0, 1.0)], [])
+    assert e.set_plan(words) == PLAN_OK && e.play(8000.0 / RATE)
+    let (l, _) = render(mut e, 512, 128)
+    assert (wheel_pitch(l) - 233.8).abs() < 2.0
+    let plain = wheel_words(catalog.SYNTH, [], [])
+    plain[13] = 2.0
+    assert e.set_plan(plain) == PLAN_OK
+    let _ = render(mut e, 1024, 128)
+    let (x, _) = render(mut e, 4096, 128)
+    assert (wheel_pitch(x) - 220.0).abs() < 0.2
+}
+
+test "a cell of notes plays in tune over a bend of the song, which is back with the song" {
+    let words = with_note_cells(wheel_words(catalog.SYNTH, [(0.0, 1.0)], []), [([0.0, 10.0, 20.0, 8.0, 0.0], [[0.0, 8.0, 57.0]])])
+    let e = wheel_player(catalog.SYNTH, [])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    for (k, action, id, hz) in [(1u32, GO, 20u32, 220.0f64), (2, BACK, 1, 246.94165)] {
+        let _ = send(mut e, k, action, id, 0)
+        let _ = render(mut e, 1024, 128)
+        let (l, _) = render(mut e, 4096, 128)
+        assert (wheel_pitch(l) - hz).abs() < 0.3
+    }
+}
+
+test "a cell of notes follows its own bend from its beginning in every cycle" {
+    let words = wheel_words(catalog.SYNTH, [(0.0, 1.0)], [])
+    // One more lane, for cell 0: down for the first beat of two, then in tune.
+    let song = words.slice(words.len() - 2, words.len())
+    words.truncate(words.len() - 2)
+    words.append_copy([4.0, 0.0, 0.0, 3.0])
+    for x in song { words.push(x) }
+    words.append_copy([0.0, -1.0, 0.5, -1.0, 0.5, 0.0])
+    words[17] += 1.0
+    words[18] += 3.0
+    let e = wheel_player(catalog.SYNTH, [])
+    assert e.set_plan(with_note_cells(words, [])) == PLAN_AUTOMATION
+    assert e.set_plan(with_note_cells(words, [([0.0, 10.0, 20.0, 2.0, 0.0], [[0.0, 2.0, 57.0]])])) == PLAN_OK
+    // Its clock begins with the launch and not with the song.
+    assert e.play(1000.0 / RATE)
+    let _ = render(mut e, 700, 128)
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 1024, 128)
+    for hz in [195.99772f64, 220.0, 195.99772] {
+        let (l, _) = render(mut e, 2048, 128)
+        assert (wheel_pitch(l) - hz).abs() < 0.5
+        let _ = render(mut e, 1952, 128)
+    }
+    let _ = send(mut e, 2, BACK, 1, 0)
+    let _ = render(mut e, 1024, 128)
+    let (l, _) = render(mut e, 4096, 128)
+    assert (wheel_pitch(l) - 246.94165).abs() < 0.3
+}
+
+test "wheels off the range, twice or on a missing track are refused, and rendering them allocates nothing" {
+    let e = wheel_player(catalog.SYNTH, [])
+    for bad in [1.1f64, -1.1, std.f64.NAN, std.f64.INFINITY] { assert e.set_plan(wheel_words(catalog.SYNTH, [(0.0, bad)], [])) == PLAN_AUTOMATION }
+    assert e.set_plan(wheel_words(catalog.SYNTH, [], [(0.0, -0.1)])) == PLAN_AUTOMATION
+    let good = wheel_words(catalog.SYNTH, [(0.0, 0.0), (9000.0, 1.0)], [(0.0, 1.0)])
+    let row = good.len() - 6 - 8
+    for (k, x) in [(1u64, 1.0f64), (2, 1.0), (2, 2.0), (0, 4.0)] {
+        let words = good.clone()
+        words[row + k] = x
+        assert e.set_plan(words) == PLAN_AUTOMATION
+    }
+    assert e.set_plan(good) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 50) == 6400
+}

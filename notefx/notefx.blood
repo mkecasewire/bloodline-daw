@@ -1,0 +1,502 @@
+/// Changes notes while they are played, before the instrument.
+///
+/// Give each block's notes to `Effect.process` and read the result from `Effect.events`. The result can go
+/// straight into another effect. A pitch never starts twice without ending in between: when two
+/// notes of one pitch overlap, the second starts it again, and it ends with the last of them.
+namespace notefx
+
+/// The most frames in one block.
+pub const MAX_BLOCK: u64 = 4096
+/// The most events that come out of one block. Notes that do not fit are left out; ends always fit.
+pub const MAX_EVENTS: u64 = 1024
+/// The most notes that sound or wait at once. Further ones are left out.
+pub const VOICES: u64 = 256
+
+priv const KEYS: u64 = 128
+priv const NO_KEY: u32 = 128
+/// Absorbs rounding in beats, so that a note lands on the same frame however the song is cut into blocks.
+priv const ROUNDING: f64 = 0.0000001
+/// The song moves by more than this between blocks only when it jumps.
+priv const JUMP: f64 = 0.0001
+/// The softest strength worth repeating.
+priv const SOFTEST: f64 = 1.0 / 127.0
+
+/// A key goes down or up.
+@derive(Copy, Eq, Show)
+pub struct Event {
+    /// Frame inside the block.
+    pub frame: u64
+    /// MIDI key, 0 to 127.
+    pub pitch: u32
+    /// Strength from 0 to 1. Means nothing when the key goes up.
+    pub velocity: f64 = 0.0
+    pub on: bool
+}
+
+/// Where the song is at the start of a block.
+@derive(Copy)
+pub struct Time {
+    pub beat: f64 = 0.0
+    pub bpm: f64 = 120.0
+    pub playing: bool = false
+}
+
+// A note that sounds or waits to start. Times are in beats of `Effect.clock`.
+@derive(Copy)
+struct Voice {
+    used: bool = false
+    sounding: bool = false
+    /// The input key whose release ends it, or `NO_KEY` when the end is known.
+    key: u32 = NO_KEY
+    /// How long after the key it follows.
+    lag: f64 = 0.0
+    pitch: u32 = 0
+    velocity: f64 = 0.0
+    start: f64 = 0.0
+    end: f64 = std.f64.INFINITY
+}
+
+/// One note effect. After `new` it allocates nothing.
+pub struct Effect {
+    priv kind: Kind
+    priv rate: f64
+    priv table: Vec<catalog.Param>
+    priv values: Vec<f64>
+    priv voices: Vec<Voice>
+    /// How many sounding voices share each pitch, and how many pitches sound.
+    priv sharing: Vec<u32>
+    priv sounding: u64 = 0
+    priv out: Vec<Event>
+    /// The arpeggiator's keys in the order they were pressed, and which are still down.
+    priv keys: Vec<u32>
+    priv down: Vec<bool>
+    priv strength: Vec<f64>
+    /// Beats since the start. Unlike the song it never jumps.
+    priv clock: f64 = 0.0
+    /// Beats per frame in this block.
+    priv speed: f64 = 0.0
+    /// The clock at the arpeggiator's step zero.
+    priv grid: f64 = 0.0
+    /// Steps or random values used since the pattern began.
+    priv count: u64 = 0
+    /// Notes that `Random` has moved since then.
+    priv turn: u64 = 0
+    priv playing: bool = false
+    /// Where the song will be if it does not jump.
+    priv expected: f64 = 0.0
+    priv ending: bool = false
+}
+
+/// An effect with its default settings, or `.None` for a rate outside 8000..=192000.
+pub fn Effect.new(kind: Kind, rate: f64) -> Option<Effect> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let table = kind.params()
+    let values = [p.default for p in table]
+    .Some(Effect {
+        kind
+        rate
+        table: move table
+        values: move values
+        voices: Vec.filled(VOICES, Voice {})
+        sharing: Vec.filled(KEYS, 0u32)
+        out: Vec.with_capacity<Event>(MAX_EVENTS)
+        keys: Vec.with_capacity<u32>(KEYS)
+        down: Vec.filled(KEYS, false)
+        strength: Vec.filled(KEYS, 0.0f64)
+    })
+}
+
+/// Changes a setting. False, and no change, for an unknown setting or a value it does not accept.
+/// Notes that already sound keep their pitch and still end.
+pub fn Effect.set(mut e: Effect, param: u32, value: f64) -> bool {
+    let i = param.to_u64()
+    if i >= e.table.len() || !e.table[i].accepts(value) { return false }
+    e.values[i] = value
+    true
+}
+
+/// Forgets every note without ending it, so silence the instrument too. The settings stay.
+/// The same input then gives the same events every time.
+pub fn Effect.reset(mut e: Effect) {
+    for v in mut e.voices { v.used = false }
+    for n in mut e.sharing { n = 0 }
+    e.sounding = 0
+    e.out.clear()
+    e.forget_keys()
+    e.clock = 0.0
+    e.count = 0
+    e.turn = 0
+    e.playing = false
+    e.ending = false
+}
+
+/// Ends every note at the start of the next block, for example before the effect is bypassed.
+pub fn Effect.release_all(mut e: Effect) { e.ending = true }
+
+/// The events of the last block, in order.
+pub fn Effect.events(e: Effect) -> [Event] { e.out.view_of() }
+
+/// Handles one block of notes, whose events are then in `events`. False, and no events or other change,
+/// unless there are 1 to `MAX_BLOCK` frames, the tempo is within 1..=1000, the beat is within a billion
+/// of zero, and the input is in order of time with frames, pitches and strengths in range.
+///
+/// When the song stops, every note ends and held keys are forgotten. When it starts or jumps, patterns,
+/// echoes and fixed lengths end and start afresh, while held keys stay held.
+pub fn Effect.process(mut e: Effect, input: [Event], time: Time, frames: u64) -> bool {
+    e.out.clear()
+    if frames == 0 || frames > MAX_BLOCK || !(time.bpm >= 1.0 && time.bpm <= 1000.0) { return false }
+    if !(time.beat >= -1000000000.0 && time.beat <= 1000000000.0) { return false }
+    let last: u64 = 0
+    for x in input {
+        if x.frame < last || x.frame >= frames || x.pitch > 127 { return false }
+        if x.on && !(x.velocity >= 0.0 && x.velocity <= 1.0) { return false }
+        last = x.frame
+    }
+
+    e.speed = time.bpm / 60.0 / e.rate
+    if e.ending || (e.playing && !time.playing) {
+        e.end_all(0)
+        e.forget_keys()
+        e.count = 0
+        e.turn = 0
+    } else if time.playing && (!e.playing || (time.beat - e.expected).abs() > JUMP) {
+        e.end_timed()
+        e.count = 0
+        e.turn = 0
+    }
+    e.ending = false
+    e.playing = time.playing
+    if time.playing { e.grid = e.clock - time.beat }
+    e.drop_released_keys(0)
+
+    e.run(input, frames)
+
+    e.clock += frames.to_f64() * e.speed
+    e.expected = time.beat + frames.to_f64() * e.speed
+    true
+}
+
+// Goes through the block in order of time. On one frame, notes end first, then come the
+// keys, and then the notes that the effect starts by itself.
+priv fn Effect.run(mut e: Effect, input: [Event], frames: u64) {
+    let next: u64 = 0
+    let now: u64 = 0
+    let step = e.first_step(0)
+    while true {
+        let end_at = frames
+        let ends: u64 = 0
+        let start_at = frames
+        let starts: u64 = 0
+        for i in 0..VOICES {
+            let v = e.voices[i]
+            if !v.used { continue }
+            let at = std.num.max(now, e.frame_of(if v.sounding { v.end } else { v.start }, frames))
+            if v.sounding && at < end_at {
+                end_at = at
+                ends = i
+            } else if !v.sounding && at < start_at {
+                start_at = at
+                starts = i
+            }
+        }
+        let key_at = if next < input.len { input[next].frame } else { frames }
+        let step_at = if e.keys.is_empty() { frames } else { e.frame_of(e.step_time(step), frames) }
+        now = std.num.min(std.num.min(end_at, key_at), std.num.min(start_at, step_at))
+        if now >= frames { return }
+        if end_at == now {
+            e.stop_voice(ends, now)
+        } else if key_at == now {
+            let x = input[next]
+            next += 1
+            if x.on {
+                e.press(x)
+                // A new chord can move the grid.
+                step = e.first_step(now)
+            } else { e.release(x.pitch, now) }
+        } else if start_at == now {
+            e.start_voice(starts, now)
+        } else {
+            e.play_step(step, now)
+            step += 1.0
+        }
+    }
+}
+
+// The frame of a time on the clock. Past times give 0, times after the block give `frames`.
+priv fn Effect.frame_of(e: Effect, time: f64, frames: u64) -> u64 {
+    let x = (time - e.clock + ROUNDING) / e.speed
+    if x < 0.0 { 0 } else if x >= frames.to_f64() { frames } else { x.to_u64() }
+}
+
+priv fn Effect.value(e: Effect, param: u32) -> f64 { e.values[param.to_u64()] }
+
+priv fn draw(seed: f64, index: u64) -> u64 {
+    let z = seed.to_u64().wrapping_add((index + 1).wrapping_mul(0x9e3779b97f4a7c15))
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb)
+    z ^ (z >> 31)
+}
+
+// Starts and ends
+
+priv fn Effect.start_voice(mut e: Effect, i: u64, frame: u64) {
+    let v = e.voices[i]
+    let p = v.pitch.to_u64()
+    // Keep room for the end of everything that sounds, this note included.
+    if e.out.len() + e.sounding + 2 > MAX_EVENTS {
+        e.voices[i].used = false
+        return
+    }
+    if e.sharing[p] > 0 { e.out.push(Event { frame, pitch: v.pitch, on: false }) } else { e.sounding += 1 }
+    e.sharing[p] += 1
+    e.voices[i].sounding = true
+    e.out.push(Event { frame, pitch: v.pitch, velocity: v.velocity, on: true })
+}
+
+priv fn Effect.stop_voice(mut e: Effect, i: u64, frame: u64) {
+    let v = e.voices[i]
+    e.voices[i].used = false
+    if !v.sounding { return }
+    let p = v.pitch.to_u64()
+    e.sharing[p] -= 1
+    if e.sharing[p] == 0 {
+        e.sounding -= 1
+        e.out.push(Event { frame, pitch: v.pitch, on: false })
+    }
+}
+
+priv fn Effect.end_all(mut e: Effect, frame: u64) {
+    for i in 0..VOICES { if e.voices[i].used { e.stop_voice(i, frame) } }
+}
+
+// Ends what the effect times itself, but not the notes that follow a held key.
+priv fn Effect.end_timed(mut e: Effect) {
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if v.used && (v.key == NO_KEY || v.lag > 0.0) { e.stop_voice(i, 0) }
+    }
+}
+
+// Adds a voice, which starts at once unless it lags behind its key.
+priv fn Effect.add(mut e: Effect, v: Voice, frame: u64) {
+    for i in 0..VOICES {
+        if e.voices[i].used { continue }
+        e.voices[i] = Voice { used: true, sounding: false, ..v }
+        if v.lag == 0.0 { e.start_voice(i, frame) }
+        return
+    }
+}
+
+// Keys
+
+priv fn Effect.press(mut e: Effect, x: Event) {
+    if e.kind == .Arpeggiator {
+        e.hold_key(x)
+        return
+    }
+    e.release(x.pitch, x.frame)
+    let start = e.clock + x.frame.to_f64() * e.speed
+    let v = Voice { key: x.pitch, pitch: x.pitch, velocity: x.velocity, start }
+    let pitch = x.pitch.to_i64()
+    match e.kind {
+        .Arpeggiator => {}
+        .Chord => e.press_chord(v, x.frame)
+        .Scale => {
+            if e.scaled(pitch) is .Some(to) && to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
+        }
+        .Echo => {
+            e.add(v, x.frame)
+            let step = step_beats(e.value(ECHO_STEP), e.value(ECHO_FEEL))
+            let velocity = x.velocity
+            for i in 1..=e.value(ECHO_REPEATS).to_u64() {
+                velocity *= e.value(ECHO_FALL)
+                if velocity < SOFTEST { break }
+                let lag = i.to_f64() * step
+                e.add(Voice { lag, velocity, start: start + lag, ..v }, x.frame)
+            }
+        }
+        .Strength => {
+            let low = e.value(STRENGTH_IN_FROM)
+            let high = e.value(STRENGTH_IN_TO)
+            if e.value(STRENGTH_DROP) == 1.0 && !(x.velocity >= low && x.velocity <= high) { return }
+            let inside = if high > low { std.f64.clamp((x.velocity - low) / (high - low), 0.0, 1.0) } else if x.velocity < low { 0.0 } else { 1.0 }
+            let steep = std.f64.pow(4.0, e.value(STRENGTH_CONTRAST))
+            if steep != 1.0 { inside = if inside < 0.5 { 0.5 * std.f64.pow(2.0 * inside, steep) } else { 1.0 - 0.5 * std.f64.pow(2.0 - 2.0 * inside, steep) } }
+            // Curve 1 is a fourth root, -1 a fourth power.
+            let velocity = if e.value(STRENGTH_FIXED) == 1.0 { e.value(STRENGTH_VALUE) } else {
+                std.f64.pow(inside, std.f64.pow(4.0, -e.value(STRENGTH_CURVE)))
+            }
+            let chance = (draw(e.value(STRENGTH_SEED), e.count) % 20_001).to_f64() / 10_000.0 - 1.0
+            e.count += 1
+            let from = e.value(STRENGTH_OUT_FROM)
+            velocity = from + velocity * (e.value(STRENGTH_OUT_TO) - from)
+            velocity = std.f64.clamp(velocity + chance * e.value(STRENGTH_RANDOM), 0.0, 1.0)
+            e.add(Voice { velocity, ..v }, x.frame)
+        }
+        .Length => e.add(Voice { key: NO_KEY, end: start + e.value(LENGTH_BEATS), ..v }, x.frame)
+        .Range => {
+            let to = pitch + e.value(RANGE_TRANSPOSE).to_i64()
+            let low = e.value(RANGE_LOW).to_i64()
+            let high = e.value(RANGE_HIGH).to_i64()
+            if to >= low && to <= high { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
+        }
+        .Random => {
+            let to = pitch + e.random_move()
+            if to >= 0 && to <= 127 { e.add(Voice { pitch: to.to_u32(), ..v }, x.frame) }
+        }
+    }
+}
+
+// How far chance moves the next note.
+priv fn Effect.random_move(mut e: Effect) -> i64 {
+    let seed = e.value(RANDOM_SEED)
+    let n = e.count
+    e.count += 1
+    // Two numbers for each note, one for whether and one for where.
+    if (draw(seed, 2 * n) % 10_000).to_f64() / 100.0 >= e.value(RANDOM_CHANCE) { return 0 }
+    let choices = e.value(RANDOM_CHOICES).to_u64()
+    let moves = e.value(RANDOM_MOVES)
+    let total = if moves == 2.0 { 2 * choices } else { choices }
+    let i = if e.value(RANDOM_TURNS) == 1.0 { e.turn % total } else { draw(seed, 2 * n + 1) % total }
+    e.turn += 1
+    let far = (i % choices + 1).to_i64() * e.value(RANDOM_INTERVAL).to_i64()
+    if moves == 1.0 || i >= choices { -far } else { far }
+}
+
+// Where the scale takes a key, maybe off the keyboard. `.None` if it drops it.
+priv fn Effect.scaled(e: Effect, pitch: i64) -> Option<i64> {
+    if pitch < e.value(catalog.SCALE_LOW).to_i64() || pitch > e.value(catalog.SCALE_HIGH).to_i64() { return .Some(pitch) }
+    let tonic = e.value(catalog.SCALE_TONIC)
+    let scale = e.value(catalog.SCALE_SCALE)
+    let up = e.value(catalog.SCALE_TRANSPOSE).to_i64()
+    if scale.to_u32() == catalog.SCALE_OWN {
+        let step = (pitch + 12 - tonic.to_i64()) % 12
+        let to = e.value(catalog.SCALE_MAP + step.to_u32()).to_i64()
+        return if to == 0 { .None } else { .Some(pitch - step + to - 1 + up) }
+    }
+    if e.value(catalog.SCALE_DROP) == 1.0 && !in_scale(pitch, tonic, scale) { return .None }
+    .Some(snap(pitch, tonic, scale) + up)
+}
+
+priv fn Effect.press_chord(mut e: Effect, v: Voice, frame: u64) {
+    let pitch = v.pitch.to_i64()
+    let chord = [pitch; 7]
+    e.add(v, frame)
+    for i in 0..6u32 {
+        let away = e.value(CHORD_NOTE + i).to_i64()
+        if away == 0 { continue }
+        let to = if e.value(CHORD_FOLLOW) == 1.0 {
+            walk(pitch, away, e.value(CHORD_TONIC), e.value(CHORD_SCALE))
+        } else { pitch + away }
+        let repeated = false
+        for other in chord { if other == to { repeated = true } }
+        if repeated || to < 0 || to > 127 { continue }
+        chord[i.to_u64() + 1] = to
+        let velocity = std.f64.min(1.0, v.velocity * e.value(CHORD_STRENGTH + i) / 100.0)
+        e.add(Voice { pitch: to.to_u32(), velocity, ..v }, frame)
+    }
+}
+
+priv fn Effect.release(mut e: Effect, pitch: u32, frame: u64) {
+    if e.kind == .Arpeggiator {
+        e.down[pitch.to_u64()] = false
+        e.drop_released_keys(frame)
+        return
+    }
+    let time = e.clock + frame.to_f64() * e.speed
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used || v.key != pitch { continue }
+        if v.lag == 0.0 { e.stop_voice(i, frame) } else {
+            e.voices[i].key = NO_KEY
+            e.voices[i].end = time + v.lag
+        }
+    }
+}
+
+// Arpeggiator
+
+priv fn Effect.hold_key(mut e: Effect, x: Event) {
+    // With hold on, the first key after all were released begins a new chord.
+    if !(e.down.any { d => d }) { e.keys.clear() }
+    if e.keys.is_empty() {
+        e.count = 0
+        if !e.playing { e.grid = e.clock + x.frame.to_f64() * e.speed }
+    }
+    e.down[x.pitch.to_u64()] = true
+    e.strength[x.pitch.to_u64()] = x.velocity
+    if !e.keys.contains(x.pitch) { e.keys.push(x.pitch) }
+}
+
+priv fn Effect.forget_keys(mut e: Effect) {
+    e.keys.clear()
+    for d in mut e.down { d = false }
+}
+
+// Without hold, only keys that are down play. The last one takes the sounding note with it.
+priv fn Effect.drop_released_keys(mut e: Effect, frame: u64) {
+    if e.kind != .Arpeggiator || e.keys.is_empty() || e.value(ARP_HOLD) == 1.0 { return }
+    let kept: u64 = 0
+    for i in 0..e.keys.len() {
+        let pitch = e.keys[i]
+        if e.down[pitch.to_u64()] {
+            e.keys[kept] = pitch
+            kept += 1
+        }
+    }
+    e.keys.truncate(kept)
+    if kept == 0 { e.end_all(frame) }
+}
+
+priv fn Effect.step_time(e: Effect, step: f64) -> f64 {
+    let odd = step - 2.0 * std.f64.floor(step / 2.0)
+    e.grid + (step + odd * e.value(ARP_SWING)) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
+}
+
+// The first step at or after a frame.
+priv fn Effect.first_step(e: Effect, frame: u64) -> f64 {
+    if e.kind != .Arpeggiator { return 0.0 }
+    let from = e.clock + frame.to_f64() * e.speed - ROUNDING
+    let step = std.f64.floor((from - e.grid) / step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))) - 1.0
+    while e.step_time(step) < from { step += 1.0 }
+    step
+}
+
+priv fn Effect.play_step(mut e: Effect, step: f64, frame: u64) {
+    e.end_all(frame)
+    let count = e.count
+    e.count += 1
+    let keys = e.keys.len()
+    let total = keys * e.value(ARP_OCTAVES).to_u64()
+    let order = e.value(ARP_ORDER)
+    let at = count % total
+    if (order == 2.0 || order == 5.0) && total > 1 {
+        at = count % (2 * total - 2)
+        if at >= total { at = 2 * total - 2 - at }
+    }
+    if order == 1.0 || order == 5.0 || order == 7.0 { at = total - 1 - at }
+    if order == 6.0 || order == 7.0 { at = if at % 2 == 0 { at / 2 } else { total - 1 - at / 2 } }
+    if order == 4.0 { at = draw(e.value(ARP_SEED), count) % total }
+    let gate = e.value(ARP_GATE) * step_beats(e.value(ARP_STEP), e.value(ARP_FEEL))
+    let start = e.step_time(step)
+    if order == 8.0 {
+        let round = count % e.value(ARP_OCTAVES).to_u64()
+        for i in 0..keys { e.play_key(e.keys[i], round, start, start + gate, frame) }
+        return
+    }
+    e.play_key(if order == 3.0 { e.keys[at % keys] } else { e.nth_key(at % keys) }, at / keys, start, start + gate, frame)
+}
+
+priv fn Effect.play_key(mut e: Effect, key: u32, round: u64, start: f64, end: f64, frame: u64) {
+    let pitch = key.to_i64() + e.value(ARP_SIZE).to_i64() * round.to_i64()
+    if pitch < 0 || pitch > 127 { return }
+    e.add(Voice { pitch: pitch.to_u32(), velocity: e.strength[key.to_u64()], start, end }, frame)
+}
+
+// The arpeggiator's key with `n` lower ones.
+priv fn Effect.nth_key(e: Effect, n: u64) -> u32 {
+    for key in e.keys {
+        if (e.keys.count { other => other < key }) == n { return key }
+    }
+    0
+}

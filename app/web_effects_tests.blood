@@ -1,0 +1,67 @@
+/// Exercise the clip menu and play the host's part in processing a copy.
+namespace app
+
+priv fn web_rig() -> Rig {
+    let r = Rig.new()
+    r.click(RIGHT_BUTTON, at(1.0), wave(0.0))
+    r.click_on(0, "Web effect…")
+    assert r.m.menu is .WebEffect && r.m.web.rows.len() == 3
+    r
+}
+
+test "web effects restart for the chosen effect, typed setting and slider" {
+    let r = web_rig()
+    let before = r.m.song.save()
+    let original = job_request(r.m)
+    r.click_on(0, "Modal resonator")
+    assert r.m.web.rows.len() == 4 && job_request(r.m) != original
+    r.m.web.rows[0].field.set("440,5")
+    r.m.effects.clear()
+    web_action(mut r.m, .Commit { i: 0 })
+    assert r.m.web.rows[0].value == 440.5 && r.m.effects == [(68, 0.0), (67, 0.0)]
+    r.redraw()
+    let (x, y, w, h) = r.control("Damping slider")
+    r.m.effects.clear()
+    r.drag(0, (x + 1.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0))
+    assert r.m.web.rows[3].value == 0.5 && r.m.effects == [(68, 0.0), (67, 0.0)]
+    r.click_on(0, "DC removal")
+    assert r.m.web.rows.is_empty() && r.m.song.save() == before
+    job_progress(mut r.m, -1.0)
+    r.redraw()
+    r.click_on(0, "Retry")
+    assert r.m.tool.progress == 0.0 && r.m.song.save() == before
+}
+
+test "only Apply changes the web effect clip and its recording survives undo and reload" {
+    let r = web_rig()
+    let clip = r.m.picked[0]
+    let before = r.m.song.save()
+    let source = r.m.tool.sample
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    r.m.effects.clear()
+    r.click_on(0, "Before")
+    r.click_on(0, "After")
+    r.click_on(0, "Apply")
+    assert r.m.effects == [(69, 1.0), (69, 2.0), (67, 1.0)] && r.m.song.save() == before
+    let made = sample(mut r.m, "Tremolo", 2.0)
+    let with_copy = r.m.song.save()
+    assert r.m.song.replace_audio(clip, made, 0.0, 2.0)
+    close_tool(mut r.m)
+    let after = r.m.song.save()
+    assert r.m.song.undo() && r.m.song.save() == with_copy
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(after))?
+    assert copy.save() == after && copy.project().clips[0].sample == made && copy.project().clips[1].sample == source
+}
+
+test "a deleted clip cannot receive a late web effect" {
+    let r = web_rig()
+    assert r.m.song.delete_clips([r.m.tool.clip])
+    let after = r.m.song.save()
+    r.m.effects.clear()
+    job_progress(mut r.m, 1.0)
+    tool_action(mut r.m, .Apply)
+    assert r.m.menu is .None && job_request(r.m) == ""
+    assert r.m.effects == [(68, 0.0)] && r.m.song.save() == after
+}

@@ -1,0 +1,389 @@
+/// Tests for the devices of a Live set. The XML is written by hand, with the names that `ableton/` expects; expected values
+/// are worked out by hand from the units named in each test.
+namespace app;
+
+priv fn el(name: str, value: str) -> str { "<$name Value=\"$value\" />" }
+
+// A setting, with its range as `low..high` or nothing.
+priv fn knob_xml(name: str, value: str, range: str) -> str {
+    let ends = range.split("..")
+    let r = if ends.len() == 2 { "<MidiControllerRange>${el("Min", ends[0])}${el("Max", ends[1])}</MidiControllerRange>" } else { "" }
+    "<$name>${el("Manual", value)}$r<AutomationTarget Id=\"at-$name\" /></$name>"
+}
+
+priv fn device_xml(kind: str, settings: [(str, str, str)], more: str) -> str {
+    let all = ""
+    for (name, value, range) in settings { all.push(knob_xml(name, value, range)) }
+    "<$kind>${knob_xml("On", "true", "")}$all$more</$kind>"
+}
+
+priv fn moves_xml(name: str, points: [(str, str)]) -> str {
+    let events = ""
+    for (time, value) in points { events.push("<FloatEvent Time=\"$time\" Value=\"$value\" />") }
+    "<AutomationEnvelope><EnvelopeTarget>${el("PointeeId", "at-$name")}</EnvelopeTarget><Automation><Events>$events</Events></Automation></AutomationEnvelope>"
+}
+
+priv fn note_xml(key: u32, velocity: u32) -> str {
+    "<KeyTrack><Notes><MidiNoteEvent Time=\"0\" Duration=\"1\" Velocity=\"$velocity\" /></Notes>${el("MidiKey", "$key")}</KeyTrack>"
+}
+
+priv fn set_with(name: str, devices: str, envelopes: str, notes: str) -> ableton.Set {
+    let clip = if notes.is_empty() { "" } else { "<MidiClip>${el("CurrentStart", "0")}${el("CurrentEnd", "4")}<Notes><KeyTracks>$notes</KeyTracks></Notes></MidiClip>" }
+    let sequencer = "<MainSequencer><ClipTimeable><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></ClipTimeable></MainSequencer>"
+    let track = "<MidiTrack Id=\"12\"><Name>${el("UserName", name)}</Name><AutomationEnvelopes><Envelopes>$envelopes</Envelopes></AutomationEnvelopes><DeviceChain>$sequencer<DeviceChain><Devices>$devices</Devices></DeviceChain></DeviceChain></MidiTrack>"
+    let xml = "<Ableton><LiveSet><Tracks>$track</Tracks><MasterTrack><DeviceChain><Mixer><Tempo>${el("Manual", "120")}</Tempo></Mixer></DeviceChain></MasterTrack></LiveSet></Ableton>"
+    ableton.read(std.bytes.of_str(xml)) catch { ableton.Refused { .. } => ableton.Set {} }
+}
+
+priv fn live_devices_of(set: ableton.Set, ids: [u32]) -> LiveDevices {
+    live_devices(set, set.tracks[0].strip, set.tracks[0].note_clips, ids)
+}
+
+// The devices made from effects alone.
+priv fn effects_of(devices: str, envelopes: str) -> LiveDevices { live_devices_of(set_with("x", devices, envelopes, ""), []) }
+
+priv fn close_to(a: f64, b: f64) -> bool { (a - b).abs() < 0.001 }
+
+priv fn holds(d: session.Device, from: u64, want: [f64]) -> bool {
+    for i in 0..want.len() { if !close_to(d.params[from + i], want[i]) { return false } }
+    true
+}
+
+priv fn told(lines: Vec<str>, text: str) -> bool { lines.view_of().any({ x => x.contains(text) }) }
+
+// A recording of one second at 44.1 kHz that plays from 0.1 to 0.5 s.
+priv fn part_xml(file: str, soft: str, loud: str, more: str) -> str {
+    let sample = "<SampleRef><FileRef>${el("Path", file)}</FileRef>${el("DefaultDuration", "44100")}${el("DefaultSampleRate", "44100")}</SampleRef>"
+    "<MultiSamplePart><VelocityRange>${el("Min", soft)}${el("Max", loud)}</VelocityRange>${el("RootKey", "60")}${el("SampleStart", "4410")}${el("SampleEnd", "22050")}$more$sample</MultiSamplePart>"
+}
+
+priv fn simpler_xml(parts: str, sound: str, more: str) -> str {
+    "<OriginalSimpler>${knob_xml("On", "true", "")}<Player><MultiSampleMap><SampleParts>$parts</SampleParts></MultiSampleMap></Player><VolumeAndPan>$sound</VolumeAndPan>$more</OriginalSimpler>"
+}
+
+priv fn pad_xml(name: str, key: u32, choke: u32, devices: str) -> str {
+    "<DrumBranch><Name>${el("UserName", name)}</Name><DeviceChain><MidiToAudioDeviceChain><Devices>$devices</Devices></MidiToAudioDeviceChain></DeviceChain><BranchInfo>${el("ReceivingNote", "${128 - key}")}${el("SendingNote", "60")}${el("ChokeGroup", "$choke")}</BranchInfo></DrumBranch>"
+}
+
+priv fn rack_xml(kind: str, chains: str) -> str { "<$kind>${knob_xml("On", "true", "")}<Branches>$chains</Branches></$kind>" }
+
+priv fn chain_xml(volume: str, devices: str) -> str {
+    "<Branch><DeviceChain><AudioToAudioDeviceChain><Devices>$devices</Devices></AudioToAudioDeviceChain></DeviceChain><MixerDevice><Volume>${el("Manual", volume)}</Volume></MixerDevice></Branch>"
+}
+
+test "EQ Eight fills as many equalisers as it needs" {
+    // Band 0 is a cut of 48 dB, 1 a bell, 2 a notch, 3 is off.
+    let bands = ""
+    for (b, on, mode, freq, gain, q) in [
+        ("0", "true", "0", "30", "0", "0.71"), ("1", "true", "3", "400", "-3", "2"), ("2", "true", "4", "1000", "0", "8"), ("3", "false", "3", "50", "9", "1")
+    ] {
+        let inner = "${knob_xml("IsOn", on, "")}${knob_xml("Mode", mode, "")}${knob_xml("Freq", freq, "10..22000")}${knob_xml("Gain", gain, "-15..15")}${knob_xml("Q", q, "0.1..18")}"
+        bands.push("<Bands.$b><ParameterA>$inner</ParameterA></Bands.$b>")
+    }
+    let x = effects_of(device_xml("Eq8", [("GlobalGain", "6", "-12..12"), ("Scale", "2", "-2..2")], bands), "")
+    assert x.effects.len() == 3
+    // Four low cuts with the Qs of an eighth-order Butterworth.
+    for i in 0..4 { assert holds(x.effects[0], i * 5, [1.0, 3.0, 30.0, 0.0, STEEP[i]]) }
+    // The scale of 200% doubles the bell; a notch is the deepest bell.
+    assert holds(x.effects[1], 0, [1.0, 1.0, 400.0, -6.0, 2.0, 1.0, 1.0, 1000.0, -24.0, 8.0, 0.0])
+    // 6 dB in all: 3 from each pair of shelves.
+    assert holds(x.effects[2], 0, [1.0, 0.0, 1000.0, 3.0, 0.71, 1.0, 2.0, 1000.0, 3.0, 0.71])
+    assert x.left_out.is_empty() && x.changed.len() == 1 && told(x.changed, "EQ Eight")
+}
+
+test "Compressor with a sidechain" {
+    let side = "<SideChain><OnOff>${el("Manual", "true")}</OnOff><RoutedInput><Routable>${el("Target", "AudioIn/Track.36/PreFxOut")}</Routable></RoutedInput></SideChain>"
+    let settings = [
+        ("Threshold", "0.1", "0.0003162277571..1.99526238"), ("Ratio", "4", "1..340282326"), ("Attack", "2", "0.01..1000"), ("Release", "80", "1..3000")
+        ("Knee", "3", "0..18"), ("Gain", "-6", "-36..36"), ("DryWet", "0.5", "0..1"), ("GainCompensation", "true", "")
+    ]
+    let x = effects_of("${device_xml("Limiter", [("Ceiling", "-1", "-24..0"), ("Release", "300", "0.01..3000")], "")}${device_xml("Compressor2", settings, side)}", "")
+    // A threshold of 0.1 is -20 dB. What it cannot turn down itself follows as an equaliser.
+    assert x.effects.len() == 3 && holds(x.effects[0], 0, [-1.0, 300.0])
+    assert x.effects[1].kind == catalog.COMPRESSOR && holds(x.effects[1], 0, [-20.0, 4.0, 2.0, 80.0, 3.0, 0.0, 50.0])
+    assert x.effects[2].kind == catalog.EQUALISER && holds(x.effects[2], 3, [-3.0])
+    assert x.sides == [LiveSide { effect: 1, track: "36", before: true }] && told(x.changed, "make-up")
+    // Ratios without end stop at ours.
+    let y = effects_of(device_xml("Compressor2", [("Threshold", "0.251188643", "0.1..0.5"), ("Ratio", "340282326", "")], ""), "")
+    assert holds(y.effects[0], 0, [-12.0, 20.0]) && told(y.changed, "Compressor: Ratio went to the end") && told(y.changed, "no value for Attack")
+}
+
+test "Glue Compressor counts the places of its switches" {
+    // Macros narrow the ranges in the file and can turn them round.
+    let settings = [
+        ("Threshold", "-12", "0..-30"), ("Range", "70", "0..70"), ("Makeup", "3", "0..15"), ("Attack", "4", "0..6"), ("Ratio", "1", "0..2")
+        ("Release", "2", "0..6"), ("DryWet", "0.5", "0..1")
+    ]
+    let side = "<SideChain><OnOff>${el("Manual", "true")}</OnOff><RoutedInput><Routable>${el("Target", "AudioIn/Track.36/PostFxOut")}</Routable></RoutedInput></SideChain>"
+    let x = effects_of(device_xml("GlueCompressor", settings, side), "")
+    // 3 ms, 400 ms and 4 to 1.
+    assert x.effects.len() == 1 && holds(x.effects[0], 0, [-12.0, 4.0, 3.0, 400.0, 6.0, 3.0, 50.0]) && x.left_out.is_empty()
+    assert x.sides == [LiveSide { effect: 0, track: "36", before: false }]
+    let y = effects_of("${device_xml("GlueCompressor", [("Release", "6", "0..6"), ("Range", "10", "0..70")], "")}${device_xml("Gate", [("Threshold", "0", "0..-30")], "")}", "")
+    assert told(y.changed, "automatic release") && told(y.left_out, "limit on how far") && holds(y.effects[1], 0, [0.0])
+}
+
+test "Multiband Dynamics turns down above and up below, in two of ours" {
+    // Ratios of 4 to 1 above and 2 to 1 below. The low band is 6 dB louder before and 2 dB softer after.
+    let settings = [("SplitLowMid", "100", "30..3000"), ("SplitMidHigh", "2500", "300..15000"), ("SoftKnee", "true", ""), ("GlobalAmount", "1", "0..1"), ("GlobalTime", "2", "0.1..10")
+        ("OutputGain", "0", "-24..24"), ("InputGainLow", "6", "-24..24"), ("GainLow", "-2", "-24..24"), ("GainMid", "0", "-24..24"), ("GainHigh", "0", "-24..24")
+        ("AboveThresholdLow", "-20", "-80..0"), ("AboveThresholdMid", "-30", "-80..0"), ("AboveThresholdHigh", "-30", "-80..0"), ("AboveRatioLow", "-0.75", "-1..1"), ("AboveRatioMid", "0", "-1..1")
+        ("AboveRatioHigh", "0.5", "-1..1"), ("BelowThresholdLow", "-50", "-80..0"), ("BelowThresholdMid", "-50", "-80..0"), ("BelowThresholdHigh", "-50", "-80..0"), ("BelowRatioLow", "0.5", "-3..1")
+        ("BelowRatioMid", "0", "-3..1"), ("BelowRatioHigh", "0", "-3..1"), ("AttackLow", "10", ""), ("AttackMid", "10", ""), ("AttackHigh", "10", ""), ("ReleaseLow", "100", ""), ("ReleaseMid", "100", ""), ("ReleaseHigh", "100", "")]
+    let x = effects_of(device_xml("MultibandDynamics", settings, ""), "")
+    assert x.effects.len() == 2 && x.effects[0].kind == catalog.MULTIBAND && holds(x.effects[0], 0, [3.0, 100.0, 2500.0])
+    // Threshold, ratio, attack, release, knee, gain, on, solo, upwards.
+    assert holds(x.effects[0], 5, [-26.0, 4.0, 20.0, 200.0, 6.0, 0.0, 1.0, 0.0, 0.0]) && holds(x.effects[0], 15, [-30.0, 1.0])
+    assert holds(x.effects[1], 5, [-56.0, 2.0, 20.0, 200.0, 6.0, 4.0, 1.0, 0.0, 1.0]) && holds(x.effects[1], 16, [1.0])
+    assert told(x.left_out, "expansion") && x.left_out.len() == 1
+}
+
+test "Ping Pong Delay and Auto Pan" {
+    // Three sixteenths at 120 bpm; four octaves around 1000 Hz.
+    let delay = [("MidFreq", "1000", "50..18000"), ("BandWidth", "4", "0.5..9"), ("DelayModeSwitch", "true", ""), ("BeatDelayTime", "2", ""), ("BeatDelayOffset", "0", ""), ("MsDelayTime", "1", "1..999"), ("Feedback", "0.5", "0..0.95"), ("DryWet", "0.25", "0..1")]
+    let y = effects_of(device_xml("PingPongDelay", delay, ""), "")
+    let d = y.effects[0].clone()
+    assert d.kind == catalog.DELAY && close_to(d.params[catalog.DELAY_TIME], 0.375) && d.params[catalog.DELAY_PING_PONG] == 1.0 && close_to(d.params[catalog.DELAY_FEEDBACK], 50.0)
+    assert close_to(d.params[catalog.DELAY_LOW_CUT], 250.0) && close_to(d.params[catalog.DELAY_HIGH_CUT], 4000.0) && close_to(d.params[catalog.DELAY_MIX], 25.0) && y.left_out.is_empty()
+    let free = effects_of(device_xml("PingPongDelay", [("DelayModeSwitch", "false", ""), ("MsDelayTime", "250", "1..999")], ""), "")
+    assert close_to(free.effects[0].params[catalog.DELAY_TIME], 0.25)
+
+    // A quarter of a bar, by half; two rounds in a second are one a beat.
+    for (synced, phase, amount, want) in [("true", "180", "0.5", 1u64), ("false", "180", "0.5", 1), ("true", "0", "0.5", 0), ("true", "180", "0", 0)] {
+        let lfo = "${knob_xml("Type", "0", "")}${knob_xml("Frequency", "2", "0.05..90")}${knob_xml("RateType", synced, "")}${knob_xml("BeatRate", "9", "0..21")}${knob_xml("Phase", phase, "0..360")}${knob_xml("LfoAmount", amount, "0..1")}"
+        let x = effects_of("<AutoPan><Lfo>$lfo</Lfo></AutoPan>", "")
+        assert x.effects.len() == want && told(x.left_out, "both sides louder") == (phase == "0")
+        if want == 1 { assert x.effects[0].kind == catalog.STEREO_TOOL && x.effects[0].motions == [session.Motion { param: catalog.ST_BALANCE.to_u32(), shape: 0, beats: 1.0, depth: 0.25 }] }
+    }
+}
+
+test "Delay and Reverb" {
+    let delay = [
+        ("DelayLine_SyncL", "true", ""), ("DelayLine_SyncedSixteenthL", "2", ""), ("DelayLine_PingPong", "true", ""), ("Feedback", "0.4", "0..0.95"), ("DryWet", "0.25", "0..1")
+        ("Filter_On", "true", ""), ("Filter_Frequency", "1000", "50..18000"), ("Filter_Bandwidth", "4", "0.5..9")
+    ]
+    let reverb = [
+        ("PreDelay", "25", "0.5..250"), ("DecayTime", "2500", "200..60000"), ("RoomSize", "80", "0.22..500"), ("ShelfHighOn", "true", ""), ("ShelfHiGain", "0.7", "0.2..1")
+        ("BandLowOn", "true", ""), ("BandFreq", "800", "50..18000"), ("BandWidth", "4", "0.5..9"), ("MixDirect", "0.3", "0..1")
+    ]
+    let x = effects_of("${device_xml("Delay", delay, "")}${device_xml("Reverb", reverb, "")}", "")
+    // Three sixteenths at 120 bpm are 0.375 s; two octaves to either side of 1000 Hz are 250 and 4000 Hz.
+    assert holds(x.effects[0], 0, [0.375, 40.0, 250.0, 4000.0, 1.0, 25.0])
+    assert holds(x.effects[1], 0, [80.0, 2.5, 25.0, 30.0, 200.0, 30.0])
+    // The slowest beat times are longer than our two seconds.
+    let long = effects_of(device_xml("Delay", [("DelayLine_SyncL", "true", ""), ("DelayLine_SyncedSixteenthL", "7", ""), ("DelayLine_OffsetL", "0.1", "")], ""), "")
+    assert long.effects[0].params[0] == 2.0 && told(long.changed, "Delay: Time went to the end")
+}
+
+test "the other effects of Live" {
+    let all: Vec<str> = [
+        device_xml("Saturator", [("Type", "4", ""), ("PreDrive", "9", "-36..36"), ("PostDrive", "-3", "-36..0"), ("DryWet", "1", "0..1")], "")
+        // Key 69 is 440 Hz, and a resonance of 0.5 is two octaves of Q.
+        device_xml("AutoFilter", [("Cutoff", "69", "20..135"), ("FilterType", "0", ""), ("Slope", "true", ""), ("Resonance", "0.5", "0..1.25")], "")
+        device_xml("Gate", [("Threshold", "0.01", "0.0003..2"), ("Gain", "-40", "-75..0"), ("Attack", "1", ""), ("Hold", "20", ""), ("Release", "90", ""), ("Return", "3", "0..24")], "")
+        device_xml("Chorus2", [("Rate", "2", ""), ("Amount", "0.6", "0..1"), ("Feedback", "0.2", ""), ("InvertFeedback", "true", ""), ("Width", "1", "0..2"), ("DryWet", "0.5", "")], "")
+        device_xml("PhaserNew", [("Mode", "0", ""), ("Modulation_Frequency", "0.3", ""), ("Modulation_Amount", "0.8", ""), ("Feedback", "0.1", ""), ("CenterFrequency", "900", ""), ("DryWet", "0.5", "")], "")
+        device_xml("StereoGain", [("StereoWidth", "1.5", "0..4"), ("Balance", "-0.5", "-1..1"), ("PhaseInvertL", "true", ""), ("PhaseInvertR", "false", ""), ("Gain", "2", "0.0003..56.2")], "")
+        device_xml("Redux2", [("BitDepth", "8", "1..16"), ("SampleRate", "12000", "20..40000"), ("DryWet", "0.75", "0..1")], "")
+    ]
+    let x = effects_of(std.text.join(all, ""), "")
+    assert x.effects.len() == 8 && x.left_out.is_empty()
+    assert holds(x.effects[0], 0, [3.0, 9.0, 20000.0, -3.0, 100.0])
+    assert holds(x.effects[1], 0, [1.0, 4.0, 440.0, 0.0, 2.84, 1.0, 4.0, 440.0, 0.0, 0.71, 0.0])
+    assert holds(x.effects[2], 0, [-40.0, 100.0, -40.0, 1.0, 20.0, 90.0, 3.0])
+    assert holds(x.effects[3], 0, [0.0, 2.0, 2.0, 60.0, -20.0, 50.0, 50.0])
+    assert x.effects[4].kind == catalog.PHASER && holds(x.effects[4], 0, [0.0, 0.3, 4.0, 80.0, 10.0, 50.0, 900.0, 1.0, 50.0])
+    assert holds(x.effects[5], 0, [150.0, -50.0, 0.0, 1.0, 0.0]) && holds(x.effects[6], 3, [3.0103])
+    assert holds(x.effects[7], 0, [8.0, 12000.0, 75.0])
+    // A Utility that only changes the level needs no stereo tool, and one that does nothing nothing at all.
+    let plain = [("StereoWidth", "1", ""), ("Balance", "0", ""), ("PhaseInvertL", "false", ""), ("PhaseInvertR", "false", "")]
+    assert effects_of(device_xml("StereoGain", plain, ""), "").effects.is_empty()
+}
+
+test "unknown devices, plugins and racks are named" {
+    let plugin = "<PluginDevice>${knob_xml("On", "true", "")}<PluginDesc><Vst3PluginInfo>${el("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice>"
+    let inner = rack_xml("AudioEffectGroupDevice", chain_xml("0.5", device_xml("Saturator", [("PreDrive", "4", "")], "")))
+    let rack = rack_xml("AudioEffectGroupDevice", chain_xml("1", "$inner$plugin"))
+    let wide = rack_xml("AudioEffectGroupDevice", "${chain_xml("1", "<Reverb />")}${chain_xml("1", "<Delay />")}")
+    let off = device_xml("Reverb", [], "").replace("Value=\"true\"", "Value=\"false\"")
+    let x = effects_of("<MidiNoteEcho />$rack<Corpus />$wide$off", "")
+    // The rack in the rack is written out, with its level of -6.02 dB behind it.
+    assert x.effects.len() == 3 && x.effects[0].kind == catalog.SATURATOR && x.effects[0].on && holds(x.effects[1], 3, [-3.0103])
+    assert x.effects[2].kind == catalog.REVERB && !x.effects[2].on
+    assert x.plugins.len() == 1 && x.plugins[0].name == "Pro-Q 3" && x.plugins[0].on && x.plugins[0].at == 2 && !x.plugins[0].rack && x.plugins[0].plugin.is_some()
+    assert told(x.left_out, "MIDI effect") && told(x.left_out, "effect Corpus") && told(x.left_out, "2 effects in the rack")
+    let many = ""
+    for _ in 0..20 { many.push("<Reverb />") }
+    let y = effects_of(many, "")
+    assert y.effects.len() == 16 && told(y.left_out, "4 effects after the first 16")
+}
+
+test "automation of a setting becomes a lane in our units" {
+    let comp = device_xml("Compressor2", [("Threshold", "1", "0.0003..2"), ("Attack", "2", "0.01..1000"), ("Foo", "1", "")], "")
+    let moves = "${moves_xml("Threshold", [("-63072000", "1"), ("0", "1"), ("8", "0.1")])}${moves_xml("Attack", [("0", "10"), ("4", "20"), ("4", "30")])}${moves_xml("Foo", [("0", "1"), ("1", "2")])}${moves_xml("Ratio", [("0", "1")])}"
+    let x = effects_of("$comp${device_xml("Delay", [("DelayLine_PingPong", "false", "")], "")}", "$moves${moves_xml("DelayLine_PingPong", [("0", "0"), ("4", "1")])}")
+    assert x.lanes.len() == 3
+    // From 0 to -20 dB, in eight pieces because decibels bend the line. Halfway 0.55 is -5.193 dB.
+    let t: view LiveLane = x.lanes[0]
+    assert t.effect == .Some(0) && t.param == 0 && t.points.len() == 9
+    assert t.points[0] == session.Point { beat: 0.0, value: 0.0 } && t.points[4].beat == 4.0 && close_to(t.points[4].value, -5.1927) && close_to(t.points[8].value, -20.0)
+    // Milliseconds stay as they are, with their jump.
+    let a: view LiveLane = x.lanes[1]
+    assert a.param == 2 && a.points == [session.Point { beat: 0.0, value: 10.0 }, session.Point { beat: 4.0, value: 20.0 }, session.Point { beat: 4.0, value: 30.0 }]
+    // A switch waits until its point.
+    let p: view LiveLane = x.lanes[2]
+    assert p.effect == .Some(1) && p.param == 4 && p.points == [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 4.0, value: 0.0 }, session.Point { beat: 4.0, value: 1.0 }]
+    assert told(x.left_out, "Automation of 1 setting of Compressor")
+}
+
+test "a drum rack with a choke group becomes the drum machine" {
+    let sound = "${knob_xml("Volume", "-6.020599913279624", "-36..36")}${knob_xml("Panorama", "0.25", "-1..1")}${knob_xml("VolumeVelScale", "0.5", "0..1")}<Envelope>${knob_xml("DecayTime", "200", "")}${knob_xml("SustainLevel", "0.0003", "")}</Envelope>"
+    let pitch = "<Pitch>${knob_xml("TransposeKey", "-2", "")}</Pitch>"
+    let kick = pad_xml("Kick", 36, 0, simpler_xml(part_xml("a/kick.wav", "0", "127", ""), sound, pitch))
+    let closed = pad_xml("Closed", 42, 3, simpler_xml(part_xml("a/closed.wav", "0", "127", ""), "", ""))
+    let open = pad_xml("Open", 46, 3, simpler_xml("${part_xml("a/soft.wav", "0", "63", "")}${part_xml("a/loud.wav", "64", "127", "")}", "", ""))
+    // Made by a synth of Live, and outside our keys.
+    let clap = pad_xml("Clap", 60, 0, "<DrumSynthClap />")
+    let set = set_with("Drums", rack_xml("DrumGroupDevice", "$kick$closed$open$clap"), "", "${note_xml(36, 100)}${note_xml(60, 100)}")
+    add_live_recordings(mut set)
+    assert [f.path.clone() for f in set.files] == ["a/kick.wav", "a/closed.wav", "a/soft.wav", "a/loud.wav"] && set.sources.len() == 4
+    // The second recording was not found.
+    let x = live_devices_of(set, [11, 0, 13, 14])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert d.kind == catalog.DRUMS && d.samples[0] == 11 && d.samples[6 * 8] == 0 && d.samples[10 * 8] == 13 && d.samples[10 * 8 + 1] == 14
+    assert holds(d, 0, [6.0, -2.0, 0.1, 0.4, 0.2, 0.25, 0.5, 20000.0, 0.5, 0.0, 0.0, 1.0, 0.0])
+    assert holds(d, 6 * 13, [6.0, 0.0, 0.1, 0.4, 8.0, 0.0, 1.0]) && holds(d, 6 * 13 + 9, [3.0]) && holds(d, 10 * 13 + 9, [3.0, 0.0, 2.0])
+    // The clap takes the first free pad, with its notes; the others stay silent.
+    assert x.key(60) == 37 && x.key(36) == 36 && holds(d, 13, [3.0]) && holds(d, 13 + 6, [0.7]) && d.params[2 * 13 + 6] == 0.0
+    assert x.effects.is_empty() && told(x.changed, "1 pad without a recording") && told(x.changed, "1 pad of the drum rack moved")
+}
+
+test "more than sixteen pads: those that are played come first" {
+    let pads = ""
+    for key in 36..60u32 { pads.push(pad_xml("p", key, 0, simpler_xml(part_xml("$key.wav", "0", "127", ""), "", ""))) }
+    let set = set_with("Drums", rack_xml("DrumGroupDevice", pads), "", "${note_xml(36, 100)}${note_xml(59, 100)}")
+    let x = live_devices_of(set, [])
+    assert x.key(36) == 36 && x.key(59) == 37 && told(x.left_out, "8 pads")
+}
+
+test "a rack in a rack keeps its levels" {
+    let inner = rack_xml("InstrumentGroupDevice", chain_xml("0.5", simpler_xml(part_xml("in.wav", "0", "127", ""), "", "")))
+    let kit = rack_xml("DrumGroupDevice", pad_xml("Pad", 38, 0, inner))
+    let set = set_with("Kit", rack_xml("InstrumentGroupDevice", chain_xml("0.5", "$kit${device_xml("Reverb", [], "")}")), "", note_xml(38, 100))
+    let x = live_devices_of(set, [])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert holds(d, 2 * 13 + 6, [0.25]) && x.effects.len() == 1 && x.effects[0].kind == catalog.REVERB
+}
+
+test "Simpler becomes the sampler" {
+    let sound = "${knob_xml("Volume", "12.041199826559248", "-36..36")}<Envelope>${knob_xml("AttackTime", "10", "")}${knob_xml("DecayTime", "300", "")}${knob_xml("SustainLevel", "0.5", "")}${knob_xml("ReleaseTime", "50", "")}</Envelope>"
+    let more = "<Pitch>${knob_xml("TransposeKey", "3", "")}${knob_xml("TransposeFine", "25", "")}</Pitch><Filter><IsOn>${el("Manual", "true")}</IsOn><Slot><Value><SimplerFilter>${knob_xml("Freq", "800", "")}</SimplerFilter></Value></Slot></Filter><Globals>${el("IsSimpler", "true")}</Globals>"
+    let set = set_with("Keys", simpler_xml(part_xml("k.wav", "0", "127", ""), sound, more), moves_xml("AttackTime", [("0", "10"), ("4", "1000")]), note_xml(60, 100))
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [7])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // 3.25 semitones up: key 57 plays the recording a quarter of a semitone sharp.
+    assert d.kind == catalog.SAMPLER && d.samples == [7u32] && holds(d, 0, [57.0, 25.0, 0.1, 0.5, 0.0, 0.0, 0.01, 0.01, 0.3, 0.5, 0.05, 0.0, 1.0])
+    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves. Then its filter.
+    assert x.effects.len() == 2 && holds(x.effects[0], 3, [6.0206]) && holds(x.effects[1], 0, [1.0, 4.0, 800.0])
+    assert x.lanes.len() == 1 && x.lanes[0].effect.is_none() && x.lanes[0].param == 7 && x.lanes[0].points[1].value == 1.0
+}
+
+test "of several recordings the one that most notes play" {
+    let parts = "${part_xml("soft.wav", "0", "63", "")}${part_xml("loud.wav", "64", "127", "")}"
+    let set = set_with("Keys", simpler_xml(parts, "", "").replace("OriginalSimpler", "MultiSampler"), "", "${note_xml(60, 100)}${note_xml(62, 101)}${note_xml(64, 20)}")
+    add_live_recordings(mut set)
+    assert set.files.len() == 1 && set.files[0].path == "loud.wav" && told(live_devices_of(set, []).left_out, "1 more recording ")
+}
+
+test "synths get a sound by the name of the track" {
+    for (name, kind, want, values) in [
+        ("Sub Bass", "Operator", catalog.SYNTH, 1u32), ("Warm PAD", "UltraAnalog", catalog.SYNTH, 3), ("7", "Drift", catalog.SYNTH, 4), ("Keys", "LoungeLizard", catalog.PIANO, 0)
+    ] {
+        let x = live_devices_of(set_with(name, "<$kind />", "", ""), [])
+        let d = x.instrument ?? new_device(catalog.LIMITER)
+        let p = catalog.preset(want, values) ?? catalog.Preset { name: "", values: [] }
+        assert d.kind == want && d.params == p.values && told(x.changed, "“${p.name}”")
+    }
+    // Notes without an instrument that we know still sound; a track without notes stays empty.
+    assert live_devices_of(set_with("Lead", "", "", note_xml(60, 100)), []).instrument.is_some()
+    assert live_devices_of(set_with("Lead", "", "", ""), []).instrument.is_none()
+}
+
+test "damaged values stay inside our ranges" {
+    let kinds = [
+        ("Compressor2", "Threshold"), ("Limiter", "Release"), ("Saturator", "Type"), ("AutoFilter", "Cutoff"), ("Gate", "Return"), ("Delay", "Filter_Bandwidth"), ("Reverb", "BandWidth")
+        ("StereoGain", "Gain"), ("Redux", "SampleHard"), ("Chorus2", "Mode"), ("PhaserNew", "Mode"), ("Eq8", "GlobalGain"), ("GlueCompressor", "Attack"), ("PingPongDelay", "BandWidth"), ("MultibandDynamics", "AboveRatioLow"), ("MultibandDynamics", "GlobalTime")
+    ]
+    for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "true", "x"] {
+        let all = simpler_xml(part_xml("a.wav", value, "127", el("TuneScale", value)), knob_xml("Volume", value, "$value..$value"), "<Pitch>${knob_xml("TransposeKey", value, "")}</Pitch>")
+        for (kind, name) in kinds { all.push(device_xml(kind, [(name.clone(), value.clone(), "$value..$value"), ("Filter_On", "true", ""), ("BandLowOn", "true", "")], "")) }
+        let x = live_devices_of(set_with("x", all, "${moves_xml("Threshold", [("0", value.clone()), ("1", "1"), ("2", value.clone())])}${moves_xml("Volume", [("0", "3"), ("1", value.clone())])}", note_xml(60, 100)), [])
+        let devices = [d.clone() for d in x.effects]
+        if x.instrument is .Some(d) { devices.push(d.clone()) }
+        for d in devices {
+            let settings = catalog.params(d.kind)
+            assert d.params.len() == settings.len()
+            for i in 0..settings.len() { assert settings[i].accepts(d.params[i]) }
+        }
+        for l in x.lanes {
+            let d = if l.effect is .Some(i) { x.effects[i].clone() } else { x.instrument ?? new_device(catalog.LIMITER) }
+            let p = catalog.param(d.kind, l.param) ?? catalog.Param { name: "", unit: "", min: 1.0, max: 0.0, default: 0.0 }
+            for q in l.points { assert p.accepts(q.value) || p.whole }
+        }
+    }
+}
+
+// Live's Scale from `base` up, with the key that each of the twelve plays.
+priv fn scale_xml(base: str, map: [str], more: [(str, str, str)]) -> str {
+    let settings: Vec<(str, str, str)> = [("Base", base.clone(), "")]
+    for i in 0..map.len { settings.push(("Mapping.$i", map[i].clone(), "")) }
+    for x in more { settings.push(x.clone()) }
+    device_xml("MidiScale", settings, "")
+}
+
+test "Live's Scale becomes ours, in front of the other effects" {
+    let minor = ["0", "0", "2", "3", "3", "5", "5", "7", "8", "8", "10", "10"]
+    let whole = [("Transpose", "0", ""), ("Fold", "false", ""), ("Lowest", "0", ""), ("Range", "128", "")]
+    let x = effects_of("${device_xml("Reverb", [], "")}${rack_xml("MidiEffectGroupDevice", chain_xml("1", scale_xml("5", minor, whole)))}", "")
+    assert x.effects.len() == 2 && x.effects[0].kind == catalog.NOTE_SCALE && x.effects[0].on && x.left_out.is_empty()
+    // F natural minor by its name.
+    assert holds(x.effects[0], 0, [5.0, 1.0, 0.0, 0.0, 0.0, 127.0])
+    // One that drops its second key and plays from 36 up to 59, two octaves down.
+    let own = ["0", "-1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"]
+    let y = effects_of(scale_xml("0", own, [("Transpose", "-24", ""), ("Fold", "true", ""), ("Lowest", "36", ""), ("Range", "24", "")]), "")
+    assert holds(y.effects[0], 0, [0.0, 13.0, 0.0, -24.0, 36.0, 59.0, 1.0, 0.0, 3.0, 4.0]) && holds(y.effects[0], 17, [13.0])
+    assert y.changed.is_empty()
+    let up = ["7", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]
+    assert told(effects_of(scale_xml("0", up, [("Fold", "true", "")]), "").changed, "Fold")
+}
+
+test "Live's other MIDI effects keep their settings and their order" {
+    let all: Vec<str> = [
+        device_xml("MidiArpeggiator", [("Mode", "14", ""), ("SyncState", "true", ""), ("SyncedRate", "7", ""), ("Gate", "50", ""), ("TransposeSteps", "2", ""), ("TransposeDistance", "-12", "")], "")
+        device_xml("MidiChord", [("Shift1", "3", ""), ("Velocity1", "0.5", ""), ("Shift2", "-36", "")], "")
+        device_xml("MidiPitcher", [("Pitch", "-12", ""), ("Lowest", "48", ""), ("Range", "24", "")], "")
+        device_xml("MidiRandom", [("Chance", "0.25", ""), ("Choices", "5", ""), ("Scale", "6", ""), ("Sign", "2", ""), ("Alternate", "true", "")], "")
+        device_xml("MidiVelocity", [("Mode", "0", ""), ("Lowest", "1", ""), ("Range", "127", ""), ("MinOut", "127", ""), ("MaxOut", "1", ""), ("Random", "0", "")], "")
+        device_xml("MidiNoteLength", [("Mode", "false", ""), ("SyncState", "true", ""), ("SyncedLength", "5", ""), ("Gate", "200", "")], "")
+    ]
+    let x = effects_of(std.text.join(all, ""), "")
+    assert [e.kind for e in x.effects] == [catalog.NOTE_ARPEGGIATOR, catalog.NOTE_CHORD, catalog.NOTE_PITCH, catalog.NOTE_RANDOM, catalog.NOTE_VELOCITY, catalog.NOTE_LENGTH]
+    assert x.changed.is_empty() && x.left_out.is_empty()
+    // Whole chords in eighth triplets, twice an octave down.
+    assert holds(x.effects[0], 0, [8.0, 3.0, 3.0, 1.0, 0.5, 0.0, 0.0, 0.0, -12.0])
+    assert holds(x.effects[1], 0, [3.0, -36.0, 0.0, 0.0, 0.0, 0.0, 0.0]) && holds(x.effects[1], 9, [50.0, 100.0])
+    // Keys 48 to 72 come out as 36 to 60.
+    assert holds(x.effects[2], 0, [-12.0, 36.0, 60.0]) && holds(x.effects[3], 0, [25.0, 5.0, 6.0, 2.0, 1.0])
+    assert holds(x.effects[4], 5, [0.00787, 1.0, 0.0, 1.0, 0.00787]) && holds(x.effects[5], 0, [0.5])
+}
+
+test "what our effects on notes cannot do is named" {
+    let arp = device_xml("MidiArpeggiator", [("Mode", "10", ""), ("SyncState", "false", ""), ("FreeRate", "240", ""), ("Groove", "2", ""), ("PatternOffset", "-1", "")], "")
+    let short = device_xml("MidiNoteLength", [("SyncState", "false", ""), ("TimeLength", "250", ""), ("Gate", "100", "")], "")
+    let x = effects_of("$arp$short${device_xml("MidiNoteLength", [("Mode", "true", "")], "")}${device_xml("MidiVelocity", [("Mode", "2", ""), ("MaxOut", "32", ""), ("Compand", "0.5", "")], "")}", "")
+    // 240 and 250 ms at 120 bpm are about half a beat.
+    assert x.effects.len() == 3 && holds(x.effects[0], 0, [2.0, 1.0, 3.0, 0.0]) && holds(x.effects[1], 0, [0.5]) && holds(x.effects[2], 0, [0.0, 1.0, 0.25197, 0.0])
+    assert told(x.changed, "style") && told(x.changed, "rate in milliseconds") && told(x.changed, "milliseconds became beats")
+    assert told(x.left_out, "Groove, Offset of Arpeggiator") && told(x.left_out, "MIDI effect")
+}

@@ -1,0 +1,93 @@
+/// Tests for effects on notes.
+namespace session
+
+// Track 1 with a synth and a clip of C, C sharp and F sharp, one each beat, and a scale of C major in front.
+priv fn scaled() -> (Session, u32) {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 4.0, tune([(0.0, 1.0, 60), (1.0, 1.0, 61), (2.0, 1.0, 66)]))
+    let id = s.add_effect(1, catalog.NOTE_SCALE, 99) ?? 0
+    assert id != 0
+    (s, id)
+}
+
+// The keys that the plan has for a track.
+priv fn pitches(s: Session, track: u32) -> str {
+    std.text.join([x.split(":")[0].clone() for x in heard_notes(s, track).split(" ")], " ")
+}
+
+test "a scale changes what plays and not the clip" {
+    let (s, id) = scaled()
+    assert s.clip_notes(s.project().clips[0].id) is .Some(xs) && [n.pitch for n in xs] == [60, 61, 66]
+    assert pitches(s, 1) == "60 60 65"
+    assert s.set_device_param(id, catalog.SCALE_TRANSPOSE, 12.0) && pitches(s, 1) == "72 72 77"
+    assert s.note_effect_words(1).len() == 20 && s.note_effect_words(1)[5] == 12.0 && s.note_effect_words(2).is_empty()
+    assert s.set_device_on(id, false) && pitches(s, 1) == "60 61 66" && s.note_effect_words(1).is_empty()
+    assert s.undo() && s.undo() && pitches(s, 1) == "60 60 65"
+}
+
+test "effects on notes stay in front, and only on tracks" {
+    let (s, id) = scaled()
+    let delay = s.add_effect(1, catalog.DELAY, 0) ?? 0
+    assert chain_ids(s, 1) == [id, delay]
+    s.reorder_effect(id, 99)
+    assert chain_ids(s, 1) == [id, delay]
+    s.reorder_effect(delay, 0)
+    assert chain_ids(s, 1) == [id, delay]
+    let group = s.add_group("G") ?? 0
+    for to in [0u32, group] { assert s.add_effect(to, catalog.NOTE_SCALE, 0).is_none() && s.copy_effect(id, to, 0).is_none() }
+    assert s.copy_effect(id, 2, 5).is_some()
+}
+
+test "effects on notes are saved, and refused where they cannot be" {
+    let (s, id) = scaled()
+    s.set_device_param(id, catalog.SCALE_TONIC, 5.0)
+    let good = s.save()
+    let t = Session.new()
+    t.load(std.bytes.of_str(good))?
+    assert t.project() == s.project()
+    // The same device on Main, where there are no notes.
+    let device = s.device(id) ?? make_device(mut s.p, 0)
+    let on_main = good.replace("\"main_effects\":[]", "\"main_effects\":[${std.json.encode(device.to_owned())}]").replace("\"effects\":[${std.json.encode(device.to_owned())}]", "\"effects\":[]")
+    assert on_main != good && load_reason(mut t, on_main) == "unknown effect"
+}
+
+test "launcher cells and VST3 instruments get the notes behind the scale" {
+    let s = fixture()
+    let plugin = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Bass", 4.0, tune([(1.0, 1.0, 61)])) ?? 0
+    s.add_effect(1, catalog.NOTE_SCALE, 0)
+    let words = cell_words(s, cell, plugin)
+    assert words[words.len() - 2..] == [60.0, 0.5]
+}
+
+test "chords, patterns and echoes add notes to the plan, and go on as long as they need" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    s.add_note_clip(1, "", 0.0, 4.0, tune([(1.0, 1.0, 60)]))
+    let chord = s.add_effect(1, catalog.NOTE_CHORD, 9) ?? 0
+    assert heard_notes(s, 1) == "60:1.0-2.0 64:1.0-2.0 67:1.0-2.0"
+    let arp = s.add_effect(1, catalog.NOTE_ARPEGGIATOR, 9) ?? 0
+    assert heard_notes(s, 1) == "60:1.0-1.125 64:1.25-1.375 67:1.5-1.625 60:1.75-1.875"
+    s.set_device_on(chord, false)
+    s.set_device_on(arp, false)
+    // Three echoes, an eighth apart, after the end of the note.
+    let echo = s.add_effect(1, catalog.NOTE_ECHO, 9) ?? 0
+    let heard = heard_notes(s, 1).split(" ")
+    assert heard.len() == 4 && heard[3] == "60:2.5-3.5"
+    s.set_device_on(echo, false)
+    let length = s.add_effect(1, catalog.NOTE_LENGTH, 9) ?? 0
+    s.set_device_param(length, 0, 4.0)
+    assert heard_notes(s, 1) == "60:1.0-5.0"
+}
+
+test "effects never make more notes than a plan may have" {
+    let s = fixture()
+    s.set_instrument(1, catalog.SYNTH)
+    let id = s.add_note_clip(1, "", 0.0, 12000.0, tune([(i.to_f64() / 4.0, 0.2, 60) for i in 0..48000u64])) ?? 0
+    assert id != 0
+    let chord = s.add_effect(1, catalog.NOTE_CHORD, 0) ?? 0
+    for i in 0..6u32 { s.set_device_param(chord, i, i.to_f64() + 1.0) }
+    assert read_words(s, 0.0)[16] == MAX_NOTES.to_f64()
+}

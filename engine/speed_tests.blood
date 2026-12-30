@@ -1,0 +1,64 @@
+/// Tests for clips that play their sample faster or slower, and for stretching whole recordings.
+namespace engine
+
+// A plan with one track whose clips play at a speed: `(start, offset, frames)`, the offset in frames of the sample.
+priv fn fast_plan(clips: [(f64, f64, f64)], speed: f64) -> Vec<f64> {
+    let w = plan([1.0], [clip(0.0, 7.0, c.0, c.1, c.2) for c in clips])
+    for i in 0..clips.len() { w[26 + 9 * i + 8] = speed }
+    w
+}
+
+test "a clip at another speed is in time from its first frame to its last" {
+    for speed in [0.5f64, 1.25, 2.0, 16.0] {
+        for block in [64u64, 128, 1000] {
+            let e = open()
+            add_steps(mut e, 7, 4000)
+            assert e.set_plan(fast_plan([(100.0, 0.0, 200.0)], speed)) == 0
+            e.play(0.0)
+            let (left, _) = render(mut e, 1000, block)
+            assert silent(left[0..100]) && silent(left[300..])
+            // The sample is a straight line, so its value says which place is heard. The ends have fades.
+            for i in 30..170u64 { assert near(left[100 + i], ((i.to_f64() * speed + 1.0) / 1024.0).to_f32()) }
+        }
+    }
+}
+
+test "a cut at another speed is not heard, and a clip ends with its sample" {
+    let e = open()
+    add_constant(mut e, 7, 1000, 0.5)
+    assert e.set_plan(fast_plan([(0.0, 0.0, 201.0), (201.0, 301.5, 400.0)], 1.5)) == 0
+    e.play(0.0)
+    let (left, _) = render(mut e, 1200, 128)
+    assert near(left[100], 0.5) && largest_step(left[100..500]) < 1.0e-5
+    // 1000 frames last 666 at this speed. What is left of the clip is silent.
+    assert left[550] == 0.5 && silent(left[668..])
+}
+
+test "a recording is stretched to the length asked for, at its own pitch or another" {
+    let n = 8000u64
+    let tone = [(i.to_f32() * 0.3).sin() * 0.5 for i in 0..n]
+    let sides: [Vec<f32>; 2] = [[], tone.clone()]
+    for (speed, semitones, frames) in [(2.0f64, 0.0f64, 4000u64), (0.8, 0.0, 10000), (1.0, 12.0, 8000), (4.0, -24.0, 2000)] {
+        for right in sides {
+            let stereo = !right.is_empty()
+            let none: Vec<f32> = []
+            let none2: Vec<f32> = []
+            assert bl_stretch(8000.0, speed, semitones, tone, right, mut none, mut none2).to_u64() == frames
+            let l = Vec.filled<f32>(frames, 0.0)
+            let r = Vec.filled<f32>(if stereo { frames } else { 0 }, 0.0)
+            assert bl_stretch(8000.0, speed, semitones, tone, right, mut l, mut r).to_u64() == frames
+            if stereo { for i in 0..frames { assert near(l[i], r[i]) } }
+            // Twice through zero in each period of the tone.
+            let turns: u64 = 0
+            for i in frames / 4 + 1..frames * 3 / 4 { if (l[i] > 0.0) != (l[i - 1] > 0.0) { turns += 1 } }
+            let want = 0.3 / std.f64.PI * std.f64.exp2(semitones / 12.0) * (frames / 2).to_f64()
+            assert (turns.to_f64() - want).abs() <= 0.03 * want + 2.0
+        }
+    }
+    let l = Vec.filled<f32>(10, 0.0)
+    let r = Vec.filled<f32>(10, 0.0)
+    for (rate, speed, semitones) in [(8000.0f32, 0.2f64, 0.0f64), (8000.0, std.f64.NAN, 0.0), (8000.0, 5.0, 0.0), (8000.0, 1.0, 25.0), (0.0, 1.0, 1.0)] {
+        assert bl_stretch(rate, speed, semitones, tone, tone, mut l, mut r) == 0
+    }
+    assert bl_stretch(8000.0, 1.0, 1.0, tone, tone[1..], mut l, mut r) == 0 && bl_stretch(8000.0, 1.0, 1.0, [], [], mut l, mut r) == 0
+}

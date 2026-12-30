@@ -1,0 +1,412 @@
+namespace notefx
+
+// At this rate and 120 beats per minute one beat lasts 24,000 frames, and a sixteenth 6,000.
+priv const RATE: f64 = 48_000.0
+
+priv fn make(kind: Kind, settings: [(u32, f64)]) -> Effect {
+    let e = Effect.new(kind, RATE) ?? no_effect()
+    for s in settings { assert e.set(s.0, s.1) }
+    e
+}
+
+priv fn no_effect() -> Effect {
+    assert false
+    no_effect()
+}
+
+priv fn on(frame: u64, pitch: u32) -> Event { Event { frame, pitch, velocity: 0.5, on: true } }
+priv fn off(frame: u64, pitch: u32) -> Event { Event { frame, pitch, on: false } }
+
+/// Plays `input`, whose frames count from the start, in blocks of `size`. The song starts at beat 0.
+/// Every `turn` frames the tempo changes, and at `loop_at` the song jumps back to beat 0; 0 turns these off.
+/// Give both as multiples of `size`.
+priv fn play(mut e: Effect, input: [Event], frames: u64, size: u64, playing: bool, turn: u64, loop_at: u64) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let at: u64 = 0
+    let next: u64 = 0
+    let beat = 0.0f64
+    while at < frames {
+        let n = std.num.min(size, frames - at)
+        if loop_at > 0 && at > 0 && at % loop_at == 0 { beat = 0.0 }
+        let bpm = if turn > 0 && (at / turn) % 2 == 1 { 93.7 } else { 120.0 }
+        let block: Vec<Event> = []
+        while next < input.len && input[next].frame < at + n {
+            block.push(Event { frame: input[next].frame - at, ..input[next] })
+            next += 1
+        }
+        assert e.process(block, Time { beat, bpm, playing }, n)
+        for x in e.events() { out.push(Event { frame: x.frame + at, ..x }) }
+        beat += n.to_f64() * bpm / 60.0 / RATE
+        at += n
+    }
+    out
+}
+
+/// One second of a stopped song.
+priv fn second(mut e: Effect, input: [Event]) -> Vec<Event> { play(mut e, input, 48_000, 4096, false, 0, 0) }
+
+/// The pitches that start, in order.
+priv fn starts(events: [Event]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in events { if x.on { out.push(x.pitch) } }
+    out
+}
+
+test "unknown rates, settings and bad blocks are refused" {
+    assert Effect.new(.Chord, 7999.0) is .None && Effect.new(.Chord, std.f64.NAN) is .None
+    for kind in KINDS {
+        let e = make(kind, [])
+        let table = kind.params()
+        for i in 0..table.len() {
+            for x in [table[i].min, table[i].max, table[i].default] { assert e.set(i.to_u32(), x) }
+            assert !e.set(i.to_u32(), table[i].max + 1.0) && !e.set(i.to_u32(), std.f64.NAN)
+        }
+        assert !e.set(table.len().to_u32(), 0.0) && !e.set(std.u32.MAX, 0.0)
+        assert !e.process([], Time {}, 0) && !e.process([], Time {}, 4097)
+        assert !e.process([], Time { bpm: 0.0 }, 64) && !e.process([], Time { beat: std.f64.NAN }, 64)
+        assert !e.process([on(64, 60)], Time {}, 64) && !e.process([on(0, 128)], Time {}, 64)
+        assert !e.process([on(9, 60), on(8, 61)], Time {}, 64)
+        assert !e.process([Event { frame: 0, pitch: 60, velocity: 1.1, on: true }], Time {}, 64)
+        assert e.events().len == 0
+    }
+}
+
+test "the arpeggiator locks to the song's grid and ends with the keys" {
+    let e = make(.Arpeggiator, [])
+    let keys = [on(100, 67), on(100, 60), on(100, 64), off(26_000, 60), off(26_000, 64), off(26_000, 67)]
+    let got = play(mut e, keys, 48_000, 4096, true, 0, 0)
+    assert got == [
+        on(6000, 60), off(9000, 60), on(12_000, 64), off(15_000, 64),
+        on(18_000, 67), off(21_000, 67), on(24_000, 60), off(26_000, 60),
+    ]
+}
+
+test "while the song is stopped the pattern starts with the first key" {
+    let e = make(.Arpeggiator, [(ARP_STEP, 3.0), (ARP_FEEL, 1.0), (ARP_GATE, 1.0)])
+    let got = play(mut e, [on(100, 60)], 16_200, 512, false, 0, 0)
+    assert got == [on(100, 60), off(8100, 60), on(8100, 60), off(16_100, 60), on(16_100, 60)]
+}
+
+test "every order of the arpeggiator" {
+    let keys = [on(0, 64), on(0, 60), on(0, 67)]
+    for case in [
+        (0.0f64, [60u32, 64, 67, 72, 76, 79, 60, 64]), (1.0, [79, 76, 72, 67, 64, 60, 79, 76]),
+        (2.0, [60, 64, 67, 72, 76, 79, 76, 72]), (3.0, [64, 60, 67, 76, 72, 79, 64, 60]),
+    ] {
+        let (order, want) = case
+        let e = make(.Arpeggiator, [(ARP_ORDER, order), (ARP_OCTAVES, 2.0)])
+        assert starts(second(mut e, keys)) == want
+    }
+    let a = make(.Arpeggiator, [(ARP_ORDER, 4.0), (ARP_STEP, 5.0), (ARP_SEED, 1.0)])
+    let b = make(.Arpeggiator, [(ARP_ORDER, 4.0), (ARP_STEP, 5.0), (ARP_SEED, 2.0)])
+    let first = second(mut a, keys)
+    a.reset()
+    assert second(mut a, keys) == first
+    assert second(mut b, keys) != first
+    for pitch in starts(first) { assert pitch == 60 || pitch == 64 || pitch == 67 }
+}
+
+test "swing delays every second step" {
+    let e = make(.Arpeggiator, [(ARP_SWING, 0.5)])
+    let got = play(mut e, [on(0, 60)], 24_000, 100, true, 0, 0)
+    assert got == [
+        on(0, 60), off(3000, 60), on(9000, 60), off(12_000, 60),
+        on(12_000, 60), off(15_000, 60), on(21_000, 60),
+    ]
+}
+
+test "hold keeps the chord until a new one, and turning it off ends the pattern" {
+    let e = make(.Arpeggiator, [(ARP_HOLD, 1.0)])
+    let keys = [on(0, 60), on(10, 64), off(20, 60), off(20, 64), on(20_000, 70), off(20_010, 70)]
+    let got = play(mut e, keys, 27_000, 1000, false, 0, 0)
+    assert got == [
+        on(0, 60), off(3000, 60), on(6000, 64), off(9000, 64), on(12_000, 60), off(15_000, 60),
+        on(18_000, 64), off(20_000, 64), on(20_000, 70), off(23_000, 70), on(26_000, 70),
+    ]
+    assert e.set(ARP_HOLD, 0.0) && e.process([], Time {}, 64)
+    assert e.events() == [off(0, 70)]
+}
+
+test "a chord starts and ends with its key, and shared notes last" {
+    let e = make(.Chord, [])
+    let got = second(mut e, [on(5, 60), on(10, 64), off(20, 60), off(30, 64)])
+    assert got == [
+        on(5, 60), on(5, 64), on(5, 67),
+        off(10, 64), on(10, 64), on(10, 68), on(10, 71),
+        off(20, 60), off(20, 67), off(30, 64), off(30, 68), off(30, 71),
+    ]
+}
+
+test "a chord follows a scale and stays on the keyboard" {
+    let e = make(.Chord, [(CHORD_FOLLOW, 1.0), (CHORD_NOTE, 2.0), (CHORD_NOTE + 1, 4.0), (CHORD_NOTE + 2, -7.0)])
+    assert starts(second(mut e, [on(0, 62)])) == [62u32, 65, 69, 50]
+    e.reset()
+    assert starts(second(mut e, [on(0, 127)])) == [127u32, 115]
+    e.reset()
+    assert starts(second(mut e, [on(0, 0)])) == [0u32, 4, 7]
+}
+
+test "a scale moves or drops the other keys" {
+    let keys = [on(0, 61), on(1, 63), on(2, 64), on(3, 66), off(4, 61)]
+    let e = make(.Scale, [(catalog.SCALE_TONIC, 2.0)])
+    // D major: C# and E belong; D# moves down to D; F# belongs.
+    assert starts(second(mut e, keys)) == [61u32, 62, 64, 66]
+    let d = make(.Scale, [(catalog.SCALE_TONIC, 2.0), (catalog.SCALE_DROP, 1.0)])
+    assert second(mut d, keys) == [on(0, 61), on(2, 64), on(3, 66), off(4, 61)]
+}
+
+test "echoes fall in strength and are as long as the note" {
+    let e = make(.Echo, [(ECHO_FALL, 0.5), (ECHO_REPEATS, 2.0)])
+    let got = second(mut e, [on(0, 60), off(500, 60)])
+    assert got == [
+        on(0, 60), off(500, 60), Event { velocity: 0.25, ..on(12_000, 60) }, off(12_500, 60),
+        Event { velocity: 0.125, ..on(24_000, 60) }, off(24_500, 60),
+    ]
+}
+
+test "strength follows a curve, a fixed value and chance" {
+    let e = make(.Strength, [(STRENGTH_CURVE, 1.0)])
+    let soft = [Event { velocity: 0.0625, ..on(0, 60) }]
+    assert (second(mut e, soft)[0].velocity - 0.5).abs() < 0.000001
+    let f = make(.Strength, [(STRENGTH_FIXED, 1.0), (STRENGTH_VALUE, 0.7)])
+    assert second(mut f, soft)[0].velocity == 0.7
+    let r = make(.Strength, [(STRENGTH_RANDOM, 0.1)])
+    let differs = false
+    for i in 0..100u64 {
+        assert r.process([on(0, 60)], Time {}, 64)
+        for x in r.events() {
+            if x.on {
+                assert x.velocity >= 0.4 && x.velocity <= 0.6
+                if (x.velocity - 0.5).abs() > 0.05 { differs = true }
+            }
+        }
+    }
+    assert differs
+}
+
+test "fixed lengths, transposing and the range" {
+    let e = make(.Length, [(LENGTH_BEATS, 0.5)])
+    // The second note starts before the first one ends.
+    let got = second(mut e, [on(0, 60), off(10, 60), on(6000, 60), off(40_000, 60)])
+    assert got == [on(0, 60), off(6000, 60), on(6000, 60), off(18_000, 60)]
+    let r = make(.Range, [(RANGE_TRANSPOSE, 12.0), (RANGE_LOW, 60.0), (RANGE_HIGH, 72.0)])
+    assert second(mut r, [on(0, 47), on(1, 48), on(2, 60), on(3, 61), off(4, 48)]) ==
+        [on(1, 60), on(2, 72), off(4, 60)]
+}
+
+test "a stop ends everything, a jump only what the effect times itself" {
+    let echo = make(.Echo, [])
+    assert echo.process([on(0, 60), on(0, 62), off(9, 62)], Time { playing: true }, 4096)
+    assert echo.process([], Time { beat: 8.0, playing: true }, 4096)
+    assert echo.events().len == 0
+    assert echo.process([], Time {}, 4096)
+    assert echo.events() == [off(0, 60)]
+    assert second(mut echo, [off(0, 60)]).is_empty()
+
+    let length = make(.Length, [])
+    assert length.process([on(0, 60)], Time { playing: true }, 64)
+    assert length.process([], Time { beat: 4.0, playing: true }, 64)
+    assert length.events() == [off(0, 60)]
+
+    let arp = make(.Arpeggiator, [])
+    assert arp.process([on(0, 60)], Time { playing: true }, 64)
+    arp.release_all()
+    assert arp.process([], Time { beat: 64.0 / 24_000.0, playing: true }, 64)
+    assert arp.events() == [off(0, 60)]
+}
+
+test "a loop plays the same pattern on every pass" {
+    let e = make(.Arpeggiator, [(ARP_ORDER, 4.0)])
+    let got = play(mut e, [on(0, 60), on(0, 64), on(0, 67)], 96_000, 64, true, 0, 48_000)
+    let passes: [Vec<Event>; 2] = [[], []]
+    for x in got {
+        if x.on { passes[x.frame / 48_000].push(Event { frame: x.frame % 48_000, ..x }) }
+    }
+    assert passes[0].len() == 8 && passes[0] == passes[1]
+}
+
+test "a setting changed under held keys leaves nothing hanging" {
+    let r = make(.Range, [])
+    assert r.process([on(0, 60)], Time {}, 64) && r.set(RANGE_TRANSPOSE, 5.0)
+    assert r.process([off(0, 60)], Time {}, 64)
+    assert r.events() == [off(0, 60)]
+}
+
+test "too many keys at once leave notes out but end every note" {
+    let e = make(.Chord, [(CHORD_NOTE + 2, 1.0), (CHORD_NOTE + 3, 2.0), (CHORD_NOTE + 4, 3.0), (CHORD_NOTE + 5, 5.0)])
+    let keys: Vec<Event> = []
+    for p in 0..128u32 { keys.push(on(0, p)) }
+    for p in 0..128u32 { keys.push(off(1, p)) }
+    assert e.process(keys, Time {}, 64)
+    assert well_formed(e.events()) && e.sounding == 0
+}
+
+/// Whether every start and end alternate on each pitch, in order of time, and all have ended.
+priv fn well_formed(events: [Event]) -> bool {
+    let sounds = Vec.filled(128, false)
+    let last: u64 = 0
+    for x in events {
+        if x.frame < last || x.pitch > 127 || sounds[x.pitch.to_u64()] == x.on { return false }
+        if x.on && !(x.velocity >= 0.0 && x.velocity <= 1.0) { return false }
+        sounds[x.pitch.to_u64()] = x.on
+        last = x.frame
+    }
+    !(sounds.any { s => s })
+}
+
+/// Random keys, a few hundred frames apart.
+priv fn keys(seed: u64, count: u64) -> Vec<Event> {
+    let out: Vec<Event> = []
+    let frame: u64 = 0
+    for i in 0..count {
+        let x = draw(seed.to_f64(), i)
+        frame += (x >> 8) % 1500
+        out.push(Event { frame, pitch: ((x >> 24) % 128).to_u32(), velocity: ((x >> 32) % 101).to_f64() / 100.0, on: x % 2 == 0 })
+    }
+    out
+}
+
+/// Settings that show each effect at work.
+priv fn busy(kind: Kind) -> Effect {
+    match kind {
+        .Arpeggiator => make(kind, [(ARP_ORDER, 4.0), (ARP_OCTAVES, 3.0), (ARP_STEP, 5.0), (ARP_FEEL, 1.0), (ARP_SWING, 0.21)])
+        .Strength => make(kind, [(STRENGTH_RANDOM, 0.5)])
+        .Range => make(kind, [(RANGE_TRANSPOSE, 7.0), (RANGE_LOW, 30.0)])
+        _ => make(kind, [])
+    }
+}
+
+test "blocks of 1 to 4096 frames give the same events, with tempo changes and a loop" {
+    let input = keys(3, 60)
+    for kind in KINDS {
+        let whole = busy(kind)
+        let want = play(mut whole, input, 40_960, 4096, true, 8192, 20_480)
+        assert want.len() > 20
+        for size in [1u64, 64, 128, 1024] {
+            let e = busy(kind)
+            assert play(mut e, input, 40_960, size, true, 8192, 20_480) == want
+        }
+    }
+}
+
+test "100,000 random events with random settings leave no note hanging" {
+    for k in 0..KINDS.len {
+        let kind = KINDS[k]
+        let table = kind.params()
+        let e = make(kind, [])
+        let seed = k.to_f64()
+        let all: Vec<Event> = []
+        let at: u64 = 0
+        let n: u64 = 0
+        let beat = 0.0f64
+        while n < 16_000 {
+            let r = draw(seed, n)
+            let frames = 1 + r % 4096
+            let block: Vec<Event> = []
+            for i in 0..(r >> 12) % 40 {
+                let x = draw(seed + 100.0, n)
+                n += 1
+                block.push(Event { frame: i * frames / 40, pitch: ((x >> 8) % 128).to_u32(), velocity: 0.5, on: x % 5 < 3 })
+            }
+            n += 1
+            let p = (r >> 20) % table.len()
+            let q = table[p]
+            let to = q.min + (q.max - q.min) * ((r >> 30) % 101).to_f64() / 100.0
+            assert e.set(p.to_u32(), if q.whole { std.f64.floor(to) } else { to })
+            if (r >> 40) % 8 == 0 { beat = ((r >> 44) % 64).to_f64() }
+            let bpm = 20.0 + ((r >> 50) % 900).to_f64()
+            assert e.process(block, Time { beat, bpm, playing: (r >> 60) != 0 }, frames)
+            assert e.events().len <= MAX_EVENTS
+            for x in e.events() {
+                assert x.frame < frames
+                all.push(Event { frame: at + x.frame, ..x })
+            }
+            at += frames
+            beat += frames.to_f64() * bpm / 60.0 / RATE
+        }
+        e.release_all()
+        assert e.process([], Time {}, 64)
+        for x in e.events() { all.push(Event { frame: at + x.frame, ..x }) }
+        // A random range drops most notes.
+        assert all.len() > 500 && well_formed(all)
+    }
+}
+
+test "processing allocates nothing" {
+    let input = [on(0, 60), on(3, 64), on(9, 67), off(2000, 60)]
+    for kind in KINDS {
+        let e = busy(kind)
+        let before = std.perf.heap_allocs()
+        for i in 0..20u64 {
+            assert e.set(0, e.values[0])
+            assert e.process(input, Time { beat: i.to_f64(), playing: i % 5 != 4 }, 4096)
+        }
+        e.reset()
+        assert std.perf.heap_allocs() == before
+    }
+}
+
+test "a scale of one's own plays its map, moves it and leaves keys outside its range alone" {
+    // F natural minor as Live saves it: each step above F plays one of 0 0 2 3 3 5 5 7 8 8 10 10.
+    let map: [f64; 12] = [0.0, 0.0, 2.0, 3.0, 3.0, 5.0, 5.0, 7.0, 8.0, 8.0, 10.0, 10.0]
+    let set: Vec<(u32, f64)> = [(catalog.SCALE_TONIC, 5.0), (catalog.SCALE_SCALE, 13.0), (catalog.SCALE_TRANSPOSE, 12.0), (catalog.SCALE_LOW, 48.0), (catalog.SCALE_HIGH, 72.0)]
+    for i in 0..12u32 { set.push((catalog.SCALE_MAP + i, map[i.to_u64()] + 1.0)) }
+    let e = make(.Scale, set)
+    // 64 is E, eleven above F: it plays E flat. 66 is F sharp: it plays F. Each comes an octave up.
+    for (key, plays) in [(64u32, 75u32), (66, 77), (65, 77), (47, 47), (73, 73)] {
+        assert e.process([on(0, key)], Time {}, 64) && [x.pitch for x in e.events() if x.on] == [plays]
+        assert e.process([off(0, key)], Time {}, 64) && [x.pitch for x in e.events()] == [plays]
+    }
+    // A key with no note is not heard.
+    assert e.set(catalog.SCALE_MAP, 0.0) && e.process([on(0, 65)], Time {}, 64) && e.events().len() == 0
+}
+
+// The keys that start in two bars, with these held from the first frame.
+priv fn started(mut e: Effect, held: [u32]) -> Vec<u32> {
+    [x.pitch for x in play(mut e, [on(0, k) for k in held], 48_000, 512, true, 0, 0) if x.on]
+}
+
+test "the newer orders of the arpeggiator" {
+    let chord = [60u32, 64, 67, 72]
+    // Two beats hold eight sixteenths.
+    for (n, want) in [(5.0f64, "72 67 64 60 64 67 72 67"), (6.0, "60 72 64 67 60 72 64 67"), (7.0, "67 64 72 60 67 64 72 60")] {
+        let e = make(.Arpeggiator, [(ARP_ORDER, n)])
+        assert std.text.join(["$k" for k in started(mut e, chord)], " ") == want
+    }
+    // Whole chords, every second one a fifth down.
+    let e = make(.Arpeggiator, [(ARP_ORDER, 8.0), (ARP_OCTAVES, 2.0), (ARP_SIZE, -7.0)])
+    assert started(mut e, [60, 64])[0..6] == [60u32, 64, 53, 57, 60, 64]
+}
+
+test "random moves as many notes as asked, as far as asked" {
+    let moved = 0u64
+    let e = make(.Random, [(RANDOM_CHANCE, 25.0), (RANDOM_CHOICES, 2.0), (RANDOM_INTERVAL, 5.0), (RANDOM_MOVES, 2.0)])
+    let seen: Vec<u32> = []
+    for _ in 0..2000u64 {
+        assert e.process([on(0, 60), off(1, 60)], Time {}, 64)
+        let to = e.events()[0].pitch
+        if to != 60 { moved += 1 }
+        if !seen.contains(to) { seen.push(to) }
+    }
+    seen.sort()
+    assert moved > 430 && moved < 570 && seen == [50, 55, 60, 65, 70]
+    let turns = make(.Random, [(RANDOM_CHANCE, 100.0), (RANDOM_CHOICES, 2.0), (RANDOM_INTERVAL, 12.0), (RANDOM_MOVES, 2.0), (RANDOM_TURNS, 1.0)])
+    let took: Vec<u32> = []
+    for _ in 0..5u64 { assert turns.process([on(0, 60), off(1, 60)], Time {}, 64); took.push(turns.events()[0].pitch) }
+    assert took == [72, 84, 48, 36, 72]
+}
+
+test "strength keeps to its ranges, and added notes have their own" {
+    let e = make(.Strength, [(STRENGTH_IN_FROM, 0.25), (STRENGTH_IN_TO, 0.75), (STRENGTH_OUT_FROM, 1.0), (STRENGTH_OUT_TO, 0.5)])
+    for (v, want) in [(0.1f64, 1.0f64), (0.5, 0.75), (1.0, 0.5)] {
+        assert e.process([Event { frame: 0, pitch: 60, velocity: v, on: true }], Time {}, 64) && e.events()[e.events().len - 1].velocity == want
+    }
+    assert e.set(STRENGTH_DROP, 1.0) && e.process([off(0, 60), Event { frame: 1, pitch: 60, velocity: 1.0, on: true }], Time {}, 64) && e.events().len == 1
+    // At full contrast 0.75 is halfway to the top, and its distance from there becomes a sixteenth.
+    let s = make(.Strength, [(STRENGTH_CONTRAST, 1.0)])
+    for (v, want) in [(0.75f64, 0.96875f64), (0.25, 0.03125), (0.5, 0.5), (1.0, 1.0)] {
+        assert s.process([Event { frame: 0, pitch: 60, velocity: v, on: true }], Time {}, 64) && s.events()[s.events().len - 1].velocity == want
+    }
+    let c = make(.Chord, [(CHORD_STRENGTH, 50.0), (CHORD_STRENGTH + 1, 200.0)])
+    assert c.process([Event { frame: 0, pitch: 60, velocity: 0.6, on: true }], Time {}, 64) && [x.velocity for x in c.events()] == [0.6, 0.3, 1.0]
+}

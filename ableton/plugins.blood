@@ -1,0 +1,150 @@
+/// Third-party devices in a Live set. The settings remain opaque to the reader.
+namespace ableton
+
+/// The plug-in's original identity and saved audio processor state. Device.on holds its switch.
+@derive(Eq)
+pub struct Plugin {
+    /// Node number of this plug-in in the original set, unique even for identical devices.
+    pub source: u32 = 0
+    pub vst2: bool = false
+    /// Uppercase hexadecimal VST3 class ID or VST2 unique ID. Empty if unavailable.
+    pub id: str = ""
+    pub name: str = ""
+    pub vendor: str = ""
+    /// The VST3 processor state or VST2 buffer in standard base64.
+    pub state: str = ""
+    pub instrument: bool = false
+    /// True when settings could not safely be kept.
+    pub damaged: bool = false
+}
+
+// The session limit counts the base64 text, including its padding, across the whole project.
+priv const MAX_PLUGIN_TEXT: u64 = 4_194_304
+priv const MAX_PLUGIN_NAME: u64 = 200
+
+priv fn plugin_name(value: str) -> str {
+    let name = value.trim()
+    name[..name.floor_char_boundary(std.num.min(name.len(), MAX_PLUGIN_NAME))].clone()
+}
+
+// Live writes each word as a signed decimal integer. Accept its unsigned spelling too.
+priv fn id_word(text: str) -> str {
+    let word = std.num.parse_i64(text.trim()) ?? return ""
+    if word < -2147483648 || word > 4294967295 { return "" }
+    let x = (if word < 0 { word + 4294967296 } else { word }).to_u64()
+    let bytes: [u8; 4] = [0; 4]
+    for i in 0..4u64 { bytes[3 - i] = (x % 256).to_u8(); x /= 256 }
+    std.enc.hex_str_in(bytes, .Upper)
+}
+
+priv fn class_text(text: str) -> str {
+    if text.len() > 38 { return "" }
+    let digits = text.replace("-", "").replace("{", "").replace("}", "")
+    if digits.len() != 32 { return "" }
+    let bytes = std.enc.hex_decode_vec(digits) ?? return ""
+    std.enc.hex_str_in(bytes, .Upper)
+}
+
+priv fn class_id(d: Doc, info: u32) -> str {
+    let uid = d.child(info, "Uid")
+    if uid == 0 { return class_text(d.text(info, "ClassId")) }
+    if d.first(uid) == 0 { return class_text(d.attr(uid, "Value")) }
+    let id = ""
+    for i in 0..4 {
+        let field = id_word(d.text(uid, "Fields.$i"))
+        if field.is_empty() { return "" }
+        id.push(field)
+    }
+    id
+}
+
+priv fn descriptor_id(d: Doc, node: u32, vst2: bool) -> str {
+    if vst2 { id_word(d.text(node, "UniqueId")) } else { class_id(d, node) }
+}
+
+// Older sets sometimes only give the maker in the plug-in browser path.
+priv fn maker(d: Doc, info: u32, context: u32) -> str {
+    for key in ["Vendor", "VendorName", "Manufacturer"] {
+        let name = d.text(info, key).trim()
+        if !name.is_empty() { return plugin_name(name) }
+    }
+    let path = d.text(context, "BrowserContentPath")
+    if path.len() > 2048 { return "" }
+    let parts = path.split(":")
+    if parts.len() < 4 || parts[0] != "query" { return "" }
+    let start = if parts[1] == "Plugins#VST3" { 2u64 } else if parts[1] == "Plugins#VST" { 3u64 } else { return "" }
+    if parts.len() != start + 2 { return "" }
+    let name = ""
+    std.enc.push_percent_decode(mut name, parts[start]) catch { std.Malformed { .. } => return "" }
+    plugin_name(name)
+}
+
+// The general reader indexes tags. Decode from the source up to the closing tag
+// without copying the hex text or growing beyond the remaining budget.
+priv fn decode_chunk(mut bytes: Vec<u8>, data: [u8], limit: u64) -> bool {
+    let high: u8 = 0
+    let odd = false
+    for i in 0..data.len() {
+        let b = data[i]
+        if b == '<' { return !odd && starts(data, i, "</") }
+        if is_space(b) { continue }
+        let .Some(nibble) = std.enc.hex_nibble(b) else { return false }
+        if odd {
+            if bytes.len() == limit { return false }
+            bytes.push(high + nibble)
+        } else {
+            high = nibble * 16
+        }
+        odd = !odd
+    }
+    false
+}
+
+priv fn processor_state(d: Doc, node: u32, room: u64) -> Option<str> {
+    if node == 0 { return .Some("") }
+    if d.first(node) != 0 { return .None }
+    let end = d.nodes[node.to_u64()].end.to_u64()
+    if d.data[end - 1] == '/' { return .Some("") }
+    let bytes: Vec<u8> = []
+    if !decode_chunk(mut bytes, d.data[end + 1..], room / 4 * 3) { return .None }
+    .Some(std.enc.base64_str(bytes, .Standard))
+}
+
+priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
+    let desc = r.doc.child(device, "PluginDesc")
+    if desc == 0 { return .None }
+    let info = r.doc.first(desc)
+    let vst2 = r.doc.is(info, "VstPluginInfo")
+    if !vst2 && !r.doc.is(info, "Vst3PluginInfo") { return .None }
+    let context = r.doc.find(device, "SourceContext/Value/BranchSourceContext")
+    let branch = r.doc.text(context, "BranchDeviceId")
+    let preset = r.doc.find(info, if vst2 { "Preset/VstPreset" } else { "Preset/Vst3Preset" })
+    let id = descriptor_id(r.doc, info, vst2)
+    let saved = descriptor_id(r.doc, preset, vst2)
+    if id.is_empty() { id = saved.clone() }
+    if id.is_empty() && branch.len() <= 128 {
+        let parts = branch.split(":")
+        if parts.len() == 4 && parts[0] == "device" {
+            if vst2 && parts[1] == "vst" { id = id_word(parts[3].split("?")[0]) }
+            if !vst2 && parts[1] == "vst3" { id = class_text(parts[3]) }
+        }
+    }
+    let name = r.doc.text(info, if vst2 { "PlugName" } else { "Name" })
+    if name.is_empty() { name = r.doc.text(info, if vst2 { "Name" } else { "PlugName" }) }
+    let instrument = r.doc.text(info, "DeviceType") == "1" || r.doc.text(preset, "DeviceType") == "1"
+        || r.doc.on(info, "IsInstrument") || (vst2 && r.doc.text(info, "Category") == "2")
+        || branch.contains(":instrument:")
+    let p = Plugin { source: device, vst2, id, name: plugin_name(name), vendor: maker(r.doc, info, context), instrument }
+    let key = if vst2 { "Buffer" } else { "ProcessorState" }
+    let chunk = r.doc.child(preset, key)
+    if chunk == 0 { chunk = r.doc.child(info, key) }
+    if r.doc.next(info) != 0 || (!saved.is_empty() && saved != p.id) {
+        p.damaged = true
+    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text) is .Some(state) {
+        p.state = state.clone()
+        r.plugin_text += state.len()
+    } else {
+        p.damaged = true
+    }
+    .Some(move p)
+}

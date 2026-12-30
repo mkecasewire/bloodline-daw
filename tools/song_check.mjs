@@ -1,0 +1,314 @@
+// Makes a whole song in the built app with the pointer and the keyboard only.
+// node tools/song_check.mjs [folder]     needs Chrome or Chromium, as tools/page_check.mjs does. With
+// BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { serve } from './serve.mjs'
+
+const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
+const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
+
+const output = resolve(firefox ? 'out/song-check-firefox' : 'out/song-check')
+const CTRL = 2
+const SHIFT = 8
+// A window of 1440 by 900 when the song starts: the lanes begin here, and a bar is 48 pixels wide.
+const LANES_X = 208
+const LANES_Y = 98
+const ROW = 66
+const BAR = 48
+
+const server = serve(process.argv[2] ?? 'dist')
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+// The test microphone beeps once a second.
+const page = await open('http://127.0.0.1:' + server.address().port + '/', [
+  '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required',
+])
+
+async function until(expected, probe) {
+  const end = Date.now() + 20000
+  do {
+    try {
+      const notice = await page.run('document.querySelector("#error")?.textContent')
+      // The test microphone is silent between its beeps, and the app rightly mentions it.
+      if (notice && !/completely silent/.test(notice)) throw Error('The app reported: ' + notice)
+      if (page.errors.length) throw Error('The page reported: ' + page.errors[0])
+      const value = await probe()
+      if (value) return value
+    } catch (error) {
+      // A question that is on its way while the page reloads gets no answer.
+      if (!/navigated or closed/.test(error.message)) throw error
+    }
+    await delay(50)
+  } while (Date.now() < end)
+  throw Error('Expected ' + expected + ' within 20 seconds')
+}
+
+const frame = () => page.run('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
+
+function box(label) {
+  return until('the control "' + label + '"', () => page.run(`(() => {
+    const all = [...document.querySelectorAll('button, input')].filter(e => (e.ariaLabel || e.textContent.trim()) === ${JSON.stringify(label)})
+    const r = all.map(e => e.getBoundingClientRect()).find(r => r.width && r.height)
+    return r && { x: r.x, y: r.y, w: r.width, h: r.height }
+  })()`))
+}
+
+async function click(label) {
+  const { x, y, w, h } = await box(label)
+  await press(x + w / 2, y + h / 2)
+}
+
+async function press(x, y, modifiers = 0, count = 1) {
+  await page.move(x, y, modifiers)
+  await frame()
+  for (let clickCount = 1; clickCount <= count; clickCount++) {
+    await page.down(x, y, modifiers, clickCount)
+    await page.up(x, y, modifiers, clickCount)
+  }
+  await frame()
+}
+
+async function drag(x, y, endX, endY) {
+  await page.move(x, y)
+  await frame()
+  await page.drag(x, y, endX, endY)
+  await frame()
+}
+
+async function key(name, modifiers) {
+  await page.press(name, modifiers)
+  await frame()
+}
+
+/** The project as it is stored in the browser, once it is as expected. */
+function stored(expected, check) {
+  return until(expected, async () => {
+    const file = await page.run(`new Promise((resolve, reject) => {
+      const request = indexedDB.open('bloodline')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const db = request.result
+        const read = db.transaction('project').objectStore('project').get('current')
+        read.onsuccess = () => resolve(read.result ? JSON.parse(new TextDecoder().decode(read.result)) : null)
+        read.onerror = () => reject(read.error)
+        db.close()
+      }
+    })`)
+    if (!file) return null
+    const written = file.notes.reduce((sum, list) => sum + list.notes.length / 5, 0)
+    return check(file.project, written) ? file.project : null
+  })
+}
+
+/** Draws notes, as [beat, length, key], in the open editor of a bar of 4 beats. `centre` is the key in the middle. */
+async function draw(centre, notes) {
+  const { x, y, w, h } = await grid()
+  for (const [beat, length, note] of notes) {
+    const row = y + h / 2 + 16 * (centre - note)
+    await drag(x + (beat / 4) * w + 3, row, x + ((beat + length) / 4) * w - 3, row)
+  }
+}
+
+// The tab above the grid has the same name.
+const grid = () => until('the note grid', async () => {
+  const all = await page.run(`[...document.querySelectorAll('button[aria-label="Notes"]')].map(e => e.getBoundingClientRect()).map(r => ({ x: r.x, y: r.y, w: r.width, h: r.height }))`)
+  return all.find(r => r.h > 100)
+})
+
+const lane = (bar, row) => [LANES_X + BAR * bar + 14, LANES_Y + ROW * row + 40]
+const count = (project, name) => project.clips.filter(c => c.track === project.tracks.find(t => t.name === name)?.id).length
+
+async function instrument(row, kind) {
+  await click('Instrument track')
+  await click('Synth')
+  if (kind !== 'Synth') await click(kind)
+  else await key('Escape')
+  await press(...lane(0, row), 0, 2)
+}
+
+/** Repeats the clip at the start of a row until it fills four bars. */
+async function fourBars(row) {
+  await key('Escape')
+  await press(LANES_X + 20, LANES_Y + ROW * row + 7)
+  for (let i = 0; i < 3; i++) await key('d', CTRL)
+}
+
+async function writeParts() {
+  await click('Add instrument track')
+  await click('Synth')
+  await click('Drum machine')
+  await press(...lane(0, 0), 0, 2)
+  // An empty clip of a drum machine opens on its drums.
+  const [kick, snare, hat] = [36, 38, 42]
+  await draw(40.5, [0, 1, 2, 3].flatMap(beat => [[beat, 0.25, kick], [beat + 0.5, 0.25, hat]]).concat([[1, 0.25, snare], [3, 0.25, snare]]))
+  await stored('a bar of drums on a track named after its instrument', (p, notes) => p.tracks[0]?.name === 'Drum machine' && notes === 10)
+  await fourBars(0)
+
+  await instrument(1, 'Synth')
+  await draw(66, [[0, 0.5, 62], [1.5, 0.5, 62], [3, 0.5, 65]])
+  await stored('a bar of bass', (p, notes) => notes === 13)
+  await fourBars(1)
+
+  await instrument(2, 'Electric piano')
+  await draw(66, [[0, 3.5, 62], [0, 3.5, 65], [0, 3.5, 69]])
+  await stored('a chord', (p, notes) => notes === 16)
+  await fourBars(2)
+  await stored('four bars of drums, bass and chords', p => p.tracks.length === 3 && p.clips.length === 12)
+}
+
+async function melody() {
+  await click('Project menu')
+  await click('Ideas')
+  for (const part of ['Drums', 'Chords', 'Bass']) await click(part)
+  await click('Add to song')
+  await stored('the melody as a track', p => p.tracks.length === 4 && p.clips.length === 13)
+  await click('Close')
+}
+
+async function recordTake() {
+  await press(LANES_X + 4 * BAR, LANES_Y - 8)
+  await click('Audio track')
+  await click('Record')
+  await click('Arm Track 5')
+  await until('the test microphone', () => page.run(`!document.querySelector('[aria-label="Choose the input"]')?.getAttribute('aria-description')?.includes("browser's input")`))
+  await click('Start recording')
+  await delay(4500)
+  await click('Stop recording')
+  await stored('the take on its track', p => count(p, 'Track 5') === 1)
+  // Chrome's test microphone beeps, and the app reports the silence between. Firefox's never falls silent.
+  if (await page.run(`!!document.querySelector('#dismiss')?.offsetParent`)) await click('Dismiss')
+  await click('Close panel')
+}
+
+/** Intro, verse and chorus: twelve bars, first without bass and melody, then without the melody, then with everything. */
+async function arrange() {
+  await page.click(LANES_X + 600, LANES_Y + 6 * ROW)
+  await key('a', CTRL)
+  // The take stays out of it.
+  await press(LANES_X + 4 * BAR + 20, LANES_Y + 4 * ROW + 7, SHIFT)
+  await key('d', CTRL)
+  await key('d', CTRL)
+  await stored('three times four bars', p => p.clips.length === 40)
+  await press(LANES_X + 20, LANES_Y + ROW + 7)
+  for (const [bar, row] of [[1, 1], [2, 1], [3, 1], [0, 3], [4, 3]]) await press(LANES_X + BAR * bar + 20, LANES_Y + ROW * row + 7, SHIFT)
+  await key('Delete')
+  await stored('an intro and a verse', p => count(p, 'Synth') + count(p, 'Instrument 2') === 8 && count(p, 'Melody') === 1)
+}
+
+async function mix() {
+  // The bass joins a group, a send takes the melody to a reverb.
+  await click('Instrument 2 menu')
+  await click('Group')
+  await click('Add a return')
+  await click('Mixer')
+  await click('Add an effect to Return 1')
+  await click('Reverb')
+  await click('Close')
+  const send = await box('Melody to Return 1')
+  await drag(send.x + 2, send.y + send.h / 2, send.x + send.w / 2, send.y + send.h / 2)
+  await click('Add an effect to Drum machine')
+  await click('Compressor')
+  await click('Close')
+  const project = await stored('a group, a send and two effects', p =>
+    p.tracks.some(t => t.kind === 1) && p.tracks.some(t => t.sends.length === 1) && p.tracks.filter(t => t.effects.length === 1).length === 2)
+  const reverb = project.tracks.find(t => t.kind === 2).effects[0]
+  assert.equal(reverb.params.at(-1), 100, 'Expected only the effect on a return')
+  await click('Mixer')
+}
+
+async function play() {
+  await key('Home')
+  await key(' ')
+  await click('Pause (Space)')
+}
+
+/** Clicks a control and returns the file that it downloads. */
+async function download(work, name) {
+  const before = page.downloads.length
+  await work()
+  const id = await until('a download', () => page.downloads[before])
+  const path = join(page.profile, name)
+  await rename(join(page.profile, id), path)
+  return path
+}
+
+async function startOver() {
+  await click('Project menu')
+  await click('New project')
+  await click('New project')
+  await stored('an empty song', p => p.tracks.length === 0)
+}
+
+async function saveAndOpen() {
+  const before = await stored('the finished song', () => true)
+  const path = await download(() => key('s', CTRL), 'Song.bloodline')
+  await startOver()
+  await page.drop(path, 700, 300)
+  const after = await stored('the opened song', p => p.tracks.length === before.tracks.length)
+  const outline = p => [p.tracks.map(t => [t.name, t.kind, t.gain, t.effects.length]), p.clips.map(c => [c.name, c.start, c.dur])]
+  assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
+}
+
+async function exportMix() {
+  const wav = await readFile(await download(async () => { await click('Export…'); await click('Export') }, 'Song.wav'))
+  assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
+  const rate = wav.readUInt32LE(24)
+  const frames = (wav.length - 44) / 6
+  // Twelve bars at 120 BPM, and what still rings after them.
+  assert(frames >= 24 * rate && frames < 40 * rate, `Expected 24 seconds or a little more, got ${frames / rate}`)
+  for (let bar = 0; bar < 12; bar++) {
+    let peak = 0
+    for (let i = bar * 2 * rate; i < (bar + 1) * 2 * rate; i++) peak = Math.max(peak, Math.abs(wav.readIntLE(44 + 6 * i, 3)))
+    assert(peak > 1 << 16, `Expected sound in bar ${bar + 1}`)
+  }
+}
+
+async function loadAgain() {
+  await page.run('window.beforeReload = true')
+  await page.reload()
+  await until('the page after a reload', () => page.run('!window.beforeReload'))
+}
+
+/** A reload keeps the song and the settings that nobody has changed. */
+async function reload() {
+  await loadAgain()
+  await box('Drum machine menu')
+  assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
+}
+
+/** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
+async function openOldSong() {
+  await startOver()
+  await loadAgain()
+  await box('Project menu')
+  await page.drop(fileURLToPath(new URL('old_songs/17.bloodline', import.meta.url)), 700, 300)
+  await stored('the old song', p => p.tracks.some(t => t.name === 'Stretched'))
+  await until('sound', () => page.run('document.body.textContent.includes("Sound on")'))
+  // The file comes after the audio has been read from storage, and by then a complaint about that shows.
+  await download(() => key('s', CTRL), 'Old.bloodline')
+}
+
+let step
+try {
+  await page.allowDownloads(page.profile)
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, openOldSong]) {
+    await step()
+    console.log('Passed:', step.name)
+  }
+} catch (error) {
+  await mkdir(output, { recursive: true })
+  await writeFile(join(output, 'failure.png'), await page.picture())
+  await writeFile(join(output, 'failure.log'), page.log.join('\n'))
+  console.error(`${step?.name}: ${error.message}. See ${output}`)
+  console.error(page.log.slice(-15).join('\n'))
+  process.exitCode = 1
+} finally {
+  await page.close()
+  server.close()
+  server.closeAllConnections()
+}

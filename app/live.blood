@@ -1,0 +1,213 @@
+/// Importing an Ableton Live set: what it needs, building the project from it, and what was left out.
+namespace app;
+
+/// A Live set that was read, and which of its files the host has found.
+pub struct LiveImport {
+    pub name: str
+    pub set: ableton.Set
+    pub found: Vec<bool>
+    pub conversions: Vec<LiveConversion> = []
+    pub room: u64 = 0
+    pub report: LiveReport = LiveReport {}
+}
+
+@derive(std.Json)
+priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conversions: Vec<LiveConversion> }
+
+priv const LIVE_W: f64 = 520.0
+priv const ROW: f64 = 18.0
+priv const SHOWN_FILES: u64 = 10
+priv const SHOWN_FOLDERS: u64 = 3
+// Lines of each part of the report.
+priv const SHOWN_LINES: u64 = 10
+
+/// Reads a set and opens the window that asks for its audio.
+pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
+    m.finish_edit()
+    m.cancel_drag()
+    m.stale = true
+    let set = ableton.read(xml) catch { ableton.Refused { reason } => {
+        m.notice = "$name was not imported: $reason."
+        return false
+    } }
+    add_live_recordings(mut set)
+    let found = [false for _ in set.files]
+    let pending = LiveImport { name: name.clone(), set, found }
+    pending.prepare_plugins(m.vst)
+    m.live = .Some(move pending)
+    m.menu = .LiveSet
+    true
+}
+
+/// The files and sources of the set as JSON.
+pub fn Model.live_needs(m: Model) -> str {
+    if m.live is .Some(x) {
+        std.json.encode(Needs { files: x.set.files.clone(), sources: x.set.sources.clone(), conversions: x.conversions.clone() })
+    } else { "" }
+}
+
+/// Marks files as found. False for the wrong number of them.
+pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
+    let held = std.mem.replace(mut m.live, .None)
+    let .Some(x) = move held else { return false }
+    let ok = found.len() == x.found.len()
+    if ok { x.found = [f != 0 for f in found] }
+    m.live = .Some(x)
+    m.stale = true
+    ok
+}
+
+/// Replaces the project with the set and shows what became of it. `ids` are the samples of its sources, 0 for none.
+pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
+    let held = std.mem.replace(mut m.live, .None)
+    let .Some(x) = move held else { return false }
+    let ok = place_live(mut m, mut x, ids)
+    if ok {
+        let lost: Vec<str> = []
+        for i in 0..x.set.files.len() {
+            let used = false
+            for k in 0..ids.len() { if x.set.sources[k].file == i && ids[k] != 0 { used = true } }
+            if !used { lost.push(file_name(x.set.files[i].path)) }
+        }
+        if !lost.is_empty() {
+            let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
+            lines.append_move(std.mem.replace(mut x.report.left_out, []))
+            x.report.left_out = lines
+        }
+        m.menu = .LeftOut
+    }
+    m.live = .Some(x)
+    m.stale = true
+    ok
+}
+
+priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
+    if ids.len() != x.set.sources.len() || m.taking() { return false }
+    for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
+    let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
+    if !m.song.arrange(move song) { return false }
+    x.report = report
+    m.song.start_over(ids)
+    m.reset_view()
+    m.fit()
+    // An empty song would hide what came.
+    let p = m.song.project()
+    if p.clips.is_empty() && !p.cells.is_empty() { m.show_launcher(true) }
+    true
+}
+
+priv fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The folders that hold the files not found yet, one for each place on the computer, and how many files each holds. The
+/// one with the most comes first. They are written so that they can be pasted into the window of the browser.
+pub fn LiveImport.folders(x: LiveImport) -> Vec<(str, u64)> {
+    let places: Vec<(Vec<str>, u64)> = []
+    for i in 0..x.set.files.len() {
+        if x.found[i] { continue }
+        let parts = x.set.files[i].path.split("/")
+        parts.truncate(parts.len() - 1)
+        // Two folders with the same drive and first folder are one place.
+        let first = std.num.min(parts.len(), 2)
+        if places.find_index({ p => p.0.len() >= first && [y.clone() for y in p.0[0..first]] == [y.clone() for y in parts[0..first]] }) is .Some(k) {
+            let n = first
+            while n < places[k].0.len() && n < parts.len() && places[k].0[n] == parts[n] { n += 1 }
+            places[k].0.truncate(n)
+            places[k].1 += 1
+        } else { places.push((parts, 1)) }
+    }
+    places.sort_by { p, q => q.1.cmp(p.1) }
+    [(std.text.join(p.0, if p.0.len() > 0 && p.0[0].len() == 2 && p.0[0].byte(1) == ':' { "\\" } else { "/" }), p.1) for p in places]
+}
+
+/// Draws the window that asks for the set's audio.
+pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
+    let count = x.set.files.len()
+    let missing: u64 = 0
+    for f in x.found { if !f { missing += 1 } }
+    let rows = std.num.min(count, SHOWN_FILES + 1)
+    let folders = x.folders()
+    folders.truncate(SHOWN_FOLDERS)
+    // Where the list of files begins.
+    let top = if missing > 0 { 96.0 + folders.len().to_f64() * ROW } else { 78.0 }
+    let h = top + 64.0 + rows.to_f64() * ROW
+    // What is missing comes first.
+    let order = [i for i in 0..count if !x.found[i]]
+    for i in 0..count { if x.found[i] { order.push(i) } }
+    panel(mut v, m, (m.w - LIVE_W) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), LIVE_W, h) { mut v =>
+        v.stack("live", ui.Box { h: .Fill }) { mut v =>
+            let small = ui.Font.sized(11.0, 0)
+            let clips: u64 = 0
+            for t in x.set.tracks { 
+                clips += t.clips.len() + t.note_clips.len()
+                for s in t.slots { if !(s.held is .Nothing) { clips += 1 } }
+            }
+            write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {
+                "${ableton.count(missing, "audio file")} still to find. ${if folders.len() > 1 { "Add these folders, one after the other:" } else { "Choose this folder:" }}"
+            }
+            let strong = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+            write(mut v, ask, 16.0, 54.0, LIVE_W - 32.0, 14.0, TEXT, if missing > 0 { strong } else { small })
+            for k in 0..folders.len() {
+                let y = 72.0 + k.to_f64() * ROW
+                write(mut v, if folders[k].0.is_empty() { "The folder of the set" } else { folders[k].0 }, 16.0, y, LIVE_W - 110.0, 14.0, TEXT, strong)
+                write(mut v, ableton.count(folders[k].1, "file"), LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            }
+            if missing > 0 {
+                let hint = if m.prefs.companion is .Ready | .Scanning { "" } else { " The companion app can find files by itself." }
+                write(mut v, "Folders inside are searched too.$hint", 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            }
+            for k in 0..rows {
+                let y = top + k.to_f64() * ROW
+                if k == SHOWN_FILES {
+                    write(mut v, "and ${count - SHOWN_FILES} more", 16.0, y, 300.0, 14.0, DIM_TEXT, small)
+                    break
+                }
+                let i = order[k]
+                write(mut v, file_name(x.set.files[i].path), 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
+                write(mut v, if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            }
+            if !m.song.project().tracks.is_empty() {
+                write(mut v, "This replaces the open project. Saved versions stay in Earlier versions.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                let label = if missing == 0 { "Import" } else { "Import without $missing ${if missing == 1 { "file" } else { "files" }}" }
+                button(mut v, "yes", label, if missing == 0 { .On } else { .Plain }, 150.0, 26.0, false, Msg.BuildLiveSet)
+                if missing > 0 { button(mut v, "folder", if missing < count { "Add folder…" } else { "Choose folder…" }, .On, 130.0, 26.0, false, Msg.FindAudio) }
+            }
+        }
+    }
+}
+
+/// Draws what came across, what changed and what was left out.
+pub fn draw_live_report(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
+    let w = 640.0
+    let parts: Vec<(str, Vec<str>)> = [("Imported", x.report.came.clone()), ("Changed", x.report.changed.clone()), ("Left out", x.report.left_out.clone())]
+    parts.retain { p => !p.1.is_empty() }
+    let h = 78.0
+    for p in parts { h += 26.0 + std.num.min(p.1.len(), SHOWN_LINES + 1).to_f64() * ROW }
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
+        v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "“${x.name}” is imported", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            let y = 38.0
+            for (title, lines) in parts {
+                write(mut v, title, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                y += ROW
+                for i in 0..std.num.min(lines.len(), SHOWN_LINES + 1) {
+                    let text = if i == SHOWN_LINES { "and ${lines.len() - SHOWN_LINES} more" } else { lines[i].clone() }
+                    write(mut v, text, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                    y += ROW
+                }
+                y += 8.0
+            }
+            let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
+            v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape) }
+        }
+    }
+}

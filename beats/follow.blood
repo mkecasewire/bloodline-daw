@@ -1,0 +1,315 @@
+/// Follows the beat through the onset strength.
+namespace beats
+
+/// Shortest and longest step between two beats, in frames.
+priv const SHORT: u64 = 28
+priv const LONG: u64 = 109
+priv const STEPS: u64 = 82
+/// Frames between two looks at the tempo, and how far each look reaches to both sides.
+priv const LOOK: u64 = 100
+priv const REACH: u64 = 500
+/// What a hit halfway between two beats takes away: a beat is not half as fast as what is played.
+priv const HALFWAY: f32 = -0.6
+/// How strongly the tempo around it holds each step.
+priv const TEMPO_PULL: f64 = 0.7
+/// The cost of a changed step: times the squared change, up to a limit, so that a jump is possible.
+priv const STIFF: f64 = 100.0
+priv const JUMP: f32 = 2.0
+/// Steps that change by more than this share are jumps.
+priv const BEND: f64 = 0.2
+priv const NO_STEP: u8 = 255
+/// Below this confidence there is no beat.
+priv const SURE: f64 = 0.35
+/// Fewest beats in a stretch.
+priv const FEWEST: u64 = 6
+
+priv struct Found { times: Vec<f64>, frames: Vec<u64>, stretches: Vec<Stretch> }
+
+// Onset strength, about 1 for a usual strong hit nearby.
+priv fn strength(ear: Ear) -> Vec<f32> {
+    let n = ear.rise.len()
+    let raw: Vec<f32> = []
+    for i in 0..n { raw.push(ear.rise[i] + 0.5f32 * ear.low[i]) }
+    let blocks = n / LOOK + 1
+    let top: Vec<f64> = Vec.filled(blocks, 0.0)
+    let sum: Vec<f64> = Vec.filled(blocks, 0.0)
+    for i in 0..n {
+        top[i / LOOK] = std.f64.max(top[i / LOOK], raw[i].to_f64())
+        sum[i / LOOK] += raw[i].to_f64() / LOOK.to_f64()
+    }
+    let out: Vec<f32> = []
+    for i in 0..n {
+        let b = i / LOOK
+        let from = b.saturating_sub(3)
+        let to = std.num.min(b + 4, blocks)
+        let high = 0.0
+        let mean = 0.0
+        for k in from..to { high += top[k]; mean += sum[k] }
+        high /= (to - from).to_f64()
+        mean /= (to - from).to_f64()
+        let smooth = 0.5 * raw[i].to_f64()
+            + 0.25 * (raw[i.saturating_sub(1)].to_f64() + raw[std.num.min(i + 1, n - 1)].to_f64())
+        // The root brings weaker hits closer to the strongest: a snare counts nearly as much as a kick.
+        out.push(std.f64.sqrt(std.f64.clamp((smooth - mean) / std.f64.max(high - mean, 0.35), 0.0, 1.2)).to_f32())
+    }
+    out
+}
+
+// For each look, how alike the sound is one, two and four steps later, 1 for a perfect repeat.
+priv fn repeats(hits: [f32]) -> Vec<f32> {
+    let n = hits.len()
+    // Smoothed, so that a player a little early or late still counts.
+    let soft: Vec<f32> = []
+    for i in 0..n {
+        let sum = 0.0f32
+        let weights: [f32; 7] = [1.0, 6.0, 15.0, 20.0, 15.0, 6.0, 1.0]
+        for k in 0..7u64 { if i + k >= 3 && i + k - 3 < n { sum += weights[k] * hits[i + k - 3] } }
+        soft.push(sum / 64.0)
+    }
+    let out: Vec<f32> = []
+    for look in 0..n / LOOK + 2 {
+        let from = (look * LOOK).saturating_sub(REACH)
+        let to = std.num.min(look * LOOK + REACH, n)
+        let mean = 0.0f32
+        for i in from..to { mean += soft[i] }
+        mean /= std.num.max(to - from, 1).to_f32()
+        let part: Vec<f32> = []
+        for i in from..to { part.push(soft[i] - mean) }
+        let same: Vec<f32> = []
+        for lag in 0..4 * LONG + 1 {
+            let sum = 0.0f32
+            let count = part.len().saturating_sub(lag)
+            for i in 0..count { sum += part[i] * part[i + lag] }
+            same.push(if count < 100 { 0.0f32 } else { sum / count.to_f32() })
+        }
+        let all = std.f32.max(same[0], 1e-6)
+        for p in 0..STEPS {
+            let lag = p + SHORT
+            out.push((0.2 * same[lag] + 0.4 * same[2 * lag] + 0.4 * same[4 * lag]) / all)
+        }
+    }
+    out
+}
+
+priv fn follow(ear: Ear, hints: Hints, end: f64) -> Found {
+    let set = hints.set
+    let n = ear.rise.len()
+    let none = Found { times: [], frames: [], stretches: [] }
+    if n < 2 * LONG { return none }
+    let hits = strength(ear)
+    let alike = repeats(hits)
+
+    // Set beats as frames. `wall[t]` is one more than the frame of the last set beat before t, 0 if there is none.
+    let fixed: Vec<u64> = []
+    for s in set { fixed.push(std.num.min(std.f64.max(0.0, std.f64.round((s.time + ear.late - EARLY_S) * FPS)).to_u64(), n - 1)) }
+    let steps = 0.0
+    let pairs = 0.0f64
+    let on = 0.0f32
+    let off = 0.0f32
+    for i in 1..std.num.max(fixed.len(), 1) {
+        let d = fixed[i] - fixed[i - 1]
+        if d > LONG { continue }
+        steps += std.f64.ln(d.to_f64())
+        pairs += 1.0
+        on += near(hits, fixed[i])
+        off += near(hits, fixed[i] - d / 2)
+    }
+    // Someone who sets beats between the hits means it: then the hits belong halfway.
+    let swap = pairs > 0.0 && off > on
+    let at_beat = if swap { HALFWAY } else { 1.0f32 }
+    let at_half = if swap { 1.0f32 } else { HALFWAY }
+
+    let asked = hints.step * FPS
+    if asked >= SHORT.to_f64() && asked <= LONG.to_f64() {
+        steps = std.f64.ln(asked)
+        pairs = 1.0
+    }
+
+    // How much each step is worth by itself: a wide preference for usual tempos, or a narrow one for the set tempo.
+    let taste: Vec<f64> = []
+    for p in 0..STEPS {
+        let step = (p + SHORT).to_f64()
+        taste.push(if pairs > 0.0 {
+            -4.0 * std.f64.abs(std.f64.ln(step) - steps / pairs)
+        } else {
+            let octaves = std.f64.log2(step / 46.0)
+            -0.2 * octaves * octaves
+        })
+    }
+    let bend: Vec<f32> = []
+    let least: Vec<u64> = []
+    let most: Vec<u64> = []
+    for p in 0..STEPS {
+        let a = (p + SHORT).to_f64()
+        let lo = STEPS
+        let hi: u64 = 0
+        for q in 0..STEPS {
+            let b = (q + SHORT).to_f64()
+            // One frame of change is rounding.
+            let change = std.f64.max(0.0, std.f64.abs(a - b) - 1.0) / a
+            bend.push((STIFF * change * change).to_f32())
+            if change <= BEND { lo = std.num.min(lo, q); hi = q + 1 }
+        }
+        least.push(lo)
+        most.push(hi)
+    }
+
+    let rows = LONG + 1
+    let score: Vec<f32> = Vec.filled(rows * STEPS, -1e30f32)
+    let best: Vec<f32> = Vec.filled(rows, -1e30f32)
+    let best_step: Vec<u8> = Vec.filled(rows, 0u8)
+    let back: Vec<u8> = Vec.filled(n * STEPS, NO_STEP)
+    let wall: u64 = 0
+    let next: u64 = 0
+    let final_score = -1e30f32
+    let final_frame: u64 = 0
+    let final_step: u64 = 0
+    for t in 0..n {
+        while next < fixed.len() && fixed[next] < t { wall = fixed[next] + 1; next += 1 }
+        let row = t % rows
+        let top = -1e30f32
+        let top_step: u64 = 0
+        let look = (t + LOOK / 2) / LOOK * STEPS
+        for p in 0..STEPS {
+            let step = p + SHORT
+            let from = -1e30f32
+            let how = NO_STEP
+            if t <= LONG && wall == 0 { from = 0.0 }
+            if t >= step && t - step + 1 >= wall {
+                let was = (t - step) % rows
+                let base = was * STEPS
+                let jump = best[was] - JUMP
+                if jump > from { from = jump; how = best_step[was] }
+                for q in least[p]..most[p] {
+                    let s = score[base + q] - bend[p * STEPS + q]
+                    if s > from { from = s; how = q.to_u8() }
+                }
+            }
+            if from > -1e29 {
+                let half = if t >= step / 2 { hits[t - step / 2] } else { 0.0f32 }
+                let pull = if pairs > 0.0 { 0.0 } else { TEMPO_PULL * alike[look + p].to_f64() }
+                let worth = at_beat * hits[t] + at_half * half + (pull + taste[p]).to_f32()
+                from += worth * step.to_f32() / 50.0
+            }
+            score[row * STEPS + p] = from
+            back[t * STEPS + p] = how
+            if from > top { top = from; top_step = p }
+        }
+        best[row] = top
+        best_step[row] = top_step.to_u8()
+        if t + SHORT >= n && next + 1 >= fixed.len() && top > final_score {
+            final_score = top
+            final_frame = t
+            final_step = top_step
+        }
+    }
+
+    // Back from the end.
+    let frames: Vec<u64> = []
+    let at = final_frame
+    let step = final_step
+    loop {
+        frames.push(at)
+        let how = back[at * STEPS + step]
+        if how == NO_STEP { break }
+        at -= step + SHORT
+        step = how.to_u64()
+    }
+    frames.reverse()
+    keep_sure(ear, hits, alike, frames, fixed, set, end)
+}
+
+// The strongest hit within 30 ms of a frame.
+priv fn near(hits: [f32], frame: u64) -> f32 {
+    let top = 0.0f32
+    for i in frame.saturating_sub(3)..std.num.min(frame + 4, hits.len()) { top = std.f32.max(top, hits[i]) }
+    top
+}
+
+// Drops the beats where nothing keeps time, and reads the rest more finely than the frames.
+priv fn keep_sure(
+    ear: Ear, hits: [f32], alike: [f32], frames: [u64], fixed: [u64], set: [SetBeat], end: f64,
+) -> Found {
+    let found = Found { times: [], frames: [], stretches: [] }
+    let count = frames.len()
+    if count < 2 { return found }
+    let sure: Vec<f64> = []
+    for i in 0..count {
+        let step = if i > 0 { frames[i] - frames[i - 1] } else { frames[1] - frames[0] }
+        let look = (frames[i] + LOOK / 2) / LOOK * STEPS
+        let same = 0.0f32
+        for p in (step - SHORT).saturating_sub(2)..std.num.min(step - SHORT + 3, STEPS) {
+            same = std.f32.max(same, alike[look + p])
+        }
+        let from = i.saturating_sub(4)
+        let to = std.num.min(i + 5, count)
+        let hit = 0.0
+        for k in from..to {
+            let half = frames[k].saturating_sub(step / 2)
+            hit += std.f64.min(1.0, std.f32.max(near(hits, frames[k]), near(hits, half)).to_f64())
+        }
+        hit /= (to - from).to_f64()
+        sure.push(std.f64.clamp(std.f64.sqrt(same.to_f64() * hit), 0.0, 1.0))
+    }
+    let keep: Vec<bool> = []
+    for i in 0..count {
+        // A pause: three beats in a row without a sound.
+        let quiet = false
+        for a in i.saturating_sub(2)..i + 1 {
+            if a + 3 <= count && near(hits, frames[a]) < 0.05 && near(hits, frames[a + 1]) < 0.05
+                && near(hits, frames[a + 2]) < 0.05 { quiet = true }
+        }
+        let held = false
+        for f in fixed { if frames[i] + 400 >= f && frames[i] <= f + 400 { held = true } }
+        keep.push(held || (sure[i] >= SURE && !quiet))
+    }
+    let next: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        if !keep[i] { i += 1; continue }
+        let to = i
+        let total = 0.0
+        let holds = false
+        while to < count && keep[to] {
+            total += sure[to]
+            for f in fixed { if f == frames[to] { holds = true } }
+            to += 1
+        }
+        if to - i >= FEWEST || holds {
+            let from = found.times.len()
+            for k in i..to {
+                let f = frames[k]
+                while next < fixed.len() && fixed[next] < f { next += 1 }
+                let time = if next < fixed.len() && fixed[next] == f {
+                    set[next].time
+                } else {
+                    time_of(ear, f.to_f64() + peak_offset(hits, f))
+                }
+                let last = if found.times.len() == 0 { -1.0 } else { found.times[found.times.len() - 1] }
+                if time < 0.0 || time > end || time <= last { continue }
+                found.times.push(time)
+                found.frames.push(f)
+            }
+            let kept = found.times.len() - from
+            if kept > 0 {
+                found.stretches.push(Stretch { from, count: kept, confidence: total / (to - i).to_f64() })
+            }
+        }
+        i = to
+    }
+    found
+}
+
+// Where the top of a hit lies, in frames from the frame next to it.
+priv fn peak_offset(hits: [f32], frame: u64) -> f64 {
+    let at = frame
+    for i in frame.saturating_sub(2)..std.num.min(frame + 3, hits.len()) { if hits[i] > hits[at] { at = i } }
+    if at == 0 || at + 1 >= hits.len() || hits[at] < 0.1 { return 0.0 }
+    let a = hits[at - 1].to_f64()
+    let b = hits[at].to_f64()
+    let c = hits[at + 1].to_f64()
+    let curve = a - 2.0 * b + c
+    let shift = at.to_f64() - frame.to_f64()
+    if curve >= -1e-6 || a > b || c > b { return shift }
+    shift + std.f64.clamp(0.5 * (a - c) / curve, -0.5, 0.5)
+}
