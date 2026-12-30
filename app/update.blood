@@ -59,6 +59,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
+        .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
@@ -115,6 +116,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    check_hearing(mut m)
     check_idea(mut m)
     m.hush_finish()
     m.check_tracks()

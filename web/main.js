@@ -8,6 +8,7 @@ import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { createGuide } from './help.js'
+import { createHearNotes } from './hear-notes.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
@@ -62,6 +63,8 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  hearNotes: 163,
+  stopHearing: 164,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -219,6 +222,7 @@ const store = await openStore((text, error) => {
 })
 const binary = await loading
 const spectrum = clipSpectrum(surface, store, show)
+const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -542,6 +546,8 @@ function perform(effect, argument) {
     case EFFECT.guide: return openGuide()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.hearNotes: return hearNotes.start(argument)
+    case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.addIdea: return ideas.add(enqueue)

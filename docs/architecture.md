@@ -391,6 +391,9 @@ app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
+app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
+app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
+app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
@@ -618,6 +621,18 @@ a track by its place. The lanes of the main track lie above its row and take roo
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.
+
+## Turning a recording into notes
+
+Effect `163` starts analysis for the clip id in its argument. Effect `164` stops it.
+`web/hear-notes.js` asks `app_clip_source` for the recording and its time window, then passes only that
+range of the stored channels to the existing `web/listen.js` worker. Results use seconds from the start
+of the window. The host maps drum classes to kit keys 36, 38, 42, 46 and 45.
+
+`app/hear_notes.blood` checks that the request still has the same song revision, selected clip and open
+panel. It converts times to beats at the song tempo, optionally snaps starts on the song grid, and bounds
+each note to the clip. A single session gesture inserts the track, instrument and note clip below the
+recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
 
 ## Project files
 
