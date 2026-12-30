@@ -89,8 +89,9 @@ with Blood 0.0.24's seeded generator and restores input order. Length to next ke
 Smooth chords matches voices low to high and sums absolute semitone differences, comparing as many
 voices as both chords have. It keeps an in-range first chord and uses dynamic programming to find the
 lowest total motion over all later inversions and octave shifts. Each note keeps its pitch class,
-velocity and timing. If no voicing fits or the range forces more motion than the original, the edit
-returns `Invalid.BadSetting`.
+velocity and timing. If no voicing fits, the edit returns `Invalid.BadSetting`. When the
+requested range forces more motion than the original, it returns the legal sequence with the least
+movement.
 
 The selection and each expansion are limited to one million notes. The size is checked before
 allocating the output. A start or length above one billion beats gives `Invalid.TooLarge`.

@@ -84,6 +84,9 @@ test "smooth chord inversions stay in range and follow the closest voices" {
     ]
     assert pitches(smooth_chords(xs, 48, 84)?) == [60, 64, 67, 67, 59, 62]
     assert (smooth_chords(xs, 60, 61) ?? []) == []
+    // In this range the only C and the only C sharp are eleven semitones apart.
+    let pair = [note(60, 0.0, 1.0), note(61, 1.0, 1.0)]
+    assert pitches(smooth_chords(pair, 61, 72)?) == [72, 61]
 }
 
 test "shape settings reject invalid numbers and excessive results without trapping" {

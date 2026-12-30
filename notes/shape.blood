@@ -415,14 +415,10 @@ pub fn smooth_chords(xs: [Note], low: i32, high: i32) -> Vec<Note> fails { Inval
     let paths: Vec<Placement> = []
     let at = 0u64
     let prior = 0u64
-    let original = Placement { first: 0, count: 0 }
-    let baseline = 0u64
     while at < order.len() {
         let end = chord_end(xs, order, at)
         voices(xs, mut order[at..end], false)
         let chord = Placement { first: at, count: end - at }
-        baseline += travel(xs, order, original, chord)
-        original = chord
         let bottom = xs[order[at]].pitch
         let top = xs[order[end - 1]].pitch
         let lift = 12 * (1 + (top - bottom) / 12)
@@ -457,7 +453,6 @@ pub fn smooth_chords(xs: [Note], low: i32, high: i32) -> Vec<Note> fails { Inval
     }
     let best = prior
     for i in prior..paths.len() { if paths[i].cost < paths[best].cost { best = i } }
-    if paths[best].cost > baseline { fail .BadSetting }
     let out = xs.to_vec()
     loop {
         let p = paths[best]
