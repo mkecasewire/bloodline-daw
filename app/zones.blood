@@ -711,15 +711,22 @@ priv struct SfzRecording { sample: u32, path: str }
 @derive(std.Json)
 priv struct SfzPack { name: str, text: str, recordings: Vec<SfzRecording> }
 
+priv fn instrument_title(m: Model) -> str { if m.song.device(m.zones.device) is .Some(d) { sampled_name(m, d) } else { "" } }
+
+// Without the name of the instrument in front of it.
+priv fn recording_name(name: str, title: str) -> str {
+    let from = title.len() + 2
+    if name.len() > from && name.starts_with("$title: ") { name[from..].clone() } else { name.clone() }
+}
+
 priv fn zones_sfz(m: Model) -> (SfzPack, Vec<str>) {
-    let title = if m.song.device(m.zones.device) is .Some(d) { sampled_name(m, d) } else { "" }
+    let title = instrument_title(m)
     let recordings: Vec<SfzRecording> = []
     let written: Vec<multisample.Written> = []
     let taken = Set.new<str>()
     for id in m.zones.samples {
         let (name, rate) = if m.song.sample(id) is .Some(s) { (s.name.clone(), s.rate) } else { ("Missing", 48000.0f64) }
-        let from = title.len() + 2
-        let plain = multisample.safe_name(if name.len() > from && name.starts_with("$title: ") { name[from..].clone() } else { name })
+        let plain = multisample.safe_name(recording_name(name, title))
         let path = "samples/$plain.wav"
         let n = 2u64
         while !taken.insert(std.text.lower(path)) { path = "samples/$plain ($n).wav"; n += 1 }
@@ -784,8 +791,7 @@ priv fn zones_panel(mut v: ui.View<Msg>, m: Model) {
                 (.Char { ch: 'a' }, ctrl, .All), (.Delete, ui.Mods {}, .Remove), (.Backspace, ui.Mods {}, .Remove)
             ] { v.key(key, mods, Msg.Zones { msg }) }
             v.row("head", ui.Box { h: px(20.0), align: .Center, gap: 10.0 }) { mut v =>
-                let name = if m.song.device(x.device) is .Some(d) { sampled_name(m, d) } else { "" }
-                v.stack("title", ui.Box { w: px(600.0), h: px(18.0) }) { mut v => write(mut v, "Zones of $name", 0.0, 0.0, 600.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)) }
+                v.stack("title", ui.Box { w: px(600.0), h: px(18.0) }) { mut v => write(mut v, "Zones of ${instrument_title(m)}", 0.0, 0.0, 600.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)) }
                 v.space()
                 v.stack("count", ui.Box { w: px(220.0), h: px(16.0) }) { mut v =>
                     write(mut v, "${counted(x.zones.len(), "zone")}, ${x.picked.len()} chosen", 0.0, 0.0, 220.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
@@ -909,16 +915,13 @@ priv fn draw_zone_keys(mut v: ui.View<Msg>, m: Model) {
         if m.zones.sounding is .Some((key, _)) { block(mut v, std.f64.round(key.to_f64() * kw), 0.0, std.f64.ceil(kw), 12.0, rgb(ON)) }
         for octave in 0..11u64 {
             let x = std.f64.round(octave.to_f64() * 12.0 * kw)
-            write(mut v, "C${octave.to_i64() - 1}", x + 3.0, 13.0, 26.0, 12.0, CHOSEN_KEY_TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, "C${octave.to_i64() - 1}", x + 3.0, 13.0, 26.0, 12.0, TEXT, ui.Font.sized(10.0, 0))
         }
         let clear = invisible(mut v)
         v.button_box("press", "Keys to hear the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
         v.on_input(|move e| { zones_pointer(m, e, 1) })
     }
 }
-
-// Ink on the white keys, which every theme has.
-priv const CHOSEN_KEY_TEXT: u32 = EBONY
 
 priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
     let x: view Zoning = m.zones
@@ -928,7 +931,7 @@ priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
         let name = "Choose a zone to see its recording."
         if lead is .Some(i) {
             name = "Its recording is missing."
-            if m.song.sample(x.samples[x.zones[i].zone.recording]) is .Some(s) { name = s.name.clone() }
+            if m.song.sample(x.samples[x.zones[i].zone.recording]) is .Some(s) { name = recording_name(s.name, instrument_title(m)) }
         }
         v.stack("name", ui.Box { h: px(16.0) }) { mut v => write(mut v, name, 0.0, 0.0, WAVE_W, 16.0, TEXT, small) }
         v.stack("wave", ui.Box { w: px(WAVE_W), h: px(WAVE_H) }) { mut v =>

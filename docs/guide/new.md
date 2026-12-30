@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Build an instrument from your own recordings.** Drop them all at once and Bloodline puts each on its keys, by its name or its
+  pitch. A map then shows every zone to drag, and finds loops for held notes. It also opens for SF2 and SFZ instruments.
+  [New instrument from recordings…](app) Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

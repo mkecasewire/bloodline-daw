@@ -6,7 +6,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
- * `audio` or `notes` for selecting a clip of that kind, or `{ press }` for a key. Escape closes the panel;
+ * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, or `{ recordings }` with names to drop. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
 const audio = { name: 'Drums', about: 'Clip at' }
@@ -48,6 +48,8 @@ export const PANELS = [
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('new instrument', 'New instrument from recordings…'),
+  { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
@@ -98,6 +100,7 @@ export const LEFT_OUT = {
   'Launcher: Row: next and tempo…': 'a menu',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
+  'Zones of the instrument…': 'the panel that a new instrument opens',
 }
 
 export const SIZES = { small: [1280, 720, 100], usual: [1440, 900, 100], large: [1440, 900, 150] }
@@ -134,12 +137,28 @@ async function find(page, name, about = '', within = 'body', wait = 5000) {
   throw Error(`Expected the control "${name}"`)
 }
 
+// Drops short tones with these names on the page, as WAV files of one channel with 16 bits.
+function dropTones(names) {
+  const [rate, frames] = [8000, 12000]
+  const data = new DataTransfer()
+  names.forEach((name, i) => {
+    const words = Int16Array.from({ length: frames }, (_, k) => 9000 * Math.sin((2 * Math.PI * 65.4 * 2 ** ((i % 3) / 2) * k) / rate) * Math.exp(-k / frames))
+    const head = new DataView(new ArrayBuffer(44))
+    new Uint8Array(head.buffer).set(new TextEncoder().encode('RIFF    WAVEfmt                     data'))
+    for (const [at, value] of [[4, 36 + 2 * frames], [16, 16], [24, rate], [28, 2 * rate], [40, 2 * frames]]) head.setUint32(at, value, true)
+    for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) head.setUint16(at, value, true)
+    data.items.add(new File([head, words], name, { type: 'audio/wav' }))
+  })
+  dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
+}
+
 async function step(page, what) {
   if (what.press) await page.press(what.press, what.modifiers)
   else if (what.type) {
     await page.press('a', 2)
     await page.type(what.type)
-  } else if (what.click) await page.click(...await find(page, what.click))
+  } else if (what.recordings) await page.run(`(${dropTones})(${JSON.stringify(what.recordings)})`)
+  else if (what.click) await page.click(...await find(page, what.click))
   else {
     const { name, about } = what.name ? what : { name: what }
     await page.press('k', 2)
