@@ -86,7 +86,7 @@ pub fn read_wave(data: [u8]) -> u32 {
 @export("read_reaper")
 pub fn read_reaper(data: [u8]) -> u32 {
     let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
-    if !time(set.bpm) || set.bpm == 0.0 || set.beats_per_bar == 0 || set.beats_per_bar > 16 { return BAD_OUTPUT }
+    if !time(set.bpm) || set.bpm == 0.0 || set.numerator == 0 || set.denominator == 0 { return BAD_OUTPUT }
     for i in 0..set.tracks.len() {
         let t = set.tracks[i]
         if t.parent is .Some(p) && (p >= i || !set.tracks[p].folder) { return BAD_OUTPUT }

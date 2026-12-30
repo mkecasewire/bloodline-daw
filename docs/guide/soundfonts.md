@@ -23,6 +23,43 @@ Only the recordings of the sound you choose are kept. They are part of the song,
 project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
 instrument share its recordings.
 
+## Make one from your own recordings
+
+1. Press Ctrl+K and choose **New instrument from recordings…**.
+2. Drop all recordings of the instrument on the window, or a folder or ZIP of them. **New instrument from
+   recordings…** in the window opens them from a list.
+3. Bloodline reads the keys from the names, listens to those without one, and shows the zones.
+
+`Piano C#3 v2.wav` is C sharp 3 and the second layer: a higher number after `v` is for harder playing. Words such as
+`soft` and `loud` work too, and several recordings of the same note and layer take turns. C4 is middle C. Should the sounds
+show that the names count octaves in another way, all of them move. A recording whose pitch cannot be heard
+gets a key of its own, from C2 up.
+
+## Change the zones
+
+**Edit zones…** in the panel of the instrument opens a map. Each box is a zone: from left to right the keys that play it, from
+bottom to top how hard they are played. This works for SF2 and SFZ files as well.
+
+- Drag a zone to move it. Its root key goes along, so it sounds as before; hold Alt to leave the root key where it is.
+- Drag an edge to change the range. Drag over an empty place to choose several zones, or click them with Shift.
+  All chosen zones change together.
+- Where zones lie over each other, click again for the next one below. **Previous zone** and **Next zone** go through all.
+- Press a zone, or a key below the map, to hear it.
+- Drag a number to the right or left, or use the arrow keys. With Shift, a drag is finer and an arrow key takes larger
+  steps. Double-click **Tune**, **Level** or **Pan** to put it back.
+- In the picture of the recording, drag the red lines for its start and end, and the blue ones for the loop.
+
+The buttons above the map do more at once:
+
+- **Even out loudness** sets the level of every zone so that all are equally loud.
+- **Trim silence** starts every zone where its sound begins.
+- **Find a loop** looks for a part that repeats without a click, so a held key goes on sounding. The numbers beside the
+  loop choose among the best three. The end of the loop fades into its beginning in a copy of the recording,
+  and the recording itself stays as it was.
+
+**Save as SFZ…** saves the instrument as a ZIP that Bloodline and other samplers open. The settings of the panel, such as **Tune** and
+**Level** for the whole instrument, are not part of it.
+
 ## Use it in other songs
 
 Click the name of the sound in the panel and choose **Save sound…**. The instrument is then in that
@@ -77,7 +114,6 @@ supported yet:
 - Peak and noise filters, a second filter, and equalisers, reverb and chorus set in the file.
 - More than 32 sliders, or more than 16 movements by controllers for one recording. The others stay where the file puts them.
 - Steps and smoothing of controllers, and curves for the velocity drawn point by point.
-- Editing the zones.
 
 ## If it does not load
 

@@ -1,19 +1,35 @@
 // Makes a whole song in the built app with the pointer and the keyboard only.
-// node tools/song_check.mjs [folder]     needs Chrome or Chromium, as tools/page_check.mjs does. With
-// BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
+// node tools/song_check.mjs [folder] [--song first|second|third]     needs Chrome or Chromium, as tools/page_check.mjs does.
+// With BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
+// The three songs do not need each other: Chrome makes them side by side. After a failure, --song repeats only that one.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { writeLiveSong } from './live_song.mjs'
 import { serve } from './serve.mjs'
 
+const SONGS = ['first', 'second', 'third']
+const { values: { song }, positionals: [site = 'dist'] } = parseArgs({ allowPositionals: true, options: { song: { type: 'string' } } })
+if (song && !SONGS.includes(song)) throw Error('Expected --song first, second or third')
 const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
 const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
 
-const output = resolve(firefox ? 'out/song-check-firefox' : 'out/song-check')
+// Each song in a process of its own. Firefox takes them one after another, as it needs the processor for itself.
+if (!song && !firefox) {
+  const ends = await Promise.all(SONGS.map((name) => new Promise((done) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), site, '--song', name], { stdio: 'inherit' })
+    child.on('error', () => done(1))
+    child.on('exit', done)
+  })))
+  process.exit(ends.every((code) => code === 0) ? 0 : 1)
+}
+
+const output = join(resolve(firefox ? 'out/song-check-firefox' : 'out/song-check'), song ?? '')
 const ALT = 1
 const CTRL = 2
 const SHIFT = 8
@@ -23,7 +39,7 @@ const LANES_Y = 98
 const ROW = 66
 const BAR = 48
 
-const server = serve(process.argv[2] ?? 'dist')
+const server = serve(site)
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 // The test microphone beeps once a second.
@@ -551,14 +567,19 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed,
-    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, launchSet, changeSet, recordOver, sameSet]) {
+  const steps = {
+    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong, openCompressed],
+    second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
+    third: [importSet, launchSet, changeSet, recordOver, sameSet],
+  }
+  for (step of song ? steps[song] : SONGS.flatMap((name) => steps[name])) {
     await step()
     console.log('Passed:', step.name)
   }
 } catch (error) {
   await mkdir(output, { recursive: true })
   console.error(`${step?.name}: ${error.message}. See ${output}`)
+  if (song) console.error(`Repeat it with: node tools/song_check.mjs --song ${song}`)
   console.error(page.log.slice(-15).join('\n'))
   process.exitCode = 1
   await writeFile(join(output, 'failure.log'), page.log.join('\n'))
