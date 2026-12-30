@@ -12,6 +12,7 @@ priv const NEW_PROJECT: u32 = 7
 priv const CHOOSE_LIVE_SET: u32 = 11
 priv const CHOOSE_AUDIO_FOLDER: u32 = 12
 priv const BUILD_LIVE_SET: u32 = 13
+priv const CANCEL_EXPORT: u32 = 14
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -34,7 +35,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
-            if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
+            if m.drag.is_some() { m.cancel_drag() }
+            else if m.menu is .Export && m.export_ui.is_running() { () }
+            else { m.edit = .None; m.menu = .None }
         }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -142,7 +145,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Nudge { knob, up } => m.nudge(knob, up)
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
-        .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .Export => m.open_export()
+        .ExportAct { act } => m.on_export(act)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)

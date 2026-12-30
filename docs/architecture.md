@@ -18,8 +18,9 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
+| `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
 | `fx/`, `synth/` | pure Blood packages, not connected to the engine yet | effects and instruments |
-| `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
@@ -83,6 +84,12 @@ bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: mast
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
+bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64           streaming FLAC encoder (16 or 24 bits), 0 on failure
+bl_flac_write(h, samples: [i32]) -> bool                           interleaved signed samples; appends finished blocks
+bl_flac_finish(h) -> bool                                          flushes final block and prepares the 42-byte header
+bl_flac_take(h, mut out: [u8]) -> u32                              bytes waiting; copies and clears only if `out` holds them
+bl_flac_header(h, mut out: [u8]) -> u32                            42 once finished (0 before); writes only if `out` holds it
+bl_flac_close(h) -> bool
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
@@ -101,7 +108,8 @@ Samples are already at the engine's rate; the browser resamples when it decodes.
 Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block;
 a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
 that to end, and only the newest waits.
-Exporting a mix uses a second engine instance on the main thread and the same exports, so a bounce matches playback.
+Exporting a mix runs a second engine instance in `web/export-worker.js` using the same render exports and `bl_flac_*`
+(or `web/encode.js` for Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
 
 ## `app.wasm`
 
@@ -130,14 +138,20 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
+app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
+app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
+app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
+                                                 state 0 idle/stopped, 1 running, 2 finished, 3 failed
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
-Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
-`6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
-choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with
+`app_export_settings`, `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an
+Ableton Live set, `12` choose the folder with its audio, `13` convert that audio and build the project, `14` stop the
+running export. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value

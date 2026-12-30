@@ -95,7 +95,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Export }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -152,6 +152,7 @@ pub enum Msg {
     ResetKnob { knob: Knob }
     Import
     Export
+    ExportAct { act: ExportAct }
     NewProject
     Demo
     OpenLiveSet
@@ -219,6 +220,8 @@ pub struct Model {
     pub notice: str
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The export dialog choices and progress.
+    pub export_ui: ExportState
     pub dropped: Option<Dropped>
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -232,7 +235,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
 }
 

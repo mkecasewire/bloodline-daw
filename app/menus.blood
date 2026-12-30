@@ -11,7 +11,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
-            item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
+            item(mut v, "export", "Export\u{2026}", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
         }
@@ -30,6 +30,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Keys => keys_help(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .Export => draw_export(mut v, m)
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
