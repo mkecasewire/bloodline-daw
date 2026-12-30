@@ -1,2 +1,129 @@
-/// Reads tuning files and gives the pitch of every key.
+/// Scala scales and keyboard maps for preparing a table of pitches outside the audio thread.
 namespace tuning
+
+/// Input limits, malformed data, an unmapped anchor, or a frequency outside the positive finite range.
+@derive(Copy, Eq, Show)
+pub enum Invalid { TooLarge, BadScale, BadMap, BadReference, OutOfRange }
+
+/// Steps above the implicit unison, in cents. The last entry gives the repeating interval.
+pub struct Scale {
+    pub description: str
+    pub cents: Vec<f64>
+}
+
+/// A single Scala keyboard map. An empty pattern maps consecutive keys to consecutive degrees.
+pub struct KeyboardMap {
+    pub first: u32 = 0
+    pub last: u32 = 127
+    pub middle: u32 = 60
+    pub reference: u32 = 69
+    pub hz: f64 = 440.0
+    pub octave: i32 = 0
+    pub pattern: Vec<Option<i32>> = []
+}
+
+priv const MAX_DEGREES: u64 = 4096
+
+// Keep a blank description. Splitting a newline flood into a vector first would defeat the line limit.
+priv fn lines(data: [u8]) -> Vec<str> fails { Invalid } {
+    if data.len > 1048576 { fail .TooLarge }
+    let out: Vec<str> = []
+    let at = if data.len >= 3 && data[0] == 239 && data[1] == 187 && data[2] == 191 { 3u64 } else { 0u64 }
+    while at < data.len {
+        let start = at
+        while at < data.len && data[at] != 10 && data[at] != 13 { at += 1 }
+        let raw = data[start..at]
+        if at < data.len {
+            if data[at] == 13 && at + 1 < data.len && data[at + 1] == 10 { at += 1 }
+            at += 1
+        }
+        let line = (std.text.from_utf8_slice(raw) ?? std.text.from_windows_1252(raw)).trim()
+        if line.starts_with("!") { continue }
+        if out.len() >= MAX_DEGREES + 7 { fail .TooLarge }
+        out.push(move line)
+    }
+    out
+}
+
+priv fn token(line: str) -> str {
+    let i = 0u64
+    while i < line.len() && line.byte(i) != ' ' && line.byte(i) != '\t' && line.byte(i) != '!' { i += 1 }
+    line[..i].clone()
+}
+
+priv fn midi_key(value: str) -> u32 fails { Invalid } {
+    let key = std.num.parse_u32(value) ?? 128
+    if key > 127 { fail .BadMap }
+    key
+}
+
+priv fn signed_degree(value: str) -> i32 fails { Invalid } {
+    std.num.parse_i32(value) catch { std.Malformed | std.Overflow => fail .BadMap }
+}
+
+// Both keyboard and scale can wrap below their origin. Division of negative integers truncates towards zero.
+priv fn split_step(step: i64, size: u64) -> (i64, u64) {
+    let n = size.to_i64()
+    let within = ((step % n) + n) % n
+    ((step - within) / n, within.to_u64())
+}
+
+priv fn degree(map: KeyboardMap, key: u32, count: u64) -> Option<i64> {
+    let delta = key.to_i64() - map.middle.to_i64()
+    if map.pattern.is_empty() { return .Some(delta) }
+    let (cycle, index) = split_step(delta, map.pattern.len())
+    let .Some(d) = map.pattern[index] else { return .None }
+    let stride = if map.octave == 0 { count.to_i64() } else { map.octave.to_i64() }
+    .Some(cycle * stride + d.to_i64())
+}
+
+priv fn validate(map: KeyboardMap) fails { Invalid } {
+    if map.pattern.len() > MAX_DEGREES { fail .TooLarge }
+    if map.first > map.last || map.last > 127 || map.middle > 127 { fail .BadMap }
+    if map.reference > 127 || !map.hz.is_finite() || map.hz <= 0.0 { fail .BadReference }
+}
+
+/// Read a single Scala keyboard map. Missing entries at the end of the pattern are gaps.
+pub fn read_kbm(data: [u8]) -> KeyboardMap fails { Invalid } {
+    let rows = [token(s) for s in lines(data)? if !s.is_empty()]
+    if rows.len() < 7 { fail .BadMap }
+    let count = std.num.parse_u64(rows[0]) catch { std.Malformed => fail .BadMap, std.Overflow => fail .TooLarge }
+    if count > MAX_DEGREES { fail .TooLarge }
+    if rows.len() > count + 7 { fail .BadMap }
+    let map = KeyboardMap {
+        first: midi_key(rows[1])?, last: midi_key(rows[2])?, middle: midi_key(rows[3])?
+        reference: midi_key(rows[4])?, hz: std.num.parse_f64(rows[5]) ?? 0.0
+        octave: signed_degree(rows[6])?, pattern: Vec.filled(count, Option<i32>.None)
+    }
+    validate(map)?
+    for i in 7..rows.len() {
+        if rows[i] != "x" && rows[i] != "X" { map.pattern[i - 7] = .Some(signed_degree(rows[i])?) }
+    }
+    if degree(map, map.reference, 0).is_none() { fail .BadReference }
+    move map
+}
+
+/// Build all 128 frequencies in Hz. Gaps and keys outside the playing range stay unmapped.
+pub fn frequencies(scale: Scale, map: KeyboardMap) -> [Option<f64>; 128] fails { Invalid } {
+    validate(map)?
+    let count = scale.cents.len()
+    if count > MAX_DEGREES { fail .TooLarge }
+    if count == 0 || scale.cents.any({ x => !x.is_finite() }) { fail .BadScale }
+    let period = scale.cents[count - 1]
+    let .Some(anchor) = degree(map, map.reference, count) else { fail .BadReference }
+    let (base, index) = split_step(anchor, count)
+    let offset = if index == 0 { 0.0 } else { scale.cents[index - 1] }
+    let base_log = std.f64.log2(map.hz)
+    let out: [Option<f64>; 128] = [.None; 128]
+    for key in map.first..=map.last {
+        let .Some(d) = degree(map, key, count) else { continue }
+        let (cycle, i) = split_step(d, count)
+        let local = if i == 0 { 0.0 } else { scale.cents[i - 1] }
+        let cents = (cycle - base).to_f64() * period + (local - offset)
+        if !cents.is_finite() { fail .OutOfRange }
+        let hz = if cents == 0.0 { map.hz } else { std.f64.exp2(base_log + cents / 1200.0) }
+        if !hz.is_finite() || hz <= 0.0 { fail .OutOfRange }
+        out[key.to_u64()] = .Some(hz)
+    }
+    out
+}

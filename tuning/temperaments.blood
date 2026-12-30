@@ -1,0 +1,70 @@
+/// Octave scales built from equal steps or from pure and tempered intervals.
+namespace tuning
+
+/// Twelve-note tunings with degree zero as C.
+@derive(Copy, Eq, Show)
+pub enum Temperament { Just, Pythagorean, QuarterComma, WerckmeisterIII, KirnbergerIII, Vallotti }
+
+/// Divide the octave into 5 to 53 equal steps, including the octave itself.
+pub fn equal(divisions: u32) -> Option<Scale> {
+    if divisions < 5 || divisions > 53 { return .None }
+    .Some(Scale {
+        description: "$divisions equal divisions of the octave"
+        cents: [1200.0 * i.to_f64() / divisions.to_f64() for i in 1..=divisions]
+    })
+}
+
+/// Build one chromatic octave, omitting the implicit unison.
+pub fn temperament(kind: Temperament) -> Scale {
+    let fifth = 1200.0 * std.f64.log2(3.0 / 2.0)
+    let third = 1200.0 * std.f64.log2(5.0 / 4.0)
+    let cents = Vec.with_capacity<f64>(12)
+    if kind is .Just {
+        // Five-limit tuning. Add a pure major third above and below each of F, C, G and D.
+        for f in -1..=2i32 {
+            for t in -1..=1i32 {
+                if f != 0 || t != 0 {
+                    cents.push(std.f64.rem_euclid(f.to_f64() * fifth + t.to_f64() * third, 1200.0))
+                }
+            }
+        }
+    } else {
+        // Eleven fifths from Eb through C to G#. The remaining fifth closes the circle.
+        let syntonic = 4.0 * fifth - 2400.0 - third
+        let pythagorean = 12.0 * fifth - 8400.0
+        let steps = [fifth; 11]
+        // Fifth patterns for the well temperaments follow Akoustik Piano, section 9.5.
+        // Index 0 starts at Eb, then Bb, F, C, G, D, A, E, B, F# and C#.
+        match kind {
+            .QuarterComma => for i in 0..11 { steps[i] -= syntonic / 4.0 }
+            .WerckmeisterIII => for i in [3u64, 4, 5, 8] { steps[i] -= pythagorean / 4.0 }
+            .KirnbergerIII => {
+                for i in 3..7 { steps[i] -= syntonic / 4.0 }
+                steps[9] -= pythagorean - syntonic
+            }
+            .Vallotti => for i in 2..8 { steps[i] -= pythagorean / 6.0 }
+            _ => ()
+        }
+        let up = 0.0f64
+        for i in 3..11 {
+            up += steps[i]
+            cents.push(std.f64.rem_euclid(up, 1200.0))
+        }
+        let down = 0.0f64
+        for i in 0..3 {
+            down -= steps[2 - i]
+            cents.push(std.f64.rem_euclid(down, 1200.0))
+        }
+    }
+    cents.sort()
+    cents.push(1200.0)
+    let description = match kind {
+        .Just => "Five-limit just intonation"
+        .Pythagorean => "Pythagorean"
+        .QuarterComma => "Quarter-comma meantone"
+        .WerckmeisterIII => "Werckmeister III"
+        .KirnbergerIII => "Kirnberger III"
+        .Vallotti => "Vallotti"
+    }
+    Scale { description, cents: move cents }
+}
