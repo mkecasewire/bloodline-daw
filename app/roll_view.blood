@@ -128,6 +128,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
         button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 124.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
         button(mut v, "quantise", "Quantise", .Plain, 72.0, 23.0, false, ask(.Quantise))
+        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 50.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
         button(mut v, "out", "Zoom \u{2212}", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: false }))
         button(mut v, "in", "Zoom +", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: true }))
     }
@@ -167,15 +168,27 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
         for p in low..high + 1 {
             let y = r.y_of(p)
-            if is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(DARK)) }
+            let pressed = r.key == .Some(p)
+            if pressed || is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { DARK })) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
         for p in low..high + 1 {
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, TEXT, font)
+            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, font)
         }
+        let clear = invisible(mut v)
+        v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
+        v.on_input(|move e| {
+            let pitch = r.pitch_at(std.f64.clamp(e.y.to_f64(), 0.0, r.grid_h() - 1.0))
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(ask(.Key { pitch: .Some(pitch) }))
+                .Move => if r.key.is_some() && r.key != .Some(pitch) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(ask(.Key { pitch: .None }))
+                _ => .Pass
+            }
+        })
     }
 }
 

@@ -79,6 +79,7 @@ const EFFECT = {
   measureDelay: 87,
   hear: 190,
   leaveLate: 191,
+  soundNote: 192,
   tuner: 90,
   trimClip: 100,
   guide: 136,
@@ -615,6 +616,7 @@ function perform(effect, argument) {
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
+    case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()

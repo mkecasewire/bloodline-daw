@@ -313,3 +313,45 @@ test "moving and trimming the clip keeps the zoom and the place" {
     r.redraw()
     assert std.f64.abs(places(r, 16.0).0 - old.0) < 0.001 && places(r, 16.0).2 == old.2
 }
+
+// What the host was asked to sound since the last time: key and velocity, or "-" for the end of a note.
+priv fn Rig.asked_notes(mut r: Rig) -> str {
+    let out = [if x < 0.0 { "-" } else { "${pitch_text((x / 128.0).to_i32())}:${x.to_u32() % 128}" } for (e, x) in r.m.effects if e == 192]
+    r.m.effects = []
+    std.text.join(out, " ")
+}
+
+test "pressed keys, drawn notes and dragged notes are heard while they are held" {
+    let r = writing()
+    r.asked_notes()
+    let p = r.spot(4.1, 60)
+    r.press(0, p.0, p.1)
+    assert r.asked_notes() == "C4:100"
+    r.lift(0, p.0, p.1)
+    assert r.asked_notes() == "-"
+    // Up two keys and back down one, without a repeat for a move to the side.
+    let up = r.spot(4.1, 62)
+    let last = r.spot(4.1, 61)
+    r.press(0, p.0, p.1)
+    r.move_to(0, up.0, up.1)
+    r.move_to(0, up.0 + 1.0, up.1)
+    r.move_to(0, last.0, last.1)
+    r.lift(0, last.0, last.1)
+    assert r.asked_notes() == "C4:100 D4:100 C#4:100 -" && written(r) == "4+4: C#4:0+0.25"
+    // A key of the piano, and a slide to the next one.
+    let (_, y) = r.spot(4.0, 64)
+    r.press(0, FILES_W + 10.0, y)
+    r.move_to(0, FILES_W + 10.0, y - PITCH_H)
+    r.lift(0, FILES_W + 10.0, y - PITCH_H)
+    assert r.asked_notes() == "E4:100 F4:100 -" && written(r) == "4+4: C#4:0+0.25"
+    // Switched off, only the piano is heard.
+    r.pick("Hear notes while writing")
+    r.click(0, last.0, last.1)
+    assert r.asked_notes() == ""
+    r.press(0, FILES_W + 10.0, y)
+    assert r.asked_notes() == "E4:100"
+    // Closing the editor ends what is held.
+    r.m.notes = .None
+    r.m.sound_written()
+    assert r.asked_notes() == "-"
+}

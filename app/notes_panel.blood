@@ -8,6 +8,9 @@ namespace app;
 priv const NOTES_H: f64 = 370.0
 priv const NOTES_LOW_H: f64 = 306.0
 
+// Request to the host; see docs/architecture.md.
+priv const SOUND_NOTE: u32 = 192
+
 /// The open note editor. It is part of the view: neither saved nor undone.
 pub struct NotesPanel {
     pub clip: u32
@@ -137,6 +140,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
+    m.hear_written = n.roll.hear
     if n.roll.take() is .Some(xs) && !m.song.set_clip_notes(n.clip, xs) {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes."
         // Shows the stored notes again.
@@ -172,6 +176,7 @@ pub fn Model.sync_notes(mut m: Model) {
         n.roll.settle()
         n.seen = m.song.revision()
     }
+    n.roll.hear = m.hear_written
     n.roll.playhead = .Some(m.playhead())
     n.roll.marker = m.marker
     n.roll.playing = m.clock.playing
@@ -187,6 +192,16 @@ priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
         out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list })
     }
     out
+}
+
+/// Asks the host for the note that is held in the editor, once for each change. A recording hears only what is played.
+pub fn Model.sound_written(mut m: Model) {
+    let now = if m.notes is .Some(n) && n.roll.sounding() is .Some((pitch, velocity)) && !m.taking() && m.live_track() != 0 {
+        pitch.to_f64() * 128.0 + std.f64.round(velocity * 127.0)
+    } else { -1.0 }
+    if now == m.written { return }
+    m.written = now
+    m.ask(SOUND_NOTE, now)
 }
 
 /// Whether a drag past the edge of the note grid is scrolling it.
