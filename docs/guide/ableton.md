@@ -28,7 +28,7 @@ project first, so that one folder is enough.
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | The MIDI effect Scale | The same, in front of the instrument |
-| Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |

@@ -1,4 +1,4 @@
-/// Tests for the envelopes inside clips. The sets are written by hand; how Live stores the values is not described.
+/// Tests for the envelopes inside clips. The sets are written by hand after what Live saves: a level goes from -1 to 1.
 namespace app
 
 priv fn drawn_in(id: str, points: [(str, str)]) -> str { curve(id, points).replace("AutomationEnvelope", "ClipEnvelope") }
@@ -21,7 +21,7 @@ priv fn steps(xs: Vec<session.Point>) -> str { std.text.join(["${std.f64.round(p
 
 test "envelopes of the mixer inside clips become automation of the track" {
     // From all to nothing over a loop of four beats, which begins a beat in and starts again at 11. The fader is at 0.5.
-    let volume = drawn_in("19", [("-63072000", "1"), ("0", "1"), ("4", "0")])
+    let volume = drawn_in("19", [("-63072000", "1"), ("0", "1"), ("4", "-1")])
     let (s, report) = imported(drawn_set("MidiTrack", "", drawn_clip("MidiClip", "8", "14", "1", "4", volume), ""))?
     let t = s.project().tracks[0].clone()
     assert t.lanes.len() == 1 && steps(t.lanes[0].points) == "0.0:0.5 8.0:0.5 8.0:0.375 11.0:0.0 11.0:0.5 14.0:0.125 14.0:0.5"
@@ -29,12 +29,12 @@ test "envelopes of the mixer inside clips become automation of the track" {
 
     // With automation that rises from 0 to 1 while the clip falls: t (1 - t), in five pieces.
     let rise = curve("9", [("0", "0"), ("8", "1")])
-    let fall = drawn_clip("MidiClip", "0", "8", "0", "0", drawn_in("19", [("0", "1"), ("8", "0")]))
+    let fall = drawn_clip("MidiClip", "0", "8", "0", "0", drawn_in("19", [("0", "1"), ("8", "-1")]))
     let (s, _) = imported(drawn_set("MidiTrack", rise, fall, ""))?
     assert steps(s.project().tracks[0].lanes[0].points) == "0.0:0.0 1.6:0.16 3.2:0.24 4.8:0.24 6.4:0.16 8.0:0.0 8.0:1.0"
 
     // The pan is at 0.25: all the way right adds the 0.75 that are left, and left takes away as much. Half of a send of 0.5.
-    let first = drawn_clip("MidiClip", "4", "8", "0", "0", "${drawn_in("18", [("0", "1")])}${drawn_in("17", [("0", "0.5")])}")
+    let first = drawn_clip("MidiClip", "4", "8", "0", "0", "${drawn_in("18", [("0", "1")])}${drawn_in("17", [("0", "0")])}")
     let second = drawn_clip("MidiClip", "8", "12", "0", "0", drawn_in("18", [("0", "-1")]))
     let (s, report) = imported(drawn_set("MidiTrack", "", "$first$second", ""))?
     let t = s.project().tracks[0].clone()
@@ -44,8 +44,8 @@ test "envelopes of the mixer inside clips become automation of the track" {
 }
 
 test "level and pitch inside audio clips go to the clip, or to the track if it has no effects" {
-    let still = drawn_clip("AudioClip", "0", "4", "0", "0", "${drawn_in("31", [("0", "0.5")])}${drawn_in("32", [("0", "-3")])}")
-    let moving = drawn_clip("AudioClip", "4", "8", "0", "0", drawn_in("31", [("0", "1"), ("4", "0")]))
+    let still = drawn_clip("AudioClip", "0", "4", "0", "0", "${drawn_in("31", [("0", "0")])}${drawn_in("32", [("0", "-3")])}")
+    let moving = drawn_clip("AudioClip", "4", "8", "0", "0", drawn_in("31", [("0", "1"), ("4", "-1")]))
     let glide = drawn_clip("AudioClip", "8", "12", "0", "0", drawn_in("32", [("0", "0"), ("4", "12")]))
     for (devices, lanes, left) in [("", 1u64, "inside 1 clip"), ("<Reverb />", 0, "inside 2 clips")] {
         let set = drawn_set("AudioTrack", "", "$still$moving$glide", devices)
@@ -65,11 +65,11 @@ test "envelopes that make no sense are named and change nothing" {
     // Values beyond the range, a target that is not known, clips on top of each other, and more rounds than fit.
     let bad = drawn_clip("MidiClip", "0", "4", "0", "0", drawn_in("19", [("0", "1"), ("4", "127")]))
     let strange = drawn_clip("MidiClip", "4", "8", "0", "0", drawn_in("999", [("0", "0"), ("4", "1")]))
-    let early = drawn_clip("MidiClip", "-4", "4", "0", "0", drawn_in("19", [("0", "0.5")]))
+    let early = drawn_clip("MidiClip", "-4", "4", "0", "0", drawn_in("19", [("0", "0")]))
     let endless = drawn_clip("MidiClip", "8", "900000", "0", "0.001", drawn_in("19", [("0", "0"), ("4", "1")]))
     let (s, report) = imported(drawn_set("MidiTrack", "", "$bad$strange$early$endless", ""))?
     assert s.project().tracks[0].lanes.is_empty() && s.project().tracks[0].gain == 0.5 && says(report.left_out, "Envelopes inside 4 clips")
-    let half = drawn_in("19", [("0", "0.5")])
+    let half = drawn_in("19", [("0", "0")])
     let twice = "${drawn_clip("MidiClip", "0", "8", "0", "0", half)}${drawn_clip("MidiClip", "4", "9", "0", "0", half)}"
     let (s, report) = imported(drawn_set("MidiTrack", "", twice, ""))?
     assert steps(s.project().tracks[0].lanes[0].points) == "0.0:0.25 8.0:0.25 8.0:0.5" && says(report.left_out, "Envelopes inside 1 clip")

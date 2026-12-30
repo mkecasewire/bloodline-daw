@@ -1397,15 +1397,12 @@ automation is read as a Bezier curve whose control points stand in the event whe
 within a hundredth of its height. `Builder.devices` places what `live_devices` makes of a strip, as below.
 
 `app/live_envelopes.blood` works the envelopes inside clips into the lanes of the track, written out for each time round a
-loop, or into the gain and pitch of the clip. It takes 0 to 1 as the part that is left of a level, −1 to 1 as a pan that uses
-the room beside the fader's place, and semitones for a pitch. How they work is from Live's manual; the numbers are guesses,
-so an envelope with values outside these stays in the list of what was left out.
+loop, or into the gain and pitch of the clip. A set stores a level from −1 for silence to 1 for all of it, a pan from −1 to 1
+and a pitch in semitones. That a level between those is a plain share, and that a pan uses the room beside the knob's place,
+are guesses. An envelope with values outside these stays in the list of what was left out.
 
-Scenes become the rows of the launcher, and the clips in `Track.slots` its cells (`ableton/scenes.blood`, `Builder.launcher`).
-A warped cell follows the tempo by itself or gets a straightened source, as a clip does. A loop that goes on after its recording
-gets a source with silence there. An empty slot becomes a Stop, only on tracks that have a clip in some scene and in scenes that hold
-one. A song without clips in the arrangement opens with the launcher. That clips in slots have the form of those in the
-arrangement is a guess.
+Up to Live 9 the automation of a setting lies inside it, in `ArrangerAutomation`; later sets keep it in the
+`AutomationEnvelopes` of the track. `Reader.curve` finds both.
 
 ### Instruments and effects of a set
 
@@ -1416,7 +1413,8 @@ what changed and what was left out. All devices have the id 0; the caller number
 note plays now, because pads of a drum rack outside our sixteen keys move to free ones.
 
 - The reader keeps every setting of Live's own devices by its name in the file, with the range written beside it and its
-  automation. The range tells the unit: a level whose range goes below 0 is in decibels, any other is a plain factor. A
+  automation. The range tells the unit: a level whose range goes below 0 is in decibels, any other is a plain factor. A macro
+  can narrow or turn round that range, so a setting whose unit is known does not ask it. A
   setting without a value in the set keeps our default, and the report says so.
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
 - An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
