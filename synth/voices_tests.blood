@@ -196,9 +196,11 @@ test "a sharp start is louder at first and a soft one finds its pitch from below
     assert sharp.0 > 1.2 * plain.0 && soft.1 < plain.1 - 15.0
 }
 
-test "every sound is about as loud as those of the Synth, stays below full scale and ends" {
+test "every sound is about as loud as those of the Synth, stays below full scale and ends" (seed: u64) {
     assert catalog.preset_count(CHOIR) >= 16
     for index in 0..catalog.preset_count(CHOIR) {
+        // Eight parts, because it takes long.
+        if index.to_u64() % 8 != seed { continue }
         let .Some(sound) = catalog.preset(CHOIR, index) else { assert false; return }
         let i = make(CHOIR, 48_000.0)
         for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
