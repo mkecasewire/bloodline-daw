@@ -1,0 +1,365 @@
+/// Steps in time with the song. Each has a level, and moves the filter, the place, the pitch or the way to an echo.
+///
+/// The step and its level depend on the place in the song alone, so they are right after a seek and in a loop. The level
+/// follows its curve at a limited speed, which keeps a hard edge from clicking.
+///
+/// The pitch comes from a short line of the last sound, read faster or slower. When the reader has gone far enough it
+/// goes back to where the sound looks most alike, and blends. A step begins at the newest sound, so hits stay hits.
+namespace fx
+
+/// Time for the level, and for a move, to go all the way at least, in seconds.
+priv const STEP_SLEW_S: f64 = 0.002
+priv const WAY_SLEW_S: f64 = 0.005
+/// How far a reader goes, how long two of them blend, and how far back it looks for a like place, in seconds.
+priv const READ_S: f64 = 0.035
+priv const READ_FADE_S: f64 = 0.004
+priv const LOOK_S: f64 = 0.016
+/// Places to compare, and frames compared at each.
+priv const LOOKS: u64 = 64
+priv const ALIKE: u64 = 48
+/// The longest time between two echoes, in seconds. A longer one is halved until it fits.
+priv const STEP_ECHO_S: f64 = 2.0
+
+/// One reader of the last sound.
+@derive(Copy)
+priv struct Reader {
+    /// How many frames behind the newest sound it is, and how much more after each frame.
+    delay: f64 = 0.0
+    drift: f64 = 0.0
+    age: u64 = 0
+}
+
+priv struct StepFx {
+    rate: f64
+    values: Vec<f64>
+    /// The beat that comes next, and the tempo.
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+    level: f64 = 1.0
+    /// The move of the step, from -1 to 1 at the full range.
+    way: f64 = 0.0
+    mix: Glide
+    repeats: Glide
+    filter_on: Glide
+    pan_on: Glide
+    echo_on: Glide
+    filter_l: Svf64
+    filter_r: Svf64
+    /// The cutoff in octaves above 1 Hz, the resonance, and the cutoff and Q that the filter has.
+    cutoff: Glide
+    resonance: Glide
+    tuned: (f64, f64)
+    /// The step that plays, counted from the start of the song.
+    step: f64 = 0.0
+    line_l: Vec<f32>
+    line_r: Vec<f32>
+    line_at: u64 = 0
+    semitones: f64 = 0.0
+    now: Reader
+    old: Reader
+    fade: u64 = 0
+    /// A new step waits for the end of a blend.
+    again: bool = false
+    echo_l: Vec<f32>
+    echo_r: Vec<f32>
+    echo_at: u64 = 0
+    time: Tap
+    frame: u64 = 0
+}
+
+priv fn new_step_fx(rate: f64) -> StepFx {
+    let line = pow2_ring_cap(frames_in(3.0 * READ_S + LOOK_S, rate))
+    let echo = frames_in(STEP_ECHO_S, rate) + 2
+    StepFx {
+        rate, values: Vec.filled(catalog.STEP_PARAMS.to_u64(), 0.0)
+        mix: Glide {}, repeats: Glide {}, filter_on: Glide {}, pan_on: Glide {}, echo_on: Glide {}, cutoff: Glide {}, resonance: Glide {}
+        filter_l: svf64_new(), filter_r: svf64_new(), tuned: (0.0, 0.0)
+        line_l: Vec.filled(line, 0.0), line_r: Vec.filled(line, 0.0), now: Reader {}, old: Reader {}
+        echo_l: Vec.filled(echo, 0.0), echo_r: Vec.filled(echo, 0.0), time: Tap {}
+    }
+}
+
+priv fn step_fx_set(mut u: StepFx, index: u64, value: f64, snap: bool) {
+    u.values[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index.to_u32() {
+        catalog.STEP_MIX => glide_to(mut u.mix, value / 100.0, n)
+        catalog.STEP_ECHO_REPEATS => glide_to(mut u.repeats, value / 100.0, n)
+        catalog.STEP_CUTOFF => glide_to(mut u.cutoff, std.f64.log2(value), n)
+        catalog.STEP_RESONANCE => glide_to(mut u.resonance, value / 100.0, n)
+        catalog.STEP_MOVES => {
+            let kind = value.to_u32()
+            glide_to(mut u.filter_on, if kind == catalog.STEP_FILTER { 1.0 } else { 0.0 }, n)
+            glide_to(mut u.pan_on, if kind == catalog.STEP_PAN { 1.0 } else { 0.0 }, n)
+            glide_to(mut u.echo_on, if kind == catalog.STEP_ECHO { 1.0 } else { 0.0 }, n)
+        }
+        _ => ()
+    }
+}
+
+priv fn step_fx_reset(mut u: StepFx) {
+    std.slice.fill(mut u.line_l, 0.0)
+    std.slice.fill(mut u.line_r, 0.0)
+    std.slice.fill(mut u.echo_l, 0.0)
+    std.slice.fill(mut u.echo_r, 0.0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    glide_to(mut u.repeats, u.repeats.target, 0)
+    glide_to(mut u.filter_on, u.filter_on.target, 0)
+    glide_to(mut u.pan_on, u.pan_on.target, 0)
+    glide_to(mut u.echo_on, u.echo_on.target, 0)
+    glide_to(mut u.cutoff, u.cutoff.target, 0)
+    glide_to(mut u.resonance, u.resonance.target, 0)
+    svf64_reset(mut u.filter_l)
+    svf64_reset(mut u.filter_r)
+    u.next = 0.0
+    u.line_at = 0
+    u.echo_at = 0
+    u.frame = 0
+    u.fade = 0
+    u.again = false
+}
+
+// What a step does to the level: from where the step before left it to its own level, which it keeps and then lets go.
+@derive(Copy)
+priv struct Pulse { from: f64, level: f64, attack: f64, hold: f64, release: f64, ways: f64, semitones: f64 }
+
+priv fn StepFx.value(u: StepFx, index: u32) -> f64 { u.values[index.to_u64()] }
+
+priv fn StepFx.place(u: StepFx, step: f64) -> u32 { std.f64.rem_euclid(step, u.value(catalog.STEP_COUNT)).to_u32() }
+
+// The level and the shape of a step. A step that the next one is tied to is held until then.
+priv fn StepFx.shape(u: StepFx, step: f64) -> (f64, f64, f64, f64) {
+    let tied = u.value(catalog.STEP_TIES + u.place(step + 1.0)) != 0.0
+    (u.value(catalog.STEP_LEVELS + u.place(step)) / 100.0, u.value(catalog.STEP_ATTACK) / 100.0,
+        if tied { 2.0 } else { u.value(catalog.STEP_HOLD) / 100.0 }, u.value(catalog.STEP_RELEASE) / 100.0)
+}
+
+/// The end of a step, which still belongs to it.
+priv const LAST: f64 = 1.0 - 1.0e-9
+
+priv fn StepFx.pulse(u: StepFx, step: f64) -> Pulse {
+    let (level, attack, hold, release) = u.shape(step)
+    let (was, a, h, r) = u.shape(step - 1.0)
+    let way = u.value(catalog.STEP_WAYS + u.place(step))
+    let range = u.value(catalog.STEP_RANGE)
+    let pitch = u.value(catalog.STEP_MOVES) == catalog.STEP_PITCH.to_f64()
+    Pulse {
+        from: Pulse { from: was, level: was, attack: a, hold: h, release: r, ways: 0.0, semitones: 0.0 }.at(LAST), level, attack, hold, release
+        ways: way * range / 10_000.0, semitones: if pitch { catalog.step_semitones(way, range) } else { 0.0 }
+    }
+}
+
+// The level after a part of the step, from 0 to 1.
+@inline
+priv fn Pulse.at(p: Pulse, part: f64) -> f64 {
+    if part < p.attack { return p.from + (p.level - p.from) * part / p.attack }
+    let after = part - p.attack - p.hold
+    if after < 0.0 { return p.level }
+    if after < p.release { p.level * (1.0 - after / p.release) } else { 0.0 }
+}
+
+/// Keeps the beat it is at.
+priv fn step_fx_set_tempo(mut u: StepFx, bpm: f64) { u.bpm = bpm }
+
+/// The beat of the next frame, and the tempo.
+priv fn step_fx_place(u: StepFx) -> (f64, f64) { (u.next, u.bpm) }
+
+priv fn step_fx_process(mut u: StepFx, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let n = left.len()
+    let each = 60.0 * u.rate / bpm
+    // Rounding must not put the beginning of a step one frame late, wherever a block ends.
+    let hair = 1.0e-3
+    let length = catalog.STEP_BEATS[u.value(catalog.STEP_LENGTH).to_u64()]
+    let swing = u.value(catalog.STEP_SWING)
+    let echo = u.value(catalog.STEP_ECHO_TIME) * length * 60.0 / bpm
+    while echo > STEP_ECHO_S { echo /= 2.0 }
+    tap_to(mut u.time, std.num.max(1, frames_in(echo, u.rate)), fresh)
+    let start = fresh
+    let at = 0u64
+    while at < n {
+        let here = beat + (at.to_f64() + hair) / each
+        let step = catalog.step_at(here, length, swing)
+        let from = catalog.step_start(step, length, swing)
+        let to = catalog.step_start(step + 1.0, length, swing)
+        let since = std.f64.max(0.0, std.f64.floor((here - from) * each))
+        let run = std.f64.min((n - at).to_f64(), std.f64.max(1.0, std.f64.ceil((to - here) * each))).to_u64()
+        let pulse = u.pulse(step)
+        if start || step != u.step { u.again = true }
+        u.step = step
+        u.run(mut left[at..at + run], mut right[at..at + run], pulse, since, (to - from) * each, start)
+        start = false
+        at += run
+    }
+    u.next = beat + n.to_f64() / each
+    u.bpm = bpm
+}
+
+// Frames of one step, the first of them `since` frames after its beginning.
+priv fn StepFx.run(mut u: StepFx, mut left: [f32], mut right: [f32], p: Pulse, since: f64, frames: f64, start: bool) {
+    let slew = 1.0 / (STEP_SLEW_S * u.rate)
+    let way_slew = 1.0 / (WAY_SLEW_S * u.rate)
+    let depth = u.value(catalog.STEP_DEPTH) / 100.0
+    let tap_fade = frames_in(TAP_FADE_S, u.rate)
+    let size = u.echo_l.len()
+    let turns = start || u.semitones != p.semitones
+    // A step without a move of the pitch goes on reading the newest sound.
+    u.again = u.again && (turns || p.semitones != 0.0) || turns
+    for i in 0..left.len() {
+        let l = left[i]
+        let r = right[i]
+        let want = 1.0 - depth * (1.0 - p.at((since + i.to_f64()) / frames))
+        if start && i == 0 {
+            u.level = want
+            u.way = p.ways
+        } else {
+            u.level = std.f64.clamp(want, u.level - slew, u.level + slew)
+            u.way = std.f64.clamp(p.ways, u.way - way_slew, u.way + way_slew)
+        }
+        let (x, y) = u.pitched(within(l, LOUDEST), within(r, LOUDEST), p.semitones, start && i == 0)
+
+        let filter = glide_next(mut u.filter_on)
+        let cutoff = glide_next(mut u.cutoff)
+        let resonance = glide_next(mut u.resonance)
+        if filter > 0.0 {
+            let tuned = (cutoff + 5.0 * u.way, resonance)
+            if tuned != u.tuned {
+                u.tuned = tuned
+                let hz = std.f64.clamp(std.f64.exp2(tuned.0), 20.0, 20_000.0)
+                let q = 0.7071067811865476 * std.f64.exp2(3.5 * resonance)
+                svf64_tune(mut u.filter_l, u.rate, hz, q)
+                svf64_tune(mut u.filter_r, u.rate, hz, q)
+            }
+            let low_l = svf64_step(mut u.filter_l, x.to_f64()).0
+            let low_r = svf64_step(mut u.filter_r, y.to_f64()).0
+            x = mixed(x, low_l.to_f32(), filter.to_f32())
+            y = mixed(y, low_r.to_f32(), filter.to_f32())
+        }
+
+        // To one side turns the other side down.
+        let pan = glide_next(mut u.pan_on) * u.way
+        let level = u.level
+        x *= (level * (1.0 - std.f64.max(0.0, pan))).to_f32()
+        y *= (level * (1.0 + std.f64.min(0.0, pan))).to_f32()
+
+        let blend = tap_blend(mut u.time, tap_fade)
+        let first = back(u.echo_at, u.time.now, size)
+        let echo_l = u.echo_l[first]
+        let echo_r = u.echo_r[first]
+        if u.time.left > 0 {
+            let second = back(u.echo_at, u.time.next, size)
+            echo_l = mixed(echo_l, u.echo_l[second], blend)
+            echo_r = mixed(echo_r, u.echo_r[second], blend)
+            tap_advance(mut u.time)
+        }
+        let send = (glide_next(mut u.echo_on) * std.f64.max(0.0, u.way)).to_f32()
+        let repeats = glide_next(mut u.repeats).to_f32()
+        u.echo_l[u.echo_at] = audio.denorm_guard(within(send * x + repeats * echo_l, LOUDEST))
+        u.echo_r[u.echo_at] = audio.denorm_guard(within(send * y + repeats * echo_r, LOUDEST))
+        u.echo_at = if u.echo_at + 1 == size { 0 } else { u.echo_at + 1 }
+
+        let mix = glide_next(mut u.mix).to_f32()
+        left[i] = mixed(l, audio.denorm_guard(x + echo_l), mix)
+        right[i] = mixed(r, audio.denorm_guard(y + echo_r), mix)
+
+        u.frame += 1
+        if u.frame % 64 == 0 {
+            svf64_flush(mut u.filter_l)
+            svf64_flush(mut u.filter_r)
+        }
+    }
+}
+
+// The next frame at another pitch. Without one it is the frame itself.
+@inline
+priv fn StepFx.pitched(mut u: StepFx, l: f32, r: f32, semitones: f64, start: bool) -> (f32, f32) {
+    let wrap = u.line_l.len() - 1
+    u.line_at = (u.line_at + 1) & wrap
+    u.line_l[u.line_at] = l
+    u.line_r[u.line_at] = r
+    if u.fade == 0 {
+        if u.again {
+            u.again = false
+            u.turn(semitones, 0.0, !start)
+        } else if u.semitones != 0.0 && u.now.age >= frames_in(READ_S, u.rate) {
+            let like = u.likeness()
+            u.turn(u.semitones, like, true)
+        }
+    }
+    if u.semitones == 0.0 && u.fade == 0 { return (l, r) }
+    let (x, y) = u.read(u.now)
+    if u.fade > 0 {
+        let (a, b) = u.read(u.old)
+        let share = u.fade.to_f32() / (frames_in(READ_FADE_S, u.rate) + 1).to_f32()
+        x = mixed(x, a, share)
+        y = mixed(y, b, share)
+        u.fade -= 1
+        u.old.delay += u.old.drift
+    }
+    u.now.delay += u.now.drift
+    u.now.age += 1
+    (x, y)
+}
+
+// Where a reader at this pitch begins: far enough back that it does not overtake the newest sound.
+priv fn StepFx.nearest(u: StepFx, semitones: f64) -> f64 {
+    if semitones == 0.0 { return 0.0 }
+    let ahead = std.f64.exp2(semitones / 12.0) - 1.0
+    2.0 + std.f64.max(0.0, ahead) * (READ_S + 2.0 * READ_FADE_S) * u.rate
+}
+
+priv fn StepFx.turn(mut u: StepFx, semitones: f64, further: f64, blend: bool) {
+    u.old = u.now
+    u.now = Reader { delay: u.nearest(semitones) + further, drift: if semitones == 0.0 { 0.0 } else { 1.0 - std.f64.exp2(semitones / 12.0) } }
+    u.semitones = semitones
+    u.fade = if blend { frames_in(READ_FADE_S, u.rate) } else { 0 }
+}
+
+priv fn StepFx.read(u: StepFx, at: Reader) -> (f32, f32) {
+    let wrap = u.line_l.len() - 1
+    let delay = std.f64.clamp(at.delay, 0.0, (wrap - 3).to_f64())
+    let whole = std.f64.floor(delay)
+    let i = u.line_at + wrap + 1 - whole.to_u64()
+    if delay == whole { return (u.line_l[i & wrap], u.line_r[i & wrap]) }
+    let part = (delay - whole).to_f32()
+    (audio.hermite4(u.line_l[(i + 1) & wrap], u.line_l[i & wrap], u.line_l[(i - 1) & wrap], u.line_l[(i - 2) & wrap], part),
+        audio.hermite4(u.line_r[(i + 1) & wrap], u.line_r[i & wrap], u.line_r[(i - 1) & wrap], u.line_r[(i - 2) & wrap], part))
+}
+
+// How much further back than at the nearest place the sound before it looks most like that before the present reader.
+priv fn StepFx.likeness(u: StepFx) -> f64 {
+    let here = std.f64.floor(u.now.delay)
+    let near = u.nearest(u.semitones)
+    let hop = std.f64.max(1.0, std.f64.floor(LOOK_S * u.rate / LOOKS.to_f64()))
+    let best = 0.0f64
+    let most = u.alike(here, near)
+    for k in 1..LOOKS {
+        let x = u.alike(here, near + k.to_f64() * hop)
+        if x > most { most = x; best = k.to_f64() * hop }
+    }
+    // Then every frame around it.
+    let middle = best
+    let k = 1.0 - hop
+    while k < hop {
+        let x = if middle + k > 0.0 { u.alike(here, near + middle + k) } else { -2.0 }
+        if x > most { most = x; best = middle + k }
+        k += 1.0
+    }
+    best
+}
+
+priv fn StepFx.alike(u: StepFx, a: f64, b: f64) -> f64 {
+    let wrap = u.line_l.len() - 1
+    // About 10 milliseconds in all.
+    let hop = std.num.max(1, frames_in(0.0002, u.rate))
+    let (i, j) = (u.line_at + wrap + 1 - a.to_u64(), u.line_at + wrap + 1 - b.to_u64())
+    let both = 0.0f64
+    let size = 1.0e-12
+    for k in 0..ALIKE {
+        let x = (u.line_l[(i - k * hop) & wrap] + u.line_r[(i - k * hop) & wrap]).to_f64()
+        let y = (u.line_l[(j - k * hop) & wrap] + u.line_r[(j - k * hop) & wrap]).to_f64()
+        both += x * y
+        size += y * y
+    }
+    both / std.f64.sqrt(size)
+}

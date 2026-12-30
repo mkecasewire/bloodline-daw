@@ -1,0 +1,245 @@
+namespace fx
+
+/// Only the ringing. Only resonator `on` is heard, or all of them with 6.
+priv fn ringer(rate: f32, on: u64, settings: [(u64, f64)]) -> Device {
+    let d = device(RESONATORS, rate, [(catalog.RESON_MIX, 100.0)])
+    for i in 0..catalog.RESON_COUNT { if on < 6 && i != on { assert d.set(own(i, catalog.RESON_LEVEL).to_u32(), 0.0) } }
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+priv fn own(i: u64, setting: u64) -> u64 { catalog.RESON_FIRST + i * catalog.RESON_EACH + setting }
+
+priv fn hz_of(note: f64) -> f64 { 440.0 * std.f64.exp2((note - 69.0) / 12.0) }
+
+/// The level and the phase of one frequency, seen through a window that hides the others.
+priv fn seen(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let (re, im) = (0.0f64, 0.0f64)
+    let n = xs.len().to_f64()
+    for i in 0..xs.len() {
+        let t = i.to_f64()
+        let w = 0.5 - 0.5 * std.f64.cos(TAU * (t + 0.5) / n)
+        let (s, c) = std.f64.sin_cos(TAU * hz * t / rate)
+        re += w * xs[i].to_f64() * c
+        im -= w * xs[i].to_f64() * s
+    }
+    (4.0 * std.f64.hypot(re, im) / n, std.f64.atan2(im, re))
+}
+
+/// How many cents a sound close to `hz` is off, from the way its phase moves.
+priv fn cents_from(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let n = (0.2 * rate).to_u64()
+    let hop = (0.05 * rate).to_u64()
+    let (_, a) = seen(xs[0..n], hz, rate)
+    let (_, b) = seen(xs[hop..hop + n], hz, rate)
+    let turned = b - a - TAU * hz * hop.to_f64() / rate
+    turned -= TAU * std.f64.round(turned / TAU)
+    1200.0 * std.f64.log2(1.0 + turned * rate / (TAU * hop.to_f64()) / hz)
+}
+
+test "each resonator rings within 3 cents of its note over five octaves" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for kind in 0..4u64 {
+            for i in 0..catalog.RESON_COUNT {
+                for octave in 0..6u64 {
+                    let note = 36.0 + 12.0 * octave.to_f64() + i.to_f64()
+                    let fine = if octave % 2 == 0 { 0.0 } else { 35.0f64 }
+                    let d = ringer(rate.to_f32(), i, [
+                        (catalog.RESON_CHORD, 0.0), (catalog.RESON_KIND, kind.to_f64()), (catalog.RESON_DECAY, 5.0), (catalog.RESON_BRIGHT, 20.0)
+                        (own(i, catalog.RESON_NOTE), note), (own(i, catalog.RESON_FINE), fine)
+                    ])
+                    let (l, _) = both(mut d, impulse((0.3 * rate).to_u64()))
+                    let hz = hz_of(note + fine / 100.0)
+                    let (level, _) = seen(l[0..(0.2 * rate).to_u64()], hz, rate)
+                    assert level > 1.0e-5
+                    assert cents_from(l, hz, rate).abs() < 0.5
+                }
+            }
+        }
+    }
+}
+
+test "the chord gives the resonators its notes" {
+    for (chord, spread, want) in [
+        (1u64, 0u64, [57.0f64, 61.0, 64.0, 69.0, 73.0, 76.0]), (2, 1, [57.0, 60.0, 64.0, 81.0, 84.0, 88.0])
+        (4, 2, [57.0, 64.0, 93.0, 100.0, 105.0, 100.0]), (9, 0, [57.0, 60.0, 64.0, 67.0, 71.0, 69.0])
+    ] {
+        for i in 0..catalog.RESON_COUNT {
+            assert catalog.resonator_note(57.0, chord, spread, i) == want[i]
+            let d = ringer(RATE, i, [(catalog.RESON_CHORD, chord.to_f64()), (catalog.RESON_ROOT, 57.0), (catalog.RESON_SPREAD, spread.to_f64()), (catalog.RESON_BRIGHT, 0.0)])
+            let (l, _) = both(mut d, impulse(14_400))
+            assert cents_from(l, hz_of(want[i]), 48_000.0).abs() < 1.0
+        }
+    }
+}
+
+test "the lowest tone falls by 60 dB in the decay time" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for note in [36.0f64, 60.0, 90.0] {
+            for decay in [0.3f64, 2.0, 10.0] {
+                let d = ringer(rate.to_f32(), 0, [(catalog.RESON_CHORD, 0.0), (own(0, catalog.RESON_NOTE), note), (catalog.RESON_DECAY, decay), (catalog.RESON_BRIGHT, 30.0)])
+                let gap = 0.25 * decay
+                let n = (0.1 * rate).to_u64()
+                let from = (gap * rate).to_u64()
+                let (l, _) = both(mut d, impulse(from + n))
+                let (a, _) = seen(l[0..n], hz_of(note), rate)
+                let (b, _) = seen(l[from..], hz_of(note), rate)
+                let took = -60.0 * gap / db(b / a)
+                assert (took / decay - 1.0).abs() < 0.02
+            }
+        }
+    }
+}
+
+test "the four kinds have the overtones that their shape gives them" {
+    // The second to fourth tone above the lowest.
+    let want: [[f64; 3]; 4] = [[2.0, 3.0, 4.0], [3.0, 5.0, 7.0], [1.9866, 3.0134, 3.6309], [2.7565, 5.4039, 8.9330]]
+    for kind in 0..4u64 {
+        let d = ringer(RATE, 0, [(catalog.RESON_KIND, kind.to_f64()), (catalog.RESON_BRIGHT, 100.0), (catalog.RESON_DECAY, 5.0), (catalog.RESON_STRUCK, 11.0)])
+        let (l, _) = both(mut d, impulse(14_400))
+        let hz = hz_of(48.0)
+        for place in want[kind] {
+            let (there, _) = seen(l[0..9600], place * hz, 48_000.0)
+            assert there > 2.0e-5 && cents_from(l, place * hz, 48_000.0).abs() < 1.0
+            let (beside, _) = seen(l[0..9600], (place - 0.3) * hz, 48_000.0)
+            assert beside < 0.01 * there
+        }
+    }
+    // A string struck in the middle has no even tones.
+    let d = ringer(RATE, 0, [(catalog.RESON_STRUCK, 50.0), (catalog.RESON_BRIGHT, 100.0)])
+    let (l, _) = both(mut d, impulse(9600))
+    let (second, _) = seen(l, 2.0 * hz_of(48.0), 48_000.0)
+    let (third, _) = seen(l, 3.0 * hz_of(48.0), 48_000.0)
+    assert second < 1.0e-3 * third
+}
+
+test "more brightness makes the overtones stronger, and they last longer" {
+    let last: (f64, f64) = (0.0, 0.0)
+    for bright in [0.0f64, 50.0, 100.0] {
+        let d = ringer(RATE, 0, [(catalog.RESON_BRIGHT, bright), (catalog.RESON_DECAY, 1.0)])
+        let (l, _) = both(mut d, impulse(28_800))
+        let share: [f64; 2] = [0.0, 0.0]
+        for k in 0..2u64 {
+            let part = l[k * 19_200..k * 19_200 + 9600]
+            let (high, _) = seen(part, 4.0 * hz_of(48.0), 48_000.0)
+            let (low, _) = seen(part, hz_of(48.0), 48_000.0)
+            share[k] = high / low
+        }
+        assert share[0] > 1.5 * last.0 && share[1] / share[0] > 1.5 * last.1
+        last = (share[0], share[1] / share[0])
+    }
+    // At full brightness all of them last as long as the lowest.
+    assert (last.1 - 1.0).abs() < 0.02
+}
+
+test "a new chord bends the ringing sound without a click" {
+    for kind in 0..4u64 {
+        let d = ringer(RATE, 6, [(catalog.RESON_KIND, kind.to_f64()), (catalog.RESON_BRIGHT, 0.0), (catalog.RESON_DECAY, 8.0)])
+        let (rung, _) = both(mut d, impulse(24_000))
+        let level = peak(rung[20_000..])
+        assert d.set(catalog.RESON_CHORD.to_u32(), 2.0) && d.set(catalog.RESON_ROOT.to_u32(), 53.0) && d.set(catalog.RESON_SPREAD.to_u32(), 1.0)
+        let (l, r) = both(mut d, silence(48_000))
+        // It rings on as loud as before, with no corner on the way. A jump would be twenty times as sharp.
+        assert level > 0.001 && peak(l) < 1.6 * level && peak(l[2700..4500]) > 0.5 * level
+        assert std.num.max(sharpest(l[0..2700]), sharpest(r[0..2700])) < 1.6 * std.num.max(sharpest(rung[22_000..]), sharpest(l[2700..4500]))
+        assert (rung[23_999] - l[0]).abs() < 0.05 * level
+        for i in 0..catalog.RESON_COUNT {
+            let (there, _) = seen(l[24_000..], hz_of(catalog.resonator_note(53.0, 2, 1, i)), 48_000.0)
+            assert there > 0.02 * level.to_f64()
+        }
+    }
+}
+
+test "no setting of the resonators clicks when it jumps while a tone plays" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let list = params(RESONATORS)
+    for i in 0..list.len() { for up in [true, false] {
+        let p = list[i]
+        let d = device(RESONATORS, RATE, lively(RESONATORS))
+        // Its own notes, so that they count.
+        if i >= catalog.RESON_FIRST { assert d.set(catalog.RESON_CHORD.to_u32(), 0.0) }
+        assert d.set(i.to_u32(), if up { p.min } else { p.max })
+        let left = tone.clone()
+        let right = tone.clone()
+        play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+        assert d.set(i.to_u32(), if up { p.max } else { p.min })
+        play(mut d, mut left[24_000..], mut right[24_000..], 128)
+        for xs in [left[..], right[..]] {
+            // The settings have arrived after 2400 frames. High notes bend more by themselves, so compare with both ends.
+            let ends = std.num.max(sharpest(xs[22_000..24_000]), sharpest(xs[26_450..28_500]))
+            let level = std.num.max(peak(xs[22_000..24_000]), peak(xs[26_450..28_500]))
+            // 40 dB below the sound. The other effects have 44, but here tones from high above pass on their way down.
+            assert sharpest(xs[23_998..26_500]) < 1.2 * ends + 0.01 * level
+            assert peak(xs[24_000..26_500]) < 1.7 * level
+        }
+    } }
+}
+
+test "a shorter decay ends the ringing without a swell" {
+    let d = ringer(RATE, 6, [(catalog.RESON_DECAY, 10.0)])
+    let (rung, _) = both(mut d, impulse(9600))
+    assert d.set(catalog.RESON_DECAY.to_u32(), 0.05)
+    let (l, _) = both(mut d, silence(9600))
+    assert peak(l) <= 1.05 * peak(rung[4800..]) && peak(l[7200..]) < 0.001 * peak(l)
+}
+
+test "pan puts a resonator at one side, and level 0 silences it" {
+    let d = ringer(RATE, 2, [(own(2, catalog.RESON_PAN), -100.0)])
+    let (l, r) = both(mut d, impulse(4800))
+    assert peak(l) > 0.001 && peak(r) == 0.0
+    let quiet = ringer(RATE, 2, [(own(2, catalog.RESON_LEVEL), 0.0)])
+    let (a, b) = both(mut quiet, noise(4800, 1.0, 4))
+    assert peak(a) == 0.0 && peak(b) == 0.0
+}
+
+test "the ringing is as loud at another sample rate" {
+    let loud: Vec<f64> = []
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let d = ringer(rate.to_f32(), 6, [])
+        // The same sound at each rate: a short thump.
+        let hit = Vec.from_fn(rate.to_u64()) { i =>
+            let t = i.to_f64() / rate
+            (0.5 * std.f64.exp(-t * 200.0) * std.f64.sin(TAU * 300.0 * t)).to_f32()
+        }
+        let (l, _) = both(mut d, hit)
+        loud.push(power(l) / rate)
+    }
+    assert db(loud[0] / loud[1]).abs() < 0.3 && db(loud[2] / loud[1]).abs() < 0.3
+}
+
+test "a tone that all of it rings with cannot explode" {
+    let d = ringer(RATE, 6, [(catalog.RESON_DECAY, 10.0), (catalog.RESON_BRIGHT, 100.0)])
+    let (l, r) = both(mut d, sine(480_000, hz_of(48.0), 1.0, 48_000.0))
+    // As much as the limiter lets through, and no more.
+    assert peak(l) > 0.6 && peak(l) < 0.95 && peak(r) < 0.95
+}
+
+test "ten seconds of noise at full level stay bounded with every setting at its ends" {
+    let list = params(RESONATORS)
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(RESONATORS, rate, [])
+        let state = 12u64
+        let n = (rate / 4.0).to_u64()
+        for round in 0..40u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * (2 * i + 1) / 3 + i) % 2 == 0 { list[i].max } else { list[i].min }) }
+            let left = noise(n, 1.0, round + 1)
+            let right = noise(n, 1.0, round + 100)
+            play(mut d, mut left, mut right, 1 + (audio.rng_u01(mut state) * 4095.0).to_u64())
+            assert peak(left) <= 1.0 && peak(right) <= 1.0
+        }
+    }
+}
+
+test "each starting point is complete, rings and leaves room" {
+    assert catalog.preset_count(RESONATORS) == 6
+    for index in 0..6u32 {
+        let .Some(p) = catalog.preset(RESONATORS, index) else { assert false; return }
+        assert p.values.len() == params(RESONATORS).len()
+        let d = device(RESONATORS, RATE, [])
+        for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+        let input = noise(24_000, 0.3, 3)
+        for i in 4800..24_000u64 { input[i] = 0.0 }
+        let (l, r) = both(mut d, input)
+        assert peak(l[5000..6000]) > 0.002 && peak(l) < 1.0 && peak(r) < 1.0
+    }
+}

@@ -1,0 +1,94 @@
+/// The step pattern: held keys play in a rhythm or a line of up to 32 steps. A step belongs to a place in the song, not to
+/// the key that was pressed, so a new chord goes on in the same rhythm. `catalog.PatternStep` says what a step has.
+namespace notefx
+
+// Makes the numbers of steps before the song's first beat positive.
+priv const EARLIEST: f64 = 1099511627776.0
+
+// Whether the effect plays held keys by itself, step by step.
+fn Effect.keeps_keys(e: Effect) -> bool { e.kind == .Arpeggiator || e.kind == .Pattern }
+
+fn Effect.hold_setting(e: Effect) -> u32 { if e.kind == .Pattern { catalog.PATTERN_HOLD } else { ARP_HOLD } }
+
+priv fn Effect.pattern_unit(e: Effect) -> f64 { step_beats(e.value(catalog.PATTERN_SIZE), e.value(catalog.PATTERN_FEEL)) }
+
+// When a step begins. Every second one of the song swings.
+fn Effect.pattern_time(e: Effect, step: f64) -> f64 {
+    let odd = step - 2.0 * std.f64.floor(step / 2.0)
+    e.grid + (step + odd * e.value(catalog.PATTERN_SWING)) * e.pattern_unit()
+}
+
+// The first step at or after a frame.
+fn Effect.first_pattern_step(e: Effect, frame: u64) -> f64 {
+    let from = e.clock + frame.to_f64() * e.speed - ROUNDING
+    let step = std.f64.floor((from - e.grid) / e.pattern_unit()) - 1.0
+    while e.pattern_time(step) < from { step += 1.0 }
+    step
+}
+
+// What chance says about a step: always the same at the same place in the song.
+priv fn Effect.lot(e: Effect, step: f64, which: u64) -> u64 { draw(e.value(catalog.PATTERN_SEED), 2 * (step + EARLIEST).to_u64() + which) }
+
+// The setting of the pattern that a step of the song plays.
+priv fn Effect.pattern_at(e: Effect, step: f64) -> catalog.PatternStep {
+    let n = e.value(catalog.PATTERN_COUNT)
+    let direction = e.value(catalog.PATTERN_DIRECTION)
+    let at = if direction == 3.0 { (e.lot(step, 1) % n.to_u64()).to_f64() } else if direction == 2.0 && n > 1.0 {
+        let x = std.f64.rem_euclid(step, 2.0 * n - 2.0)
+        if x < n { x } else { 2.0 * n - 2.0 - x }
+    } else { std.f64.rem_euclid(step, n) }
+    if direction == 1.0 { at = n - 1.0 - at }
+    catalog.pattern_step(e.value(catalog.PATTERN_STEP + at.to_u32()))
+}
+
+fn Effect.play_pattern(mut e: Effect, due: f64, frame: u64) {
+    let start = e.pattern_time(due)
+    let step = due
+    if !e.courses.is_empty() {
+        e.refresh(start)
+        // Hold may have ended, and steps of another length have other numbers.
+        e.drop_released_keys(frame)
+        if e.keys.is_empty() { return }
+        step = std.f64.floor((start - e.grid) / e.pattern_unit() + 0.000001)
+    }
+    let span = e.pattern_time(step + 1.0) - start
+    let s = e.pattern_at(step)
+    let tied_on = e.pattern_at(step + 1.0).tie
+    // A tied note ends when the next step says so. If that never comes, it ends one step later.
+    let last_end = if tied_on { start + span + 2.0 * e.pattern_unit() } else { start + span * s.length.to_f64() / 20.0 }
+    if s.tie && (e.rested || e.carry(last_end, frame)) { return }
+    e.end_all(frame)
+    e.rested = s.note == catalog.STEP_REST || e.lot(step, 0) % 100 >= s.chance.to_u64()
+    if e.rested { return }
+    let part = span / s.roll.to_f64()
+    let keys = e.keys.len()
+    if s.note != catalog.STEP_ALL { e.last = if s.note == catalog.STEP_NEXT { e.last % keys + 1 } else { (s.note.to_u64() - 1) % keys + 1 } }
+    let only = if s.note == catalog.STEP_ALL { NO_KEY } else { e.nth_key(e.last - 1) }
+    for hit in 0..s.roll {
+        let lag = hit.to_f64() * part
+        let end = if hit + 1 < s.roll { start + (hit.to_f64() + s.length.to_f64() / 20.0) * part }
+            else if tied_on { last_end } else { start + lag + part * s.length.to_f64() / 20.0 }
+        // From the lowest up, so that the order in which a chord was pressed does not show.
+        for key in 0..KEYS.to_u32() {
+            if (only != NO_KEY && key != only) || !e.keys.contains(key) { continue }
+            let pitch = key.to_i64() + 12 * s.octave.to_i64()
+            if pitch < 0 || pitch > 127 { continue }
+            let velocity = e.strength[key.to_u64()] * s.velocity.to_f64() / 100.0
+            e.add(Voice { by: key, lag, pitch: pitch.to_u32(), velocity, start: start + lag, end }, frame)
+        }
+    }
+}
+
+// Lets what sounds go on, but for notes whose key is gone. False if nothing does.
+priv fn Effect.carry(mut e: Effect, end: f64, frame: u64) -> bool {
+    let sounds = false
+    for i in 0..VOICES {
+        let v = e.voices[i]
+        if !v.used { continue }
+        if v.sounding && e.keys.contains(v.by) {
+            e.voices[i].end = end
+            sounds = true
+        } else { e.stop_voice(i, frame) }
+    }
+    sounds
+}
