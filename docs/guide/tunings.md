@@ -7,7 +7,7 @@ intervals, a historical temperament, quarter tones or a scale from a file.
 
 ## Choose a tuning
 
-1. Press **Ctrl+K**, type **tuning** and choose **Tuning of the song…**. In the note editor you
+1. [Tuning of the song…](app) opens the panel. **Ctrl+K** finds it too: type **tuning**. In the note editor you
    can also click the scale, such as **C major**, and then **Tuning…**.
 2. Click a tuning. You hear it from the next note on, so you can try them while the song plays.
 3. Just intonation and the ones below it are built up from one note. Choose the key of your song

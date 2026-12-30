@@ -34,6 +34,23 @@ test "every pitched instrument plays the pitch that the tuning gives a key" {
     }
 }
 
+test "one voice of the sampler slides between the tuned pitches of its keys" {
+    let i = pure(SAMPLER)
+    set_all(mut i, [(catalog.SAMPLER_ONE_VOICE, 1.0), (catalog.SAMPLER_GLIDE, 0.05)])
+    let table: [f64; 128] = [-1.0; 128]
+    table[60] = 60.5
+    table[64] = 62.25
+    i.tune_keys(.Some(table))
+    assert i.note_on(60, 0.8)
+    let _ = play_stereo(mut i, tape(), 4000)
+    // It ends on the second key, and back on the first once that is let go.
+    for back in [false, true] {
+        if back { i.note_off(64) } else { assert i.note_on(64, 0.8) }
+        let (left, _) = play_stereo(mut i, tape(), 22_000)
+        assert cents_off(left[6000..], hertz(if back { 60.5 } else { 62.25 }), 48_000.0).abs() < 0.5
+    }
+}
+
 test "a key without a pitch is silent, and drums keep their sounds" {
     for kind in [SYNTH, SAMPLER, FM, WAVETABLE, SAMPLED, ORGAN, PIANO, STRINGS, GRANULAR] {
         let i = pure(kind)

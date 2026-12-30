@@ -152,6 +152,14 @@ fn Notes.start(mut n: Notes, pitch: u32, place: f64, velocity: f64) -> Option<u6
     .Some(slot)
 }
 
+/// Fades out every note but one. A note that was not heard yet goes at once.
+fn Notes.leave_alone(mut n: Notes, slot: u64) {
+    for i in 0..n.slots.len() {
+        if i == slot || !n.slots[i].used || n.slots[i].fading { continue }
+        if n.slots[i].envelope.level == 0.0 { n.slots[i].used = false } else { n.slots[i].fade_out() }
+    }
+}
+
 /// The note to steal.
 priv fn Notes.weakest(n: Notes) -> u64 {
     let best: u64 = 0
