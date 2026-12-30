@@ -264,7 +264,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (track) onPlayed(track)
   }
 
-  /** Sends what is played by hand, in order also while the worklet starts. */
+  // Send keys and wheels in order, including those played while the worklet starts.
   function sendLive(message, transfer) {
     if (failed) return endPlayed()
     if (port) return port.postMessage(message, transfer)
@@ -404,6 +404,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
     live(track, pitch, velocity, on) {
       sendLive({ type: 'live', track, pitch, velocity, on })
+    },
+
+    wheels(track, bend, modulation) {
+      sendLive({ type: 'wheels', track, bend, modulation })
     },
 
     /**

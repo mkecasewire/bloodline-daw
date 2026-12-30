@@ -132,6 +132,12 @@ test "the main track's lane lies above its row and leaves the tracks room" {
     assert r.m.main_autos_h() == AUTO_H && r.m.lanes_h() == lanes - AUTO_H
     r.click(0, at(2.0), LANES_Y + r.m.lanes_h() + 40.0)
     assert points_of(r, volume_of(0)).starts_with("2:")
+    // Shown from the clip launcher, a lane brings the arrangement back.
+    r.m.show_launcher(true)
+    r.redraw()
+    let cmds = ui.Cmds.new<Msg>()
+    r.m.show_lane(volume_of(0), mut cmds)
+    assert !r.m.launch.open && r.m.autos_of(0).len() == 1
 }
 
 test "a hundred lanes open, scroll and take points" {
@@ -149,3 +155,20 @@ test "a hundred lanes open, scroll and take points" {
     r.click(0, TIMELINE_X + 16.0 * r.m.zoom, r.lane_top(volume_of(last)) + 40.0)
     assert points_of(r, volume_of(last)).starts_with("0:1 8:0 16:")
 }
+
+test "a dragged clip takes its automation along, unless the switch is off" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let of = volume_of(a)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 8.0, value: 1.0 }, session.Point { beat: 12.0, value: 0.0 }])
+    r.redraw()
+    r.drag(0, (at(9.0), strip(0.0)), (at(17.0), strip(0.0)))
+    assert std.f64.abs(value_of(r, of, 18.0) - 0.5) < 0.001 && value_of(r, of, 7.0) == 1.0
+    r.key(CTRL, 122.0)
+    assert points_of(r, of) == "8:1 12:0"
+    r.click_on(0, "Automation moves with clips")
+    r.drag(0, (at(9.0), strip(0.0)), (at(17.0), strip(0.0)))
+    assert points_of(r, of) == "8:1 12:0" && r.m.song.project().clips.view_of().any({ c => c.start == 16.0 })
+}
+
+priv fn value_of(r: Rig, of: session.Control, beat: f64) -> f64 { if r.m.song.lane(of) is .Some(l) { l.value_at(beat) } else { -1.0 } }

@@ -98,7 +98,7 @@ fn draw_hear(mut v: ui.View<Msg>, m: Model, top: f64, w: f64) {
         write(mut v, if h.on && h.told { "Left out while you listen: $names." } else if late.len() == 1 { "$names adds to the delay." } else { "$names add to the delay." }, x, top + 30.0, room, 14.0, DIM_TEXT, font)
     }
     v.col("hear", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets { left: 12.0, top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        button(mut v, "on", "Hear yourself", if h.on { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.Hear)
+        button(mut v, "on", "Hear yourself", if h.on { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.HearInput)
         v.describe(if h.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays the input through the effects of the armed track. Use headphones. The recording stays without effects.")
         if !late.is_empty() {
             button(mut v, "late", "Leave out", if h.leave_late { .On } else { .Plain }, HEAR_W, 22.0, false, Msg.LeaveLate)

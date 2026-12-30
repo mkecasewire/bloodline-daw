@@ -185,6 +185,7 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
+    if m.menu is .Find { return m.wheel_find(dy) }
     if !m.mixer && m.menu is .Sends { .. } {
         if mods & 9 == 0 {
             m.sends_first = scrolled(m.sends_first, m.wheel_rows(dy, SEND_H))
@@ -216,7 +217,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         // Ctrl+wheel over the list must not zoom the page either.
         if mods & 9 == 0 {
             let rows = m.wheel_rows(dy, FILE_H)
-            m.scroll_files(rows)
+            if m.builtin.shown { m.scroll_builtin(rows) } else { m.scroll_files(rows) }
         }
         return true
     }

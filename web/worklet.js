@@ -91,6 +91,14 @@ class Player extends AudioWorkletProcessor {
         this.played = { id: message.id, track: message.track, stream: new PlayedStream({ ...message, rate: sampleRate }) }
         this.quiet = false
         return
+      case 'wheels': {
+        const { track, bend, modulation } = message
+        // Do not let a bad id wrap to another track at the u32 boundary.
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation)) {
+          x.bl_wheels(handle, track, bend, modulation)
+        }
+        return
+      }
       case 'launch':
         this.launches.push(message)
         return
@@ -138,7 +146,7 @@ class Player extends AudioWorkletProcessor {
   }
 
   answerLaunch(code, frame = -1, beat = 0) {
-    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat })
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame })
   }
 
   dropLaunches() {
