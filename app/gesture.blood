@@ -163,6 +163,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
         .Steps => .Steps
+        .Pattern => .Pattern
         .NotesEdge => .NotesEdge
     }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
@@ -206,7 +207,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. } | .Builtin { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: m.notes_h(), end: m.end()
-        steps: if grab is .Steps { m.open_steps() } else { [] }
+        steps: if grab is .Steps { m.open_steps() } else if grab is .Pattern { m.open_pattern(t) } else { [] }
     })
     m.song.begin()
     m.grasp(grab)
@@ -216,7 +217,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } | .Strip { id } => choose_track(mut m, id)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps | .Pattern => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
@@ -236,11 +237,12 @@ priv fn drag_to(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.grab is .Steps && !m.draws_points() { draw_across(mut d.steps, d.at, t) }
+    if d.grab is .Pattern { m.draw_pattern_path(mut d.steps, d.at, t) }
     let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
     d.at = t
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps | .Pattern) {
         m.drag = .Some(move d)
         return
     }
@@ -367,6 +369,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Band { id, band } => m.drag_band(id, band, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
+        .Pattern => m.put_pattern(d.steps, t)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => if m.change_bpm(d.bpm.change(m.marker).bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }

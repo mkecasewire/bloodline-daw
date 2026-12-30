@@ -334,6 +334,12 @@ An echo or a fixed length may go on after the last note of a track; a launcher c
 Scale (203) moves each key to a named scale of `notefx/`, or by a map of twelve keys from its tonic up (`SCALE_OWN`). Keys
 outside its range stay as they are. For keys played by hand see [Playing by hand](#playing-by-hand).
 
+Step pattern (209) keeps held keys as the arpeggiator does and plays up to 32 steps (`notefx/pattern.blood`). Each step is one
+setting, a whole number that `catalog.PatternStep` packs and `catalog.pattern_step` reads; every number in range is a step. Lanes move
+only the settings before `PATTERN_STEP`, because the numbers between two steps mean something else. Step `n` lies at `n` times its length
+in the song, whichever key was pressed when, and chance and the random direction depend on `n` and the seed alone. That is why a
+clip, a cell and keys played by hand agree. `app/step_pattern.blood` draws the grid.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

@@ -133,6 +133,28 @@ top to bottom, and always before the effects on the sound.
 - **Note length** gives every note the same length.
 - **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
 - **Random** moves some notes by chance. **Chance** says how many.
+- **Step pattern** plays the keys you hold in a rhythm or a melody of your own. The next part explains it.
+
+## Rhythms and melodies in steps
+
+Add **Notes: Step pattern** and hold a chord. It plays up to 32 steps in time with the song, over and over. Clips, the launcher
+and VST3 instruments play the same pattern.
+
+- **Start from a pattern.** The button at the top right has twelve, from bass lines to chords on the offbeat. Your own can be kept
+  there too.
+- **Choose what each step plays.** Click a cell to put a note there, and click again for a rest. **Lowest**, **2nd** and so on are the
+  keys you hold, counted from below; with fewer keys the count begins again. **All keys** plays the chord, **Next key** the
+  key above the last one. Drag to draw a line.
+- **Shape it below.** Drag across **Octave**, **Velocity**, **Length** and **Chance**. **Tie** lets the note before go on, and
+  **Roll** repeats a note two to four times within its step.
+- **Spread notes evenly.** The minus and plus beside **Even notes** take away or add a note and space them all as evenly as they
+  go. Three over eight steps is a well-known rhythm.
+- **Steps**, **Step** and **Feel** set how many there are and how long each is. **Swing** makes every second one late.
+  **Direction** plays them forwards, backwards, there and back or at random.
+- **Hold** goes on after you let go, until you play a new chord. A new chord keeps the rhythm going where it is.
+
+With the keyboard, go to the grid with Tab. The arrow keys move, Enter puts a note or takes it away, Shift with up or down changes
+a value, and Delete makes a rest. Automation can move the settings on the left, but not single steps.
 
 ## When a device goes away
 

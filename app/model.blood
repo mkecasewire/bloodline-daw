@@ -32,6 +32,8 @@ pub enum Area {
     Curve
     /// The steps in the panel of a motion.
     Steps
+    /// The grid of the step pattern.
+    Pattern
     /// The strip above the note editor.
     NotesEdge
 }
@@ -84,6 +86,7 @@ pub enum Grab {
     Setting { id: u32, index: u32, strip: bool }
     Band { id: u32, band: u64 }
     Steps
+    Pattern
 }
 
 @derive(Copy, Eq)
@@ -132,7 +135,7 @@ pub struct Drag {
     pub heights: Map<u32, Height>
     pub notes_h: f64 = 0.0
     pub end: f64
-    /// The steps of a motion as drawn so far.
+    /// The steps of a motion or a pattern as drawn so far.
     pub steps: Vec<f64> = []
 }
 
