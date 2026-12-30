@@ -13,4 +13,6 @@ Package {
         Dep { name: "convolve", caps: [.Fs] },
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
     ]
+    // Real sounds for the level of the distortion.
+    test_deps: [Dep { name: "synth", caps: [.Fs] }]
 }

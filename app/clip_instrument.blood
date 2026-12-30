@@ -260,7 +260,7 @@ priv fn pads_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
 /// Whether a point is on the panel of a sampler or drum machine, which takes files and audio clips.
 priv fn on_sampler(m: Model, x: f64, y: f64) -> bool {
     let .Some(d) = m.dock else { return false }
-    if !d.instrument || m.notes_h() > 0.0 || x < 0.0 || y < m.h - STATUS_H - m.dock_h() || y >= m.h - STATUS_H { return false }
+    if !d.instrument || m.notes_h() > 0.0 || x < 0.0 || y < m.h - m.status_h() - m.dock_h() || y >= m.h - m.status_h() { return false }
     m.song.device(d.device) is .Some(dev) && (dev.kind == catalog.SAMPLER || dev.kind == catalog.DRUMS)
 }
 

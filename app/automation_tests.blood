@@ -15,7 +15,7 @@ priv fn draw_lane_desk(d: LaneDesk, mut v: ui.View<Msg>) {
     v.stack("desk", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: px(d.lane.h) }) { mut v =>
             v.stack("paper", ui.Box { w: px(PAPER_W), h: .Fill }) { mut v => draw_lane(mut v, d.lane) }
-            v.stack("side", ui.Box { w: px(HEADS_W), h: .Fill }) { mut v => draw_lane_head(mut v, d.lane) }
+            v.stack("side", ui.Box { w: px(HEADS_W), h: .Fill }) { mut v => draw_lane_head(mut v, d.lane, HEADS_W) }
         }
         draw_lane_menu(mut v, d.lane, 0.0, 0.0, PAPER_W + HEADS_W, DESK_H)
     }
