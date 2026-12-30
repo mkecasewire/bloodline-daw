@@ -20,6 +20,10 @@ node tools/serve.mjs   # then open http://localhost:4173
 
 Tests: `blood test engine/`, and after a build `node --test web/ tools/`.
 
+## Contribute
+
+See [AGENTS.md](AGENTS.md) for setup, checks and rules.
+
 ## License
 
 MIT
