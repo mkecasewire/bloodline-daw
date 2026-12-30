@@ -19,6 +19,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `fx/`, `synth/`, `stretch/` | pure Blood packages, not connected to the engine yet | effects, instruments, time and pitch |
 | `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
+| `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -68,10 +69,12 @@ bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
+bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
-the frames needed and writes only if both slices are long enough. It needs no handle and runs on the main thread.
+the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
+worker, like `bl_tempo`, which the page asks about every imported file.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip. Limits: 512 tracks, 16,384 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
@@ -95,6 +98,7 @@ app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
+app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
@@ -105,7 +109,8 @@ app_notice(h, text: [u8])                        a message from the host for the
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
 ```
 
-`app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed.
+`app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
+of a project that still has the default tempo sets the tempo, if one was recognised.
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples).

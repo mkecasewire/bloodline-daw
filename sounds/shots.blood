@@ -1,0 +1,332 @@
+/// The one-shots. Pitched ones are in C.
+namespace sounds
+
+@derive(Copy, Eq)
+priv enum Shot {
+    KickRound, KickPunch, KickDust, KickLong, KickHard, KickTight, KickRack
+    SnareCrisp, SnareFat, SnareDust, SnareCrack, SnareGated, SnareBrush
+    ClapRoom, ClapTight, ClapWide, Snap
+    HatClosed, HatTight, HatDust, HatPedal, HatOpen, HatSizzle, Ride
+    TomLow, TomMid, TomHigh, TomDrop
+    Rim, Shaker, Tambourine, CongaLow, CongaHigh, Woodblock, Clave, BellBlock, Triangle
+    BassSub, BassReese, BassRound, BassUpright, BassSquelch
+    StabMinor, StabOrgan, StabBrass, StabGlass, StabStrings
+    RiserNoise, RiserTone, RiserReverse
+    ImpactBoom, ImpactCrash, ImpactFall, ImpactMetal, ImpactHorn
+}
+
+priv const LOW_C: f32 = 36.0
+
+/// The sound at 48 kHz, before its level is set.
+priv fn build(shot: Shot, seed: u64) -> Bus {
+    match shot {
+        .KickRound => hit(seed, Drum { tone: 1.0, hz: 49.0, tone_ms: 520.0, sweep: 1.7, sweep_ms: 20.0, snap: 0.10 })
+        .KickPunch => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 54.0, tone_ms: 380.0, sweep: 2.4, sweep_ms: 13.0, snap: 0.22 })
+            b.drive(0.35, 0.4)
+            b
+        }
+        .KickDust => {
+            let b = hit(seed, Drum {
+                tone: 1.0, hz: 58.0, tone_ms: 300.0, sweep: 1.3, sweep_ms: 16.0
+                noise: 0.25, noise_ms: 60.0, mode: .LowPass, cut: 1400.0, snap: 0.12
+            })
+            b.drive(0.5, 0.6)
+            b.filter(.LowPass, 3800.0)
+            b
+        }
+        .KickLong => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 43.65, tone_ms: 1700.0, sweep: 1.9, sweep_ms: 17.0, snap: 0.12 })
+            b.drive(0.45, 0.5)
+            b
+        }
+        .KickHard => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 51.0, tone_ms: 430.0, sweep: 3.0, sweep_ms: 15.0, snap: 0.35 })
+            b.drive(1.0, 0.7)
+            b
+        }
+        .KickTight => {
+            let b = hit(seed, Drum { tone: 1.0, hz: 62.0, tone_ms: 210.0, sweep: 2.2, sweep_ms: 10.0, snap: 0.30 })
+            b.drive(0.3, 0.3)
+            b
+        }
+        .KickRack => rack(.Kick, 0.0, 0.1, seed)
+        .SnareCrisp => hit(seed, Drum {
+            tone: 0.55, hz: 188.0, tone_ms: 130.0, sweep: 0.5, sweep_ms: 8.0, ratio: 1.78, upper: 0.30
+            noise: 0.55, noise_ms: 230.0, mode: .HighPass, cut: 2100.0, snap: 0.35
+        })
+        .SnareFat => {
+            let b = hit(seed, Drum {
+                tone: 0.8, hz: 158.0, tone_ms: 210.0, sweep: 0.6, sweep_ms: 10.0, ratio: 1.62, upper: 0.32
+                noise: 0.55, noise_ms: 330.0, mode: .HighPass, cut: 1200.0, snap: 0.25
+            })
+            b.drive(0.5, 0.5)
+            b
+        }
+        .SnareDust => {
+            let b = hit(seed, Drum {
+                tone: 0.45, hz: 176.0, tone_ms: 150.0, sweep: 0.4, sweep_ms: 9.0, ratio: 1.7, upper: 0.25
+                noise: 1.8, noise_ms: 210.0, mode: .BandPass, cut: 2300.0, q: 0.6, snap: 0.2
+            })
+            b.drive(0.7, 0.7)
+            b.filter(.LowPass, 6800.0)
+            b
+        }
+        .SnareCrack => {
+            let b = hit(seed, Drum {
+                tone: 0.7, hz: 214.0, tone_ms: 100.0, sweep: 0.8, sweep_ms: 6.0, ratio: 1.86, upper: 0.4
+                noise: 0.5, noise_ms: 170.0, mode: .HighPass, cut: 2600.0, snap: 0.55
+            })
+            b.drive(0.6, 0.3)
+            b
+        }
+        .SnareGated => {
+            let b = Bus.shot(0.9)
+            b.drum(0, Drum {
+                tone: 0.7, hz: 170.0, tone_ms: 180.0, sweep: 0.6, sweep_ms: 9.0, ratio: 1.6, upper: 0.3
+                noise: 0.6, noise_ms: 260.0, mode: .HighPass, cut: 1500.0, snap: 0.3, wide: 0.6
+            }, 1.0, seed)
+            b.reverb(2.2, 0.25, 1.3)
+            // The room is cut off instead of dying away.
+            let gated = Bus.shot(0.4)
+            gated.mix(b, 0, 1.0, 0.0, 16_300)
+            gated
+        }
+        .SnareBrush => hit(seed, Drum {
+            tone: 0.12, hz: 190.0, tone_ms: 90.0
+            noise: 1.0, noise_ms: 300.0, noise_attack_ms: 14.0, mode: .BandPass, cut: 3400.0, q: 0.5
+        })
+        .ClapRoom => {
+            let b = Bus.shot(1.2)
+            b.drum(0, Drum { noise: 1.0, noise_ms: 170.0, mode: .BandPass, cut: 1350.0, q: 1.2, bursts: 3, wide: 0.3 }, 1.0, seed)
+            b.reverb(0.7, 0.4, 0.5)
+            b
+        }
+        .ClapTight => hit(seed, Drum { noise: 1.0, noise_ms: 95.0, mode: .BandPass, cut: 1750.0, q: 1.0, bursts: 2 })
+        .ClapWide => {
+            let b = Bus.shot(0.8)
+            b.drum(0, Drum { noise: 1.0, noise_ms: 230.0, mode: .BandPass, cut: 1150.0, q: 0.9, bursts: 4, wide: 1.0 }, 1.0, seed)
+            b.drum(180, Drum { noise: 0.3, noise_ms: 200.0, mode: .HighPass, cut: 5000.0, bursts: 3, wide: 1.0 }, 1.0, seed + 1)
+            b
+        }
+        .Snap => {
+            let b = Bus.shot(0.8)
+            b.drum(0, Drum {
+                tone: 0.25, hz: 1650.0, tone_ms: 35.0, sweep: 0.3, sweep_ms: 6.0
+                noise: 1.0, noise_ms: 60.0, mode: .BandPass, cut: 2500.0, q: 2.2, bursts: 1
+            }, 1.0, seed)
+            b.reverb(0.4, 0.3, 0.25)
+            b
+        }
+        .HatClosed => hit(seed, Drum { metal: 0.6, metal_hz: 415.0, metal_ms: 75.0, metal_cut: 7200.0, noise: 0.3, noise_ms: 65.0, cut: 8000.0 })
+        .HatTight => hit(seed, Drum { metal: 0.4, metal_hz: 520.0, metal_ms: 38.0, metal_cut: 8600.0, noise: 0.5, noise_ms: 34.0, cut: 9000.0 })
+        .HatDust => {
+            let b = hit(seed, Drum { metal: 0.45, metal_hz: 350.0, metal_ms: 85.0, metal_cut: 5200.0, noise: 0.5, noise_ms: 70.0, cut: 5000.0 })
+            b.filter(.LowPass, 9000.0)
+            b
+        }
+        .HatPedal => hit(seed, Drum {
+            metal: 0.5, metal_hz: 380.0, metal_ms: 60.0, metal_cut: 5600.0, noise: 0.4, noise_ms: 90.0, noise_attack_ms: 6.0, cut: 6000.0
+        })
+        .HatOpen => hit(seed, Drum {
+            metal: 0.6, metal_hz: 415.0, metal_ms: 420.0, metal_cut: 7000.0, noise: 0.3, noise_ms: 380.0, cut: 7600.0, wide: 0.5
+        })
+        .HatSizzle => hit(seed, Drum {
+            metal: 0.35, metal_hz: 455.0, metal_ms: 900.0, metal_cut: 7800.0, noise: 0.45, noise_ms: 820.0, noise_attack_ms: 3.0, cut: 8800.0, wide: 0.8
+        })
+        .Ride => hit(seed, Drum {
+            tone: 0.10, hz: 2960.0, tone_ms: 480.0, ratio: 1.47, upper: 0.08
+            metal: 0.35, metal_hz: 610.0, metal_ms: 1500.0, metal_cut: 5200.0, noise: 0.10, noise_ms: 700.0, cut: 9000.0, snap: 0.15, wide: 0.5
+        })
+        .TomLow => tom(seed, 82.0, 520.0)
+        .TomMid => tom(seed, 118.0, 430.0)
+        .TomHigh => tom(seed, 168.0, 350.0)
+        .TomDrop => hit(seed, Drum { tone: 1.0, hz: 70.0, tone_ms: 560.0, sweep: 2.0, sweep_ms: 95.0, ratio: 2.0, upper: 0.12, snap: 0.1 })
+        .Rim => rack(.Rim, 0.0, 0.7, seed)
+        .Shaker => hit(seed, Drum { noise: 1.0, noise_ms: 85.0, noise_attack_ms: 22.0, mode: .BandPass, cut: 7200.0, q: 0.9 })
+        .Tambourine => {
+            let b = Bus.shot(0.7)
+            let jingle = Drum { metal: 0.4, metal_hz: 980.0, metal_ms: 190.0, metal_cut: 8200.0, noise: 0.35, noise_ms: 120.0, cut: 9000.0, wide: 0.6 }
+            b.drum(0, jingle, 1.0, seed)
+            b.drum(900, jingle, 0.5, seed + 1)
+            b
+        }
+        .CongaLow => hit(seed, Drum { tone: 1.0, hz: 176.0, tone_ms: 260.0, sweep: 0.25, sweep_ms: 14.0, ratio: 1.59, upper: 0.25, snap: 0.18 })
+        .CongaHigh => hit(seed, Drum { tone: 1.0, hz: 292.0, tone_ms: 170.0, sweep: 0.2, sweep_ms: 10.0, ratio: 1.59, upper: 0.35, snap: 0.3 })
+        .Woodblock => hit(seed, Drum { tone: 1.0, hz: 870.0, tone_ms: 85.0, sweep: 0.08, sweep_ms: 5.0, ratio: 2.42, upper: 0.35, snap: 0.2 })
+        .Clave => hit(seed, Drum { tone: 1.0, hz: 2480.0, tone_ms: 70.0, ratio: 1.51, upper: 0.12, snap: 0.06 })
+        .BellBlock => hit(seed, Drum { tone: 0.8, hz: 587.0, tone_ms: 260.0, ratio: 1.506, upper: 0.7, snap: 0.15, noise: 0.05, noise_ms: 40.0 })
+        .Triangle => {
+            let b = hit(seed, Drum { tone: 0.6, hz: 4250.0, tone_ms: 1100.0, ratio: 1.72, upper: 0.5, snap: 0.05 })
+            b.drum(0, Drum { tone: 0.35, hz: 6020.0, tone_ms: 800.0, ratio: 1.34, upper: 0.3 }, 1.0, seed)
+            b
+        }
+        .BassSub => played(1.0, .Sub(0.35, 0.3, 0.0), LOW_C, seed)
+        .BassReese => played(1.3, .Reese(GROWL), LOW_C, seed)
+        .BassRound => played(0.55, .Saw(ROUND), LOW_C, seed)
+        .BassUpright => {
+            let b = played(1.1, UPRIGHT, LOW_C, seed)
+            b.filter(.LowPass, 1500.0)
+            b
+        }
+        .BassSquelch => played(0.5, .Saw(SQUELCH), LOW_C, seed)
+        .StabMinor => chord(0.16, .Saw(STAB), [48.0, 58.0, 63.0, 67.0, 74.0], 0.0, 0.8, seed)
+        .StabOrgan => chord(0.2, .Fm(Fm { algo: .Additive4, tight: 0.3, warm: 0.2 }), [48.0, 60.0, 63.0, 67.0, 70.0], 0.0, 0.5, seed)
+        .StabBrass => chord(0.38, .Saw(BRASS), [48.0, 55.0, 60.0, 63.0, 67.0], 0.0, 0.9, seed)
+        .StabGlass => chord(0.5, .Fm(GLASS), [60.0, 67.0, 70.0, 74.0, 79.0], 240.0, 2.2, seed)
+        .StabStrings => chord(0.7, .Saw(STRINGS), [48.0, 55.0, 63.0, 67.0, 72.0], 0.0, 1.4, seed)
+        .RiserNoise => {
+            let b = Bus.shot(4.0)
+            b.riser(0.9, seed)
+            b
+        }
+        .RiserTone => {
+            let b = Bus.shot(4.0)
+            let osc = audio.UnisonSupersaw.new(seed)
+            let ladder_l = audio.LadderFilter.new(300.0, 0.3, 1.3)
+            let ladder_r = ladder_l
+            for i in 0..b.frames {
+                let u = i.to_f32() / b.frames.to_f32()
+                if i % 64 == 0 {
+                    ladder_l.set_params_smooth(260.0 * audio.fast_exp2(5.0 * u), 0.35, 1.4, 64)
+                    ladder_r.set_params_smooth(260.0 * audio.fast_exp2(5.0 * u), 0.35, 1.4, 64)
+                }
+                // Up two octaves, with a flutter that speeds up.
+                let (l, r) = osc.step(audio.midi_to_hz(48.0 + 24.0 * u * u), 10.0 + 25.0 * u, 0.9)
+                let flutter = 0.7 + 0.3 * audio.fast_sin01(audio.wrap01(u * u * 40.0))
+                let g = u * std.f32.sqrt(u) * flutter * std.num.min((b.frames - i).to_f32() / 480.0, 1.0)
+                b.add(i, ladder_l.step(l) * g, ladder_r.step(r) * g)
+            }
+            b
+        }
+        .RiserReverse => {
+            let b = build(.ImpactCrash, seed)
+            b.trim()
+            b.reverse()
+            b
+        }
+        .ImpactBoom => {
+            let b = Bus.shot(5.0)
+            let drum = audio.CinemaDrum.new()
+            drum.trigger(43.65, 1.0, 1300.0, 0.6, 0.45, 0.4, seed, audio.SubPhaseLock {})
+            for i in 0..b.frames {
+                let (l, r, _, _) = drum.step(i % 64 == 0)
+                b.add(i, l, r)
+            }
+            b.reverb(2.6, 0.7, 0.6)
+            b
+        }
+        .ImpactCrash => {
+            let b = Bus.shot(3.6)
+            b.drum(0, Drum {
+                metal: 0.35, metal_hz: 470.0, metal_ms: 2300.0, metal_cut: 3600.0
+                noise: 0.6, noise_ms: 1900.0, noise_attack_ms: 1.0, cut: 4200.0, wide: 1.0, snap: 0.3
+            }, 1.0, seed)
+            b.drum(0, Drum { metal: 0.25, metal_hz: 731.0, metal_ms: 1500.0, metal_cut: 5000.0 }, 1.0, seed + 1)
+            b.reverb(1.6, 0.2, 0.3)
+            b
+        }
+        .ImpactFall => {
+            let b = Bus.shot(3.0)
+            b.riser(0.7, seed)
+            b.reverse()
+            let hit = build(.KickLong, seed)
+            b.mix(hit, 0, b.peak() * 1.4, 0.0, hit.frames)
+            b
+        }
+        .ImpactMetal => {
+            let b = Bus.shot(5.0)
+            for k in 0..3u64 {
+                let m = modal(.Bell, [87.0f32, 131.0, 207.0][k], 0.3, 0.6, seed + k)
+                b.mix(m, 0, 1.0, [-0.4f32, 0.4, 0.0][k], m.frames)
+            }
+            b.drum(0, Drum { tone: 0.5, hz: 55.0, tone_ms: 500.0, sweep: 1.5, sweep_ms: 25.0, snap: 0.3 }, 0.4, seed)
+            b.reverb(2.4, 0.4, 0.5)
+            b
+        }
+        .ImpactHorn => {
+            let b = Bus.shot(5.0)
+            let horn = audio.BraamHorn.new()
+            horn.trigger(audio.midi_to_hz(LOW_C + 12.0), 1.0, 62_000, 90.0, 0.5, 0.0, 0.4)
+            for i in 0..b.frames {
+                if i % 64 == 0 { horn.update_quantum() }
+                let (l, r, _, _) = horn.step()
+                b.add(i, l, r)
+            }
+            b.reverb(2.4, 0.5, 0.5)
+            b
+        }
+    }
+}
+
+// The pitched sounds the loops share with the one-shots.
+priv const ROUND: Saw = Saw { detune: 0.0, sub: 0.25, cut: 230.0, open: 2.4, open_ms: 260.0, res: 0.15, drive: 1.6, release_ms: 90.0 }
+priv const SQUELCH: Saw = Saw { detune: 0.0, sub: 0.12, cut: 230.0, open: 3.6, open_ms: 420.0, res: 0.78, drive: 2.0, release_ms: 80.0 }
+priv const STAB: Saw = Saw { detune: 14.0, cut: 500.0, open: 3.0, open_ms: 330.0, res: 0.25, drive: 1.4, attack_ms: 2.0, release_ms: 260.0 }
+priv const BRASS: Saw = Saw { detune: 9.0, cut: 420.0, open: 3.2, open_ms: 900.0, res: 0.12, drive: 1.7, attack_ms: 18.0, release_ms: 240.0 }
+priv const STRINGS: Saw = Saw { detune: 18.0, width: 0.9, cut: 1500.0, open: 0.9, open_ms: 1500.0, res: 0.08, attack_ms: 70.0, release_ms: 700.0 }
+priv const GLASS: Fm = Fm { algo: .ThreeToOne, bright: 0.35, tight: 0.1, warm: 0.2, decay: 2.5, release_ms: 260.0 }
+priv const UPRIGHT: Voice = .Pluck(0.42, 0.24, 0.22)
+priv const GROWL: audio.ReeseTone = audio.ReeseTone { cutoff_hz: 1100.0, resonance: 0.25, grit: 0.6, detune_cents: 16.0, sub_mix: 0.4, reese_mix: 1.3 }
+
+priv fn hit(seed: u64, d: Drum) -> Bus {
+    let longest = std.num.max(std.num.max(d.tone_ms, d.noise_ms), d.metal_ms).to_f64()
+    let b = Bus.shot(longest * 0.0014 + 0.1)
+    b.drum(0, d, 1.0, seed)
+    b
+}
+
+priv fn tom(seed: u64, hz: f32, ms: f32) -> Bus {
+    hit(seed, Drum {
+        tone: 1.0, hz, tone_ms: ms, sweep: 0.55, sweep_ms: 38.0, ratio: 1.59, upper: 0.22
+        noise: 0.16, noise_ms: 90.0, mode: .BandPass, cut: 1900.0, snap: 0.16
+    })
+}
+
+/// A hit from the drum rack in `audio`.
+priv fn rack(role: audio.PadRole, tight: f32, bright: f32, seed: u64) -> Bus {
+    let b = Bus.shot(0.6)
+    let r = audio.HybridDrumRack.new()
+    r.trigger(role, [], [], 1.0, 0.0, .Some(0.0), tight, 0.5, bright, 0.0, seed)
+    for i in 0..b.frames {
+        let (l, r2, _, _, _, _) = r.step([], i % 64 == 0)
+        b.add(i, l, r2)
+    }
+    b
+}
+
+priv fn modal(material: audio.ModalMaterial, hz: f32, tight: f32, bright: f32, seed: u64) -> Bus {
+    let b = Bus.shot(5.0)
+    let v = audio.ModalVoice.new()
+    v.trigger(material, hz, 1.0, 0.0, tight, bright, seed)
+    for i in 0..b.frames {
+        let (l, r) = v.step(i % 64 == 0)
+        b.add(i, l, r)
+    }
+    b
+}
+
+priv fn played(seconds: f64, voice: Voice, midi: f32, seed: u64) -> Bus {
+    let b = Bus.shot(seconds + 1.2)
+    b.note(0, (seconds * RATE).to_u64(), voice, midi, 0.9, 0.0, seed)
+    b
+}
+
+priv fn chord(seconds: f64, voice: Voice, notes: [f32; 5], strum: f64, room: f32, seed: u64) -> Bus {
+    let b = Bus.shot(seconds + 1.5 + room.to_f64())
+    for k in 0..5u64 {
+        b.note((k.to_f64() * strum).to_u64(), (seconds * RATE).to_u64(), voice, notes[k], 0.6, [0.0f32, -0.4, 0.4, -0.2, 0.2][k], seed + k)
+    }
+    b.reverb(room, 0.4, 0.3)
+    b
+}
+
+fn Bus.riser(mut b: Bus, bright: f32, seed: u64) {
+    let riser = audio.TensionRiser.new()
+    riser.trigger(b.frames, 1.0, bright, seed)
+    for i in 0..b.frames {
+        if i % 64 == 0 { riser.update_quantum() }
+        let (l, r) = riser.step()
+        b.add(i, l, r)
+    }
+}
