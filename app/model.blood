@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -206,6 +206,7 @@ pub enum Msg {
     ResetKnob { knob: Knob }
     Import
     Export
+    ExportAct { act: ExportAct }
     NewProject
     /// Starts a song from a template; see `on_template`.
     Template { msg: TemplateMsg }
@@ -397,6 +398,8 @@ pub struct Model {
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
     pub swap: Swap = Swap {}
+    /// The export dialog choices and progress.
+    pub export_ui: ExportState
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
@@ -417,7 +420,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
 }
 

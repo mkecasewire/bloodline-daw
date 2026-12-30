@@ -84,7 +84,7 @@ fade away at the end. Press **Space** again to pause.
 
 ## 5. Take it with you · 1 minute
 
-Click **Export WAV** at the top right. Open **Bloodline mix.wav** in your browser's downloads.
+Click **Export…** at the top right, then **Export**. Open **Bloodline mix.wav** in your browser's downloads.
 Keep that mix and your original loops together. The WAV contains the sound of the whole song.
 You can't reopen it as separate editable clips.
 

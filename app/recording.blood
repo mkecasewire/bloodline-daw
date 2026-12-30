@@ -240,7 +240,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .ToggleLoop | .LoopSelection => "change the loop"
         .MarkerHome => "move the playhead"
         .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
-        .Export | .MeasureFile => "export"
+        .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
         .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"

@@ -409,3 +409,43 @@ pub fn app_job_request(handle: u64, mut out: [u8]) -> u32 {
     }
     json.len().to_u32()
 }
+
+/// Tells the export dialog which compressed formats this browser can write: bit 0 Opus, bit 1 AAC.
+@export("app_export_formats")
+pub fn app_export_formats(handle: u64, mask: u32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_export_formats(mask)
+}
+
+/// Restores remembered export choices from JSON; false leaves the current choices untouched.
+@export("app_export_load")
+pub fn app_export_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.load_export_prefs(json)
+}
+
+/// Writes the current export settings and resolved range as JSON if `out` is long enough; returns the bytes needed.
+@export("app_export_settings")
+pub fn app_export_settings(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.export_settings_json()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
+@export("app_export_state")
+pub fn app_export_state(
+    handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8],
+) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
+    s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
+}
