@@ -294,7 +294,7 @@ test "the plan holds the lanes in seconds, after the notes" {
     for id in ids { assert s.set_lane_points(id, curve([(2.0, 0.5), (2.0, 1.0)])) }
     let whole = read_words(s, 0.0)
     assert whole[17] == 5.0 && whole[18] == 10.0 && whole[19] == 1.0
-    let end = whole.len() - 10
+    let end = whole.len() - 12
     let at = end - 20 - 20
     let .Some(last) = s.control_range(ids[4]) else { assert false; return }
     // Five tracks, then the main track; the devices are 6, 7, 8 and the limiter.
@@ -336,7 +336,7 @@ test "automation survives saving, and damaged automation is refused" {
     }
     // Files from before there was automation.
     let plain = saved_song()
-    let old = plain.replace("\"version\":17", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let old = plain.replace("\"version\":18", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     assert !old.contains("lanes")
     copy.load(std.bytes.of_str(old))?
     assert copy.save() == plain

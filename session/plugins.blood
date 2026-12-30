@@ -261,10 +261,7 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     }
     alone.tracks = [plain_track(c.track, TRACK, move effects)]
     for k in 0..rounds {
-        alone.clips.push(Clip {
-            id: 0, track: c.track, sample: x.sample, name: "", start: x.beats(s.p.bpm) * k.to_f64(), offset: x.offset, dur: x.dur
-            gain: x.gain, fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo
-        })
+        alone.clips.push(clip_of(x, c.track, x.beats(s.p.bpm) * k.to_f64()))
     }
     write_plan(alone, s.samples, s.lists, s.stretches, [], 1.0, true, Take {}, mut out)
 }

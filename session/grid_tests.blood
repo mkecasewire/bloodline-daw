@@ -170,7 +170,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":17", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":18", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -217,9 +217,9 @@ test "the plan holds the cells by track, and leaves out those of a track being r
     assert s.set_cell_stop(4, 3)
     let words = read_words(s, 0.0)
     assert words[19] == 2.0 && words[13] != before[13]
-    assert words[words.len() - 20..] == [
-        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0,
-        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    assert words[words.len() - 24..] == [
+        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0,
+        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
     ]
     // A row's name is not sound, so nothing new is sent.
     assert s.rename_row(4, "Outro") && read_words(s, words[13])[14] == 0.0 && read_words(s, words[13])[19] == 0.0
@@ -238,7 +238,7 @@ priv fn cell_text(s: Session, row: u32, track: u32) -> str {
 test "a cell holds notes, which are edited, copied, moved and taken back like those of the song" {
     let s = grid_fixture()
     let id = s.set_cell_notes(4, 1, " ", 4.0, []) ?? 0
-    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Notes" && x.is_notes() && x.beats(60.0) == 4.0
+    assert s.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.name == "Notes" && s.has_notes(x) && x.beats(60.0) == 4.0
     assert s.set_clip_notes(id, [beat_note(0.0, 1.0, 60), beat_note(3.0, 2.0, 64)])
     assert s.copy_cell(4, 1, 5, 2) && s.move_cell(4, 1, 5, 1)
     // The copy keeps its notes when the first cell changes.
@@ -267,21 +267,21 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     let words = read_words(s, 0.0)
     assert words[16] == 0.0 && words[19] == 2.0
     // One note begins in the window, which cuts its end. Then the cells.
-    assert words[words.len() - 24..] == [
+    assert words[words.len() - 28..] == [
         2.5, 3.0, 64.0, 0.5
-        1.0, 5.0, id.to_f64(), 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0
-        0.0, 4.0, clip.to_f64(), 1.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0
+        1.0, 5.0, id.to_f64(), 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0
+        0.0, 4.0, clip.to_f64(), 1.0, 0.0, 8.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0
     ]
     let text = s.save()
     let other = Session.new()
     other.load(std.bytes.of_str(text))?
     assert other.save() == text && cell_text(other, 5, 2) == cell_text(s, 5, 2)
-    for (from, to) in [("\"tempo\":60.0", "\"tempo\":0.0"), ("\"tempo\":60.0", "\"tempo\":61.0"), ("\"tempo\":0.0", "\"tempo\":60.0")] {
+    for (from, to) in [("\"tempo\":60.0", "\"tempo\":0.0"), ("\"tempo\":60.0", "\"tempo\":61.0"), ("\"tempo\":0.0", "\"tempo\":19.0"), ("\"pitch\":0.0", "\"pitch\":25.0")] {
         assert text.contains(from) && load_reason(mut other, text.replace(from, to)) == "invalid cell tempo" && other.save() == text
     }
     // A file from before cells could hold notes.
     let old = saved_grid()
-    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0}}", "}}").replace("\"version\":17", "\"version\":10")))?
+    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0,\"pitch\":0.0}}", "}}").replace("\"version\":18", "\"version\":10")))?
     assert other.save() == old
     // The song and a cell share one budget.
     let many = [beat_note(i.to_f64() * 0.01, 0.005, 60) for i in 0..MAX_NOTES / 2]

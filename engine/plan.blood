@@ -35,7 +35,7 @@ priv const SEND_WORDS: u64 = 4
 priv const CLIP_WORDS: u64 = 9
 priv const NOTE_WORDS: u64 = 4
 priv const DEVICE_WORDS: u64 = 6
-priv const CELL_WORDS: u64 = 10
+priv const CELL_WORDS: u64 = 12
 priv const MAX_TRACKS: u64 = 256
 /// 64 rows of them.
 priv const MAX_CELLS: u64 = 16_384
