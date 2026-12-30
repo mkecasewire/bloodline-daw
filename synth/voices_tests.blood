@@ -12,7 +12,7 @@ priv fn one_singer(rate: f64) -> Instrument {
 }
 
 // Every formant of the table is a peak of the spectrum close to where Peterson and Barney measured it.
-test "each vowel has the formants that were published for men, women and children" {
+test "each vowel has the formants that were published for men, women and children" (seed: u64) {
     let table: [[[f64; 3]; 5]; 3] = [
         [[730.0, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [270.0, 2290.0, 3010.0], [570.0, 840.0, 2410.0], [300.0, 870.0, 2240.0]]
         [[850.0, 1220.0, 2810.0], [610.0, 2330.0, 2990.0], [310.0, 2790.0, 3310.0], [590.0, 920.0, 2710.0], [370.0, 950.0, 2670.0]]
@@ -21,6 +21,8 @@ test "each vowel has the formants that were published for men, women and childre
     // A deep key, so that a harmonic lies near every place.
     let f0 = hertz(19.0)
     for (rate, frames) in [(44_100.0f64, 36_000u64), (48_000.0, 39_184), (96_000.0, 78_367)] { for size in 0..3u64 { for vowel in 0..5u64 {
+        // Eight parts, because it takes long.
+        if (5 * size + vowel + rate.to_u64() / 1000) % 8 != seed { continue }
         let i = one_singer(rate)
         set_all(mut i, [(catalog.VOICES_VOWEL, vowel.to_f64()), (catalog.VOICES_SIZE, 1.0 + size.to_f64())])
         assert i.note_on(19, 1.0)
