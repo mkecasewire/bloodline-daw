@@ -3,8 +3,8 @@ namespace app;
 
 // Modifier bits of the host.
 pub const CTRL: u32 = 1
-priv const SHIFT: u32 = 2
-priv const ALT: u32 = 4
+pub const SHIFT: u32 = 2
+pub const ALT: u32 = 4
 
 // Key codes of the host for keys without a character.
 priv const HOME: f64 = 63273.0

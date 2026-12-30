@@ -131,7 +131,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   track. The plan then leaves out the loop and that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
   both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 10, and versions 1 to 9 still open. The number must rise with every new stored field, because
+- Saved files have version 12, and earlier versions still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -194,6 +194,15 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars; moving clips does not.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
+
+## Named parts of a song in `session`
+
+- `Project.markers` holds where the parts begin, in order, at most 1,000 and one to a beat. A marker has an id from the
+  sequence of the tracks and clips, a beat, a name and a track colour. A part lasts until the next marker.
+- `add_marker`, `rename_marker`, `move_marker`, `set_marker_colour` and `delete_marker` are one undo step each. `ripple` moves
+  markers with the bars: removed time takes its markers along and repeated time brings copies. Moving clips does not.
+- `app/parts.blood` draws the names on the ruler, where they take the place of the numbers under them, and holds their menus
+  and commands. The interface says "part", because "start marker" already means something else.
 
 ## Stretched clips in `session`
 

@@ -141,10 +141,10 @@ pub fn Model.lowest(m: Model) -> f64 {
     std.f64.ceil(std.f64.max(0.0, content - m.lanes_h()))
 }
 
-/// Where the song, the loop, the start marker and the playhead have all ended.
+/// Where the song, the loop, the start marker, the playhead and the parts have all ended.
 pub fn Model.end(m: Model) -> f64 {
     let p = m.song.project()
-    std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(m.marker, m.playhead()))
+    std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(std.f64.max(m.marker, m.playhead()), m.last_part()))
 }
 
 /// Beats between grid lines; 0 when the grid is off.
