@@ -19,12 +19,11 @@ test.beforeEach(async ({ page, browserName }) => {
       IDBObjectStore.prototype.put = function (value, key) {
         const request = put.call(this, value, key)
         used += [value].flat().reduce((sum, data) => sum + (data.byteLength ?? 0), 0)
-        if (used > limit) {
+        if (used > limit && !this.transaction.error) {
           const error = { value: new DOMException('full', 'QuotaExceededError') }
           Object.defineProperty(request, 'error', error)
           Object.defineProperty(this.transaction, 'error', error)
-          this.transaction.abort()
-          this.transaction.commit = () => {}
+          queueMicrotask(() => this.transaction.abort())
         }
         return request
       }
@@ -56,7 +55,7 @@ test('a project that does not fit leaves the last one complete, with all its sam
   const result = await page.evaluate(async () => {
     // Random, so that no browser can store it in less.
     const noise = Array.from(bl.noise(2 ** 22), (value) => String.fromCharCode(97 + ((value + 0.5) * 26) % 26)).join('')
-    const saved = await bl.store.saveProject(bl.json({ name: 'too big', samples: [{ id: 2 }], noise: noise + noise + noise }))
+    const saved = await bl.store.saveProject(bl.project('too big', [2], { noise: noise + noise + noise }))
     return { saved, reports: bl.reports }
   })
   expect(result).toEqual({ saved: false, reports: [expect.stringMatching(/could not be saved: .*no storage space left/)] })

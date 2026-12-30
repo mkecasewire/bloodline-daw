@@ -1,0 +1,2 @@
+/// Finds how recordings of the same moment, or the same music, fit together in time.
+namespace align

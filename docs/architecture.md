@@ -16,10 +16,14 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 |---|---|---|
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
-| `fx/`, `synth/`, `stretch/` | pure Blood packages, not connected to the engine yet | effects, instruments, time and pitch |
+| `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
+| `stretch/` | pure Blood package | tempo of a recording, time and pitch |
+| `fx/`, `synth/` | pure Blood packages, not connected to the engine yet | effects and instruments |
 | `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
+| `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
+| `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -79,12 +83,17 @@ bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
+bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
 the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
 worker, like `bl_tempo`, which the page asks about every imported file.
+
+`bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
+and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
+hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
@@ -117,17 +126,44 @@ app_load(h, json: [u8]) -> bool                  false leaves the project untouc
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_notice(h, text: [u8])                        a message from the host for the status bar
-app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
+app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctrl+wheel zoom, Alt+wheel over the track headers for their height; true if handled
+app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
+app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
+app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
+app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
+app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
-`6` load the demo project, `7` start a new project (the host clears stored samples).
+`6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
+choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
+[design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
+up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
+
+Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
+asks for a frame at a time through the header of `step_surface`.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## Importing an Ableton Live set
+
+1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
+   loop, tracks and arrangement clips from it, and lists in words what it leaves out.
+2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
+   those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
+3. Our clips play at their own speed, so warping and transposing are done once, during the import. A *source* is one file at
+   one map of time and pitch; each becomes a sample, made by `bl_warp` in `web/warp-worker.js` unless its map is empty. A
+   later change of tempo does not stretch these clips again.
+4. `app_live_build` replaces the project through `Session.arrange` and shows the list of what was left out.
+
+A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
+Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
 
 ## Host glue
 

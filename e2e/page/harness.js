@@ -215,16 +215,17 @@ const bl = {
   running: () => until(() => audio.running() && nodes.length > 0),
 
   /** A saved project that lists these samples. */
-  project: (name, ids) => json({ name, samples: ids.map((id) => ({ id })) }),
+  project: (name, ids, more) =>
+    json({ project: { name, bpm: 120, tracks: [], clips: [] }, samples: ids.map((id) => ({ id })), ...more }),
 
   /** The saved project, or null, with the ids of the samples it lists but storage does not have. */
   async onDisk() {
     const bytes = await store.project()
     if (!bytes) return null
-    const { name, samples } = JSON.parse(new TextDecoder().decode(bytes))
+    const { project, samples } = JSON.parse(new TextDecoder().decode(bytes))
     const lost = []
     for (const { id } of samples) if (!(await store.sample(id))) lost.push(id)
-    return { name, ids: samples.map(({ id }) => id), lost }
+    return { name: project.name, ids: samples.map(({ id }) => id), lost }
   },
 
   /** Starts recording the newest engine node. Everything up to the next `heard` counts. */

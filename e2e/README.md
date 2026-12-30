@@ -42,5 +42,7 @@ npm --prefix e2e test -- --project=firefox tests/storage
 - **Playwright's WebKit is not Safari.** It shares Safari's page engine, but on Linux it decodes audio with GStreamer and
   has its own audio output and storage limits. Try decoding, interruptions and storage in Safari on a Mac and an iPhone.
 - **Simulated:** full storage in WebKit, which has no setting for it, and an interruption such as a phone call in all three.
-- **Not covered:** real sound cards and their dropouts, changing the output device, and `web/main.js`, which cannot start
-  until the interface is in the repository.
+- **Not covered:** real sound cards and their dropouts, changing the output device, and the interface: these tests use
+  the modules without `web/main.js`.
+- **Skipped, because it does not work:** saving an edit while the page closes (all three), and sound without a hold-up
+  during an export (WebKit).
