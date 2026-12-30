@@ -4,6 +4,8 @@ A free, open source digital audio workstation (DAW) that runs in the browser, wr
 [Blood](https://github.com/anomalyco/blood). Record, write notes, launch loops, mix with effects and export a finished
 song. Your songs and recordings stay on your computer: nothing is uploaded.
 
+**[Try Bloodline in your browser](https://mkecasewire.github.io/bloodline-daw/)** · nothing to install, no account
+
 ![The demo song in the arrangement. Files are on the left, clips in the middle and the tracks with their volume on the right.](docs/images/arrangement.png)
 
 Bloodline is in early development. [Save a copy](#save-your-work) of every song you care about.
@@ -27,7 +29,12 @@ Bloodline is in early development. [Save a copy](#save-your-work) of every song 
 
 ## Run Bloodline
 
-There is no hosted version yet, so you build Bloodline once and open it from your own computer.
+Open **<https://mkecasewire.github.io/bloodline-daw/>** in a current desktop version of Chrome, Edge or Firefox. Songs belong to the
+address and the browser in which you made them, so always open the same one. A page may only make sound after you click it.
+
+### Run it on your own computer
+
+You need this to change the code, and for now also to use [VST3 plugins](#vst3-plugins): their companion does not accept the website yet.
 
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
@@ -51,9 +58,6 @@ There is no hosted version yet, so you build Bloodline once and open it from you
    ```
 
 To update later, run `git pull` and `node tools/build.mjs` again, then reload the page.
-
-Use a current desktop version of Chrome, Edge or Firefox. Songs belong to the address and the browser in which you made them, so always
-open the same one. A page may only make sound after you click it.
 
 ## Your first song
 
