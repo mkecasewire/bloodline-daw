@@ -96,6 +96,7 @@ priv fn check_later_sounds(start: u32, end: u32) {
 test "the new bass sounds are as loud as the others and end" { check_later_sounds(35, 41) }
 test "the new leads are as loud as the others and end" { check_later_sounds(41, 46) }
 test "the new keys and plucks are as loud as the others and end" { check_later_sounds(46, 53) }
-test "the new pads, strings and brass are as loud as the others and end" { check_later_sounds(53, 60) }
+test "the new pads are as loud as the others and end" { check_later_sounds(53, 57) }
+test "the new strings and brass are as loud as the others and end" { check_later_sounds(57, 60) }
 test "the new bells and voices are as loud as the others and end" { check_later_sounds(60, 67) }
 test "the new moving sounds and effects are as loud as the others and end" { check_later_sounds(67, catalog.preset_count(WAVETABLE)) }
