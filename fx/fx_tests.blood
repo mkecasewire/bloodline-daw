@@ -115,6 +115,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
+        catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -154,6 +155,7 @@ test "the kinds and their parameters keep their numbers" {
         "19 Room: Pre-delay ms, Length %, Fade-out %, Low cut Hz, High cut Hz, Match level, Dry %, Wet %, Response",
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
+        "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO division, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -170,7 +172,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 22, std.u32.MAX] {
+    for unknown in [0u32, 23, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
