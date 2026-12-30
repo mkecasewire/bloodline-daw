@@ -7,6 +7,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
+import { createControls } from './controls.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -860,6 +861,13 @@ function sendCompanion({ state, count = 0, text = '' }) {
   if (!ui) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
+  ui.wake()
+}
+
+function sendControllers(state, text = '') {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_controllers(handle, state, ptr, length))
   ui.wake()
 }
 

@@ -475,6 +475,11 @@ export function createControls({
         emitState()
         return
       }
+      if (input.id === output.id) {
+        error = 'Each surface needs its own MIDI input and output.'
+        emitState()
+        return
+      }
       saved = { ...saved, surfaces: [{ input: input.id, output: output.id }] }
       save()
       error = ''
