@@ -10,7 +10,7 @@ pub const MAX_MOTIONS: u64 = 512
 pub struct Motion {
     /// As in `Lane.param`.
     pub param: u32
-    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound.
+    /// 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn.
     pub shape: u32
     /// The length of one round, counted from the start of the song. Random holds each of its values this long.
     pub beats: f64
@@ -20,6 +20,9 @@ pub struct Motion {
     pub seed: u32 = 0
     /// The values of the steps, from -1 to 1. Another shape keeps them for later.
     pub steps: Vec<f64> = []
+    /// The points of a drawn shape: a place in the round from 0 to 1, a value from -1 to 1, and so on, with straight lines
+    /// between them.
+    pub points: Vec<f64> = []
     /// The track it follows, otherwise 0. A device on that very track hears it before its effects, anything else after.
     pub track: u32 = 0
     /// How fast it goes after a louder and a quieter sound, in seconds.
@@ -29,12 +32,13 @@ pub struct Motion {
 
 /// The values of its shape, for `catalog.swing` and the plan.
 pub fn Motion.values(m: Motion) -> Vec<f64> {
-    match m.shape { catalog.STEPS => m.steps.clone(), catalog.FOLLOW => [m.attack, m.release], _ => [] }
+    match m.shape { catalog.STEPS => m.steps.clone(), catalog.FOLLOW => [m.attack, m.release], catalog.DRAWN => m.points.clone(), _ => [] }
 }
 
 // Whether every value is in range, also those that wait for another shape.
 fn Motion.is_whole(m: Motion) -> bool {
     catalog.is_motion(m.shape, m.beats, m.depth, m.values()) && (m.steps.is_empty() || catalog.is_motion(catalog.STEPS, m.beats, 0.0, m.steps))
+        && (m.points.is_empty() || catalog.is_motion(catalog.DRAWN, m.beats, 0.0, m.points))
         && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0)
 }
 
@@ -52,16 +56,17 @@ priv fn motion_in(all: Vec<Motion>, param: u32) -> Option<view Motion> {
 }
 
 /// Has a control move by itself, or changes how. `param` is taken from the control; all numbers are clamped.
-/// False for an unknown control or shape, a number that is not finite, no steps for that shape or more than 32, a track
-/// that is not among `follow_choices`, beyond `MAX_MOTIONS`, and for a device on a frozen track.
+/// False for an unknown control or shape, a number that is not finite, no steps for that shape or more than 32, points
+/// that are not in order or more than 32, a track that is not among `follow_choices`, beyond `MAX_MOTIONS`, and for a device on a frozen track.
 pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
     if limits_of(s.p, id).is_none() || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
-    if !motion.steps.all({ x => x.is_finite() }) { return false }
+    if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
     if follows && !has(s.follow_choices(id), motion.track) { return false }
     let x = Motion {
         param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, if follows { -1.0 } else { 0.0 }, 1.0)
-        steps: [std.f64.clamp(y, -1.0, 1.0) for y in motion.steps], track: if follows { motion.track } else { 0 }
+        steps: [std.f64.clamp(y, -1.0, 1.0) for y in motion.steps]
+        points: [std.f64.clamp(motion.points[i], if i % 2 == 0 { 0.0 } else { -1.0 }, 1.0) for i in 0..motion.points.len()], track: if follows { motion.track } else { 0 }
         attack: std.f64.clamp(motion.attack, 0.0, catalog.MAX_ATTACK), release: std.f64.clamp(motion.release, 0.0, catalog.MAX_RELEASE), ..motion.clone()
     }
     x.is_whole() && change_motion(mut s, id, .Some(x))

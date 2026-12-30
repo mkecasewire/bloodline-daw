@@ -57,7 +57,7 @@ test "motions survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[],\"track\":0,\"attack\":0.01,\"release\":0.2}"
+    let row = "{\"param\":5,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[],\"points\":[],\"track\":0,\"attack\":0.01,\"release\":0.2}"
     for (to, reason) in [
         ("{\"param\":6,\"shape\":1,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
         ("{\"param\":5,\"shape\":9,\"beats\":4.0,\"depth\":0.25,\"seed\":0,\"steps\":[]}", "invalid motion of a setting"),
@@ -67,6 +67,13 @@ test "motions survive saving, and damaged ones are refused" {
     ] {
         assert good.contains(row) && load_reason(mut copy, good.replace(row, to)) == reason && copy.save() == good
     }
+    // A drawn shape, whose points stay while another is chosen.
+    let drawn = Motion { shape: catalog.DRAWN, points: [0.0, -3.0, 0.5, 1.0, 1.0, 0.0], ..swing_of(5, 0.25) }
+    assert s.set_motion(knob_of(8, 5), drawn) && moving(s, knob_of(8, 5)) is .Some(x) && x.points == [0.0, -1.0, 0.5, 1.0, 1.0, 0.0]
+    for points in [[0.5f64, 1.0, 0.5, 0.0], [0.5, 1.0, 0.2, 0.0], [0.5, 1.0, 0.7, std.f64.NAN]] { assert !s.set_motion(knob_of(8, 5), Motion { points: points.to_vec(), ..drawn.clone() }) }
+    assert !s.set_motion(knob_of(8, 5), Motion { points: [], ..drawn.clone() })
+    assert load_reason(mut copy, s.save().replace("\"points\":[0.0,-1.0,0.5", "\"points\":[0.7,-1.0,0.5")) == "invalid motion of a setting"
+    assert load_reason(mut copy, s.save()) == "" && copy.project() == s.project()
     // Version 10 had none.
     let still = rack()
     copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":22", "\"version\":10")))?

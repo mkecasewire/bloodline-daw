@@ -46,7 +46,7 @@ priv fn fills_motions(words: [f64]) -> bool {
     let at: u64 = 0
     while at < words.len() {
         if words.len() - at < MOTION_WORDS { return false }
-        let .Some(count) = whole(words[at + MOTION_WORDS - 1], catalog.MAX_STEPS) else { return false }
+        let .Some(count) = whole(words[at + MOTION_WORDS - 1], 2 * catalog.MAX_STEPS) else { return false }
         at += MOTION_WORDS + count
     }
     at == words.len()
@@ -64,7 +64,7 @@ priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
         let .Some(param) = whole(row[2], 4_294_967_295) else { return PLAN_AUTOMATION }
         let .Some(shape) = whole(row[3], 4_294_967_295) else { return PLAN_AUTOMATION }
         let .Some(seed) = whole(row[6], 4_294_967_295) else { return PLAN_AUTOMATION }
-        let .Some(count) = whole(row[7], catalog.MAX_STEPS) else { return PLAN_LENGTH }
+        let .Some(count) = whole(row[7], 2 * catalog.MAX_STEPS) else { return PLAN_LENGTH }
         let steps = words[at..at + count]
         at += count
         if !catalog.is_motion(shape.to_u32(), row[4], row[5], steps) { return PLAN_AUTOMATION }

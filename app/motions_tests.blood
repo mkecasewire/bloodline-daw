@@ -95,3 +95,32 @@ test "a volume follows a track that is chosen from a menu, down and as slowly as
     r.press_button("Sine")
     assert motion_at(r.m, of) is .Some(x) && x.depth == 0.5 && x.track == 0
 }
+
+test "a drawn shape gets points, which are dragged, moved by keys and removed" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let of = session.Control { track, target: 0, param: session.VOLUME }
+    r.click_on(RIGHT_BUTTON, "${r.m.song.project().tracks[0].name} volume")
+    r.press_button("Move by itself")
+    r.press_button("Drawn")
+    assert motion_at(r.m, of) is .Some(x) && x.points == [0.0, -1.0, 0.5, 1.0, 1.0, 1.0]
+    let (left, top, _, h) = r.control("Point 1")
+    let (last, _, wide, _) = r.control("Point 3")
+    let w = last + wide - left
+    // A press beside the line makes a point, which goes along to three quarters.
+    r.drag(0, (left + 0.7 * w, top + 0.5 * h), (left + 0.752 * w, top + 0.75 * h))
+    assert motion_at(r.m, of) is .Some(x) && x.points.len() == 8 && x.points[4] == 0.75 && std.f64.abs(x.points[5] + 0.5) < 0.03
+    // A point stops at its neighbour.
+    r.drag(0, (left + 0.5 * w, top + 1.0), (left + 0.9 * w, top + 0.5 * h))
+    assert motion_at(r.m, of) is .Some(x) && x.points[2] == 0.745 && std.f64.abs(x.points[3]) < 0.03
+    let bent = motion_at(r.m, of)
+    let (x, y) = (left + 0.745 * w, top + 0.5 * h)
+    r.press(0, x, y)
+    r.send(5, 0, x, y)
+    r.press(0, x, y)
+    r.lift(0, x, y)
+    assert motion_at(r.m, of) is .Some(x) && x.points.len() == 6 && r.m.menu is .Motion { .. }
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert motion_at(r.m, of) == bent
+}
