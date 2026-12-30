@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 12
+priv const VERSION: u64 = 20
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -238,6 +238,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
         check(takes_fit(c, most), "invalid takes")?
+        check(c.line.is_empty() || sample_index(samples, c.sample).is_some() && valid_line(c.line, most), "invalid level line")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
         check(within(c.cross_in, 0.0, MAX_BEATS) && within(c.cross_out, 0.0, MAX_BEATS), "invalid crossfade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?

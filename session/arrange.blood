@@ -185,6 +185,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
         id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
+    if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
     fit_fades(mut made)
     kept.push(move made)
 }

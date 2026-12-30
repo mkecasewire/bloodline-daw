@@ -543,11 +543,12 @@ priv fn lane_count(p: Project) -> u64 {
     n
 }
 
+// Those on the lines over clips count too.
 priv fn point_count(p: Project) -> u64 {
     let n: u64 = 0
     for l in p.main_lanes { n += l.points.len() }
     for t in p.tracks { for l in t.lanes { n += l.points.len() } }
-    n
+    n + line_points(p)
 }
 
 // Loading and the plan

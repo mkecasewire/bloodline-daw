@@ -46,6 +46,9 @@ pub enum Grab {
     Edge { clip: u32, right: bool }
     Fade { clip: u32, right: bool }
     Body { clip: u32 }
+    /// A point of a clip's level line, and the line between them.
+    Level { clip: u32, point: u64 }
+    AddLevel { clip: u32 }
     Detail { clip: u32 }
     DetailFade { clip: u32, right: bool }
     File { sample: u32 }
@@ -150,6 +153,8 @@ pub enum Msg {
     View { action: ViewCommand }
     FitSong
     ToggleSnap
+    /// Shows the level line over selected audio clips.
+    ToggleLevelLines
     SetGrid { grid: session.Grid }
     SetBeats { n: u32 }
     Undo
@@ -335,6 +340,7 @@ pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
 /// Everything the interface draws from.
 pub struct Model {
     pub spectrum: bool = false
+    pub level_lines: bool = false
     pub song: session.Session
     pub w: f64
     pub h: f64

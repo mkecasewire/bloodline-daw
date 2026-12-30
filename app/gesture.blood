@@ -44,9 +44,11 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
     }
+    if grab_level(m, c, x, y, false) is .Some(g) { return g }
     let edge = std.f64.min(EDGE_PX, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
+    if grab_level(m, c, x, y, true) is .Some(g) { return g }
     if folded || y < CLIP_HEAD_H { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
 
@@ -114,6 +116,8 @@ pub fn Grab.clip(g: Grab) -> Option<u32> {
         .Edge { clip, right: _ } => .Some(clip)
         .Fade { clip, right: _ } => .Some(clip)
         .Body { clip } => .Some(clip)
+        .Level { clip, point: _ } => .Some(clip)
+        .AddLevel { clip } => .Some(clip)
         _ => .None
     }
 }
@@ -160,6 +164,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Map { m.fit(); return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
+        if grab is .Level { clip, point } { let _ = m.song.remove_level_point(clip, point); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Builtin { index } { m.add_builtin(index); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
@@ -241,6 +246,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
             }
         }
+        .Level { clip, point } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .Some(point), d.beat, by, t.y - d.y, t.alt) }
+        .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .None, d.beat, by, t.y - d.y, t.alt) }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             if drag_blend(mut m, c, right, session.beats_to_seconds(by, d.bpm)) { return }
@@ -491,6 +498,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Body { clip: _ } => place_marker(mut m, d, t)
+        .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
         .Ruler => seek(mut m, d, t)
         .Detail { clip: _ } => seek(mut m, d, t)

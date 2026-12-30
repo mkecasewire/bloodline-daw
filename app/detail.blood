@@ -153,8 +153,9 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                     if row > 0 {
                         draw_field(mut v, m, c, 2, if row == 1 { "Clip tempo" } else { "Pitch" }, if row == 1 { .Tempo } else { .Pitch })
                     } else {
-                        v.col("follow", ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
-                            button(mut v, "press", "Follow tempo", if c.tempo != 0.0 { .On } else { .Plain }, 98.0, 22.0, false, Msg.Follow { clip: c.id })
+                        v.col("follow", ui.Box { w: px(98.0), h: .Fill, gap: 2.0, justify: .End }) { mut v =>
+                            button(mut v, "level", "Level line", if m.level_lines { .On } else { .Plain }, 98.0, 18.0, false, Msg.ToggleLevelLines)
+                            button(mut v, "press", "Follow tempo", if c.tempo != 0.0 { .On } else { .Plain }, 98.0, 18.0, false, Msg.Follow { clip: c.id })
                         }
                     }
                 } }

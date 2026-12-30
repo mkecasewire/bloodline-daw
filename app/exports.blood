@@ -389,7 +389,7 @@ pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
 pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.drag.is_some() || !s.model.song.replace_audio(clip, sample, offset_s, dur_s) { return false }
+    if s.model.drag.is_some() || !take_result(mut s.model, clip, sample, offset_s, dur_s) { return false }
     close_tool(mut s.model)
     s.model.prune()
     s.model.preview.clip = 0
