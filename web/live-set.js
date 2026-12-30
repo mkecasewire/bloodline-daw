@@ -35,21 +35,59 @@ export async function unpackSet(file) {
 
 const split = (path) => path.normalize('NFC').split('/').filter(Boolean)
 
-/** Other songs have a `vocals.wav` too, so a file found by its name alone must also have the size the set gives. */
-const trusted = (file, matched, size) => matched > 1 || file.size === size
+// The folders that Live makes in every project. Two projects both have a `Samples/Imported/kick.wav`, so these prove nothing.
+const COMMON = new Set(['samples', 'imported', 'recorded', 'processed', 'consolidate', 'crop', 'freeze', 'reverse', 'warp', 'stretch', 'slice', 'waveforms', 'audio files'])
 
-/** Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. */
-export async function findInFolder(folder, wanted) {
+/** The names of the folders in a path, to compare them. */
+export const foldersOf = (path) => split(path.replaceAll('\\', '/').toLowerCase())
+
+/** The folder of the project of a set in the folder `place`. Live keeps copies in `Backup`. */
+export const projectOf = (place) => place.replace(/(^|\/)Backup$/i, '')
+
+/**
+ * How well a file in the folders `own` fits a file that a set wants from the folders `wanted`: how many folders `matched` from the
+ * end, whether that is `sure`, and how `near` it is to `home`, the folder of the set, if that is known. All are lists of names
+ * from `foldersOf`. A file that is not sure may only be taken if it has the size that the set gives.
+ */
+export function fit(own, wanted, home) {
+  let matched = 0
+  while (matched < own.length && matched < wanted.length && own.at(-1 - matched) === wanted.at(-1 - matched)) matched++
+  const above = own.length - matched
+  let near = 0
+  while (home && near < home.length && own[near] === home[near]) near++
+  const inside = !!home && near === home.length && above >= home.length && (matched > 0 || above === home.length)
+  // The very place that the set names, as far as the browser tells it: `D:/Samples` is chosen for `D:/Samples/kick.wav`.
+  const whole = matched > 0 && !above && wanted.slice(0, wanted.length - matched).every((name) => /^[a-z]:$/.test(name))
+  return { matched, near, sure: inside || whole || own.slice(above).some((name) => !COMMON.has(name)) }
+}
+
+/** Sorts by `fit`, best first. */
+export const byFit = (a, b) => b.sure - a.sure || b.matched - a.matched || b.near - a.near
+
+/** Whether a file is the one that the set was opened from. */
+const isSet = (file, set) => !!set && file.name === set.name && file.size === set.size
+
+/**
+ * Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. `set` is the file of the set.
+ * `onUnsure` gets a wanted file and the folder of one that has only its name, if none is sure.
+ */
+export async function findInFolder(folder, wanted, { set, onUnsure = () => {} } = {}) {
+  const root = foldersOf(folder.name ?? '')
+  const own = set && (await openPath(folder, [set.name]))
+  const home = own && isSet(own, set) ? root : undefined
   const found = []
-  for (const { path, size } of wanted) {
-    const names = split(path)
+  for (const file of wanted) {
+    const names = split(file.path)
     let hit
+    let place
     for (let i = 0; i < names.length && !hit; i++) {
-      const file = await openPath(folder, names.slice(i))
-      // The chosen folder's own name counts as part of the match.
-      const matched = names.length - i + (i > 0 && names[i - 1] === folder.name?.normalize('NFC') ? 1 : 0)
-      if (file && trusted(file, matched, size)) hit = file
+      const inside = names.slice(i, -1)
+      const one = await openPath(folder, names.slice(i))
+      if (!one) continue
+      if (fit([...root, ...foldersOf(inside.join('/'))], foldersOf(names.slice(0, -1).join('/')), home).sure || one.size === file.size) hit = one
+      else place ??= [folder.name, ...inside].filter(Boolean).join('/')
     }
+    if (!hit && place !== undefined) onUnsure(file, place)
     found.push(hit)
   }
   return found
@@ -71,24 +109,28 @@ async function openPath(folder, names) {
 }
 
 /** The same for browsers that hand over a list of all files in the folder. */
-export function findInList(files, wanted) {
+export function findInList(files, wanted, { set, onUnsure = () => {} } = {}) {
   const byName = new Map()
+  const homes = []
   for (const file of files) {
     const names = split(file.webkitRelativePath || file.name)
-    const key = names.at(-1).toLowerCase()
+    const key = names.pop().toLowerCase()
+    const place = names.join('/')
     if (!byName.has(key)) byName.set(key, [])
-    byName.get(key).push({ file, names })
+    byName.get(key).push({ file, place, own: foldersOf(place) })
+    if (isSet(file, set)) homes.push(foldersOf(projectOf(place)))
   }
-  return wanted.map(({ path, size }) => {
-    const names = split(path)
-    let best
-    let most = 0
-    for (const { file, names: own } of byName.get(names.at(-1)?.toLowerCase()) ?? []) {
-      let matched = 0
-      while (matched < own.length && own.at(-1 - matched).toLowerCase() === names.at(-1 - matched)?.toLowerCase()) matched++
-      if (matched > most && trusted(file, matched, size)) [best, most] = [file, matched]
-    }
-    return best
+  // Two copies of the set could both be the one.
+  const home = homes.length === 1 ? homes[0] : undefined
+  return wanted.map((file) => {
+    const names = split(file.path)
+    const key = names.pop()?.toLowerCase()
+    const folders = foldersOf(names.join('/'))
+    const same = (byName.get(key) ?? []).map((one) => ({ ...one, ...fit(one.own, folders, home), right: one.file.size === file.size }))
+    same.sort((a, b) => b.sure - a.sure || b.matched - a.matched || b.right - a.right || byFit(a, b))
+    const best = same.find((one) => one.sure || one.right)
+    if (!best && same.length) onUnsure(file, same[0].place)
+    return best?.file
   })
 }
 
