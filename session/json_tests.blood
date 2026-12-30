@@ -33,6 +33,36 @@ test "a saved project loads back the same" {
     assert out[0] == Peak { min: -1.0, max: 1.0 }
 }
 
+test "loading never reuses a sample id handed to an earlier import" {
+    // Load a project with no samples (sample 1 unused) while import 1 is running.
+    let s = Session.new()
+    assert s.begin_sample("pending", 8000.0, 1, 8000) == .Some(1)
+    s.load(std.bytes.of_str(Session.new().save()))?
+    let fresh = s.begin_sample("after", 8000.0, 1, 8000) ?? 0
+    assert fresh == 2
+    // A late call from import 1 cannot touch the new sample.
+    assert !s.feed_sample(1, Vec.filled<f32>(100, 0.5), [])
+    assert !s.drop_sample(1)
+    assert s.sample(fresh).is_some()
+
+    // Load a project whose sample id is higher than the running imports; saved ids stay intact.
+    let higher = saved_song()
+        .replace("\"id\":1,\"name\":\"loop.wav\"", "\"id\":5,\"name\":\"loop.wav\"")
+        .replace("\"sample\":1", "\"sample\":5")
+    s.load(std.bytes.of_str(higher))?
+    assert s.sample(5).is_some() && s.sample(1).is_none()
+    assert s.begin_sample("after high", 8000.0, 1, 8000) == .Some(6)
+
+    // Load a project that has sample 1 after earlier imports already used ids 1..=3.
+    let s2 = Session.new()
+    assert s2.begin_sample("a", 8000.0, 1, 8000) == .Some(1)
+    assert s2.begin_sample("b", 8000.0, 1, 8000) == .Some(2)
+    assert s2.begin_sample("c", 8000.0, 1, 8000) == .Some(3)
+    s2.load(std.bytes.of_str(saved_song()))?
+    assert s2.sample(1).is_some()
+    assert s2.begin_sample("d", 8000.0, 1, 8000) == .Some(4)
+}
+
 test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
@@ -74,7 +104,82 @@ test "damaged projects are refused and change nothing" {
         assert load_reason(mut s, good.replace(c.0, c.1)) == c.2
         assert s.save() == before
     }
+    // A clip shorter than MIN_CLIP_S - SLACK_S is still refused.
+    let one_sec = Session.new()
+    let t = one_sec.add_track("T") ?? 0
+    let samp = one_sec.begin_sample("s", 8000.0, 1, 8000) ?? 0
+    assert one_sec.feed_sample(samp, Vec.filled<f32>(8000, 0.0), [])
+    assert one_sec.add_clip(t, samp, 0.0).is_some()
+    let short_dur = one_sec.save().replace("\"dur\":1.0", "\"dur\":0.0005")
+    assert short_dur.contains("\"dur\":0.0005")
+    assert load_reason(mut s, short_dur) == "invalid clip length"
+    assert s.save() == before
     assert s.revision() == rev && s.can_undo()
+}
+
+test "large next_id and item id limits" {
+    let good = saved_song()
+    let s = Session.new()
+
+    // An accepted file at the next_id limit reloads after adding a track and a clip.
+    let at_max = good.replace("\"next_id\":3", "\"next_id\":2147483647")
+    assert good.contains("\"next_id\":3")
+    s.load(std.bytes.of_str(at_max))?
+    let t = s.add_track("Extra") ?? 0
+    assert t == 3
+    let c = s.add_clip(t, 1, 0.0) ?? 0
+    assert c == 4
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+
+    // Empty project with next_id above 1_073_741_824 resets next_id to 1.
+    let empty_max = Session.new().save().replace("\"next_id\":1", "\"next_id\":2147483647")
+    s.load(std.bytes.of_str(empty_max))?
+    assert s.add_track("First") == .Some(1)
+    copy.load(std.bytes.of_str(s.save()))?
+
+    // next_id just above 1_073_741_824 is replaced; at or below is kept unchanged.
+    s.load(std.bytes.of_str(good.replace("\"next_id\":3", "\"next_id\":1073741825")))?
+    assert s.add_track("Reset") == .Some(3)
+    for kept in ["100", "1073741824"] {
+        let with_kept = good.replace("\"next_id\":3", "\"next_id\":$kept")
+        s.load(std.bytes.of_str(with_kept))?
+        assert s.save() == with_kept
+    }
+    assert load_reason(mut s, good.replace("\"next_id\":3", "\"next_id\":2147483648")) == "invalid id"
+
+    // Track, clip and sample ids of 1_073_741_824 or higher are refused.
+    let bad_track = good
+        .replace("\"id\":1,\"name\":\"Drums\"", "\"id\":1073741824,\"name\":\"Drums\"")
+        .replace("\"track\":1", "\"track\":1073741824")
+        .replace("\"next_id\":3", "\"next_id\":2147483647")
+    assert load_reason(mut s, bad_track) == "invalid id"
+    let bad_clip = good
+        .replace("\"id\":2", "\"id\":1073741824")
+        .replace("\"next_id\":3", "\"next_id\":2147483647")
+    assert load_reason(mut s, bad_clip) == "invalid id"
+    let bad_sample = good
+        .replace("\"id\":1,\"name\":\"loop.wav\"", "\"id\":1073741824,\"name\":\"loop.wav\"")
+        .replace("\"sample\":1", "\"sample\":1073741824")
+    assert load_reason(mut s, bad_sample) == "invalid sample"
+
+    // Track, clip and sample ids of 1_073_741_823 are accepted for loading.
+    let ok_track = good
+        .replace("\"id\":1,\"name\":\"Drums\"", "\"id\":1073741823,\"name\":\"Drums\"")
+        .replace("\"track\":1", "\"track\":1073741823")
+        .replace("\"next_id\":3", "\"next_id\":2147483647")
+    s.load(std.bytes.of_str(ok_track))?
+    assert s.track(1073741823).is_some()
+    let ok_clip = good
+        .replace("\"id\":2", "\"id\":1073741823")
+        .replace("\"next_id\":3", "\"next_id\":2147483647")
+    s.load(std.bytes.of_str(ok_clip))?
+    assert s.clip(1073741823).is_some()
+    let ok_sample = good
+        .replace("\"id\":1,\"name\":\"loop.wav\"", "\"id\":1073741823,\"name\":\"loop.wav\"")
+        .replace("\"sample\":1", "\"sample\":1073741823")
+    s.load(std.bytes.of_str(ok_sample))?
+    assert s.sample(1073741823).is_some()
 }
 
 test "text that is not a project is refused" {

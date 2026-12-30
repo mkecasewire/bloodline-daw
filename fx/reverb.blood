@@ -1,0 +1,399 @@
+/// Algorithmic reverb: a feedback delay network of 16 lines.
+///
+/// Input -> low cut -> pre-delay -> two all-pass diffusers per channel -> 16 delay lines mixed by a Hadamard matrix.
+/// The matrix keeps energy exactly, and each line loses 60 dB per decay time in proportion to its length (Jot and
+/// Chaigne, 1991), so the whole tail decays at the set rate and can never grow. A shelf in each line makes the
+/// highs die sooner: a share of what lies above a fixed corner is taken away on every pass. Left input feeds the even lines and right the odd ones.
+///
+/// `audio.HouseholderFdnReverb` has its line lengths, decay and pre-delay in frames at 48 kHz, holds at most
+/// 8192 frames per line, and jumps when size or pre-delay changes.
+namespace fx
+
+priv const REVERB_SIZE: u64 = 0
+priv const REVERB_DECAY: u64 = 1
+priv const REVERB_PRE_DELAY: u64 = 2
+priv const REVERB_DAMPING: u64 = 3
+priv const REVERB_LOW_CUT: u64 = 4
+priv const REVERB_MIX: u64 = 5
+
+priv const SIZE_MAX: f64 = 2.0
+priv const PRE_DELAY_MAX_MS: f64 = 250.0
+/// The share of the decay time that full damping leaves at `DAMPING_HZ`. A large room with a short decay keeps more,
+/// because one pass through a line can take away about 15 dB at most.
+priv const DAMPED_SHARE: f64 = 0.1
+/// Where damping is measured, or 0.4 of the rate if that is lower.
+priv const DAMPING_HZ: f64 = 8000.0
+/// The corner of the damping shelf. It never moves: a filter tuned to the damping would end up below hearing at
+/// extreme settings, where it eats the lows and hardly forgets.
+priv const SHELF_HZ: f64 = 1500.0
+/// Line lengths at size 1, in milliseconds, spaced so that few echoes coincide.
+priv const LINE_MS: [f64; 16] = [
+    19.31, 21.97, 24.83, 27.71, 30.59, 33.83, 37.03, 40.37, 43.91, 47.53, 51.29, 55.37, 59.69, 64.31, 69.37, 74.93,
+]
+priv const LINE_MEAN_MS: f64 = 43.88
+/// How the lines add up to each output. The two are orthogonal, so the sides are uncorrelated even for a mono input.
+/// Of 25,000 random pairs these came closest to equal loudness on both sides over the range of size and decay.
+priv const SIGNS_L: [[f32; 4]; 4] = [[-1.0, 1.0, 1.0, -1.0], [-1.0, 1.0, 1.0, -1.0], [-1.0, -1.0, -1.0, 1.0], [-1.0, -1.0, 1.0, -1.0]]
+priv const SIGNS_R: [[f32; 4]; 4] = [[1.0, -1.0, 1.0, -1.0], [1.0, 1.0, -1.0, -1.0], [-1.0, 1.0, -1.0, -1.0], [1.0, -1.0, 1.0, 1.0]]
+/// Diffuser lengths in milliseconds: left, left, right, right.
+priv const DIFFUSER_MS: [f64; 4] = [4.77, 1.73, 4.31, 1.97]
+priv const DIFFUSER_GAIN: f32 = 0.6
+
+priv fn reverb_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        REVERB_SIZE => .Some(knob("Size", "%", 25.0, 100.0 * SIZE_MAX, 100.0))
+        REVERB_DECAY => .Some(knob("Decay", "s", 0.1, 20.0, 1.8))
+        REVERB_PRE_DELAY => .Some(knob("Pre-delay", "ms", 0.0, PRE_DELAY_MAX_MS, 10.0))
+        REVERB_DAMPING => .Some(knob("Damping", "%", 0.0, 100.0, 50.0))
+        REVERB_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
+        REVERB_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 25.0))
+        _ => .None
+    }
+}
+
+/// What each line does to the sound on every pass: 16 gains, 16 shares of the highs to take away, and the
+/// level going in.
+priv struct Losses {
+    gain: [simd<f32, 4>; 4]
+    damp: [simd<f32, 4>; 4]
+    input: simd<f32, 4>
+}
+
+/// All-pass that smears a click without changing any frequency's level.
+priv struct Diffuser {
+    ring: Vec<f32>
+    pos: u64 = 0
+}
+
+priv struct Reverb {
+    rate: f64
+    size: f64 = 1.0
+    decay: f64 = 1.0
+    damping: f64 = 0.0
+    /// Frames of 16 values, one per line; `pos` is the frame written next.
+    lines: Vec<f32>
+    pos: u64 = 0
+    length: [u64; 16]
+    next_length: [u64; 16]
+    want_length: [u64; 16]
+    /// Frames left of the crossfade from `length` to `next_length`.
+    resize_left: u64 = 0
+    resize_wanted: bool = false
+    /// The lows of each line, the memory of its shelf.
+    low: [simd<f32, 4>; 4]
+    shelf_pole: f32
+    losses: Losses
+    target: Losses
+    step: Losses
+    losses_left: u64 = 0
+    pre: Vec<f32>
+    pre_pos: u64 = 0
+    pre_delay: Tap
+    diffusers: [Diffuser; 4]
+    low_cut: Glide
+    cut_l: audio.CytomicSvf
+    cut_r: audio.CytomicSvf
+    mix: Glide
+    frame: u64 = 0
+}
+
+priv fn splat(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
+
+priv fn new_diffuser(ms: f64, rate: f64) -> Diffuser {
+    Diffuser { ring: Vec.filled(frames_in(ms / 1000.0, rate), 0.0) }
+}
+
+priv fn new_reverb(rate: f64) -> Reverb {
+    let zeros = [splat(0.0); 4]
+    let still = audio.CytomicSvf {}
+    Reverb {
+        rate
+        lines: Vec.filled(16 * (line_frames(15, SIZE_MAX, rate) + 1), 0.0)
+        length: [1; 16]
+        next_length: [1; 16]
+        want_length: [1; 16]
+        low: zeros
+        shelf_pole: shelf_pole(rate).to_f32()
+        losses: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
+        target: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
+        step: Losses { gain: zeros, damp: zeros, input: splat(0.0) }
+        pre: Vec.filled(2 * (frames_in(PRE_DELAY_MAX_MS / 1000.0, rate) + 1), 0.0)
+        pre_delay: Tap {}
+        diffusers: [
+            new_diffuser(DIFFUSER_MS[0], rate), new_diffuser(DIFFUSER_MS[1], rate),
+            new_diffuser(DIFFUSER_MS[2], rate), new_diffuser(DIFFUSER_MS[3], rate),
+        ]
+        low_cut: Glide {}
+        cut_l: still
+        cut_r: still
+        mix: Glide {}
+    }
+}
+
+priv fn line_frames(line: u64, size: f64, rate: f64) -> u64 { frames_in(LINE_MS[line] / 1000.0 * size, rate) }
+
+priv fn shelf_pole(rate: f64) -> f64 { std.f64.exp(-6.283185307179586 * SHELF_HZ / rate) }
+
+/// The share `u` for which `x + u * (low - x)` passes `level` of the amplitude at `DAMPING_HZ`, or 1 if even the
+/// lows alone hold more than that there. `low` is `x` through a one-pole low-pass, so the shelf never adds level.
+priv fn shelf_share(level: f64, rate: f64) -> f64 {
+    let p = shelf_pole(rate)
+    let c = std.f64.cos(6.283185307179586 * std.num.min(DAMPING_HZ, 0.4 * rate) / rate)
+    // With L the low-pass at that frequency: |1 + u (L - 1)|² = 1 - 2 a u + b u², where a = Re(1 - L), b = |1 - L|².
+    let d = 1.0 - 2.0 * p * c + p * p
+    let real = (1.0 - p) * (1.0 - p * c) / d
+    let a = 1.0 - real
+    let b = 1.0 - 2.0 * real + (1.0 - p) * (1.0 - p) / d
+    let under = a * a - b * (1.0 - level * level)
+    if under <= 0.0 { 1.0 } else { std.num.min(1.0, (a - std.f64.sqrt(under)) / b) }
+}
+
+priv fn Reverb.find_losses(r: Reverb) -> Losses {
+    let high_decay = r.decay * (1.0 - r.damping * (1.0 - DAMPED_SHARE))
+    let gain = [splat(0.0); 4]
+    let damp = [splat(0.0); 4]
+    for i in 0..4 {
+        let g: [f32; 4] = [0.0; 4]
+        let u: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let seconds = r.want_length[4 * i + j].to_f64() / r.rate
+            g[j] = std.f64.pow(10.0, -3.0 * seconds / r.decay).to_f32()
+            u[j] = shelf_share(std.f64.pow(10.0, -3.0 * seconds * (1.0 / high_decay - 1.0 / r.decay)), r.rate).to_f32()
+        }
+        gain[i] = std.simd.f32x4.from_array(g)
+        damp[i] = std.simd.f32x4.from_array(u)
+    }
+    // Steady noise comes out about as loud as it went in, whatever the decay.
+    let kept = std.f64.pow(10.0, -6.0 * LINE_MEAN_MS / 1000.0 * r.size / r.decay)
+    Losses { gain, damp, input: splat((0.25 * std.f64.sqrt(1.0 - kept)).to_f32()) }
+}
+
+priv fn reverb_set(mut r: Reverb, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, r.rate) }
+    match index {
+        REVERB_SIZE => {
+            r.size = value / 100.0
+            for i in 0..16u64 { r.want_length[i] = line_frames(i, r.size, r.rate) }
+            r.resize_wanted = true
+            if snap { r.finish_resize() }
+            r.glide_losses(n)
+        }
+        REVERB_DECAY => {
+            r.decay = value
+            r.glide_losses(n)
+        }
+        // At least 1 frame: the ring is read before it is written.
+        REVERB_PRE_DELAY => tap_to(mut r.pre_delay, std.num.max(1, frames_in(value / 1000.0, r.rate)), snap)
+        REVERB_DAMPING => {
+            r.damping = value / 100.0
+            r.glide_losses(n)
+        }
+        REVERB_LOW_CUT => {
+            glide_to(mut r.low_cut, value, n)
+            r.tune()
+        }
+        _ => glide_to(mut r.mix, value / 100.0, n)
+    }
+}
+
+priv fn Reverb.finish_resize(mut r: Reverb) {
+    r.length = r.want_length
+    r.resize_left = 0
+    r.resize_wanted = false
+}
+
+priv fn Reverb.glide_losses(mut r: Reverb, frames: u64) {
+    r.target = r.find_losses()
+    r.losses_left = frames
+    if frames == 0 {
+        r.losses = r.target.clone()
+        return
+    }
+    let share = splat(1.0 / frames.to_f32())
+    for i in 0..4 {
+        r.step.gain[i] = (r.target.gain[i] - r.losses.gain[i]) * share
+        r.step.damp[i] = (r.target.damp[i] - r.losses.damp[i]) * share
+    }
+    r.step.input = (r.target.input - r.losses.input) * share
+}
+
+priv fn Reverb.next_losses(mut r: Reverb) {
+    if r.losses_left == 0 { return }
+    r.losses_left -= 1
+    if r.losses_left == 0 {
+        r.losses = r.target.clone()
+        return
+    }
+    for i in 0..4 {
+        r.losses.gain[i] = r.losses.gain[i] + r.step.gain[i]
+        r.losses.damp[i] = r.losses.damp[i] + r.step.damp[i]
+    }
+    r.losses.input = r.losses.input + r.step.input
+}
+
+priv fn Reverb.tune(mut r: Reverb) {
+    let hz = r.low_cut.now.to_f32()
+    r.cut_l.set_params_at_sr(hz, FLAT_Q, r.rate.to_f32())
+    r.cut_r.set_params_at_sr(hz, FLAT_Q, r.rate.to_f32())
+}
+
+priv fn reverb_reset(mut r: Reverb) {
+    std.slice.fill(mut r.lines, 0.0)
+    r.pos = 0
+    r.finish_resize()
+    r.low = [splat(0.0); 4]
+    r.losses = r.target.clone()
+    r.losses_left = 0
+    std.slice.fill(mut r.pre, 0.0)
+    r.pre_pos = 0
+    tap_to(mut r.pre_delay, r.pre_delay.want, true)
+    for i in 0..4u64 {
+        std.slice.fill(mut r.diffusers[i].ring, 0.0)
+        r.diffusers[i].pos = 0
+    }
+    glide_to(mut r.low_cut, r.low_cut.target, 0)
+    r.cut_l = audio.CytomicSvf {}
+    r.cut_r = audio.CytomicSvf {}
+    r.tune()
+    glide_to(mut r.mix, r.mix.target, 0)
+    r.frame = 0
+}
+
+@inline
+priv fn Diffuser.step(mut d: Diffuser, x: f32) -> f32 {
+    let old = d.ring[d.pos]
+    let v = x - DIFFUSER_GAIN * old
+    d.ring[d.pos] = audio.denorm_guard(v)
+    d.pos = if d.pos + 1 == d.ring.len() { 0 } else { d.pos + 1 }
+    old + DIFFUSER_GAIN * v
+}
+
+/// Zeroes what is far below hearing, so that a tail ends instead of decaying into slow denormal numbers.
+@inline
+priv fn flush(x: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.select(std.simd.f32x4.abs(x) < splat(audio.DENORM_BIAS), splat(0.0), x)
+}
+
+@inline
+priv fn read_lines(lines: [f32], pos: u64, size: u64, length: [u64; 16], group: u64) -> simd<f32, 4> {
+    let i = 4 * group
+    std.simd.f32x4.from_array([
+        lines[16 * back(pos, length[i], size) + i],
+        lines[16 * back(pos, length[i + 1], size) + i + 1],
+        lines[16 * back(pos, length[i + 2], size) + i + 2],
+        lines[16 * back(pos, length[i + 3], size) + i + 3],
+    ])
+}
+
+/// Multiplies 4 columns by the order-4 Hadamard matrix.
+@inline
+priv fn hadamard(x: [simd<f32, 4>; 4]) -> [simd<f32, 4>; 4] {
+    let a = x[0] + x[1]
+    let b = x[0] - x[1]
+    let c = x[2] + x[3]
+    let d = x[2] - x[3]
+    [a + c, b + d, a - c, b - d]
+}
+
+@inline
+priv fn transpose(x: [simd<f32, 4>; 4]) -> [simd<f32, 4>; 4] {
+    let a = std.simd.f32x4.to_array(x[0])
+    let b = std.simd.f32x4.to_array(x[1])
+    let c = std.simd.f32x4.to_array(x[2])
+    let d = std.simd.f32x4.to_array(x[3])
+    [
+        std.simd.f32x4.from_array([a[0], b[0], c[0], d[0]]),
+        std.simd.f32x4.from_array([a[1], b[1], c[1], d[1]]),
+        std.simd.f32x4.from_array([a[2], b[2], c[2], d[2]]),
+        std.simd.f32x4.from_array([a[3], b[3], c[3], d[3]]),
+    ]
+}
+
+/// Feeds one frame to the network and returns its output.
+@inline
+priv fn Reverb.tail(mut r: Reverb, l: f32, right: f32) -> (f32, f32) {
+    let size = r.lines.len() / 16
+    let x = [splat(0.0); 4]
+    for i in 0..4u64 { x[i] = read_lines(r.lines, r.pos, size, r.length, i) }
+    if r.resize_wanted && r.resize_left == 0 {
+        r.next_length = r.want_length
+        r.resize_wanted = false
+        r.resize_left = frames_in(TAP_FADE_S, r.rate)
+    }
+    if r.resize_left > 0 {
+        let blend = splat(1.0 - r.resize_left.to_f32() / frames_in(TAP_FADE_S, r.rate).to_f32())
+        for i in 0..4u64 { x[i] = x[i] + blend * (read_lines(r.lines, r.pos, size, r.next_length, i) - x[i]) }
+        r.resize_left -= 1
+        if r.resize_left == 0 { r.length = r.next_length }
+    }
+
+    let out: [simd<f32, 4>; 4] = [splat(0.0); 4]
+    for i in 0..4 {
+        let low = x[i] + splat(r.shelf_pole) * (r.low[i] - x[i])
+        let y = x[i] + r.losses.damp[i] * (low - x[i])
+        r.low[i] = low
+        out[i] = y
+        x[i] = y * r.losses.gain[i]
+    }
+    let mixed = hadamard(transpose(hadamard(x)))
+    let input = std.simd.f32x4.from_array([l, right, -l, -right]) * r.losses.input
+    let most = splat(LOUDEST)
+    for i in 0..4u64 {
+        let fed = flush(mixed[i] * splat(0.25) + (if i % 2 == 0 { input } else { -input }))
+        let safe = std.simd.f32x4.max(-most, std.simd.f32x4.min(most, fed))
+        std.simd.f32x4.store_slice(safe, mut r.lines, 16 * r.pos + 4 * i)
+    }
+    r.pos = if r.pos + 1 == size { 0 } else { r.pos + 1 }
+
+    let sum_l = splat(0.0)
+    let sum_r = splat(0.0)
+    for i in 0..4 {
+        sum_l = sum_l + out[i] * std.simd.f32x4.from_array(SIGNS_L[i])
+        sum_r = sum_r + out[i] * std.simd.f32x4.from_array(SIGNS_R[i])
+    }
+    (std.simd.f32x4.reduce_add(sum_l), std.simd.f32x4.reduce_add(sum_r))
+}
+
+priv fn reverb_process(mut r: Reverb, mut left: [f32], mut right: [f32]) {
+    let pre_size = r.pre.len() / 2
+    let fade = frames_in(TAP_FADE_S, r.rate)
+    for i in 0..left.len() {
+        if r.low_cut.left > 0 {
+            let _ = glide_next(mut r.low_cut)
+            r.tune()
+        }
+        r.next_losses()
+        let l = left[i]
+        let rt = right[i]
+
+        let blend = tap_blend(mut r.pre_delay, fade)
+        let from = 2 * back(r.pre_pos, r.pre_delay.now, pre_size)
+        let pre_l = r.pre[from]
+        let pre_r = r.pre[from + 1]
+        if r.pre_delay.left > 0 {
+            let to = 2 * back(r.pre_pos, r.pre_delay.next, pre_size)
+            pre_l = mixed(pre_l, r.pre[to], blend)
+            pre_r = mixed(pre_r, r.pre[to + 1], blend)
+            tap_advance(mut r.pre_delay)
+        }
+        r.pre[2 * r.pre_pos] = r.cut_l.step(.HighPass, within(l, LOUDEST))
+        r.pre[2 * r.pre_pos + 1] = r.cut_r.step(.HighPass, within(rt, LOUDEST))
+        r.pre_pos = if r.pre_pos + 1 == pre_size { 0 } else { r.pre_pos + 1 }
+
+        let a = r.diffusers[0].step(pre_l)
+        let b = r.diffusers[2].step(pre_r)
+        let in_l = r.diffusers[1].step(a)
+        let in_r = r.diffusers[3].step(b)
+        let (wet_l, wet_r) = r.tail(in_l, in_r)
+        let mix = glide_next(mut r.mix).to_f32()
+        left[i] = mixed(l, wet_l, mix)
+        right[i] = mixed(rt, wet_r, mix)
+
+        r.frame += 1
+        if r.frame % 64 == 0 {
+            r.cut_l.flush_denorm()
+            r.cut_r.flush_denorm()
+            for i in 0..4 { r.low[i] = flush(r.low[i]) }
+        }
+    }
+}
