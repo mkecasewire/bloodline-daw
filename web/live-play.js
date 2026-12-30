@@ -1,4 +1,5 @@
 // Playing the instrument of a track by hand. See "Playing by hand" in docs/architecture.md.
+import { inCommon } from './mpe.js'
 import { createNoteInput, toAudioTime } from './note-input.js'
 
 const SHORTEST_MS = 150
@@ -10,13 +11,19 @@ const SHORTEST_MS = 150
  * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
  * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
- * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
+ * move of the wheels in the same way. `express(track, pitch, bend, brightness, pressure)` moves the finger on one key, and `onFinger` hears
+ * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
+  // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
+  let separate = false
+  let common = { bend: 0, pressure: 0 }
+  // Pitch to the finger on it, for keyboards that tell them apart.
+  const fingers = new Map()
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
   // The last keyboard to move each wheel owns it until another takes over.
@@ -26,8 +33,34 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
   const pressure = { value: 0 }
 
   function move(time) {
-    wheels(track, bend.value, modulation.value, pressure.value)
-    onWheels({ bend: bend.value, modulation: modulation.value, pressure: pressure.value, time })
+    const now = { bend: Math.min(1, Math.max(-1, bend.value + common.bend / 2)), modulation: modulation.value, pressure: Math.max(pressure.value, common.pressure) }
+    wheels(track, now.bend, now.modulation, now.pressure)
+    onWheels({ ...now, time })
+  }
+
+  // After the last finger the wheels stay, so that what still rings keeps its pitch.
+  function gather(time) {
+    if (separate || !fingers.size) return
+    const now = inCommon([...fingers.values()])
+    if (now.bend === common.bend && now.pressure === common.pressure) return
+    common = { bend: now.bend, pressure: now.pressure }
+    move(time)
+  }
+
+  function rest() {
+    fingers.clear()
+    if (!common.bend && !common.pressure) return
+    common = { bend: 0, pressure: 0 }
+    move(toAudioTime(context))
+  }
+
+  function touch({ pitch, finger, time, channel, deviceId }) {
+    // The last finger on a pitch leads.
+    if (!track || [...(held.get(pitch) ?? [])].at(-1) !== `${deviceId}:${channel}`) return
+    fingers.set(pitch, finger)
+    if (!separate) return gather(time)
+    express(track, pitch, finger.bend, finger.brightness, finger.pressure)
+    onFinger({ pitch, ...finger, time })
   }
 
   function control({ type, value, time, deviceId }) {
@@ -49,7 +82,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     move(toAudioTime(context))
   }
 
-  function receive({ type, pitch, velocity, time, channel, source, deviceId }) {
+  function receive({ type, pitch, velocity, time, channel, source, deviceId, finger }) {
     const holder = `${deviceId ?? source}:${channel}`
     const holders = held.get(pitch)
     if (type === 'on') {
@@ -59,9 +92,20 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
     } else {
       if (!holders?.delete(holder) || holders.size) return
       held.delete(pitch)
+      fingers.delete(pitch)
     }
+    if (type === 'on') {
+      if (finger) fingers.set(pitch, finger)
+      // Other keyboards have their notes on the key.
+      else if (fingers.size) fingers.set(pitch, { bend: 0, brightness: 0, pressure: 0 })
+      else if (common.bend || common.pressure) rest()
+      // The note starts where the finger is.
+      if (separate && finger) express(track, pitch, finger.bend, finger.brightness, finger.pressure)
+    }
+    gather(time)
     play(track, pitch, velocity, type === 'on')
     onNote({ type, pitch, velocity, time, track, source })
+    if (type === 'on' && separate && finger) onFinger({ pitch, ...finger, time })
   }
 
   // The note that is held in the note editor.
@@ -84,6 +128,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
   const input = createNoteInput({
     context,
     onNote: receive,
+    onFinger: touch,
     onControl: control,
     onRelease: release,
     onKeyboard: ({ octave, velocity }) => onKeys({ octave, velocity }),
@@ -100,13 +145,17 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
   })
 
   return {
-    /** Chooses the track that sounds, 0 for none. The notes on the one before it end. */
-    setTrack(id) {
-      if (id === track) return
+    /** Chooses the track that sounds, 0 for none, and whether its instrument bends `each` note on its own. The notes on the one before it end. */
+    setTrack(id, each = false) {
+      if (id === track && each === separate) return
       input.releaseAll()
       endWritten()
+      if (track) rest()
       track = id
+      separate = each
     },
+
+    setFingers: input.setFingers,
 
     /**
      * Plays the note being written in the editor in place of the one before, or ends it for the pitch `null`. It is not
