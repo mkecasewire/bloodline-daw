@@ -108,7 +108,7 @@ export async function openStore(report, now = Date.now) {
     })
   } catch (error) {
     db = null
-    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`)
+    report(`This project cannot be saved in the browser: ${explain(error)}. It will be lost when you close the page.`, error)
   }
   let writable = !!db && owner
   let asked = false
@@ -202,7 +202,7 @@ export async function openStore(report, now = Date.now) {
       last = time
       return id
     } catch (error) {
-      report(`Could not keep a project version: ${explain(error)}.`)
+      report(`Could not keep a project version: ${explain(error)}.`, error)
       return false
     }
   }
@@ -259,7 +259,7 @@ export async function openStore(report, now = Date.now) {
       if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
       return true
     } catch (error) {
-      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`)
+      report(`Your last changes could not be saved: ${explain(error)}. Keep this page open, or export your mix.`, error)
       return false
     }
   }
@@ -287,7 +287,7 @@ export async function openStore(report, now = Date.now) {
       last = time
       return true
     } catch (error) {
-      report(`Could not replace the saved project: ${explain(error)}.`)
+      report(`Could not replace the saved project: ${explain(error)}.`, error)
       return false
     }
   }
@@ -322,7 +322,7 @@ export async function openStore(report, now = Date.now) {
         await write((next, versions, projects, samples) => stage(next, samples, id, sample))
         unsaved.delete(id)
       } catch (error) {
-        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`)
+        report(`An audio file could not be saved: ${explain(error)}. It will be missing after you close this page.`, error)
       }
     }),
 
@@ -348,7 +348,7 @@ export async function openStore(report, now = Date.now) {
         await commit((next, versions) => remove(next, versions, [id]))
         return true
       } catch (error) {
-        report(`Could not delete the project version: ${explain(error)}.`)
+        report(`Could not delete the project version: ${explain(error)}.`, error)
         return false
       }
     }),

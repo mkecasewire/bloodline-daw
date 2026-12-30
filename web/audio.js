@@ -89,9 +89,9 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
 /**
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems.
+ * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError }) {
   let context = null
   let opening = null
   let port = null
@@ -143,7 +143,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
-    node.onprocessorerror = () => fail('unexpected error')
+    node.onprocessorerror = (event) => fail(event?.error ?? Error('The audio processor stopped'))
     node.port.onmessage = ({ data }) => receive(data)
     node.connect(target.destination)
     port = node.port
@@ -152,8 +152,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(message) {
+    if (failed) return
     if (message.type === 'answer') waiting.shift()?.(message.ok)
-    else if (message.type === 'failed') fail(message.message)
+    else if (message.type === 'failed') fail(Error(message.message))
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
@@ -163,11 +164,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
   }
 
-  function fail(reason) {
+  // Only the processor itself can declare a fatal error. Device changes may pause the context.
+  function fail(error) {
     if (failed) return
     failed = true
     for (const resolve of waiting.splice(0)) resolve(false)
-    report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
+    onEngineError(error)
     silence()
     onSound()
   }
@@ -281,25 +283,32 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
     async bounce(words) {
-      const rate = ensureContext().sampleRate
-      const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-      let missing = 0
-      for (const id of planSamples(words)) {
-        const sample = await load(id, rate)
-        if (!sample) {
-          missing++
-          continue
+      try {
+        const rate = ensureContext().sampleRate
+        const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+        let missing = 0
+        for (const id of planSamples(words)) {
+          const sample = await load(id, rate)
+          if (!sample) {
+            missing++
+            continue
+          }
+          if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
+            throw Error('The project holds too much audio to export')
+          }
+          for (const { at, parts } of chunks(sample.channels)) {
+            engine.write(id, at, parts)
+            await breathe()
+          }
         }
-        if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
-          throw Error('The project holds too much audio to export')
-        }
-        for (const { at, parts } of chunks(sample.channels)) {
-          engine.write(id, at, parts)
-          await breathe()
-        }
+        const mix = await renderMix(engine, words, rate)
+        return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
+      } catch (error) {
+        // This engine is separate from playback. Keep the live worklet running.
+        if (!(error instanceof WebAssembly.RuntimeError)) throw error
+        onEngineError(error)
+        throw Error('The audio engine stopped while exporting the mix.', { cause: error })
       }
-      const mix = await renderMix(engine, words, rate)
-      return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
     },
   }
 }

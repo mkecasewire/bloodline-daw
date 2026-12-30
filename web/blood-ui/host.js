@@ -888,11 +888,13 @@ export async function start(opts = {}) {
       startupLoss ??= err
       return
     }
-    failRuntime(err, true)
+    // Bloodline: the graphics watcher has already started saving the project.
+    if (opts.problems) teardown()
+    else failRuntime(err, true)
   }
   const [wasmRes, renRes] = await Promise.allSettled([
-    load(opts.wasmUrl).then /* Bloodline */(r => r.arrayBuffer()),
-    renderer(back, onDeviceLost, overlayBack),
+    opts.wasmBytes ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: reuse the bytes hashed for reports.
+    renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }
@@ -931,6 +933,8 @@ export async function start(opts = {}) {
   try {
     ui = await openWindow(bytes, posFinite(surface.clientWidth), height, matchMedia('(prefers-reduced-motion: reduce)').matches)
   } catch (err) {
+    // Bloodline: openWindow can replace a RuntimeError with a decoded Blood trap.
+    if (err instanceof WebAssembly.RuntimeError || err.message?.startsWith('Blood Wasm trap ')) opts.onAppError?.(err)
     destroyRenderer()
     removeCreatedOverlays()
     throw err
@@ -989,11 +993,14 @@ export async function start(opts = {}) {
   }
 
   function failRuntime(err, forceTeardown = false) {
+    // Bloodline: rescue before teardown. The window marks itself dead on a decoded trap.
+    const trapped = ui?.dead || err instanceof WebAssembly.RuntimeError
+    if (trapped) opts.onAppError?.(err)
     lastFrame = null
     lastInterleaved = false
-    if (forceTeardown || ui?.dead) teardown()
+    if (forceTeardown || trapped) teardown()
     else clearSchedule()
-    fail(err)
+    if (!trapped || !opts.onAppError) fail(err)
   }
 
   function send(type = 0, mods = 0, a = 0, b = 0, now = performance.now()) {
@@ -1032,14 +1039,15 @@ export async function start(opts = {}) {
       const waitMs = clampTimeoutMs(frame.wakeup.deadline - performance.now())
       timer = setTimeout(() => { timer = 0; send() }, waitMs)
     }
-    // Bloodline: the app says which mouse cursor fits.
-    const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
-    surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
-    // Bloodline: the page drains effects after every step. It comes after scheduling so that `wake` works in it.
+    // Bloodline: the page drains effects after scheduling so that `wake` works in it.
+    // The cursor also calls the app directly, outside openWindow's trap guard.
     try {
+      const cursor = CURSORS[ui.exports.app_cursor(ui.handle)] ?? ''
+      surface.style.cursor = (pointer !== null && HELD_CURSORS[cursor]) || cursor
       opts.onFrame?.()
     } catch (err) {
-      console.error(err)
+      failRuntime(err)
+      return null
     }
     return frame
   }
@@ -1319,6 +1327,7 @@ export async function start(opts = {}) {
     return {
       exports: ui.exports,
       handle: ui.handle,
+      close: teardown, // Bloodline: a host call can trap outside the UI step.
       wake() {
         if (tornDown || ui.dead || raf) return
         clearSchedule()
