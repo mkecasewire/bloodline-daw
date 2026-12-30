@@ -905,10 +905,11 @@ function buildStrokeBuckets(data, count, clipCount, part) {
 
 // Bloodline: text lies between the shapes on this page. With WebGPU that means uploading every shape and copying the
 // whole page to the text canvas for each layer of text, up to eight times a frame, even when only the playhead moved.
-const USE_WEBGPU = false
+// `?gpu=1` in the address turns it on, to compare the two on a real graphics card.
+const wantsWebGpu = () => new URLSearchParams(globalThis.location?.search).get('gpu') === '1'
 
 export async function renderer(back, fail, overlay = null) {
-  if (USE_WEBGPU && typeof navigator !== 'undefined' && navigator.gpu) {
+  if (wantsWebGpu() && typeof navigator !== 'undefined' && navigator.gpu) {
     let device = null
     let destroyed = false
     try {
