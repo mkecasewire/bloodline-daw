@@ -129,6 +129,11 @@ test "a bar of three can stand among bars of four, and only equal bars change th
     r.redraw()
     tap_wave(mut r, 1.1, 1)
     r.redraw()
+    for n in beats.LEAST_BAR..beats.MOST_BAR {
+        let (x0, _, w0, _) = r.control("$n beats in a bar")
+        let (x1, _, _, _) = r.control("${n + 1} beats in a bar")
+        assert x0 + w0 <= x1 + 0.5
+    }
     r.press_button("3 beats in a bar")
     assert beats_shown(r.m) == "|0.1 0.35 0.6 0.85 |1.1 1.35 1.6 |1.85"
     r.press_button("Use this tempo")

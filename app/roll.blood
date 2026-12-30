@@ -44,7 +44,7 @@ pub enum RollPart { Grid, Velocity }
 pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane }
+pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -143,6 +143,8 @@ pub struct Roll {
     /// Why the last action did nothing.
     pub notice: str = ""
     pub drawing: bool = false
+    /// The pointer is a finger, which reaches further.
+    pub finger: bool = false
     /// Index into `ROLL_STEPS`.
     pub step: u64 = 3
     pub tonic: i32 = 0
@@ -487,7 +489,7 @@ priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
     if part is .Velocity {
         if r.drawing { return .Ramp }
         let best: Option<u64> = .None
-        let gap: f64 = 6.0
+        let gap: f64 = if r.finger { 16.0 } else { 6.0 }
         for i in 0..r.list.len() {
             // Of a chord's columns, the selected one is in front.
             let off = std.f64.abs(r.x_of(r.list[i].start + r.origin) + 3.0 - x) - if r.picked[i] { 0.5 } else { 0.0 }
@@ -510,9 +512,55 @@ priv fn Roll.hit_note(r: Roll, list: [notes.Note], origin: f64, x: f64, y: f64) 
         let from = r.x_of(n.start + origin)
         let to = std.f64.max(from + 3.0, r.x_of(n.start + n.length + origin))
         if x < from || x >= to { continue }
-        return if to - x <= std.f64.min(EDGE_PX, (to - from) / 3.0) { .End { ix: i } } else { .Note { ix: i } }
+        return if to - x <= std.f64.min(if r.finger { 16.0 } else { EDGE_PX }, (to - from) / 3.0) { .End { ix: i } } else { .Note { ix: i } }
     }
-    .Empty
+    if !r.finger { return .Empty }
+    // Rows are lower than a fingertip, and short notes narrower: the nearest note within reach counts.
+    let best: RollGrab = .Empty
+    let gap: f64 = 12.0
+    for i in 0..list.len() {
+        let from = r.x_of(list[i].start + origin)
+        let to = r.x_of(list[i].start + list[i].length + origin)
+        let aside = std.f64.max(std.f64.max(from - x, x - to), 0.0)
+        let above = std.f64.abs(r.y_of(list[i].pitch) + PITCH_H / 2.0 - y) - PITCH_H / 2.0
+        let off = std.f64.max(aside, above)
+        if off < gap {
+            gap = off
+            best = .Note { ix: i }
+        }
+    }
+    best
+}
+
+/// Whether a finger that sets off here moves or draws something; `x` counts from the grid and `y` from the editor's top.
+/// Elsewhere it scrolls.
+pub fn Roll.holds(r: Roll, x: f64, y: f64) -> bool {
+    let grid = y - ROLL_TOOLS_H - ROLL_RULER_H
+    if y < ROLL_TOOLS_H { return true }
+    if grid < 0.0 { return false }
+    if r.drawing { return true }
+    if grid < r.grid_h() { return !(roll_under(r, .Grid, x, grid) is .Empty) }
+    if r.on_curve() { r.curve.holds(x, grid - r.grid_h()) } else { roll_hit(r, .Velocity, x, grid - r.grid_h()) is .Velocity { .. } }
+}
+
+/// Whether a place is on the piano keys.
+pub fn Roll.on_keys(r: Roll, x: f64, y: f64) -> bool {
+    let grid = y - ROLL_TOOLS_H - ROLL_RULER_H
+    x >= 0.0 && x < KEYS_W && grid >= 0.0 && grid < r.grid_h()
+}
+
+/// What is being dragged, for the finger that covers it.
+pub fn Roll.held_text(r: Roll) -> Option<str> {
+    if r.on_curve() && r.curve.held_text() is .Some(text) { return .Some(text) }
+    let .Some(d) = r.drag else { return .None }
+    let .Some(n) = r.lead() else { return .None }
+    if !d.moved { return .None }
+    match d.grab {
+        .End { .. } => .Some(r.field_text(n, .Length))
+        .Velocity { .. } => .Some(r.field_text(n, r.lane_field()))
+        .Note { .. } => .Some("${r.field_text(n, .Pitch)}  ${r.field_text(n, .Start)}")
+        _ => if d.drawing { .Some("${r.field_text(n, .Pitch)}  ${r.field_text(n, .Length)}") } else { .None }
+    }
 }
 
 // Pitches
@@ -1006,7 +1054,10 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             }
         }
         .Key { pitch } => r.key = pitch
-        .ToggleHear => r.hear = !r.hear
+        .ToggleHear => {
+            r.hear = !r.hear
+            if r.menu is .More { r.menu = .None }
+        }
         // The settings keep the keys while they are changed.
         .Change { msg: asked } => if r.drag.is_none() {
             r.notice = ""

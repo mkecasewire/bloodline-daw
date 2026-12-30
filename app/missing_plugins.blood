@@ -239,7 +239,7 @@ priv fn likeness(x: Lost, k: Known) -> u64 {
     if maker { 1 } else { 0 }
 }
 
-priv const OWN_SIGNS: [(str, u32); 41] = [
+priv const OWN_SIGNS: [(str, u32); 43] = [
     ("deess", catalog.DE_ESSER), ("multiband", catalog.MULTIBAND), ("transient", catalog.TRANSIENT_SHAPER), ("vocoder", catalog.VOCODER)
     ("kickstart", catalog.DUCKER), ("duck", catalog.DUCKER), ("sidechain", catalog.DUCKER), ("limit", catalog.LIMITER), ("maxim", catalog.LIMITER)
     ("prol", catalog.LIMITER), ("comp", catalog.COMPRESSOR), ("glue", catalog.COMPRESSOR), ("1176", catalog.COMPRESSOR), ("la2a", catalog.COMPRESSOR)
@@ -248,7 +248,7 @@ priv const OWN_SIGNS: [(str, u32); 41] = [
     ("dist", catalog.SATURATOR), ("chorus", catalog.CHORUS), ("flang", catalog.FLANGER), ("phas", catalog.PHASER), ("crush", catalog.BITCRUSHER)
     ("glitch", catalog.GLITCH), ("gate", catalog.GATE), ("stereo", catalog.STEREO_TOOL), ("width", catalog.STEREO_TOOL), ("imager", catalog.STEREO_TOOL)
     ("guitarrig", catalog.AMP), ("amplitube", catalog.AMP), ("proq", catalog.EQUALISER), ("equal", catalog.EQUALISER), ("eq", catalog.EQUALISER)
-    ("filter", catalog.EQUALISER)
+    ("filter", catalog.FILTER), ("tremolo", catalog.TREMOLO), ("autopan", catalog.TREMOLO)
     ("drum", catalog.DRUM_BUS)
 ]
 priv const PLAYER_SIGNS: [(str, u32); 11] = [
