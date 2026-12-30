@@ -106,6 +106,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
+| Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
 ## What does not work yet

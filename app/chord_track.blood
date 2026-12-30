@@ -52,13 +52,13 @@ pub struct ChordLine {
 }
 
 /// The top of the lanes, which begin lower while the chords show.
-pub fn Model.lanes_y(m: Model) -> f64 { LANES_Y + if m.chords.shown { CHORDS_H } else { 0.0 } }
+pub fn Model.lanes_y(m: Model) -> f64 { LANES_Y + if m.chords.shown && !m.reduced() { CHORDS_H } else { 0.0 } }
 
 /// What is under a point of the line.
 pub fn Model.grab_chords(m: Model, x: f64) -> Grab {
     let beat = m.beat_at(x)
     let .Some(c) = m.song.chord_at(beat) else { return .ChordLane }
-    let edge = std.f64.min(EDGE_PX, c.length * m.zoom / 4.0)
+    let edge = std.f64.min(m.reach(EDGE_PX, 12.0), c.length * m.zoom / 4.0)
     if (beat - c.beat) * m.zoom < edge { return .ChordEdge { beat: c.beat, right: false } }
     if (c.end() - beat) * m.zoom <= edge { return .ChordEdge { beat: c.beat, right: true } }
     .Chord { beat: c.beat }
@@ -428,10 +428,10 @@ pub fn draw_chords(mut v: ui.View<Msg>, m: Model) {
 
 /// The name of the line above the track headers.
 pub fn draw_chords_head(mut v: ui.View<Msg>, m: Model) {
-    if !m.chords.shown { return }
+    if !m.chords.shown || m.reduced() { return }
     let bg = fill(mut v, MAIN)
     v.stack("chords", ui.Box { h: px(CHORDS_H), style: bg }) { mut v =>
-        block(mut v, 0.0, CHORDS_H - 1.0, HEADS_W, 1.0, rgb(RULE))
+        block(mut v, 0.0, CHORDS_H - 1.0, m.heads_w(), 1.0, rgb(RULE))
         write(mut v, "Chords", 14.0, 3.0, 80.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         v.row("buttons", ui.Box { w: .Fill, h: px(CHORDS_H - 1.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             v.space()

@@ -46,7 +46,7 @@ pub fn part_names(m: Model) -> Vec<(u64, f64, f64)> {
 
 /// The part whose name is at a surface x.
 pub fn Model.part_under(m: Model, x: f64) -> Option<u32> {
-    let at = x - TIMELINE_X
+    let at = x - m.timeline_x()
     let found: Option<u32> = .None
     for (i, from, to) in part_names(m) { if at >= from && at < to { found = .Some(m.song.project().markers[i].id) } }
     found

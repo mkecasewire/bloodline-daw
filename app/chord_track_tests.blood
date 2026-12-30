@@ -49,6 +49,11 @@ test "the line opens under the ruler, and the tracks move down with all that bel
     assert r.m.song.clip(clip) is .Some(c) && c.track == r.m.song.project().tracks[1].id
     assert r.m.song.undo() && r.m.song.save() == before
     r.redraw()
+    // The small view of a phone has no room for it.
+    let w = r.m.w
+    r.m.w = 400.0
+    assert r.m.lanes_y() == LANES_Y
+    r.m.w = w
     r.press_button("Hide")
     assert !r.m.chords.shown && r.m.lanes_y() == LANES_Y
 }

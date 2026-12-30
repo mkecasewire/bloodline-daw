@@ -1,16 +1,21 @@
 /// Where things are: surface pixels to beats and rows, and back.
 namespace app;
 
+/// Where the timeline begins in a wide window.
 pub const TIMELINE_X: f64 = FILES_W
+
+/// Where the timeline begins.
+pub fn Model.timeline_x(m: Model) -> f64 { m.files_w() }
+
 pub const RULER_Y: f64 = BAR_H + MAP_H
 pub const LANES_Y: f64 = RULER_Y + RULER_H
 
-pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - FILES_W - HEADS_W) }
+pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - m.files_w() - m.heads_w()) }
 
-pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.main_autos_h() - m.detail_h() - STATUS_H) }
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - m.lanes_y() - MAIN_H - m.main_autos_h() - m.detail_h() - m.status_h()) }
 
 /// The beat at a surface x.
-pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - TIMELINE_X) / m.zoom }
+pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - m.timeline_x()) / m.zoom }
 
 /// The x of a beat, from the timeline's left edge.
 pub fn Model.x_of(m: Model, beat: f64) -> f64 { (beat - m.left) * m.zoom }
@@ -162,7 +167,7 @@ pub fn Model.fine_lines(m: Model) -> session.Lines {
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
-    !m.mixer && !m.launch.open && x >= TIMELINE_X && x < m.w - HEADS_W && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
+    !m.mixer && !m.launch.open && x >= m.timeline_x() && x < m.w - m.heads_w() && y >= m.lanes_y() && y < m.lanes_y() + m.lanes_h()
 }
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
@@ -186,7 +191,7 @@ pub fn Model.fit(mut m: Model) {
 pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
     let beat = m.beat_at(x)
     m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)
-    m.left = beat - (x - TIMELINE_X) / m.zoom
+    m.left = beat - (x - m.timeline_x()) / m.zoom
     m.follow_paused = true
     m.clamp_view()
 }
@@ -213,7 +218,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         return true
     }
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
-    if m.dock.is_some() && y >= m.h - STATUS_H - m.dock_h() && y < m.h - STATUS_H {
+    if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
         if x < FILES_W && mods & 9 == 0 {
             let rows = m.wheel_rows(dy, 27.0)
             m.scroll_chain(rows)
@@ -227,11 +232,11 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
         m.stale = true
         return true
     }
-    if m.mixer && y >= RULER_Y && y < m.h - STATUS_H { return m.wheel_desk(y, if dx == 0.0 { dy } else { dx }, mods) }
-    if y < RULER_Y || y >= m.h - STATUS_H - m.detail_h() { return false }
-    let over_heads = x >= m.w - HEADS_W
+    if m.mixer && y >= RULER_Y && y < m.h - m.status_h() { return m.wheel_desk(y, if dx == 0.0 { dy } else { dx }, mods) }
+    if y < RULER_Y || y >= m.h - m.status_h() - m.detail_h() { return false }
+    let over_heads = x >= m.w - m.heads_w()
     m.stale = true
-    if x < TIMELINE_X {
+    if x < m.timeline_x() {
         // Ctrl+wheel over the list must not zoom the page either.
         if mods & 9 == 0 {
             let rows = m.wheel_rows(dy, FILE_H)
