@@ -243,7 +243,7 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
 priv const NOTE_FROM: f64 = 1600.0
 
 /// How wide `draw_compare` is, with the gap after it.
-pub fn Model.compare_w(m: Model, device: u64) -> f64 {
+pub fn Model.compare_w(m: Model, device: u32) -> f64 {
     let (has_b, _) = m.song.compared(device)
     170.0 + if has_b { 90.0 + if m.w >= NOTE_FROM { 190.0 } else { 0.0 } } else { 0.0 }
 }

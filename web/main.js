@@ -41,7 +41,7 @@ import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
-import { createRecorder, findTakes, startTake } from './recorder.js'
+import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
@@ -137,6 +137,8 @@ const EFFECT = {
   countIn: 86,
   measureDelay: 87,
   hear: 190,
+  songSources: 211,
+  takeSound: 212,
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
@@ -1017,6 +1019,10 @@ function perform(effect, argument) {
       return void (takeNotes = argument)
     case EFFECT.takeLoop:
       return void (loopEnd = argument)
+    case EFFECT.takeSound:
+      return void (takeSound = true)
+    case EFFECT.songSources:
+      return songSources()
     case EFFECT.record:
       return record(argument)
     case EFFECT.measureDelay:
@@ -1025,7 +1031,7 @@ function perform(effect, argument) {
       delayTold = 0
       recorder?.monitor(argument > 0)
       return audio.hear(argument > 0
-        ? inputRoutes().map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
+        ? inputRoutes().filter(({ song }) => !song).map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
         : [])
     case EFFECT.clicks:
       return useClicks()
@@ -1286,12 +1292,14 @@ const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shi
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
   recorder?.interrupt('Recording stopped because the audio device stopped.')
+  recorder?.song(0)
   recorder?.close()
   recorder = null
   songPlaying = false
   trouble('sound', AGAIN, true)
   settle(output.refresh())
   if (inputWanted) settle(openInput(inputWanted))
+  songSources()
 }
 
 function sendOutputs({ state, chosen, names }) {
@@ -1670,6 +1678,8 @@ let countIn = 4
 let takeNotes = 0
 // Where the loop ends that the next take goes round, in seconds; null if it does not.
 let loopEnd = null
+// Whether the next take leaves the song alone and starts with its first sound.
+let takeSound = false
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -1693,18 +1703,32 @@ function inputState(state, channels = 0) {
   ui.wake()
 }
 
-function onLevel(peaks) {
+function onLevel(device, song = []) {
   // Empty once the input is closed.
-  if (!peaks.length) return inputState(INPUT.closed)
+  if (!device.length && !song.length) return inputState(INPUT.closed)
+  let peaks = device
+  if (song.length) {
+    peaks = new Float32Array(SONG + song.length)
+    peaks.set(device)
+    peaks.set(song, SONG)
+  }
   lend(ui.exports, [peaks], (ptr, length) => ui.exports.app_input_levels(ui.handle, ptr, length))
   ui.wake()
 }
 
-/** What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. */
+/**
+ * What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. For the sound of the
+ * song these begin at `SONG`, and `song` is its source for `audio.outlets`.
+ */
 function inputRoutes() {
   const words = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_input_routes(ui.handle, ptr, length))
-  return Array.from({ length: words.length / 3 }, (_, i) => {
-    const [track, first, count] = words.slice(3 * i)
+  let songs = 0
+  return Array.from({ length: words.length / 4 }, (_, i) => {
+    const [track, first, count, after] = words.slice(4 * i)
+    if (!first) {
+      const at = SONG + 2 * songs++
+      return { track, channels: [at, at + 1], song: { track: count, after: !!after } }
+    }
     return { track, channels: Array.from({ length: count }, (_, k) => first - 1 + k) }
   })
 }
@@ -1718,6 +1742,23 @@ function onRecordingProblem(text, ended, passing) {
   keepTake()
 }
 
+function makeRecorder() {
+  recorder ??= createRecorder({
+    context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
+    onSolved: takeBack,
+    onLost: () => (inputLost = lastProblem),
+  })
+}
+
+/** Has the engine give what armed tracks record of the song. */
+function songSources() {
+  const sources = inputRoutes().flatMap(({ song }) => song ?? [])
+  if (!sources.length && !recorder) return
+  makeRecorder()
+  audio.outlets(sources)
+  recorder.song(2 * sources.length).catch((error) => show(error.message))
+}
+
 /** Opens the chosen input, or closes it. */
 async function openInput(wanted) {
   inputWanted = wanted
@@ -1727,11 +1768,7 @@ async function openInput(wanted) {
   let state = INPUT.refused
   let channels = 0
   try {
-    recorder ??= createRecorder({
-      context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
-      onSolved: takeBack,
-      onLost: () => (inputLost = lastProblem),
-    })
+    makeRecorder()
     const opened = await recorder.open(inputSettings().id)
     inputName = opened.label
     channels = opened.channels
@@ -1808,8 +1845,10 @@ function keepPlayed(what) {
 function record(at) {
   const notes = takeNotes
   const loop = loopEnd === null ? null : { start: at, end: loopEnd }
+  const sound = takeSound
   takeNotes = 0
   loopEnd = null
+  takeSound = false
   const count = () => audio.count(at, countIn)
   const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
@@ -1834,13 +1873,24 @@ function record(at) {
     const routes = inputRoutes()
     const use = [...new Set(routes.flatMap(({ channels }) => channels))]
     const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
-    take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
+    const rate = audio.sampleRate()
+    const songs = routes.flatMap(({ song }) => song ?? [])
+    let delay = recordingDelay
+    if (songs.length) {
+      // The song is recorded without a way through the computer. Beside an input it waits for as long as that takes.
+      const later = songs.length < routes.length ? Math.min(Math.round(recordingDelay() * rate), rate) : 0
+      audio.outlets(songs, later)
+      delay = () => later / rate
+    }
+    take = startTake(recorder, rate, both, delay, {
       loop,
       use,
+      sound,
       keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
     })
     take.parts = parts
-    take.names = routes.map(({ channels }) => (routes.length === 1 ? '' : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
+    take.sound = sound
+    take.names = routes.map(({ channels, song }) => (routes.length === 1 ? '' : song ? `, ${song.track ? 'a track' : 'Main'}` : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
     refreshReload()
   } catch (error) {
     show(error.message)
@@ -1880,6 +1930,7 @@ async function keepTake() {
   const { rate, channels, offset } = recording
   // Stopped during the count-in.
   if (channels[0].length <= offset * rate) {
+    if (mine.sound) show('Nothing was heard, so nothing was recorded.')
     store.rescue.end()
     return endTake([])
   }

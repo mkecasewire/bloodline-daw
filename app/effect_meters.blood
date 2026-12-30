@@ -142,7 +142,7 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let e = m.effect_meters
     if d.instrument || e.device == 0 || e.device != d.device { return }
     let .Some(x) = m.song.device(e.device) else { return }
-    let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - m.compare_w(e.device)
+    let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - m.compare_w(d.device)
     let cuts = turns_down(x.kind) && room >= 186.0
     let matches = !output_settings(x).is_empty()
     let needle: f64 = if !cuts { 0.0 } else if room >= 620.0 { 296.0 } else { 186.0 }

@@ -319,6 +319,7 @@ pub enum Msg {
     CountIn { bars: u32 }
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
+    StartOnSound
     HearInput
     LeaveLate
     /// Opens or closes the loudness panel.
@@ -685,5 +686,6 @@ pub fn Model.prune(mut m: Model) {
     }
     let gone = [a.track for a in m.rec.armed if m.song.track(a.track).is_none()]
     for id in gone { m.drop_track(id) }
+    if m.records_song() { m.settle_sources() }
     m.check_keys()
 }

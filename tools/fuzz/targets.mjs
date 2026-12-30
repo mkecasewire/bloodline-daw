@@ -327,6 +327,8 @@ const CALLS = {
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
     bl_click: ['h', 'time', 'channel', 'channels', 'channel'],
+    bl_outlet: ['h', 'channel', 'id', 'channel', 'frames'],
+    bl_outlet_read: ['h', 'channel', 'out', 'same'],
     bl_outside: ['h', 'id', 'frames', 'channel'],
     bl_outside_give: ['h', 'id', 'f32', 'same'],
     bl_outside_take: ['h', 'id', 'out', 'same'],

@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and every clip you launch.
+  [Choose track to record](app) Read more in [Recording](recording.md).
 - **See what an effect does to the sound.** Read how much a compressor turns down, watch the sound behind the equaliser's curve,
   and press **Match level** to compare fairly. [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **See only the keys you use while writing notes.** Fold hides the other rows, and shows a drum machine as its pads by name.

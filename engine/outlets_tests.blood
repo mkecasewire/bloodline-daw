@@ -1,0 +1,127 @@
+namespace engine
+
+// Two tracks in a group that sends to a return, with a limiter on the group and one on the main track, so that every
+// place is another number of frames ahead of what is heard. Row 0 is the group, 1 and 2 the tracks, 3 the return.
+priv fn band() -> Engine {
+    let words = plan([1.0, 2.0, 3.0, 4.0], [clip(1.0, 1.0, 0.0, 0.0, 3000.0), clip(2.0, 1.0, 500.0, 100.0, 2000.0)])
+    words[24] = 1.0
+    words[31] = 0.0
+    words[37] = 0.0
+    words[42] = 2.0
+    let at = 20 + 24
+    let all = words[0..at].to_vec()
+    all.append_copy([200.0, 1.0, 3.0, 0.5])
+    for x in words[at..] { all.push(x) }
+    all[12] = 1.0
+    let full = with_devices(all, [(100.0, 0.0, catalog.LIMITER), (101.0, 4.0, catalog.LIMITER)])
+    let e = open()
+    assert e.begin_sample(1, 1, 4000)
+    // Too quiet for a limiter to change it.
+    assert e.write_sample(1, 0, 0, [((i * 7919) % 2003).to_f32() / 2003.0 * 0.002 - 0.001 for i in 0..4000u64])
+    assert e.set_plan(full) == PLAN_OK
+    e
+}
+
+// Renders `frames` and gives the output and what an outlet gave.
+priv fn listen(mut e: Engine, number: u64, frames: u64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let heard = Vec.filled<f32>(frames, 9.0)
+    let taken = Vec.filled<f32>(frames, 9.0)
+    let right = Vec.filled<f32>(frames, 9.0)
+    let at = 0u64
+    while at < frames {
+        let n = std.num.min(block, frames - at)
+        assert e.render(mut heard[at..at + n], mut right[at..at + n]) == n
+        assert e.read_outlet(number, mut taken[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    (heard, taken)
+}
+
+priv fn furthest(a: [f32], b: [f32]) -> f64 {
+    let most = 0.0f64
+    for i in 0..a.len() { most = std.f64.max(most, (a[i] - b[i]).abs().to_f64()) }
+    most
+}
+
+test "the main track is handed out bit for bit as it is heard, or later" {
+    for block in [7u64, 128, 4096] {
+        let e = band()
+        assert e.set_outlet(0, 0, AFTER_LEVEL, 0) && e.play(0.0)
+        let (heard, taken) = listen(mut e, 0, 5000, block)
+        assert heard[..] == taken[..] && heard.view_of().any({ x => x != 0.0 })
+        let late = band()
+        assert late.set_outlet(3, 0, AFTER_LEVEL, 1234) && late.play(0.0)
+        let (again, later) = listen(mut late, 3, 5000, block)
+        assert again[..5000 - 1234] == later[1234..] && !later[..1234].any({ x => x != 0.0 })
+    }
+}
+
+test "every place is handed out in the frame in which it is heard" {
+    // The parts of what is heard: the group with both tracks, and the return with what the first sends it.
+    let e = band()
+    assert e.latency() > limiter_delay()
+    for (i, id) in [(0u64, 1u32), (1, 2), (2, 3), (3, 4)] { assert e.set_outlet(i, id, AFTER_LEVEL, 0) }
+    assert e.play(0.0)
+    let whole = Vec.filled<f32>(4096, 0.0)
+    let right = Vec.filled<f32>(4096, 0.0)
+    assert e.render(mut whole, mut right) == 4096
+    let parts = [{ let l = Vec.filled<f32>(4096, 0.0); assert e.read_outlet(i, mut l, mut right); l } for i in 0..4u64]
+    let sum = [parts[0][k] + parts[3][k] for k in 0..4096u64]
+    let tracks = [parts[1][k] + parts[2][k] for k in 0..4096u64]
+    assert furthest(sum, whole) < 0.0000001 && furthest(tracks, parts[0]) < 0.0000001
+    assert parts[3].view_of().any({ x => x != 0.0 }) && furthest([x * 0.5 for x in parts[1]], parts[3]) < 0.0000001
+}
+
+test "before the level, a fader and a mute change nothing or everything" {
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 3000.0)])
+    words[21] = 0.25
+    words[7] = 0.5
+    let e = open()
+    assert e.begin_sample(1, 1, 3000) && e.write_sample(1, 0, 0, Vec.filled(3000, 0.4f32))
+    assert e.set_plan(words) == PLAN_OK
+    assert e.set_outlet(0, 1, BEFORE_LEVEL, 0) && e.set_outlet(1, 1, AFTER_LEVEL, 0) && e.set_outlet(2, 0, BEFORE_LEVEL, 0) && e.play(0.0)
+    let left = Vec.filled<f32>(1024, 0.0)
+    let right = Vec.filled<f32>(1024, 0.0)
+    assert e.render(mut left, mut right) == 1024
+    let got = [{ assert e.read_outlet(i, mut left, mut right); left[1000].to_f64() } for i in 0..3u64]
+    assert (got[0] - 0.4).abs() < 0.000001 && (got[1] - 0.1).abs() < 0.000001 && (got[2] - 0.1).abs() < 0.000001
+}
+
+test "an outlet is silent at rest, without its track and when it is off, and refuses bad numbers" {
+    let e = band()
+    let left = Vec.filled<f32>(128, 1.0)
+    let right = Vec.filled<f32>(128, 1.0)
+    assert !e.set_outlet(MAX_OUTLETS, 0, AFTER_LEVEL, 0) && !e.set_outlet(0, 0, 3, 0) && !e.set_outlet(0, 0, AFTER_LEVEL, 8001)
+    assert !e.read_outlet(0, mut left, mut right) && left[0] == 0.0
+    assert e.set_outlet(1, 99, AFTER_LEVEL, 0) && e.set_outlet(0, 0, AFTER_LEVEL, 8000) && e.play(0.0)
+    let (heard, none) = listen(mut e, 1, 4096, 128)
+    assert heard.view_of().any({ x => x != 0.0 }) && !none.view_of().any({ x => x != 0.0 })
+    // What had not come out yet when the sound ended does not come out later.
+    e.stop()
+    e.stop()
+    let _ = listen(mut e, 0, 4096, 128)
+    assert !e.is_ringing()
+    let (_, rest) = listen(mut e, 0, 12000, 128)
+    assert !rest.view_of().any({ x => x != 0.0 })
+    let mut_l = Vec.filled<f32>(64, 1.0)
+    assert !e.read_outlet(0, mut mut_l, mut right) && mut_l[0] == 0.0
+    assert e.set_outlet(0, 0, OUTLET_OFF, 0) && !e.read_outlet(0, mut left, mut right)
+}
+
+test "a launched row is handed out as heard, and a recording of them plays back the same" {
+    let e = stage_engine(stage())
+    assert e.set_outlet(0, 0, AFTER_LEVEL, 0) && e.set_outlet(1, 1, AFTER_LEVEL, 0) && e.set_outlet(2, 2, AFTER_LEVEL, 0) && e.play(0.0)
+    let _ = listen(mut e, 0, 100, 128)
+    assert send(mut e, 1, ROW, 10, 2) == [15900.0, 4.0]
+    let (heard, main) = listen(mut e, 0, 30000, 128)
+    assert heard[..] == main[..] && near(heard[15000], 0.75) && near(heard[20000], -0.75)
+    let (_, first) = listen(mut e, 1, 1000, 128)
+    assert all_near(first, -0.5)
+
+    let again = open()
+    assert again.begin_sample(1, 1, 30000) && again.write_sample(1, 0, 0, main)
+    assert again.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 30000.0)])) == PLAN_OK && again.play(0.0)
+    let (played, _) = render(mut again, 30000, 128)
+    // -120 dBFS.
+    assert furthest(played, heard) < 0.000001
+}

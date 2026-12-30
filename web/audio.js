@@ -19,6 +19,8 @@ const SHED = {
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
+// Two for each of `MAX_OUTLETS` in engine/outlets.blood.
+const SONG_CHANNELS = 32
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -141,6 +143,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+    },
+
+  // The recorder's node, and what of the song it gets.
+  let songTo = null
+  let outlets = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -193,6 +200,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     preview.stop()
     letGo()
     input = null
+    songTo = null
     lead = 0
     context = null
     if (old.state !== 'closed') old.close().catch(() => {})
@@ -239,7 +247,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       channelCount: 32,
       channelCountMode: 'clamped-max',
       channelInterpretation: 'discrete',
-      outputChannelCount: [2],
+      // The second output has what is recorded of the song, a pair of channels for each source.
+      numberOfOutputs: 2,
+      outputChannelCount: [2, SONG_CHANNELS],
       processorOptions: { wasm },
     })
     node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
@@ -250,6 +260,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     port = node.port
     engineNode = node
     input?.connect(node)
+    if (songTo) node.connect(songTo, 1, 1)
+    if (outlets) port.postMessage(outlets)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
@@ -556,6 +568,23 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     clicks({ level, sound, parts, song }) {
       clicks = { type: 'clicks', level: 10 ** (level / 20), sound, parts, song }
       port?.postMessage(clicks)
+    },
+
+    /** Gives a node of the recorder the sound of `outlets` at its second input, and no other node any more. */
+    connectSong(node) {
+      if (engineNode && songTo) engineNode.disconnect(songTo, 1, 1)
+      songTo = node
+      if (engineNode && node) engineNode.connect(node, 1, 1)
+    },
+
+    /**
+     * What is recorded of the song: `{ track, after }` for each source, with track 0 for the main track and `after` for the
+     * sound after its volume. Each gets two channels, in this order. They come `later` frames after they are heard.
+     */
+    outlets(sources, later = 0) {
+      outlets = { type: 'outlets', sources, later }
+      if (port) return port.postMessage(outlets)
+      open().catch((error) => report(error.message))
     },
 
     /** Leaves out the effects that look ahead, from the next whole plan on. */
