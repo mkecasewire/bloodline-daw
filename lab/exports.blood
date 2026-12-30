@@ -2,15 +2,20 @@
 namespace lab
 
 /// Starts one part of a pattern: 0 drums, 1 chords, 2 bass, 3 melody. Modes are major, minor, dorian and mixolydian.
+/// `variation` makes another version of this part over the same chords and kick; 0 is the first one.
 /// 0 if a setting is out of range or the audio would be too long.
 @export("lab_part")
 pub fn lab_part(part: u32, style: u32, mode: u32, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32,
-    bpm: f64, rate: f64) -> u64 {
+    bpm: f64, rate: f64, variation: u32) -> u64 {
     if mode > 3 || tonic > 11 { return 0 }
     let .Some(groove) = patterns.style(style) else { return 0 }
     let modes = [patterns.Mode.Major, patterns.Mode.Minor, patterns.Mode.Dorian, patterns.Mode.Mixolydian]
     let settings = patterns.Settings { style, mode: modes[mode.to_u64()], tonic: tonic.to_i32(), bars, density, complexity }
     let .Some(p) = patterns.generate(settings, seed.to_u64()) else { return 0 }
+    if variation != 0 && part < 4 {
+        let parts = [patterns.Part.Drums, patterns.Part.Chords, patterns.Part.Bass, patterns.Part.Melody]
+        p = p.another(parts[part.to_u64()], variation.to_u64())
+    }
     let beats = bars.to_f64() * groove.numerator.to_f64() * 4.0 / groove.denominator.to_f64()
     let timing = Timing { rate, bpm, beats }
     let job = match part {
