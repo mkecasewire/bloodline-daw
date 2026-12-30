@@ -31,7 +31,10 @@ priv struct Render {
 @derive(std.Json)
 priv struct PluginRow {
     device: u32
+    // 0 for the main track.
     track: u32
+    // The sound of a track goes only into those of a higher level.
+    level: u32
     plugin: str
     name: str
     // Changes with the settings.
@@ -104,12 +107,14 @@ pub fn Session.plugin_list(s: Session) -> str {
 priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<PluginRow>) {
     if !chain.view_of().any({ d => runs(d) }) { return }
     let end = chain_end(s.p, track)
+    // Members stand below their group.
+    let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001, .None => 1002 }
     for d in chain {
         if runs(d) && d.plugin is .Some(x) {
             let stamp = "${std.hash.xxh64(std.bytes.of_str(x.state), 0)}"
             let sound: u32 = 0
             for r in s.renders { if r.device == d.id { sound = r.sample } }
-            rows.push(PluginRow { device: d.id, track, plugin: x.id.clone(), name: x.name.clone(), stamp, end, sound })
+            rows.push(PluginRow { device: d.id, track, level, plugin: x.id.clone(), name: x.name.clone(), stamp, end, sound })
         }
     }
 }
