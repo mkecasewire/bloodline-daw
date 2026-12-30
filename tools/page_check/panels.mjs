@@ -100,7 +100,7 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
-  [/^guide: Cut off: "Drop audio or MIDI/, 'the guide takes a part of the width while it is open'],
+  [/^(guide|what is new): Cut off: "Drop audio or MIDI/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"Blue bar = used"/, 'the tall panel covers the end of the list of files in a low window'],
 ]
 
