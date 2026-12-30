@@ -237,5 +237,73 @@ on('close', async () => { closed(); await companion.close(plugin.plugin) })
 $('dry').addEventListener('change', () => (again = true))
 start().catch((error) => say(error.message))
 </script>
+<section aria-labelledby="offline-title">
+  <h2 id="offline-title">Try an offline WebAssembly effect</h2>
+  <p>This test runs a one-second impulse through a local Faust module. It produces numbers only.
+    No companion, installation or song is needed.</p>
+  <p>Choose a file and paste its entry from the independently reviewed collection.
+    Use the published SHA-256, never a hash supplied by the file itself.</p>
+  <form id="offline-test">
+    <p><label>Effect file <input required id="offline-file" type="file" accept=".wasm"></label></p>
+    <label>Collection entry (JSON)
+      <textarea id="offline-entry" required maxlength="65536" rows="7" spellcheck="false"
+        style="box-sizing:border-box;width:100%;font:13px/1.45 monospace" placeholder='{"name":"…","author":"…","licence":"…","version":"1","sha256":"…","channels":2,"tail":0,"settings":[]}'></textarea>
+    </label>
+    <details>
+      <summary>Settings format</summary>
+      <p>The entry takes one or two channels and a tail in seconds. Each setting needs a unique name and
+        index, unit, minimum, maximum and default. For example, a gain control might use
+        <code>{"name":"Gain","index":4,"unit":"","min":0,"max":1,"default":0.5}</code>.</p>
+    </details>
+    <p><label>Setting values by name (JSON, optional)
+      <input id="offline-settings" maxlength="8192" placeholder='{"Gain":0.5}'></label></p>
+    <button id="offline-run">Check and run</button>
+    <button id="offline-cancel" type="button" disabled>Stop test</button>
+    <progress id="offline-progress" aria-label="Offline render" max="1" value="0"></progress>
+    <p id="offline-result" role="status">Choose a file to begin.</p>
+  </form>
+</section>
+<script type="module">
+import { checkPlugin, runPlugin } from '../../web/web-effects.js'
+
+const field = name => document.getElementById('offline-' + name)
+field('test').addEventListener('submit', async event => {
+  event.preventDefault()
+  if (field('run').disabled) return
+  const control = new AbortController()
+  const status = field('result')
+  const meter = field('progress')
+  field('run').disabled = true
+  field('cancel').disabled = false
+  field('cancel').onclick = () => control.abort()
+  status.textContent = 'Checking the file…'
+  meter.value = 0
+  try {
+    const file = field('file').files[0]
+    if (!file?.size || file.size > 4 * 1024 * 1024) throw Error('Choose a WebAssembly file up to 4 MiB.')
+    const entry = JSON.parse(field('entry').value)
+    const settings = JSON.parse(field('settings').value || '{}')
+    const options = { signal: control.signal, progress: n => (meter.value = n) }
+    const handle = await checkPlugin(await file.arrayBuffer(), entry, options)
+    status.textContent = 'Processing the test signal…'
+    const rate = 48000
+    const channels = Array.from({ length: handle.entry.channels }, () => {
+      const data = new Float32Array(rate)
+      data[0] = 0.25
+      return data
+    })
+    const out = await runPlugin(handle, { channels, rate, offset: 0, dur: 1, settings }, options)
+    let peak = 0
+    for (const channel of out.channels) for (const sample of channel) peak = Math.max(peak, Math.abs(sample))
+    status.textContent = `${handle.entry.name} finished. ${out.channels[0].length} frames per channel, peak ${peak.toFixed(5)}.`
+  } catch (error) {
+    status.textContent = error instanceof SyntaxError ? 'Check the JSON entry and setting values.' : error.message
+  } finally {
+    field('cancel').onclick = null
+    field('cancel').disabled = true
+    field('run').disabled = false
+  }
+})
+</script>
 </body>
 </html>

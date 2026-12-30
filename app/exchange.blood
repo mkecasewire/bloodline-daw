@@ -1,0 +1,447 @@
+/// Swapping tracks as files: sending some, and looking at and listening to a friend's before anything is added.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const TRACK_FILE: u32 = 144
+priv const TRY_TRACKS: u32 = 145
+priv const ADD_TRACKS: u32 = 146
+
+priv const OFFER_W: f64 = 520.0
+priv const OFFER_H: f64 = 24.0
+priv const OFFERS: u64 = 12
+priv const ROWS_Y: f64 = 58.0
+priv const WARNING_H: f64 = 17.0
+// Lifts the material numbers of a trial clear of those of the song, which share the engine.
+priv const TRIAL_STEP: f64 = 1099511627776.0
+
+/// What is heard of the friend's tracks: nothing, them alone, or them in the song.
+@derive(Copy, Eq)
+pub enum Hear { Nothing, Alone, Together }
+
+/// What the controls of the panel and its two menu commands ask for.
+@derive(Copy)
+pub enum TracksMsg {
+    Send
+    Choose
+    /// Chooses a track, or all in a group, or leaves them out.
+    Pick { id: u32 }
+    Listen { how: Hear }
+    Scroll { down: bool }
+    Add
+}
+
+/// The tracks being swapped.
+pub struct Swap {
+    pub open: Option<Offer> = .None
+    /// The tracks the host puts into a file, or adds to the song, as JSON.
+    pub json: str = ""
+    priv trials: u32 = 0
+}
+
+/// A friend's tracks while they are looked at.
+pub struct Offer {
+    pub name: str
+    pub file: session.Session
+    /// The recordings of the file whose audio came with it.
+    pub audio: Vec<u32>
+    /// The tracks to add. A group with members is not listed; it comes with them.
+    pub chosen: Vec<u32>
+    pub about: session.TrackPreview
+    pub first: u64 = 0
+    pub hear: Hear = .Nothing
+    /// The song with all these tracks, which the engine gets while the panel is open. None if they do not fit.
+    pub trial: Option<session.Session> = .None
+    /// The song's revision the trial was made from, even if that failed.
+    priv made_of: u64 = 0
+    priv serial: u32 = 0
+    /// The ids in the trial of the file's tracks, in their order.
+    priv ids: Vec<u32> = []
+    /// Each recording's id in the trial, followed by its id in the file.
+    priv sources: Vec<u32> = []
+}
+
+// The part of `Session.plugin_list` that says which sound stands in for a track.
+@derive(Copy, std.Json)
+priv struct Processed { device: u32, sound: u32, end: f64 }
+
+// What the file holds
+
+priv fn has_members(p: session.Project, id: u32) -> bool { p.tracks.view_of().any({ t => t.group == id }) }
+
+// The track itself, or everything inside a group that has no members of its own.
+priv fn leaves(p: session.Project, id: u32) -> Vec<u32> {
+    let family: Vec<u32> = [id]
+    // Groups stand above their members.
+    for t in p.tracks { if family.contains(t.group) { family.push(t.id) } }
+    [x for x in family if !has_members(p, x)]
+}
+
+priv fn Offer.is_chosen(x: Offer, id: u32) -> bool { leaves(x.file.project(), id).view_of().any({ k => x.chosen.contains(k) }) }
+
+priv fn Offer.warnings(x: Offer) -> Vec<str> {
+    let a = x.about
+    let out: Vec<str> = []
+    if !a.too_many.is_empty() { out.push("They do not fit: the song would have too many ${std.text.join(a.too_many, ", ")}. Choose fewer.") }
+    if a.other_bpm is .Some(bpm) {
+        out.push("Made at ${short_number(bpm, 2)} bpm, not this song's tempo. Notes follow the song, recordings keep their speed.")
+    }
+    if a.other_beats_per_bar is .Some(n) { out.push("Made with $n beats in a bar, unlike this song. Clips keep their beats.") }
+    if !a.missing.is_empty() {
+        let n = a.missing.len()
+        out.push("${if n == 1 { "1 recording is" } else { "$n recordings are" }} not in the file and will be silent: ${std.text.join(a.missing, ", ")}")
+    }
+    if x.trial.is_none() { out.push("You cannot listen, because the song has no room for all tracks of the file.") }
+    out
+}
+
+// Opening and closing
+
+/// Opens the preview of a friend's tracks. `audio` names the recordings whose audio is in the file. The song stays as
+/// it is. False, after a notice, if the file cannot be used.
+pub fn Model.open_tracks(mut m: Model, name: str, json: [u8], audio: [u32]) -> bool {
+    m.stale = true
+    if m.taking() { m.notice = stop_first("add tracks"); return false }
+    if m.drag.is_some() { m.cancel_drag() }
+    m.finish_edit()
+    let file = session.Session.new()
+    file.load(json) catch { session.LoadError { reason } => { m.notice = "$name was not opened: $reason."; return false } }
+    let about = m.song.preview_tracks(json, audio) catch { session.LoadError { reason } => {
+        m.notice = "$name was not opened: $reason."
+        return false
+    } }
+    m.hush_tracks()
+    let chosen = [t.id for t in file.project().tracks if !has_members(file.project(), t.id)]
+    m.swap.open = .Some(Offer { name: name.clone(), file, audio: audio.to_vec(), chosen, about })
+    m.menu = .Tracks
+    m.try_tracks()
+    true
+}
+
+// Ends the listening, with the playhead back at the start marker.
+priv fn Model.hush_tracks(mut m: Model) {
+    let heard = if m.swap.open is .Some(x) { !(x.hear is .Nothing) } else { false }
+    if heard && m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+}
+
+/// Lets go of the friend's tracks once their panel is closed, whatever closed it.
+pub fn Model.check_tracks(mut m: Model) {
+    if m.swap.open.is_none() || m.menu is .Tracks { return }
+    m.hush_tracks()
+    m.swap.open = .None
+    m.ask(TRY_TRACKS, 0.0)
+}
+
+// Listening
+
+// Brings the trial up to date with the song, the choice and what is to be heard, and has the host play from it.
+priv fn Model.try_tracks(mut m: Model) {
+    let held = std.mem.replace(mut m.swap.open, .None)
+    let .Some(x) = move held else { return }
+    if x.made_of != m.song.revision() {
+        x.made_of = m.song.revision()
+        m.swap.trials = m.swap.trials % 8000 + 1
+        x.serial = m.swap.trials
+        make_trial(mut x, m.song)
+    }
+    set_hearing(mut x, m.song)
+    m.swap.open = .Some(x)
+    m.ask(TRY_TRACKS, 1.0)
+}
+
+priv fn make_trial(mut x: Offer, song: session.Session) {
+    x.trial = .None
+    x.ids = []
+    x.sources = []
+    let trial = session.Session.new()
+    trial.load(std.bytes.of_str(song.save())) catch { session.LoadError { .. } => return }
+    let before = trial.samples().len()
+    x.ids = trial.add_tracks(std.bytes.of_str(x.file.save()), []) catch { session.LoadError { .. } => return }
+    // Without audio of the song named for them, all recordings are added, in their order.
+    for i in 0..x.file.samples().len() {
+        x.sources.push(trial.samples()[before + i].id)
+        x.sources.push(x.file.samples()[i].id)
+    }
+    // What the song's own plugins made is not in its JSON.
+    for r in std.json.decode<Vec<Processed>>(song.plugin_list()) catch { std.json.Bad { .. } => [] } {
+        if r.sound != 0 { trial.set_render(r.device, r.sound, r.end + session.RENDER_TAIL_S) }
+    }
+    // Never committed, so the trial keeps no history.
+    trial.begin()
+    x.trial = .Some(trial)
+}
+
+priv fn set_hearing(mut x: Offer, song: session.Session) {
+    let held = std.mem.replace(mut x.trial, .None)
+    let .Some(trial) = move held else { return }
+    let off = x.hear is .Nothing
+    let want: Vec<(u32, bool, bool)> = []
+    for t in trial.project().tracks {
+        want.push(if x.ids.find_index({ id => id == t.id }) is .Some(k) {
+            let theirs: view session.Track = x.file.project().tracks[k]
+            (t.id, off || theirs.mute || !x.is_chosen(theirs.id), false)
+        } else if song.track(t.id) is .Some(ours) {
+            // A solo in the song would silence the new tracks.
+            (t.id, ours.mute || x.hear is .Alone, ours.solo && off)
+        } else { (t.id, true, false) })
+    }
+    for (id, mute, solo) in want {
+        let (m, s) = if trial.track(id) is .Some(t) { (t.mute, t.solo) } else { (mute, solo) }
+        if m != mute { trial.set_track_mute(id, mute) }
+        if s != solo { trial.set_track_solo(id, solo) }
+    }
+    trial.set_loop_on(song.project().loop_on && off)
+    trial.set_metronome(song.project().metronome && off)
+    x.trial = .Some(trial)
+}
+
+/// The engine's plan: that of the song or, while a friend's tracks are looked at, of the song with them.
+pub fn Model.plan(m: Model, posted: f64, mut out: [f64]) -> u64 {
+    if m.swap.open is .Some(x) && x.trial is .Some(trial) {
+        let lift = TRIAL_STEP * x.serial.to_f64()
+        let need = trial.plan(posted - lift, mut out)
+        if out.len() >= need { out[13] += lift }
+        return need
+    }
+    m.song.plan(posted, mut out)
+}
+
+// Commands
+
+/// Does what a control of the panel or a menu command asks for.
+pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
+    match msg {
+        .Send => { m.send_tracks(); return }
+        .Choose => { m.ask(TRACK_FILE, 1.0); return }
+        _ => ()
+    }
+    let held = std.mem.replace(mut m.swap.open, .None)
+    let .Some(x) = move held else { return }
+    m.menu = .Tracks
+    let start: Option<f64> = .None
+    let done = false
+    match msg {
+        .Pick { id } => {
+            let all = leaves(x.file.project(), id)
+            if x.is_chosen(id) { x.chosen.retain { k => !all.contains(k) } } else { x.chosen.append_move(all) }
+            if x.file.export_tracks(x.chosen) is .Some(json) {
+                x.about = m.song.preview_tracks(std.bytes.of_str(json), x.audio) catch { session.LoadError { .. } => x.about }
+            }
+        }
+        .Scroll { down } => x.scroll(if down { OFFERS.to_i64() } else { -OFFERS.to_i64() })
+        .Listen { how } => if x.trial.is_some() && !x.chosen.is_empty() {
+            let on = !(x.hear is .Nothing) && m.clock.playing
+            if on && x.hear == how {
+                x.hear = .Nothing
+                stop(mut m, session.beats_to_seconds(m.marker, m.bpm()))
+            } else {
+                // Changing between the two goes on from the same place.
+                if !on { start = .Some(session.beats_to_seconds(x.first_beat(), m.bpm())) }
+                x.hear = how
+            }
+        }
+        .Add => if x.chosen.is_empty() { m.notice = "Choose at least one track to add." }
+            else if !x.about.too_many.is_empty() { m.notice = "These tracks do not fit in the song. Choose fewer." }
+            else if x.file.export_tracks(x.chosen) is .Some(json) {
+                m.swap.json = json
+                done = true
+            }
+        _ => ()
+    }
+    m.swap.open = .Some(x)
+    if done {
+        // The host takes the tracks before it hears that the panel is closed.
+        m.ask(ADD_TRACKS, 0.0)
+        m.menu = .None
+        return
+    }
+    m.try_tracks()
+    if start is .Some(at) { play(mut m, at) }
+}
+
+// The beat the first chosen clip starts on.
+priv fn Offer.first_beat(x: Offer) -> f64 {
+    let first = std.f64.INFINITY
+    for c in x.file.project().clips { if x.chosen.contains(c.track) { first = std.f64.min(first, c.start) } }
+    if first.is_finite() { first } else { 0.0 }
+}
+
+priv fn Offer.scroll(mut x: Offer, rows: i64) {
+    let most = std.num.max(0, x.file.project().tracks.len().to_i64() - OFFERS.to_i64())
+    x.first = std.num.clamp(x.first.to_i64() + rows, 0, most).to_u64()
+}
+
+/// The wheel over the panel, which scrolls its list and nothing behind it.
+pub fn Model.wheel_tracks(mut m: Model, dy: f64) -> bool {
+    let rows = m.wheel_rows(dy, OFFER_H)
+    let held = std.mem.replace(mut m.swap.open, .None)
+    if move held is .Some(x) {
+        x.scroll(rows)
+        m.swap.open = .Some(x)
+    }
+    m.stale = true
+    true
+}
+
+// Sends the tracks with selected time, or those of the selected clips, or the selected one.
+priv fn Model.send_tracks(mut m: Model) {
+    let ids: Vec<u32> = []
+    if m.range is .Some(r) { ids = r.tracks.clone() }
+    else if !m.picked.is_empty() { for id in m.picked { if m.song.clip(id) is .Some(c) { ids.push(c.track) } } }
+    else if m.track is .Some(id) { ids.push(id) }
+    if m.song.export_tracks(ids) is .Some(json) {
+        m.swap.json = json
+        m.ask(TRACK_FILE, 0.0)
+    } else { m.notice = "Select the tracks to send first: click a track's name, or drag over several tracks." }
+}
+
+/// Adds tracks as JSON to the song. `pairs` holds the id of a recording in it and then that of the song's sample with
+/// the same audio, and so on. False, after a notice and without a change, if they cannot be added.
+pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
+    m.stale = true
+    if pairs.len() % 2 != 0 { return false }
+    if m.taking() { m.notice = stop_first("add tracks"); return false }
+    if m.drag.is_some() { m.cancel_drag() }
+    m.finish_edit()
+    let samples = [(pairs[2 * i], pairs[2 * i + 1]) for i in 0..pairs.len() / 2]
+    let ids = m.song.add_tracks(json, samples) catch { session.LoadError { reason } => {
+        m.notice = "The tracks were not added: $reason."
+        return false
+    } }
+    // Undone tracks may have had the same ids.
+    for id in ids { m.heights.remove(id) }
+    choose_track(mut m, ids[0])
+    m.list_files()
+    m.reveal_row(m.song.project().tracks.len() - ids.len())
+    m.clamp_view()
+    m.reveal_strip()
+    m.notice = "Added ${counted(ids.len(), "track")} below the others. Undo takes ${if ids.len() == 1 { "it" } else { "them" }} back."
+    true
+}
+
+// Drawing
+
+/// Draws the preview.
+pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
+    let .Some(x) = m.swap.open else { return }
+    let p = x.file.project()
+    let count = p.tracks.len()
+    let shown = std.num.min(count, OFFERS)
+    let notes = x.warnings()
+    let list = shown.to_f64() * OFFER_H + if count > OFFERS { 28.0 } else { 0.0 }
+    let h = ROWS_Y + list + 10.0 + notes.len().to_f64() * WARNING_H + 48.0
+    let small = ui.Font.sized(11.0, 0)
+    panel(mut v, m, (m.w - OFFER_W) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), OFFER_W, h) { mut v =>
+        v.stack("tracks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            write(mut v, "Add tracks from “${x.name}”", 16.0, 12.0, OFFER_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            let about = if x.chosen.is_empty() { "Nothing is chosen." } else {
+                "${counted(x.about.tracks.len(), "track")}, ${counted(x.about.clips, "clip")}, ${clock_text(session.beats_to_seconds(x.about.length, m.bpm()), 0)} long. Nothing in your song changes before you add them."
+            }
+            write(mut v, about, 16.0, 32.0, OFFER_W - 32.0, 14.0, DIM_TEXT, small)
+            if count > OFFERS {
+                write(mut v, "${x.first + 1} to ${x.first + shown} of $count", 16.0, ROWS_Y + shown.to_f64() * OFFER_H + 8.0, 150.0, 14.0, DIM_TEXT, small)
+            }
+            for i in 0..notes.len() {
+                write(mut v, notes[i], 16.0, ROWS_Y + list + 10.0 + i.to_f64() * WARNING_H, OFFER_W - 32.0, 14.0, TEXT, small)
+            }
+            placed(mut v, "list", 0.0, ROWS_Y) { mut v =>
+                for i in x.first..std.num.min(count, x.first + OFFERS) { draw_offer(mut v, x, p.tracks[i]) }
+            }
+            if count > OFFERS {
+                placed(mut v, "pages", OFFER_W - 176.0, ROWS_Y + shown.to_f64() * OFFER_H + 4.0) { mut v =>
+                    v.row("row", ui.Box { h: px(22.0), gap: 8.0 }) { mut v =>
+                        button(mut v, "up", "Earlier", if x.first > 0 { .Plain } else { .Off }, 76.0, 22.0, false, tracks(.Scroll { down: false }))
+                        button(mut v, "down", "More", if x.first + OFFERS < count { .Plain } else { .Off }, 76.0, 22.0, false, tracks(.Scroll { down: true }))
+                    }
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                let can = x.trial.is_some() && !x.chosen.is_empty()
+                for how in [Hear.Alone, .Together] {
+                    let on = x.hear == how && m.clock.playing
+                    let alone = how is .Alone
+                    button(mut v, if alone { "alone" } else { "together" }, if alone { "Listen alone" } else { "Listen with the song" },
+                        if on { .On } else if can { .Plain } else { .Off }, if alone { 96.0 } else { 140.0 }, 26.0, false, tracks(.Listen { how }))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "Playing. Press again to stop." } else { "" })
+                }
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
+                let fits = !x.chosen.is_empty() && x.about.too_many.is_empty()
+                button(mut v, "yes", "Add to song", if fits { .On } else { .Off }, 96.0, 26.0, false, tracks(.Add))
+            }
+        }
+    }
+}
+
+priv fn tracks(move msg: TracksMsg) -> Msg { Msg.Tracks { msg } }
+
+priv fn draw_offer(mut v: ui.View<Msg>, x: Offer, t: session.Track) {
+    let p = x.file.project()
+    let on = x.is_chosen(t.id)
+    let depth: f64 = 0.0
+    let around = t.group
+    // Groups stand above their members, so this ends.
+    while around != 0 {
+        depth += 1.0
+        around = if x.file.track(around) is .Some(g) { g.group } else { 0 }
+    }
+    let left = 16.0 + 14.0 * std.f64.min(depth, 8.0)
+    v.stack_at("track", t.id.to_u64(), ui.Box { w: px(OFFER_W), h: px(OFFER_H) }) { mut v =>
+        block(mut v, left, 6.0, 12.0, 12.0, rgb(if on { ON } else { DIM_TEXT }))
+        if !on { block(mut v, left + 1.0, 7.0, 10.0, 10.0, rgb(WHITE)) }
+        block(mut v, left + 20.0, 5.0, 14.0, 14.0, track_colour(t.colour))
+        write(mut v, t.name, left + 42.0, 5.0, OFFER_W - left - 160.0, 14.0, if on { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
+        let clips = [c.id for c in p.clips if c.track == t.id].len()
+        let what = if t.kind == session.GROUP { "group" } else if t.kind == session.RETURN { "return" } else { counted(clips, "clip") }
+        write(mut v, what, OFFER_W - 116.0, 5.0, 100.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+        if on { placed(mut v, "tick", left, 6.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+        let clear = invisible(mut v)
+        v.button_box("press", t.name, .Fill, .Fill, clear, tracks(.Pick { id: t.id }))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, what)
+    }
+}
+
+// Exports
+
+/// Writes the tracks to put into a file (effect 144) or to add (146) as JSON if `out` is long enough; returns the bytes
+/// it needs.
+@export("app_tracks_json")
+pub fn app_tracks_json(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let need = s.model.swap.json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = s.model.swap.json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Shows the tracks of a file. `audio` lists the recordings whose audio came with it. False after a notice that says why not.
+@export("app_tracks_open")
+pub fn app_tracks_open(handle: u64, name: [u8], json: [u8], audio: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_tracks(text, json, audio)
+}
+
+/// Writes which recording of the file each new sample id in the plan stands for, as pairs of that id and the one in the
+/// file, if `out` is long enough; returns the numbers it needs. None without a preview.
+@export("app_tracks_audio")
+pub fn app_tracks_audio(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(x) = s.model.swap.open else { return 0 }
+    let need = x.sources.len()
+    if out.len() >= need { for i in 0..need { out[i] = x.sources[i] } }
+    need.to_u32()
+}
+
+/// Adds tracks below the others as one undo step. `pairs` holds a recording's id in `json`, then that of the complete
+/// sample with the same audio. False, changing nothing, after a notice that says why not.
+@export("app_tracks_add")
+pub fn app_tracks_add(handle: u64, json: [u8], pairs: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.add_tracks(json, pairs)
+}

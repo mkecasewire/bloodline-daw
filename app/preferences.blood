@@ -68,7 +68,7 @@ pub fn preferences_h(m: Model) -> f64 { std.f64.max(H, 130.0 + ITEM_H * (m.prefs
 pub fn preferences_w() -> f64 { W }
 
 // One control at a place of its own.
-priv fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
 }
@@ -143,7 +143,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
         .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
         .Missing => {
             note(mut v, "The Bloodline Companion was not found. It is a small Windows program", 38.0)
-            note(mut v, "that runs your plugins for Bloodline. Start it, then look again.", 56.0)
+            note(mut v, "that runs your plugins for Bloodline. It shows up here once it runs.", 56.0)
             note(mut v, "Your browser may ask to let Bloodline reach apps on this computer.", 82.0)
             placed(mut v, "look", TEXT_X, 108.0) { mut v => button(mut v, "press", "Look again", .On, 100.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
         }
@@ -169,7 +169,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
         .Ready | .Scanning => {
             let count = if p.plugins == 1 { "1 plugin found." } else { "${p.plugins} plugins found." }
             note(mut v, if p.companion is .Scanning { "${count} Still looking..." } else { count }, 38.0)
-            note(mut v, "They cannot be used on tracks yet.", 56.0)
+            note(mut v, "Add one to a track with FX, + Add, VST3 plugin.", 56.0)
             if !p.failed.is_empty() {
                 let shown = if p.failed.len() > FAILED_SHOWN { FAILED_SHOWN - 1 } else { p.failed.len() }
                 note(mut v, "These files could not be opened:", 112.0)

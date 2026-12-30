@@ -9,7 +9,7 @@ on that track. You can use the same file in several clips and trim each one diff
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click another strip to add or remove that clip. |
+| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
 | Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
 | Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
 | Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
@@ -49,5 +49,7 @@ taller. Click a value, type and press **Enter**. **Start** moves the clip. **End
 **Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
 `2.0.0` means two whole bars. Enter fades in seconds.
 
-On the right, drag a track name up or down to change the order. Double-click the name to
-rename the track. Its triangle opens a menu with colours, **Duplicate** and **Delete**.
+On the right, drag a track name up or down to change the order. Double-click it to
+open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
+or else its first one. To rename the track, click its name and press **F2**, or right-click it.
+Its triangle opens a menu with colours, **Duplicate** and **Delete**.

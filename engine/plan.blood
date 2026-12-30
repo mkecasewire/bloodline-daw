@@ -26,6 +26,8 @@ pub const PLAN_NOTE: u32 = 9
 pub const PLAN_AUTOMATION: u32 = 10
 /// The engine needs a whole plan.
 pub const PLAN_MATERIAL: u32 = 11
+/// A cell of the clip launcher is invalid.
+pub const PLAN_CELL: u32 = 12
 
 priv const HEADER_WORDS: u64 = 20
 priv const TRACK_WORDS: u64 = 6
@@ -33,7 +35,10 @@ priv const SEND_WORDS: u64 = 4
 priv const CLIP_WORDS: u64 = 9
 priv const NOTE_WORDS: u64 = 4
 priv const DEVICE_WORDS: u64 = 6
+priv const CELL_WORDS: u64 = 10
 priv const MAX_TRACKS: u64 = 256
+/// 64 rows of them.
+priv const MAX_CELLS: u64 = 16_384
 priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
 priv const MAX_DEVICES: u64 = 512
@@ -152,7 +157,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
     if words[17] != 0.0 || words[18] != 0.0 { return .Err(PLAN_AUTOMATION) }
-    if material == 0 || words[19] != 0.0 || (!full && clip_count + note_count != 0) { return .Err(PLAN_HEADER) }
+    let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
+    if material == 0 || (!full && clip_count + note_count + cell_count != 0) { return .Err(PLAN_HEADER) }
     let devices_at = HEADER_WORDS + track_count * TRACK_WORDS
     let params_at = devices_at + device_count * DEVICE_WORDS
     let device_samples_at = params_at + param_count
@@ -160,7 +166,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let clips_at = sends_at + send_count * SEND_WORDS
     let counts_at = clips_at + clip_count * CLIP_WORDS
     let notes_at = counts_at + if full { track_count } else { 0 }
-    if words.len() != notes_at + note_count * NOTE_WORDS {
+    let cells_at = notes_at + note_count * NOTE_WORDS
+    if words.len() != cells_at + cell_count * CELL_WORDS {
         return .Err(PLAN_LENGTH)
     }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
@@ -278,7 +285,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     }
     clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
     join_clips(mut clips)
-    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..], tracks, rate) else {
+    let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..cells_at], tracks, rate) else {
         return .Err(PLAN_NOTE)
     }
 

@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 } }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -143,7 +143,7 @@ pub enum Msg {
     LoopSelection
     ToggleMetronome
     Tap
-    ToggleFollow
+    View { action: ViewCommand }
     FitSong
     ToggleSnap
     SetGrid { grid: session.Grid }
@@ -170,11 +170,13 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    AddInstrument
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
     TogglePreview
     Tool { action: ToolAction }
+    EditSound { edit: SoundEdit }
     ToggleAuto
     RemoveUnused
     DuplicateTrack { id: u32 }
@@ -186,6 +188,8 @@ pub enum Msg {
     CloseEffects
     ShowClip
     Device { msg: DeviceMsg }
+    Plugin { msg: PluginMsg }
+    Instrument { msg: InstrumentMsg }
     ToggleSolo { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
@@ -199,8 +203,11 @@ pub enum Msg {
     OpenFile
     /// Opens the chosen project file without asking.
     OpenFileNow
+    ImportMidi
+    ExportMidi { scope: MidiScope }
     FindAudio
     BuildLiveSet
+    Tuner
     Arm { id: u32 }
     /// Starts or ends a take.
     Record
@@ -214,6 +221,8 @@ pub enum Msg {
     ToggleLoudness
     RestartLoudness
     MeasureFile
+    /// For the panel that finishes a mix; see `on_finish`.
+    Finish { action: FinishAction }
     Guide
     /// Opens the preferences at a page.
     Preferences { page: Page }
@@ -228,6 +237,13 @@ pub enum Msg {
     ScanPlugins
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
+    /// Adds a note clip to a track, or with 0 where the selection or the start marker is.
+    NewNotes { track: u32 }
+    /// Opens the notes of a clip, or with 0 those of the selected one.
+    EditNotes { clip: u32 }
+    CloseNotes
+    /// Sends tracks as a file or adds a friend's; see `on_tracks`.
+    Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
     ToggleMixer
@@ -237,6 +253,7 @@ pub enum Msg {
     AddEffectTo { track: u32 }
     StepStrip { right: bool }
     AddGroup
+    Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
     /// Puts a track into a group, or with 0 into none.
@@ -246,6 +263,8 @@ pub enum Msg {
     DeleteGroup { id: u32 }
     /// Clears the overload mark of a track, or with 0 that of the main track.
     ClearOver { id: u32 }
+    /// For the Ideas panel; see `on_idea`.
+    Idea { action: IdeaAction }
 }
 
 /// The host's side: see `app_host_state`.
@@ -298,6 +317,8 @@ pub struct Model {
     pub clock: Clock
     pub taps: Taps
     pub follow: bool
+    pub centre_playhead: bool = false
+    pub before_zoom: Option<Viewport> = .None
     /// Following waits for the next start once the user has scrolled or edited.
     pub follow_paused: bool
     pub levels: Vec<Level>
@@ -312,20 +333,30 @@ pub struct Model {
     pub hover: Grab
     /// The effects panel, when it is open.
     pub dock: Option<Dock> = .None
+    /// The note editor, when it is open. It takes the place of the other panels.
+    pub notes: Option<NotesPanel> = .None
     pub menu: Menu
     pub tool: ToolPanel = ToolPanel {}
+    /// The targets last used to normalise a clip.
+    pub normal: Normal = Normal {}
     pub repeat_count: ui.TextField = ui.TextField {}
     pub edit: Option<Edit>
     pub host: Host
     pub rec: Recorder = Recorder {}
     pub prefs: Prefs
+    pub vst: Vst = Vst {}
     pub notice: str
     /// The revision that is also in a project file.
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The MIDI file made last, for the host to save.
+    pub midi_file: Vec<u8> = []
+    pub swap: Swap = Swap {}
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
+    pub ideas: Ideas = Ideas {}
+    pub finish: Finish = Finish {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -353,6 +384,8 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     cancel_tool(mut m)
+    close_ideas(mut m)
+    m.drop_finish()
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()
@@ -361,6 +394,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.on_track = false
     m.drag = .None
     m.dock = .None
+    m.notes = .None
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0
@@ -368,6 +402,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.left = 0.0
+    m.before_zoom = .None
     m.zoom = START_ZOOM
     m.overs.clear()
     m.desk_first = 0

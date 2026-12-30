@@ -1,11 +1,16 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+
+// The numbers of `bl_launch`.
+const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
@@ -88,10 +93,11 @@ export function planSender(read, post, now = () => performance.now(), later = se
 }
 
 /**
- * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems.
+ * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
+ * starts or stops and `report(text)` tells the user about problems. `processed(id)` returns the sound of a track that ran
+ * through plugins, which is not in the store.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, processed = () => undefined }) {
   let context = null
   let opening = null
   let port = null
@@ -100,12 +106,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let changed = false
   let seq = 0
   let position = 0
+  let playing = false
+  // When the engine last said so.
+  let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
   let uploads = Promise.resolve()
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
+  // Launches that wait for an answer, by their own number.
+  const launches = new Map()
+  let launched = 0
 
   function ensureContext() {
     if (context) return context
@@ -154,17 +166,23 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(message) {
-    if (message.type === 'answer') waiting.shift()?.(message.ok)
+    if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(message.message)
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
+    }
+    else if (message.type === 'launch') {
+      launches.get(message.seq)?.(message)
+      launches.delete(message.seq)
     }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      playing = message.playing
+      heardAt = performance.now()
       onState(message)
     }
   }
@@ -172,9 +190,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function fail(reason) {
     if (failed) return
     failed = true
-    for (const resolve of waiting.splice(0)) resolve(false)
+    for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
+    for (const resolve of launches.values()) resolve(NO_ENGINE)
+    launches.clear()
     report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
     silence()
     onSound()
@@ -200,7 +220,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function request(message, transfer = []) {
-    if (failed) return Promise.resolve(false)
+    if (failed) return Promise.resolve({ ok: false })
     return new Promise((resolve) => {
       waiting.push(resolve)
       port.postMessage(message, transfer)
@@ -226,8 +246,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const accepted = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
-    if (!accepted && current()) throw Error('the project holds too much audio')
+    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
       if (!current()) return
@@ -238,7 +258,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   async function load(id, rate) {
-    const sample = await store.sample(id)
+    const sample = processed(id) ?? (await store.sample(id))
     return sample && convert(sample, rate)
   }
 
@@ -276,6 +296,25 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       })
     },
 
+    /**
+     * Launches a cell (`go`) or a `row`, stops a track or gives it `back` to the song, does that to all of them
+     * (`stopAll`, `backAll`), or takes back what track `id` waits for if that is still launch `expected`. `grid` is
+     * `now`, `beat` or `bar`. A song at rest starts at `at` seconds. Resolves to `{ seq, code, frame, beat }`: 0 or why not,
+     * as in `bl_launch`, the context's frame of the switch and the beat of the song there.
+     */
+    async launch({ action, id = 0, grid = 'bar', expected = 0, at = position }) {
+      const starts = action === 'go' || action === 'row'
+      if (starts) preview.stop()
+      const mine = ++launched
+      await open()
+      if (starts) resume()
+      if (failed) return { seq: mine, ...NO_ENGINE }
+      return new Promise((resolve) => {
+        launches.set(mine, resolve)
+        port.postMessage({ type: 'launch', seq: mine, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at })
+      })
+    },
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 
@@ -293,6 +332,33 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       changed = true
       if (!failed) sender?.update()
     },
+
+    /** Where the song is now, in seconds. */
+    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+
+    /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
+    async provide(id) {
+      if (!port || failed || sent.has(id)) return
+      const token = {}
+      sent.set(id, token)
+      uploads = uploads
+        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await uploads
+    },
+
+    /** Replaces a part of a sample that the engine has or is getting. Resolves to where the song was, in seconds, when it arrived. */
+    async patch(id, at, channels) {
+      if (!port || failed || !sent.has(id)) return
+      let last
+      for (const { at: into, parts } of chunks(channels)) {
+        const copies = parts.map((data) => data.slice())
+        last = request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+      }
+      return (await last)?.position
+    },
+
+    load: (id) => load(id, ensureContext().sampleRate),
 
     /** Release any copy already sent to the engine and cancel an upload still in progress. */
     dropSample(id) {
@@ -322,7 +388,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const rate = ensureContext().sampleRate
       const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
       let missing = 0
-      for (const id of planSamples(words)) {
+      for (const id of planSamples(mixPlan(words))) {
         const sample = await load(id, rate)
         if (!sample) {
           missing++

@@ -17,6 +17,8 @@ pub const MEASURE_FILE: u32 = 15
 priv const SAVE_FILE: u32 = 24
 priv const CHOOSE_FILE: u32 = 25
 priv const OPEN_FILE: u32 = 26
+priv const CHOOSE_MIDI: u32 = 138
+priv const SAVE_MIDI: u32 = 139
 priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
@@ -25,6 +27,7 @@ priv const FIND_COMPANION: u32 = 44
 priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
 priv const SCAN_PLUGINS: u32 = 47
+priv const PLUGIN_WINDOW: u32 = 48
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -45,20 +48,23 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 m.finish_edit()
                 m.notice = ""
             }
-            m.touch(area, t)
+            if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
         .Tool { action } => tool_action(mut m, action)
+        .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
             if m.drag.is_some() { m.cancel_drag() }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
+            else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
+            else if m.ideas.open { close_ideas(mut m) }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -68,6 +74,13 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_device(asked, mut cmds)
             m.prune()
         }
+        .Plugin { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_plugin(move asked, mut cmds)
+            m.prune()
+        }
+        .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -84,7 +97,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    check_idea(mut m)
+    m.hush_finish()
+    m.check_tracks()
     m.list_files()
+    m.sync_notes()
+    m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
@@ -126,10 +144,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             let now = m.clock.now
             m.tap(now)
         }
-        .ToggleFollow => {
-            m.follow = !m.follow
-            m.follow_paused = false
-        }
+        .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid
@@ -188,16 +203,8 @@ priv fn command(mut m: Model, move msg: Msg) {
                 delete_track(mut m, id)
             }
         }
-        .AddTrack => {
-            let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) {
-                // An undone track may have had the same id.
-                m.heights.remove(id)
-                choose_track(mut m, id)
-            } else {
-                m.notice = "The project is full."
-            }
-        }
+        .AddTrack => m.new_track(false)
+        .AddInstrument => m.new_track(true)
         .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .TogglePreview => m.preview_play(!m.preview.playing)
@@ -206,11 +213,17 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
+        .NewNotes { track } => m.new_notes(track)
+        .EditNotes { clip } => m.open_notes(clip)
+        .CloseNotes => m.notes = .None
         .CloseEffects => m.dock = .None
         .ShowClip => {
+            m.notes = .None
             m.dock = .None
             m.mixer = false
+            if m.picked.is_empty() { m.pick_track_clip() }
             if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
         }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
@@ -227,14 +240,19 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLoudness => m.toggle_loudness()
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
+        .Finish { action } => m.on_finish(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
+        .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ExportMidi { scope } => m.export_midi(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .Idea { action } => on_idea(mut m, action)
+        .Tracks { msg: asked } => m.on_tracks(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -244,6 +262,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Arm { id } => m.arm(id)
         .Record => m.record()
         .CloseRecorder => m.rec.open = false
@@ -268,6 +287,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.target_effects(track)
             m.menu = .AddEffect
         }
+        .Group { id } => group_track(mut m, id)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
@@ -343,6 +363,7 @@ pub fn app_file_saved(handle: u64, revision: u64) {
 
 priv fn play(mut m: Model, at: f64) {
     if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
     m.place(at, true)
     m.follow_paused = false
     m.ask(PLAY, at)

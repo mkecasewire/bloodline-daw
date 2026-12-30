@@ -139,15 +139,6 @@ test "a recording stays while a cell uses it, now or in the history" {
     assert s.drop_sample(1)
 }
 
-test "cells do not change the plan" {
-    let s = grid_fixture()
-    put_clip(mut s, 1, 0.0, 2.0)
-    let before = read_words(s, 0.0)
-    let rev = s.revision()
-    s.set_cell_sample(4, 1, 1)
-    assert s.revision() != rev && read_words(s, 0.0) == before
-}
-
 test "the limits of the grid" {
     let s = fixture()
     let clips = [Clip {
@@ -180,7 +171,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":5", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":6", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -217,4 +208,22 @@ test "damaged grids are refused and change nothing" {
     let many = "$stop,{\"row\":5,\"track\":2,$stop"
     for _ in 0..4 { many = many.replace(stop, "$stop,{\"row\":5,\"track\":2,$stop") }
     assert load_reason(mut s, good.replace(stop, many)) == "too many cells"
+}
+
+test "the plan holds the cells by track, and leaves out those of a track being recorded" {
+    let s = grid_fixture()
+    let id = s.set_cell_sample(5, 2, 1) ?? 0
+    assert s.set_cell_window(5, 2, 1.0, 2.0) && s.set_cell_gain(5, 2, 0.5) && s.set_cell_once(5, 2, true)
+    let before = read_words(s, 0.0)
+    assert s.set_cell_stop(4, 3)
+    let words = read_words(s, 0.0)
+    assert words[19] == 2.0 && words[13] != before[13]
+    assert words[words.len() - 20..] == [
+        1.0, 5.0, id.to_f64(), 1.0, 1.0, 2.0, 0.5, 0.0, 0.0, 1.0,
+        2.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ]
+    // A row's name is not sound, so nothing new is sent.
+    assert s.rename_row(4, "Outro") && read_words(s, words[13])[14] == 0.0 && read_words(s, words[13])[19] == 0.0
+    assert s.begin_take(2, 0.0)
+    assert read_words(s, 0.0)[19] == 1.0
 }
