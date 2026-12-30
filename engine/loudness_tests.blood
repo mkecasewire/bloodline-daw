@@ -34,7 +34,7 @@ priv fn panic_meter() -> meter.Meter {
 // What the package says about the same audio.
 priv fn expected(left: [f32], right: [f32]) -> Vec<f32> {
     let e = open()
-    e.measure(true)
+    e.set_measuring(true)
     let direct = meter.Meter.new(8000.0) ?? panic_meter()
     let at: u64 = 0
     while at < left.len() {
@@ -54,7 +54,7 @@ priv fn expected(left: [f32], right: [f32]) -> Vec<f32> {
 test "playing measures what the package measures, without changing the sound" {
     let e = song()
     let closed = song()
-    e.measure(true)
+    e.set_measuring(true)
     assert e.play(0.0) && closed.play(0.0)
     let (left, right) = render(mut e, 48_000, 128)
     let (plain, _) = render(mut closed, 48_000, 128)
@@ -71,7 +71,7 @@ test "loops and seeks continue the measurement, playing from the beginning resta
     words[4] = 1.0
     words[6] = 1.0
     assert e.set_plan(words) == PLAN_OK
-    e.measure(true)
+    e.set_measuring(true)
     assert e.play(0.0)
     let (left, right) = render(mut e, 20_000, 128)
     assert e.seek(4.0)
@@ -88,7 +88,7 @@ test "loops and seeks continue the measurement, playing from the beginning resta
 }
 
 priv fn play_and_stop(mut e: Engine) {
-    e.measure(true)
+    e.set_measuring(true)
     assert e.play(0.0)
     let _ = render(mut e, 30_000, 128)
     e.stop()
@@ -105,8 +105,8 @@ test "the metronome is not measured, and stopping keeps the numbers" {
     play_and_stop(mut clicking)
     assert read(e) == read(clicking)
     assert read(e)[2] > -30.0
-    e.measure(true)
+    e.set_measuring(true)
     assert read(e)[4] == meter.FLOOR_DB
-    e.measure(false)
+    e.set_measuring(false)
     assert read_closed(e) && !e.measure_audio([], [])
 }

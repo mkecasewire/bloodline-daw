@@ -44,10 +44,23 @@ blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test                     # needs dist/engine.wasm
+node --test                     # needs dist/engine.wasm and dist/app.wasm
 ```
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
+
+## Attack the file readers
+
+After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
+damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
+`plan`, `app`, `engine`, `flac`, `midi`, `wave` and `ableton`; without one, all run for 10 seconds each.
+
+- A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
+  that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
+- Open an issue for each cause, with the small file and the command, and add it to `KNOWN` in `tools/fuzz.mjs`. Remove
+  that line together with the fix.
+- A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
+  A run without a target ends with the exports that nothing calls yet.
 
 ## Measure performance
 

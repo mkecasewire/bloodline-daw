@@ -5,7 +5,7 @@ namespace engine;
 pub const MEASURED: u64 = 12 + meter.SPECTRUM_BANDS
 
 /// Starts measuring, from nothing if it already was, or stops and frees the memory it took.
-pub fn Engine.measure(mut e: Engine, on: bool) {
+pub fn Engine.set_measuring(mut e: Engine, on: bool) {
     e.measured = []
     if on && meter.Meter.new(e.rate.to_f32()) is .Some(m) { e.measured.push(m) }
 }
