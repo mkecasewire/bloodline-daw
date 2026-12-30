@@ -1,0 +1,69 @@
+/// Separation in overlapping input pieces, with one output piece available at a time.
+namespace listen
+
+priv struct Parts {
+    job: separate.Job
+    chunk: separate.Chunk = separate.Chunk { start: 0 }
+}
+
+/// Open Hits (0), Centre (1, stereo only) or Repeat (2) at its default strength. Zero means failure.
+@export("parts_open")
+pub fn parts_open(method: u32, rate: u32, channels: u32, frames: u32) -> u64 {
+    if channels < 1 || channels > 2 || frames == 0 || frames > 100_000_000 { return 0 }
+    let kind: separate.Method = match method {
+        0 => .Hits
+        1 => .Centre
+        2 => .Repeat
+        _ => return 0
+    }
+    let .Ok(job) = separate.Job.new(kind, rate, channels == 2, frames.to_u64(), separate.default_amount(kind)) else { return 0 }
+    std.hot.box_new<Parts>(Parts { job: move job })
+}
+
+priv fn next_piece(h: u64) -> separate.Request {
+    let .Some(p) = std.hot.try_box_take<Parts>(h) else { return separate.Request { start: 0, length: 0 } }
+    defer { std.hot.box_put<Parts>(h, move p) }
+    p.job.request() ?? separate.Request { start: 0, length: 0 }
+}
+
+/// First frame of the next input piece, which can overlap the preceding piece.
+@export("parts_start")
+pub fn parts_start(h: u64) -> u32 { next_piece(h).start.to_u32() }
+
+/// Number of input frames requested, or zero for a finished or invalid job.
+@export("parts_length")
+pub fn parts_length(h: u64) -> u32 { next_piece(h).length.to_u32() }
+
+/// Process the requested input (empty right for mono). Returns consecutive output frames or zero on error.
+@export("parts_feed")
+pub fn parts_feed(h: u64, left: [f32], right: [f32]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Parts>(h) else { return 0 }
+    defer { std.hot.box_put<Parts>(h, move p) }
+    let .Ok(chunk) = p.job.process(left, right) else { return 0 }
+    p.chunk = move chunk
+    p.chunk.first.left.len().to_u32()
+}
+
+priv fn copy_part(audio: separate.Audio, channel: u32, mut out: [f32]) -> bool {
+    if channel > 1 { return false }
+    let data = if channel == 0 { audio.left.view_of() } else { audio.right.view_of() }
+    if data.is_empty() || out.len() < data.len() { return false }
+    std.slice.copy_from(mut out, data) == data.len()
+}
+
+/// Copy a channel of the latest successful piece. Parts and channels start at zero. Only Hits has part 2.
+@export("parts_read")
+pub fn parts_read(h: u64, part: u32, channel: u32, mut out: [f32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Parts>(h) else { return false }
+    defer { std.hot.box_put<Parts>(h, move p) }
+    match part {
+        0 => copy_part(p.chunk.first, channel, mut out)
+        1 => copy_part(p.chunk.second, channel, mut out)
+        2 => copy_part(p.chunk.remainder, channel, mut out)
+        _ => false
+    }
+}
+
+/// Free the job and its last piece, including when stopping early.
+@export("parts_close")
+pub fn parts_close(h: u64) -> bool { std.hot.try_box_drop<Parts>(h) }
