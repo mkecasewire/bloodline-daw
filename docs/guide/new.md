@@ -9,6 +9,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and have any of them
   back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) Read more in [Mixing](mixing.md).
+- **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
+  same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

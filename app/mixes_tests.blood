@@ -11,6 +11,7 @@ priv fn gain_to(mut r: Rig, i: u64, gain: f64) {
 // Keeps the mix of now under the name that is offered, and returns its id.
 priv fn keep_one(mut r: Rig) -> u32 {
     r.press_button("Keep this mix")
+    r.redraw()
     r.key(0, 13.0)
     let all = r.m.song.mixes()
     all[all.len() - 1].0

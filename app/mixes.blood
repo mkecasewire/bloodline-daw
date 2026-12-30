@@ -167,7 +167,7 @@ priv fn Model.start_job(mut m: Model, stage: MixStage) {
 }
 
 // Puts the mix at a place into the song, counted from 1, or with 0 has it as it was.
-priv fn Model.show_mix(mut m: Model, place: u64) -> bool {
+fn Model.show_mix(mut m: Model, place: u64) -> bool {
     let all = m.song.mixes()
     if !m.trying_mix() || place > all.len() { return false }
     let _ = m.song.restart()
@@ -205,7 +205,7 @@ priv fn Model.mix_span(m: Model) -> (f64, f64) {
 priv struct MixJob { turn: u32, export: bool, song: str, places: Vec<u64>, names: Vec<str>, start_s: f64, end_s: f64 }
 
 // What the host has to do, empty for nothing.
-priv fn Model.mix_job(m: Model) -> str {
+fn Model.mix_job(m: Model) -> str {
     if !m.trying_mix() || m.mixing.stage is .Comparing { return "" }
     let all = m.song.mixes()
     let export = m.mixing.stage is .Exporting
@@ -216,7 +216,7 @@ priv fn Model.mix_job(m: Model) -> str {
 }
 
 // The host is done. `loud` is the loudness of both mixes, in LUFS, and empty if there is none.
-priv fn Model.end_mix_job(mut m: Model, loud: [f32]) -> bool {
+fn Model.end_mix_job(mut m: Model, loud: [f32]) -> bool {
     if !m.trying_mix() || m.mixing.stage is .Comparing { return false }
     if m.mixing.stage is .Exporting { m.stop_mix(); return true }
     m.mixing.stage = .Comparing

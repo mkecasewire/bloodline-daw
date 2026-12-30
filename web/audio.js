@@ -7,6 +7,8 @@ import { encodeWav, monoFiles, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+// Samples decoded ahead of the current upload, so parallel FLAC decode workers stay busy without buffering the whole song.
+const PREFETCH_AHEAD = Math.min(4, Math.max(1, globalThis.navigator?.hardwareConcurrency || 4))
 // Browsers mix these channel counts down to stereo. Of any other they keep the first two and drop the rest.
 const MIXED_BY_BROWSER = [1, 2, 4, 6]
 
@@ -187,6 +189,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // The samples of the newest whole plan.
   let used = new Set()
   let uploads = Promise.resolve()
+  const prefetchQueue = []
+  let prefetching = 0
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
@@ -405,6 +409,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     })
   }
 
+  function pumpPrefetch() {
+    while (prefetching < PREFETCH_AHEAD && prefetchQueue.length) {
+      const entry = prefetchQueue.shift()
+      if (sent.get(entry.id) !== entry.token) continue
+      entry.started = true
+      entry.promise = load(entry.id, entry.rate)
+      entry.promise.catch(() => {})
+      prefetching++
+    }
+  }
+
   function sendPlan(plan, serial) {
     const waitForRooms = wholePlan(plan) && plan[11] > 0
     port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
@@ -419,18 +434,43 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
+      const entry = { id, token, rate: context.sampleRate, started: false, promise: null }
+      prefetchQueue.push(entry)
       uploads = uploads
-        .then(() => upload(id, () => sent.get(id) === token))
+        .then(() => upload(id, () => sent.get(id) === token, entry))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
     // Keep the old room while a newly selected file is being read from storage.
     const target = port
     if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
+    pumpPrefetch()
   }
 
-  async function upload(id, current) {
-    if (!current()) return
-    const sample = await load(id, context.sampleRate)
+  async function upload(id, current, entry) {
+    if (!current()) {
+      if (entry?.started) {
+        prefetching--
+        pumpPrefetch()
+      }
+      return
+    }
+    let sample
+    if (entry) {
+      if (!entry.started) {
+        entry.started = true
+        entry.promise = load(id, entry.rate)
+        entry.promise.catch(() => {})
+        prefetching++
+      }
+      try {
+        sample = await entry.promise
+      } finally {
+        prefetching--
+        pumpPrefetch()
+      }
+    } else {
+      sample = await load(id, context.sampleRate)
+    }
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
@@ -671,6 +711,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     dropSamples() {
       for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
       sent.clear()
+      prefetchQueue.length = 0
     },
 
     running: () => context?.state === 'running' && !failed,
