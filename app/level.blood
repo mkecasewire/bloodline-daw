@@ -38,7 +38,30 @@ pub fn grab_level(m: Model, c: session.Clip, x: f64, y: f64, line: bool) -> Opti
             best = .Some(.Level { clip: c.id, point: i })
         }
     }
-    best
+    if best.is_some() { return best }
+    let near = m.reach(REACH_PX, 18.0)
+    for i in 0..c.line.len() {
+        if m.bow_at(c, i) is .Some((hx, hy)) && std.f64.abs(hx - x) <= near && std.f64.abs(hy - down) <= near { return .Some(.BendLevel { clip: c.id, point: i }) }
+    }
+    .None
+}
+
+// Where the handle of the line after a point is, from the timeline's left edge and the top of the waveform: on the line, half way
+// in time. `.None` for a line that is level, too short to take hold of, or whose middle the clip does not show.
+priv fn Model.bow_at(m: Model, c: session.Clip, point: u64) -> Option<(f64, f64)> {
+    if point + 1 >= c.line.len() || c.line[point].level == c.line[point + 1].level { return .None }
+    let (a, b) = (c.line[point].at - c.offset, c.line[point + 1].at - c.offset)
+    let half = (a + b) / 2.0
+    if half < 0.0 || half > c.dur || m.x_of(c.beat_at(b, m.bpm())) - m.x_of(c.beat_at(a, m.bpm())) < HANDLE_ROOM { return .None }
+    .Some((m.x_of(c.beat_at(half, m.bpm())), level_y(c.level_at(c.offset + half), wave_h(m, c.track))))
+}
+
+// Bends a line of `c`, the clip as it was at the press, so that its middle lies some pixels further down.
+priv fn drag_bow(mut m: Model, c: session.Clip, point: u64, down: f64) {
+    let (_, y) = m.bow_at(c, point) ?? return
+    let (a, b) = (c.line[point].level, c.line[point + 1].level)
+    let level = (1.0 - (y + down) / wave_h(m, c.track)) * session.MAX_LEVEL
+    let _ = m.song.bend_level_line(c.id, point, session.bend_through((level - a) / (b - a)))
 }
 
 // Adds a point where the line was pressed.
@@ -68,24 +91,36 @@ pub fn Model.level_hint(m: Model, clip: u32, point: u64) -> str {
     "$level here. Drag to shape the level, double-click to remove the point. Alt lets it stop close to 0 dB."
 }
 
-/// Adds the segments of a clip's level line to `lines`, and paints its points. `y` is the clip's top.
+/// What the status bar says about the handle of a line.
+pub fn Model.bow_hint(m: Model, clip: u32, point: u64) -> str {
+    let bent = m.song.clip(clip) is .Some(c) && point < c.line.len() && c.line[point].bend != 0.0
+    if bent { "Drag up or down to bend the line. Double-click makes it straight." } else { "Drag up or down to bend the line, with Shift for fine steps. Click to add a point." }
+}
+
+/// Adds the segments of a clip's level line to `lines`, and paints its points, with the handles while the pointer is over the clip. `y` is the clip's top.
 pub fn paint_level(mut v: ui.View<Msg>, m: Model, c: session.Clip, y: f64, mut lines: Vec<(f64, f64, f64, f64)>) {
     let bpm = m.bpm()
     let tall = wave_h(m, c.track)
     let top = y + CLIP_HEAD_H
     let ax = m.x_of(c.start)
     let ay = top + level_y(c.level_at(c.offset), tall)
-    let dots: Vec<(f64, f64)> = []
-    for p in c.line {
+    let dots = [(m.x_of(c.beat_at(p.at - c.offset, bpm)), top + level_y(p.level, tall)) for p in c.line if p.at >= c.offset && p.at <= c.offset + c.dur]
+    for p in c.straight_line() {
         if p.at < c.offset || p.at > c.offset + c.dur { continue }
         let (x, py) = (m.x_of(c.beat_at(p.at - c.offset, bpm)), top + level_y(p.level, tall))
         lines.push((ax, ay, x, py))
-        dots.push((x, py))
         ax = x
         ay = py
     }
     lines.push((ax, ay, m.x_of(c.end(bpm)), top + level_y(c.level_at(c.offset + c.dur), tall)))
     for (x, py) in dots { grip(mut v, std.f64.round(x - DOT_SIZE / 2.0), std.f64.round(py - DOT_SIZE / 2.0), DOT_SIZE) }
+    let held = if m.drag is .Some(d) { d.grab } else { m.hover }
+    if held.clip() != .Some(c.id) && !m.fingers.now { return }
+    for i in 0..c.line.len() {
+        let mine = held == .BendLevel { clip: c.id, point: i }
+        if m.drag.is_some() && !mine { continue }
+        if m.bow_at(c, i) is .Some((x, py)) { bend_handle(mut v, x, top + py, mine) }
+    }
 }
 
 /// Puts the result of a clip tool into its clip, as one undo step. Reverse turns the level line with the sound.

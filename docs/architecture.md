@@ -247,12 +247,14 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 67, and those below still open. The number must rise with every new stored field, because
+- Saved files have version 81, and those below still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 67 a list of notes may have `curves`: for each note that bends on its own its place, how many points its pitch, brightness and
   pressure have, and then the points as beat and value. `session/note_curves.blood` keeps them in a table of the session, where they never change; `notes.Note.curve` is a
   number there, so whatever copies a note takes them along. The numbers belong to one session: notes for another go through `own_curves`.
+- Since version 81 a point of a level line may have a `bend`, and a list of notes `bows`: for each line of its wheels that bends the
+  number of the curve, the place of the point where the line begins, and the bend.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
 - `Session` keeps the list of an import (`imported`, since version 56, at most 65,536 bytes of text) outside `Project` too. Each
@@ -499,7 +501,8 @@ transposition. The follower gets what leaves the source's effects on notes, then
   so every edit that cuts a line keeps its course (`cut_bends`), and `bend_without` says whether a point can go again.
   A file has `bend` only where it is not 0. The engine knows none: `heard_lanes` puts at most 16 straight pieces in place of a
   bend, within a 400th of its height, and an edit whose pieces would take a plan over 100,000 points is refused.
-  The pedal, bend and modulation of notes are points too but have no `bend`.
+  The points of level lines and of the wheels under notes bend the same way: `heard_line` and `placed_turns` make the straight pieces,
+  so plans, exports, MIDI files and hardware get those. The curves of single notes have no `bend`.
   Two points on a beat are a jump; of more, the first and the last stay. While a lane exists its control's stored value is
   kept but not used. A lane never is empty: it comes with its first point and goes with its last.
 - `set_lane_points` replaces a whole lane. `add_point`, `move_points` and `delete_points` name points by their place in it; a

@@ -366,8 +366,8 @@ fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     }
 }
 
-// Whether its lines can bend. What has only whole values jumps between them, and the wheels under notes are stored without bends.
-fn LaneKnob.bends(k: LaneKnob) -> bool { !(k is .Bend | .Modulation) && !(k.param() is .Some(p) && p.whole) }
+// Whether its lines can bend. What has only whole values jumps between them.
+fn LaneKnob.bends(k: LaneKnob) -> bool { !(k.param() is .Some(p) && p.whole) }
 
 priv fn is_switch(p: catalog.Param) -> bool { p.whole && p.min == 0.0 && p.max == 1.0 }
 
@@ -600,7 +600,7 @@ priv fn AutoLane.bend_line(mut l: AutoLane, ix: u64, y: f64) {
 priv fn AutoLane.bent_point(mut l: AutoLane) -> Option<u64> {
     let ix = l.lead()
     if ix.is_none() { l.notice = NO_POINT } else if !l.knob.bends() { l.notice = "The lines of this lane cannot bend." }
-    else if ix is .Some(i) && (i + 1 >= l.list.len() || l.list[i + 1].beat - l.list[i].beat < SAME || l.list[i].value == l.list[i + 1].value) { l.notice = "After this point the line does not go up or down, so it cannot bend." }
+    else if ix is .Some(i) && (i + 1 >= l.list.len() || l.list[i + 1].beat - l.list[i].beat < SAME || l.list[i].value == l.list[i + 1].value) { l.notice = NO_BEND }
     else { return ix }
     .None
 }
@@ -1201,10 +1201,15 @@ priv fn paint_handle(mut v: ui.View<Msg>, l: AutoLane) {
     let held = if l.drag is .Some(d) { d.grab } else { l.hover }
     let ix = if held is .Bend { ix } { ix } else if l.drag.is_some() { return } else { l.near ?? return }
     let (x, y) = l.handle_at(l.knob.param(), ix) ?? return
+    bend_handle(mut v, x, y, held is .Bend { .. })
+}
+
+/// Paints the round handle that bends a line.
+pub fn bend_handle(mut v: ui.View<Msg>, x: f64, y: f64, held: bool) {
     let half = std.f64.floor(HANDLE_PX / 2.0)
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new((std.f64.floor(x) - half).to_f32(), (std.f64.round(y) - half).to_f32(), HANDLE_PX.to_f32(), HANDLE_PX.to_f32())
-        fill: rgb(if held is .Bend { .. } { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
+        fill: rgb(if held { ON } else { WHITE }), radius: (HANDLE_PX / 2.0).to_f32(), border_w: 1.0, border_color: rgb(ON)
     })
 }
 

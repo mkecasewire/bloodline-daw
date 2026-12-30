@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Bend level lines, pitch bends and pressure too.** Drag the round handle in the middle of a line, as in an automation lane.
+  Copy a pitch bend into another clip, and let **Quantise** take the curves along with the notes.
+  [Show pitch bend under the notes](app) Read more in [Automation](automation.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page

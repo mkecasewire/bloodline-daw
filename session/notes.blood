@@ -30,6 +30,9 @@ priv struct SavedList {
     modulation: Vec<f64> = []
     @std.Json(omit_empty)
     pressure: Vec<f64> = []
+    // Only of lines between those points that bend; see `bows_of`.
+    @std.Json(omit_empty)
+    bows: Vec<f64> = []
     // Only of notes that vary: the place in `notes`, the chance, the range and the group.
     @std.Json(omit_empty)
     odds: Vec<f64> = []
@@ -436,7 +439,7 @@ priv fn save_lists(s: Session, p: Project) -> Vec<SavedList> {
             let n = s.lists[k].notes[i]
             if n.varies() { for x in [i.to_f64(), n.chance, n.range, n.group.to_f64()] { odds.push(x) } }
         }
-        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, curves: save_curves(s.curves, s.lists[k].notes), bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure) })
+        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, curves: save_curves(s.curves, s.lists[k].notes), bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure), bows: bows_of(s.lists[k].wheels) })
     }
     saved
 }

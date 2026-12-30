@@ -229,7 +229,15 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
 
 // Stores what the last gesture made.
 priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
-    if n.roll.take() is .Some(xs) && !m.song.set_clip_notes(n.clip, xs) {
+    let .Some(xs) = n.roll.take() else { return }
+    let kept = if n.roll.take_wheels() is .Some(w) {
+        // One undo step for the notes and what moves with them.
+        m.song.begin()
+        let both = m.song.set_clip_notes(n.clip, xs) && m.song.set_clip_wheels(n.clip, w)
+        if both { m.song.commit() } else { m.song.cancel() }
+        both
+    } else { m.song.set_clip_notes(n.clip, xs) }
+    if !kept {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes and ${session.MAX_CURVE_POINTS} points in their curves."
         // Shows the stored notes again.
         n.seen = 0

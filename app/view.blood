@@ -195,6 +195,7 @@ pub fn status_text(m: Model) -> str {
         .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
         .Level { clip, point } => m.level_hint(clip, point)
         .AddLevel { .. } => "Click or drag to add a point to the level line."
+        .BendLevel { clip, point } => m.bow_hint(clip, point)
         .TakeLane { .. } => "Drag over a part to play this take there, or double-click. Click selects a part, up and down change its take. Alt ignores the grid."
         .Seam { .. } => "Drag to move the change from one take to the other. Alt ignores the grid."
         .Lane => "Click to set the start marker. Drag to select time."
@@ -241,7 +242,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .HeadEdge { .. } | .NotesEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } => 7
+        .Tempo | .Fader { .. } | .BendLevel { .. } => 7
         _ => 0
     }
 }

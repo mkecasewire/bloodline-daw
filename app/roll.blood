@@ -68,6 +68,8 @@ pub enum RollMsg {
     Zoom { closer: bool }
     Quantise
     Strength { percent: f64 }
+    /// Whether quantising takes the bends, modulation and pressure of the clip along.
+    TakeCurves
     /// For "Change notes"; see `change_notes`.
     Change { msg: ChangeMsg }
     /// Applies the quantising or the change that shows.
@@ -122,8 +124,8 @@ priv struct RollDrag {
     clash: bool
 }
 
-// Quantising shown but not applied yet, with the list and the selection before it.
-priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool> }
+// Quantising shown but not applied yet, with the list and the selection before it, and the wheels before it if they go along.
+priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<notes.Note>, picked: Vec<bool>, wheels: Option<session.Wheels> = .None }
 
 /// A clip shown in the editor: the one being edited, or another whose notes are pale behind it. `from` and `to` are its
 /// ends and `origin` is where beat 0 of its list lies, in beats of the song.
@@ -216,6 +218,9 @@ pub struct Roll {
     /// What shows under the notes, the wheels of the clip and the curve of the one that shows.
     pub lane: RollLane = .Velocity
     priv wheels: session.Wheels = session.Wheels {}
+    // Whether quantising takes them along, and what it made of them.
+    priv with_curves: bool = false
+    priv made_wheels: Option<session.Wheels> = .None
     pub curve: AutoLane
     /// Whether presses draw the pitch of notes, and whether the instrument plays that.
     pub bending: bool = false
@@ -329,6 +334,9 @@ pub fn Roll.shows(r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) 
 
 /// The new list after a finished gesture, once.
 pub fn Roll.take(mut r: Roll) -> Option<Vec<notes.Note>> { std.mem.replace(mut r.made, .None) }
+
+/// The wheels that belong to the notes `take` gives, if they changed with them.
+pub fn Roll.take_wheels(mut r: Roll) -> Option<session.Wheels> { std.mem.replace(mut r.made_wheels, .None) }
 
 /// The pitch and velocity that should sound now, while something is held.
 pub fn Roll.sounding(r: Roll) -> Option<(i32, f64)> {
@@ -932,6 +940,7 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
     let moved = notes.quantise(mine, notes.Grid { step, strength: percent }) catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => return }
     let xs = Vec.with_capacity<(notes.Note, bool)>(list.len())
     let changed: u64 = 0
+    let ways: Vec<(f64, f64, f64)> = []
     let k: u64 = 0
     for i in 0..list.len() {
         let n = list[i]
@@ -949,12 +958,19 @@ priv fn show_quantise(mut r: Roll, percent: f64) {
                 n.start = std.f64.max(0.0, at - r.origin)
             }
         }
+        ways.push((list[i].start, n.start, n.length))
         xs.push((n, picked[i]))
     }
     let .Some((shown, chosen, dropped)) = settled(move xs) else { return }
     r.list = shown
     r.picked = chosen
-    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked })
+    let wheels: Option<session.Wheels> = .None
+    if r.with_curves && changed > 0 && !r.wheels.is_empty() {
+        wheels = .Some(r.wheels.clone())
+        r.wheels = moved_wheels(r.wheels, ways)
+        r.fit_curve()
+    }
+    r.quantising = .Some(Quantising { percent, changed, dropped, list, picked, wheels })
 }
 
 // Takes back what shows without being applied: quantising or a change.
@@ -968,6 +984,7 @@ priv fn drop_quantise(mut r: Roll) {
     let .Some(q) = move held else { return }
     r.list = q.list
     r.picked = q.picked
+    if q.wheels is .Some(w) { r.show_wheels(w) }
 }
 
 // Typing
@@ -1126,7 +1143,10 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
     match msg {
         .Apply => {
             let held = std.mem.replace(mut r.quantising, .None)
-            if move held is .Some(q) { r.finish(q.list) }
+            if move held is .Some(q) {
+                r.finish(q.list)
+                if r.made.is_some() && q.wheels.is_some() { r.made_wheels = .Some(r.wheels.clone()) }
+            }
             let changing = std.mem.replace(mut r.changing, .None)
             if move changing is .Some(c) { r.finish(c.list) }
             return
@@ -1137,6 +1157,12 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
         }
         .Strength { percent: p } => {
             show_quantise(mut r, p)
+            return
+        }
+        .TakeCurves => {
+            r.with_curves = !r.with_curves
+            if percent > 0.0 { show_quantise(mut r, percent) }
+            else { r.notice = if r.with_curves { "Quantising takes bends, modulation and pressure along." } else { "Quantising leaves bends, modulation and pressure in place." } }
             return
         }
         .Step { ix } => {
