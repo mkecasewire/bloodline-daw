@@ -200,6 +200,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     if m.listening.source.is_some() && !listen_valid(m) { close_listen(mut m) }
+    m.reduce()
     m.check_grouped()
     m.explain_frozen(outdated)
     check_tool(mut m)
@@ -458,6 +459,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
+        .Finger { key } => m.press_key(key)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
@@ -857,6 +859,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
 
 // A right click inside a selection keeps it. On an empty lane it sets a paste destination.
 priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
+    if m.reduced() { return }
     if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
         m.menu = .Send { track, to }
         return
@@ -911,5 +914,5 @@ priv fn menu_key(mut m: Model) {
         track = .Some(r.tracks[0])
     }
     let row = m.song.project().tracks.find_index({ t => track == .Some(t.id) }) ?? 0
-    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
+    m.menu = .Lane { x: m.timeline_x() + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
 }
