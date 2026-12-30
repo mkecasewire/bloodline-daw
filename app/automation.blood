@@ -476,14 +476,16 @@ priv fn spliced(k: LaneKnob, xs: [session.Point], middle: [session.Point], base:
     let (first, last) = (middle[0], middle[middle.len - 1])
     let (old_in, old_out) = if xs.len == 0 { (base, base) } else { (k.settle(curve_at(xs, first.beat, false)), k.settle(curve_at(xs, last.beat, true))) }
     let (left, right) = (session.cut_bends(xs, first.beat).0, session.cut_bends(xs, last.beat).1)
-    let out = [p for p in xs if p.beat < first.beat - SAME]
+    let before_end = std.slice.partition_point(xs) { p => p.beat < first.beat - SAME }
+    let after_start = std.slice.partition_point(xs) { p => p.beat <= last.beat + SAME }
+    let out = xs[0..before_end].to_vec()
     if !out.is_empty() { out[out.len() - 1].bend = left }
     if first.beat > 0.0 && std.f64.abs(old_in - first.value) > SAME { out.push(session.Point { beat: first.beat, value: old_in }) }
     let at = out.len()
     for p in middle { out.push(p) }
     if std.f64.abs(old_out - last.value) > SAME { out.push(session.Point { beat: last.beat, value: old_out }) }
     out[out.len() - 1].bend = right
-    for p in xs { if p.beat > last.beat + SAME { out.push(p) } }
+    for i in after_start..xs.len { out.push(xs[i]) }
     (out, at)
 }
 
@@ -614,7 +616,13 @@ fn AutoLane.pick_none(mut l: AutoLane) {
 }
 
 fn AutoLane.pick_run(mut l: AutoLane, first: u64, count: u64) {
-    l.picked = [i >= first && i < first + count for i in 0..l.list.len()]
+    let n = l.list.len()
+    let end = first + count
+    if l.picked.len() == n {
+        for i in 0..n { l.picked[i] = i >= first && i < end }
+    } else {
+        l.picked = [i >= first && i < end for i in 0..n]
+    }
 }
 
 priv fn AutoLane.finish(mut l: AutoLane, before: Vec<session.Point>) {
@@ -628,8 +636,16 @@ fn AutoLane.chosen(l: AutoLane) -> Vec<session.Point> { [l.list[i] for i in 0..l
 
 // Notes the selection for drawing, so that no frame has to look through all points.
 priv fn AutoLane.recount(mut l: AutoLane) {
-    l.chosen_count = l.picked.count { x => x }
-    l.chosen_first = l.picked.find_index({ x => x }) ?? 0
+    let count: u64 = 0
+    let first: u64 = 0
+    for i in 0..l.picked.len() {
+        if l.picked[i] {
+            if count == 0 { first = i }
+            count += 1
+        }
+    }
+    l.chosen_count = count
+    l.chosen_first = first
 }
 
 // The only selected point, as last noted.
@@ -762,22 +778,55 @@ priv fn drag_lane(mut l: AutoLane, t: Touch) {
     l.drag = .Some(move d)
 }
 
+// Moves a single point in place without copying the whole lane. Returns false, changing nothing, if three would meet.
+priv fn AutoLane.moved_one(mut l: AutoLane, xs: [session.Point], ix: u64, by: f64, up: f64) -> bool {
+    if ix >= xs.len || l.list.len() != xs.len { return false }
+    let orig = xs[ix]
+    let p = l.knob.param()
+    let value = if up == 0.0 {
+        orig.value
+    } else {
+        let place = l.knob.up(p, orig.value)
+        let moved_up = std.f64.clamp(up, -place, 1.0 - place)
+        if moved_up == 0.0 { orig.value } else { l.knob.value(p, place + moved_up) }
+    }
+    let prev_beat = if ix == 0 { 0.0 } else { xs[ix - 1].beat }
+    let next_beat = if ix + 1 < xs.len { xs[ix + 1].beat } else { session.MAX_BEATS }
+    let shift = std.f64.clamp(by, prev_beat - orig.beat, next_beat - orig.beat)
+    let beat = std.f64.clamp(orig.beat + shift, prev_beat, next_beat)
+    if ix > 0 && beat - prev_beat < POINTS_MEET { beat = prev_beat } else if ix + 1 < xs.len && next_beat - beat < POINTS_MEET { beat = next_beat }
+    if !(beat >= 0.0 && beat <= session.MAX_BEATS && orig.bend >= -1.0 && orig.bend <= 1.0) { return false }
+    if ix > 0 && beat < xs[ix - 1].beat { return false }
+    if ix + 1 < xs.len && xs[ix + 1].beat < beat { return false }
+    if ix > 1 && beat - xs[ix - 2].beat < SAME { return false }
+    if ix > 0 && ix + 1 < xs.len && xs[ix + 1].beat - xs[ix - 1].beat < SAME { return false }
+    if ix + 2 < xs.len && xs[ix + 2].beat - beat < SAME { return false }
+    l.list[ix] = session.Point { beat, value, bend: orig.bend }
+    l.pick_run(ix, 1)
+    true
+}
+
 // Applies the whole movement since the press.
 priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
     let up = if d.tall { d.lift } else { 0.0 }
     match d.grab {
         .Point { ix } => {
-            // The selection at the press, or only this one if it was not part of it.
-            let mine = [i == ix || ((d.was_picked || (d.from.shift && !d.added)) && i < d.picked.len() && d.picked[i]) for i in 0..d.list.len()]
             let beat = d.list[ix].beat
             let by = if d.wide { (if t.alt { std.f64.max(0.0, beat + l.beat_at(t.x) - d.beat) } else { l.lines.near(beat + l.beat_at(t.x) - d.beat) }) - beat } else { 0.0 }
-            if l.moved(d.list, mine, by, up) && d.was_picked && d.span is .Some(s) {
+            let only_one = !d.was_picked && !(d.from.shift && !d.added)
+            if only_one {
+                let _ = l.moved_one(d.list, ix, by, up)
+            } else {
+                // The selection at the press, or only this one if it was not part of it.
+                let mine = [i == ix || ((d.was_picked || (d.from.shift && !d.added)) && i < d.picked.len() && d.picked[i]) for i in 0..d.list.len()]
                 let shift = sideways(d.list, mine, by)
-                l.span = .Some((std.f64.max(0.0, s.0 + shift), std.f64.min(session.MAX_BEATS, s.1 + shift)))
+                if l.moved(d.list, mine, by, up) && d.was_picked && d.span is .Some(s) {
+                    l.span = .Some((std.f64.max(0.0, s.0 + shift), std.f64.min(session.MAX_BEATS, s.1 + shift)))
+                }
             }
         }
         .Bend { ix } => if d.tall {
-            l.list = d.list.clone()
+            if ix < l.list.len() && ix < d.list.len() { l.list[ix].bend = d.list[ix].bend }
             if l.handle_at(l.knob.param(), ix) is .Some((_, y)) { l.bend_line(ix, y - up * l.plot_h()) }
         }
         .Span => if d.span is .Some(s) && d.tall { l.lifted(d.list, s, up) }
@@ -791,7 +840,9 @@ priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
             if !t.alt { from = l.lines.before(from); to = std.f64.min(session.MAX_BEATS, l.lines.after(to)) }
             if to - from < SAME { return }
             l.span = .Some((from, to))
-            l.picked = [p.beat >= from - SAME && p.beat <= to + SAME for p in l.list]
+            let first = std.slice.partition_point(l.list.view_of()) { p => p.beat < from - SAME }
+            let last = std.slice.partition_point(l.list.view_of()) { p => p.beat <= to + SAME }
+            l.pick_run(first, last - first)
         }
         .Edge => l.h = std.f64.clamp(d.h + t.y - d.from.y, AUTO_MIN_H, AUTO_MAX_H)
         .None => ()
@@ -1176,18 +1227,26 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
         for i in 0..std.f64.ceil(l.w / 10.0).to_u64() { block(mut v, i.to_f64() * 10.0, std.f64.round(l.y_of(p, l.base)) - 1.0, 5.0, 2.0, rgb(SOFT_RULE)) }
         return
     }
-    let line = curve_line(l, p)
-    if line.len() <= LINE_MAX {
-        v.canvas_static("line", ui.Size { w: l.w.to_f32(), h: tall.to_f32() }, |mut c| {
-            for i in 1..line.len() {
-                c.line(
-                    ui.canvas.Pt.new(line[i - 1].0.to_f32(), line[i - 1].1.to_f32()), ui.canvas.Pt.new(line[i].0.to_f32(), line[i].1.to_f32()),
-                    ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
-                )
-            }
-        })
+    let left = l.left
+    let end = l.left + l.w / l.zoom
+    let first = std.slice.partition_point(l.list.view_of()) { q => q.beat <= left }
+    let last = std.slice.partition_point(l.list.view_of()) { q => q.beat < end }
+    if last - first > LINE_MAX {
+        for (x, w, top, bottom) in columns_between(l, p, l.list, left, end) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
     } else {
-        for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
+        let line = curve_line(l, p)
+        if line.len() <= LINE_MAX {
+            v.canvas_static("line", ui.Size { w: l.w.to_f32(), h: tall.to_f32() }, |mut c| {
+                for i in 1..line.len() {
+                    c.line(
+                        ui.canvas.Pt.new(line[i - 1].0.to_f32(), line[i - 1].1.to_f32()), ui.canvas.Pt.new(line[i].0.to_f32(), line[i].1.to_f32()),
+                        ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) },
+                    )
+                }
+            })
+        } else {
+            for (x, w, top, bottom) in columns(line, l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(ON)) }
+        }
     }
     v.stack("points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
@@ -1279,28 +1338,78 @@ priv fn paint_run(mut v: ui.View<Msg>, l: AutoLane, run: [session.Point]) {
     if run.len < 2 { return }
     let (from, to) = (std.f64.max(run[0].beat, l.left), std.f64.min(run[run.len - 1].beat, l.left + l.w / l.zoom))
     if to <= from { return }
-    for (x, w, top, bottom) in columns(line_between(l, l.knob.param(), run, from, to), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(RED)) }
+    for (x, w, top, bottom) in columns_between(l, l.knob.param(), run, from, to) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(RED)) }
 }
 
 // Columns this wide keep a dense curve to a few hundred shapes.
 priv const COLUMN_PX: f64 = 2.0
 
-// What a line covers of each column, as (x, width, top, bottom). Neighbours that cover the same are one.
-priv fn columns(line: [(f64, f64)], w: f64) -> Vec<(f64, f64, f64, f64)> {
-    let n = std.f64.ceil(w / COLUMN_PX).to_u64()
-    let span = Vec.filled<(f64, f64)>(n, (std.f64.INFINITY, -std.f64.INFINITY))
-    for i in 1..line.len {
-        let (a, b) = ((line[i - 1].0 / COLUMN_PX, line[i - 1].1), (line[i].0 / COLUMN_PX, line[i].1))
-        let slope = if b.0 > a.0 { (b.1 - a.1) / (b.0 - a.0) } else { 0.0 }
-        let from = std.f64.clamp(std.f64.floor(a.0), 0.0, n.to_f64() - 1.0)
-        let to = std.f64.clamp(std.f64.floor(b.0), from, n.to_f64() - 1.0)
-        for x in from.to_u64()..to.to_u64() + 1 {
-            let y0 = if x.to_f64() <= a.0 { a.1 } else { a.1 + slope * (x.to_f64() - a.0) }
-            let y1 = if x.to_f64() + 1.0 >= b.0 { b.1 } else { a.1 + slope * (x.to_f64() + 1.0 - a.0) }
-            span[x] = (std.f64.min(span[x].0, std.f64.min(y0, y1)), std.f64.max(span[x].1, std.f64.max(y0, y1)))
+// Covers the column span of one straight line segment from (x0, y0) to (x1, y1).
+priv fn add_span(mut span: Vec<(f64, f64)>, n: u64, x0: f64, y0: f64, x1: f64, y1: f64) {
+    if n == 0 { return }
+    let (a0, b0) = (x0 / COLUMN_PX, x1 / COLUMN_PX)
+    let limit = (n - 1).to_f64()
+    let from = std.f64.clamp(std.f64.floor(a0), 0.0, limit)
+    let to = std.f64.clamp(std.f64.floor(b0), from, limit)
+    if from == to {
+        let x = from.to_u64()
+        let lo = std.f64.min(y0, y1)
+        let hi = std.f64.max(y0, y1)
+        let cur = span[x]
+        span[x] = (std.f64.min(cur.0, lo), std.f64.max(cur.1, hi))
+        return
+    }
+    let slope = if b0 > a0 { (y1 - y0) / (b0 - a0) } else { 0.0 }
+    for x in from.to_u64()..to.to_u64() + 1 {
+        let xf = x.to_f64()
+        let ya = if xf <= a0 { y0 } else { y0 + slope * (xf - a0) }
+        let yb = if xf + 1.0 >= b0 { y1 } else { y0 + slope * (xf + 1.0 - a0) }
+        let cur = span[x]
+        span[x] = (std.f64.min(cur.0, std.f64.min(ya, yb)), std.f64.max(cur.1, std.f64.max(ya, yb)))
+    }
+}
+
+// Covers the column span of one curve segment between two points, matching `line_between`.
+priv fn add_segment(mut span: Vec<(f64, f64)>, n: u64, l: AutoLane, p: Option<catalog.Param>, whole: bool, even: bool, a: session.Point, b: session.Point, prev_x: f64, prev_y: f64) -> (f64, f64) {
+    let from = prev_x
+    let to = l.x_of(b.beat)
+    let cur_x = from
+    let cur_y = prev_y
+    if whole {
+        let (low, high) = (std.f64.round(a.value), std.f64.round(b.value))
+        let steps = std.f64.abs(high - low).to_u64()
+        let way = if high > low { 1.0 } else { -1.0 }
+        for k in 0..steps {
+            let old = low + way * k.to_f64()
+            let x = from + (to - from) * std.f64.clamp((old + way * 0.5 - a.value) / (b.value - a.value), 0.0, 1.0)
+            let y0 = l.y_of(p, old)
+            let y1 = l.y_of(p, old + way)
+            add_span(mut span, n, cur_x, cur_y, x, y0)
+            add_span(mut span, n, x, y0, x, y1)
+            cur_x = x
+            cur_y = y1
+        }
+    } else if !even || a.bend != 0.0 {
+        let count = std.f64.ceil((to - from) / if a.bend == 0.0 { 8.0 } else { 4.0 }).to_u64()
+        for k in 1..count {
+            let part = k.to_f64() / count.to_f64()
+            let nx = from + (to - from) * part
+            let ny = l.y_of(p, a.value + (b.value - a.value) * session.bend_course(a.bend, part))
+            add_span(mut span, n, cur_x, cur_y, nx, ny)
+            cur_x = nx
+            cur_y = ny
         }
     }
+    let end_y = l.y_of(p, if whole { std.f64.round(b.value) } else { b.value })
+    add_span(mut span, n, cur_x, cur_y, to, end_y)
+    (to, end_y)
+}
+
+// Neighbours that cover the same are merged into one (x, width, top, bottom).
+priv fn merge_spans(span: [(f64, f64)]) -> Vec<(f64, f64, f64, f64)> {
+    let n = span.len
     let out: Vec<(f64, f64, f64, f64)> = []
+    if n == 0 { return out }
     let start: u64 = 0
     for x in 1..n + 1 {
         if x < n && span[x] == span[start] { continue }
@@ -1308,6 +1417,44 @@ priv fn columns(line: [(f64, f64)], w: f64) -> Vec<(f64, f64, f64, f64)> {
         start = x
     }
     out
+}
+
+// Buckets a curve directly into `COLUMN_PX` min/max columns without allocating corner or polyline vectors.
+priv fn columns_between(l: AutoLane, p: Option<catalog.Param>, xs: [session.Point], left: f64, end: f64) -> Vec<(f64, f64, f64, f64)> {
+    let n = std.f64.ceil(l.w / COLUMN_PX).to_u64()
+    if n == 0 { return [] }
+    let span = Vec.filled<(f64, f64)>(n, (std.f64.INFINITY, -std.f64.INFINITY))
+    let whole = if p is .Some(x) { x.whole } else { false }
+    let even = l.knob.straight(p)
+    let first = std.slice.partition_point(xs) { q => q.beat <= left }
+    let last = std.slice.partition_point(xs) { q => q.beat < end }
+    let a = session.Point { beat: left, value: curve_at(xs, left, true), bend: session.cut_bends(xs, left).1 }
+    let end_pt = session.Point { beat: end, value: curve_at(xs, end, false) }
+    let (prev_x, prev_y) = (l.x_of(left), l.y_of(p, if whole { std.f64.round(a.value) } else { a.value }))
+    if first == last {
+        if last < xs.len { a.bend = a.bend * (end - a.beat) / (xs[last].beat - a.beat) }
+        let _ = add_segment(mut span, n, l, p, whole, even, a, end_pt, prev_x, prev_y)
+    } else {
+        for i in first..last {
+            let b = xs[i]
+            let next_pt = add_segment(mut span, n, l, p, whole, even, a, b, prev_x, prev_y)
+            prev_x = next_pt.0
+            prev_y = next_pt.1
+            a = b
+        }
+        if last < xs.len { a.bend = a.bend * (end - a.beat) / (xs[last].beat - a.beat) }
+        let _ = add_segment(mut span, n, l, p, whole, even, a, end_pt, prev_x, prev_y)
+    }
+    merge_spans(span.view_of())
+}
+
+// What a line covers of each column, as (x, width, top, bottom). Neighbours that cover the same are one.
+priv fn columns(line: [(f64, f64)], w: f64) -> Vec<(f64, f64, f64, f64)> {
+    let n = std.f64.ceil(w / COLUMN_PX).to_u64()
+    if n == 0 { return [] }
+    let span = Vec.filled<(f64, f64)>(n, (std.f64.INFINITY, -std.f64.INFINITY))
+    for i in 1..line.len { add_span(mut span, n, line[i - 1].0, line[i - 1].1, line[i].0, line[i].1) }
+    merge_spans(span.view_of())
 }
 
 // The place and value of the selected point, beside it.
