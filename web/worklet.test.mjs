@@ -339,6 +339,77 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   assert.equal(p.render(1)[0][0], 0)
 })
 
+/** Runs `action` while each block of the engine takes `cost()` milliseconds of a made-up clock. */
+function withClock(cost, action) {
+  const { now } = Date
+  let time = 0
+  Date.now = () => Math.floor(time)
+  try {
+    action((p) => {
+      const { engine } = p.made
+      const render = engine.render.bind(engine)
+      engine.render = (frames) => {
+        render(frames)
+        time += cost()
+      }
+    })
+  } finally {
+    Date.now = now
+  }
+}
+
+test('on a slow computer something gives way each second, until the song is at rest', () => {
+  let cost = 2.5
+  withClock(() => cost, (slow) => {
+    const p = loaded()
+    // Two saturators on the only track.
+    const settings = [0, 12, 20000, 0, 100]
+    const words = [...PLAN.slice(0, 26), 9, 0, 0, 6, 5, 0, 10, 0, 0, 6, 5, 0, ...settings, ...settings, ...PLAN.slice(26)]
+    words[9] = 2
+    words[10] = 10
+    p.send({ type: 'plan', words: Float64Array.from(words) })
+    slow(p)
+    const shed = () => posted.filter(({ type }) => type === 'shed').map(({ what }) => what)
+    const second = RATE / BLOCK
+    p.render(2 * second)
+    assert.deepEqual(shed(), [], 'nothing plays')
+    p.send({ type: 'play', at: 0, seq: 1 })
+    p.render(second)
+    assert.deepEqual(shed(), ['effects'], 'no voices to save, so the first step is an effect')
+    p.render(3 * second)
+    assert.deepEqual(shed(), ['effects', 'effects'], 'and then there is nothing left')
+    cost = 0.1
+    p.render(3 * second)
+    assert.deepEqual(shed(), ['effects', 'effects'], 'it stays that way while the song plays')
+    p.send({ type: 'stop', seq: 2 })
+    p.render(10 * second)
+    assert.deepEqual(shed(), ['effects', 'effects', ''])
+  })
+})
+
+test('an export does not hear what gave way during playback', async () => {
+  const { Engine } = await import('./engine.js')
+  const { renderMix } = await import('./wav.js')
+  const settings = [0, 12, 20000, 0, 100]
+  const words = Float64Array.from([...PLAN.slice(0, 26), 9, 0, 0, 6, 5, 0, ...settings, ...PLAN.slice(26)])
+  words[9] = 1
+  words[10] = 5
+  const module = new WebAssembly.Module(wasm)
+  const mix = async () => {
+    const engine = new Engine(module, RATE)
+    engine.begin(5, 1, RATE)
+    for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [Float32Array.from({ length: 16000 }, (_, i) => 0.4 * Math.sin(i / 9))])
+    return renderMix(engine, words, RATE)
+  }
+  const before = await mix()
+  const live = new Engine(module, RATE)
+  live.plan(words)
+  live.x.bl_play(live.handle, 0)
+  assert.equal(live.x.bl_shed(live.handle, 8), 2)
+  live.render(4096)
+  assert.deepEqual(await mix(), before)
+})
+
 test('both wheels reach a live instrument, leave transport alone and refuse invalid values', () => {
   const bent = withSynth()
   const modulated = withSynth()

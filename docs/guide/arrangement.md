@@ -40,6 +40,19 @@ The clips stay where they are. Each plays on a little beyond the edge, so at lea
 that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
 setting a normal fade there ends the crossfade. Shortening a clip can shorten it.
 
+## Name the parts of your song
+
+Place the start marker where a part begins and press **Shift+M**, or right-click the numbered
+ruler there and choose **Name this part**. Type a name, such as Verse, and press **Enter**.
+The part lasts until the next name. The song map at the top shows where each one begins.
+
+- Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
+- Double-click the ruler beside a name to loop that part.
+- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+
+Clips and time selections snap to the beginning of a part. The names stay on their bars when
+you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
+
 ## Repeat a clip
 
 Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.

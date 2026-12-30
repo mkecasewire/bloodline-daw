@@ -75,6 +75,11 @@ test('the recordings of cells are loaded for playing, but an export leaves the c
   words[19] = 2
   assert.deepEqual([planSamples(words), planSeconds(words)], [[7, 9], 3.5])
   assert.deepEqual(mixPlan(words), mixPlan(song))
+  // A cell with two notes, which stand before the cells. It needs no recording.
+  const notes = Float64Array.from([...song, 0, 1, 60, 0.8, 1, 2, 62, 0.8, 0, 10, 20, 0, 2, 4, 1, 0, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0])
+  notes[19] = 2
+  assert.deepEqual([planSamples(notes), planSeconds(notes)], [[7], 3.5])
+  assert.deepEqual(mixPlan(notes), mixPlan(song))
 })
 
 test('effects are drained in order with their arguments', () => {

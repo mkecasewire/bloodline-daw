@@ -64,6 +64,7 @@ test "an idea is chosen, heard, made again after a change, and stopped" {
 
 test "a tempo changed while listening is asked for again, and what is added has it" {
     let r = idea_rig()
+    r.press_button("Add as audio")
     r.press_button("Listen")
     r.m.idea_progress(1.0)
     r.redraw()
@@ -77,6 +78,7 @@ test "a tempo changed while listening is asked for again, and what is added has 
 
 test "an idea becomes named, coloured tracks at the marker in one undo step, also twice" {
     let r = idea_rig()
+    r.press_button("Add as audio")
     let before = r.m.song.save()
     r.m.marker = 8.0
     r.press_button("Chords")
@@ -104,6 +106,7 @@ test "an idea becomes named, coloured tracks at the marker in one undo step, als
 
 test "Stop, Escape and playing the song end an idea" {
     let r = idea_rig()
+    r.press_button("Add as audio")
     r.press_button("Add to song")
     r.press_button("Stop")
     assert idea_asks(r) == [57, 56] && !deliver(mut r, 4)
@@ -114,4 +117,42 @@ test "Stop, Escape and playing the song end an idea" {
     assert idea_asks(r) == [57, 56, 55, 56, 1, 2, 55]
     r.key(0, 27.0)
     assert !r.m.ideas.open && r.m.idea_request().is_empty() && r.m.effects[7].0 == 56
+}
+
+test "an idea is added as notes that can be edited, on instruments, without the host" {
+    let r = idea_rig()
+    r.m.marker = 8.0
+    r.press_button("Style of the idea")
+    r.press_button("Waltz (3/4)")
+    r.press_button("Listen")
+    r.press_button("Another bass")
+    r.press_button("Chords")
+    r.press_button("Add to song")
+    // The loop ends, and no audio is asked for.
+    assert idea_asks(r) == [55, 55, 55, 56] && r.m.ideas.stage is .Idle
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["A", "B", "Drums", "Bass", "Melody"]
+    let kinds: Vec<u32> = []
+    for t in p.tracks { if t.instrument is .Some(d) { kinds.push(d.kind) } }
+    assert kinds == [catalog.DRUMS, catalog.SYNTH, catalog.SYNTH] && r.m.picked.len() == 3
+    for id in r.m.picked {
+        // Four bars of three beats, and every note inside them.
+        assert r.m.song.clip(id) is .Some(c) && c.start == 8.0 && c.dur == 12.0
+        let xs = r.m.song.clip_notes(id) ?? []
+        assert !xs.is_empty() && xs.all({ n => n.start >= 0.0 && n.start < 12.0 })
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2
+}
+
+test "the notes added are those that were heard, and another part changes only itself" {
+    let r = idea_rig()
+    r.press_button("Add to song")
+    let first = [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked]
+    r.press_button("Add to song")
+    assert [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked] == first
+    r.press_button("Another melody")
+    r.press_button("Add to song")
+    let last = [(r.m.song.clip_notes(id) ?? []).to_vec() for id in r.m.picked]
+    assert last[0..3] == first[0..3] && last[3] != first[3]
 }
