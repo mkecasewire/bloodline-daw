@@ -1997,6 +1997,106 @@ test "removing unused files asks first and protects the song and its history" {
     assert r.m.song.undo() && r.m.song.clip(clip).is_some()
 }
 
+test "the project menu asks for earlier versions and Escape returns to the song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    assert r.controls("Earlier versions…").len() == 1
+    r.press_button("Earlier versions…")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+}
+
+priv fn Rig.versions(mut r: Rig, writable: bool) {
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..7 {
+        rows.push("{\"id\":${40-i},\"name\":\"Mix ${i}\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":${writable},\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "versions page by date and ask before deleting the displayed version" {
+    let r = Rig.new()
+    r.versions(true)
+    assert r.controls("Restore").len() == 6
+    let (_, y, _, h) = r.control("Close")
+    assert y + h <= (r.m.h + 390.0) / 2.0
+    r.press_button("Older")
+    assert r.controls("Restore").len() == 1
+    r.press_button("Delete…")
+    assert r.m.effects.len() == 1
+    r.press_button("Cancel")
+    assert r.controls("Delete version").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete version")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (53, 34.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .Versions && clips(r) == START
+}
+
+test "restore uses the version id and the newest version comes first" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Restore")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (52, 40.0)
+    assert r.m.versions.busy && clips(r) == START
+}
+
+test "keeping a version needs a name and Enter submits it" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Keep this version")
+    assert r.m.effects.len() == 1
+    r.press_button("Version name")
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (51, 0.0)
+    assert r.m.versions.field.value == "Bridge"
+}
+
+test "a read-only tab can page through versions but cannot change history" {
+    let r = Rig.new()
+    r.versions(false)
+    assert r.controls("Restore").is_empty() && r.controls("Delete…").is_empty()
+    assert r.controls("Keep this version").is_empty()
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Close")
+    assert r.m.menu is .None && r.m.effects.len() == 1
+}
+
+test "malformed version lists and ids that cannot round trip are refused" {
+    let r = Rig.new()
+    r.versions(false)
+    assert !r.m.show_versions([255])
+    assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
+    r.redraw()
+    assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+test "restoring an earlier version is refused while a take is in progress" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    r.m.transport(1.5, true)
+    r.redraw()
+    r.versions(true)
+    assert asked(mut r) == "50:0"
+    r.press_button("Restore")
+    assert asked(mut r) == "" && r.m.taking() && !r.m.versions.busy
+    assert r.m.notice == "Stop recording before you open another project."
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0"
+}
+
 // Recording, with the test in the place of the host.
 
 // The requests to the host since the last call, as effect:argument.
