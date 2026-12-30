@@ -41,7 +41,10 @@ ahead, so a cell launches without a wait. Until then it says **Not ready**: a re
 the plugins, and notes for a VST3 instrument are silent. Changing a knob prepares the cells again.
 Prepared cells are kept in this browser and also play without the companion app.
 
-Plugins on groups, returns and the main track are not heard while a cell plays.
+Plugins on groups, returns and the main track are heard with cells too, if the companion app runs. The sound then goes
+through them as it plays, so a song with cells and such plugins starts about 20 ms later after you press Play, and twice that if a
+group and the main track both have plugins. All tracks stay together. If a plugin answers too late, the song goes on without
+it for a moment. Without the companion, these plugins are not heard while a cell plays.
 
 ## Follow the tempo
 
