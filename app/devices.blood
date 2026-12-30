@@ -913,7 +913,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let columns = m.column_count(x)
     // A drawing beside the settings and the meter keep their places before the settings get wide.
     let meter = m.moving_meter_w()
-    let taken = meter + if meter > 0.0 && has_drawing(x.kind) { METER_DRAWING_W } else { 0.0 }
+    let taken = meter + if meter > 0.0 && m.drawing_beside_meter(x) { METER_DRAWING_W } else { 0.0 }
     let w = (m.w - FILES_W - 24.0 - taken + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
@@ -980,7 +980,11 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let height = if x.kind == catalog.MULTIBAND { band_height(m) } else if voice_grid(m, x.kind) { voice_row(m) } else { CELL_H }
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(height) }) { mut v =>
         if is_chosen(p) {
-            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else { std.f64.clamp(w - 58.0, 44.0, 102.0) }
+            let choice_w = if p.max == 1.0 || x.kind == catalog.MULTIBAND { std.f64.min(w, 44.0) } else {
+                // In a narrow column of an effect the name comes before the width of the list.
+                let least = if catalog.is_effect(x.kind) { std.f64.min(62.0, w - 58.0) } else { w - 58.0 }
+                std.f64.clamp(std.f64.max(least, w - 66.0), 44.0, 102.0)
+            }
             write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, if led || motion.is_some() { LINK } else { TEXT }, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
