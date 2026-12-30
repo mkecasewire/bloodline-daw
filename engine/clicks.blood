@@ -5,10 +5,10 @@ namespace engine
 priv const CLICK: u32 = 0
 priv const WOOD: u32 = 1
 priv const BEEP: u32 = 2
-// The most clicks in a beat, and the loudest level.
+// The most clicks in a note, and the loudest level.
 priv const MAX_PARTS: u32 = 4
 priv const MAX_CLICK_LEVEL: f64 = 4.0
-// Those between the beats, beside those on them.
+// The soft ones, beside those on accented notes.
 priv const PART_LEVEL: f32 = 0.4
 
 /// The choices, at first what the metronome always was.
@@ -16,7 +16,7 @@ priv const PART_LEVEL: f32 = 0.4
 struct Clicks {
     level: f32 = 1.0
     sound: u32 = CLICK
-    /// Clicks in a beat.
+    /// Clicks in each note that the signature counts.
     parts: u64 = 1
     /// Whether the song has them too, and not only a count-in.
     song: bool = true
@@ -31,17 +31,17 @@ struct Tick {
 }
 
 /// Sets how clicks sound from the next one on: `level` beside the usual one, 0 to 4; `sound` 0 click, 1 wood or 2 beep;
-/// `parts` of a beat that click, 1 to 4; and whether the song has them too or only a count-in. False for bad values.
+/// `parts` of a note that click, 1 to 4; and whether the song has them too or only a count-in. False for bad values.
 pub fn Engine.set_clicks(mut e: Engine, level: f64, sound: u32, parts: u32, song: bool) -> bool {
     if !in_range(level, 0.0, MAX_CLICK_LEVEL) || sound > BEEP || parts == 0 || parts > MAX_PARTS { return false }
     e.ticking = Clicks { level: level.to_f32(), sound, parts: parts.to_u64(), song }
     true
 }
 
-/// The click on a beat, or between two.
-priv fn tick_of(c: Clicks, first: bool, between: bool) -> Tick {
+/// The click on an accented note, or a soft one.
+priv fn tick_of(c: Clicks, first: bool, soft: bool) -> Tick {
     let hz: f32 = match c.sound { WOOD => if first { 1150.0 } else { 820.0 }, BEEP => if first { 1318.5 } else { 880.0 }, _ => if first { 1600.0 } else { 1000.0 } }
-    Tick { sound: c.sound, hz, level: CLICK_LEVEL * c.level * if between { PART_LEVEL } else { 1.0 } }
+    Tick { sound: c.sound, hz, level: CLICK_LEVEL * c.level * if soft { PART_LEVEL } else { 1.0 } }
 }
 
 /// The sound `t` seconds after its beginning, times `gain`. `tail` goes from 1 at the beginning to 0 at the end.

@@ -1,0 +1,1042 @@
+/// The zones of a sampled instrument on a map of keys and velocities: which recording plays where, and how. A drag is a try
+/// until the button is let go, and then one undo step of the song.
+namespace app;
+
+// Requests to the host; see docs/architecture.md. The work of `app_zones_job`, and the SFZ file of `app_zones_sfz`.
+priv const ZONE_JOB: u32 = 243
+priv const SAVE_ZONES: u32 = 244
+
+priv const ZONES_W: f64 = 900.0
+priv const MAP_W: f64 = 868.0
+priv const KEYS_H: f64 = 26.0
+priv const LOW_PART_H: f64 = 172.0
+priv const WAVE_W: f64 = 500.0
+priv const WAVE_H: f64 = 110.0
+priv const FIELD_W: f64 = 172.0
+priv const FIELD_H: f64 = 24.0
+/// A press this near to the edge of a zone or to a mark takes it, in pixels.
+priv const EDGE_REACH: f64 = 5.0
+priv const MARK_REACH: f64 = 8.0
+/// A drag that moves less is a click.
+priv const ZONE_STILL: f64 = 3.0
+/// The shortest part of a recording that a zone or a loop can have, in seconds.
+priv const LEAST_PART: f64 = 0.001
+/// The most that a button makes a zone louder.
+priv const MOST_BOOST: f64 = 16.0
+
+/// What of a zone can be set, in the order in which it shows.
+@derive(Copy, Eq)
+pub enum ZoneField { Lowest, Softest, Highest, Loudest, Root, Level, Tune, Pan, Start, LoopStart, End, LoopEnd }
+
+priv const ZONE_FIELDS: [(ZoneField, str); 12] = [
+    (.Lowest, "Lowest key"), (.Softest, "Softest"), (.Highest, "Highest key"), (.Loudest, "Loudest"), (.Root, "Root key"), (.Level, "Level")
+    (.Tune, "Tune"), (.Pan, "Pan"), (.Start, "Start"), (.LoopStart, "Loop start"), (.End, "End"), (.LoopEnd, "Loop end")
+]
+
+/// What the controls of the panel ask for.
+@derive(Copy)
+pub enum ZonesMsg {
+    /// Opens it for the instrument of the chosen track.
+    Open
+    /// Pointer input on the map, on the keys below it, on the picture of the recording and on a setting.
+    Map { t: Touch }, Keys { t: Touch }, Wave { t: Touch }, Drag { field: ZoneField, t: Touch }
+    /// Changes a setting of the chosen zones by some steps.
+    Nudge { field: ZoneField, steps: f64 }
+    /// Moves the chosen zones by keys and velocities.
+    Shift { keys: i64, velocity: i64 }
+    Loop { kind: multisample.LoopKind }
+    All, Step { later: bool }, Remove
+    Even, Trim, FindLoop, Fit { index: u64 }
+    Save, Undo, Redo
+}
+
+@derive(Copy)
+priv enum HeldPart { Zones, Edges { left: bool, right: bool, top: bool, bottom: bool }, Frame, Field { field: ZoneField, mark: bool }, Keys }
+
+/// What the pointer holds, with the zones as they were before.
+priv struct HeldZones {
+    part: HeldPart, x: f64, y: f64, to_x: f64, to_y: f64, moved: bool = false
+    before: Vec<multisample.Placed> = []
+    picked: Vec<u64> = []
+    /// The zone to choose if this turns out to be a click on one that was chosen before.
+    next: Option<u64> = .None
+}
+
+@derive(Copy, Eq)
+priv enum ZoneWork { Even, Trim, Loops, Fade }
+
+@derive(std.Json, Eq)
+priv struct ZonePart { sample: u32, name: str, from: f64, to: f64 }
+
+/// Work of the host on recordings. `users` has the zones for each of them.
+priv struct ZoneJob { id: u32, work: ZoneWork, parts: Vec<ZonePart>, users: Vec<Vec<u64>> }
+
+@derive(std.Json)
+priv struct ZoneJobText { id: u32, kind: str, parts: Vec<ZonePart> }
+
+@derive(Copy, Eq)
+priv struct Fit { start: f64, end: f64, fault: f64 }
+
+/// The loops found in the recording that a zone had then, and the one it has.
+priv struct Fits { zone: u64, sample: u32, list: Vec<Fit>, chosen: u64 }
+
+/// What the panel knows about the instrument in `Menu.Zones`.
+pub struct Zoning {
+    device: u32 = 0
+    revision: u64 = 0
+    words: Vec<f64> = []
+    zones: Vec<multisample.Placed> = []
+    choices: multisample.Choices = multisample.Choices {}
+    samples: Vec<u32> = []
+    picked: Vec<u64> = []
+    held: Option<HeldZones> = .None
+    /// The key that sounds while the button is down, and its velocity.
+    sounding: Option<(u8, u8)> = .None
+    job: Option<ZoneJob> = .None
+    jobs: u32 = 0
+    fits: Option<Fits> = .None
+    note: str = ""
+    /// Steps of the song made here that can be taken back or repeated.
+    undos: u64 = 0
+    redos: u64 = 0
+}
+
+// The instrument that the command is about.
+priv fn zones_device(m: Model) -> Option<u32> {
+    let track = if m.dock is .Some(d) && d.instrument { d.track } else { chosen_track(m) ?? return .None }
+    if m.song.track(track) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.SAMPLED { .Some(d.id) } else { .None }
+}
+
+/// Opens the panel for a sampled instrument.
+priv fn open_zones(mut m: Model, device: u32) {
+    m.zones = Zoning { device, jobs: m.zones.jobs }
+    m.menu = .Zones { device }
+    read_song_zones(mut m)
+    if !m.zones.zones.is_empty() { m.zones.picked = [0] }
+}
+
+// Takes the zones as the song has them. False if there is no such instrument any more.
+priv fn read_song_zones(mut m: Model) -> bool {
+    let .Some(d) = m.song.device(m.zones.device) else { return false }
+    if d.kind != catalog.SAMPLED { return false }
+    let words = d.zones().to_vec()
+    let .Some((zones, choices)) = multisample.read_zones(words) else { return false }
+    let samples = d.samples.clone()
+    m.zones.words = words
+    m.zones.zones = zones
+    m.zones.choices = choices
+    m.zones.samples = samples
+    m.zones.revision = m.song.revision()
+    m.zones.held = .None
+    m.zones.sounding = .None
+    m.zones.job = .None
+    let count = m.zones.zones.len()
+    m.zones.picked.retain { i => i < count }
+    true
+}
+
+/// Follows a change of the song from elsewhere, and forgets everything once the panel is closed.
+pub fn Model.check_zones(mut m: Model) {
+    if m.zones.device == 0 { return }
+    if !(m.menu is .Zones { .. }) { m.zones = Zoning { jobs: m.zones.jobs }; return }
+    if m.zones.revision == m.song.revision() { return }
+    let same = m.song.device(m.zones.device) is .Some(d) && d.zones() == m.zones.words.view_of() && d.samples == m.zones.samples
+    if same { m.zones.revision = m.song.revision(); return }
+    m.zones.fits = .None
+    if !read_song_zones(mut m) { m.menu = .None; m.zones = Zoning { jobs: m.zones.jobs } }
+}
+
+/// Escape lets go of what the pointer holds before it closes the panel. False if it holds nothing.
+pub fn Model.drop_zones(mut m: Model) -> bool {
+    if !(m.menu is .Zones { .. }) { return false }
+    let .Some(h) = std.mem.replace(mut m.zones.held, .None) else { return false }
+    let_go(mut m, h)
+    m.stale = true
+    true
+}
+
+priv fn let_go(mut m: Model, h: HeldZones) {
+    m.zones.sounding = .None
+    if !h.before.is_empty() { m.zones.zones = h.before.clone() }
+    m.zones.picked = h.picked.clone()
+}
+
+/// The key and velocity to hear while a zone or a key is pressed.
+pub fn Model.zone_sound(m: Model) -> Option<(u8, u8)> {
+    if m.menu is .Zones { device } && m.song.track(m.live_track()) is .Some(t) && t.instrument is .Some(d) && d.id == device { m.zones.sounding } else { .None }
+}
+
+// Every change of the zones goes through here. It is one undo step.
+priv fn keep_zones(mut m: Model, move zones: Vec<multisample.Placed>) -> bool {
+    m.stale = true
+    m.zones.held = .None
+    // Only the recordings that are still played, with new numbers.
+    let samples: Vec<u32> = []
+    let places: Vec<Option<u64>> = [Option<u64>.None for _ in m.zones.samples]
+    for p in mut zones {
+        let old = p.zone.recording
+        let at = places[old] ?? samples.len()
+        if at == samples.len() { samples.push(m.zones.samples[old]) }
+        places[old] = .Some(at)
+        p.zone.recording = at
+    }
+    let words = multisample.write_zones(zones, m.zones.choices)
+    let revision = m.song.revision()
+    let done = !m.taking() && m.song.set_zones(m.zones.device, words, samples)
+    if done && m.song.revision() != revision { m.zones.undos += 1; m.zones.redos = 0 }
+    if !read_song_zones(mut m) { m.menu = .None; return false }
+    if !done { m.zones.note = if m.taking() { stop_first("change the zones") } else { "The zones could not be changed. A frozen track must be unfrozen first." } }
+    done
+}
+
+// The seconds of a zone's recording.
+priv fn zone_seconds(m: Model, p: multisample.Placed) -> f64 {
+    if p.zone.recording < m.zones.samples.len() && m.song.sample(m.zones.samples[p.zone.recording]) is .Some(s) { s.seconds() } else { 0.0 }
+}
+
+priv fn loops(p: multisample.Placed) -> bool { p.zone.loop_kind is .Always | .UntilRelease }
+
+priv fn field_value(p: multisample.Placed, field: ZoneField, dur: f64) -> f64 {
+    let end = if p.end > 0.0 { std.f64.min(p.end, dur) } else { dur }
+    match field {
+        .Lowest => p.zone.key_low.to_f64(), .Highest => p.zone.key_high.to_f64()
+        .Softest => p.zone.velocity_low.to_f64(), .Loudest => p.zone.velocity_high.to_f64()
+        .Root => p.zone.root, .Tune => p.zone.tune, .Level => 20.0 * std.f64.log10(std.f64.max(p.zone.gain, 0.001)), .Pan => p.zone.pan
+        .Start => p.start, .End => end, .LoopStart => p.loop_start, .LoopEnd => if p.loop_end > 0.0 { std.f64.min(p.loop_end, end) } else { end }
+    }
+}
+
+// Sets a value, and moves what it would cross: a range never turns around, and a loop stays inside its zone.
+priv fn set_field(mut p: multisample.Placed, field: ZoneField, value: f64, dur: f64) {
+    let whole = std.f64.clamp(std.f64.round(value), 0.0, 127.0).to_u8()
+    match field {
+        .Lowest => { p.zone.key_low = whole; p.zone.key_high = std.num.max(p.zone.key_high, whole) }
+        .Highest => { p.zone.key_high = whole; p.zone.key_low = std.num.min(p.zone.key_low, whole) }
+        .Softest => { p.zone.velocity_low = whole; p.zone.velocity_high = std.num.max(p.zone.velocity_high, whole) }
+        .Loudest => { p.zone.velocity_high = whole; p.zone.velocity_low = std.num.min(p.zone.velocity_low, whole) }
+        .Root => p.zone.root = std.f64.clamp(value, 0.0, 127.0)
+        .Tune => p.zone.tune = std.f64.clamp(value, -9600.0, 9600.0)
+        .Level => p.zone.gain = std.f64.pow(10.0, std.f64.clamp(value, -60.0, 36.0) / 20.0)
+        .Pan => p.zone.pan = std.f64.clamp(value, -1.0, 1.0)
+        .Start | .End | .LoopStart | .LoopEnd => set_place(mut p, field, value, dur)
+    }
+}
+
+priv fn set_place(mut p: multisample.Placed, field: ZoneField, value: f64, dur: f64) {
+    if dur <= 4.0 * LEAST_PART { return }
+    let (start, end) = (field_value(p, .Start, dur), field_value(p, .End, dur))
+    let (first, last) = (field_value(p, .LoopStart, dur), field_value(p, .LoopEnd, dur))
+    match field {
+        .Start => start = std.f64.clamp(value, 0.0, std.f64.max(0.0, end - LEAST_PART))
+        .End => end = std.f64.clamp(value, std.f64.min(start + LEAST_PART, dur), dur)
+        .LoopStart => first = std.f64.clamp(value, 0.0, std.f64.max(0.0, last - LEAST_PART))
+        _ => last = std.f64.clamp(value, std.f64.min(first + LEAST_PART, end), end)
+    }
+    p.start = start
+    p.end = if end >= dur { 0.0 } else { end }
+    if !loops(p) { return }
+    last = std.f64.min(last, end)
+    p.loop_start = std.f64.clamp(first, 0.0, std.f64.max(0.0, last - LEAST_PART))
+    p.loop_end = if last >= end { 0.0 } else { last }
+}
+
+// One step of a setting, and what a pixel of a drag changes.
+priv fn field_step(field: ZoneField, dur: f64) -> (f64, f64) {
+    match field {
+        .Lowest | .Highest | .Root => (1.0, 0.2), .Softest | .Loudest => (1.0, 0.5), .Tune => (1.0, 0.5)
+        .Level => (0.5, 0.1), .Pan => (0.02, 0.01), .Start | .End | .LoopStart | .LoopEnd => (0.001, std.f64.max(dur, 0.01) / 400.0)
+    }
+}
+
+// The zones `of` with one setting of the chosen ones changed by the same amount.
+priv fn with_field(m: Model, of: [multisample.Placed], field: ZoneField, by: f64) -> Vec<multisample.Placed> {
+    let zones = of.to_vec()
+    for i in m.zones.picked {
+        let dur = zone_seconds(m, zones[i])
+        let value = field_value(zones[i], field, dur) + by
+        // Whole steps from where it is, but no crumbs of a drag.
+        if field is .Level | .Tune | .Root { value = std.f64.round(value * 100.0) / 100.0 }
+        set_field(mut zones[i], field, value, dur)
+    }
+    zones
+}
+
+// The zones `of` with the chosen ones moved as far as all of them can go. Their roots go along unless `alone`.
+priv fn moved_zones(of: [multisample.Placed], picked: [u64], keys: i64, velocity: i64, alone: bool) -> Vec<multisample.Placed> {
+    let (low, high, soft, loud) = (127i64, 0i64, 127i64, 0i64)
+    for i in picked {
+        let z: view multisample.Zone = of[i].zone
+        low = std.num.min(low, z.key_low.to_i64())
+        high = std.num.max(high, z.key_high.to_i64())
+        soft = std.num.min(soft, z.velocity_low.to_i64())
+        loud = std.num.max(loud, z.velocity_high.to_i64())
+    }
+    let zones = of.to_vec()
+    if picked.is_empty() { return zones }
+    let dx = std.num.clamp(keys, -low, 127 - high)
+    let dy = std.num.clamp(velocity, -soft, 127 - loud)
+    for i in picked {
+        let p = zones[i].clone()
+        p.zone.key_low = (p.zone.key_low.to_i64() + dx).to_u8()
+        p.zone.key_high = (p.zone.key_high.to_i64() + dx).to_u8()
+        p.zone.velocity_low = (p.zone.velocity_low.to_i64() + dy).to_u8()
+        p.zone.velocity_high = (p.zone.velocity_high.to_i64() + dy).to_u8()
+        if !alone { p.zone.root = std.f64.clamp(p.zone.root + dx.to_f64(), 0.0, 127.0) }
+        zones[i] = p
+    }
+    zones
+}
+
+// The map
+
+/// The height of the map, which takes what a low window leaves.
+priv fn map_h(m: Model) -> f64 { std.f64.clamp(std.f64.floor(m.h) - 348.0, 100.0, 300.0) }
+
+// Left, top, right and bottom of a zone on a map of this height.
+priv fn zone_box(z: multisample.Zone, h: f64) -> (f64, f64, f64, f64) {
+    let (kw, vh) = (MAP_W / 128.0, h / 128.0)
+    (std.f64.round(z.key_low.to_f64() * kw), std.f64.round((127.0 - z.velocity_high.to_f64()) * vh)
+     std.f64.round((z.key_high.to_f64() + 1.0) * kw), std.f64.round((128.0 - z.velocity_low.to_f64()) * vh))
+}
+
+// The zones at a place, those on top first.
+priv fn zones_at(m: Model, x: f64, y: f64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let h = map_h(m)
+    for k in 0..m.zones.zones.len() {
+        let i = m.zones.zones.len() - 1 - k
+        let (left, top, right, bottom) = zone_box(m.zones.zones[i].zone, h)
+        if x >= left && x < right && y >= top && y < bottom { out.push(i) }
+    }
+    out
+}
+
+// Which edges of a zone are at a place, or none.
+priv fn edges_at(z: multisample.Zone, x: f64, y: f64, h: f64) -> Option<HeldPart> {
+    let (left, top, right, bottom) = zone_box(z, h)
+    if x < left - EDGE_REACH || x > right + EDGE_REACH || y < top - EDGE_REACH || y > bottom + EDGE_REACH { return .None }
+    // Inside a small zone there is still room to take it as a whole.
+    let across = std.f64.min(EDGE_REACH, (right - left) / 4.0)
+    let along = std.f64.min(EDGE_REACH, (bottom - top) / 4.0)
+    let at_right = x >= right - across
+    let at_top = y <= top + along
+    let e = HeldPart.Edges { left: x <= left + across && !at_right, right: at_right, top: at_top, bottom: y >= bottom - along && !at_top }
+    if e is .Edges { left: false, right: false, top: false, bottom: false } { .None } else { .Some(e) }
+}
+
+priv fn touch_map(mut m: Model, t: Touch) {
+    m.stale = true
+    if !(t.phase is .Down) { move_held(mut m, t); return }
+    m.zones.note = ""
+    let h = map_h(m)
+    let hits = zones_at(m, t.x, t.y)
+    let add = t.shift || t.cmd
+    let old = m.zones.picked.clone()
+    let before = m.zones.zones.clone()
+    // An edge of a chosen zone goes before the zones that it lies over, and can be taken from just outside.
+    if !add { for i in old { if (hits.is_empty() || hits.contains(i)) && edges_at(before[i].zone, t.x, t.y, h) is .Some(part) {
+        m.zones.held = .Some(HeldZones { part, x: t.x, y: t.y, to_x: t.x, to_y: t.y, before, picked: old.clone(), next: if hits.contains(i) { next_hit(hits, i) } else { .None } })
+        return
+    } } }
+    if hits.is_empty() {
+        if !add { m.zones.picked = [] }
+        m.zones.held = .Some(HeldZones { part: .Frame, x: t.x, y: t.y, to_x: t.x, to_y: t.y, picked: old })
+        return
+    }
+    let own = hits.find_index({ i => old.contains(i) })
+    let next: Option<u64> = .None
+    if add {
+        let i = hits[0]
+        if old.contains(i) { m.zones.picked.retain { k => k != i } } else { m.zones.picked.push(i); m.zones.picked.sort() }
+    } else if own is .Some(k) { next = next_hit(hits, hits[k]) } else { m.zones.picked = [hits[0]] }
+    let part = HeldPart.Zones
+    if !add && own.is_none() && edges_at(before[hits[0]].zone, t.x, t.y, h) is .Some(e) { part = e }
+    let lead = before[if own is .Some(k) { hits[k] } else { hits[0] }].zone.clone()
+    let key = std.f64.clamp(std.f64.floor(t.x / (MAP_W / 128.0)), 0.0, 127.0).to_u8()
+    m.zones.sounding = .Some((key, std.num.max(1, ((lead.velocity_low.to_u32() + lead.velocity_high.to_u32()) / 2).to_u8())))
+    m.zones.held = .Some(HeldZones { part, x: t.x, y: t.y, to_x: t.x, to_y: t.y, before, picked: old, next })
+}
+
+// The zone under the one that is chosen, in turn.
+priv fn next_hit(hits: [u64], now: u64) -> Option<u64> {
+    let at = hits.find_index({ i => i == now }) ?? return .None
+    .Some(hits[(at + 1) % hits.len()])
+}
+
+// Goes on with a drag that began on the map, the picture or a setting, and ends it.
+priv fn move_held(mut m: Model, t: Touch) {
+    let .Some(h) = std.mem.replace(mut m.zones.held, .None) else { return }
+    if t.phase is .Cancel { let_go(mut m, h); return }
+    let moved = h.moved || (t.x - h.x).abs() >= ZONE_STILL || (t.y - h.y).abs() >= ZONE_STILL
+    let up = t.phase is .Up
+    if moved && !(h.part is .Keys) || up { m.zones.sounding = .None }
+    if !moved {
+        // A click chooses one zone alone, and then the next that lies under it.
+        if up && h.next is .Some(i) { m.zones.picked = if h.picked.len() > 1 && !h.picked.is_empty() { [zones_at(m, t.x, t.y).find({ k => h.picked.contains(k) }) ?? i] } else { [i] } }
+        if !up { m.zones.held = .Some(HeldZones { to_x: t.x, to_y: t.y, ..h.clone() }) }
+        return
+    }
+    let height = map_h(m)
+    let keys = std.f64.round((t.x - h.x) / (MAP_W / 128.0)).to_i64()
+    let velocity = std.f64.round((h.y - t.y) / (height / 128.0)).to_i64()
+    let picked = m.zones.picked.clone()
+    let zones: Vec<multisample.Placed> = match h.part {
+        .Zones => moved_zones(h.before, picked, keys, velocity, t.alt)
+        .Edges { left, right, top, bottom } => {
+            let out = h.before.clone()
+            for i in picked {
+                for (on, field, by) in [(left, ZoneField.Lowest, keys), (right, .Highest, keys), (top, .Loudest, velocity), (bottom, .Softest, velocity)] {
+                    if !on { continue }
+                    // An edge stops at the other one.
+                    let z: view multisample.Zone = h.before[i].zone
+                    let value = field_value(h.before[i], field, 0.0) + by.to_f64()
+                    value = match field {
+                        .Lowest => std.f64.min(value, z.key_high.to_f64()), .Highest => std.f64.max(value, z.key_low.to_f64())
+                        .Loudest => std.f64.max(value, z.velocity_low.to_f64()), _ => std.f64.min(value, z.velocity_high.to_f64())
+                    }
+                    set_field(mut out[i], field, value, 0.0)
+                }
+            }
+            out
+        }
+        .Field { field, mark } => {
+            let dur = if picked.is_empty() { 0.0 } else { zone_seconds(m, h.before[picked[0]]) }
+            let (step, pixel) = field_step(field, dur)
+            // A mark stays under the pointer.
+            let by = if mark { (t.x - h.x) * dur / WAVE_W } else { (t.x - h.x + h.y - t.y) * pixel } * if t.shift { 0.1 } else { 1.0 }
+            with_field(m, h.before, field, if field is .Start | .End | .LoopStart | .LoopEnd { by } else { std.f64.round(by / step) * step })
+        }
+        .Frame | .Keys => []
+    }
+    if h.part is .Frame {
+        let (left, right) = (std.f64.min(h.x, t.x), std.f64.max(h.x, t.x))
+        let (top, bottom) = (std.f64.min(h.y, t.y), std.f64.max(h.y, t.y))
+        let found = if t.shift || t.cmd { h.picked.clone() } else { [] }
+        for i in 0..m.zones.zones.len() {
+            let (a, b, c, d) = zone_box(m.zones.zones[i].zone, height)
+            if a < right && c > left && b < bottom && d > top && !found.contains(i) { found.push(i) }
+        }
+        found.sort()
+        m.zones.picked = found
+    } else if !(h.part is .Keys) {
+        if up { let _ = keep_zones(mut m, zones); return }
+        m.zones.zones = zones
+    }
+    if !up { m.zones.held = .Some(HeldZones { to_x: t.x, to_y: t.y, moved, ..h.clone() }) }
+}
+
+priv fn touch_keys(mut m: Model, t: Touch) {
+    m.stale = true
+    if t.phase is .Up | .Cancel { m.zones.sounding = .None; m.zones.held = .None; return }
+    if t.phase is .Down { m.zones.held = .Some(HeldZones { part: .Keys, x: t.x, y: t.y, to_x: t.x, to_y: t.y, picked: m.zones.picked.clone() }) }
+    if m.zones.held is .Some(h) && h.part is .Keys {
+        m.zones.sounding = .Some((std.f64.clamp(std.f64.floor(t.x / (MAP_W / 128.0)), 0.0, 127.0).to_u8(), 100))
+    }
+}
+
+// The marks of the picture: start and end, and those of a loop.
+priv fn wave_marks(m: Model) -> Vec<(ZoneField, f64)> {
+    let out: Vec<(ZoneField, f64)> = []
+    if m.zones.picked.is_empty() { return out }
+    let p: view multisample.Placed = m.zones.zones[m.zones.picked[0]]
+    let dur = zone_seconds(m, p)
+    if dur <= 0.0 { return out }
+    for field in [ZoneField.LoopStart, .LoopEnd, .Start, .End] {
+        if !loops(p) && field is .LoopStart | .LoopEnd { continue }
+        out.push((field, std.f64.min(std.f64.round(field_value(p, field, dur) / dur * WAVE_W), WAVE_W)))
+    }
+    out
+}
+
+priv fn touch_wave(mut m: Model, t: Touch) {
+    m.stale = true
+    if !(t.phase is .Down) { move_held(mut m, t); return }
+    m.zones.note = ""
+    let best: Option<(ZoneField, f64)> = .None
+    for (field, x) in wave_marks(m) {
+        // Where a loop ends with the zone, the lower half takes the loop.
+        let low = field is .LoopStart | .LoopEnd
+        let away = (t.x - x).abs() + if low == (t.y >= WAVE_H / 2.0) { 0.0 } else { 0.5 }
+        if away <= MARK_REACH && (best is .Some((_, d)) && away < d || best.is_none()) { best = .Some((field, away)) }
+    }
+    if best is .Some((field, _)) { hold_field(mut m, field, true, t) }
+}
+
+priv fn hold_field(mut m: Model, field: ZoneField, mark: bool, t: Touch) {
+    if m.zones.picked.is_empty() { return }
+    m.zones.held = .Some(HeldZones { part: .Field { field, mark }, x: t.x, y: t.y, to_x: t.x, to_y: t.y, before: m.zones.zones.clone(), picked: m.zones.picked.clone() })
+}
+
+// Commands
+
+priv fn on_zones(mut m: Model, msg: ZonesMsg) {
+    if msg is .Open {
+        m.finish_edit()
+        m.menu = .None
+        m.notice = ""
+        if m.taking() { m.notice = stop_first("change the zones"); return }
+        let .Some(id) = zones_device(m) else { m.notice = "Choose a track with an SF2 or SFZ instrument first, or make one from your recordings."; return }
+        open_zones(mut m, id)
+        return
+    }
+    if !(m.menu is .Zones { .. }) { return }
+    match msg {
+        .Map { t } => { touch_map(mut m, t); return }
+        .Keys { t } => { touch_keys(mut m, t); return }
+        .Wave { t } => { touch_wave(mut m, t); return }
+        .Drag { field, t } => {
+            m.stale = true
+            if t.phase is .Down {
+                m.zones.note = ""
+                hold_field(mut m, field, false, t)
+                // A double click puts back what has a middle.
+                if t.clicks == 2 && field is .Tune | .Level | .Pan { m.zones.held = .None; rest_field(mut m, field) }
+            } else { move_held(mut m, t) }
+            return
+        }
+        _ => ()
+    }
+    // A key while the pointer holds something waits for the next press.
+    if m.zones.held.is_some() { return }
+    m.stale = true
+    m.zones.note = ""
+    let picked = m.zones.picked.clone()
+    match msg {
+        .Nudge { field, steps } => if !picked.is_empty() {
+            let zones = with_field(m, m.zones.zones, field, steps * field_step(field, 0.0).0)
+            let _ = keep_zones(mut m, zones)
+        }
+        .Shift { keys, velocity } => if !picked.is_empty() {
+            let zones = moved_zones(m.zones.zones, picked, keys, velocity, false)
+            let _ = keep_zones(mut m, zones)
+        }
+        .Loop { kind } => set_loop(mut m, kind)
+        .All => m.zones.picked = [i for i in 0..m.zones.zones.len()]
+        .Step { later } => {
+            let count = m.zones.zones.len()
+            let at = if picked.is_empty() { if later { 0 } else { count - 1 } } else if later { (picked[picked.len() - 1] + 1) % count } else { (picked[0] + count - 1) % count }
+            m.zones.picked = [at]
+        }
+        .Remove => if !picked.is_empty() {
+            if picked.len() == m.zones.zones.len() { m.zones.note = "An instrument needs at least one zone."; return }
+            let zones: Vec<multisample.Placed> = []
+            for i in 0..m.zones.zones.len() { if !picked.contains(i) { zones.push(m.zones.zones[i].clone()) } }
+            m.zones.picked = []
+            m.zones.fits = .None
+            let _ = keep_zones(mut m, zones)
+        }
+        .Even => ask_zones(mut m, .Even, [i for i in 0..m.zones.zones.len()])
+        .Trim => ask_zones(mut m, .Trim, [i for i in 0..m.zones.zones.len()])
+        .FindLoop => { m.zones.fits = .None; ask_zones(mut m, .Loops, picked) }
+        .Fit { index } => use_fit(mut m, index)
+        .Save => {
+            let (_, lost) = zones_sfz(m)
+            if !lost.is_empty() { m.zones.note = "An SFZ file has no place for ${std.text.join(lost, ", ")}." }
+            m.ask(SAVE_ZONES, 0.0)
+        }
+        .Undo => if m.zones.undos > 0 && m.song.undo() { m.zones.undos -= 1; m.zones.redos += 1; m.zones.fits = .None; m.zones.revision = 0; m.check_zones() }
+        .Redo => if m.zones.redos > 0 && m.song.redo() { m.zones.redos -= 1; m.zones.undos += 1; m.zones.fits = .None; m.zones.revision = 0; m.check_zones() }
+        _ => ()
+    }
+}
+
+priv fn rest_field(mut m: Model, field: ZoneField) {
+    let zones = m.zones.zones.clone()
+    for i in m.zones.picked { set_field(mut zones[i], field, 0.0, 0.0) }
+    let _ = keep_zones(mut m, zones)
+}
+
+priv fn set_loop(mut m: Model, kind: multisample.LoopKind) {
+    let zones = m.zones.zones.clone()
+    for i in m.zones.picked {
+        let p = zones[i].clone()
+        let had = loops(p)
+        p.zone.loop_kind = kind
+        // A new loop is the second half, until a better one is found.
+        if loops(p) && !had {
+            let dur = zone_seconds(m, p)
+            let end = field_value(p, .End, dur)
+            p.loop_start = (p.start + end) / 2.0
+            p.loop_end = 0.0
+        }
+        zones[i] = p
+    }
+    let _ = keep_zones(mut m, zones)
+}
+
+// Work of the host on the recordings
+
+priv fn ask_zones(mut m: Model, work: ZoneWork, zones: [u64]) {
+    let parts: Vec<ZonePart> = []
+    let users: Vec<Vec<u64>> = []
+    for i in zones {
+        let p: view multisample.Placed = m.zones.zones[i]
+        let sample = m.zones.samples[p.zone.recording]
+        let dur = zone_seconds(m, p)
+        if dur <= 0.0 { continue }
+        let (from, to) = if work is .Loops { (p.start, field_value(p, .End, dur)) } else { (0.0f64, dur) }
+        // Zones that play the same recording share the work.
+        if parts.find_index({ x => x.sample == sample && x.from == from && x.to == to }) is .Some(k) { users[k].push(i); continue }
+        parts.push(ZonePart { sample, name: "", from, to })
+        users.push([i])
+    }
+    start_zone_job(mut m, work, parts, users)
+}
+
+priv fn start_zone_job(mut m: Model, work: ZoneWork, move parts: Vec<ZonePart>, move users: Vec<Vec<u64>>) {
+    if parts.is_empty() { m.zones.note = "Choose a zone with a recording first."; return }
+    m.zones.jobs = if m.zones.jobs == 1_000_000 { 1 } else { m.zones.jobs + 1 }
+    m.zones.job = .Some(ZoneJob { id: m.zones.jobs, work, parts, users })
+    m.ask(ZONE_JOB, m.zones.jobs.to_f64())
+}
+
+// Asks for a copy of the recording whose loop ends as its beginning sounds.
+priv fn use_fit(mut m: Model, index: u64) {
+    let .Some(f) = m.zones.fits else { return }
+    if index >= f.list.len() { return }
+    let fit = f.list[index]
+    let (zone, sample) = (f.zone, f.sample)
+    m.zones.fits = .Some(Fits { zone, sample, list: f.list.clone(), chosen: index })
+    let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { "" }
+    start_zone_job(mut m, .Fade, [ZonePart { sample, name, from: fit.start, to: fit.end }], [[zone]])
+}
+
+/// The work that the host has to do, as JSON. Empty when there is none.
+pub fn Model.zones_job(m: Model) -> str {
+    let .Some(j) = m.zones.job else { return "" }
+    let kind = match j.work { .Even | .Trim => "measure", .Loops => "loops", .Fade => "fade" }
+    std.json.encode(ZoneJobText { id: j.id, kind, parts: j.parts.clone() })
+}
+
+/// Takes the results of a job, the same count of numbers for each part of it. "measure": the seconds where its sound begins
+/// and ends, both 0 for silence, and its level. "loops": up to three loops, the best first, as start, end and fault, or
+/// zeros. "fade": the new sample, 0 if there is none. No numbers mean that the work failed. False if nobody waits for them.
+pub fn Model.zones_done(mut m: Model, id: u32, rows: [f64]) -> bool {
+    if !(m.zones.job is .Some(j) && j.id == id) || !(m.menu is .Zones { .. }) { return false }
+    let .Some(j) = std.mem.replace(mut m.zones.job, .None) else { return false }
+    m.stale = true
+    let width: u64 = match j.work { .Even | .Trim => 3, .Loops => 9, .Fade => 1 }
+    if rows.len() != width * j.parts.len() || rows.any({ x => !x.is_finite() || x < 0.0 }) { m.zones.note = "The recordings could not be read."; return false }
+    match j.work {
+        .Even => level_zones(mut m, j, rows)
+        .Trim => trim_zones(mut m, j, rows)
+        .Loops => take_loops(mut m, j, rows)
+        .Fade => return take_faded(mut m, j, rows)
+    }
+    true
+}
+
+priv fn level_zones(mut m: Model, j: ZoneJob, rows: [f64]) {
+    let levels: Vec<f64> = []
+    let zones = m.zones.zones.clone()
+    for k in 0..j.parts.len() { for i in j.users[k] { if rows[3 * k + 2] > 1.0e-5 && zones[i].zone.gain > 0.0 { levels.push(rows[3 * k + 2] * zones[i].zone.gain) } } }
+    if levels.is_empty() { m.zones.note = "All recordings are silent."; return }
+    std.slice.sort_f64(mut levels)
+    let goal = levels[levels.len() / 2]
+    let held = 0u64
+    for k in 0..j.parts.len() { for i in j.users[k] {
+        let level = rows[3 * k + 2]
+        if level <= 1.0e-5 || zones[i].zone.gain <= 0.0 { continue }
+        let gain = std.f64.min(goal / level, MOST_BOOST)
+        if gain < goal / level { held += 1 }
+        zones[i].zone.gain = std.f64.round(gain * 10000.0) / 10000.0
+    } }
+    if keep_zones(mut m, zones) { m.zones.note = if held == 0 { "All zones are equally loud now." } else { "The zones are more even now. $held ${if held == 1 { "is" } else { "are" }} too quiet to raise all the way." } }
+}
+
+priv fn trim_zones(mut m: Model, j: ZoneJob, rows: [f64]) {
+    let zones = m.zones.zones.clone()
+    let count = 0u64
+    for k in 0..j.parts.len() { for i in j.users[k] {
+        let from = rows[3 * k]
+        let dur = zone_seconds(m, zones[i])
+        let limit = field_value(zones[i], .End, dur)
+        if loops(zones[i]) { limit = std.f64.min(limit, field_value(zones[i], .LoopStart, dur)) }
+        if from <= zones[i].start || from >= limit { continue }
+        zones[i].start = from
+        count += 1
+    } }
+    if count == 0 { m.zones.note = "No zone begins with silence."; return }
+    if keep_zones(mut m, zones) { m.zones.note = "${counted(count, "zone")} ${if count == 1 { "begins" } else { "begin" }} with the sound now." }
+}
+
+priv fn take_loops(mut m: Model, j: ZoneJob, rows: [f64]) {
+    let parts: Vec<ZonePart> = []
+    let users: Vec<Vec<u64>> = []
+    let none = 0u64
+    for k in 0..j.parts.len() {
+        let list: Vec<Fit> = []
+        for n in 0..3u64 {
+            let r = rows[9 * k + 3 * n..9 * k + 3 * n + 3]
+            if r[1] > r[0] && r[1] <= j.parts[k].to + 0.001 { list.push(Fit { start: r[0], end: r[1], fault: r[2] }) }
+        }
+        if list.is_empty() { none += j.users[k].len(); continue }
+        let sample = j.parts[k].sample
+        if j.parts.len() == 1 && j.users[k].len() == 1 { m.zones.fits = .Some(Fits { zone: j.users[k][0], sample, list: list.clone(), chosen: 0 }) }
+        let name = if m.song.sample(sample) is .Some(s) { s.name.clone() } else { "" }
+        parts.push(ZonePart { sample, name, from: list[0].start, to: list[0].end })
+        users.push(j.users[k].clone())
+    }
+    if parts.is_empty() { m.zones.note = "No part of ${if none == 1 { "this recording" } else { "these recordings" }} repeats well enough."; return }
+    start_zone_job(mut m, .Fade, parts, users)
+    if none > 0 { m.zones.note = "${counted(none, "zone")} ${if none == 1 { "has" } else { "have" }} no part that repeats well enough." }
+}
+
+priv fn take_faded(mut m: Model, j: ZoneJob, rows: [f64]) -> bool {
+    let zones = m.zones.zones.clone()
+    let note = m.zones.note.clone()
+    let fits = std.mem.replace(mut m.zones.fits, .None)
+    for k in 0..j.parts.len() {
+        // The host passes an id, never a fraction.
+        let id = std.f64.min(rows[k], 4_294_967_295.0).to_u32()
+        if !(m.song.sample(id) is .Some(s) && s.complete()) { m.zones.note = "There is no room for the changed recording in the project."; return false }
+        m.zones.samples.push(id)
+        for i in j.users[k] {
+            zones[i].zone.recording = m.zones.samples.len() - 1
+            zones[i].zone.loop_kind = .Always
+            zones[i].loop_start = j.parts[k].from
+            zones[i].loop_end = j.parts[k].to
+        }
+    }
+    if !keep_zones(mut m, zones) { return false }
+    m.zones.fits = fits
+    m.zones.note = if note.is_empty() { "The loop is in place. Hold a key to hear it." } else { note }
+    true
+}
+
+// Saving
+
+@derive(std.Json)
+priv struct SfzRecording { sample: u32, path: str }
+
+@derive(std.Json)
+priv struct SfzPack { name: str, text: str, recordings: Vec<SfzRecording> }
+
+priv fn instrument_title(m: Model) -> str { if m.song.device(m.zones.device) is .Some(d) { sampled_name(m, d) } else { "" } }
+
+// What the names of the recordings of the song's instruments begin with. One that a loop or an edit replaced has it as well, and is
+// only kept for undo.
+priv fn instrument_titles(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(d) && d.kind == catalog.SAMPLED && !sampled_name(m, d).is_empty() { out.push("${sampled_name(m, d)}: ") }
+    }
+    out
+}
+
+// Without the name of the instrument in front of it.
+priv fn recording_name(name: str, title: str) -> str {
+    let from = title.len() + 2
+    if name.len() > from && name.starts_with("$title: ") { name[from..].clone() } else { name.clone() }
+}
+
+priv fn zones_sfz(m: Model) -> (SfzPack, Vec<str>) {
+    let title = instrument_title(m)
+    let recordings: Vec<SfzRecording> = []
+    let written: Vec<multisample.Written> = []
+    let taken = Set.new<str>()
+    for id in m.zones.samples {
+        let (name, rate) = if m.song.sample(id) is .Some(s) { (s.name.clone(), s.rate) } else { ("Missing", 48000.0f64) }
+        let plain = multisample.safe_name(recording_name(name, title))
+        let path = "samples/$plain.wav"
+        let n = 2u64
+        while !taken.insert(std.text.lower(path)) { path = "samples/$plain ($n).wav"; n += 1 }
+        written.push(multisample.Written { path: path.clone(), rate })
+        recordings.push(SfzRecording { sample: id, path })
+    }
+    let file = multisample.write_sfz(m.zones.zones, m.zones.choices, written)
+    (SfzPack { name: multisample.safe_name(if title.is_empty() { "Instrument" } else { title }), text: file.text.clone(), recordings }, file.lost.clone())
+}
+
+// Drawing
+
+priv fn field_text(m: Model, field: ZoneField) -> str {
+    if m.zones.picked.is_empty() { return "\u{2013}" }
+    let p: view multisample.Placed = m.zones.zones[m.zones.picked[0]]
+    if field is .LoopStart | .LoopEnd && !loops(p) { return "\u{2013}" }
+    let x = field_value(p, field, zone_seconds(m, p))
+    match field {
+        .Lowest | .Highest => pitch_text(x.to_i32())
+        .Softest | .Loudest => "${x.to_u32()}"
+        .Root => {
+            let key = std.f64.round(x)
+            if key == x { pitch_text(std.f64.clamp(x, 0.0, 127.0).to_i32()) } else { short_number(x, 2) }
+        }
+        .Tune => "${if x > 0.0 { "+" } else if x < 0.0 { "\u{2212}" } else { "" }}${short_number(x.abs(), 1)} cents"
+        .Level => gain_text(p.zone.gain)
+        .Pan => pan_text(x)
+        .Start | .End | .LoopStart | .LoopEnd => "${std.text.fmt_f64_fixed(x, 3)} s"
+    }
+}
+
+// Where a setting is between its ends, for screen readers.
+priv fn field_share(m: Model, field: ZoneField) -> f64 {
+    if m.zones.picked.is_empty() { return 0.0 }
+    let p: view multisample.Placed = m.zones.zones[m.zones.picked[0]]
+    let dur = zone_seconds(m, p)
+    let x = field_value(p, field, dur)
+    match field {
+        .Lowest | .Highest | .Root | .Softest | .Loudest => x / 127.0
+        .Tune => x / 2400.0 + 0.5, .Level => (x + 60.0) / 96.0, .Pan => (x + 1.0) / 2.0
+        _ => if dur > 0.0 { x / dur } else { 0.0 }
+    }
+}
+
+priv fn zones_text(m: Model) -> str {
+    if m.zones.job is .Some(j) { return "Listening to ${counted(j.parts.len(), "recording")}…" }
+    if !m.zones.note.is_empty() { return m.zones.note.clone() }
+    if m.zones.picked.is_empty() { return "Click a zone to change it. Drag over several to choose them." }
+    "Drag a zone to move it, or its edge for its range. Alt leaves the root key where it is."
+}
+
+priv fn zones_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view Zoning = m.zones
+    let h = map_h(m)
+    let free = x.job.is_none()
+    let chosen = !x.picked.is_empty()
+    panel(mut v, m, (m.w - ZONES_W) / 2.0, (m.h - h - 328.0) / 2.0, ZONES_W, h + 328.0) { mut v =>
+        v.col("zones", ui.Box { h: .Fill, pad: ui.Insets.xy(16.0, 12.0), gap: 8.0 }) { mut v =>
+            let ctrl = ui.Mods { cmd: true }
+            for (key, mods, msg) in [
+                (ui.KeyIn.Char { ch: 'z' }, ctrl, ZonesMsg.Undo), (.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo), (.Char { ch: 'y' }, ctrl, .Redo)
+                (.Char { ch: 'a' }, ctrl, .All), (.Delete, ui.Mods {}, .Remove), (.Backspace, ui.Mods {}, .Remove)
+            ] { v.key(key, mods, Msg.Zones { msg }) }
+            v.row("head", ui.Box { h: px(20.0), align: .Center, gap: 10.0 }) { mut v =>
+                v.stack("title", ui.Box { w: px(600.0), h: px(18.0) }) { mut v => write(mut v, "Zones of ${instrument_title(m)}", 0.0, 0.0, 600.0, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD)) }
+                v.space()
+                v.stack("count", ui.Box { w: px(220.0), h: px(16.0) }) { mut v =>
+                    write(mut v, "${counted(x.zones.len(), "zone")}, ${x.picked.len()} chosen", 0.0, 0.0, 220.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+                }
+            }
+            v.row("tools", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                zone_button(mut v, "Even out loudness", 114.0, free, .Even)
+                zone_button(mut v, "Trim silence", 80.0, free, .Trim)
+                zone_button(mut v, "Find a loop", 80.0, free && chosen, .FindLoop)
+                zone_button(mut v, "Remove zone", 88.0, chosen, .Remove)
+                v.space()
+                zone_button(mut v, "Previous zone", 92.0, true, .Step { later: false })
+                zone_button(mut v, "Next zone", 72.0, true, .Step { later: true })
+                zone_button(mut v, "Choose all", 72.0, true, .All)
+                zone_button(mut v, "Undo", 44.0, x.undos > 0, .Undo)
+                zone_button(mut v, "Redo", 44.0, x.redos > 0, .Redo)
+            }
+            v.col("ranges", ui.Box { h: px(h + KEYS_H) }) { mut v =>
+                draw_zone_map(mut v, m, h)
+                draw_zone_keys(mut v, m)
+            }
+            v.row("lower", ui.Box { h: px(LOW_PART_H), gap: 16.0 }) { mut v =>
+                draw_zone_recording(mut v, m)
+                v.col("fields", ui.Box { w: px(2.0 * FIELD_W + 8.0), gap: 5.0 }) { mut v =>
+                    for row in 0..ZONE_FIELDS.len() / 2 { v.row_at("fields", row, ui.Box { h: px(FIELD_H), gap: 8.0 }) { mut v =>
+                        for k in 0..2u64 { draw_zone_field(mut v, m, ZONE_FIELDS[2 * row + k].0, ZONE_FIELDS[2 * row + k].1) }
+                    } }
+                }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                v.stack("note", ui.Box { w: .Fill, h: .Fill }) { mut v => write(mut v, zones_text(m), 0.0, 5.0, 660.0, 16.0, TEXT, ui.Font.sized(11.0, 0)) }
+                zone_button(mut v, "Save as SFZ…", 92.0, true, .Save)
+                button(mut v, "close", "Close", .Plain, 62.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn zone_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: ZonesMsg) {
+    button(mut v, label, label, if on { .Plain } else { .Off }, w, 24.0, false, Msg.Zones { msg })
+    if !on { v.describe(ui.DISABLED, "") }
+}
+
+priv fn draw_zone_map(mut v: ui.View<Msg>, m: Model, h: f64) {
+    let x: view Zoning = m.zones
+    v.stack("map", ui.Box { w: px(MAP_W), h: px(h) }) { mut v =>
+        block(mut v, 0.0, 0.0, MAP_W, h, rgb(WHITE))
+        for octave in 0..11u64 { block(mut v, std.f64.round(octave.to_f64() * 12.0 * MAP_W / 128.0), 0.0, 1.0, h, rgb(LINE_STEP)) }
+        let chosen = Vec.filled<bool>(x.zones.len(), false)
+        for i in x.picked { chosen[i] = true }
+        // The chosen ones on top.
+        for front in [false, true] { for i in 0..x.zones.len() {
+            if chosen[i] != front { continue }
+            let (left, top, right, bottom) = zone_box(x.zones[i].zone, h)
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(left.to_f32(), top.to_f32(), std.f64.max(2.0, right - left).to_f32(), std.f64.max(2.0, bottom - top).to_f32())
+                fill: rgb(if front { ON } else { FILL }).with_alpha(if front { 0.4 } else { 0.16 }), border_w: 1.0, border_color: rgb(if front { ON_EDGE } else { RULE })
+            })
+        } }
+        if x.held is .Some(d) && d.part is .Frame {
+            block(mut v, std.f64.min(d.x, d.to_x), std.f64.min(d.y, d.to_y), (d.x - d.to_x).abs(), (d.y - d.to_y).abs(), rgb(ON).with_alpha(0.2))
+        }
+        // The root of each zone that has room for it. Zones in the same place have one name.
+        let last: (f64, f64) = (-1.0, -1.0)
+        if x.zones.len() <= 256 { for z in x.zones {
+            let (left, top, right, bottom) = zone_box(z.zone, h)
+            if right - left < 30.0 || bottom - top < 16.0 || (left, top) == last || z.zone.root < 0.0 || z.zone.root > 127.0 { continue }
+            last = (left, top)
+            write(mut v, pitch_text(std.f64.round(z.zone.root).to_i32()), left + 4.0, top + 2.0, 26.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
+        } }
+        let clear = invisible(mut v)
+        v.button_box("press", "Map of the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
+        v.describe(0, map_words(m))
+        for (key, keys, velocity) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, 1), (.Down, 0, -1)] {
+            v.on_key(key, ui.Mods {}, Msg.Zones { msg: .Shift { keys, velocity } })
+            v.on_key(key, ui.Mods { shift: true }, Msg.Zones { msg: .Shift { keys: 12 * keys, velocity: 10 * velocity } })
+        }
+        v.on_input(|move e| { zones_pointer(m, e, 0) })
+    }
+}
+
+// The chosen zone in words.
+priv fn map_words(m: Model) -> str {
+    if m.zones.picked.is_empty() { return "No zone chosen" }
+    let i = m.zones.picked[0]
+    "Zone ${i + 1} of ${m.zones.zones.len()}, ${field_text(m, .Lowest)} to ${field_text(m, .Highest)}, velocity ${field_text(m, .Softest)} to ${field_text(m, .Loudest)}"
+}
+
+// The pointer on the map, 0, on the keys, 1, or on the picture of the recording, 2.
+priv fn zones_pointer(m: Model, e: ui.InputEvent, place: u32) -> ui.Reply<Msg> {
+    let .Some(t) = zone_touch(m, e) else { return .Pass }
+    .Send(Msg.Zones { msg: match place { 0 => .Map { t }, 1 => .Keys { t }, _ => .Wave { t } } })
+}
+
+priv fn zone_touch(m: Model, e: ui.InputEvent) -> Option<Touch> {
+    let t = Touch { phase: .Move, x: e.x.to_f64(), y: e.y.to_f64(), shift: e.mods.shift, cmd: e.mods.cmd, alt: e.mods.opt }
+    match e.kind {
+        .Down { button: .Left, clicks } => .Some(Touch { phase: .Down, clicks, ..t })
+        .Move => if m.zones.held.is_some() { .Some(t) } else { .None }
+        .Up { .. } => .Some(Touch { phase: .Up, ..t })
+        .Cancel => .Some(Touch { phase: .Cancel, ..t })
+        _ => .None
+    }
+}
+
+priv fn draw_zone_keys(mut v: ui.View<Msg>, m: Model) {
+    let kw = MAP_W / 128.0
+    v.stack("keys", ui.Box { w: px(MAP_W), h: px(KEYS_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, MAP_W, KEYS_H, rgb(IVORY))
+        let range: Option<(u8, u8, f64)> = if m.zones.picked.is_empty() { .None } else {
+            let z: view multisample.Zone = m.zones.zones[m.zones.picked[0]].zone
+            .Some((z.key_low, z.key_high, z.root))
+        }
+        if range is .Some((low, high, _)) { block(mut v, low.to_f64() * kw, 0.0, (high.to_f64() - low.to_f64() + 1.0) * kw, KEYS_H, rgb(ON).with_alpha(0.3)) }
+        for k in 0..128u64 {
+            let x = std.f64.round(k.to_f64() * kw)
+            let dark = [1u64, 3, 6, 8, 10].any({ n => n == k % 12 })
+            if dark { block(mut v, x, 0.0, std.f64.floor(kw), 12.0, rgb(EBONY)) } else if k % 12 == 0 || k % 12 == 5 { block(mut v, x, 0.0, 1.0, KEYS_H, rgb(RULE)) }
+        }
+        if range is .Some((_, _, root)) && root >= 0.0 && root <= 127.0 { block(mut v, std.f64.round(std.f64.round(root) * kw), 6.0, std.f64.ceil(kw), 6.0, rgb(RED)) }
+        if m.zones.sounding is .Some((key, _)) { block(mut v, std.f64.round(key.to_f64() * kw), 0.0, std.f64.ceil(kw), 12.0, rgb(ON)) }
+        for octave in 0..11u64 {
+            let x = std.f64.round(octave.to_f64() * 12.0 * kw)
+            write(mut v, "C${octave.to_i64() - 1}", x + 3.0, 13.0, 26.0, 12.0, TEXT, ui.Font.sized(10.0, 0))
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", "Keys to hear the zones", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
+        v.on_input(|move e| { zones_pointer(m, e, 1) })
+    }
+}
+
+priv fn draw_zone_recording(mut v: ui.View<Msg>, m: Model) {
+    let x: view Zoning = m.zones
+    let small = ui.Font.sized(11.0, 0)
+    v.col("recording", ui.Box { w: px(WAVE_W), h: .Fill, gap: 6.0 }) { mut v =>
+        let lead: Option<u64> = if x.picked.is_empty() { .None } else { .Some(x.picked[0]) }
+        let name = "Choose a zone to see its recording."
+        if lead is .Some(i) {
+            name = "Its recording is missing."
+            if m.song.sample(x.samples[x.zones[i].zone.recording]) is .Some(s) { name = recording_name(s.name, instrument_title(m)) }
+        }
+        v.stack("name", ui.Box { h: px(16.0) }) { mut v => write(mut v, name, 0.0, 0.0, WAVE_W, 16.0, TEXT, small) }
+        v.stack("wave", ui.Box { w: px(WAVE_W), h: px(WAVE_H) }) { mut v =>
+            block(mut v, 0.0, 0.0, WAVE_W, WAVE_H, rgb(WHITE))
+            if lead is .Some(i) {
+                let p: view multisample.Placed = x.zones[i]
+                let dur = zone_seconds(m, p)
+                let marks = wave_marks(m)
+                if loops(p) && marks.len() == 4 { block(mut v, marks[0].1, 0.0, marks[1].1 - marks[0].1, WAVE_H, rgb(ON).with_alpha(0.16)) }
+                let peaks = Vec.filled<session.Peak>(WAVE_W.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+                if m.song.peaks(x.samples[p.zone.recording], 0.0, dur, mut peaks) {
+                    let half = WAVE_H / 2.0
+                    for k in 0..peaks.len() {
+                        let top = half * 0.92 * std.f64.clamp(peaks[k].max.to_f64(), 0.0, 1.0)
+                        let low = half * 0.92 * std.f64.clamp(-peaks[k].min.to_f64(), 0.0, 1.0)
+                        block(mut v, k.to_f64(), half - top, 1.0, 1.0 + top + low, rgb(DIM_TEXT))
+                    }
+                }
+                for (field, at) in marks {
+                    let own = field is .LoopStart | .LoopEnd
+                    let ink = rgb(if own { ON } else { RED })
+                    let edge = std.f64.min(at, WAVE_W - 2.0)
+                    let last = field is .End | .LoopEnd
+                    if last && !own { block(mut v, at, 0.0, WAVE_W - at, WAVE_H, rgb(BASE).with_alpha(0.6)) }
+                    if !last && !own { block(mut v, 0.0, 0.0, at, WAVE_H, rgb(BASE).with_alpha(0.6)) }
+                    block(mut v, edge, 0.0, 2.0, WAVE_H, ink)
+                    // A flag to take it by: loops have theirs below.
+                    block(mut v, if last { edge - 6.0 } else { edge }, if own { WAVE_H - 8.0 } else { 0.0 }, 8.0, 8.0, ink)
+                }
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "Recording of the zone", .Fill, .Fill, clear, Msg.Zones { msg: .Step { later: true } })
+            v.describe(0, "From ${field_text(m, .Start)} to ${field_text(m, .End)}")
+            v.on_input(|move e| { zones_pointer(m, e, 2) })
+        }
+        v.row("loop", ui.Box { h: px(FIELD_H), gap: 6.0, align: .Center }) { mut v =>
+            let kind: Option<multisample.LoopKind> = if lead is .Some(i) { .Some(x.zones[i].zone.loop_kind) } else { .None }
+            for (own, label, w) in [(multisample.LoopKind.Off, "No loop", 60.0f64), (.Always, "Loop", 50.0), (.UntilRelease, "Loop while held", 104.0), (.OneShot, "Play to the end", 100.0)] {
+                let look: Look = if kind == .Some(own) { .On } else if lead.is_some() { .Plain } else { .Off }
+                button(mut v, label, label, look, w, FIELD_H, false, Msg.Zones { msg: .Loop { kind: own } })
+                v.describe(if kind == .Some(own) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+            v.space()
+            if x.fits is .Some(f) && lead == .Some(f.zone) && x.picked.len() == 1 {
+                for k in 0..f.list.len() { v.row_at("fit", k, ui.Box { h: px(FIELD_H) }) { mut v =>
+                    value_button(mut v, "use", "Loop ${k + 1} of ${f.list.len()} that fit", "${k + 1}", if f.chosen == k { .On } else { .Plain }, 26.0, FIELD_H, ui.Font.aligned(11.0, 0, .Center), Msg.Zones { msg: .Fit { index: k } })
+                } }
+            }
+        }
+    }
+}
+
+priv fn draw_zone_field(mut v: ui.View<Msg>, m: Model, field: ZoneField, name: str) {
+    let text = field_text(m, field)
+    v.stack(name, ui.Box { w: px(FIELD_W), h: px(FIELD_H) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, FIELD_W.to_f32(), FIELD_H.to_f32()), fill: rgb(WHITE), border_w: 1.0, border_color: rgb(BUTTON_EDGE) })
+        write(mut v, name, 7.0, 5.0, 80.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, text, 80.0, 5.0, FIELD_W - 87.0, 15.0, TEXT, ui.Font.aligned(11.0, 0, .Right))
+        let clear = invisible(mut v)
+        v.button_box("press", name, .Fill, .Fill, clear, Msg.Zones { msg: .Nudge { field, steps: 0.0 } })
+        describe_slider(mut v, field_share(m, field), text)
+        for (key, steps) in [(ui.KeyIn.Left, -1.0f64), (.Down, -1.0), (.Right, 1.0), (.Up, 1.0)] {
+            v.on_key(key, ui.Mods {}, Msg.Zones { msg: .Nudge { field, steps } })
+            v.on_key(key, ui.Mods { shift: true }, Msg.Zones { msg: .Nudge { field, steps: 10.0 * steps } })
+        }
+        v.on_input(|move e| { if zone_touch(m, e) is .Some(t) { .Send(Msg.Zones { msg: .Drag { field, t } }) } else { .Pass } })
+    }
+}
+
+// Exports
+
+/// Writes the work on recordings that the zone panel waits for, as `Model.zones_job` describes, if `out` is long enough;
+/// returns the bytes it needs, 0 for none.
+@export("app_zones_job")
+pub fn app_zones_job(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    copy_text(s.model.zones_job(), mut out)
+}
+
+/// Takes the results of that work, as `Model.zones_done` describes. After false the host takes back what it made.
+@export("app_zones_done")
+pub fn app_zones_done(handle: u64, id: u32, rows: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.zones_done(id, rows)
+}
+
+/// Writes the open instrument as JSON if `out` is long enough: its name, the text of its SFZ file, and the path of each
+/// recording beside it. Returns the bytes it needs, 0 if the panel is closed.
+@export("app_zones_sfz")
+pub fn app_zones_sfz(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(s.model.menu is .Zones { .. }) { return 0 }
+    copy_text(std.json.encode(zones_sfz(s.model).0), mut out)
+}
