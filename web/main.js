@@ -4,10 +4,12 @@ import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { createBuiltin, createMaker } from './builtin.js'
+import { connectListening } from './clip-listen.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
+import { available, encode } from './encode.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
@@ -30,14 +32,15 @@ import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createStretches } from './stretches.js'
 import { openTuner } from './tuner-panel.js'
-import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
+import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
 
 const EFFECT = {
   play: 1,
   stop: 2,
   seek: 3,
   chooseFiles: 4,
-  exportWav: 5,
+  exportAudio: 5,
   demo: 6,
   newProject: 7,
   input: 8,
@@ -50,6 +53,7 @@ const EFFECT = {
   buildReaper: 153,
   measure: 14,
   measureFile: 15,
+  cancelExport: 16,
   preview: 20,
   stopPreview: 21,
   previewVolume: 22,
@@ -77,6 +81,8 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  hear: 190,
+  leaveLate: 191,
   tuner: 90,
   trimClip: 100,
   guide: 136,
@@ -135,6 +141,7 @@ let saveTimer = 0
 let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
+let activeExport = null
 let restoring = false
 let forceWhole = false
 
@@ -219,7 +226,6 @@ async function editor() {
 }
 
 let appFailed = false
-let exporting = false
 let openingError
 const loading = editor().catch(error => ({ error }))
 const store = await openStore((text, error) => {
@@ -230,6 +236,7 @@ const store = await openStore((text, error) => {
   }
 })
 const binary = await loading
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
@@ -385,6 +392,7 @@ const liveTake = createLiveTake({
 const livePlay = createLivePlay({
   context: audio.context,
   play: audio.live,
+  wheels: audio.wheels,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     liveTake.note(note)
@@ -445,6 +453,12 @@ try {
     const view = settings.get('arrangement')
     if (validView(view)) opened.exports.app_restore_view(opened.handle, view.zoom, view.left, view.top)
   }
+  const savedExport = loadExportPrefs()
+  if (savedExport) {
+    lend(opened.exports, [new TextEncoder().encode(savedExport)], (ptr, length) =>
+      opened.exports.app_export_load(opened.handle, ptr, length),
+    )
+  }
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
@@ -453,6 +467,14 @@ try {
   startOffline(offerUpdate, updateNotice)
   settle(resumeMidi())
   settle(mySounds.start())
+  available()
+    .then((formats) => {
+      if (!ui) return
+      const mask = (formats.includes('opus') ? 1 : 0) | (formats.includes('aac') ? 2 : 0)
+      ui.exports.app_export_formats(ui.handle, mask)
+      ui.wake()
+    })
+    .catch(() => {})
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -509,6 +531,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (Object.values(VERSIONS).includes(effect)) return enqueue(() => versions(effect, argument))
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
@@ -548,12 +571,27 @@ function perform(effect, argument) {
       return record(argument)
     case EFFECT.measureDelay:
       return measureDelay()
+    case EFFECT.hear:
+      delayTold = 0
+      recorder?.monitor(argument > 0)
+      return audio.hear(argument)
+    case EFFECT.leaveLate:
+      audio.skipLate(argument > 0)
+      forceWhole = true
+      return audio.planChanged()
     case EFFECT.seek:
       return audio.seek(argument)
     case EFFECT.chooseFiles:
       return picker.click()
-    case EFFECT.exportWav:
-      return enqueue(async () => exportWav(await finishedPlan()))
+    case EFFECT.exportAudio: {
+      const raw = readExportSettings()
+      if (!raw.length) return
+      saveExportPrefs(raw)
+      const settings = JSON.parse(new TextDecoder().decode(raw))
+      return startExport(settings)
+    }
+    case EFFECT.cancelExport:
+      return cancelExport()
     case EFFECT.demo:
       return enqueue(loadDemo)
     case EFFECT.chooseReaper:
@@ -837,6 +875,7 @@ function validView(view) {
 
 function saveBeforeLeaving() {
   saveNow()
+  saveExportSettings()
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || opening || !store.writable()) return
   const { exports, handle } = ui
@@ -867,19 +906,20 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, peaks, measured, launches = new Float64Array(0) }) {
+function onState({ position, playing, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
   songPosition = position
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
-  problems.playing(playing && audio.running() && !document.hidden && !exporting)
+  problems.playing(playing && audio.running() && !document.hidden && !activeExport)
   problems.pulse()
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   if (measured) showMeasured(0, measured)
+  if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
 
@@ -1002,7 +1042,7 @@ async function openInput(channels) {
   if (!channels) return recorder?.close()
   let state = INPUT.refused
   try {
-    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem })
+    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput })
     const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
     inputName = label
     state = INPUT.open
@@ -1023,6 +1063,17 @@ async function openInput(channels) {
 
 /** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
 const recordingDelay = () => inputSettings().delays[inputName] ?? recorder.latency().total
+
+/**
+ * Tells the app how late you hear yourself: a sound takes as long from the input to the output as from the output to the
+ * input, plus the `latency` of the effects in frames. Twice a second at most, as browsers correct their estimates.
+ */
+let delayTold = 0
+function sendDelay(latency) {
+  if (!recorder || performance.now() - delayTold < 500) return
+  delayTold = performance.now()
+  ui.exports.app_input_delay(ui.handle, recordingDelay(), latency / audio.sampleRate(), inputName in inputSettings().delays)
+}
 
 async function measureDelay() {
   status('Measuring the delay…')
@@ -1359,6 +1410,36 @@ async function ask(url, question, transfer = []) {
   }
 }
 
+function readExportSettings() {
+  if (!ui || appFailed) return new Uint8Array(0)
+  const { exports, handle } = ui
+  return pull(exports, Uint8Array, (ptr, length) => exports.app_export_settings(handle, ptr, length))
+}
+
+function saveExportSettings() {
+  const bytes = readExportSettings()
+  if (bytes.length) saveExportPrefs(bytes)
+}
+
+function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  const pDb = Number.isFinite(peakDb) ? peakDb : -200
+  const l = Number.isFinite(lufs) ? lufs : -200
+  lend(exports, [new TextEncoder().encode(note)], (ptr, length) =>
+    exports.app_export_state(handle, state, progress, pDb, l, Math.min(bytes, 0xffffffff) >>> 0, ptr, length),
+  )
+  ui.wake()
+}
+
+function cancelExport() {
+  if (!activeExport) {
+    sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    return
+  }
+  activeExport.controller.abort()
+}
+
 function download(blob, name) {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
@@ -1571,23 +1652,130 @@ async function addFriendsTracks(tracks) {
   }
 }
 
-async function exportWav(plan) {
+function exportNote(clippedDb, missing) {
+  const notes = []
+  if (clippedDb > 0) notes.push(`Turned down ${clippedDb.toFixed(1)} dB to avoid clipping.`)
+  if (missing) notes.push(`${missing} missing audio ${missing === 1 ? 'file was' : 'files were'} silent.`)
+  return notes.join(' ')
+}
+
+/** What to know about a ZIP of tracks, from the answer of `exportStems`. */
+function stemsNote({ count, gain, missing, uneven, bare, plugins, frozen }) {
+  const notes = [`${count} ${count === 1 ? 'file' : 'files'} in one ZIP.`]
+  if (uneven.length) notes.push(`Not exactly the mix, because of the effects on ${uneven.join(', ')}.`)
+  if (bare.length) notes.push(`Tracks are without the plugins on ${bare.join(', ')}.`)
+  if (plugins) notes.push('Plugins stay in.')
+  if (frozen) notes.push('Frozen tracks keep their effects.')
+  return `${notes.join(' ')} ${exportNote(gain < 1 ? -20 * Math.log10(gain) : 0, missing)}`.trim()
+}
+
+async function startExport(settings) {
+  activeExport?.controller.abort()
+  const controller = new AbortController()
+  const job = { controller, worker: null }
+  activeExport = job
   problems.step('export')
-  const progress = 'Exporting the mix…'
-  status(progress)
+  problems.playing(false)
   try {
-    exporting = true
-    problems.playing(false)
-    const { wav, peak, missing } = await audio.bounce(plan)
-    download(wav, 'Bloodline mix.wav')
-    if (peak > 1) {
-      const over = (20 * Math.log10(peak)).toFixed(1)
-      show(`The mix was ${over} dB too loud, so the exported file was turned down by that much to avoid distortion.`)
+    sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
+    const plan = await finishedPlan()
+    controller.signal.throwIfAborted()
+    const projectRate = audio.sampleRate()
+    const wasm = await loadEngine()
+    controller.signal.throwIfAborted()
+    const { stems } = settings
+    const saved = stems ? projectJson(ui.handle) : null
+    // Copied, so that audio the store still holds is never detached by the transfer.
+    const copy = async (id) => {
+      const sample = pluginTracks.sample(id) ?? (await store.sample(id))
+      return sample && { id, rate: sample.rate, channels: sample.channels.map((data) => data.slice()) }
     }
+    const buffers = (sample) => sample?.channels.map((data) => data.buffer) ?? []
+    const samples = []
+    // Every track on its own asks for its audio when its turn comes.
+    for (const id of stems ? [] : planSamples(plan)) {
+      controller.signal.throwIfAborted()
+      const sample = await copy(id)
+      if (sample) samples.push(sample)
+    }
+    controller.signal.throwIfAborted()
+
+    const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
+    job.worker = worker
+    const onAbort = () => {
+      try {
+        worker.postMessage({ type: 'cancel' })
+      } finally {
+        worker.terminate()
+      }
+    }
+    controller.signal.addEventListener('abort', onAbort, { once: true })
+
+    const answer = await new Promise((resolve, reject) => {
+      const stop = () => reject(new DOMException('Export stopped.', 'AbortError'))
+      controller.signal.addEventListener('abort', stop, { once: true })
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'progress') {
+          sendExportState(1, data.value, -200, -200, 0, data.stage || 'Exporting…')
+        } else if (data.type === 'need') {
+          copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
+        } else if (data.type === 'done' || data.type === 'encode-main' || data.type === 'stems') {
+          resolve(data)
+        } else if (data.type === 'cancelled') {
+          reject(new DOMException('Export stopped.', 'AbortError'))
+        } else if (data.type === 'error') {
+          reject(Error(data.message || 'Export failed'))
+        }
+      }
+      worker.onerror = (event) => {
+        if (controller.signal.aborted) stop()
+        else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
+      }
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings }, samples.flatMap(buffers))
+    })
+
+    worker.terminate()
+    job.worker = null
+    controller.signal.throwIfAborted()
+
+    if (answer.type === 'stems') {
+      const { file, name } = answer
+      download(file, name)
+      return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer))
+    }
+
+    let blob, peakDb, lufs, clippedDb, missing
+    if (answer.type === 'encode-main') {
+      const { result } = answer
+      const stage = result.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
+      sendExportState(1, 0.65, -200, -200, 0, stage)
+      blob = await encode(
+        result.mix,
+        result.rate,
+        { format: result.format, bitrate: result.bitrate, title: result.title },
+        (p) => sendExportState(1, 0.65 + p * 0.35, -200, -200, 0, stage),
+        controller.signal,
+      )
+      ;({ peakDb, lufs, clippedDb, missing } = result)
+    } else {
+      blob = new Blob(answer.buffers, { type: answer.mime })
+      ;({ peakDb, lufs, clippedDb, missing } = answer)
+    }
+
+    controller.signal.throwIfAborted()
+    download(blob, exportFilename(settings.name, settings.format))
+    const note = exportNote(clippedDb, missing)
+    sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
+  } catch (error) {
+    if (error?.name === 'AbortError' || controller.signal.aborted) {
+      sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
+    } else {
+      sendExportState(3, 0, -200, -200, 0, error?.message || 'Export failed.')
+    }
   } finally {
-    exporting = false
-    status('')
+    job.worker?.terminate()
+    if (activeExport === job) activeExport = null
   }
 }
 

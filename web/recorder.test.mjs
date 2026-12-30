@@ -420,6 +420,19 @@ test('the input is heard in the speakers only when asked', async () => {
   assert.equal(monitored(), 0)
 })
 
+test('the input goes where it is listened to, and is recorded bit for bit all the same', async () => {
+  const heard = []
+  recorder = createRecorder({ context, onLevel() {}, onProblem() {}, listen: (node) => heard.push(node) })
+  await recorder.open()
+  recorder.monitor(true)
+  assert.equal(heard.length, 1)
+  assert.deepEqual([heard[0].gain.value, heard[0].targets.size], [1, 0])
+  const sung = Float32Array.from({ length: BLOCK * 40 }, (_, i) => Math.sin(i * 12.9898) / 3)
+  recorder.start(0)
+  render(sung.length, (at, count) => [sung.subarray(at, at + count)])
+  assert.deepEqual((await recorder.stop()).channels[0], sung)
+})
+
 test('closing the input takes everything apart', async () => {
   await recorder.open('', 2)
   recorder.close()
