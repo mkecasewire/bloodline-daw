@@ -158,10 +158,12 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let device = x.id
     let status = m.vst.status.get(device) ?? 0
     let .Some(p) = x.plugin else { return }
+    let frozen = m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm())
     let unsupported = p.instrument
     let unresolved = p.vst2 && p.replacement.is_empty()
     let match_found = unresolved && !unsupported && !m.vst.replacement(p.name, p.vendor).is_empty()
-    let text = if p.instrument { "Plugin instruments are kept off. Their settings are saved." }
+    let text = if frozen { "This track is frozen with the sound of the plugin, which needs no companion. Unfreeze it to change the plugin." }
+        else if p.instrument { "Plugin instruments are kept off. Their settings are saved." }
         else if match_found { "A matching VST3 effect is available. Its defaults will be used. The original settings stay saved." }
         else if unresolved { "No matching VST3 effect. The original VST2 settings are saved." }
         else if p.id.is_empty() && !p.vst2 { "Missing class ID. This plugin cannot run." }
@@ -174,6 +176,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if frozen { return }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
             } else if !unsupported && (unresolved || status == 0 || status == 6) {

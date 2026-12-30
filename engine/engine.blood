@@ -83,7 +83,12 @@ priv struct Strip {
     /// Delay of the way to `out`; those of the sends are in their taps.
     delay: u64 = 0
     line: Line = Line {}
-    /// Keeps the line of the plan before.
+    /// How long a track holds back its clips and instrument, so that the keys of its effects come in time, and where.
+    start: u64 = 0
+    intake: Line = Line {}
+    /// Another track follows it, so it runs on while it is muted.
+    is_key: bool = false
+    /// Keeps the lines of the plan before.
     goes_on: bool = false
     chain: Chain = Chain {}
     /// Muted and faded out, so it is skipped.
@@ -136,6 +141,10 @@ priv struct Mix {
     dips: Vec<u64> = []
     /// The unit of each device of the plan.
     slots: Vec<u64> = []
+    /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
+    key_of: Vec<u64> = []
+    late: Vec<u64> = []
+    keys: Vec<Key> = []
     /// The player of each strip.
     players: Vec<u64> = []
     main: Chain = Chain {}
@@ -278,6 +287,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32())
     prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
     e.prepare_grid(move grid)
+    prepare_keys(mut e.next)
     prepare_delays(mut e.next, e.current, e.units)
     if stands_later(e.next, e.current) { e.crossfade = true }
     e.next.link(e.samples, to_frame(DECLICK_S, e.rate))
@@ -819,7 +829,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     if e.landed || (e.tailing && e.tail == 0) {
         for u in mut e.units { if u.kind == catalog.GLITCH { u.stale = true } }
     }
-    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate, bpm: e.current.plan.bpm }
+    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate, bpm: e.current.plan.bpm,
+        last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
         std.slice.fill(mut bus.right[0..n], 0.0)
@@ -846,6 +857,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                 e.fade_sources(n)
             }
             e.play_strip(i, n)
+            let start = e.current.strips[i].start
+            if start > 0 { e.current.strips[i].intake.pass(start, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
         } else {
             let bus = e.current.buses[slot]
             for k in 0..n {
@@ -861,8 +874,11 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
             }
             e.stand_in(slot, now, was, coming, leaving, n)
         }
+        feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
+        read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
         let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock,
-                              mut e.mix_l[0..n], mut e.mix_r[0..n])
+                              e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
+        feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && e.current.strips[i].is_steady() { continue }
         route(mut e.current.strips[i], mut e.current.taps, mut e.current.buses,
               mut e.mix_l[0..n], mut e.mix_r[0..n])
@@ -888,7 +904,9 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         }
     }
     for _ in 0..n { let _ = ramp_next(mut e.stand) }
+    read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
     let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock,
+                      e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     for i in 0..n {
         let dip = held_ramp(mut e.current.main_hold, mut e.current.main_dip)
@@ -902,7 +920,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
 priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
     let s = e.current.strips[i]
     let gone = s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
-    if e.current.plan.tracks[i].audible || !gone {
+    // What a mute leaves in the intake would sound when it ends, so such a strip runs on too.
+    if e.current.plan.tracks[i].audible || !gone || s.is_key || s.start > 0 {
         e.current.strips[i].off = false
         return false
     }

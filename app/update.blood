@@ -33,6 +33,8 @@ priv const PLUGIN_WINDOW: u32 = 48
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
     let detail = m.detail_h()
+    let outdated = m.song.outdated()
+    let _ = m.song.take_refusal()
     match move msg {
         .Hover { grab } => m.hover = grab
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
@@ -113,6 +115,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    m.explain_frozen(outdated)
     check_tool(mut m)
     check_idea(mut m)
     m.hush_finish()
@@ -281,6 +284,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
+        .Render { msg: asked } => m.on_render(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -327,7 +331,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             } else { m.notice = "The project is full." }
         }
         .Ungroup { id } => { let _ = m.song.ungroup(id) }
-        .Route { id, group } => { let _ = m.song.set_track_group(id, group) }
+        .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
         .DeleteGroup { id } => if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
         .ClearOver { id } => m.overs.retain { x => x != id }
