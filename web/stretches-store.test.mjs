@@ -165,7 +165,7 @@ test('openStore sampleInfo, sampleRange, and putSampleChunks handle single-piece
     channels: [Float32Array.from({ length: 100 }, (_, i) => i), Float32Array.from({ length: 100 }, (_, i) => -i)],
   }
   await store.putSample(1, small)
-  assert.deepEqual(await store.sampleInfo(1), { rate: 48000, channels: 2, frames: 100 })
+  assert.deepEqual(await store.sampleInfo(1), { rate: 48000, channels: 2, frames: 100, key: 'audio:1:1' })
   const smallSlice = await store.sampleRange(1, 10, 5)
   assert.deepEqual(Array.from(smallSlice.channels[0]), [10, 11, 12, 13, 14])
   assert.deepEqual(Array.from(smallSlice.channels[1]), [-10, -11, -12, -13, -14])
@@ -183,7 +183,7 @@ test('openStore sampleInfo, sampleRange, and putSampleChunks handle single-piece
     r[i] = -i * 0.001
   }
   await store.putSample(2, { rate: 48000, channels: [l, r] })
-  assert.deepEqual(await store.sampleInfo(2), { rate: 48000, channels: 2, frames })
+  assert.deepEqual(await store.sampleInfo(2), { rate: 48000, channels: 2, frames, key: 'audio:2:2' })
 
   mock.resetStats()
   const cross = await store.sampleRange(2, PIECE - 5, 10)
@@ -212,7 +212,7 @@ test('openStore sampleInfo, sampleRange, and putSampleChunks handle single-piece
   })
   assert.equal(store.has(3), true)
   assert.ok(mock.stats.maxPutBytes <= PIECE * 2 * 4, `putSampleChunks put max ${mock.stats.maxPutBytes} bytes`)
-  assert.deepEqual(await store.sampleInfo(3), { rate: 48000, channels: 2, frames })
+  assert.deepEqual(await store.sampleInfo(3), { rate: 48000, channels: 2, frames, key: 'audio:3:3' })
   const check = await store.sampleRange(3, PIECE - 3, 6)
   assert.equal(check.channels[0][0], Math.fround((PIECE - 3) * 0.0001))
   assert.equal(check.channels[0][5], Math.fround((PIECE + 2) * 0.0001))

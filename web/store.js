@@ -1074,7 +1074,8 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
         : history?.versions.find((v) => v.id === version)?.links.get(id)
       if (key === undefined) return
       const head = await transaction(db, 'readonly', (_, samples) => samples.get(key))
-      return sampleInfoOf(head)
+      const info = sampleInfoOf(head)
+      return info ? { ...info, key } : undefined
     }),
 
     /** Read `[from, from + count)` frames of a sample, fetching only the stored pieces that overlap that range. */
