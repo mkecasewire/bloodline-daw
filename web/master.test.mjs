@@ -1,0 +1,209 @@
+// Run after `node tools/build.mjs`: node --test web/master.test.mjs
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { afterEach, test } from 'node:test'
+import { Worker as Thread } from 'node:worker_threads'
+import { createFinish, fairGains, finishedWav, finishMix, longest } from './master.js'
+import { alloc, instantiate, lend, pull } from './wasm.js'
+
+// Runs the browser worker in its own thread, with real transfers and the built modules.
+const adapter = new URL('data:text/javascript,' + encodeURIComponent(`
+  import { parentPort, workerData } from 'node:worker_threads'
+  import { readFile } from 'node:fs/promises'
+  globalThis.fetch = async (url) => {
+    const name = /\\/(engine|master)\\.wasm$/.exec(url.href)[0]
+    return new Response(await readFile(new URL('../dist' + name, workerData)))
+  }
+  globalThis.postMessage = (data, transfers) => parentPort.postMessage(data, transfers)
+  await import(workerData)
+  parentPort.on('message', (data) => globalThis.onmessage({ data }))
+`))
+
+const active = new Set()
+globalThis.Worker = class extends Thread {
+  constructor(url) {
+    super(adapter, { workerData: url.href })
+    active.add(this)
+    this.on('message', (data) => this.onmessage?.({ data }))
+    this.on('error', (error) => this.onerror?.(error))
+  }
+  terminate() {
+    active.delete(this)
+    return super.terminate()
+  }
+}
+afterEach(() => {
+  const count = active.size
+  for (const worker of active) worker.terminate()
+  assert.equal(count, 0, 'The worker must be released after each job')
+})
+
+const RATE = 48000
+const SECONDS = 3
+const STREAMING = 0
+const KEEP = 3
+
+/** One track with one clip of sample 1, as `app_plan` writes it. */
+function plan() {
+  const words = new Float64Array(20 + 6 + 9 + 1)
+  words.set([2, 120, 4, 0, 0, 0, 4, 1, 1, 0, 0, 0, 0, 1, 1, 1])
+  words.set([1, 1, 0, 1, 0, 1], 20)
+  words.set([0, 1, 0, 0, SECONDS, 1, 0, 0, 1], 26)
+  return words
+}
+
+/** Two tones that swell twice a second, a little different on each side. */
+function song(gain) {
+  const side = (hz) => Float32Array.from({ length: SECONDS * RATE }, (_, i) => {
+    const t = (2 * Math.PI * i) / RATE
+    return gain * (0.6 + 0.4 * Math.sin(2 * t)) * (0.5 * Math.sin(90 * t) + 0.4 * Math.sin(hz * t))
+  })
+  return { rate: RATE, channels: [side(700), side(900)] }
+}
+
+const job = (gain, target = STREAMING) => ({ plan: plan(), rate: RATE, target, amount: 1, sample: async () => song(gain) })
+
+const master = await WebAssembly.compile(readFileSync(new URL('../dist/master.wasm', import.meta.url)))
+const engine = await WebAssembly.compile(readFileSync(new URL('../dist/engine.wasm', import.meta.url)))
+
+/** Loudness and true peak of a WAV file's samples, by the meter of the engine. */
+function measure(bytes) {
+  const x = instantiate(engine)
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const handle = x.bl_open(view.getUint32(24, true))
+  x.bl_measure(handle, 1)
+  const sample = (at) => (view.getUint16(at, true) | (view.getInt8(at + 2) << 16)) / 0x800000
+  const frames = (bytes.length - 44) / 6
+  for (let from = 0; from < frames; from += 4096) {
+    const sides = [0, 3].map((side) => Float32Array.from({ length: Math.min(4096, frames - from) }, (_, i) => sample(44 + (from + i) * 6 + side)))
+    assert.ok(lend(x, sides, (...slices) => x.bl_measure_audio(handle, ...slices)))
+  }
+  const values = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+  return { frames, lufs: values[4], dbtp: values[8] }
+}
+
+test('a quiet song reaches the streaming goal, and the file has the loudness that is shown', async () => {
+  const steps = []
+  const { before, after, report, missing } = await finishMix(job(0.1), { onProgress: (step, part) => steps.push(step - 1 + part) })
+  assert.equal(missing, 0)
+  assert.ok(steps[0] < 0.2 && steps.includes(1) && steps.every((x, i) => x >= (steps[i - 1] ?? 0) && x <= 2))
+  // The song itself comes back unchanged.
+  assert.ok(song(0.1).channels.every((side, i) => side.every((x, k) => Math.abs(x - before[i][k]) < 0.002)))
+  assert.ok(report[0] < -24)
+  assert.equal(report[9], 1)
+  const file = Buffer.concat(await finishedWav(after, RATE))
+  const { frames, lufs, dbtp } = measure(file)
+  assert.equal(frames, before[0].length)
+  assert.ok(Math.abs(lufs + 14) < 0.5 && Math.abs(lufs - report[3]) < 0.05)
+  assert.ok(dbtp <= -0.95 && Math.abs(dbtp - report[4]) < 0.05)
+})
+
+test('silence and missing audio come through as silence and say so', async () => {
+  const quiet = await finishMix(job(0))
+  assert.ok(quiet.after.every((side) => side.every((x) => x === 0)))
+  assert.deepEqual([quiet.report[1], quiet.report[9]], [-120, 0])
+  const gone = await finishMix({ ...job(1), sample: async () => undefined })
+  assert.equal(gone.missing, 1)
+  assert.equal(gone.report[1], -120)
+})
+
+test('stopping ends the worker at once, while mixing and while working', async () => {
+  for (const step of [1, 2]) {
+    const stop = new AbortController()
+    const work = finishMix(job(0.5), { signal: stop.signal, onProgress: (now) => now === step && stop.abort() })
+    await assert.rejects(work, { name: 'AbortError' })
+    assert.equal(active.size, 0)
+  }
+})
+
+/** The page's side of the panel, without a page. */
+function panel(gain) {
+  const sent = []
+  const saved = []
+  let done
+  const finish = createFinish({
+    context: () => ({ sampleRate: RATE }),
+    sample: async () => song(gain),
+    readPlan: plan,
+    send(state, values, text) {
+      sent.push([state, [...values], text])
+      if (state === 0 || state === 3) done()
+    },
+    position: () => 0,
+    name: () => 'Song',
+    status() {},
+    report: assert.fail,
+    download: (blob, name) => saved.push([blob, name]),
+  })
+  return { finish, sent, saved, ended: () => new Promise((resolve) => (done = resolve)) }
+}
+
+test('a second start replaces the first, only its result arrives, and it can be saved until it is given up', async () => {
+  const { finish, sent, saved, ended } = panel(0.1)
+  const end = ended()
+  finish.perform(148, 100)
+  finish.perform(148, KEEP * 1000 + 100)
+  await end
+  const results = sent.filter(([state]) => state === 3)
+  assert.equal(results.length, 1)
+  const [before, after] = [results[0][1][0], results[0][1][3]]
+  assert.ok(Math.abs(after - before) < 0.5, 'the second start asked to keep the level')
+  await finish.perform(150, 1)
+  assert.deepEqual(saved.map(([, name]) => name), ['Song (finished).wav'])
+  assert.ok(Math.abs(measure(Buffer.from(await saved[0][0].arrayBuffer())).lufs - after) < 0.05)
+  finish.perform(150, 0)
+  await finish.perform(150, 1)
+  assert.equal(saved.length, 1)
+})
+
+test('a song that does not fit in memory is refused before anything starts', async () => {
+  assert.equal(Math.floor(longest(48000, 8) / 60), 31)
+  assert.ok(longest(48000, 2) < longest(48000, 4) && longest(8000, 64) <= 130_000_000 / 8000)
+  const { finish, sent, ended } = panel(1)
+  Object.defineProperty(navigator, 'deviceMemory', { value: 1e-6, configurable: true })
+  try {
+    const end = ended()
+    finish.perform(148, 100)
+    await end
+  } finally {
+    delete navigator.deviceMemory
+  }
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0][0], 0)
+  assert.match(sent[0][2], /more memory/)
+})
+
+test('both versions are compared at the same loudness and stay under full level', () => {
+  const report = (peakBefore, before, peakAfter, after) => [before, peakBefore, before, after, peakAfter, after, 0, 0, 0, 1]
+  for (const values of [report(-20, -34, -1, -14), report(3, -8, -1, -14), report(3, -20, -1, -14)]) {
+    const [a, b] = fairGains(values).map((gain) => 20 * Math.log10(gain))
+    assert.ok(Math.abs(values[2] + a - (values[5] + b)) < 1e-9)
+    assert.ok(a <= 0 && b <= 0 && values[1] + a <= 1e-9 && values[4] + b <= 1e-9)
+  }
+})
+
+test('master.wasm refuses bad numbers and goes on working', () => {
+  const x = instantiate(master)
+  for (const [rate, frames] of [[NaN, 100], [0, 100], [1e9, 100], [48000, 0], [48000, 2 ** 32 - 1]]) assert.equal(x.master_open(rate, frames), 0n)
+  for (const bad of [0n, 1n, 2n ** 53n]) {
+    assert.equal(x.master_run(bad, 0, 1), 0)
+    assert.equal(x.master_report(bad, 0, 0), 0)
+    assert.equal(x.master_read(bad, 0, 0, 0, 0, 0), 0)
+    assert.equal(x.master_close(bad), 0)
+  }
+  const handle = x.master_open(48000, 4)
+  const feed = (left, right) => lend(x, [Float32Array.from(left), Float32Array.from(right)], (...slices) => x.master_feed(handle, ...slices))
+  assert.equal(feed([0, NaN], [0, 0]), 0)
+  assert.equal(feed([0], [0, 0]), 0)
+  assert.equal(feed([0, 0, 0, 0, 0], [0, 0, 0, 0, 0]), 0)
+  assert.equal(x.master_run(handle, 0, 1), 0, 'not complete')
+  assert.equal(feed([0.1, 0.2, 0.3, 0.4], [0, 0, 0, 0]), 1)
+  for (const [target, amount] of [[4, 1], [0, NaN], [0, -1], [0, 2]]) assert.equal(x.master_run(handle, target, amount), 0)
+  assert.equal(x.master_run(handle, 0, 1), 1)
+  assert.equal(x.master_run(handle, 0, 1), 0, 'only once')
+  const ptr = alloc(x, 64)
+  assert.equal(x.master_read(handle, 4, ptr, 4, ptr + 16, 4), 0)
+  assert.equal(x.master_read(handle, 2, ptr, 4, ptr + 16, 4), 2)
+  assert.equal(x.master_close(handle), 1)
+  assert.equal(x.master_close(handle), 0)
+})

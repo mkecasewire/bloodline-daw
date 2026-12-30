@@ -84,6 +84,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    m.hush_finish()
     m.list_files()
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -227,6 +228,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLoudness => m.toggle_loudness()
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
+        .Finish { action } => m.on_finish(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
