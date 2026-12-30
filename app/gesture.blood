@@ -19,8 +19,10 @@ pub const UNITY: f64 = catalog.UNITY
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     let .Some(track) = m.track_at(y) else { return .Lane }
+    let below = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track)
+    if below >= 0.0 && m.shows_takes(track) && below < m.takes_h(track) { return m.grab_take(track, x, below) }
     // The automation lanes below the clips have gestures of their own.
-    if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
+    if below >= 0.0 { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
     let p = m.song.project()
@@ -184,6 +186,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
+        if grab is .TakeLane { track, take } { fill_take(mut m, track, take, m.beat_at(t.x)); return }
         if grab is .Level { clip, point } { let _ = m.song.remove_level_point(clip, point); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Builtin { index } { m.add_builtin(index); return }
@@ -198,7 +201,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. } | .Builtin { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: m.notes_h(), end: m.end()
@@ -277,6 +280,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Level { clip, point } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .Some(point), d.beat, by, t.y - d.y, t.alt) }
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { drag_level(mut m, c, .None, d.beat, by, t.y - d.y, t.alt) }
+        .TakeLane { track, take } => drag_take(mut m, d, track, take, t)
+        .Seam { left } => drag_seam(mut m, d, left, t)
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             if drag_blend(mut m, c, right, d.bpm.between(if right { c.end(d.bpm) } else { c.start }, (if right { c.end(d.bpm) } else { c.start }) + by)) { return }
@@ -358,7 +363,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
-        .Device { .. } => m.drag_device(t.y)
+        .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
@@ -376,7 +381,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let at = y - LANES_Y
     while row != from {
         let top = m.row_y(row.to_u64())
-        let bottom = top + m.height(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
+        let bottom = top + m.height(tracks[row.to_u64()].id) + m.takes_h(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
         if row > from {
             if at >= bottom - own { break }
             row -= 1
@@ -400,7 +405,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
         .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .Cell { .. } => (true, true)
-        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } => (true, false)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
     }
@@ -521,7 +526,7 @@ priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.moved {
-        if d.grab is .Device { id } { m.drop_device(id) }
+        if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -547,6 +552,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             }
         }
         .Body { clip: _ } => place_marker(mut m, d, t)
+        .TakeLane { track, take: _ } => pick_piece(mut m, track, d.beat)
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
         .Ruler => seek(mut m, d, t)
@@ -556,7 +562,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Fold { id } => m.fold(id, t.alt)
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
-        .Device { id } => m.pick_device(id)
+        .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -613,7 +619,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Pan { id } => m.song.set_track_pan(id, value)
         .Send { track, to } => {
             let sent = m.song.set_send(track, to, value)
-            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            if !sent { m.notice = m.no_send(track, to) }
             sent
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)

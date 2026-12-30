@@ -15,7 +15,9 @@ pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
-    s.model.plan(material, mut out[0..len]).to_u32()
+    let need = s.model.plan(material, mut out[0..len])
+    if need <= len { s.model.tell_full(out[0..need]) }
+    need.to_u32()
 }
 
 /// Takes the oldest request to the host; 0 when there is none.
@@ -210,6 +212,22 @@ pub fn app_live_found(handle: u64, found: [u8]) -> bool {
     s.model.live_found(found)
 }
 
+/// Tells how many files of a folder were looked through for the Live set. False if the host shall stop.
+@export("app_live_looking")
+pub fn app_live_looking(handle: u64, files: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_looking(files)
+}
+
+/// Says where files lie that only share the name of a missing one; see `Model.live_unsure`.
+@export("app_live_unsure")
+pub fn app_live_unsure(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_unsure(json)
+}
+
 /// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
 @export("app_live_build")
 pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
@@ -218,12 +236,25 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
-/// Reports the state of the recording input: 0 closed, 1 open, 2 refused.
+/// Writes what became of the last Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_report")
+pub fn app_live_report(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_report()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Reports the state of the recording input: 0 closed, 1 open, 2 refused; `channels` is how many inputs an open one has.
 @export("app_input")
-pub fn app_input(handle: u64, state: u32) {
+pub fn app_input(handle: u64, state: u32, channels: u32) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.input_state(state)
+    s.model.input_state(state, channels)
 }
 
 /// Lists the names of the inputs, one per line; `device` is the place of the one in use.
@@ -235,31 +266,32 @@ pub fn app_inputs(handle: u64, names: [u8], device: u32) {
     s.model.input_names(text, device)
 }
 
-/// Reports the highest level of the input since the last report.
-@export("app_input_level")
-pub fn app_input_level(handle: u64, level: f32) {
+/// Reports the highest level of each input since the last report.
+@export("app_input_levels")
+pub fn app_input_levels(handle: u64, levels: [f32]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.input_level(level)
+    s.model.input_levels(levels)
 }
 
-/// Ends a take with a complete sample, or with id 0 when nothing was recorded. `offset` is the second in it that was
+/// Ends a take with a complete sample for each armed track, in the order of `app_input_routes`, or with none when nothing was
+/// recorded. `offset` is the second in them that was
 /// played where the take starts. A recording that went round the loop has `takes` rounds of `pass` seconds, and the clip plays
-/// round `take`, counted from 0. True if a clip was placed.
+/// round `take`, counted from 0. True if each has become a clip.
 @export("app_take")
-pub fn app_take(handle: u64, id: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_take(handle: u64, ids: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.take(id, offset, pass, takes, take)
+    s.model.take(ids, offset, pass, takes, take)
 }
 
-/// Places a complete sample, whose recording was cut off, on a new track. It began at second `at` of the song; the rest is
+/// Places complete samples of one take that was cut off, each on a new track. It began at second `at` of the song; the rest is
 /// as for `app_take`. False if nothing was placed.
 @export("app_rescue")
-pub fn app_rescue(handle: u64, id: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+pub fn app_rescue(handle: u64, ids: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.rescue(id, at, offset, pass, takes, take)
+    s.model.rescue(ids, at, offset, pass, takes, take)
 }
 
 /// Adds the parts of a MIDI file as tracks, where it was dropped or at the start marker for a negative x. The status bar
@@ -476,4 +508,29 @@ pub fn app_export_state(
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
     s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
+}
+
+/// Writes the reference clip id followed by each target clip id for Line up; returns the count needed.
+@export("app_align_targets")
+pub fn app_align_targets(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    give_words(align_targets(s.model), mut out)
+}
+
+/// Reports Line up progress from zero to one.
+@export("app_align_progress")
+pub fn app_align_progress(handle: u64, progress: f64) {
+    if !progress.is_finite() { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_progress(mut s.model, progress)
+}
+
+/// Applies Line up results to the target clips in one undo step, or leaves everything unchanged if any match is unsure.
+@export("app_align_apply")
+pub fn app_align_apply(handle: u64, ids: [u32], ok: [u32], offsets_s: [f64], confidences: [f64], flipped: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    align_apply(mut s.model, ids, ok, offsets_s, confidences, flipped)
 }

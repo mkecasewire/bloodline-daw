@@ -4,6 +4,8 @@ import { toBase64 } from './plugin-tracks.js'
 
 // The limit of `ableton.read`.
 const MAX_BYTES = 128 * 1024 * 1024
+// The most settings of a plugin that the companion passes on.
+const MAX_SETTINGS = 16 * 1024 * 1024
 
 /** The XML inside a `.als` file, as bytes. Throws an Error whose message can be shown to the user. */
 export async function unpackSet(file) {
@@ -35,62 +37,68 @@ export async function unpackSet(file) {
 
 const split = (path) => path.normalize('NFC').split('/').filter(Boolean)
 
-/** Other songs have a `vocals.wav` too, so a file found by its name alone must also have the size the set gives. */
-const trusted = (file, matched, size) => matched > 1 || file.size === size
+// The folders that Live makes in every project. Two projects both have a `Samples/Imported/kick.wav`, so these prove nothing.
+const COMMON = new Set(['samples', 'imported', 'recorded', 'processed', 'consolidate', 'crop', 'freeze', 'reverse', 'warp', 'stretch', 'slice', 'waveforms', 'audio files'])
 
-/** Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. */
-export async function findInFolder(folder, wanted) {
-  const found = []
-  for (const { path, size } of wanted) {
-    const names = split(path)
-    let hit
-    for (let i = 0; i < names.length && !hit; i++) {
-      const file = await openPath(folder, names.slice(i))
-      // The chosen folder's own name counts as part of the match.
-      const matched = names.length - i + (i > 0 && names[i - 1] === folder.name?.normalize('NFC') ? 1 : 0)
-      if (file && trusted(file, matched, size)) hit = file
+/** The names of the folders in a path, to compare them. */
+export const foldersOf = (path) => split(path.replaceAll('\\', '/').toLowerCase())
+
+/** The folder of the project of a set in the folder `place`. Live keeps copies in `Backup`. */
+export const projectOf = (place) => place.replace(/(^|\/)Backup$/i, '')
+
+/**
+ * How well a file in the folders `own` fits a file that a set wants from the folders `wanted`: how many folders `matched` from the
+ * end, whether that is `sure`, and how `near` it is to `home`, the folder of the set, if that is known. All are lists of names
+ * from `foldersOf`. A file that is not sure may only be taken if it has the size that the set gives.
+ */
+export function fit(own, wanted, home) {
+  let matched = 0
+  while (matched < own.length && matched < wanted.length && own.at(-1 - matched) === wanted.at(-1 - matched)) matched++
+  const above = own.length - matched
+  let near = 0
+  while (home && near < home.length && own[near] === home[near]) near++
+  const inside = !!home && near === home.length && above >= home.length && (matched > 0 || above === home.length)
+  // The very place that the set names, as far as the browser tells it: `D:/Samples` is chosen for `D:/Samples/kick.wav`.
+  const whole = matched > 0 && !above && wanted.slice(0, wanted.length - matched).every((name) => /^[a-z]:$/.test(name))
+  return { matched, near, sure: inside || whole || own.slice(above).some((name) => !COMMON.has(name)) }
+}
+
+/** Sorts by `fit`, best first. */
+export const byFit = (a, b) => b.sure - a.sure || b.matched - a.matched || b.near - a.near
+
+/** Whether a file in the folders `own`, counted from the chosen folder, lies where a set wants it from, and below which project. */
+export function placeIn(own, wanted) {
+  const at = wanted.length - own.length
+  return own.length && at > 0 && own.every((name, i) => name === wanted[at + i]) ? wanted.slice(0, at).join('/') : undefined
+}
+
+/** How long a WAV or AIFF file plays, in seconds, from its first bytes; undefined for others. */
+export async function secondsOf(file) {
+  const read = async (at, size) => new DataView(await file.slice(at, at + size).arrayBuffer())
+  const text = (view, at) => String.fromCharCode(...new Uint8Array(view.buffer, at, 4))
+  try {
+    const head = await read(0, 12)
+    const wave = text(head, 0) === 'RIFF' && text(head, 8) === 'WAVE'
+    if (!wave && !(text(head, 0) === 'FORM' && text(head, 8).startsWith('AIF'))) return undefined
+    let rate = 0
+    // The chunks in front of these are few.
+    for (let at = 12, n = 0; n < 50; n++) {
+      const chunk = await read(at, 26)
+      const size = chunk.getUint32(4, wave)
+      const name = text(chunk, 0)
+      if (name === 'fmt ') rate = chunk.getUint32(16, true)
+      if (name === 'data') return rate ? Math.min(size, file.size - at - 8) / rate : undefined
+      // The rate has 80 bits: a power of two and 64 bits after the point.
+      if (name === 'COMM') return chunk.getUint32(10) / (chunk.getUint32(18) * 2 ** ((chunk.getUint16(16) & 0x7fff) - 16383 - 31))
+      at += 8 + size + (size & 1)
     }
-    found.push(hit)
+  } catch {
+    // Too short, damaged or gone.
   }
-  return found
 }
 
 /** Asks the companion app for each file by the path the set gives. */
 export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ path }) => companion.file(path).catch(() => undefined)))
-
-async function openPath(folder, names) {
-  try {
-    let at = folder
-    for (const name of names.slice(0, -1)) at = await at.getDirectoryHandle(name)
-    return await (await at.getFileHandle(names.at(-1))).getFile()
-  } catch (error) {
-    // Not there, not of that kind, or a name such as `D:` that no entry can have.
-    if (['NotFoundError', 'TypeMismatchError', 'TypeError'].includes(error.name)) return undefined
-    throw Error(`The folder could not be read: ${error.message}`)
-  }
-}
-
-/** The same for browsers that hand over a list of all files in the folder. */
-export function findInList(files, wanted) {
-  const byName = new Map()
-  for (const file of files) {
-    const names = split(file.webkitRelativePath || file.name)
-    const key = names.at(-1).toLowerCase()
-    if (!byName.has(key)) byName.set(key, [])
-    byName.get(key).push({ file, names })
-  }
-  return wanted.map(({ path, size }) => {
-    const names = split(path)
-    let best
-    let most = 0
-    for (const { file, names: own } of byName.get(names.at(-1)?.toLowerCase()) ?? []) {
-      let matched = 0
-      while (matched < own.length && own.at(-1 - matched).toLowerCase() === names.at(-1 - matched)?.toLowerCase()) matched++
-      if (matched > most && trusted(file, matched, size)) [best, most] = [file, matched]
-    }
-    return best
-  })
-}
 
 /**
  * Only the matching VST3 effect can confirm that it understands the old settings.
@@ -106,7 +114,7 @@ export async function convertPluginSettings(companion, requests, rate, keep) {
       plugin = opened.plugin
       await companion.setState(plugin, bytes, Number.parseInt(original, 16))
       const saved = await companion.state(plugin)
-      if (saved.length && saved.length <= 3 * 1024 * 1024) converted = toBase64(saved)
+      if (saved.length && saved.length <= MAX_SETTINGS) converted = toBase64(saved)
     } catch {
       // The import report says this replacement uses its defaults. The project keeps the original.
     } finally {

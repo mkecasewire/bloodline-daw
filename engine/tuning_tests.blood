@@ -1,0 +1,60 @@
+/// Tests for plans with a tuning.
+namespace engine
+
+// The plan as version 3, with every key at its own place but those listed.
+priv fn tuned(words: [f64], moved: [(u64, f64)]) -> Vec<f64> {
+    let out = words.to_vec()
+    let from = out.len()
+    out[0] = 3.0
+    for k in 0..128 { out.push(k.to_f64()) }
+    for (key, place) in moved { out[from + key] = place }
+    out
+}
+
+priv fn heard(words: [f64]) -> Vec<f32> {
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 2000, 128)
+    l
+}
+
+test "written and live notes sound where the tuning puts their key" {
+    let (low, high) = (organ([note(0, 2000, 60)]), organ([note(0, 2000, 64)]))
+    let plain = heard(high)
+    assert loudest(plain) > 0.01 && plain != heard(low)
+    assert heard(tuned(high, [])) == plain
+    assert heard(tuned(low, [(60, 64.0)])) == plain
+    assert silent(heard(tuned(low, [(60, -1.0)])))
+    // A short plan leaves the tuning as it is, and a whole one without a table ends it.
+    let e = open()
+    assert e.set_plan(tuned(organ([]), [(60, -1.0)])) == PLAN_OK
+    let short = organ([])
+    short[14] = 0.0
+    short.truncate(settings_at(1) + short[10].to_u64())
+    assert e.set_plan(short) == PLAN_OK
+    let _ = render(mut e, 256, 128)
+    assert e.play_live(1, 60, 0.8, true) && !sounds_after(mut e, 1000)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let _ = render(mut e, 256, 128)
+    assert e.play_live(1, 60, 0.8, true) && sounds_after(mut e, 1000)
+}
+
+test "a damaged tuning is refused and the old plan stays" {
+    let words = organ([note(0, 2000, 60)])
+    let good = tuned(words, [(60, 64.0)])
+    let e = open()
+    assert e.set_plan(good) == PLAN_OK
+    for value in [-0.5f64, 128.5, -2.0, std.f64.NAN, std.f64.INFINITY] {
+        for key in [0u64, 60, 127] { assert e.set_plan(tuned(words, [(key, value)])) == PLAN_HEADER }
+    }
+    for len in [good.len() - 1, good.len() - 128, 148, 147, 21, 20] { assert e.set_plan(good[..len]) != PLAN_OK }
+    let short = good.clone()
+    short[14] = 0.0
+    assert e.set_plan(short) == PLAN_HEADER
+    let newer = good.clone()
+    newer[0] = 4.0
+    assert e.set_plan(newer) == PLAN_VERSION
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 2000, 128)
+    assert l == heard(good)
+}

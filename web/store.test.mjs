@@ -397,6 +397,25 @@ test('a project file replaces the project and audio with the same ids, whole or 
   assert.ok(outcomes.startsWith('old old '))
 })
 
+test('what is changed while a project file is being stored is kept with the earlier versions', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.putSample(1, audio(1))
+  await s.saveProject(song('mine', [{ id: 1 }]))
+  await s.keepVersion('before')
+  const late = song('mine, changed', [{ id: 1 }])
+  let mine = await s.project()
+  const progress = (count) => { if (count === 1) mine = late }
+  assert.equal(await s.openProject(song('file', [{ id: 1 }]), new Map([[1, audio(5)], [2, audio(6)]]), progress, () => mine), true)
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('file', [{ id: 1 }]))
+  const names = new Map()
+  for (const { id } of await s.versions()) names.set(JSON.parse(new TextDecoder().decode(await s.readVersion(id))).project.name, id)
+  assert.ok(names.has('mine'))
+  assert.ok(names.has('mine, changed'))
+  assert.deepEqual(await s.sample(1, names.get('mine, changed')), audio(1))
+})
+
 test('a recording too long for one stored value survives a reload, a project file and the clean-up', async () => {
   const env = browser()
   const frames = (1 << 20) + 5
@@ -455,9 +474,10 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   await s.putSample(5, audio(5))
   await s.saveProject(song('two'))
   s = await env.open()
-  const { from, channels, rate, played } = await s.rescue.read()
-  assert.deepEqual([from, rate, played, channels.length, channels[0].length], [9, 48000, 7, 1, 994])
-  assert.deepEqual([...channels[0].subarray(0, 7), channels[0][993]], [9, 10, 11, 12, 13, 14, 0, 1002])
+  const { from, end, channels, rate, played } = await s.rescue.read()
+  const sound = await s.rescue.sound(0)
+  assert.deepEqual([from, end, rate, played, channels, sound.length], [9, 1003, 48000, 7, 1, 994])
+  assert.deepEqual([...sound.subarray(0, 7), sound[993]], [9, 10, 11, 12, 13, 14, 0, 1002])
   // The next recording takes its place, and one without sound is nothing.
   await s.rescue.begin({ rate: 48000, played: 7 })
   assert.equal(await s.rescue.read(), undefined)
@@ -465,6 +485,28 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   await s.rescue.end()
   await s.rescue.piece(4, piece(4))
   assert.equal(await s.rescue.read(), undefined)
+})
+
+test('eight inputs of a recording come back one by one, and one that an older page kept does too', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.rescue.begin({ rate: 48000, played: 0, parts: [[0], [1, 2]] })
+  for (const at of [0, 2]) await s.rescue.piece(at, Array.from({ length: 8 }, (_, i) => Float32Array.of(at + i / 8, i)))
+  s = await env.open()
+  const { channels, parts } = await s.rescue.read()
+  assert.deepEqual([channels, parts], [8, [[0], [1, 2]]])
+  for (let i = 0; i < 8; i++) assert.deepEqual([...(await s.rescue.sound(i))], [i / 8, i, 2 + i / 8, i])
+  await s.rescue.end()
+  const db = await new Promise((resolve) => {
+    const opening = indexedDB.open()
+    opening.onsuccess = () => resolve(opening.result)
+  })
+  const pieces = db.transaction(['samples'], 'readwrite').objectStore('samples')
+  pieces.put({ rate: 48000, played: 0 }, 'rescue')
+  pieces.put([Float32Array.of(1, 2), Float32Array.of(3, 4)], ['rescue', 5])
+  pieces.put([Float32Array.of(5), Float32Array.of(6)], ['rescue', 7])
+  const old = await s.rescue.read()
+  assert.deepEqual([old.from, old.end, old.channels, [...(await s.rescue.sound(1))]], [5, 8, 2, [3, 4, 6]])
 })
 
 test('played notes are kept in order beside the sound of a take, or alone', async () => {
@@ -480,7 +522,7 @@ test('played notes are kept in order beside the sound of a take, or alone', asyn
   await s.rescue.notes(1, { events: [], seconds: 1 })
   await s.rescue.piece(5, [Float32Array.of(1)])
   const both = await s.rescue.read()
-  assert.deepEqual([both.from, both.channels.length, seconds(both)], [5, 1, [1]])
+  assert.deepEqual([both.from, both.channels, seconds(both)], [5, 1, [1]])
   await s.rescue.end()
   assert.equal(await s.rescue.read(), undefined)
 })

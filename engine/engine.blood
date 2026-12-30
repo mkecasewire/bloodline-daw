@@ -83,9 +83,15 @@ priv struct Strip {
     /// Delay of the way to `out`; those of the sends are in their taps.
     delay: u64 = 0
     line: Line = Line {}
+    /// Whether it has sends before the fader, which only a mute closes, and their way to the returns.
+    is_split: bool = false
+    open: Ramp = Ramp { now: 1.0, target: 1.0 }
+    early: Line = Line {}
     /// How long a track holds back its clips and instrument, so that the keys of its effects come in time, and where.
     start: u64 = 0
     intake: Line = Line {}
+    /// What is played live does not wait there, because tracks are heard at different times on purpose.
+    hurries: bool = false
     /// Another track follows it, so it runs on while it is muted.
     is_key: bool = false
     /// The same for a motion.
@@ -157,6 +163,8 @@ priv struct Mix {
     /// The key of each device, or `NO_UNIT`, and how long after the timeline its sound gets there.
     key_of: Vec<u64> = []
     late: Vec<u64> = []
+    /// How long after the timeline the sound of each strip has been through its effects, and last that of the main track.
+    done: Vec<u64> = []
     keys: Vec<Key> = []
     /// The player of each strip.
     players: Vec<u64> = []
@@ -191,12 +199,16 @@ pub struct Engine {
     priv swap_left: u64 = 0
     priv dip_left: u64 = 0
     priv units: Vec<Unit> = []
+    priv room_work: bool = false
     /// How much gives way because the computer is too slow; see `Engine.shed`.
     priv level: u32 = 0
     priv players: Vec<Player> = []
     priv kit: Vec<synth.Instrument>
     /// What the clip launcher plays.
     priv grid: Grid
+    /// Its last switches that came by themselves, in a ring, and how many there have been since they were read.
+    priv switches: Vec<Switched>
+    priv switched: u64 = 0
     /// A cell or something played by hand sounds, so no sound stands in for a group, a return or the main track.
     priv mixing: bool = false
     /// The places where sound leaves the engine that have an answer.
@@ -229,18 +241,22 @@ pub struct Engine {
     priv last_wrap: u64 = 0
     /// Where the loop ended when it last went round; 0 if it has not since playback started.
     priv wrapped_at: u64 = 0
+    /// How often the loop went round since playback started. Notes that play by chance are thrown anew in each.
+    priv round: u64 = 0
     priv count_left: u64 = 0
     priv count_pos: u64 = 0
     priv count_period: f64 = 0.0
     /// Beats in a bar of the count-in.
     priv count_bar: u64 = 4
     priv click_left: u64 = 0
-    priv click_hz: f32 = 0.0
+    /// The click that sounds, and how the next ones do.
+    priv tick: Tick = Tick {}
+    priv ticking: Clicks = Clicks {}
     priv mix_l: Vec<f32>
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
-    priv input: Input
+    priv inputs: Vec<Input>
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
     /// Effects between keys played by hand and the instrument.
@@ -254,8 +270,9 @@ pub struct Engine {
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
 pub fn Engine.new(rate: f32) -> Option<Engine> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
-    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], rate.to_f64()) else { return .None }
+    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], [], rate.to_f64()) else { return .None }
     .Some(Engine {
+        switches: Vec.filled(MAX_SWITCHES, Switched { track: 0, source: 0.0, frame: 0, beat: 0.0 })
         rate: rate.to_f64()
         samples: []
         current: empty_mix()
@@ -266,18 +283,20 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         grid: move grid
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
-        input: new_input()
+        inputs: []
         played: new_input()
         hand: new_hand()
     })
 }
 
 /// Replaces the arrangement. Returns `PLAN_OK`, or an error code and keeps the old one.
-pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
+pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
+    let (words, tuning) = match split_tuning(all) { .Ok(x) => x, .Err(code) => return code }
     let plan = match move read_plan(words, e.rate) {
         .Ok(p) => p
         .Err(code) => { return code }
     }
+    plan.tuning = tuning
     if !plan.whole {
         let latest = if e.pending { e.next.plan } else { e.current.plan }
         if !same_material(plan, latest) { return PLAN_MATERIAL }
@@ -295,12 +314,12 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    // Without cells, what follows is changes of the tempo.
-    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() }
+    // Without cells, what follows is changes of the tempo, and with cells what the launcher does by itself.
+    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() + 1 - words[14].to_u64() }
     let cells_at = last - words[19].to_u64() * CELL_WORDS
-    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], e.rate) else { return PLAN_CELL }
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], if words[19] == 0.0 { words[0..0] } else { words[last..] }, e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_controls(mut plan, e.pos, e.clock(), e.rate)
+    read_controls(mut plan, [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -315,7 +334,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     for t in plan.tracks {
         let index = previous.find_index({ s => s.id == t.id })
         if index != .Some(strips.len()) { changed = true }
-        strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), previous: index })
+        strips.push(Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right), open: ramp_at(opening(t)), previous: index })
     }
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
@@ -367,7 +386,7 @@ priv fn Engine.begin_change(mut e: Engine) {
     if e.dip_left == 0 { e.activate() }
 }
 
-/// The clips, notes, automation and tempo changes, which a short plan leaves as they are.
+/// The clips, notes, automation, tempo changes and tuning, which a short plan leaves as they are.
 priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.clips, mut b.clips)
     std.mem.swap(mut a.notes, mut b.notes)
@@ -376,6 +395,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.points, mut b.points)
     std.mem.swap(mut a.paces, mut b.paces)
     std.mem.swap(mut a.bars, mut b.bars)
+    std.mem.swap(mut a.tuning, mut b.tuning)
     settle(mut a)
     settle(mut b)
 }
@@ -384,9 +404,9 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
 /// Carry over the ramps and peaks as they are now, not as they were when queued.
 priv fn Engine.activate(mut e: Engine) {
     e.pending = false
+    e.room_work = true
     e.automation_left = 0
     let live = e.live()
-    let clock = e.clock()
     let smooth = to_frame(SMOOTH_S, e.rate).to_u32()
     let rise = e.swap_frames().to_u32()
     if !e.next.plan.whole {
@@ -395,7 +415,7 @@ priv fn Engine.activate(mut e: Engine) {
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
         keep_levels(mut e.current, e.next.plan)
-        read_controls(mut e.current.plan, e.pos, clock, e.rate)
+        read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
         apply_settings(e.current, mut e.units)
         apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -403,10 +423,12 @@ priv fn Engine.activate(mut e: Engine) {
             if live {
                 ramp_to(mut e.current.strips[i].left, t.left, smooth)
                 ramp_to(mut e.current.strips[i].right, t.right, smooth)
+                ramp_to(mut e.current.strips[i].open, opening(t), smooth)
                 ramp_to(mut e.current.strips[i].gate, 1.0, rise)
             } else {
                 e.current.strips[i].left = ramp_at(t.left)
                 e.current.strips[i].right = ramp_at(t.right)
+                e.current.strips[i].open = ramp_at(opening(t))
             }
         }
         for i in 0..e.current.taps.len() {
@@ -416,6 +438,7 @@ priv fn Engine.activate(mut e: Engine) {
         }
         if live { ramp_to(mut e.gain, e.current.plan.gain, smooth) } else { e.gain = ramp_at(e.current.plan.gain) }
         e.time_grid()
+        e.fit_pace()
         return
     }
     keep_levels(mut e.next, e.current.plan)
@@ -423,7 +446,7 @@ priv fn Engine.activate(mut e: Engine) {
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
-    read_controls(mut e.current.plan, e.pos, clock, e.rate)
+    read_controls(mut e.current.plan, e.current.late, e.current.done, e.moment(0))
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_players(mut e.current, mut e.players, e.samples)
@@ -476,6 +499,9 @@ priv fn Engine.activate(mut e: Engine) {
                 s.right = was.right
                 ramp_to(mut s.left, left, smooth)
                 ramp_to(mut s.right, right, smooth)
+                let open = s.open.target
+                s.open = was.open
+                ramp_to(mut s.open, open, smooth)
             }
         }
     }
@@ -492,7 +518,8 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
         if s.id != id { pool += s.frames * s.channels.len() }
     }
     if pool > MAX_POOL { return false }
-    let _ = e.drop_sample(id)
+    e.samples.retain { s => s.id != id }
+    e.room_changed(id)
     let data: Vec<Vec<f32>> = []
     for _ in 0..channels { data.push(Vec.with_capacity(n + 1)) }
     e.samples.push(Sample { id, frames: n, channels: move data })
@@ -511,6 +538,7 @@ pub fn Engine.write_sample(mut e: Engine, id: u32, channel: u32, at: u32, data: 
     if data.len() == 0 { return true }
     store_values(mut e.samples[slot].channels[channel.to_u64()], frames, from, data)
     if from + data.len() == frames { e.mark_ready() }
+    if e.samples[slot].channels[..].all({ c => c.len() > frames }) { e.room_changed(id) }
     true
 }
 
@@ -533,6 +561,7 @@ pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
     let before = e.samples.len()
     e.samples.retain { s => s.id != id }
     if e.samples.len() == before { return false }
+    e.room_changed(id)
     e.link()
     true
 }
@@ -607,13 +636,14 @@ pub fn Engine.play(mut e: Engine, at: f64) -> bool {
     true
 }
 
-/// Click for the requested beats, then play from `at`. Returns frames to wait or zero on failure.
+/// Click for the requested beats, then play from `at`. Returns frames to wait or zero on failure. With 0 beats there is no
+/// click and one frame to wait.
 pub fn Engine.count_in(mut e: Engine, at: f64, beats: u32) -> u32 {
-    if beats == 0 || !in_range(at, 0.0, MAX_SECONDS) { return 0 }
+    if !in_range(at, 0.0, MAX_SECONDS) { return 0 }
     // Use the newest accepted plan. Edits during the count cannot move the promised start.
     let (bpm, bar) = if e.pending { pulse(e.next.plan, at) } else { pulse(e.current.plan, at) }
     let period = 60.0 * e.rate / bpm
-    let frames = beat_frame(beats.to_u64(), period)
+    let frames = if beats == 0 { 1 } else { beat_frame(beats.to_u64(), period) }
     if frames > std.u32.MAX.to_u64() { return 0 }
     e.land(Jump { frame: to_frame(at, e.rate), play: false })
     e.count_left = frames
@@ -663,6 +693,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
     e.since = 0
     e.last_wrap = 0
     e.wrapped_at = 0
+    e.round = 0
     e.click_left = 0
     e.landed = to.play
     let silent = !was_playing && !e.tailing
@@ -706,6 +737,7 @@ priv fn Engine.settle(mut e: Engine) {
         s.gate = ramp_at(1.0)
         s.left = ramp_at(s.left.target)
         s.right = ramp_at(s.right.target)
+        s.open = ramp_at(s.open.target)
     }
     for p in mut e.players { if p.instrument.active() { p.stale = true } }
     for u in mut e.units { settle_unit(mut u) }
@@ -757,6 +789,11 @@ priv fn Engine.tail_fade_at(e: Engine) -> u64 { e.tail_from + to_frame(TAIL_S - 
 /// The playhead in seconds: what is heard, not what is being made. During the fade before a stop or seek it is already where that will land.
 pub fn Engine.position(e: Engine) -> f64 {
     let frame = if e.jump is .Some(j) { j.frame } else { e.heard() }
+    if e.jump is .None && e.playing && e.grid.launcher.tempo() != 0.0 {
+        // The beat that a row's tempo has reached, on the song's timeline.
+        let (beat, _) = beat_at(e.current.plan.paces, frame.to_f64(), e.rate)
+        return std.f64.max(0.0, beat) * 60.0 / e.current.plan.bpm
+    }
     frame.to_f64() / e.rate
 }
 
@@ -809,9 +846,10 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if e.tail < e.tail_fade_at() { take = std.num.min(take, e.tail_fade_at() - e.tail) }
             if e.fade.left > 0 { take = std.num.min(take, e.fade.left.to_u64()) }
         }
-        let looping = e.playing && e.pos < e.current.plan.loop_end
-        if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.playing { take = std.num.min(take, e.switch_decks()) }
+        // The song does not go round while a row has its own tempo, because nothing of it is heard.
+        let looping = e.playing && e.pos < e.current.plan.loop_end && e.grid.launcher.tempo() == 0.0
+        if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.live() && is_moving(e.current.plan) {
             // Choose the endpoint before cutting the run to fit the caller's buffer.
             if e.automation_left != take {
@@ -822,7 +860,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         }
         take = std.num.min(take, n - done)
         if e.live() {
-            e.input.at = done
+            for x in mut e.inputs { x.at = done }
             e.played.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             // Before the metronome, which is not part of the song.
@@ -848,6 +886,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
                 e.landed = true
                 e.last_wrap = e.pos
                 e.wrapped_at = e.current.plan.loop_end
+                e.round += 1
             }
         }
         if e.jump is .Some(to) {
@@ -874,7 +913,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if dipping { e.activate() } else { e.begin_change() }
         }
     }
-    e.input.frames = 0
+    for x in mut e.inputs { x.frames = 0 }
     e.played.frames = 0
     for o in mut e.current.outsides { o.frames = 0 }
     n
@@ -935,9 +974,10 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                 e.fade_sources(n)
             }
             e.play_strip(i, n)
-            e.mix_input(i, n)
             let start = e.current.strips[i].start
+            if start == 0 || !e.current.strips[i].hurries { e.mix_input(i, n) }
             if start > 0 { e.current.strips[i].intake.pass(start, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+            if start > 0 && e.current.strips[i].hurries { e.mix_input(i, n) }
         } else {
             let front = e.current.strips[i].front
             e.run_front(slot, front, e.current.strips[i].first < e.current.strips[i].limit, clock, n)
@@ -1006,7 +1046,8 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
 /// Whether a strip is muted and has faded out. Its effects are then reset and its ramps arrive unheard.
 priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
     let s = e.current.strips[i]
-    let gone = s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
+    let shut = !s.is_split || (s.early.sounding == 0 && s.open.now == 0.0 && s.open.left == 0)
+    let gone = shut && s.line.sounding == 0 && s.left.now == 0.0 && s.left.left == 0 && s.right.now == 0.0 && s.right.left == 0
     // What a mute leaves in the intake would sound when it ends, so such a strip runs on too.
     if e.current.plan.tracks[i].audible || !gone || s.is_key || s.is_followed || s.start > 0 {
         e.current.strips[i].off = false
@@ -1082,6 +1123,9 @@ priv struct Edge {
 priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
     mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], m.plan.points, samples, edge, mut left, mut right)
 }
+
+// What a mute leaves of the sends before the fader.
+priv fn opening(t: TrackSpec) -> f32 { if t.audible { 1.0 } else { 0.0 } }
 
 /// Neither a cell nor a key played by hand is in the sounds made ahead of playback, so with one, everything is mixed live. What
 /// leaves the timeline now is heard at each bus when it gets there.
@@ -1268,28 +1312,32 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
     }
 }
 
-/// Starts a click on each beat of this run and adds whatever is still ringing.
+/// Starts a click on each beat of this run, and between them if asked, and adds whatever is still ringing.
 priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
     let pos = if counting { e.count_pos } else { e.pos }
     let length = to_frame(CLICK_S, e.rate)
     // Rounding can put the beat before this one on or after `pos`, never two.
-    let beat = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }.to_u64()
-    if e.click_frame(beat) < pos { beat += 1 }
-    let next = e.click_frame(beat)
+    let beats = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }
+    let parts = e.ticking.parts
+    let part = (beats * parts.to_f64()).to_u64()
+    if e.click_frame(part) < pos { part += 1 }
+    let next = e.click_frame(part)
     for i in 0..left.len() {
-        if (counting || e.current.plan.metronome) && pos + i == next {
-            let first = if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
-            e.click_hz = if first { 1600.0 } else { 1000.0 }
+        if (counting || (e.current.plan.metronome && e.ticking.song)) && pos + i == next {
+            let beat = part / parts
+            let between = part % parts != 0
+            let first = !between && if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
+            e.tick = tick_of(e.ticking, first, between)
             e.click_left = length
-            beat += 1
-            next = e.click_frame(beat)
+            part += 1
+            next = e.click_frame(part)
         }
         if e.click_left > 0 {
             let t = (length - e.click_left).to_f32() / e.rate.to_f32()
             let tail = e.click_left.to_f32() / length.to_f32()
             let fade: f32 = if e.jump is .Some(_) { (e.jump_left - i).to_f32() / e.jump_frames().to_f32() } else { 1.0 }
-            let x = fade * CLICK_LEVEL * audio.fast_sin01(audio.wrap01(e.click_hz * t)) * std.f32.exp(-90.0 * t) * tail
+            let x = e.tick.at(fade, t, tail)
             left[i] += x
             right[i] += x
             e.click_left -= 1
@@ -1297,9 +1345,10 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
 }
 
-/// The frame of a beat, of the count-in or of the song.
-priv fn Engine.click_frame(e: Engine, beat: u64) -> u64 {
-    if e.count_left > 0 { beat_frame(beat, e.count_period) } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
+/// The frame of a click of the count-in or of the song, counted in parts of a beat.
+priv fn Engine.click_frame(e: Engine, part: u64) -> u64 {
+    let beat = part.to_f64() / e.ticking.parts.to_f64()
+    if e.count_left > 0 { (beat * e.count_period + 0.5).to_u64() } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
 }
 
 priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }
