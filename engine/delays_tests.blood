@@ -16,6 +16,7 @@ test "an impulse arrives on one frame down every path of random routings" {
     let seed = 7u64
     let late = 0u64
     let several = 0u64
+    let followed = 0u64
     for _ in 0..60 {
         let n = 3 + pick(mut seed, 7)
         let kinds: Vec<u64> = []
@@ -41,7 +42,10 @@ test "an impulse arrives on one frame down every path of random routings" {
         let devices: Vec<(f64, f64, u32)> = []
         for i in 0..=n {
             for _ in 0..pick(mut seed, 3) { devices.push((100.0 + devices.len().to_f64(), i.to_f64(), catalog.LIMITER)) }
+            // Far too quiet to be turned down.
+            if pick(mut seed, 2) == 0 { devices.push((100.0 + devices.len().to_f64(), i.to_f64(), catalog.COMPRESSOR)) }
         }
+        let keys = [2.0 + pick(mut seed, 2 * n).to_f64() for _ in devices]
         for from in 0..n {
             if kinds[from] != 0 { continue }
             let words = plan([(i + 1).to_f64() for i in 0..n], [clip(from.to_f64(), 1.0, 0.0, 0.0, 200.0)])
@@ -56,7 +60,12 @@ test "an impulse arrives on one frame down every path of random routings" {
             all[12] = count
             let e = open()
             add_impulse(mut e)
-            assert e.set_plan(with_devices(all, devices)) == PLAN_OK
+            let words = with_devices(all, devices)
+            for k in 0..devices.len() { if devices[k].2 == catalog.COMPRESSOR { words[at + 6 * k + 2] = keys[k] } }
+            // Without the keys if they go round in a circle.
+            if e.set_plan(words) == PLAN_OK { followed += 1 } else {
+                assert e.set_plan(words) == PLAN_ROUTING && e.set_plan(with_devices(all, devices)) == PLAN_OK
+            }
             assert e.play(0.0)
             let (l, _) = render(mut e, 1200, 128)
             let due = 100 + e.latency()
@@ -66,7 +75,7 @@ test "an impulse arrives on one frame down every path of random routings" {
         }
     }
     // The routings really had delays and more than one path.
-    assert late >= 4 * limiter_delay() && several > 20
+    assert late >= 4 * limiter_delay() && several > 20 && followed > 20
 }
 
 priv fn hear(mut e: Engine, mut heard: Vec<f32>, frames: u64) {

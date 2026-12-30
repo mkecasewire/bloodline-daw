@@ -39,8 +39,10 @@ pub const TRANSIENT_SHAPER: u32 = catalog.TRANSIENT_SHAPER
 pub const GLITCH: u32 = catalog.GLITCH
 /// Six bands that boost or cut in response to the signal.
 pub const DYNAMIC_EQ: u32 = catalog.DYNAMIC_EQ
+/// Turns the sound down on every beat.
+pub const DUCKER: u32 = catalog.DUCKER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 16] = catalog.EFFECTS
+pub const KINDS: [u32; 17] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -74,6 +76,7 @@ priv enum Unit {
     TransientShaper(TransientShaper)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
+    Ducker(Ducker)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -111,6 +114,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             let .Some(u) = move dyneq.Device.new(rate) else { return .None }
             .DynamicEq(move u)
         }
+        catalog.DUCKER => .Ducker(new_ducker(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -203,6 +207,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             d.unit = .DynamicEq(move u)
             return accepted
         }
+        .Ducker(u) => {
+            ducker_set(mut u, i, value)
+            d.unit = .Ducker(move u)
+        }
     }
     true
 }
@@ -225,6 +233,10 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
             d.unit = .Phaser(move u)
         }
         .Glitch(u, _) => d.unit = .Glitch(move u, bpm)
+        .Ducker(u) => {
+            ducker_set_tempo(mut u, bpm)
+            d.unit = .Ducker(move u)
+        }
         other => {
             d.unit = move other
         }
@@ -237,15 +249,17 @@ pub fn Device.set_tempo(mut d: Device, bpm: f64) -> bool {
 pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
     let (beat, bpm) = match d.unit {
         .Glitch(u, tempo) => (u.next_beat(), tempo)
+        .Ducker(u) => ducker_place(u)
         _ => (0.0f64, DEFAULT_BPM)
     }
     d.process_at(mut left, mut right, beat, bpm)
 }
 
-/// Like `process`, with the first frame's beat and tempo for Glitch, including on seeks and loop wraps.
+/// Like `process`, with the first frame's beat and tempo for Glitch and the ducker, including on seeks and loop wraps.
 pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
     let n = left.len()
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
+    let fresh = d.fresh
     d.fresh = false
     for i in 0..n {
         left[i] = finite(left[i])
@@ -257,7 +271,7 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Equaliser(move u)
         }
         .Compressor(u) => {
-            compressor_process(mut u, mut left, mut right)
+            compressor_process(mut u, mut left, mut right, .None)
             d.unit = .Compressor(move u)
         }
         .Delay(u) => {
@@ -316,6 +330,31 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             u.process(mut left, mut right)
             d.unit = .DynamicEq(move u)
         }
+        .Ducker(u) => {
+            ducker_process(mut u, mut left, mut right, beat, bpm, fresh)
+            d.unit = .Ducker(move u)
+        }
+    }
+}
+
+/// Like `process`, but a compressor follows the key instead of the sound it turns down. Other kinds ignore the key.
+/// Does nothing unless all four lengths are the same.
+pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
+    let n = left.len()
+    if key_left.len() != n || key_right.len() != n { return }
+    if d.kind != COMPRESSOR { d.process(mut left, mut right); return }
+    if right.len() != n || n > MAX_BLOCK || n == 0 { return }
+    d.fresh = false
+    for i in 0..n {
+        left[i] = finite(left[i])
+        right[i] = finite(right[i])
+    }
+    match move d.unit {
+        .Compressor(u) => {
+            compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .Compressor(move u)
+        }
+        other => { d.unit = move other }
     }
 }
 
@@ -387,6 +426,10 @@ pub fn Device.reset(mut d: Device) {
             u.reset()
             d.unit = .DynamicEq(move u)
         }
+        .Ducker(u) => {
+            u.next = 0.0
+            d.unit = .Ducker(move u)
+        }
     }
 }
 
@@ -407,6 +450,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Gate(u) => gate_reduction(u)
         .DeEsser(u) => de_esser_reduction(u)
         .DynamicEq(u) => u.reduction()
+        .Ducker(u) => ducker_reduction(u)
         _ => 0.0
     }
 }

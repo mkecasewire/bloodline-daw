@@ -63,6 +63,12 @@ pub const COMP_KNEE: u64 = 4
 pub const COMP_MAKEUP: u64 = 5
 /// Compressor mix parameter.
 pub const COMP_MIX: u64 = 6
+/// Low cut on the sound that a compressor follows.
+pub const COMP_KEY_LOW_CUT: u64 = 7
+/// High cut on the sound that a compressor follows.
+pub const COMP_KEY_HIGH_CUT: u64 = 8
+/// Switch to hear the sound that a compressor follows.
+pub const COMP_KEY_LISTEN: u64 = 9
 
 priv fn compressor_param(index: u32) -> Option<Param> {
     match index.to_u64() {
@@ -73,6 +79,9 @@ priv fn compressor_param(index: u32) -> Option<Param> {
         COMP_KNEE => .Some(knob("Knee", "dB", 0.0, 24.0, 6.0))
         COMP_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
         COMP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        COMP_KEY_LOW_CUT => .Some(knob("Key low cut", "Hz", LOW_CUT_OFF, 10_000.0, LOW_CUT_OFF))
+        COMP_KEY_HIGH_CUT => .Some(knob("Key high cut", "Hz", 50.0, HIGH_CUT_OFF, HIGH_CUT_OFF))
+        COMP_KEY_LISTEN => .Some(choice("Listen to key", 1.0, 0.0))
         _ => .None
     }
 }
