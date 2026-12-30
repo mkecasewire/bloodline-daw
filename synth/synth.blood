@@ -2,24 +2,30 @@
 namespace synth;
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
-pub const SYNTH: u32 = 1
+pub const SYNTH: u32 = catalog.SYNTH
 /// Plays one recording at any pitch, 32 voices.
-pub const SAMPLER: u32 = 2
+pub const SAMPLER: u32 = catalog.SAMPLER
 /// Every kind of instrument.
-pub const KINDS: [u32; 2] = [SYNTH, SAMPLER]
+pub const KINDS: [u32; 2] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
 /// Pitch, filter and smoothed parameters are worked out once per this many frames.
 priv const TICK: u64 = 8
 
-/// The name of a kind, for the interface.
+/// The name of an instrument, or .None for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
-    match kind {
-        SYNTH => .Some("Synth")
-        SAMPLER => .Some("Sampler")
-        _ => .None
-    }
+    if catalog.is_instrument(kind) { catalog.kind_name(kind) } else { .None }
+}
+
+/// Describes a parameter of an instrument.
+pub fn param(kind: u32, index: u32) -> Option<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.param(kind, index) } else { .None }
+}
+
+/// Parameters in index order, empty for any other kind.
+pub fn params(kind: u32) -> Vec<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.params(kind) } else { [] }
 }
 
 /// One instrument. After `new` it allocates nothing.
@@ -71,8 +77,7 @@ priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
 /// Changes a parameter. False, and no change, for an unknown parameter or a value it does not accept.
 pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     let .Some(p) = synth.param(i.kind, param) else { return false }
-    // Also refuses NaN.
-    if !(value >= p.min && value <= p.max) || p.whole && value != std.f64.floor(value) { return false }
+    if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
