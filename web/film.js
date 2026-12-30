@@ -240,9 +240,12 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
       remember()
       draw()
     },
-    follow(report) {
+    /** `delay()` is how many seconds late the sound is heard. It is asked only for a video in view, as Firefox can hang on it. */
+    follow(report, delay) {
       last = report
-      if (shown) parts.player.follow(report)
+      if (!shown) return
+      last.at += delay() * 1000
+      parts.player.follow(last)
     },
   }
 }

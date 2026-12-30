@@ -1560,7 +1560,7 @@ function onState({ position, time, playing, mixing = false, peaks, measured, lat
   refreshReload()
   songPosition = position
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
+  film.follow({ position, playing, at: performance.now() }, () => audio.opened()?.outputLatency || 0)
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.

@@ -172,7 +172,7 @@ try {
   process.exitCode = 1
 } finally {
   sound.stop()
-  await page.close()
-  server.close()
-  server.closeAllConnections()
+  // A browser that hangs does not close either.
+  await Promise.race([page.close(), delay(10_000)])
+  process.exit()
 }
