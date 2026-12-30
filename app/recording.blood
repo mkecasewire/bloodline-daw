@@ -239,7 +239,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection => "change the loop"
         .MarkerHome => "move the playhead"
-        .NewProject | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .MeasureFile => "export"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"

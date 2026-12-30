@@ -3050,7 +3050,7 @@ test "groups and returns explain why they cannot take an instrument" {
 }
 
 // Find the control by its accessible name, then reach it using only Tab.
-priv fn Rig.tab_to(mut r: Rig, name: str) {
+pub fn Rig.tab_to(mut r: Rig, name: str) {
     let labels = Vec.filled<u8>(20000, 0)
     assert r.s.copy_names(mut labels).to_u64() <= labels.len()
     let id = 0u64
@@ -3059,7 +3059,8 @@ priv fn Rig.tab_to(mut r: Rig, name: str) {
         if labels[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { id = n.id }
     }
     assert id != 0
-    for _ in 0..r.s.controls.len() {
+    // One more, because the control that had the focus may be gone.
+    for _ in 0..=r.s.controls.len() {
         if r.s.win.focused().bits == id { return }
         r.send(7, 0, 9.0, 0.0)
     }

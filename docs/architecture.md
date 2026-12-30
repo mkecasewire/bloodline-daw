@@ -723,6 +723,12 @@ the project. Only Apply imports the new audio using `app_import_begin` and `app_
 and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
 is longer, it clears space like `trim_end`. Other clips can still play the original recording.
 
+## Templates
+
+`app/templates.blood` holds the four templates. Each is a function that fills an empty song through `session`, in one undo step
+after a reset, so the host treats it as a new project (effect 7) and needs no part of its own. They hold no audio. Levels are
+set so that the mix stays below full scale, which `tools/templates.test.mjs` checks with the built engine.
+
 ## Ideas
 
 `app/ideas.blood` is the panel for generated drums, chords, bass and melodies, `web/ideas.js` its host part. The settings belong to
