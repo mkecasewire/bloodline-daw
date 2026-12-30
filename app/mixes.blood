@@ -35,6 +35,7 @@ pub enum MixMsg {
 priv enum MixStage { Idle, Measuring, Comparing, Exporting }
 
 /// The panel. Its choices stay while it is closed.
+@derive(Copy)
 pub struct Mixing {
     pub open: bool = false
     /// Only the volumes of a mix are taken over, or only those of the selected tracks.
@@ -270,7 +271,7 @@ pub fn draw_mixes(mut v: ui.View<Msg>, m: Model) {
     let x = m.mixing
     let all = m.song.mixes()
     let rows = std.num.max(1, all.len()).to_f64() * MIX_ROW_H
-    let h = rows + if x.stage is .Idle { 148.0 } else { 204.0 }
+    let h = rows + if x.stage is .Idle { 124.0 } else { 180.0 }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let left = std.f64.max(0.0, m.w - HEADS_W - MIXES_W - 10.0)
     let pad = ui.Insets { left: left.to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
@@ -334,7 +335,7 @@ priv fn mix_bar(mut v: ui.View<Msg>, m: Model) {
     let text = match x.stage {
         .Exporting => "Exporting. If the song plays, you hear the mixes in turn."
         .Measuring => "Measuring how loud both are…"
-        _ => if x.levels is .Some((own, its)) { "Equally loud: ${if own < its { "the song now" } else { "“$name”" }} is ${short_number(-20.0 * std.f64.log10(std.f64.min(own, its)), 1)} dB lower." } else { "Not equally loud: there was no sound to measure here." }
+        _ => if x.levels is .Some((own, its)) { if std.f64.min(own, its) > 0.994 { "Both are equally loud as they are." } else { "Equally loud: ${if own < its { "the song now" } else { "“$name”" }} is ${short_number(-20.0 * std.f64.log10(std.f64.min(own, its)), 1)} dB lower." } } else { "Not equally loud: there was no sound to measure here." }
     }
     v.col("bar", ui.Box { h: px(49.0), gap: 5.0 }) { mut v =>
         whole_line(mut v, "state", text, 11.0, 0, TEXT)
