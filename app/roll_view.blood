@@ -317,9 +317,12 @@ priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
 priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
     for (step, ink) in [(ROLL_STEPS[r.step].1, LINE_STEP), (1.0, LINE_BEAT)] {
         if step * r.zoom < 8.0 { continue }
-        lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }
+        if r.meter.in_quarters() { lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }; continue }
+        for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let each = if ink == LINE_BEAT { n.note() } else { step }; (each, each) }) {
+            block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink))
+        }
     }
-    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.to_f64(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
+    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.long(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
         block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(RULE))
     }
     // What lies outside the clips of the track is not heard. Those beside the edited one are a little darker than it.
@@ -358,8 +361,19 @@ priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
         }
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
+    paint_chords(mut v, r)
     paint_lines(mut v, r, h)
     paint_other_parts(mut v, r)
+}
+
+// The rows of the notes of each chord, for as long as it lasts.
+priv fn paint_chords(mut v: ui.View<Msg>, r: Roll) {
+    for c in r.chords {
+        let (x0, x1) = (std.f64.max(0.0, std.f64.floor(r.x_of(c.beat))), std.f64.min(r.grid_w(), std.f64.floor(r.x_of(c.end()))))
+        if x1 <= x0 { continue }
+        for p in r.in_view() { if c.has(p) { block(mut v, x0, r.y_of(p), x1 - x0, PITCH_H - 1.0, rgb(ON).with_alpha(if p % 12 == c.root.to_i32() { 0.26 } else { 0.15 })) } }
+        block(mut v, x0, 0.0, 1.0, r.grid_h(), rgb(ON).with_alpha(0.5))
+    }
 }
 
 priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {

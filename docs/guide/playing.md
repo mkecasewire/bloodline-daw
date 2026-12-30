@@ -50,7 +50,7 @@ down, also those a MIDI keyboard plays outside the letters. **Am7/C** is an A mi
 
 The note editor shows the chord of the notes you selected, or of those at the playhead if none is selected. Click
 **Keep chords as text** there, or right-click a note clip and choose **Notes › Keep chords as text**. This adds a line such as
-"Chords: bar 1 C Am7, bar 3 F" to the **Notes** of the song, where you can jump to each bar. It takes the selected notes, or all
+"Chords: bar 1 C Am7, bar 3 F" to the **Notes** of the song, where you can jump to each bar. To put chords on a line over the song instead, see [Chords of the song](chords.md). It takes the selected notes, or all
 of the clip. Broken chords, played one key after another, are not found.
 
 ## Use a MIDI keyboard
@@ -95,7 +95,8 @@ If your keyboard has aftertouch, press a key harder after you struck it. **Press
 - **Level** makes the notes up to twice as loud.
 - **Nothing** for a keyboard that sends pressure when you don't want it.
 
-Other instruments get a little vibrato, and drums ignore it. If your keyboard tells the pressure of each key, the hardest one
+In **Winds and brass** it is more breath, so a held note swells. Other instruments get a little vibrato, and drums ignore it. A breath
+controller (MIDI controller 2) does the same as pressure. If your keyboard tells the pressure of each key, the hardest one
 counts for all. Pressure is recorded with the notes, like the wheels.
 
 ## Play a VST3 instrument

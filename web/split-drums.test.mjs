@@ -104,6 +104,7 @@ function split(bend) {
   const before = plan()
   click('Close')
   click('Kit menu')
+  click('Layers and drums')
   click('Split all drums')
   const { tracks } = json('app_save').project
   assert.deepEqual(tracks.map((track) => track.kind), [1, 0, 0, 0])
