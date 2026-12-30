@@ -65,7 +65,8 @@ The clips, the instrument and the effects are locked until you choose **Unfreeze
 brings all of them back. A group menu has **Freeze its tracks**.
 
 After a tempo change a frozen track plays its clips and effects again and stays locked.
-Choose **Freeze again**, or go back to the old tempo.
+Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
+under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 
 **Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
 audio for good. To do this with some clips only, select them, open the clip menu and choose
@@ -76,6 +77,19 @@ audio for good. To do this with some clips only, select them, open the clip menu
 Click the clip’s name strip. In the bottom panel click **Gain**, type `-6` and press
 **Enter** to cut just that clip by 6 dB. Type `0` to restore the original level.
 Make the window taller if the panel is missing.
+
+## Bring a sung line in tune
+
+Right-click a clip with one voice and choose **Correct pitch…**. Grey bars show the notes as sung,
+blue bars where they go. Press **Before** and **After** to compare, then **Apply**. **Undo** brings the
+old sound back.
+
+- **Scale** starts with all notes, so each goes to the nearest one. If you know the key, choose
+  it, and notes outside it are corrected too.
+- Lower **Strength** and a slower **Speed** sound more natural. **Instant** is the robot effect.
+- Click a bar and press **↑** or **↓** to move that note. **Leave alone** keeps it as sung.
+
+Chords, drums and several voices at once cannot be corrected. Bloodline says so and leaves the clip alone.
 
 ## Check the whole mix
 

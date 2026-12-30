@@ -2,7 +2,6 @@
 namespace app;
 
 priv const RENDER: u32 = 181
-priv const FOLLOWS_NOTE: str = "An effect on this track follows another track, so it cannot be turned into audio by itself."
 priv const FROZEN_NOTE: str = "This track is frozen. Unfreeze it in its menu to change its clips, instrument or effects."
 
 /// What the menus of tracks and clips ask for.
@@ -20,8 +19,9 @@ pub struct Rendering {
 @derive(std.Json)
 priv struct RenderRow {
     name: str
-    // Where the audio should begin, in seconds.
+    // Where the audio should begin and where its last clip ends, in seconds.
     start: f64
+    end: f64
 }
 
 /// Handles a message of the menus.
@@ -31,14 +31,13 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
         .Freeze { id } => {
             let ids = m.song.can_freeze(id)
             if ids.is_empty() {
-                if m.song.track(id) is .Some(t) && t.follows() { m.notice = FOLLOWS_NOTE; return }
                 m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on, and no clips in the launcher."
                 return
             }
             m.start_render(false, [session.Part.Track { id: x } for x in ids])
         }
         .Unfreeze { id } => { let _ = m.song.unfreeze(m.song.frozen_tracks(id)) }
-        .Flatten { id } => if !m.song.flatten(id) { m.notice = "This freeze was made at another tempo. Freeze the track again first." }
+        .Flatten { id } => if !m.song.flatten(id) { m.notice = "This freeze is out of date. Freeze the track again first." }
         .Bounce => {
             let parts: Vec<session.Part> = []
             for t in m.song.project().tracks {
@@ -57,7 +56,6 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
                     m.notice = "${t.name} is frozen. Unfreeze it first, or use Flatten in its menu."
                     return
                 }
-                if t.follows() { m.notice = FOLLOWS_NOTE; return }
                 if plugged(t.to_owned()) && !m.song.is_whole(part) {
                     m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
                     return
@@ -91,7 +89,7 @@ pub fn Model.render_request(m: Model) -> str {
     for part in r.parts {
         let name = if m.song.track(part.track()) is .Some(t) { t.name.clone() } else { "Track" }
         // A frozen track covers the song from its beginning.
-        rows.push(RenderRow { name, start: if r.bounce { m.song.part_start(part) ?? 0.0 } else { 0.0 } })
+        rows.push(RenderRow { name, start: if r.bounce { m.song.part_start(part) ?? 0.0 } else { 0.0 }, end: m.song.part_end(part) })
     }
     std.json.encode(rows)
 }
@@ -101,12 +99,18 @@ pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
     let .Some(r) = m.render else { return 0 }
     if place >= r.parts.len() { return 0 }
     let part = r.parts[place].clone()
-    if m.song.track(part.track()) is .Some(t) {
-        for d in t.effects {
+    let needed = m.song.followed(part.track())
+    needed.push(part.track())
+    for id in needed {
+        let .Some(t) = m.song.track(id) else { continue }
+        if t.plays_frozen(m.bpm()) { continue }
+        let devices = [d.clone() for d in t.effects]
+        if t.instrument is .Some(d) { devices.push(d.clone()) }
+        for d in devices {
             if d.on && d.plugin is .Some(x) {
                 let status = m.vst.status.get(d.id) ?? 0
                 if status == 2 || status == 6 { continue }
-                m.notice = "${t.name} was left as it is, because its plugin ${x.name} is not running. Start the companion and try again."
+                m.notice = "Nothing was turned into audio, because on ${t.name} the plugin ${x.name} is not running. Start the companion and try again."
                 m.stale = true
                 return 0
             }
@@ -148,11 +152,13 @@ pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
     1
 }
 
-/// Says why an edit had no effect on a frozen track, and when a new tempo has put renders out of use.
+/// Says why an edit had no effect on a frozen track, and when a new tempo or a change of a followed track has put renders out of use.
 pub fn Model.explain_frozen(mut m: Model, outdated: u64) {
     if m.song.take_refusal() { m.notice = FROZEN_NOTE }
     if m.song.outdated() > outdated {
-        m.notice = "Frozen tracks play live at the new tempo. Freeze them again, or go back to the old tempo."
+        let late = m.song.project().tracks.view_of().any({ t => t.frozen is .Some(f) && f.bpm != m.bpm() })
+        m.notice = if late { "Frozen tracks play live at the new tempo. Freeze them again, or go back to the old tempo." }
+            else { "A frozen track follows what you changed, so it plays live. Freeze it again in its menu." }
     }
 }
 

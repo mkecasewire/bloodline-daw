@@ -29,6 +29,10 @@ Double-click a name to place it at the start marker.
 A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
 first clip, dragging from the list gives you the whole file again.
 
+## Import an Ableton Live set
+
+See [Bring in a song from Ableton Live](ableton.md), which also says what happens to plugins.
+
 ## Use the built-in sounds
 
 Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or **Drum loops**,

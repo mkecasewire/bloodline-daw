@@ -95,8 +95,9 @@ pub fn icon_button(mut v: ui.View<Msg>, key: str, label: str, icon: Icon, look: 
 }
 
 /// An icon in the middle of a box.
-pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
+pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, colour: u32) {
     let (iw, ih) = icon_size(icon)
+    let ink = if colour == WHITE { CHALK } else { colour }
     let pad = ui.Insets { left: ((w - iw) / 2.0).to_f32(), top: ((h - ih) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.col("icon", ui.Box { w: px(w), h: px(h), pad }) { mut v =>
         v.decorative()
@@ -116,7 +117,7 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
             .Record => for i in 0..20 {
                 let off = (i.to_f64() - 9.5) / 10.0
                 let half = 5.0 * std.f64.sqrt(1.0 - off * off)
-                block(mut v, x + 5.0 - half, y + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(if ink == TEXT { RED } else { ink }))
+                block(mut v, x + 5.0 - half, y + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(if ink == TEXT { SIGNAL } else { ink }))
             }
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
             .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
@@ -252,7 +253,7 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
             let high = std.f64.round(full * std.f64.min(1.0, level_at(level.now)))
             block(mut v, x, 4.0 + full - high, 7.0, high, rgb(METER_LEVEL))
             let peak = std.f64.round(full * std.f64.min(1.0, level_at(level.peak)))
-            if peak >= 2.0 { block(mut v, x, 4.0 + full - peak, 7.0, 1.5, rgb(if level.peak > 1.0 { RED } else { METER_PEAK })) }
+            if peak >= 2.0 { block(mut v, x, 4.0 + full - peak, 7.0, 1.5, rgb(if level.peak > 1.0 { SIGNAL } else { METER_PEAK })) }
         }
     }
 }
@@ -311,6 +312,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
                 .Steps => .Steps
+                .NotesEdge => .NotesEdge
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }

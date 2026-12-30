@@ -330,6 +330,32 @@ test "the loop bar moves and its ends resize it" {
     assert r.m.song.project().loop_start == 2.0 && r.m.song.project().loop_end == 10.0
 }
 
+test "with many tracks the song map paints each pixel once, and the lowest track on top" {
+    let r = Rig.empty()
+    let id = sample(mut r.m, "loop", 2.0)
+    // Eighty tracks share 25 lines of the map. Clips of 4 beats, each track half a clip later than the one above.
+    for i in 0..80u64 {
+        let track = r.m.song.add_track("T") ?? 0
+        r.m.song.set_track_colour(track, (i % 12).to_u32())
+        for k in 0..5u64 { assert r.m.song.add_clip(track, id, (i % 4).to_f64() * 2.0 + k.to_f64() * 8.0).is_some() }
+    }
+    r.redraw()
+    let rows: Vec<(f64, f64, f64)> = []
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        let y = at[1].to_f64()
+        if at[3] == 1.0 && y >= BAR_H + 2.0 && y < BAR_H + 27.0 { rows.push((at[0].to_f64(), y, at[2].to_f64())) }
+    }
+    assert rows.len() > 50
+    for i in 0..rows.len() {
+        for k in 0..i { assert rows[i].1 != rows[k].1 || rows[i].0 >= rows[k].0 + rows[k].2 || rows[k].0 >= rows[i].0 + rows[i].2 }
+    }
+    // The last track has its line to itself wherever it plays.
+    let scale = r.m.map_zoom()
+    let last = [x for x in rows if x.1 == BAR_H + 26.0]
+    assert last.any({ x => x.0 == std.f64.round(6.0 * scale) && x.2 == std.f64.round(10.0 * scale) - std.f64.round(6.0 * scale) - 1.0 })
+}
+
 test "the song map scrolls, resizes and fits the view" {
     let r = Rig.new()
     // 100 beats on the map, 41 of them in view.
@@ -2747,7 +2773,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
         tempos: [midi.Tempo { beat: 0.0, bpm: 96.0 }, midi.Tempo { beat: 8.0, bpm: 150.0 }]
         signatures: [midi.Signature { beat: 0.0, numerator: 6, denominator: 8 }]
     }
-    song.tracks[0].controls.push(midi.Control { beat: 1.0, number: 64, value: 127 })
+    song.tracks[0].controls.push(midi.Control { beat: 7.5, number: 1, value: 0 })
     let r = Rig.empty()
     let before = r.m.song.project().to_owned()
     assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
@@ -2760,7 +2786,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     // Whole bars, from the first note's to the last one's.
     assert clips(r) == "0:0+9 1:12+6 2:0+3"
     assert r.m.picked.len() == 3
-    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays, pedals and controllers."
+    assert r.m.notice == "Imported 3 parts from song at 96 BPM. Left out: tempo changes, the sound of 1 drum note that no pad plays."
 
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
     assert r.m.effects[r.m.effects.len() - 1] == (139, 0.0)
@@ -3158,6 +3184,8 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     let .Some(d) = r.m.song.device(id) else { assert false; return }
     assert d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == 1
     assert d.params[(2 * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64()
+    // It plays to its end, although the drum before it was short.
+    assert d.params[(2 * catalog.PAD_PARAMS + 4).to_u64()] == 8.0
     assert clips(r) == START && names(r) == "A B"
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
@@ -3170,6 +3198,18 @@ test "a file dropped onto an instrument pad changes the source and recording tog
     assert layered.params[(2 * catalog.PAD_PARAMS + 11).to_u64()] == 2.0
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
+}
+
+test "a recording on the pad of a tuned drum keeps its own pitch, and what was set by hand stays" {
+    let r = instrument_rig(catalog.DRUMS)
+    let id = edited(r)
+    // The lowest tom.
+    let at = (5 * catalog.PAD_PARAMS).to_u64()
+    assert r.m.song.device(id) is .Some(d) && d.params[at + 1] < 0.0 && d.params[at + 5] > 0.0
+    r.m.song.set_device_param(id, (at + 5).to_u32(), -0.5)
+    let (x, y, w, h) = r.control("Pad 6")
+    r.drag(0, (60.0, file(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[at] == catalog.PAD_SAMPLE.to_f64() && d.params[at + 1] == 0.0 && d.params[at + 5] == -0.5
 }
 
 test "dropping on the same instrument pad keeps its selected layer and dropping on a layer targets it" {
@@ -3227,6 +3267,49 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "C#4") == .Some(61.0)
     assert parse_setting(p, "61") == .Some(61.0)
     assert parse_setting(p, "H4").is_none()
+}
+
+test "the strings instrument names its three models" {
+    let r = instrument_rig(catalog.STRINGS)
+    let id = edited(r)
+    r.press_button("Model")
+    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
+    r.press_button("Struck bar")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
+    r.press_button("Model")
+    r.press_button("Electric piano")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
+}
+
+priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            let vat = n.value_at.to_u64()
+            if names[vat..vat + n.value_len.to_u64()] == std.bytes.of_str(value) { return true }
+        }
+    }
+    false
+}
+
+test "the granular instrument warns when silent and takes a file by choice or drop" {
+    let r = instrument_rig(catalog.GRANULAR)
+    let id = edited(r)
+    let before = r.m.song.save()
+    assert r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.has_control_value("Replace", "loop") && r.controls("Reveal file").len() == 1
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.drag(0, (60.0, file(0.0)), (100.0, 560.0))
+    assert r.m.song.save() == assigned && r.has_control_value("Replace", "loop")
 }
 
 test "groups and returns explain why they cannot take an instrument" {

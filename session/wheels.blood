@@ -1,0 +1,162 @@
+/// How the bend and modulation wheels move under the notes of a clip. They belong to its list of notes, so they move, split
+/// and repeat with the clip.
+namespace session
+
+/// Most points of wheels in a project: in the lists its clips use, and also as placed in the song.
+pub const MAX_TURNS: u64 = 100000
+// Movements further apart than this many beats are steps, not one smooth move.
+priv const STEP_BEATS: f64 = 0.1
+// Smaller steps than this are part of a slow move.
+priv const STEP_VALUE: f64 = 0.02
+// What thinning may change: one cent of bend, or of vibrato.
+priv const THIN: f64 = 0.005
+
+/// Two curves in beats. Bend goes from −1 to 1 for two semitones either way, modulation from 0 to 1. An empty curve is a
+/// wheel at rest.
+@derive(Eq)
+pub struct Wheels {
+    pub bend: Vec<Point> = []
+    pub modulation: Vec<Point> = []
+}
+
+priv struct WheelRow { track: u64, param: u64, points: Vec<Point> }
+
+fn Wheels.size(w: Wheels) -> u64 { w.bend.len() + w.modulation.len() }
+
+/// Whether neither wheel moves.
+pub fn Wheels.is_empty(w: Wheels) -> bool { w.size() == 0 }
+
+/// The curve of a wheel that sends its position only when it moves. Positions are in order of time, and the last of those
+/// before beat 0 holds there. Empty if the wheel never leaves its rest.
+pub fn wheel_curve(moves: [Point]) -> Vec<Point> {
+    let out: Vec<Point> = [Point { beat: 0.0, value: 0.0 }]
+    for m in moves {
+        let last = out[out.len() - 1]
+        if !m.beat.is_finite() || !m.value.is_finite() { continue }
+        let beat = std.f64.max(last.beat, m.beat)
+        if beat - last.beat > STEP_BEATS && (m.value - last.value).abs() > STEP_VALUE { out.push(Point { beat, value: last.value }) }
+        push_turn(mut out, Point { beat, value: m.value })
+    }
+    // What came before the start is over.
+    if out.len() > 1 && out[1].beat == 0.0 { out.drop_front(1) }
+    if out.all({ x => x.value == 0.0 }) { return [] }
+    thin_points(out, THIN)
+}
+
+// Adds a point at the end of a curve: never before the last one, and as the second one there at most.
+priv fn push_turn(mut xs: Vec<Point>, x: Point) {
+    let n = xs.len()
+    if n == 0 { xs.push(x); return }
+    // Points closer than `TOUCH` share a beat, so they stay apart in seconds.
+    let beat = if x.beat < xs[n - 1].beat + TOUCH { xs[n - 1].beat } else { x.beat }
+    if n > 1 && xs[n - 2].beat == beat { xs[n - 1].value = x.value } else { xs.push(Point { beat, value: x.value }) }
+}
+
+priv fn valid_turns(xs: [Point], low: f64) -> bool {
+    xs.len() <= MAX_TURNS && in_order(xs) && xs.all({ x => within(x.beat, 0.0, MAX_BEATS) && within(x.value, low, 1.0) })
+}
+
+priv fn valid_wheels(w: Wheels) -> bool { valid_turns(w.bend, -1.0) && valid_turns(w.modulation, 0.0) }
+
+/// Whether a wheel moves somewhere in the list of a note clip.
+pub fn Session.has_wheels(s: Session, id: u32) -> bool {
+    let .Some(i) = clip_index(s.p, id) else { return false }
+    list_index(s.lists, s.p.clips[i].sample) is .Some(k) && !s.lists[k].wheels.is_empty()
+}
+
+/// Replaces how the wheels move in a note clip, in beats from the start of its list. Its copies keep theirs. False for any
+/// other clip, points out of order or range, and beyond `MAX_TURNS`.
+pub fn Session.set_clip_wheels(mut s: Session, id: u32, w: Wheels) -> bool {
+    let .Some(i) = clip_index(s.p, id) else { return false }
+    let .Some(k) = list_index(s.lists, s.p.clips[i].sample) else { return false }
+    if !valid_wheels(w) { return false }
+    if s.lists[k].wheels == w { return true }
+    let before = s.p.clone()
+    s.p.clips[i].sample = add_list(mut s, s.lists[k].notes.clone(), w.clone())
+    finish(mut s, move before)
+}
+
+// The part of a curve that a clip shows, in beats of the song, with a point at both ends.
+priv fn placed_turns(xs: [Point], c: Clip, bpm: f64) -> Vec<Point> {
+    if xs.is_empty() { return [] }
+    let first = Point { beat: c.offset, value: leaving(xs, c.offset) }
+    let last = Point { beat: c.offset + c.dur, value: arriving(xs, c.offset + c.dur) }
+    let out: Vec<Point> = [Point { beat: c.start, value: first.value }]
+    let from = first_after(xs, first.beat)
+    for x in xs[from..] {
+        if x.beat >= last.beat { break }
+        push_turn(mut out, Point { beat: c.beat_at(x.beat - c.offset, bpm), value: x.value })
+    }
+    push_turn(mut out, Point { beat: c.end(bpm), value: last.value })
+    out
+}
+
+/// How the wheels move while a clip plays, in beats of the song. Empty for an audio clip.
+pub fn Session.placed_wheels(s: Session, c: Clip) -> Wheels {
+    let .Some(k) = list_index(s.lists, c.sample) else { return Wheels {} }
+    Wheels { bend: placed_turns(s.lists[k].wheels.bend, c, s.p.bpm), modulation: placed_turns(s.lists[k].wheels.modulation, c, s.p.bpm) }
+}
+
+priv fn turns_in(xs: [Point], c: Clip) -> u64 {
+    // The two ends, and the value that holds until the clip starts.
+    if xs.is_empty() { 0 } else { 3 + first_after(xs, c.offset + c.dur) - first_after(xs, c.offset) }
+}
+
+// Whether a project stays within `MAX_TURNS`, both stored and as placed. A clip without wheels can add a rest for each.
+priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
+    if !lists.any({ x => !x.wheels.is_empty() }) { return true }
+    let used = Vec.filled(lists.len(), false)
+    let placed: u64 = 0
+    for c in p.clips {
+        let .Some(k) = list_index(lists, c.sample) else { continue }
+        used[k] = true
+        let w: view Wheels = lists[k].wheels
+        placed += 4 + turns_in(w.bend, c) + turns_in(w.modulation, c)
+    }
+    for c in p.cells { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } }
+    let stored: u64 = 0
+    for k in 0..lists.len() { if used[k] { stored += lists[k].wheels.size() } }
+    placed <= MAX_TURNS && stored <= MAX_TURNS
+}
+
+// The plan's lanes for the wheels, in beats, without the tracks being recorded. A wheel stays where a clip leaves it until
+// the next clip starts, so the ringing of the last notes keeps its pitch.
+priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow> {
+    let rows: Vec<WheelRow> = []
+    if !lists.any({ x => !x.wheels.is_empty() }) { return rows }
+    for t in 0..p.tracks.len() {
+        let id = p.tracks[t].id
+        if take.covers(id) { continue }
+        let clips = [i for i in 0..p.clips.len() if p.clips[i].track == id && list_index(lists, p.clips[i].sample).is_some()]
+        clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
+        for param in 0..2u64 {
+            let out: Vec<Point> = []
+            let moves = false
+            for i in clips {
+                let c: view Clip = p.clips[i]
+                let .Some(k) = list_index(lists, c.sample) else { continue }
+                let xs = placed_turns(if param == 0 { lists[k].wheels.bend } else { lists[k].wheels.modulation }, c, p.bpm)
+                if xs.is_empty() { xs.push(Point { beat: c.start, value: 0.0 }) } else { moves = true }
+                if out.len() > 0 && out[out.len() - 1].beat < c.start { out.push(Point { beat: c.start, value: out[out.len() - 1].value }) }
+                for x in xs { push_turn(mut out, x) }
+            }
+            if moves { rows.push(WheelRow { track: t, param, points: move out }) }
+        }
+    }
+    rows
+}
+
+priv fn words_of(xs: [Point]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(2 * xs.len())
+    for x in xs { out.push(x.beat); out.push(x.value) }
+    out
+}
+
+priv fn load_wheels(x: SavedList) -> Wheels fails { LoadError } {
+    check(x.bend.len() % 2 == 0 && x.modulation.len() % 2 == 0, "invalid wheel movements")?
+    let w = Wheels { bend: points_in(x.bend), modulation: points_in(x.modulation) }
+    check(valid_wheels(w), "invalid wheel movements")?
+    w
+}
+
+priv fn points_in(words: [f64]) -> Vec<Point> { [Point { beat: words[2 * i], value: words[2 * i + 1] } for i in 0..words.len() / 2] }

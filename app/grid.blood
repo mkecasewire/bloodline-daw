@@ -46,6 +46,8 @@ pub struct GridCell {
     pub progress: f64 = 0.0
     /// It holds notes and not audio.
     pub notes: bool = false
+    /// The plugins of its track are not in its sound yet.
+    pub waits: bool = false
 }
 
 /// One request for the caller. Copy to the same slot means copy to the clipboard.
@@ -356,7 +358,7 @@ priv fn Grid.label(g: Grid) -> str {
         .Empty => "Empty"
         .Missing => "Missing ${cell.name}"
         .Stop => "Stop"
-        .Audio => if cell.notes { "${cell.name}, notes" } else { cell.name.clone() }
+        .Audio => "${cell.name}${if cell.notes { ", notes" } else { "" }}${if cell.waits { ", without its plugins" } else { "" }}"
     }
     let state = match cell.state { .Next => ", Next ${cell.target}. Escape to cancel", .Song => "", _ => ", ${grid_source_text(cell.state)}" }
     let play = if cell.kind is .Audio | .Stop && cell.state != .Next { " Go $name with L." } else { "" }
@@ -546,7 +548,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
     let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
-    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if cell.state is .Song { "" } else { grid_source_text(cell.state) }
+    let state = if next && !cell.target.is_empty() { cell.target.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { "" } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     grid_write(mut v, state, x + 48.0, mid - 1.0, std.f64.min(width, 52.0), if next { LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
     if !handle && !stop {

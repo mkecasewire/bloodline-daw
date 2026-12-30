@@ -134,25 +134,25 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
         }
         block(mut v, 0.0, BAR_H + MAP_H - 1.0, m.w, 1.0, rgb(RULE))
         if m.mixer {
-            if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED)) }
+            if !m.song.project().clips.is_empty() { block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(SIGNAL)) }
             return
         }
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         draw_builtin_drop(mut v, m)
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {
-            block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED))
+            block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(SIGNAL))
         }
         if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && m.playhead() >= c.start && m.playhead() < c.end(m.bpm()) {
             let x = DETAIL_X + std.f64.round((m.playhead() - c.start) * m.detail_zoom(c))
             arrow(mut v, x, end + 10.0)
-            block(mut v, x - 1.0, end + 19.0, 2.0, DETAIL_H - 19.0, rgb(RED))
+            block(mut v, x - 1.0, end + 19.0, 2.0, DETAIL_H - 19.0, rgb(SIGNAL))
         }
         let x = m.x_of(m.playhead())
         if x < 0.0 || x > m.timeline_w() { return }
         let at = TIMELINE_X + std.f64.round(x)
         arrow(mut v, at, RULER_Y + 19.0)
-        block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(RED))
+        block(mut v, at - 1.0, LANES_Y, 2.0, end - LANES_Y, rgb(SIGNAL))
     }
 }
 
@@ -160,7 +160,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
 priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
     for i in 0..9 {
         let half = 5.5 * (1.0 - i.to_f64() / 9.0)
-        block(mut v, x - half, y + i.to_f64(), half * 2.0, 1.0, rgb(RED))
+        block(mut v, x - half, y + i.to_f64(), half * 2.0, 1.0, rgb(SIGNAL))
     }
 }
 
@@ -207,7 +207,10 @@ pub fn status_text(m: Model) -> str {
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
         .Detail { .. } => "Click to set the start marker."
         .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
-        .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time."
+        .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time, or with Ctrl+Alt to slide the sound."
+        .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
+        .Level { clip, point } => m.level_hint(clip, point)
+        .AddLevel { .. } => "Click or drag to add a point to the level line."
         .Lane => "Click to set the start marker. Drag to select time."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom. Right-click to name a part."
         .Part { id } => m.part_hint(id)
@@ -215,8 +218,9 @@ pub fn status_text(m: Model) -> str {
         .LoopEnd { .. } => "Drag to change the length of the loop."
         .File { .. } | .Builtin { .. } if m.launch.open => "Drag it to a cell. Double-click to put it into the selected cell."
         .File { .. } | .Builtin { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
-        .Head { .. } => "Drag to reorder tracks. Double-click for effects and clip, F2 to rename."
+        .Head { .. } => "Drag to reorder tracks. Shift or Ctrl+click selects more. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
+        .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
         .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
@@ -236,9 +240,10 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
-        .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
+        .Slip { .. } | .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
-        .HeadEdge { .. } => 4
+        .Level { .. } | .AddLevel { .. } => 1
+        .HeadEdge { .. } | .NotesEdge => 4
         .Body { .. } | .Lane | .Detail { .. } => 5
         .Ruler | .MapBox => 6
         .Tempo | .Fader { .. } => 7

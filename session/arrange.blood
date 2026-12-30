@@ -63,7 +63,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     let lists: Vec<u32> = []
     for xs in a.notes {
         let .Some(clean) = tidy(xs) else { return take_back(mut s, move before) }
-        lists.push(add_list(mut s, move clean))
+        lists.push(add_list(mut s, move clean, Wheels {}))
     }
     for c in a.note_clips {
         if c.sample.to_u64() >= lists.len() { continue }
@@ -209,7 +209,7 @@ priv fn fitted_lanes(p: Project, track: u32, lanes: Vec<Lane>) -> Vec<Lane> {
         let id = Control { track, target: l.target, param: l.param }
         let .Some(r) = limits_of(p, id) else { continue }
         if l.points.is_empty() || !in_order(l.points) || lane_index(made, id).is_some() { continue }
-        made.push(Lane { target: l.target, param: l.param, points: tidy_points(r, l.points) })
+        made.push(Lane { points: tidy_points(r, l.points), ..l.clone() })
     }
     made
 }
@@ -224,6 +224,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
         id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
+    if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }
     fit_fades(mut made)
     kept.push(move made)
 }

@@ -1,0 +1,112 @@
+/// The wheels of note clips.
+namespace session
+
+priv fn turns(xs: [(f64, f64)]) -> Vec<Point> { [Point { beat: x.0, value: x.1 } for x in xs] }
+
+// Eight beats from beat 4 with a bend that rises over the whole list and modulation that jumps at beat 2.
+priv fn bent() -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    assert s.set_instrument(track, catalog.SYNTH).is_some()
+    let id = s.add_note_clip(track, "bent", 4.0, 8.0, scale()) ?? 0
+    assert s.set_clip_wheels(id, Wheels { bend: turns([(0.0, 0.0), (8.0, 1.0)]), modulation: turns([(0.0, 0.0), (2.0, 0.0), (2.0, 0.5)]) })
+    (s, id)
+}
+
+// The lane the plan sends for a wheel, as `beat=value`.
+priv fn heard_wheel(s: Session, param: f64) -> str {
+    let w = read_words(s, 0.0)
+    let (lanes, points) = (w[17].to_u64(), w[18].to_u64())
+    let row = w.len() - 10 * w[19].to_u64() - 2 * points - 4 * lanes
+    let at = row + 4 * lanes
+    for i in 0..lanes {
+        let l = w[row + 4 * i..row + 4 * i + 4]
+        if l[0] == 3.0 && l[2] == param {
+            return std.text.join(["${(seconds_to_beats(w[at + 2 * k], w[1]) * 1000.0).round() / 1000.0}=${(w[at + 2 * k + 1] * 1000.0).round() / 1000.0}" for k in 0..l[3].to_u64()], " ")
+        }
+        at += 2 * l[3].to_u64()
+    }
+    ""
+}
+
+test "the wheels go with a clip that is cut in the middle of a bend, moved, copied and repeated" {
+    let (s, id) = bent()
+    assert heard_wheel(s, 0.0) == "4.0=0.0 12.0=1.0" && heard_wheel(s, 1.0) == "4.0=0.0 6.0=0.0 6.0=0.5 12.0=0.5"
+    let made = s.split(id, 8.0)
+    assert made.is_some() && s.project().clips.len() == 2
+    // Both halves meet at half the bend.
+    assert heard_wheel(s, 0.0) == "4.0=0.0 8.0=0.5 8.0=0.5 12.0=1.0"
+    let second = [c.id for c in s.project().clips if c.start == 8.0][0]
+    s.move_clips([second], 4.0, 0)
+    // The first half stays where it ends until the other one starts.
+    assert heard_wheel(s, 0.0) == "4.0=0.0 8.0=0.5 12.0=0.5 12.0=0.5 16.0=1.0"
+    let .Some(copy) = s.copy_selection([second]) else { assert false; return }
+    let (pasted, _) = s.paste(copy, .None, 20.0)
+    assert pasted.len() == 1 && s.has_wheels(pasted[0])
+    // Without wheels, a clip brings them back to rest. Its copy keeps them.
+    assert s.set_clip_wheels(second, Wheels {}) && !s.has_wheels(second) && s.has_wheels(pasted[0])
+    assert heard_wheel(s, 0.0) == "4.0=0.0 8.0=0.5 12.0=0.5 12.0=0.0 20.0=0.0 20.0=0.5 24.0=1.0"
+    assert s.undo() && s.has_wheels(second)
+    // New notes leave the wheels alone.
+    assert s.set_clip_notes(second, tune([(5.0, 1.0, 70)])) && s.has_wheels(second)
+    assert s.set_bpm(60.0) && heard_wheel(s, 0.0).starts_with("4.0=0.0 8.0=0.5")
+}
+
+test "wheels stay with a clip that goes through a cell, and the cell sends none to the song" {
+    let (s, id) = bent()
+    let track = s.project().tracks[0].id
+    let row = s.add_row("Verse") ?? 0
+    let cell = s.set_cell_clip(row, track, id) ?? 0
+    assert s.delete_clips([id]) && read_words(s, 0.0)[17] == 0.0
+    assert s.set_clip_notes(cell, tune([(1.0, 1.0, 70)]))
+    let file = s.save()
+    assert load_reason(mut s, file) == ""
+    let back = s.add_cell_clip(row, track, track, 4.0) ?? 0
+    assert s.clear_cell(row, track) && s.has_wheels(back) && heard_wheel(s, 0.0) == "4.0=0.0 12.0=1.0"
+}
+
+test "wheels come back from a file, one without them still opens, and damaged ones are refused" {
+    let (s, id) = bent()
+    let file = s.save()
+    let other = Session.new()
+    assert load_reason(mut other, file) == ""
+    assert other.has_wheels(id) && other.save() == file && heard_wheel(other, 0.0) == heard_wheel(s, 0.0)
+    assert file.contains("\"bend\":[0.0,0.0,8.0,1.0]")
+    for bad in ["[0.0,0.0,8.0]", "[0.0,0.0,8.0,1.5]", "[8.0,0.0,0.0,1.0]", "[-1.0,0.0]", "[1.0e9,0.0]"] {
+        assert load_reason(mut other, file.replace("\"bend\":[0.0,0.0,8.0,1.0]", "\"bend\":$bad")) == "invalid wheel movements"
+    }
+    assert other.save() == file
+    // A project without wheels saves nothing for them, and an older one opens.
+    assert s.set_clip_wheels(id, Wheels {})
+    let plain = s.save()
+    assert !plain.contains("\"bend\"") && !plain.contains("\"modulation\"")
+    assert load_reason(mut other, plain.replace("\"version\":21", "\"version\":10")) == ""
+    assert !other.has_wheels(id)
+}
+
+test "positions become a thin curve with steps, and hostile ones are refused" {
+    assert wheel_curve([]).is_empty() && wheel_curve(turns([(0.0, 0.0), (3.0, 0.0)])).is_empty()
+    // The last position before the start holds from there.
+    assert wheel_curve(turns([(-5.0, 1.0), (-1.0, 0.5)])) == turns([(0.0, 0.5)])
+    // A wheel that rests stays there until it moves again.
+    assert wheel_curve(turns([(1.0, 0.5), (4.0, 0.0)])) == turns([(0.0, 0.0), (1.0, 0.0), (1.0, 0.5), (4.0, 0.5), (4.0, 0.0)])
+    // A thousand positions on a line are one line.
+    let sweep = wheel_curve([Point { beat: i.to_f64() / 500.0, value: i.to_f64() / 1000.0 } for i in 0..1001u64])
+    assert sweep.len() <= 3 && sweep[sweep.len() - 1] == Point { beat: 2.0, value: 1.0 }
+    let (s, id) = bent()
+    let before = s.save()
+    for bad in [std.f64.NAN, std.f64.INFINITY, 1.01, -1.01] {
+        assert !s.set_clip_wheels(id, Wheels { bend: turns([(0.0, bad)]) }) && !s.set_clip_wheels(id, Wheels { modulation: turns([(0.0, bad)]) })
+    }
+    assert !s.set_clip_wheels(id, Wheels { bend: turns([(1.0, 0.0), (0.0, 1.0)]) }) && !s.set_clip_wheels(99, Wheels {})
+    let many = [Point { beat: i.to_f64() / 100.0, value: (i % 2).to_f64() } for i in 0..MAX_TURNS + 1]
+    assert !s.set_clip_wheels(id, Wheels { bend: many }) && s.save() == before
+}
+
+test "a track being recorded sends no wheels" {
+    let (s, _) = bent()
+    let keys = s.project().tracks[0].id
+    assert s.begin_takes(0, keys, 0.0) && heard_wheel(s, 0.0) == ""
+    let made = s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: tune([(0.0, 1.0, 60)]), wheels: Wheels { bend: turns([(0.0, 0.5)]) } })
+    assert made.len() == 1 && s.has_wheels(made[0]) && s.undo() && s.project().clips.len() == 1
+}

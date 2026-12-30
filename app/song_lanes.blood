@@ -94,6 +94,7 @@ pub fn Model.heard(m: Model, x: session.Device) -> session.Device {
 
 priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
     if of.target == 0 { return if of.param == session.PAN { .Pan } else { .Gain } }
+    if m.song.device(of.target) is .Some(x) && x.plugin.is_some() { return .Plugin }
     if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
 }
 
@@ -108,7 +109,7 @@ priv fn lane_devices(m: Model, track: u32) -> Vec<session.Device> {
 // A device by name, with its place in front where the track has several of the kind.
 priv fn device_label(all: Vec<session.Device>, i: u64) -> str {
     let name = device_name(all[i])
-    if all.count({ x => x.kind == all[i].kind }) > 1 { "${i + 1} $name" } else { name }
+    if all.count({ x => x.kind == all[i].kind && device_name(x) == name }) > 1 { "${i + 1} $name" } else { name }
 }
 
 // The group and the name of a control, as in the menu of a lane.
@@ -116,6 +117,7 @@ priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if of.target == 0 { return (if of.track == 0 { "Main" } else { "Track" }, if of.param == session.PAN { "Pan" } else { "Volume" }) }
     let all = lane_devices(m, of.track)
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
+        if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
         return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
     }
     if m.song.track(of.track) is .Some(t) {
@@ -133,7 +135,7 @@ priv fn knob_name(m: Model, of: session.Control) -> str {
 priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
-    for x in lane_devices(m, track) { for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
 }
@@ -313,7 +315,8 @@ pub fn Model.sync_autos(mut m: Model) {
             if o.gone && !xs.is_empty() { o.gone = false; o.shown = true }
             o.auto.name = knob_name(m, o.of)
             o.auto.knob = lane_knob(m, o.of)
-            o.auto.base = m.song.control_value(o.of) ?? 0.0
+            o.auto.base = m.song.control_value(o.of) ?? m.plugin_value(o.of) ?? 0.5
+            o.auto.texts = if o.auto.knob is .Plugin { m.setting_texts(o.of) } else { [] }
             o.auto.colour = if m.song.track(o.of.track) is .Some(t) { t.colour } else { 9 }
             // Showing drops the selection and a drag, so changes elsewhere in the project must not.
             if !o.auto.shows(xs) { let _ = o.auto.show(xs) }
@@ -323,6 +326,12 @@ pub fn Model.sync_autos(mut m: Model) {
         m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
     }
     m.autos.open = move open
+}
+
+/// Shows new names and texts on the lanes.
+pub fn Model.relabel_lanes(mut m: Model) {
+    m.autos.seen = 0
+    m.stale = true
 }
 
 /// The lane that the pointer is on or that is being dragged, for the status bar and the mouse cursor.

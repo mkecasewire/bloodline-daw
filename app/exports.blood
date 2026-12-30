@@ -310,6 +310,18 @@ pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
     s.model.set_storage(used, room, kept)
 }
 
+/// Shows the interface in a theme: 0 light, 1 dark, 2 high contrast. `wanted` is the user's choice, one of those or 3 for
+/// the computer's, and `percent` the size of the interface; both are only shown in the preferences. False changes nothing.
+@export("app_appearance")
+pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let look: Theme = match theme { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return false }
+    if !s.model.set_appearance(wanted, percent) { return false }
+    s.repaint = Repaint.of(look)
+    true
+}
+
 /// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
 /// 4 ready, 5 looking for plugins. See `set_companion` for `text`. False changes nothing.
 @export("app_companion")
@@ -389,7 +401,10 @@ pub fn app_clip_source(handle: u64, clip: u32, mut out: [f64]) -> u32 {
 pub fn app_clip_replace(handle: u64, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if s.model.drag.is_some() || !s.model.song.replace_audio(clip, sample, offset_s, dur_s) { return false }
+    if s.model.drag.is_some() { return false }
+    let done = if s.model.menu is .Beats { place_straight(mut s.model, clip, sample, offset_s, dur_s) }
+        else { take_result(mut s.model, clip, sample, offset_s, dur_s) }
+    if !done { return false }
     close_tool(mut s.model)
     s.model.prune()
     s.model.preview.clip = 0

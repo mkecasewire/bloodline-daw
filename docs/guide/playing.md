@@ -31,17 +31,40 @@ semitones. Return it to the centre to play in tune. Raise the modulation wheel f
 At the top it moves the pitch half a semitone either way, five times a second.
 
 Both wheels affect the notes you play on the selected track, including the computer keys.
-Written notes keep their pitch. If you play the same key as a written note, the most recent
+Notes that are already in the song keep their own bends. If you play the same key as a written note, the most recent
 attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
 that pad. It does not select another pad.
 
 Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
-the wheels it controls. Bloodline does not save wheel movements in a note clip.
+the wheels it controls. When you record, both wheels
+are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
+the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
+**Remove bends and modulation**. They can't be drawn or changed by hand yet.
+
+The sustain pedal needs no curve: a recorded note is as long as you heard it.
+
+## Choosing an instrument
+
+Bloodline includes **Strings** (plucked strings, struck bars and electric piano, chosen with **Model**)
+and **Granular** (turns a recording into a cloud of grains). **Granular** needs an audio file on the
+left side of the **Instrument** tab and stays silent until one is assigned.
+
+## Play a VST3 instrument
+
+Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
+sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
+effect on the track adds a little more.
+
+- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
+  left out while you play, and come back when you start the song again.
+- The pitch and modulation wheels don't reach VST3 instruments yet. The sustain pedal works.
 
 ## If you hear nothing
 
-- Look at the panel. It says when the track is muted or has no instrument.
+- Look at the panel. It says when the track is muted, has no instrument, or is a **Sampler** or
+  **Granular** track without a recording yet.
 - If another track has **S** on, only that one is heard.
+- For a VST3 instrument, check that the Bloodline Companion app is open.
 
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
 that Bloodline can't remove.
