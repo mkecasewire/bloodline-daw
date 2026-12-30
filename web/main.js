@@ -367,6 +367,8 @@ function sendHostState(save = saveState) {
   ui.wake()
 }
 
+// Without this, the right button would leave the keyboard here, where no shortcut reaches the app.
+document.getElementById('dismiss').addEventListener('mousedown', (event) => event.preventDefault())
 document.getElementById('dismiss').addEventListener('click', () => {
   lines.clear()
   updateNotice('')
