@@ -1,26 +1,41 @@
-# Export a mix
+# Export a mix or MIDI file
 
-[First song and guide index](README.md) · [Mixing](mixing.md) · [Saving and backups](storage.md)
+[Your first song](README.md) · [Mixing](mixing.md) · [Finish for release](finish.md)
 
-1. Check **M** (mute) and **S** (solo) on each track. Soloing one track leaves the others
-   out of the mix.
-2. Click **Export WAV** at the top right. In a narrow window, click the project name at the
-   top left and choose **Export WAV**.
-3. Check your downloads for **Bloodline mix.wav**. Give it a name you'll recognise
-   and play it back before closing the song.
+## Make a WAV to play anywhere
 
-You get one stereo, 24-bit WAV. Its sample rate (how often the sound is measured)
-matches the kHz reading beside **Sound on** at the bottom right. The mix runs from
-the beginning of bar 1 to the end of the last clip, including any silence at the start.
-Selecting a clip or turning on the loop won't shorten it. The metronome stays out of the mix.
+1. Check **M** for mute and **S** for solo on each track. Clear any solos you no longer want.
+2. Click **Export WAV** at the top right. In a narrow window, click the project name at the top left and choose **Export WAV**.
+3. Find **Bloodline mix.wav** in your downloads. Give it a name you recognise and listen to it before closing the song.
 
-If the mix is too loud, Bloodline turns down the whole export to prevent distortion and
-tells you by how much. If a file is missing, its clips will be silent. Check for warnings
-even if the download succeeded. Click **Dismiss** after reading them so you can tell
-which warnings belong to the next export.
+The file is stereo, 24-bit, at the sample rate used for playback. It starts at bar 1,
+including any silence you left there. Bloodline removes the extra delay that effects
+add at the start. The mix runs to the end of the arrangement and lets
+effects ring out. Selecting clips or turning on the loop does not shorten the file.
+The metronome stays out of the mix.
 
-## Keep the parts separate
+Bloodline turns down the whole export if the peak would distort. A message tells you
+by how much. Missing recordings are silent, so check warnings even if the download
+succeeded. For more control over loudness, choose **Finish for release…**.
 
-Make sure the part you want is unmuted. Solo just that track, export it
-and rename each download. Leave all the clips in place so the files line up from bar 1.
-Turn off **S** before soloing the next track. Click **Clear solo** when you're done.
+## Keep parts separate
+
+For separate WAVs, solo the track you want and export. Rename the download.
+Clear the solo before choosing another track. Leave the clips in place so the files
+line up at bar 1. To keep editable tracks together, [send a tracks file](sharing.md).
+To keep the entire project, [save a copy](storage.md).
+
+## Take notes to another program
+
+Choose **Export MIDI** from the menu for what you want to keep.
+
+| Open this menu | What you get |
+| --- | --- |
+| Project name | **Bloodline song.mid** with the song's note parts |
+| Arrow by a track with notes | **Bloodline track.mid** with one track at its place in the song |
+| Right-click selected note clips | **Bloodline clips.mid** with the selection starting at the beginning of the file |
+
+MIDI carries notes, their timing and how hard they play. It includes the tempo and meter.
+It does not contain recordings, instrument sounds or effects. Muting a track does not
+remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
+tracks can share a channel and overlapping notes of the same pitch may be shortened.

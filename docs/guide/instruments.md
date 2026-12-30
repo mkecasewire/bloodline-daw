@@ -1,0 +1,87 @@
+# Choose an instrument
+
+[First song and guide index](README.md) · [Writing notes](notes.md) · [Mixing](mixing.md)
+
+An ordinary track can have one instrument. It plays the track’s notes.
+Recordings on the same track pass through the same effects. Groups, returns
+and Main mix other tracks and can’t play instruments.
+
+## Pick a sound
+
+1. Press **Alt+Shift+T** for a new instrument track. For an existing track,
+   choose **Instrument** in its track menu, or click **FX** then **Instrument**.
+   The little keys beside **FX** reopen an existing instrument.
+2. Choose a kind of instrument. If one is already there, click its name to switch.
+   **Replace instrument** discards the old settings and file assignments.
+   **Cancel** keeps them.
+3. Click the sound name to see the presets. In a long list use **Earlier sounds**
+   and **More sounds**. **Previous** and **Next** step through the sounds.
+4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
+   Click **On** to silence it and **Off** to bring it back.
+
+Drag a slider, or double-click its value, type and press **Enter**. You can also
+use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
+for smaller steps. **Earlier** and **More** show other settings.
+
+**Modified** means the settings no longer match a preset. Choose **Replace sound**
+to discard those edits when switching presets. **Undo** takes back a whole
+preset change or drag.
+
+**Remove instrument** leaves the notes and effects in place. The notes stay
+silent until you choose an instrument again.
+
+## Synths and keyboards
+
+- **Synth** mixes two oscillators and noise. Choose **Saw**, **Pulse**, **Triangle**
+  or **Sine** for each oscillator. Pulse width only affects a pulse wave.
+  Lower **Cutoff** for a darker sound. The filter envelope changes the tone
+  over time. The amplitude envelope changes the loudness.
+- **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
+  and **Stack** change which operators alter the pitch of others. **Additive**
+  mixes the four directly. Try changing one operator’s ratio for a different tone.
+- **Wavetable** moves through a set of wave shapes. Try a preset, then change
+  the position in a table or the mix between the two oscillators.
+- **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
+  **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
+  means slow and **On** means fast. **Spin time** sets how long the change
+  takes. Try **Soft reed** and **Spinning brass**.
+- **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
+  a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
+  a pulse. Compare **Felt hammers** and **Bell attack**.
+
+## Play a recording
+
+**Sampler** plays one recording at different pitches. Drag a file from
+**Project audio** to the waveform or click **Choose file**. **Import audio**
+adds a file to the project. **Previous files** and **More files** page through
+a long list. Choose a recording to assign it.
+
+- Set **Root** to the key that should play at the original pitch.
+  Type a note such as `C4` or its MIDI number, `60`.
+- Drag **Start** and **End** on the waveform. With **Loop** on, the sound
+  repeats from the loop point. Move the loop handle to change what repeats.
+  Loop edits take effect on the next note. With a handle selected, use the
+  left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- Try **Natural** for a quick attack or **Slow swell** for a gradual start.
+
+**Replace** lets you pick another recording. **Clear assignment** disconnects
+it from the instrument. **Reveal file** finds it in the project list.
+These actions leave the original recording intact. If the file is missing,
+use **Replace** to choose an available one.
+
+## Build a drum kit
+
+**Drum machine** has 16 pads on MIDI keys 36 to 51. Choose a pad to edit it.
+Pick **Kick**, **Snare**, **Hat**, **Clap**, **Tom** or **Cymbal** as the source
+for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
+
+Choose a pad and layer, then assign a recording as for the sampler.
+This sets the source to **Sample**. A drop on another pad fills its first
+layer. A drop on the current pad fills the selected layer. You can also
+drop directly on a layer number.
+
+Each pad can use up to eight layers. Fill every layer in use to avoid silent hits.
+Normally harder hits choose higher layers. Turn on **Round robin** to cycle
+through them instead. Give two pads the same nonzero **Choke group** to let
+one hit cut off the other, as with a closed and open hi-hat.
+**Cut previous** stops an earlier hit on the same pad.

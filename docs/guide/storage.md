@@ -2,27 +2,42 @@
 
 [First song and guide index](README.md) · [Files and formats](files.md) · [Export a mix](export.md)
 
-**Bloodline keeps one project in this browser. Clearing site data can erase the song
-and its audio.** Return to the same address in the same browser profile to pick up
-where you left off.
+**Save a copy before you start another song.** Bloodline keeps one current project
+in this browser. To come back to it, open the same address in the same browser profile.
 
-Bloodline saves as you edit. Wait for **Saving** to change to **Saved** beside the
-project name before closing the tab. Widen the window if the status is hidden.
-If you see **Not saved** or an audio file warning, keep the tab open and
-export the mix while you can. Work in just one tab. If a second tab warns that
-changes won't be saved there, return to the first one.
+## Keep an editable copy
 
-Click the gear at the top right to open **Preferences**, then **Files**, to see how much space
-is used and to ask the browser not to clear it.
+1. Open the project menu at the top left. Choose **Rename** to give the song a name.
+   Press **Enter**. Renaming alone does not make a copy.
+2. Choose **Save a copy** or press **Ctrl+S**. Wait for the `.bloodline` download.
+   Keep it somewhere safe. Each download captures the song as it was when you saved it.
+3. To work on that copy, choose **Open file** or press **Ctrl+O**. Pick the file.
+   If Bloodline asks to replace the current song, choose **Cancel** to back it up first.
+   Choose **Open file** to go ahead.
 
-## Keep a copy outside the browser
+The file keeps the arrangement, instruments, notes, mixer settings and the audio
+the project uses. It leaves out unused recordings in **Project audio**. Keep the
+originals too. Check for a warning about missing audio after saving or opening.
+A missing recording cannot be included in the download.
 
-There's no download for the editable project yet. Keep the original recordings in a
-folder with your exported WAV. Take a screenshot of the arrangement and tempo. For
-more flexibility, export each track separately too. You can import those recordings
-again, but the individual cuts, fades and mixer settings can't be edited separately.
+**Open file** replaces the song. To bring in just a few tracks, see
+[Swapping tracks](sharing.md). **New project** and **Load the demo song** also
+replace the current song. Undo cannot bring it back. If there are no tracks left,
+Bloodline can clear the remaining audio without asking.
 
-**New project** and **Load the demo song** replace the current song. You can't undo
-that. With no tracks left, **New project** can clear **Project audio** without asking.
-If a warning appears, choose **Cancel** to keep working. Renaming the project
-only changes its name.
+## Check the browser save
+
+Bloodline saves as you edit. Look beside the project name for **Saving**, then
+**Saved**. Widen the window if needed. This status covers the browser copy.
+To update your backup after more edits, choose **Save a copy** again.
+
+- If you see **Not saved**, keep the page open. Save a copy and [export the mix](export.md)
+  while you can.
+- If Bloodline says another tab is open, work in the original tab. Changes in the
+  second tab will not be saved there.
+- Open **Preferences** from the project menu or the gear. Click **Files** to check
+  the storage space the browser reports. If available, click **Ask the browser to keep them**
+  to request protection when space runs low. The browser can refuse.
+
+Clearing site data can erase both the song and its recordings, even after the
+browser agrees to keep them.

@@ -1,68 +1,103 @@
 # Writing notes
 
-[First song and guide index](README.md) · [The arrangement](arrangement.md) · [Shortcuts](shortcuts.md)
+[First song and guide index](README.md) · [Play an instrument](playing.md) · [Shortcuts](shortcuts.md)
 
-A **note clip** holds notes instead of a recording. The instrument of its track plays them.
+A **note clip** holds notes. Its track's instrument makes the sound. Draw notes on the
+grid or import a MIDI file. Playing the computer keys alone doesn't write notes.
 
-## Add an instrument track
+## Make your first clip
 
-1. Below the tracks on the right, choose **Instrument track**, or press **Alt+Shift+T**. The track
-   starts with a synth, and its sounds open at the bottom.
-2. Pick another sound or another kind of instrument there. The small keys beside **FX** on the
-   track open this panel again.
-3. **Double-click** an empty place on the track to write notes. The new clip is one bar long.
+1. Choose **Instrument track** below the tracks on the right, or press **Alt+Shift+T**.
+   A synth opens at the bottom. [Pick a sound](instruments.md) or keep the one you have.
+2. Double-click an empty spot on the track. The clip starts at the beginning of
+   that bar or just after a clip in the way. It lasts one bar or stops at the next clip.
+3. With **Draw** on, click in the grid to add a note. Drag to the right for a longer
+   note. Higher notes are further up. Later notes are further right.
+4. Press **Space** to listen. You can keep drawing during playback.
 
-## Make a note clip
+To start on a particular beat, right-click an empty spot and choose **New note clip**.
+An audio track gets a synth if it needs one. Below the last track this adds a track
+too. Groups and returns can't hold clips.
 
-On an instrument track, double-click an empty place. On any track:
-
-1. Right-click an empty place on a track and choose **New note clip**. The clip starts there and
-   lasts one bar. For another length, drag across the time you want first, then right-click it.
-2. The notes open below the tracks with **Draw** switched on. Click to add a note, or drag to
-   draw a longer one. Higher notes are further up, and later notes further right.
-3. Press **Space** to listen. You can keep drawing while the song plays.
-
-A track without an instrument gets a synth with a plain sound. Below the last track, **New note
-clip** makes a new track too. A clip over selected time replaces what was there on that track.
+For a different length, drag across the time you want, then right-click inside it
+and choose **New note clip**. This replaces anything in that stretch of the first
+selected track. **Ctrl+Z** undoes the change.
 
 ## Change notes
 
-| To do this | Do that |
+| To do this | Try this |
 | --- | --- |
-| Move a note | Drag it. Up and down changes the pitch. |
-| Make it longer or shorter | Drag its right end. |
-| Copy it | Hold **Ctrl** and drag it, or see Copy and paste below. |
-| Make it louder or softer | Drag its column in the **Velocity** strip up or down. |
-| Remove it | Click it with **Select** on and press **Delete**. |
-| Select several | Choose **Select** and drag a box around them, or **Shift+click** each one. |
-| Type exact values | Select a note and click **Pitch**, **Start**, **Length** or **Velocity** on the left. |
+| Select notes | Click a note. Hold Shift to add or remove notes. With **Select** on, drag a box around them. |
+| Add a note with Select on | Double-click an empty spot inside the clip. |
+| Move notes | Drag a selected note. Hold Ctrl as you start dragging to make a copy. |
+| Change length | Drag the right end of a note. |
+| Play harder or softer | Drag a column up or down in the **Velocity** strip. |
+| Remove notes | Select them and press Delete or Backspace. |
+| See more | Use **Zoom +** and **Zoom −**. Scroll with the wheel, use Shift+wheel to move sideways or Ctrl+wheel to zoom. |
 
-Notes snap to the grid shown beside **Draw**. Hold **Alt** to ignore it. **Quantise** pulls
-notes that are off the grid towards it, and shows the result before you choose **Apply**.
-Switch on **Scale** to keep new notes in the key you choose.
+Drag beyond the edge to scroll as you work. Playback cuts a note short if it
+reaches the clip boundary or another note of the same pitch.
 
-Drag past the edge of the grid to reach what is out of view: the grid scrolls along.
+## Enter exact values
 
-## Copy and paste
+Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to
+cancel. Double-clicking a note opens **Pitch**.
 
-1. Select the notes and press **Ctrl+C**, or **Ctrl+X** to cut them.
-2. To paste into another note clip, click the name strip of that clip above.
-3. Click the ruler over the notes where the first one should go, then press **Ctrl+V**.
+| Field | What to type |
+| --- | --- |
+| Pitch | A note name with its octave, such as `F#3`. The range is C-1 to G9. |
+| Start | Bar, beat and sixteenth in the song. `2.1.1` starts bar 2. |
+| Length | Bars, beats and sixteenths. `0.1.0` lasts one beat. |
+| Velocity | A number from 1 to 127. Higher means a harder strike. |
 
-While the song plays, notes arrive at the playhead instead. If the dashed start marker is not in
-view, they arrive at the left of the grid. Notes that would start after the end of the clip are left
-out.
+With several notes selected, changing pitch or start moves them together.
+Typing a length or velocity gives them all that value.
 
-## See several clips at once
+## Set the timing and key
 
-**Shift+click** the name strips of several note clips. The notes of one can be changed; those of the
-others are pale. Choose the clip to change under **Clips in view**.
+Open the grid menu beside **Draw**. Choose quarters, eighths, sixteenths or
+thirty-seconds. The two **triplet** choices divide a beat into three or six parts.
+Choose **Off** to work freely, or hold **Alt** to ignore the grid during a drag.
 
-**+ New note clip** adds a clip on the same track, at the start marker.
+**Quantise** moves the starts of selected notes towards the grid. With nothing
+selected it works on the whole clip. Pick a grid first. Preview **50%**, **75%**
+or **100%**. At 100% the starts land on the lines. Check whether any notes
+would merge. Choose **Apply** to keep the result or **Cancel** to go back.
 
-## Close and open it again
+Open **C major** to choose a root on the left or a scale on the right. Reopen
+the menu to change the other one. Either choice turns on **Scale**. Notes you
+draw or move up and down follow that scale. Existing notes keep their pitches
+until you move them. Click **Scale** again to turn it off.
 
-Press **Esc** or choose **Close**. To open the notes again, double-click the clip, or select it
-and press **Enter**. **Undo** takes back one change at a time.
+## Copy between clips
 
-Each clip has its own notes: changing a copy leaves the original alone.
+1. Select notes and press **Ctrl+C** to copy or **Ctrl+X** to cut.
+2. Click another note clip's name strip. Click the ruler over the notes to set the
+   start marker where the first copied note should go.
+3. Press **Ctrl+V**. During playback the paste follows the playhead instead.
+
+If that point is outside the clip or out of view, the paste starts at the first grid
+line in view. Pasting replaces notes of the same pitch at the same start. Notes
+that would start past the end stay out. Editing a copied clip leaves the original alone.
+
+## Compare clips and switch panels
+
+Shift+click several note clips' name strips. Press **Enter** or right-click and choose
+**Edit notes**. Under **Clips in view**, choose the clip to edit. The other notes
+appear faintly. Use **more clips** to cycle through a long list.
+
+**+ New note clip** starts a clip at the marker if there's room. You can also
+right-click a track name and choose **New note clip** there.
+
+Use **Clip** for clip details, **Instrument** for the sound and **Effects** for
+the effect chain. **Notes** takes you back to the grid. **Close** or **Esc**
+closes the editor. Double-click the clip to open it again.
+
+## Work with MIDI files
+
+Choose **Import MIDI** in the project menu to place notes at the start marker,
+or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
+its own track at about −6 dB. Double-click a clip to edit the notes.
+
+To [export MIDI](export.md), choose **Export MIDI** in the project menu for
+the whole song, or right-click a track name or selected note clips for just that part.
