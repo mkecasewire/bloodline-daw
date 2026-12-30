@@ -1,0 +1,61 @@
+namespace engine;
+
+priv fn demo(index: u32, bpm: f32, rate: f32) -> (Vec<f32>, Vec<f32>) {
+    let n = demo_frames(index, bpm, rate)
+    let left: Vec<f32> = Vec.filled(n, 0.0)
+    let right: Vec<f32> = Vec.filled(n, 0.0)
+    render_demo(index, bpm, mut left, mut right)
+    (left, right)
+}
+
+test "demo loops last whole bars" {
+    let cases = [
+        (0u32, 120.0f32, 48_000.0f32, 192_000u32), (1, 120.0, 48_000.0, 384_000), (2, 120.0, 44_100.0, 352_800),
+        (3, 97.0, 48_000.0, 475_052), (4, 120.0, 48_000.0, 0), (0, 0.0, 48_000.0, 0), (0, std.f32.NAN, 48_000.0, 0),
+        (0, 120.0, 1.0, 0), (0, 1.0e30, 48_000.0, 0),
+    ]
+    let short: [f32; 2] = [5.0; 2]
+    let more: [f32; 2] = [5.0; 2]
+    for c in cases {
+        let (index, bpm, rate, frames) = c
+        assert bl_demo_sample(index, bpm, rate, mut short, mut more) == frames
+    }
+    assert short == [5.0; 2]
+    let left: Vec<f32> = Vec.filled(16_000, 0.0)
+    let right: Vec<f32> = Vec.filled(16_000, 0.0)
+    assert bl_demo_sample(0, 240.0, 16_000.0, mut left, mut right) == 32_000
+    assert silent(left)
+    left = Vec.filled(32_000, 0.0)
+    right = Vec.filled(32_000, 0.0)
+    assert bl_demo_sample(0, 240.0, 16_000.0, mut left, mut right) == 32_000
+    assert !silent(left)
+}
+
+test "demo loops are clean, level and seamless" {
+    let mix: Vec<f32> = []
+    for index in 0..4u32 {
+        let (l, r) = demo(index, 120.0, 48_000.0)
+        for side in [l.view_of(), r.view_of()] {
+            assert !side.any({ x => !std.f32.is_finite(x) })
+            let m = audio.measure_chunk(side)
+            assert m.mean.abs() < 0.0001
+            assert m.peak <= 0.3551
+            assert m.level_db > -40.0
+        }
+        assert near(std.num.max(audio.measure_chunk(l).peak, audio.measure_chunk(r).peak), DEMO_PEAK)
+        // The step across the seam is no larger than the steps inside the loop.
+        assert (l[0] - l[l.len() - 1]).abs() <= largest_step(l)
+        while mix.len() < 384_000 { mix.push(0.0) }
+        for i in 0..mix.len() { mix[i] += l[i % l.len()] }
+    }
+    assert audio.measure_chunk(mix).peak < 1.0
+}
+
+test "demo loops resample to other rates as a cycle" {
+    let (at_48, _) = demo(2, 125.0, 48_000.0)
+    let (at_44, _) = demo(2, 125.0, 44_100.0)
+    let a = audio.measure_chunk(at_48)
+    let b = audio.measure_chunk(at_44)
+    assert (a.rms - b.rms).abs() < 0.002
+    assert (at_44[0] - at_44[at_44.len() - 1]).abs() <= largest_step(at_44)
+}

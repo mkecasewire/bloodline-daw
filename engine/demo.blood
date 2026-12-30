@@ -1,0 +1,150 @@
+/// The demo song's loops, synthesised with the `audio` package: A minor, 4/4, Am F C G.
+namespace engine;
+
+priv const DEMO_PEAK: f32 = 0.355
+priv const BEATS_PER_BAR: u32 = 4
+
+/// Scale degree and octave of each bar's bass root.
+priv const ROOTS: [(i32, i32); 4] = [(1, 1), (6, 0), (3, 1), (7, 0)]
+
+priv fn demo_bars(index: u32) -> u32 {
+    if index == 0 { 2 } else if index <= 3 { 4 } else { 0 }
+}
+
+/// Frames in a loop: a whole number of bars, or 0 for an unknown loop, tempo or rate.
+priv fn demo_frames(index: u32, bpm: f32, rate: f32) -> u64 {
+    if !(bpm >= 20.0 && bpm <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return 0 }
+    let beats = demo_bars(index) * BEATS_PER_BAR
+    (beats.to_f64() * 60.0 / bpm.to_f64() * rate.to_f64() + 0.5).to_u64()
+}
+
+/// Fills `left` and `right`, which are both exactly the loop's length.
+priv fn render_demo(index: u32, bpm: f32, mut left: [f32], mut right: [f32]) {
+    let grid = audio.BeatGrid.new(bpm.to_f64())
+    let bars = demo_bars(index)
+    let song = audio.Score.new(
+        audio.Groove.mpc(bpm.to_f64(), 56.0),
+        audio.Key.minor(9),
+        // One more bar rings out and is folded back onto the start.
+        grid.bars_ns(bars + 1),
+    )
+    if index == 0 {
+        drums(mut song)
+    } else if index == 1 {
+        bass(mut song)
+    } else if index == 2 {
+        chords(mut song, grid)
+    } else {
+        lead(mut song)
+    }
+    let raw = song.bounce_raw(audio.KitBank.empty())
+    let n = audio.ns_to_frame(grid.bars_ns(bars), audio.SR)
+    fold(raw.samples, n, mut left, mut right)
+    level(mut left, mut right)
+}
+
+priv fn drums(mut song: audio.Score) {
+    let kit = audio.Rack.braun_kit().tight(0.1).room(0.3).punch(0.45)
+    song.drums(kit, .Kick, 1, 1, "x..x..x...x.....", "9..5..8...7.....")
+    song.drums(kit, .Kick, 2, 2, "x..x..x...x..x..", "9..5..8...7..5..")
+    song.drums(kit, .Clap, 1, 2, "....x.......x...", "....8.......8...")
+    song.drums(kit, .ClosedHat, 1, 1, "x.xxx.x.x.xxx.x.", "6.326.4.6.326.4.")
+    song.drums(kit, .ClosedHat, 2, 2, "x.xxx.x.x.xxx...", "6.326.4.6.326...")
+    song.drums(kit, .OpenHat, 2, 2, "..............x.", "..............5.")
+    song.drums(kit, .Rim, 1, 2, ".......x.x......", ".......3.2......")
+}
+
+priv fn bass(mut song: audio.Score) {
+    let sub = audio.Rack.warm_analog_sub()
+    for bar in 0..4u32 {
+        let (degree, octave) = ROOTS[bar.to_u64()]
+        // Root on the kick's syncopation, then the octave and the fifth as a pickup.
+        let steps = lane([(0, degree, 2), (3, degree, 2), (6, degree, 3), (10, degree + 7, 2), (13, degree + 4, 2)])
+        song.bass(sub, bar + 1, bar + 1, steps, "9..6..8...6..5..", octave, 0.0)
+    }
+}
+
+/// A one-bar lane from `(step, degree, length)` notes.
+priv fn lane(notes: [(i32, i32, i32); 5]) -> str {
+    let cells: [u8; 16] = ['.'; 16]
+    for note in notes {
+        let (step, degree, length) = note
+        for k in 0..length {
+            let cell: u8 = '~'
+            if k == 0 { cell = if degree < 10 { '0' + degree.to_u8() } else { 'a' + (degree - 10).to_u8() } }
+            cells[(step + k).to_u64()] = cell
+        }
+    }
+    std.text.from_utf8_slice(cells) ?? ""
+}
+
+priv fn chords(mut song: audio.Score, grid: audio.BeatGrid) {
+    let keys = audio.Rack.glass_fm_pluck().bright(0.32).warm(0.62).tight(0.2).room(0.36)
+    for bar in 0..4u32 {
+        let (degree, octave) = ROOTS[bar.to_u64()]
+        let chord = audio.Chord.open_studio(song.key, degree, octave + 2)
+        // Beat one held, then an off-beat answer.
+        for hit in [(0u32, 0.80f32, 3.2f32), (6, 0.50, 1.6), (11, 0.56, 1.6)] {
+            let (step, vel, decay) = hit
+            song.glass_chord_ns(keys, grid.bar_step_ns(bar + 1, step), chord, vel, 6.0, decay, 5.0, 9.0)
+        }
+    }
+}
+
+priv fn lead(mut song: audio.Score) {
+    // Starts each bar on a chord tone: E over Am, F over F, E over C, G over G.
+    let phrases = ["5...3.4.5..8..7.", "6...8.7.6..5..3.", "5...7.5.3..5..8.", "7...4.5.4..2...."]
+    for bar in 0..4u32 {
+        song.string_plucks(bar + 1, bar + 1, phrases[bar.to_u64()], "9...6.6.8..7..6.", 4, 0.2, 0.36, 0.34)
+    }
+}
+
+/// Resamples `n` interleaved 48 kHz frames to the output's length, as a cycle: what rings on after
+/// frame `n` is added to the start.
+priv fn fold(raw: [f32], n: u64, mut left: [f32], mut right: [f32]) {
+    // Padding on both sides lets the resampler see across the seam.
+    let pad: u64 = 256
+    let ring: Vec<f32> = Vec.filled((n + 2 * pad) * 2, 0.0)
+    let total = raw.len() / 2
+    let tail = total - n
+    for i in 0..total {
+        let fade: f32 = if i < n { 1.0 } else { (total - i).to_f32() / tail.to_f32() }
+        let at = (pad + i % n) * 2
+        ring[at] += raw[i * 2] * fade
+        ring[at + 1] += raw[i * 2 + 1] * fade
+    }
+    for i in 0..pad * 2 {
+        ring[i] = ring[n * 2 + i]
+        ring[(n + pad) * 2 + i] = ring[pad * 2 + i]
+    }
+    if left.len() == n {
+        for i in 0..n {
+            left[i] = ring[(pad + i) * 2]
+            right[i] = ring[(pad + i) * 2 + 1]
+        }
+        return
+    }
+    let step = n.to_f64() / left.len().to_f64()
+    for i in 0..left.len() {
+        let (l, r) = audio.sinc_stereo_bandlimited(ring, n + 2 * pad, pad.to_f64() + i.to_f64() * step, step)
+        left[i] = l
+        right[i] = r
+    }
+}
+
+/// Removes any constant offset and sets the peak to -9 dBFS.
+priv fn level(mut left: [f32], mut right: [f32]) {
+    let mean_l = audio.measure_chunk(left).mean
+    let mean_r = audio.measure_chunk(right).mean
+    let peak: f32 = 0.0
+    for i in 0..left.len() {
+        left[i] -= mean_l
+        right[i] -= mean_r
+        peak = std.num.max(peak, std.num.max(left[i].abs(), right[i].abs()))
+    }
+    if peak == 0.0 { return }
+    for i in 0..left.len() {
+        left[i] *= DEMO_PEAK / peak
+        right[i] *= DEMO_PEAK / peak
+    }
+}

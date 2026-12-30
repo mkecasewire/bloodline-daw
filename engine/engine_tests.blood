@@ -1,0 +1,599 @@
+namespace engine;
+
+priv const RATE: f64 = 8000.0
+
+/// One clip as `[track, sample, start, offset, duration, gain, fade in, fade out]` in frames at 8 kHz.
+priv fn clip(track: f64, sample: f64, start: f64, offset: f64, frames: f64) -> [f64; 8] {
+    [track, sample, start, offset, frames, 1.0, 0.0, 0.0]
+}
+
+/// A plan with one unity track per entry of `ids` and no loop or metronome.
+priv fn plan(ids: [f64], clips: [[f64; 8]]) -> Vec<f64> {
+    let w: Vec<f64> = [1.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, ids.len().to_f64(), clips.len().to_f64(), 0.0, 0.0]
+    for id in ids {
+        for x in [id, 1.0, 0.0, 1.0, 0.0, 0.0] { w.push(x) }
+    }
+    for c in clips {
+        for k in 0..8u64 {
+            let seconds = k == 2 || k == 3 || k == 4 || k == 6 || k == 7
+            w.push(if seconds { c[k] / RATE } else { c[k] })
+        }
+        w.push(0.0)
+    }
+    w
+}
+
+priv fn open() -> Engine { Engine.new(8000.0) ?? panic_engine() }
+priv fn panic_engine() -> Engine {
+    assert false
+    open()
+}
+
+/// Mono sample `id` whose value at frame `i` is `(i + 1) / 1024`.
+priv fn add_steps(mut e: Engine, id: u32, frames: u64) {
+    let data: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames { data.push((i + 1).to_f32() / 1024.0) }
+    assert e.begin_sample(id, 1, frames.to_u32())
+    assert e.write_sample(id, 0, 0, data)
+}
+
+priv fn add_constant(mut e: Engine, id: u32, frames: u64, value: f32) {
+    assert e.begin_sample(id, 1, frames.to_u32())
+    assert e.write_sample(id, 0, 0, Vec.filled<f32>(frames, value))
+}
+
+/// Renders `frames` in blocks of `block`: left then right.
+priv fn render(mut e: Engine, frames: u64, block: u64) -> (Vec<f32>, Vec<f32>) {
+    // Stale values show whether render clears its output.
+    let left: Vec<f32> = Vec.filled(frames, 9.0)
+    let right: Vec<f32> = Vec.filled(frames, 9.0)
+    let at: u64 = 0
+    while at < frames {
+        let n = std.num.min(block, frames - at)
+        assert e.render(mut left[at..at + n], mut right[at..at + n]) == n
+        at += n
+    }
+    (left, right)
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 1.0e-5 }
+
+/// Largest step between neighbouring values.
+priv fn largest_step(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 1..xs.len() { most = std.num.max(most, (xs[i] - xs[i - 1]).abs()) }
+    most
+}
+
+priv fn silent(xs: [f32]) -> bool { !xs.any({ x => x != 0.0 }) }
+
+test "sample rates outside 8000 to 192000 are refused" {
+    for rate in [0.0f32, 7999.0, 192_001.0, std.f32.NAN, std.f32.INFINITY, -48_000.0] {
+        assert Engine.new(rate) is .None
+    }
+    assert Engine.new(48_000.0) is .Some(_)
+}
+
+test "an engine without a plan renders silence and still advances" {
+    let e = open()
+    let (idle, _) = render(mut e, 300, 128)
+    assert silent(idle)
+    assert e.play(1.0)
+    let (l, r) = render(mut e, 800, 128)
+    assert silent(l)
+    assert silent(r)
+    assert e.position() == 1.1
+}
+
+test "a clip starts, ends and offsets on the exact frame" {
+    let e = open()
+    add_steps(mut e, 7, 100)
+    // Offset 40 cuts into the sample, so an explicit one-frame fade replaces the declick.
+    let cut = clip(0.0, 7.0, 200.0, 40.0, 60.0)
+    cut[6] = 1.0
+    assert e.set_plan(plan([1.0], [clip(0.0, 7.0, 10.0, 0.0, 100.0), cut])) == PLAN_OK
+    assert e.play(0.0)
+    let (l, r) = render(mut e, 400, 128)
+    for i in 0..400u64 {
+        let want: f32 = if i >= 10 && i < 110 {
+            (i - 9).to_f32() / 1024.0
+        } else if i > 200 && i < 260 {
+            (i - 200 + 41).to_f32() / 1024.0
+        } else {
+            0.0
+        }
+        assert near(l[i], want)
+        assert near(r[i], want)
+    }
+}
+
+test "a clip longer than its sample ends with the sample" {
+    let e = open()
+    add_constant(mut e, 1, 50, 0.5)
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 200.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 200, 64)
+    assert near(l[49], 0.5)
+    assert silent(l[50..200])
+}
+
+test "fades are straight lines and cuts are declicked" {
+    let e = open()
+    add_constant(mut e, 1, 1000, 1.0)
+    let faded = clip(0.0, 1.0, 0.0, 0.0, 400.0)
+    faded[6] = 100.0
+    faded[7] = 200.0
+    assert e.set_plan(plan([1.0], [faded, clip(0.0, 1.0, 500.0, 300.0, 100.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 700, 128)
+    let cases = [
+        (0u64, 0.0f32), (25, 0.25), (100, 1.0), (200, 1.0), (300, 0.5), (399, 0.005), (400, 0.0),
+        // 1 ms is 8 frames here.
+        (500, 0.0), (504, 0.5), (508, 1.0), (592, 1.0), (596, 0.5), (599, 0.125), (600, 0.0),
+    ]
+    for c in cases {
+        let (at, want) = c
+        assert near(l[at], want)
+    }
+}
+
+test "splitting a clip leaves no gap" {
+    let e = open()
+    add_constant(mut e, 1, 1000, 1.0)
+    let halves = [clip(0.0, 1.0, 0.0, 0.0, 300.0), clip(0.0, 1.0, 300.0, 300.0, 700.0)]
+    assert e.set_plan(plan([1.0], halves)) == PLAN_OK
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 1000, 128)
+    assert !l.any({ x => x != 1.0 })
+}
+
+test "repeating a whole sample stays seamless when its length rounds" {
+    let e = open()
+    add_constant(mut e, 1, 1000, 1.0)
+    for length in [999.0f64, 1000.0, 1001.0] {
+        let twice = [clip(0.0, 1.0, 0.0, 0.0, length), clip(0.0, 1.0, length, 0.0, length)]
+        assert e.set_plan(plan([1.0], twice)) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 1998, 128)
+        assert !l.any({ x => x != 1.0 })
+        e.stop()
+        let _ = render(mut e, 128, 128)
+    }
+}
+
+test "overlapping clips add up and mono plays on both sides" {
+    let e = open()
+    add_constant(mut e, 1, 100, 0.25)
+    assert e.begin_sample(2, 2, 100)
+    assert e.write_sample(2, 0, 0, Vec.filled<f32>(100, 0.5))
+    assert e.write_sample(2, 1, 0, Vec.filled<f32>(100, -0.5))
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 100.0), clip(0.0, 2.0, 0.0, 0.0, 100.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (l, r) = render(mut e, 100, 100)
+    assert near(l[50], 0.75)
+    assert near(r[50], -0.25)
+}
+
+/// Everything at once: fades, cuts, a loop, the metronome, a plan change, a seek and a stop.
+priv fn busy_run(block: u64) -> (Vec<f32>, Vec<f32>) {
+    let e = open()
+    add_steps(mut e, 1, 900)
+    add_constant(mut e, 2, 3000, 0.3)
+    let faded = clip(0.0, 1.0, 100.0, 50.0, 700.0)
+    faded[6] = 200.0
+    let words = plan([1.0, 2.0], [faded, clip(1.0, 2.0, 0.0, 5.0, 2500.0)])
+    words[1] = 333.0
+    words[3] = 1.0
+    words[4] = 1.0
+    words[5] = 50.0 / RATE
+    words[6] = 1000.0 / RATE
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(20.0 / RATE)
+    let left: Vec<f32> = []
+    let right: Vec<f32> = []
+    for step in 0..4 {
+        let (l, r) = render(mut e, 4096, block)
+        left.append_copy(l)
+        right.append_copy(r)
+        if step == 0 {
+            words[13] = 0.4
+            words[14] = -0.5
+            words[26] = 600.0 / RATE
+            assert e.set_plan(words) == PLAN_OK
+        } else if step == 1 {
+            assert e.seek(500.0 / RATE)
+        } else {
+            e.stop()
+        }
+    }
+    (left, right)
+}
+
+test "the output does not depend on the block size" {
+    let (l, r) = busy_run(4096)
+    assert !silent(l)
+    for block in [1u64, 128, 333] {
+        let (bl, br) = busy_run(block)
+        assert bl == l
+        assert br == r
+    }
+}
+
+test "a loop wraps on the exact frame, also several times in one block" {
+    // (loop start, loop end, block)
+    let cases = [(100u64, 400u64, 128u64), (100, 400, 4096), (0, 40, 1000), (60, 101, 7)]
+    for c in cases {
+        let (from, to, block) = c
+        let e = open()
+        add_steps(mut e, 1, 1000)
+        let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 1000.0)])
+        words[4] = 1.0
+        words[5] = from.to_f64() / RATE
+        words[6] = to.to_f64() / RATE
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(0.0)
+        let (l, _) = render(mut e, 4000, block)
+        let pos: u64 = 0
+        for i in 0..4000u64 {
+            assert l[i] == (pos + 1).to_f32() / 1024.0
+            pos += 1
+            if pos == to { pos = from }
+        }
+        assert e.position() == pos.to_f64() / RATE
+    }
+}
+
+test "a loop under 5 ms is stretched and playback past the end goes on" {
+    let e = open()
+    let words = plan([], [])
+    words[4] = 1.0
+    words[5] = 1.0
+    words[6] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(1.0)
+    let _ = render(mut e, 41, 41)
+    assert e.position() == 8001.0 / RATE
+    let past = open()
+    assert past.set_plan(words) == PLAN_OK
+    assert past.play(2.0)
+    let _ = render(mut past, 800, 128)
+    assert past.position() == 2.1
+}
+
+test "pan is equal power with a unity centre, and mute is silent" {
+    // (gain, pan, audible, left, right)
+    let cases = [
+        (1.0f64, 0.0f64, 1.0f64, 1.0f32, 1.0f32),
+        (1.0, -1.0, 1.0, 1.41421356, 0.0),
+        (1.0, 1.0, 1.0, 0.0, 1.41421356),
+        (0.5, 0.5, 1.0, 0.27059805, 0.65328148),
+        (1.0, 0.0, 0.0, 0.0, 0.0),
+    ]
+    for c in cases {
+        let (gain, pan, audible, want_l, want_r) = c
+        let e = open()
+        add_constant(mut e, 1, 400, 1.0)
+        let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)])
+        words[13] = gain
+        words[14] = pan
+        words[15] = audible
+        assert e.set_plan(words) == PLAN_OK
+        assert e.play(0.0)
+        let (l, r) = render(mut e, 300, 128)
+        assert near(l[0], want_l)
+        assert near(l[299], want_l)
+        assert near(r[299], want_r)
+    }
+}
+
+test "broken plans are refused and the old plan stays" {
+    // (word to change, new value, error code); words 12.. are the track, 18.. the clip
+    let cases = [
+        (0u64, 2.0f64, PLAN_VERSION), (0, std.f64.NAN, PLAN_VERSION),
+        (1, 0.0, PLAN_HEADER), (1, std.f64.NAN, PLAN_HEADER), (1, std.f64.INFINITY, PLAN_HEADER),
+        (2, 0.0, PLAN_HEADER), (2, 3.5, PLAN_HEADER), (3, 2.0, PLAN_HEADER), (4, -1.0, PLAN_HEADER),
+        (5, std.f64.NAN, PLAN_HEADER), (6, 1.0e300, PLAN_HEADER), (7, -0.1, PLAN_HEADER),
+        (8, 0.0, PLAN_LENGTH), (8, 2.0, PLAN_LENGTH), (8, 1.5, PLAN_HEADER), (8, 1.0e18, PLAN_HEADER),
+        (9, 2.0, PLAN_LENGTH), (9, 1.0e18, PLAN_HEADER), (9, -1.0, PLAN_HEADER), (9, std.f64.NAN, PLAN_HEADER),
+        (12, 0.5, PLAN_TRACK), (12, -1.0, PLAN_TRACK), (13, std.f64.NAN, PLAN_TRACK), (13, 1.0e9, PLAN_TRACK),
+        (14, 1.01, PLAN_TRACK), (15, 0.5, PLAN_TRACK),
+        (18, 1.0, PLAN_CLIP), (18, -1.0, PLAN_CLIP), (19, 1.0e10, PLAN_CLIP), (20, -0.1, PLAN_CLIP),
+        (20, std.f64.NAN, PLAN_CLIP), (21, -0.1, PLAN_CLIP), (22, -1.0, PLAN_CLIP), (22, std.f64.INFINITY, PLAN_CLIP),
+        (23, -1.0, PLAN_CLIP), (24, -1.0, PLAN_CLIP), (25, std.f64.NAN, PLAN_CLIP),
+    ]
+    let e = open()
+    add_constant(mut e, 1, 400, 0.5)
+    let good = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)])
+    assert e.set_plan(good) == PLAN_OK
+    for c in cases {
+        let (at, value, code) = c
+        let bad = good.clone()
+        bad[at] = value
+        assert e.set_plan(bad) == code
+    }
+    assert e.set_plan([]) == PLAN_LENGTH
+    assert e.set_plan(good[0..11]) == PLAN_LENGTH
+    assert e.set_plan(good[0..good.len() - 1]) == PLAN_LENGTH
+    assert e.set_plan(plan([3.0, 3.0], [])) == PLAN_TRACK
+    let backwards = good.clone()
+    backwards[4] = 1.0
+    backwards[5] = 2.0
+    backwards[6] = 1.0
+    assert e.set_plan(backwards) == PLAN_HEADER
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 100, 100)
+    assert near(l[50], 0.5)
+}
+
+test "a new plan ramps kept tracks by id and holds the position" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (before, _) = render(mut e, 400, 128)
+    // Track 2 moves to index 0 and drops to a quarter of its level.
+    let words = plan([2.0, 1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    words[13] = 0.25
+    assert e.set_plan(words) == PLAN_OK
+    assert e.position() == 400.0 / RATE
+    let (after, _) = render(mut e, 40, 40)
+    // The same plan again must not restart the ramp, which takes 80 frames in all.
+    assert e.set_plan(words) == PLAN_OK
+    let (rest, _) = render(mut e, 160, 128)
+    let all: Vec<f32> = before.clone()
+    all.append_copy(after)
+    all.append_copy(rest)
+    assert largest_step(all) < 0.01
+    assert near(all[439], 0.3125)
+    assert near(all[479], 0.125)
+    assert near(all[599], 0.125)
+}
+
+test "removing, moving and adding clips while playing does not click" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    let one = clip(0.0, 1.0, 0.0, 0.0, 8000.0)
+    let all: Vec<f32> = []
+    let plans = [plan([1.0], [one]), plan([1.0], []), plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0)]), plan([], [])]
+    let levels: [f32; 4] = [0.5, 0.0, 0.5, 0.0]
+    for i in 0..4u64 {
+        assert e.set_plan(plans[i]) == PLAN_OK
+        if i == 0 { assert e.play(0.0) }
+        let (l, _) = render(mut e, 100, 64)
+        assert near(l[99], levels[i])
+        all.append_copy(l)
+    }
+    // 3 ms is 24 frames here.
+    assert largest_step(all) < 0.03
+}
+
+test "stop and seek fade first, and answer for where they will land" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 1.0)
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (all, _) = render(mut e, 100, 100)
+    assert e.seek(0.5)
+    assert e.position() == 0.5
+    assert e.is_playing()
+    let (sought, _) = render(mut e, 240, 64)
+    // 40 frames of fade, then 200 from the new place.
+    assert e.position() == 4200.0 / RATE
+    e.stop()
+    assert !e.is_playing()
+    assert e.position() == 4200.0 / RATE
+    let (stopped, _) = render(mut e, 200, 64)
+    assert !e.is_playing()
+    assert e.position() == 4200.0 / RATE
+    assert silent(stopped[40..200])
+    all.append_copy(sought)
+    all.append_copy(stopped)
+    assert largest_step(all) < 0.03
+    assert e.seek(0.25)
+    assert !e.is_playing()
+    assert e.position() == 0.25
+}
+
+test "playing again during the stop fade carries on" {
+    let e = open()
+    assert e.play(0.0)
+    let _ = render(mut e, 10, 10)
+    e.stop()
+    let _ = render(mut e, 10, 10)
+    assert e.play(0.5)
+    assert e.is_playing()
+    let _ = render(mut e, 130, 128)
+    assert e.position() == 4100.0 / RATE
+}
+
+test "times that are not times are refused" {
+    let e = open()
+    for at in [-0.1f64, std.f64.NAN, std.f64.INFINITY, 1.0e12] {
+        assert !e.play(at)
+        assert !e.seek(at)
+    }
+    assert !e.is_playing()
+    assert e.position() == 0.0
+}
+
+test "missing, dropped and unwritten samples are silent" {
+    let e = open()
+    assert e.set_plan(plan([1.0], [clip(0.0, 5.0, 0.0, 0.0, 4000.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (missing, _) = render(mut e, 100, 100)
+    assert silent(missing)
+    assert e.begin_sample(5, 1, 4000)
+    let (unwritten, _) = render(mut e, 100, 100)
+    assert silent(unwritten)
+    assert e.write_sample(5, 0, 0, Vec.filled<f32>(4000, 0.5))
+    let (written, _) = render(mut e, 100, 100)
+    assert near(written[50], 0.5)
+    assert e.drop_sample(5)
+    assert !e.drop_sample(5)
+    let (dropped, _) = render(mut e, 100, 100)
+    assert silent(dropped)
+}
+
+test "samples accept writes in any order and refuse what does not fit" {
+    let e = open()
+    assert e.begin_sample(1, 2, 6)
+    let right: Vec<f32> = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+    assert e.write_sample(1, 1, 4, right[4..6])
+    assert e.write_sample(1, 1, 2, right[2..4])
+    assert e.write_sample(1, 1, 0, right[0..2])
+    assert e.write_sample(1, 0, 3, [std.f32.NAN, 0.5, std.f32.INFINITY])
+    let bad = [(2u32, 0u32, 0u32, 1u64), (1, 2, 0, 1), (1, 0, 6, 1), (1, 0, 5, 2), (1, 0, 0, 7), (1, 0, std.u32.MAX, 1)]
+    for c in bad {
+        let (id, channel, at, count) = c
+        assert !e.write_sample(id, channel, at, Vec.filled<f32>(count, 1.0))
+    }
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 6.0)])) == PLAN_OK
+    assert e.play(0.0)
+    let (l, r) = render(mut e, 6, 6)
+    assert l == [0.0, 0.0, 0.0, 0.0, 0.5, 0.0]
+    for i in 0..6u64 { assert near(r[i], right[i]) }
+    for c in [(0u32, 10u32), (3, 10), (1, 0), (2, std.u32.MAX)] {
+        let (channels, frames) = c
+        assert !e.begin_sample(9, channels, frames)
+    }
+}
+
+test "the metronome clicks on every beat and higher on the first of the bar" {
+    let e = open()
+    // Three beats to the bar at 150 bpm: 3200 frames a beat. The only track is muted.
+    let words = plan([1.0], [])
+    words[1] = 150.0
+    words[2] = 3.0
+    words[3] = 1.0
+    words[15] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    let (l, r) = render(mut e, 3200 * 7, 333)
+    assert l == r
+    for beat in 0..7u64 {
+        let at = beat * 3200
+        if at > 0 { assert silent(l[at - 100..at]) }
+        // A click starts at phase zero on the beat, so its first value above zero is one later.
+        assert l[at] == 0.0
+        assert l[at + 1] > 0.1
+        let crossings: u64 = 0
+        for i in at + 1..at + 80 {
+            if (l[i] > 0.0) != (l[i + 1] > 0.0) { crossings += 1 }
+        }
+        assert if beat % 3 == 0 { crossings >= 30 } else { crossings <= 21 }
+    }
+}
+
+test "meters give post-fader peaks since the last read" {
+    let e = open()
+    add_constant(mut e, 1, 4000, 0.5)
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 4000.0)])
+    words[7] = 0.5
+    words[13] = 0.8
+    words[14] = -1.0
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 500, 128)
+    let short: [f32; 5] = [7.0; 5]
+    e.read_meters(mut short)
+    assert short == [7.0; 5]
+    let out: [f32; 6] = [7.0; 6]
+    assert e.meter_count() == 6
+    e.read_meters(mut out)
+    let want: [f32; 6] = [0.28284271, 0.0, 0.56568542, 0.0, 0.0, 0.0]
+    for i in 0..6u64 { assert near(out[i], want[i]) }
+    e.read_meters(mut out)
+    assert out == [0.0; 6]
+}
+
+test "blocks that do not fit give silence" {
+    let e = open()
+    let left: Vec<f32> = Vec.filled(4097, 1.0)
+    let right: Vec<f32> = Vec.filled(4097, 1.0)
+    assert e.render(mut left[0..10], mut right[0..11]) == 0
+    assert silent(left[0..10])
+    assert e.render(mut left, mut right) == 0
+    assert e.render(mut left[0..0], mut right[0..0]) == 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn render_without_heap(mut e: Engine, blocks: u64) -> u64 {
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    let total: u64 = 0
+    for _ in 0..blocks { total += e.render(mut left, mut right) }
+    total
+}
+
+/// Two tracks, a loop and the metronome.
+priv fn full_plan() -> Vec<f64> {
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 10.0, 3000.0), clip(1.0, 1.0, 50.0, 0.0, 3000.0)])
+    words[3] = 1.0
+    words[4] = 1.0
+    words[6] = 0.25
+    words
+}
+
+test "rendering allocates nothing, through a plan change, seek and stop" {
+    let e = open()
+    add_constant(mut e, 1, 4000, 0.5)
+    assert e.set_plan(full_plan()) == PLAN_OK
+    assert e.play(0.0)
+    assert render_without_heap(mut e, 40) == 5120
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 3000.0)])) == PLAN_OK
+    assert render_without_heap(mut e, 5) == 640
+    assert e.seek(0.1)
+    assert render_without_heap(mut e, 5) == 640
+    e.stop()
+    assert render_without_heap(mut e, 5) == 640
+    assert !e.is_playing()
+}
+
+test "the exports drive an engine and bl_render allocates nothing" {
+    let h = bl_open(8000.0)
+    assert bl_sample_begin(h, 1, 1, 4000)
+    assert bl_sample_write(h, 1, 0, 0, Vec.filled<f32>(4000, 0.5))
+    assert bl_plan(h, full_plan()) == PLAN_OK
+    assert bl_play(h, 0.0)
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    let before = std.perf.heap_allocs()
+    for _ in 0..10 {
+        assert bl_render(h, mut left, mut right) == 128
+    }
+    assert std.perf.heap_allocs() == before
+    assert !silent(left)
+    assert bl_playing(h)
+    assert bl_position(h) == 1280.0 / RATE
+    let peaks: [f32; 6] = [0.0; 6]
+    assert bl_meters(h, mut peaks) == 6
+    assert peaks[0] > 0.5
+    assert bl_seek(h, 0.0)
+    assert bl_stop(h)
+    assert !bl_playing(h)
+    assert bl_sample_drop(h, 1)
+    assert bl_close(h)
+}
+
+test "exports answer dead handles without trapping" {
+    let h = bl_open(48_000.0)
+    assert h != 0
+    assert bl_close(h)
+    let out: [f32; 4] = [0.0; 4]
+    let more: [f32; 4] = [0.0; 4]
+    assert bl_open(1.0) == 0
+    for dead in [0u64, h, std.u64.MAX] {
+        assert !bl_close(dead)
+        assert bl_plan(dead, plan([], [])) == PLAN_NO_ENGINE
+        assert !bl_sample_begin(dead, 1, 1, 1)
+        assert !bl_sample_write(dead, 1, 0, 0, out)
+        assert !bl_sample_drop(dead, 1)
+        assert !bl_play(dead, 0.0)
+        assert !bl_stop(dead)
+        assert !bl_seek(dead, 0.0)
+        assert bl_render(dead, mut out, mut more) == 0
+        assert bl_position(dead) == 0.0
+        assert !bl_playing(dead)
+        assert bl_meters(dead, mut out) == 0
+    }
+}

@@ -1,0 +1,507 @@
+/// Turns a plan and a pool of samples into audio: transport, clip mixing, metronome and meters.
+namespace engine;
+
+/// The most frames one `Engine.render` call may ask for.
+pub const MAX_BLOCK: u64 = 4096
+/// All samples together, in values (2 GiB): a failed allocation would trap.
+priv const MAX_POOL: u64 = 536_870_912
+
+/// Fade before a stop or seek, and after landing in the middle of a clip, in seconds.
+priv const JUMP_S: f64 = 0.005
+/// Time for a gain, pan or mute change to arrive, in seconds.
+priv const SMOOTH_S: f64 = 0.01
+/// Crossfade between the clips of the old and the new plan, in seconds.
+priv const SWAP_S: f64 = 0.003
+priv const CLICK_S: f64 = 0.06
+priv const CLICK_LEVEL: f32 = 0.4
+
+/// Audio at the engine's rate. Frames past what has been written are silent.
+priv struct Sample {
+    id: u32
+    frames: u64
+    /// One channel for mono, two for stereo. A complete channel holds one extra copy of its last value.
+    channels: Vec<Vec<f32>>
+}
+
+/// A value that moves to its target in a straight line.
+@derive(Copy)
+priv struct Ramp {
+    now: f32 = 0.0
+    target: f32 = 0.0
+    step: f32 = 0.0
+    left: u32 = 0
+}
+
+priv fn ramp_at(x: f32) -> Ramp { Ramp { now: x, target: x } }
+
+priv fn ramp_to(mut r: Ramp, target: f32, frames: u32) {
+    if r.target == target { return }
+    r.target = target
+    r.step = (target - r.now) / frames.to_f32()
+    r.left = frames
+}
+
+@inline
+priv fn ramp_next(mut r: Ramp) -> f32 {
+    if r.left > 0 {
+        r.left -= 1
+        r.now = if r.left == 0 { r.target } else { r.now + r.step }
+    }
+    r.now
+}
+
+/// The running state of one track; it follows the track's id from plan to plan.
+@derive(Copy)
+priv struct Strip {
+    id: u64
+    left: Ramp
+    right: Ramp
+    peak_l: f32 = 0.0
+    peak_r: f32 = 0.0
+}
+
+/// A clip resolved against the sample pool.
+priv struct Voice {
+    track: u64
+    slot: u64
+    start: u64
+    /// Where the fade-out ends.
+    end: u64
+    /// Where the audio ends, at `end` or earlier.
+    stop: u64
+    offset: u64
+    gain: f32
+    fade_in: u64
+    fade_out: u64
+}
+
+/// Where playback goes once the current fade-out is over.
+@derive(Copy)
+priv struct Jump {
+    frame: u64
+    play: bool
+}
+
+/// One engine: a plan, its samples and the transport.
+pub struct Engine {
+    priv rate: f64
+    priv samples: Vec<Sample>
+    priv plan: Plan
+    priv strips: Vec<Strip>
+    priv voices: Vec<Voice>
+    /// The previous plan, heard only during the crossfade to the current one.
+    priv old_clips: Vec<Clip>
+    priv old_strips: Vec<Strip>
+    priv old_voices: Vec<Voice>
+    priv swap_left: u64 = 0
+    priv gain: Ramp
+    priv peak_l: f32 = 0.0
+    priv peak_r: f32 = 0.0
+    priv playing: bool = false
+    priv pos: u64 = 0
+    priv jump: Option<Jump> = .None
+    priv jump_left: u64 = 0
+    /// Clips that began before this frame fade in, because playback started inside them.
+    priv origin: u64 = 0
+    priv since: u64 = 0
+    priv click_left: u64 = 0
+    priv click_hz: f32 = 0.0
+    priv mix_l: Vec<f32>
+    priv mix_r: Vec<f32>
+}
+
+/// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
+pub fn Engine.new(rate: f32) -> Option<Engine> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    .Some(Engine {
+        rate: rate.to_f64()
+        samples: []
+        plan: Plan { tracks: [], clips: [] }
+        strips: []
+        voices: []
+        old_clips: []
+        old_strips: []
+        old_voices: []
+        gain: ramp_at(1.0)
+        mix_l: Vec.filled(MAX_BLOCK, 0.0)
+        mix_r: Vec.filled(MAX_BLOCK, 0.0)
+    })
+}
+
+/// Replaces the arrangement. Returns `PLAN_OK`, or an error code and keeps the old one.
+pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
+    let plan = match move read_plan(words, e.rate) {
+        .Ok(p) => p
+        .Err(code) => { return code }
+    }
+    let smooth = to_frame(SMOOTH_S, e.rate).to_u32()
+    let strips: Vec<Strip> = Vec.with_capacity(plan.tracks.len())
+    for t in plan.tracks {
+        let strip = Strip { id: t.id, left: ramp_at(t.left), right: ramp_at(t.right) }
+        if e.strips.find_index({ s => s.id == t.id }) is .Some(i) {
+            let was = e.strips[i]
+            strip.peak_l = was.peak_l
+            strip.peak_r = was.peak_r
+            if e.playing {
+                strip.left = was.left
+                strip.right = was.right
+                ramp_to(mut strip.left, t.left, smooth)
+                ramp_to(mut strip.right, t.right, smooth)
+            }
+        }
+        strips.push(strip)
+    }
+    if e.playing { ramp_to(mut e.gain, plan.gain, smooth) } else { e.gain = ramp_at(plan.gain) }
+
+    let same_tracks = strips.len() == e.strips.len()
+    for i in 0..strips.len() {
+        if same_tracks && strips[i].id != e.strips[i].id { same_tracks = false }
+    }
+    if !e.playing {
+        e.swap_left = 0
+    } else if !same_tracks || plan.clips != e.plan.clips {
+        // shortcut: a third plan inside the 3 ms crossfade cuts the oldest one short; queue plans
+        // if the host ever sends more than one per render quantum.
+        e.old_clips = std.mem.take(mut e.plan.clips)
+        e.old_strips = std.mem.take(mut e.strips)
+        e.swap_left = e.swap_frames()
+    }
+    e.strips = move strips
+    e.plan = move plan
+    e.link()
+    PLAN_OK
+}
+
+/// Adds an empty sample, or replaces the one with this id.
+pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -> bool {
+    if channels == 0 || channels > 2 || frames == 0 { return false }
+    let n = frames.to_u64()
+    let pool = n * channels.to_u64()
+    for s in e.samples {
+        if s.id != id { pool += s.frames * s.channels.len() }
+    }
+    if pool > MAX_POOL { return false }
+    let _ = e.drop_sample(id)
+    let data: Vec<Vec<f32>> = []
+    for _ in 0..channels { data.push(Vec.with_capacity(n + 1)) }
+    e.samples.push(Sample { id, frames: n, channels: move data })
+    e.link()
+    true
+}
+
+/// Writes part of one channel, in any order. Values that are not finite become 0.
+pub fn Engine.write_sample(mut e: Engine, id: u32, channel: u32, at: u32, data: [f32]) -> bool {
+    let .Some(slot) = e.samples.find_index({ s => s.id == id }) else { return false }
+    let frames = e.samples[slot].frames
+    let from = at.to_u64()
+    if channel.to_u64() >= e.samples[slot].channels.len() || from > frames || data.len() > frames - from {
+        return false
+    }
+    if data.len() == 0 { return true }
+    store_values(mut e.samples[slot].channels[channel.to_u64()], frames, from, data)
+    true
+}
+
+priv fn store_values(mut to: Vec<f32>, frames: u64, from: u64, data: [f32]) {
+    to.reserve(frames + 1 - to.len())
+    while to.len() < from { to.push(0.0) }
+    for i in 0..data.len() {
+        let x: f32 = if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }
+        if from + i < to.len() { to[from + i] = x } else { to.push(x) }
+    }
+    if to.len() >= frames {
+        let last = to[frames - 1]
+        to.truncate(frames)
+        to.push(last)
+    }
+}
+
+/// Forgets a sample; clips that use it fall silent. False if there was none.
+pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
+    let before = e.samples.len()
+    e.samples.retain { s => s.id != id }
+    if e.samples.len() == before { return false }
+    e.link()
+    true
+}
+
+/// Resolves clips to samples after either changed, so rendering never searches.
+priv fn Engine.link(mut e: Engine) {
+    let declick = to_frame(DECLICK_S, e.rate)
+    e.voices = resolve(e.plan.clips, e.samples, declick)
+    e.old_voices = if e.swap_left > 0 { resolve(e.old_clips, e.samples, declick) } else { [] }
+}
+
+priv fn resolve(clips: [Clip], samples: [Sample], declick: u64) -> Vec<Voice> {
+    let out: Vec<Voice> = Vec.with_capacity(clips.len())
+    for c in clips {
+        for slot in 0..samples.len() {
+            if samples[slot].id != c.sample || c.offset >= samples[slot].frames { continue }
+            let length = c.end - c.start
+            let rest = samples[slot].frames - c.offset
+            // A clip as long as its sample can round to one frame more or less than it. One more
+            // repeats the last value, one less is not a cut.
+            let audio_len = if length == rest + 1 { length } else { std.num.min(length, rest) }
+            let cut_in = c.offset > 0 && !c.joined_in
+            let cut_out = length + 1 < rest && !c.joined_out
+            out.push(Voice {
+                track: c.track
+                slot
+                start: c.start
+                end: c.end
+                stop: c.start + audio_len
+                offset: c.offset
+                gain: c.gain
+                fade_in: if c.fade_in == 0 && cut_in { declick } else { c.fade_in }
+                fade_out: if c.fade_out == 0 && cut_out { declick } else { c.fade_out }
+            })
+            break
+        }
+    }
+    out
+}
+
+priv fn Engine.jump_frames(e: Engine) -> u64 { to_frame(JUMP_S, e.rate) }
+priv fn Engine.swap_frames(e: Engine) -> u64 { to_frame(SWAP_S, e.rate) }
+
+/// Plays from `at` seconds. False if `at` is not a time the engine accepts.
+pub fn Engine.play(mut e: Engine, at: f64) -> bool {
+    if !in_range(at, 0.0, MAX_SECONDS) { return false }
+    e.go(to_frame(at, e.rate), true)
+    true
+}
+
+/// Stops where playback is now, after a short fade.
+pub fn Engine.stop(mut e: Engine) {
+    e.go(e.frame(), false)
+}
+
+/// Moves to `at` seconds and keeps playing if it was.
+pub fn Engine.seek(mut e: Engine, at: f64) -> bool {
+    if !in_range(at, 0.0, MAX_SECONDS) { return false }
+    e.go(to_frame(at, e.rate), e.is_playing())
+    true
+}
+
+priv fn Engine.go(mut e: Engine, frame: u64, play: bool) {
+    if e.playing {
+        if e.jump is .None { e.jump_left = e.jump_frames() }
+        e.jump = .Some(Jump { frame, play })
+    } else {
+        e.land(Jump { frame, play })
+    }
+}
+
+priv fn Engine.land(mut e: Engine, to: Jump) {
+    e.jump = .None
+    e.playing = to.play
+    e.pos = to.frame
+    e.origin = to.frame
+    e.since = 0
+    e.click_left = 0
+    if !to.play {
+        // Nothing is audible, so pending changes can arrive at once.
+        e.swap_left = 0
+        e.gain = ramp_at(e.gain.target)
+        for s in mut e.strips {
+            s.left = ramp_at(s.left.target)
+            s.right = ramp_at(s.right.target)
+        }
+    }
+}
+
+priv fn Engine.frame(e: Engine) -> u64 {
+    if e.jump is .Some(j) { j.frame } else { e.pos }
+}
+
+/// The playhead in seconds. During the fade before a stop or seek it is already where that will land.
+pub fn Engine.position(e: Engine) -> f64 { e.frame().to_f64() / e.rate }
+
+/// Whether the transport runs. False as soon as a stop is asked for.
+pub fn Engine.is_playing(e: Engine) -> bool {
+    if e.jump is .Some(j) { j.play } else { e.playing }
+}
+
+/// Values `Engine.read_meters` writes: master left and right, then left and right of each track.
+pub fn Engine.meter_count(e: Engine) -> u64 { 2 + e.strips.len() * 2 }
+
+/// Writes the peaks since the last read and clears them, if `out` is long enough.
+pub fn Engine.read_meters(mut e: Engine, mut out: [f32]) {
+    if out.len() < e.meter_count() { return }
+    out[0] = std.mem.replace(mut e.peak_l, 0.0)
+    out[1] = std.mem.replace(mut e.peak_r, 0.0)
+    for i in 0..e.strips.len() {
+        out[2 + i * 2] = std.mem.replace(mut e.strips[i].peak_l, 0.0)
+        out[3 + i * 2] = std.mem.replace(mut e.strips[i].peak_r, 0.0)
+    }
+}
+
+/// Renders the next block over whatever `left` and `right` held. Returns the frames rendered: 0,
+/// and silence, when the lengths differ or exceed `MAX_BLOCK`. Allocates nothing.
+pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
+    left.fill(0.0)
+    right.fill(0.0)
+    let n = left.len()
+    if right.len() != n || n > MAX_BLOCK { return 0 }
+    let done: u64 = 0
+    while done < n && e.playing {
+        let take = n - done
+        if e.jump is .Some(_) { take = std.num.min(take, e.jump_left) }
+        let looping = e.pos < e.plan.loop_end
+        if looping { take = std.num.min(take, e.plan.loop_end - e.pos) }
+        e.render_run(mut left[done..done + take], mut right[done..done + take])
+        done += take
+        e.pos += take
+        e.since += take
+        e.swap_left = std.u64.saturating_sub(e.swap_left, take)
+        if looping && e.pos == e.plan.loop_end {
+            e.pos = e.plan.loop_start
+            e.origin = 0
+        }
+        if e.jump is .Some(to) {
+            e.jump_left -= take
+            if e.jump_left == 0 { e.land(to) }
+        }
+    }
+    n
+}
+
+/// Renders frames that lie next to each other on the timeline.
+priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    let swap = e.swap_frames()
+    let edge = Edge { pos: e.pos, origin: e.origin, since: e.since, jump: e.jump_frames(), swap, swap_left: 0, leaving: false }
+    let coming = Edge { swap_left: e.swap_left, ..edge }
+    let leaving = Edge { leaving: true, ..coming }
+    let next: u64 = 0
+    for i in 0..e.strips.len() {
+        let from = next
+        while next < e.voices.len() && e.voices[next].track == i { next += 1 }
+        std.slice.fill(mut e.mix_l[0..n], 0.0)
+        std.slice.fill(mut e.mix_r[0..n], 0.0)
+        for v in from..next { mix_voice(e.voices[v], e.samples, coming, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+        if e.swap_left > 0 {
+            for v in e.old_voices {
+                if e.old_strips[v.track].id == e.strips[i].id {
+                    mix_voice(v, e.samples, leaving, mut e.mix_l[0..n], mut e.mix_r[0..n])
+                }
+            }
+        }
+        let s = e.strips[i]
+        s.peak_l = std.num.max(s.peak_l, add_scaled(mut s.left, e.mix_l[0..n], mut left))
+        s.peak_r = std.num.max(s.peak_r, add_scaled(mut s.right, e.mix_r[0..n], mut right))
+        e.strips[i] = s
+    }
+    if e.swap_left > 0 { e.render_removed(leaving, mut left, mut right) }
+    if e.plan.metronome || e.click_left > 0 { e.render_clicks(mut left, mut right) }
+
+    let jump_len = e.jump_frames().to_f32()
+    for i in 0..n {
+        let g = ramp_next(mut e.gain)
+        if e.jump is .Some(_) { g *= (e.jump_left - i).to_f32() / jump_len }
+        left[i] *= g
+        right[i] *= g
+        e.peak_l = std.num.max(e.peak_l, left[i].abs())
+        e.peak_r = std.num.max(e.peak_r, right[i].abs())
+    }
+}
+
+/// Fades out the tracks that the new plan no longer has.
+priv fn Engine.render_removed(mut e: Engine, edge: Edge, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    for i in 0..e.old_strips.len() {
+        let s = e.old_strips[i]
+        if e.strips.any({ kept => kept.id == s.id }) { continue }
+        std.slice.fill(mut e.mix_l[0..n], 0.0)
+        std.slice.fill(mut e.mix_r[0..n], 0.0)
+        for v in e.old_voices {
+            if v.track == i { mix_voice(v, e.samples, edge, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
+        }
+        let _ = add_scaled(mut s.left, e.mix_l[0..n], mut left)
+        let _ = add_scaled(mut s.right, e.mix_r[0..n], mut right)
+        e.old_strips[i] = s
+    }
+}
+
+/// Adds `from` times the ramp to `to`, and returns the peak of what it added.
+priv fn add_scaled(mut g: Ramp, from: [f32], mut to: [f32]) -> f32 {
+    let peak: f32 = 0.0
+    for i in 0..from.len() {
+        let x = from[i] * ramp_next(mut g)
+        to[i] += x
+        peak = std.num.max(peak, x.abs())
+    }
+    peak
+}
+
+/// The fades that depend on the transport rather than on the clip.
+@derive(Copy)
+priv struct Edge {
+    pos: u64
+    origin: u64
+    since: u64
+    jump: u64
+    swap: u64
+    swap_left: u64
+    leaving: bool
+}
+
+priv fn mix_voice(v: Voice, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
+    let channels = samples[v.slot].channels.len()
+    mix_channel(v, samples[v.slot].channels[0], edge, mut left)
+    mix_channel(v, samples[v.slot].channels[channels - 1], edge, mut right)
+}
+
+/// Adds the part of a clip that lies in `out`, whose first frame is `edge.pos`.
+priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
+    if v.offset >= source.len() { return }
+    let from = std.num.max(edge.pos, v.start)
+    let to = std.num.min(edge.pos + out.len(), std.num.min(v.stop, v.start + (source.len() - v.offset)))
+    if from >= to { return }
+    let n = to - from
+    let at = from - edge.pos
+    let src = source[v.offset + (from - v.start)..][0..n]
+    let late = v.start < edge.origin && edge.since < edge.jump
+    if from >= v.start + v.fade_in && to + v.fade_out <= v.end && !late && edge.swap_left == 0 {
+        for i in 0..n { out[at + i] += src[i] * v.gain }
+        return
+    }
+    for i in 0..n {
+        let t = from + i
+        let g = v.gain
+        if t - v.start < v.fade_in { g *= (t - v.start).to_f32() / v.fade_in.to_f32() }
+        if v.end - t < v.fade_out { g *= (v.end - t).to_f32() / v.fade_out.to_f32() }
+        if late { g *= std.num.min(1.0, (edge.since + at + i).to_f32() / edge.jump.to_f32()) }
+        if edge.swap_left > 0 {
+            let old = std.u64.saturating_sub(edge.swap_left, at + i).to_f32() / edge.swap.to_f32()
+            g *= if edge.leaving { old } else { 1.0 - old }
+        }
+        out[at + i] += src[i] * g
+    }
+}
+
+/// Starts a click on each beat of this run and adds whatever is still ringing.
+priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
+    let per_beat = 60.0 * e.rate / e.plan.bpm
+    let length = to_frame(CLICK_S, e.rate)
+    // Rounding can put the beat before this one on or after `pos`, never two.
+    let beat = (e.pos.to_f64() / per_beat).to_u64()
+    if beat_frame(beat, per_beat) < e.pos { beat += 1 }
+    for i in 0..left.len() {
+        if e.plan.metronome && e.pos + i == beat_frame(beat, per_beat) {
+            e.click_hz = if beat % e.plan.beats_per_bar == 0 { 1600.0 } else { 1000.0 }
+            e.click_left = length
+            beat += 1
+        }
+        if e.click_left > 0 {
+            let t = (length - e.click_left).to_f32() / e.rate.to_f32()
+            let tail = e.click_left.to_f32() / length.to_f32()
+            let x = CLICK_LEVEL * audio.fast_sin01(audio.wrap01(e.click_hz * t)) * std.f32.exp(-90.0 * t) * tail
+            left[i] += x
+            right[i] += x
+            e.click_left -= 1
+        }
+    }
+}
+
+priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }
