@@ -82,6 +82,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
+        .ClipEffect => effect_panel(mut v, m)
         .HearNotes => hear_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .BuiltinKey => draw_builtin_keys(mut v, m)
@@ -237,7 +238,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let touching = m.touch_picked()
     if touching { count += 1.0 }
     if !m.picked.is_empty() { count += 2.0 }
-    if one_recording(m) { count += 1.0 }
+    if one_recording(m) { count += 2.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -267,6 +268,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if listenable(m) { listen_items(mut v, w) }
             if stretch >= 1 { item(mut v, "stretch", "Tempo and pitch…", w, false, Msg.OpenTempoPitch { fit: false }) }
             if stretch == 2 { item(mut v, "fit", "Fit to the song", w, false, Msg.OpenTempoPitch { fit: true }) }
+            if one_recording(m) { item(mut v, "effect", "Effect…", w, false, Msg.ClipEffect { msg: .Open }) }
             if one_recording(m) { item(mut v, "hear", "Turn into notes…", w, false, Msg.Hear { action: .Open }) }
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }

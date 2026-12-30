@@ -39,7 +39,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
-| `process/`, `tuning/` | Blood packages, empty for now | effects on whole recordings, tunings |
+| `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
+| `tuning/` | Blood package, empty for now | tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -984,6 +985,29 @@ edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    firs
 clip plays is edited, and the new recording holds nothing else. Normalise has a panel. The others set `ToolPanel.at_once`:
 no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
 same one, and request 100 trims the clip to it.
+
+### Effect on a clip
+
+`app/clip_effect.blood` holds the "Effect…" panel, `web/process-worker.js` its worker, and `process.wasm` the effects:
+
+```
+process_new(kind: u32, rate: f32, bpm: f64, beat: f64) -> u64    0 if refused; close every other handle
+process_set(handle: u64, index: u32, value: f64) -> bool         only before the first piece
+process_latency(handle: u64) -> u32                              frames that the output is late
+process_run(handle: u64, mut left: [f32], mut right: [f32]) -> bool    the next piece of up to 4096 frames, in place
+process_close(handle: u64) -> bool
+```
+
+The kinds are those of `catalog.EFFECTS`, which appear by themselves, and 19 for the room of `convolve/`. An effect that is not in
+`fx/` needs a case in `Unit` of `process/process.blood` and its settings in `clip_effect_param`. The size of the pieces does not change the result.
+
+The settings of the job hold the name of the new recording, the kind, a value for each setting, the tempo and beat at the start
+of the clip, its fade-out, and the room: the seconds up to the next clip on the track, at most 10. The worker processes the part
+that the clip plays and 10 seconds after it. It keeps what rings on above −80 dBFS as far as there is room, and fades
+it where it is cut. Under 50 ms counts as nothing, so a loop keeps its length. If the clip gets longer, its fade-out is applied
+before the effect as well, because the clip's own then lies at the new end.
+
+### Tempo and pitch
 
 “Tempo and pitch” uses the `stretch` job. In `app/tempo_pitch.blood`, the output/input duration ratio is
 the original BPM divided by the new BPM. Bars use the song tempo and time signature. “Fit to the song”

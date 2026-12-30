@@ -1,2 +1,91 @@
-/// Puts effects on a whole recording, away from the page. Builds `process.wasm`.
+/// Puts one effect on a whole recording, piece by piece and away from the page. Builds `process.wasm`.
 namespace process
+
+/// The most frames one `Job.run` call takes.
+pub const MAX_BLOCK: u64 = 4096
+/// The room of `convolve/`. This is its number as a device too.
+pub const ROOM: u32 = 19
+/// The setting of the room that chooses one of its calculated responses; it follows those of `convolve.param`.
+pub const ROOM_RESPONSE: u32 = 8
+
+// Another effect that is not a kind of `fx` needs a case here and a line in each `match` below.
+priv enum Unit {
+    Effect(fx.Device)
+    Room(convolve.Device, u32)
+}
+
+/// One effect on its way through a recording.
+pub struct Job {
+    priv rate: f32
+    priv bpm: f64
+    priv beat: f64
+    priv unit: Unit
+    priv started: bool = false
+}
+
+/// An effect with its default settings. `beat` is where the recording starts in the song, for effects that follow it.
+/// `.None` for an unknown effect, a rate outside 8000 to 192000 or a tempo outside 20 to 400.
+pub fn Job.new(kind: u32, rate: f32, bpm: f64, beat: f64) -> Option<Job> {
+    if !(bpm >= 20.0 && bpm <= 400.0) || !(beat >= 0.0 && beat <= 1.0e6) { return .None }
+    if kind == ROOM {
+        let .Some(room) = move convolve.Device.new(rate) else { return .None }
+        return .Some(Job { rate, bpm, beat, unit: .Room(move room, 0) })
+    }
+    let .Some(device) = move fx.Device.new(kind, rate) else { return .None }
+    let _ = device.set_tempo(bpm)
+    .Some(Job { rate, bpm, beat, unit: .Effect(move device) })
+}
+
+/// Changes a setting before the first piece. False, with nothing changed, for a bad value or once the job runs.
+pub fn Job.set(mut j: Job, index: u32, value: f64) -> bool {
+    if j.started { return false }
+    match move j.unit {
+        .Effect(d) => {
+            let done = d.set(index, value)
+            j.unit = .Effect(move d)
+            done
+        }
+        .Room(d, response) => {
+            let chosen = index == ROOM_RESPONSE && value >= 0.0 && value < convolve.PRESET_COUNT.to_f64() && std.f64.floor(value) == value
+            let done = chosen || d.set(index, value)
+            j.unit = .Room(move d, if chosen { value.to_u32() } else { response })
+            done
+        }
+    }
+}
+
+/// How many frames late the output is.
+pub fn Job.latency(j: Job) -> u32 {
+    match j.unit {
+        .Effect(d) => d.latency()
+        .Room(d, _) => d.latency()
+    }
+}
+
+/// Runs the next piece in place. False for pieces of different or bad lengths.
+pub fn Job.run(mut j: Job, mut left: [f32], mut right: [f32]) -> bool {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
+    let first = !j.started
+    j.started = true
+    match move j.unit {
+        .Effect(d) => {
+            // Only the first piece says where it is. Counting on from there does not depend on the size of the pieces.
+            if first { d.process_at(mut left, mut right, j.beat, j.bpm) } else { d.process(mut left, mut right) }
+            j.unit = .Effect(move d)
+        }
+        .Room(d, response) => {
+            let ready = !first || install(mut d, response, j.rate)
+            if ready { d.process(mut left, mut right) }
+            j.unit = .Room(move d, response)
+            return ready
+        }
+    }
+    true
+}
+
+priv fn install(mut d: convolve.Device, response: u32, rate: f32) -> bool {
+    let .Some(paths) = move convolve.preset(response, rate) else { return false }
+    let .Some(ready) = move convolve.prepare(rate, paths, d.settings()) else { return false }
+    d.install(mut ready)
+}
