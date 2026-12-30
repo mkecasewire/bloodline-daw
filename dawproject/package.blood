@@ -1,0 +1,5 @@
+/// Reads and writes DAWproject XML files into plain data. No UI, no host access.
+Package {
+    name: "dawproject"
+    caps: []
+}

@@ -1,0 +1,151 @@
+# What is new
+
+[First song and guide index](README.md) · [Keyboard and mouse shortcuts](shortcuts.md)
+
+After an update, a line at the bottom left names what was added. The buttons on this page open the
+place in the app. Some need a clip or a track first, and the line at the bottom then says which.
+
+## 30 December 2026
+
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
+  Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
+- **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
+  clips, Alt to trim and fade them, and press N in the note editor to write notes. You can also change every shortcut.
+  [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine over MIDI.
+  Select an instrument track first. [Use instrument: Hardware synth](app) Read more in [Choose an instrument](instruments.md).
+- **Let loops play a song by themselves.** In the launcher, right-click a cell and choose **What follows…**, or give a whole
+  row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
+- **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come before the
+  fader, and a return can feed another return. [Track delay…](app) Read more in [Mixing](mixing.md).
+- **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.
+  [Keep what I just played](app) Read more in [Record notes and sound](recording.md).
+- **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the
+  tempo of the song and give the best ones a star. [Add a folder of sounds…](app) Read more in [Files and formats](files.md).
+- **Hear MIDI files with fitting instruments.** Each part gets the nearest of our sounds, with its volume, pan and name, and a
+  SoundFont of yours can play them all. [Import MIDI](app) Read more in [Files and formats](files.md).
+- **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song. [Video](app)
+  Read more in [Files and formats](files.md).
+- **Let notes play by chance.** Give a note a chance, a range for its velocity, or let several notes take turns. Open the
+  notes of a clip first. [Show how often notes play under the notes](app) Read more in [Writing notes](notes.md).
+- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
+  window then follows its lanes. Read more in [Automation](automation.md).
+- **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.
+  [Groove…](app) Read more in [Writing notes](notes.md).
+- **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
+  the first. [Line up](app)
+- **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
+  Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
+- **Build one good take from several.** Record with the loop on, then drag over the best part of each take. Select the clip
+  first. [Show or hide takes](app) Read more in [Record notes and sound](recording.md).
+- **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
+  [Choose track to record](app) Read more in [Recording](recording.md).
+- **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.
+  [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Shape automation faster.** Drag with Shift over a lane, then copy, turn, stretch or replace that part with a wave or a ramp.
+  Read more in [Automation](automation.md).
+- **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
+  [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
+- **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
+  and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play a song in another tuning.** Choose quarter tones, just intonation, an old temperament or a Scala file, and every instrument
+  but the drums follows it. [Tuning of the song…](app) Read more in [Other tunings](tunings.md).
+- **Find the audio of old Ableton sets more often.** Choose a large sample folder, a renamed project or only its `Samples` folder.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.
+  Read more in [From Ableton Live](ableton.md).
+- **Keep the movement of an Ableton set.** Bend and modulation, the pedal, level lines, switches and the automation of VST3 plugins
+  come along, and so do Echo, Drum Buss and the movement of Auto Filter. Read more in [From Ableton Live](ableton.md).
+- **Hear Ableton racks with several chains.** The import makes a group or sends of them, and macros move what they moved in Live.
+  Read more in [From Ableton Live](ableton.md).
+- **Hear plugins on groups and Main while you try loops.** They also sound while you play an instrument live.
+  Read more in [Launching loops](launcher.md).
+- **Put note effects before an instrument.** Arpeggiator, Chord, Pitch, Random, Velocity, Note length and Note echo change what
+  you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
+- **Automate your arpeggios.** Their speed, length and order can change within a held chord, and so can the settings of all
+  note effects. Arpeggiator also has an offset, repeats, a groove and a fade. Read more in [Automation](automation.md).
+- **Bring in a whole folder of sounds.** Drop a folder on the page.
+  [Import a folder…](app) Read more in [Files and formats](files.md).
+- **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.
+  [Preferences: Controllers](app)
+- **Match the sound of a song you like.** Compare your mix with a finished song and get settings for
+  an equaliser, a compressor and a limiter that bring it closer. [Match a song…](app) Read more in [Mixing](mixing.md).
+- **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you
+  keep it. [Correct pitch…](app) Read more in [Mixing](mixing.md).
+- **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed.
+  [Clean up the clip…](app) Read more in [The arrangement](arrangement.md).
+- **Change the tempo within a song.** Set a new tempo or time signature from any bar, or glide to it.
+  [Tempo and time signature changes…](app) Read more in [Time and tempo](time.md).
+- **Make a new beat from a loop.** Bloodline cuts the loop at its hits and puts them in another order.
+  [New beat from this loop…](app)
+- **Let a knob follow a sound.** Right-click a setting, choose **Move by itself** and then **Follow track**. A filter
+  can open with the drums, for example. Read more in [Automation](automation.md).
+- **Play without wrong notes.** The effect **Notes: Scale** moves every key to the nearest one that fits.
+  [Effects of the track](app) Read more in [Play an instrument](playing.md).
+- **Turn chords into arpeggios.** Strum, echo or vary the notes of a clip too. Open its notes first.
+  [Change notes…](app) Read more in [Writing notes](notes.md).
+- **Make a live recording keep time.** Find the beats of a take that was played without a click, and straighten them.
+  [Beats…](app) Read more in [Time and tempo](time.md).
+- **Write lyrics beside the song.** Your text is saved with the song, and a bar number in it becomes a button.
+  [Notes](app) Read more in [The arrangement](arrangement.md).
+- **Change several tracks at once.** Shift-click or Ctrl-click their names, then mute, colour or group them together.
+  Read more in [The arrangement](arrangement.md).
+- **Shape the level inside a clip.** Turn down a single word with a line over the waveform. Select the clip first.
+  [Level line over selected clips on or off](app) Read more in [The arrangement](arrangement.md).
+- **Draw bends and pedal under the notes.** Open the notes of a clip first.
+  [Show pitch bend under the notes](app) Read more in [Writing notes](notes.md).
+- **Play strings and clouds of sound.** The instruments **Strings** and **Granular** are new.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Automate the knobs of a plugin.** Draw how a setting of a VST3 plugin changes over the song.
+  Read more in [Automation](automation.md).
+- **Save notes as sheet music.** The file opens in notation programs.
+  [Export sheet music of the song](app) Read more in [Writing notes](notes.md).
+- **Play in time with drum machines.** Send the beat to other devices and programs, or follow theirs.
+  [Preferences: Sync](app)
+- **Bring in Ableton sets whose audio lies in several folders.** Choose one folder after another, or let the companion app
+  find the files. Read more in [From Ableton Live](ableton.md).
+- **Lose nothing when the computer stops.** The song comes back as it was a moment before, with the
+  recording that was under way. Read more in [Saving and backups](storage.md).
+
+## 29 December 2026
+
+- **Get drums, chords, a bass and a melody with a button.** Listen, try another and add what you like as notes or audio.
+  [Ideas](app) Read more in [Ideas and drum steps](ideas.md).
+- **Try loops against the song.** Start and stop loops and notes in a grid, and record the result into the song.
+  [Clip launcher or arrangement](app) Read more in [Launching loops](launcher.md).
+- **Open a song from Ableton Live.** Bloodline rebuilds its clips, notes, effects and automation.
+  Read more in [From Ableton Live](ableton.md).
+- **Start from a template.** Begin with a beat, a whole song, a voice track or empty loops.
+  [New from template…](app) Read more in [Start from a template](templates.md).
+- **Record several takes.** Sing a part again and again in a loop, then choose the best take.
+  [Choose track to record](app) Read more in [Recording](recording.md).
+- **Turn a recording into notes.** Hum a melody or tap a beat and play it with any instrument.
+  [Turn into notes…](app) Read more in [Writing notes](notes.md).
+- **Find any command by typing.** Press **Ctrl+K** and type what you want to do.
+  Read more in [Keyboard and mouse shortcuts](shortcuts.md).
+- **Use the built-in sounds.** Drums, loops and single sounds are ready to drag into the song.
+  [Built-in sounds](app) Read more in [Files and formats](files.md).
+- **Build a beat in steps.** Click squares to place hits. [Drum steps](app) Read more in [Ideas and drum steps](ideas.md).
+- **Play a clip as an instrument.** Any recording can be played from the keys.
+  [Play as instrument](app) Read more in [Sound problems](sound.md).
+- **Cut a loop at its hits.** Then mute, move or repeat each piece.
+  [Cut at hits…](app) Read more in [The arrangement](arrangement.md).
+- **Make a synth speak.** The **Vocoder** gives it the shape of a voice.
+  [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Put an effect on just one clip.** [Effect on the clip…](app) Read more in [The arrangement](arrangement.md).
+- **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song.
+  [Preferences: Plugins](app) Read more in [VST3 plugins](plugins.md).
+- **Play SF2 and SFZ instruments.** Load a file from your computer.
+  Read more in [SF2 and SFZ instruments](soundfonts.md).
+- **Check the mix.** Bloodline listens to the song and lists what could be a problem.
+  [Check the mix](app) Read more in [Mixing](mixing.md).
+- **Finish a song for release.** Choose a loudness and compare before and after.
+  [Finish for release…](app) Read more in [Finish for release](finish.md).
+- **Export every track as its own file.** [Export song or tracks as WAV…](app) Read more in [Export](export.md).
+- **Go back to an earlier version of a song.** [Earlier versions…](app) Read more in [Saving and backups](storage.md).
+- **Work in the dark.** Choose a dark or high contrast theme and a size that suits you.
+  [Preferences: Appearance](app)

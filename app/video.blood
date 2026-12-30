@@ -1,0 +1,79 @@
+/// The video of the song. The page shows it in a window of its own (web/film.js); the project keeps its name and its place.
+namespace app
+
+/// Asks the page to show the window of the video, to hide it, or to choose a file if there is none.
+pub const SHOW_VIDEO: u32 = 80
+
+// What the page needs to know.
+@derive(std.Json)
+priv struct Shown {
+    name: str
+    size: f64
+    // Seconds from the beginning of the song.
+    at: f64
+    // The same as bar, beat and sixteenth.
+    place: str
+}
+
+/// Writes the video as JSON if `out` is long enough; returns the bytes needed, 0 without a video.
+@export("app_video")
+pub fn app_video(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let m: view Model = s.model
+    let .Some(v) = m.song.project().video.clone() else { return 0 }
+    let json = std.json.encode(Shown {
+        name: v.name, size: v.size, at: session.beats_to_seconds(v.start, m.bpm()), place: session.position_text(v.start, m.bars())
+    })
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Gives the song a video, which keeps the place of the one before and otherwise starts with the song. An empty name takes
+/// it out. False changes nothing.
+@export("app_video_put")
+pub fn app_video_put(handle: u64, name: [u8], size: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    if s.model.taking() { return false }
+    settle_for_video(mut s.model)
+    if text.is_empty() { return s.model.song.remove_video() }
+    let start = if s.model.song.project().video is .Some(v) { v.start } else { 0.0 }
+    s.model.song.set_video(text, size, start)
+}
+
+/// Moves the video to a place such as 5.1.1, or to the start marker for an empty text. False if there is no such place.
+@export("app_video_start")
+pub fn app_video_start(handle: u64, place: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(place)? } catch { std.Malformed => return false }
+    if s.model.taking() { return false }
+    settle_for_video(mut s.model)
+    let beat = if text.trim().is_empty() { s.model.marker } else { session.parse_position(text.trim(), s.model.bars()) ?? return false }
+    s.model.song.move_video(beat)
+}
+
+/// Puts an imported sample, the sound of the video, on a new track where the video starts.
+@export("app_video_sound")
+pub fn app_video_sound(handle: u64, sample: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.taking() { return false }
+    settle_for_video(mut s.model)
+    let .Some(id) = s.model.song.add_video_sound(sample) else { return false }
+    s.model.picked = [id]
+    s.model.range = .None
+    s.model.on_track = false
+    if s.model.song.clip(id) is .Some(c) { s.model.track = .Some(c.track) }
+    s.model.reveal_picked()
+    true
+}
+
+// Nothing else may be under way in the project.
+priv fn settle_for_video(mut m: Model) {
+    m.cancel_drag()
+    m.finish_edit()
+    m.stale = true
+}

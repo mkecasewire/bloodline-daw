@@ -78,6 +78,7 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 
 | I want to… | Read |
 | --- | --- |
+| See what the last updates added | [What is new](new.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
@@ -90,6 +91,7 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
+| Play pure intervals, quarter tones or a scale from a file | [Other tunings](tunings.md) |
 | Balance tracks, add effects, duck the bass or freeze a track | [Mixing](mixing.md) |
 | Fade a track, or make an effect change over time | [Automation](automation.md) |
 | Use plugins from my Windows computer | [VST3 plugins](plugins.md) |

@@ -104,7 +104,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         }
         .Resolve { device } => {
             if m.song.device(device) is .Some(d) && d.plugin is .Some(p) {
-                let id = m.vst.replacement(p.name, p.vendor, m.plays(device))
+                let id = m.vst.replacement(p.id, p.name, p.vendor, m.plays(device))
                 let _ = m.song.replace_plugin(device, id)
             }
         }
@@ -182,7 +182,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let frozen = m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm())
     let unsupported = p.instrument
     let unresolved = p.vst2 && p.replacement.is_empty()
-    let match_found = unresolved && !unsupported && !m.vst.replacement(p.name, p.vendor, m.plays(device)).is_empty()
+    let match_found = unresolved && !unsupported && !m.vst.replacement(p.id, p.name, p.vendor, m.plays(device)).is_empty()
     let text = if frozen { "This track is frozen with the sound of the plugin, which needs no companion. Unfreeze it to change the plugin." }
         else if p.instrument { "This instrument was in a rack or beside another one, so it stays off here. Its settings are saved." }
         else if match_found { "The VST3 version of this plugin is on this computer. Its defaults will be used. The original settings stay saved." }
@@ -265,7 +265,7 @@ pub fn app_plugin_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
 pub fn app_plugin_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let state = if s.model.song.device(device) is .Some(d) && d.plugin is .Some(x) { x.active_state() } else { "" }
+    let state = if s.model.song.device(device) is .Some(d) && d.plugin is .Some(x) { s.model.song.settings(x.active_state()).to_owned() } else { "" }
     let len = out.len()
     copy_text(state, mut out[0..len])
 }
@@ -444,7 +444,7 @@ priv fn web_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
         block(mut v, (w - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("input", "${row.label} slider", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-        v.describe(0, short_number(row.value, 3))
+        describe_slider(mut v, at, short_number(row.value, 3))
         v.on_key(.Right, ui.Mods {}, Msg.Web { action: .Step { i, up: true } })
         v.on_key(.Left, ui.Mods {}, Msg.Web { action: .Step { i, up: false } })
         v.on_input(|move e| {

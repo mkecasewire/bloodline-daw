@@ -28,6 +28,7 @@ priv struct Unit {
     /// Makes the plain sound as late as the effect.
     line: Line = Line {}
     device: fx.Device
+    room: Vec<fx.RoomJob> = []
 }
 
 /// Part of the devices of a plan, run in order, and whether anything in them still sounds.
@@ -37,6 +38,7 @@ priv struct Chain {
     limit: u64 = 0
     /// The same units in the same order as in the plan before.
     same: bool = true
+    room: bool = false
     asleep: bool = true
     /// Frames since the last sound went in or came out.
     quiet: u64 = 0
@@ -75,7 +77,7 @@ priv fn sweep<T: std.Storable>(mut units: Vec<T>, mut a: Vec<u64>, mut b: Vec<u6
 }
 
 /// Finds or makes the units of a new mix, without those that look ahead if `skips_late`, and marks the chains that differ from those of `old`.
-priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool) {
+priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool, reaches: [Reach]) {
     let known = units.len()
     for d in m.plan.devices {
         if d.instrument {
@@ -100,33 +102,46 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
     }
+    prepare_outsides(mut m, units, reaches)
     let row = 0u64
     for i in 0..=m.strips.len() {
         let c = Chain { first: row, limit: row }
+        let front = c
         while row < m.slots.len() && m.plan.devices[row].owner == i {
+            if m.plan.devices[row].kind == catalog.ROOM { c.room = true }
             if m.plan.devices[row].instrument { c.first = row + 1 } else if m.slots[row] < known { c.asleep = false }
             row += 1
+            if m.plan.devices[row - 1].kind == OUTSIDE { front.limit = row }
         }
         c.limit = row
+        if !no_effects(front) { c.first = front.limit }
         if i == m.strips.len() {
-            c.same = m.slots[c.first..c.limit] == old.slots[old.main.first..old.main.limit]
+            c.same = same_devices(m, front, c, old, old.main_front, old.main)
             m.main = c
+            m.main_front = front
         } else {
             if m.strips[i].previous is .Some(j) {
                 let was = old.strips[j].chain
-                c.same = m.slots[c.first..c.limit] == old.slots[was.first..was.limit]
+                c.same = same_devices(m, front, c, old, old.strips[j].front, was)
                 if !c.same && !m.dips.contains(j) { m.dips.push(j) }
             } else {
                 c.same = false
             }
             m.strips[i].chain = c
+            m.strips[i].front = front
         }
     }
     // A removed track with effects dips too: its chain does not run once the new plan plays.
     for j in 0..old.strips.len() {
-        if no_effects(old.strips[j].chain) || m.dips.contains(j) { continue }
+        if (no_effects(old.strips[j].chain) && no_effects(old.strips[j].front)) || m.dips.contains(j) { continue }
         if !m.strips.any({ s => s.previous == .Some(j) }) { m.dips.push(j) }
     }
+}
+
+/// Whether both mixes run the same units in the same order there, as late as before.
+priv fn same_devices(m: Mix, front: Chain, c: Chain, old: Mix, old_front: Chain, was: Chain) -> bool {
+    m.slots[front.first..front.limit] == old.slots[old_front.first..old_front.limit] && m.slots[c.first..c.limit] == old.slots[was.first..was.limit]
+        && m.lags[front.first..front.limit] == old.lags[old_front.first..old_front.limit]
 }
 
 /// Gives the units the settings of the plan. The effects glide there by themselves.
@@ -156,11 +171,11 @@ priv fn tidy(mut units: Vec<Unit>) {
 
 // Frame position before the chain skips any leading silence.
 @derive(Copy)
-priv struct EffectClock { frame: u64, rate: f64, last_wrap: u64, wrapped_at: u64 }
+struct EffectClock { frame: u64, rate: f64, last_wrap: u64, wrapped_at: u64 }
 
 /// The place in the song of what left the timeline `late` frames before frame `at` of this run, perhaps before a loop
 /// went round, and how many frames go on from there.
-priv fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
+fn EffectClock.heard(c: EffectClock, late: u64, at: u64) -> (f64, u64) {
     let pos = c.frame + at
     let in_loop = std.u64.saturating_sub(pos, c.last_wrap)
     if c.wrapped_at <= c.last_wrap || in_loop >= late { return (pos.to_f64() - late.to_f64(), std.u64.MAX) }
@@ -175,6 +190,8 @@ priv fn run_chain(
     keys: [Key], key_of: [u64], late: [u64], mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
+    // A sparse response may have ten seconds of silence before its last tap.
+    let resting = if c.room { to_frame(10.25, clock.rate) } else { rest }
     let n = left.len()
     let at = 0u64
     let heard = false
@@ -187,7 +204,7 @@ priv fn run_chain(
             c.quiet = 0
         }
         heard = true
-        let to = std.num.min(n, at + (rest - c.quiet))
+        let to = std.num.min(n, at + (resting - c.quiet))
         let last = std.num.max(sound_end(left[at..to], right[at..to], 0.0), keys_end(keys, key_of, c, at, to))
         let (beat, bpm) = beat_at(paces, (clock.frame + at).to_f64(), clock.rate)
         for i in c.first..c.limit {
@@ -213,7 +230,7 @@ priv fn run_chain(
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }
-        c.asleep = c.quiet >= rest
+        c.asleep = c.quiet >= resting
         at = to
     }
     heard

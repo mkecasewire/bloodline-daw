@@ -100,7 +100,7 @@ function cellPlan(seconds, rounds, notes = []) {
 
 function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0, playing: false } }) {
   const states = new Map()
-  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [] }
+  const log = { cells: new Map(), order: [], sounds: new Map(), status: new Map(), patches: [], dropped: [], reports: [], kept: [], live: [], told: [], buses: [], turns: [], lanes: [], writing: false }
   const stamp = (device) => states.get(device) ?? ''
   const app = {
     list: () => rows.map((row) => ({ track: 1, level: row.track === 0 ? 1002 : 0, plugin: 'A', name: 'Gain', end: 2, ...row, stamp: stamp(row.device), sound: log.sounds.get(row.device)?.[0] ?? 0 })),
@@ -126,6 +126,8 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     settings: (device, all) => log.told.push([device, all]),
     texts: (device, setting, texts) => log.told.push([device, setting, texts.length, texts[250]]),
     moved: (device, setting) => log.told.push([device, 'moved', setting]),
+    writes: () => !!log.writing,
+    turned: (...turn) => (log.turns.push(turn), !!log.writing),
   }
   const audio = {
     sampleRate: () => RATE,
@@ -136,6 +138,11 @@ function rig({ rows, cells = [], most, kept = memory(), playhead = { position: 0
     dropSample: (id) => log.dropped.push(id),
     playStream: (stream) => log.live.push(stream),
     live: (...note) => log.live.push(note),
+    blocks: () => 4,
+    reach: (list) => log.buses.push(list),
+    openBus: ({ device, lead, port, moves }) => log.buses.push(['open', device, lead, port, moves.length]),
+    streamLanes: (change) => log.lanes.push(change),
+    closeBus: (device) => log.buses.push(['close', device]),
   }
   const tracks = createPluginTracks({ app, audio, newEngine: async () => new Engine(module, RATE), kept, most, report: (text) => log.reports.push(text), later: (run) => setTimeout(run, 5) })
   const heard = (device) => tracks.sample(log.sounds.get(device)?.[0])?.channels[0]
@@ -195,6 +202,98 @@ test('a turned knob is heard from just after the playhead, and its settings are 
   tracks.sync()
   await tracks.settled()
   assert.equal(log.patches.length, before)
+})
+
+test('a knob that a hand writes is heard in place of its lane, and nothing is kept in the settings', async () => {
+  const playhead = { position: 1, playing: true }
+  const rows = [{ device: 5, moves: [{ setting: 3, points: [0, 0.5] }] }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = { ...fakeLed(), hands: true }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const send = (event, value) => tracks.onEvent({ event, plugin: 1, count: 1, setting: 3, value })
+  close(heard(5)[12000], noise[12000] * 0.5)
+  log.writing = true
+  send('touch', 0.5)
+  send('edit', 0.9)
+  await tracks.settled()
+  close(heard(5)[12000], noise[12000] * 0.9)
+  await wait(30)
+  assert.deepEqual([log.kept, log.turns], [[], [[5, 3, 0, 0.5], [5, 3, 1, 0.9]]])
+  // The app has written the lane by the time that it answers.
+  rows[0].moves = [{ setting: 3, points: [0, 0.5, 1, 0.5, 1, 0.9, 1.2, 0.9, 1.2, 0.5] }]
+  send('release', 0.9)
+  await tracks.settled()
+  for (const [at, level] of [[7000, 0.5], [9000, 0.9], [12000, 0.5]]) close(heard(5)[at], noise[at] * level)
+  assert.deepEqual([log.kept, log.turns.length, log.reports], [[], 3, []])
+  // One plugin does not say when the hand comes and goes, so a pause ends it.
+  send('edit', 0.2)
+  await wait(50)
+  assert.deepEqual(log.turns.slice(3), [[5, 3, 1, 0.2], [5, 3, 2, 0.2]])
+  // Without Write it is a setting as before.
+  log.writing = false
+  companion.open_.get(1).gain = 2
+  send('touch', 0.5)
+  send('edit', 0.6)
+  send('release', 0.6)
+  await wait(50)
+  assert.deepEqual(log.kept, [5])
+})
+
+test('open windows follow their lanes at the playhead, except for a knob in the hand', async () => {
+  const playhead = { position: 0.5, playing: true }
+  const line = (setting, to) => ({ setting, points: [0, 0, 1, to] })
+  const { tracks, log } = rig({ rows: [{ device: 5, moves: [line(3, 1), line(4, 0.5)] }, { device: 6, plugin: 'B', moves: [line(3, 0.2)] }], playhead })
+  const seen = []
+  const companion = { ...fakeLed(), hands: true, follow: async (n, knobs) => void seen.push([n, ...knobs.map(({ setting, value }) => [setting, Math.round(value * 1000) / 1000])]) }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const look = (position) => {
+    playhead.position = position
+    tracks.watch()
+    return seen.splice(0)
+  }
+  assert.deepEqual(look(0.5), [])
+  tracks.show(5)
+  tracks.show(6)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(look(0.5), [[1, [3, 0.5], [4, 0.25]], [2, [3, 0.1]]])
+  // Only what has moved is sent.
+  assert.deepEqual(look(0.5), [])
+  // What a plugin says again after that is not a hand.
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1, setting: 3, value: 0.5 })
+  assert.deepEqual(log.turns, [])
+  tracks.onEvent({ event: 'touch', plugin: 1, setting: 3, value: 0.5 })
+  assert.deepEqual(look(0.6), [[1, [4, 0.3]], [2, [3, 0.12]]])
+  tracks.onEvent({ event: 'release', plugin: 1, setting: 3, value: 0.5 })
+  assert.deepEqual(look(0.6), [[1, [3, 0.6]]])
+  tracks.onEvent({ event: 'hidden', plugin: 1 })
+  assert.deepEqual(look(0.7), [[2, [3, 0.14]]])
+  playhead.playing = false
+  assert.deepEqual(look(0.8), [])
+  await tracks.settled()
+})
+
+test('a companion that does not know hands works as before, and that is said once', async () => {
+  const { tracks, log } = rig({ rows: [{ device: 5, moves: [{ setting: 3, points: [0, 0.5] }] }], playhead: { position: 0, playing: true } })
+  tracks.use(fakeLed(), list)
+  tracks.sync()
+  await tracks.settled()
+  const turned = () => tracks.onEvent({ event: 'edit', plugin: 1, count: 1, setting: 3 })
+  turned()
+  assert.deepEqual(log.reports, [])
+  log.writing = true
+  turned()
+  turned()
+  tracks.show(5)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  tracks.watch()
+  await tracks.settled()
+  assert.match(log.reports.join(), /^Knobs in the windows of plugins[^,]*newer Bloodline Companion\.$/)
+  assert.deepEqual(log.turns, [])
 })
 
 /** A companion whose plugins multiply by setting 3, on straight lines between the points it gets. */
@@ -788,7 +887,7 @@ test('an instrument that is played by hand has its plugins to itself, and its tr
   await tracks.settled()
   assert.equal(calls, 1)
   // Key 60 was down in the plugin when the hand took over.
-  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, held: [60], wheels: undefined }, [1, 64, 1, true]])
+  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, held: [60], wheels: undefined, lanes: [[], []] }, [1, 64, 1, true]])
   assert.equal(heard(6), undefined)
   tracks.play(1, 64, 1, false)
   tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
@@ -798,4 +897,94 @@ test('an instrument that is played by hand has its plugins to itself, and its tr
   await tracks.settled()
   assert.ok(calls > 1 && log.live.length === 3)
   close(heard(6)[100], noise[100] + 0.5)
+})
+
+test('what plays live follows the lanes, their changes and a hand that writes one', async () => {
+  const lane = (value) => ({ setting: 3, points: [0, value] })
+  const bend = { setting: BEND, points: [0, 1] }
+  const rows = [{ device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]), moves: [lane(0.5), bend] }, { ...mastered.at(-1), moves: [lane(0.1)] }]
+  const { tracks, log } = rig({ rows, playhead: { position: 0, playing: true } })
+  let last = 0
+  const companion = { ...fakeLed(), notes: true, wheels: true, hands: true, stream: () => 'port', open: async () => ({ plugin: ++last, latency: 0, window: true }), state: async () => Uint8Array.of(1), setState: async () => {}, reset: async () => {}, process: async (n, block) => ({ ...block, count: 0 }) }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  tracks.play(1, 64, 1, true)
+  assert.deepEqual(log.live[0].lanes, [[lane(0.5)]])
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  rows[0].moves = [lane(0.75)]
+  rows[1].moves = [lane(0.2)]
+  tracks.sync()
+  assert.deepEqual(log.lanes.splice(0), [{ track: 1, lanes: [[lane(0.75)]] }, { device: 9, lanes: [[lane(0.2)]] }])
+  log.writing = true
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1, setting: 3, value: 0.9 })
+  assert.deepEqual(log.lanes.splice(0), [{ track: 1, lanes: [[lane(0.9)]] }])
+})
+
+test('while a cell plays, a plugin on the main track is lent to the audio thread, and catches up afterwards', async () => {
+  const playhead = { position: 0, playing: false }
+  const { tracks, log, states, heard } = rig({ rows: mastered, playhead })
+  states.set(9, toBase64(Uint8Array.of(2)))
+  tracks.sync()
+  const companion = { ...fakeCompanion(30), stream: (numbers) => numbers.join() }
+  let resets = 0
+  const { reset } = companion
+  companion.reset = async (n) => (resets++, reset(n))
+  tracks.use(companion, list)
+  await tracks.settled()
+  // Without cells and live notes nothing is held back.
+  tracks.playCells([])
+  assert.deepEqual(log.buses, [])
+  tracks.launcher(true)
+  assert.deepEqual(log.buses.splice(0), [[{ device: 9, frames: 7 * 128 + 30 }]])
+  resets = 0
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual([log.buses.splice(0), resets], [[['open', 9, 7, '2', 1]], 1])
+  tracks.mix(true)
+  // It belongs to what plays live now, so a changed track goes no further than its own sound.
+  companion.open_.get(1).gain = 3
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  close(heard(5)[5000], noise[5000] * 3)
+  close(heard(9)[5000], noise[5000] * 2)
+  // The engine still plays the last of it after the cell.
+  tracks.playCells([])
+  assert.deepEqual(log.buses, [])
+  tracks.mix(false)
+  assert.deepEqual(log.buses.splice(0), [['close', 9]])
+  await tracks.settled()
+  close(heard(9)[5000], noise[5000] * 6)
+  // Answers that keep coming too late get more time, and that is said once.
+  tracks.playCells([70])
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  log.buses.length = 0
+  for (const times of [1, 2, 3]) tracks.late(9, times)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 9 * 128 + 30 }], ['open', 9, 9, '2', 1]])
+  assert.deepEqual(log.reports, ['Gain answers too late, so it is left out for a moment.'])
+  // The companion goes away.
+  tracks.use(null)
+  assert.deepEqual(log.buses.splice(0), [['close', 9], []])
+  assert.match(log.reports[1], /need the Bloodline Companion/)
+  tracks.playCells([70])
+  assert.equal(log.reports.length, 2)
+})
+
+test('an export waits until the plugins of what plays live have caught up', async () => {
+  const { tracks, log, heard } = rig({ rows: mastered })
+  tracks.sync()
+  const companion = { ...fakeCompanion(), stream: () => 'port' }
+  tracks.use(companion, list)
+  await tracks.settled()
+  tracks.launcher(true)
+  tracks.mix(true)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  companion.open_.get(2).gain = 4
+  tracks.onEvent({ event: 'edit', plugin: 2, count: 1 })
+  log.buses.length = 0
+  await tracks.settled()
+  close(heard(9)[5000], noise[5000] * 4)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.deepEqual(log.buses.map(([what]) => what), ['close', 'open'])
 })

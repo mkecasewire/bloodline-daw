@@ -276,6 +276,7 @@ pub fn app_hits(handle: u64, clip: u32, rows: [f64]) -> bool {
 }
 
 priv fn take_hits(mut m: Model, clip: u32, rows: [f64]) -> bool {
+    if m.groove.open { return m.groove_hits(clip, rows) }
     check_slices(mut m)
     let .Some(c) = m.slicing.source else { return false }
     if c.id != clip || m.slicing.hits.is_some() { return false }

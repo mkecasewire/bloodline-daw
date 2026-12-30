@@ -65,6 +65,12 @@ a long list. Choose a recording to assign it.
   repeats from the loop point. Move the loop handle to change what repeats.
   Loop edits take effect on the next note. With a handle selected, use the
   left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
+- **One voice** ends a note when the next one starts, as for a bass.
+- **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
+  recording runs on, as in an 808 bass.
+- **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
+- **Reverse** plays from the end to the start.
 - Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects
@@ -89,6 +95,13 @@ through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
 
+## Give a drum its own track
+
+To put an effect on one drum, choose its pad and press **Own track**. To do this for every
+drum that is played, open the menu of the track and choose **Split all drums**. The song sounds as before:
+the effects, volume and automation of the track are now on a group around the new tracks. Pads with the
+same **Choke group** stay together on one track. Remove effects on notes, such as Scale, first.
+
 ## Load an SF2 or SFZ instrument
 
 Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
@@ -98,6 +111,34 @@ piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
 
 Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
 your Windows computer. See [VST3 plugins](plugins.md).
+
+## Play a synth or drum machine on your desk
+
+Choose **Hardware synth** in the list of kinds to play a device that is connected over MIDI. Your browser asks once
+whether Bloodline may use MIDI; choose **Allow MIDI** in the panel if you said no before. Then:
+
+1. Choose the device under **Choose an output** and its **Channel**.
+2. Draw or record notes as for any other instrument. Clips, launcher clips, bends, modulation and
+   the notes you play live all go to the device.
+3. To pick a sound, set **Program** from 1 to 128. Some devices also need **Bank** (controller 0) and
+   **Fine bank** (controller 32). At **None**, Bloodline sends nothing and the device keeps the sound you chose on it.
+
+Up to eight knobs of the device can follow the song. Look up their numbers in its manual, for example 74 for
+the cutoff, and set them under **MIDI number**. The slider above then moves the knob, and you can automate it: right-click it and
+choose **Show automation lane**. **Name controllers…** gives them names.
+
+The sound comes from the device, so it is late by the time it needs. Raise **Delay** until it is in time with the other
+tracks; its notes are then sent that much earlier. If a note hangs, press **End all notes**.
+
+To hear the device through Bloodline, connect it to an input of your audio interface, add an audio track, arm it for that
+input and turn on [Hear yourself](recording.md).
+
+An export, a freeze and a bounce cannot reach the device. Record it first: with the audio track armed, press record and let the song
+play once, then mute the hardware track. The export window names the tracks that would be silent.
+
+The song keeps the name of the output. On a computer without it, the panel says so and the rest of the song plays.
+Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
+and keys you play live skip the effects on notes.
 
 ## Keep a sound you made
 

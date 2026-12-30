@@ -76,6 +76,8 @@ struct Note {
     fading: bool = false
     live: bool = false
     pitch: u32 = 0
+    /// Where the key sounds, in semitones; 69 is 440 Hz.
+    place: f64 = 0.0
     velocity: f64 = 0.0
     order: u64 = 0
     fade: f64 = 1.0
@@ -127,7 +129,7 @@ fn Notes.active(n: Notes) -> bool { n.slots.any({ s => s.used }) }
 /// quietest released note fades out, or the oldest held one if none is released. When fading notes
 /// fill all spare slots too (a whole set of voices stolen twice within `FADE_S`), the new note is dropped,
 /// because cutting a note off would click.
-fn Notes.start(mut n: Notes, pitch: u32, velocity: f64) -> Option<u64> {
+fn Notes.start(mut n: Notes, pitch: u32, place: f64, velocity: f64) -> Option<u64> {
     n.release(pitch)
     let sounding: u64 = 0
     let free: Option<u64> = .None
@@ -146,8 +148,16 @@ fn Notes.start(mut n: Notes, pitch: u32, velocity: f64) -> Option<u64> {
     let .Some(slot) = free else { return .None }
     n.next += 1
     n.ages[slot] = 0
-    n.slots[slot] = Note { used: true, held: true, pitch, velocity, order: n.next }
+    n.slots[slot] = Note { used: true, held: true, pitch, place, velocity, order: n.next }
     .Some(slot)
+}
+
+/// Fades out every note but one. A note that was not heard yet goes at once.
+fn Notes.leave_alone(mut n: Notes, slot: u64) {
+    for i in 0..n.slots.len() {
+        if i == slot || !n.slots[i].used || n.slots[i].fading { continue }
+        if n.slots[i].envelope.level == 0.0 { n.slots[i].used = false } else { n.slots[i].fade_out() }
+    }
 }
 
 /// The note to steal.

@@ -1,0 +1,39 @@
+/// The video of a song.
+namespace session
+
+test "a video is saved, undone and moved with its bars" {
+    let s = fixture()
+    assert !s.set_video(" ", 1.0, 0.0) && !s.set_video("a", 1.0, -1.0) && !s.set_video("a", std.f64.NAN, 0.0) && !s.move_video(1.0)
+    assert s.set_video("Film.mp4", 1000.0, 8.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project().video == .Some(Video { name: "Film.mp4", size: 1000.0, start: 8.0 })
+    // Four beats more before it.
+    assert s.ripple(.Insert, 0.0, 4.0) && s.project().video is .Some(v) && v.start == 12.0
+    assert s.undo() && s.project().video is .Some(w) && w.start == 8.0
+    assert s.remove_video() && s.project().video.is_none() && !s.remove_video()
+    assert s.undo() && s.undo() && s.project().video.is_none()
+}
+
+test "a damaged video in a file is refused" {
+    let s = fixture()
+    assert s.set_video("Film.mp4", 1000.0, 8.0)
+    for (from, to) in [("Film.mp4", ""), ("1000", "-5"), ("\"start\":8", "\"start\":-8")] {
+        let bad = s.save().replace(from, to)
+        assert bad != s.save()
+        let copy = Session.new()
+        let ok = try { copy.load(std.bytes.of_str(bad))?; true } catch { LoadError { .. } => false }
+        assert !ok
+    }
+}
+
+test "the sound of a video goes on a new track where the video starts, in one step" {
+    let s = fixture()
+    assert s.add_video_sound(1).is_none()
+    assert s.set_video("Film.mp4", 1000.0, 8.0)
+    let tracks = s.project().tracks.len()
+    assert s.add_video_sound(99).is_none() && s.project().tracks.len() == tracks
+    let id = s.add_video_sound(1) ?? 0
+    assert s.clip(id) is .Some(c) && c.start == 8.0 && s.project().tracks.len() == tracks + 1
+    assert s.undo() && s.project().tracks.len() == tracks && s.project().video.is_some()
+}

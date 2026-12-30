@@ -164,7 +164,7 @@ priv fn chance_of(key: u32, turn: u64) -> f64 {
     x.to_f64() / 2_147_483_647.0
 }
 
-fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, mut values: Values) {
+fn Sampled.press(mut s: Sampled, key: u32, place: f64, velocity: f64, live: bool, mut values: Values) {
     if velocity <= 0.0 || s.zones.is_empty() { return }
     s.lift(key, values)
     let turn = s.turns[key.to_u64()]
@@ -178,8 +178,9 @@ fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, mut values
         let hit = chosen.hits[i]
         let .Some(slot) = s.room() else { return }
         let z: view multisample.Zone = s.zones[hit.zone].zone
+        let pitch = if place == key.to_f64() { hit.speed } else { hit.speed * std.f64.exp2((place - key.to_f64()) * z.key_track / 1200.0) }
         let v = Voice {
-            used: true, held: true, live, key, press: s.presses, zone: hit.zone, pitch: hit.speed
+            used: true, held: true, live, key, press: s.presses, zone: hit.zone, pitch
             pos: s.zones[hit.zone].start, opening: if s.zones[hit.zone].start > 0.0 { 0.0 } else { 1.0 }
             // `hit.gain` follows velocity in full.
             gain: z.gain + (hit.gain - z.gain) * follow
@@ -482,7 +483,7 @@ priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Ar
                     if i < 0 { i += a.cycle * ((-1 - i) / a.cycle + 1) }
                 }
             }
-            window[k] = frame_or_zero(sample, i)
+            window[k] = frame_or_zero(sample, i, false)
         }
         dot(window[0..taps.count], weights)
     }

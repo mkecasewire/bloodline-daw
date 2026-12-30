@@ -4,17 +4,31 @@ namespace notefx
 
 /// The effects. Whoever saves them in a project gives them numbers.
 @derive(Copy, Eq, Show)
-pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range }
+pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range, Random }
 
 /// The effect with a number of `catalog`.
-pub fn kind_of(code: u32) -> Option<Kind> { if code == catalog.NOTE_SCALE { .Some(.Scale) } else { .None } }
+pub fn kind_of(code: u32) -> Option<Kind> { if KINDS.find_index({ k => k.code() == code }) is .Some(i) { .Some(KINDS[i]) } else { .None } }
+
+/// The number of an effect in `catalog`.
+pub fn Kind.code(kind: Kind) -> u32 {
+    match kind {
+        .Arpeggiator => catalog.NOTE_ARPEGGIATOR
+        .Chord => catalog.NOTE_CHORD
+        .Scale => catalog.NOTE_SCALE
+        .Echo => catalog.NOTE_ECHO
+        .Strength => catalog.NOTE_VELOCITY
+        .Length => catalog.NOTE_LENGTH
+        .Range => catalog.NOTE_PITCH
+        .Random => catalog.NOTE_RANDOM
+    }
+}
 
 /// Every kind, in menu order.
-pub const KINDS: [Kind; 7] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range]
+pub const KINDS: [Kind; 8] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range, .Random]
 
-/// 0 up, 1 down, 2 up and down, 3 as played, 4 random.
+/// 0 up, 1 down, 2 up and down, 3 as played, 4 random, 5 down and up, 6 from the outside in, 7 from the inside out, 8 all at once.
 pub const ARP_ORDER: u32 = 0
-/// How many octaves the pattern climbs.
+/// How many times the pattern plays, each time moved by `ARP_SIZE` from the last.
 pub const ARP_OCTAVES: u32 = 1
 /// 0 whole note, 1 half, 2 quarter, 3 eighth, 4 sixteenth, 5 thirty-second.
 pub const ARP_STEP: u32 = 2
@@ -28,6 +42,32 @@ pub const ARP_SWING: u32 = 5
 pub const ARP_HOLD: u32 = 6
 /// Picks the random order.
 pub const ARP_SEED: u32 = 7
+/// Semitones from one time to the next.
+pub const ARP_SIZE: u32 = 8
+/// Begins the pattern this many notes later.
+pub const ARP_OFFSET: u32 = 9
+/// How often the pattern plays before it falls silent, 0 without end.
+pub const ARP_REPEATS: u32 = 10
+/// 0 begins the pattern again with a new chord only, 1 with every new key, 2 also at every `ARP_EVERY` of the song.
+pub const ARP_RESTART: u32 = 11
+/// 0 a quarter of a beat, and each choice twice the one before.
+pub const ARP_EVERY: u32 = 12
+/// 0 straight, 1 swings eighths of the song, 2 sixteenths, 3 thirty-seconds, each as triplets.
+pub const ARP_GROOVE: u32 = 13
+/// 0 counts `ARP_SIZE` in semitones, 1 in steps of the scale.
+pub const ARP_FOLLOW: u32 = 14
+/// The scale's first note, C = 0.
+pub const ARP_TONIC: u32 = 15
+/// Position in `SCALE_NAMES`.
+pub const ARP_SCALE: u32 = 16
+/// 1 lets the strength move to `ARP_FADE_TO`.
+pub const ARP_FADE: u32 = 17
+/// How long that takes, in beats.
+pub const ARP_FADE_BEATS: u32 = 18
+/// Where it ends.
+pub const ARP_FADE_TO: u32 = 19
+/// 1 begins the fade again with the pattern.
+pub const ARP_FADE_AGAIN: u32 = 20
 
 /// First of the six added notes. Each is a distance from the key, and 0 adds nothing.
 pub const CHORD_NOTE: u32 = 0
@@ -37,6 +77,8 @@ pub const CHORD_FOLLOW: u32 = 6
 pub const CHORD_TONIC: u32 = 7
 /// Position in `SCALE_NAMES`.
 pub const CHORD_SCALE: u32 = 8
+/// First of six: how hard each added note is played, in percent of the key.
+pub const CHORD_STRENGTH: u32 = 9
 
 /// Time between repeats, with the choices of `ARP_STEP`.
 pub const ECHO_STEP: u32 = 0
@@ -57,6 +99,18 @@ pub const STRENGTH_VALUE: u32 = 2
 pub const STRENGTH_RANDOM: u32 = 3
 /// Picks the random values.
 pub const STRENGTH_SEED: u32 = 4
+/// Strengths from here to `STRENGTH_IN_TO` are spread over the whole curve.
+pub const STRENGTH_IN_FROM: u32 = 5
+/// The other end.
+pub const STRENGTH_IN_TO: u32 = 6
+/// 1 drops notes outside of those two.
+pub const STRENGTH_DROP: u32 = 7
+/// What the softest note comes out as.
+pub const STRENGTH_OUT_FROM: u32 = 8
+/// What the loudest note comes out as.
+pub const STRENGTH_OUT_TO: u32 = 9
+/// Above 0 moves strengths away from the middle, below 0 towards it.
+pub const STRENGTH_CONTRAST: u32 = 10
 
 /// Length of every note in beats.
 pub const LENGTH_BEATS: u32 = 0
@@ -67,6 +121,19 @@ pub const RANGE_TRANSPOSE: u32 = 0
 pub const RANGE_LOW: u32 = 1
 /// Notes that end up above this key are dropped.
 pub const RANGE_HIGH: u32 = 2
+
+/// How many of a hundred notes move.
+pub const RANDOM_CHANCE: u32 = 0
+/// How many different distances there are.
+pub const RANDOM_CHOICES: u32 = 1
+/// The first distance; the others are twice, three times and so on as far.
+pub const RANDOM_INTERVAL: u32 = 2
+/// 0 up, 1 down, 2 both.
+pub const RANDOM_MOVES: u32 = 3
+/// 1 takes the distances one after the other instead of by chance.
+pub const RANDOM_TURNS: u32 = 4
+/// Picks the random values.
+pub const RANDOM_SEED: u32 = 5
 
 /// The scales, in the order of `notes.Scale`.
 pub const SCALE_NAMES: [str; 13] = [
@@ -79,14 +146,6 @@ priv const SCALES: [u32; 13] = [
     0b011010110101, 0b010101101011, 0b001010010101, 0b010010101001, 0b010011101001, 0b111111111111,
 ]
 
-priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> catalog.Param {
-    catalog.Param { name: name.clone(), unit: unit.clone(), min, max, default, whole: false }
-}
-
-priv fn whole(name: str, unit: str, min: f64, max: f64, default: f64) -> catalog.Param {
-    catalog.Param { whole: true, ..knob(name, unit, min, max, default) }
-}
-
 /// The name of an effect.
 pub fn Kind.name(kind: Kind) -> str {
     match kind {
@@ -97,40 +156,19 @@ pub fn Kind.name(kind: Kind) -> str {
         .Strength => "Strength"
         .Length => "Note length"
         .Range => "Range and transpose"
+        .Random => "Random pitch"
     }
 }
 
 /// The settings of an effect in index order.
-pub fn Kind.params(kind: Kind) -> Vec<catalog.Param> {
+pub fn Kind.params(kind: Kind) -> Vec<catalog.Param> { catalog.params(kind.code()) }
+
+/// How long an effect goes on after its last key, in beats.
+pub fn Kind.tail(kind: Kind, values: [f64]) -> f64 {
     match kind {
-        .Arpeggiator => [
-            whole("Order", "", 0.0, 4.0, 0.0), whole("Octaves", "", 1.0, 4.0, 1.0),
-            whole("Step", "", 0.0, 5.0, 4.0), whole("Feel", "", 0.0, 2.0, 0.0),
-            knob("Length", "", 0.05, 1.0, 0.5), knob("Swing", "", 0.0, 0.5, 0.0),
-            whole("Hold", "", 0.0, 1.0, 0.0), whole("Seed", "", 0.0, 9999.0, 0.0),
-        ]
-        .Chord => [
-            whole("Note 1", "", -24.0, 24.0, 4.0), whole("Note 2", "", -24.0, 24.0, 7.0),
-            whole("Note 3", "", -24.0, 24.0, 0.0), whole("Note 4", "", -24.0, 24.0, 0.0),
-            whole("Note 5", "", -24.0, 24.0, 0.0), whole("Note 6", "", -24.0, 24.0, 0.0),
-            whole("Follow scale", "", 0.0, 1.0, 0.0), whole("Tonic", "", 0.0, 11.0, 0.0),
-            whole("Scale", "", 0.0, 12.0, 0.0),
-        ]
-        .Scale => catalog.params(catalog.NOTE_SCALE)
-        .Echo => [
-            whole("Step", "", 0.0, 5.0, 3.0), whole("Feel", "", 0.0, 2.0, 0.0),
-            whole("Repeats", "", 1.0, 8.0, 3.0), knob("Fall", "", 0.0, 1.0, 0.6),
-        ]
-        .Strength => [
-            knob("Curve", "", -1.0, 1.0, 0.0), whole("Fixed", "", 0.0, 1.0, 0.0),
-            knob("Value", "", 0.0, 1.0, 0.8), knob("Random", "", 0.0, 1.0, 0.0),
-            whole("Seed", "", 0.0, 9999.0, 0.0),
-        ]
-        .Length => [knob("Length", "beats", 0.03125, 16.0, 0.5)]
-        .Range => [
-            whole("Transpose", "st", -48.0, 48.0, 0.0), whole("Lowest key", "", 0.0, 127.0, 0.0),
-            whole("Highest key", "", 0.0, 127.0, 127.0),
-        ]
+        .Echo => values[ECHO_REPEATS.to_u64()] * step_beats(values[ECHO_STEP.to_u64()], values[ECHO_FEEL.to_u64()])
+        .Length => values[LENGTH_BEATS.to_u64()]
+        _ => 0.0
     }
 }
 

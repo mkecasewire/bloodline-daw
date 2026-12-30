@@ -38,16 +38,18 @@ pub const DYNAMIC_EQ: u32 = 16
 pub const AMP: u32 = 17
 /// Two to four bands of linked stereo compression.
 pub const MULTIBAND: u32 = 18
+/// Convolution with a calculated or recorded impulse response.
+pub const ROOM: u32 = 19
 /// Turns the sound down on every beat.
 pub const DUCKER: u32 = 20
 /// Gives the sound the shape of a voice on another track.
 pub const VOCODER: u32 = 21
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 20] = [
+pub const EFFECTS: [u32; 21] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, DUCKER, VOCODER,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -70,7 +72,9 @@ pub const STRINGS: u32 = 108
 pub const GRANULAR: u32 = 109
 /// Plays the zones of an SF2 or SFZ instrument. The zones follow the settings in a device; see `multisample.read_zone`.
 pub const SAMPLED: u32 = 110
-/// Every kind of instrument.
+/// A synth or drum machine outside the computer, played over MIDI. It is not in `INSTRUMENTS`, because the engine never runs it.
+pub const HARDWARE: u32 = 111
+/// Every kind of instrument that the engine runs.
 pub const INSTRUMENTS: [u32; 10] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
@@ -114,9 +118,17 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DYNAMIC_EQ => .Some("Dynamic EQ")
         AMP => .Some("Amp")
         MULTIBAND => .Some("Multiband compressor")
+        ROOM => .Some("Room")
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
+        NOTE_ARPEGGIATOR => .Some("Arpeggiator")
+        NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
+        NOTE_ECHO => .Some("Note echo")
+        NOTE_VELOCITY => .Some("Velocity")
+        NOTE_LENGTH => .Some("Note length")
+        NOTE_PITCH => .Some("Pitch")
+        NOTE_RANDOM => .Some("Random")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -127,6 +139,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         STRINGS => .Some("Strings")
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
+        HARDWARE => .Some("Hardware synth")
         _ => .None
     }
 }
@@ -152,9 +165,10 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DYNAMIC_EQ => dynamic_eq_param(index)
         AMP => amp_param(index)
         MULTIBAND => multiband_param(index)
+        ROOM => room_param(index)
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
-        NOTE_SCALE => note_scale_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
@@ -162,6 +176,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
+        HARDWARE => hardware_param(index)
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
@@ -201,7 +216,7 @@ pub fn is_instrument(kind: u32) -> bool {
 /// Sample slots in the project, zero for unknown kinds and for `SAMPLED`, which has as many as its zones need. Check the kind before loading a device.
 pub fn sample_count(kind: u32) -> u32 {
     match kind {
-        SAMPLER | GRANULAR => 1
+        SAMPLER | GRANULAR | ROOM => 1
         DRUMS => DRUM_PADS * PAD_LAYERS
         _ => 0
     }

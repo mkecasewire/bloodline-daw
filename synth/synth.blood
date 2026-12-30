@@ -64,6 +64,8 @@ pub struct Instrument {
     priv grains_inst: Vec<granular.Instrument>
     /// Frames of the current tick that have been rendered.
     priv at: u64 = 0
+    /// See `tune_keys`.
+    priv tuning: Option<[f64; 128]> = .None
 }
 
 /// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
@@ -88,6 +90,8 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         analogs.push(Analog.new(hz, values))
         voices = SYNTH_VOICES
     } else if kind == SAMPLER {
+        let cutoff = smoothed(kind, catalog.SAMPLER_CUTOFF, values.target(catalog.SAMPLER_CUTOFF))
+        values.all[catalog.SAMPLER_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
         samplers.push(Sampler.new(hz, values))
         voices = SAMPLER_VOICES
     } else if kind == DRUMS {
@@ -140,7 +144,7 @@ pub fn Instrument.duplicate(i: Instrument) -> Instrument {
 /// Cutoff moves by octaves, everything else by its plain value.
 priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
     if kind == WAVETABLE { return wavetable_value(param, value) }
-    if kind == SYNTH && param == SYNTH_CUTOFF { std.f64.log2(value) } else { value }
+    if in_octaves(kind, param) { std.f64.log2(value) } else { value }
 }
 
 /// Changes a parameter. False, and no change, for an unknown parameter or a value it does not accept.
@@ -190,26 +194,39 @@ pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64) -> 
     true
 }
 
+/// Sets where each key sounds from its next note on, in semitones with 440 Hz at 69; below 0 it is silent. `.None` is equal
+/// temperament. Drums take no notice.
+pub fn Instrument.tune_keys(mut i: Instrument, tuning: Option<[f64; 128]>) { i.tuning = tuning }
+
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
-    for k in mut i.keys { return k.press(pitch, velocity, live) }
-    for s in mut i.strings_inst { return s.press(pitch, velocity, live) }
+    let place = pitch.to_f64()
+    if i.tuning is .Some(table) {
+        if pitch < 128 && i.kind != DRUMS { place = table[pitch.to_u64()] }
+        if place < 0.0 {
+            i.note_off(pitch)
+            return velocity >= 0.0 && velocity <= 1.0
+        }
+    }
+    for k in mut i.keys { return k.press(pitch, place, velocity, live) }
+    for s in mut i.strings_inst { return s.press(pitch, place, velocity, live) }
     for g in mut i.grains_inst {
         if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
         if velocity == 0.0 {
             g.note_off(pitch)
             return true
         }
-        return g.press(pitch, velocity, live)
+        return g.press(pitch, place, velocity, live)
     }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
-        s.press(pitch, velocity, live, mut i.values)
+        s.press(pitch, place, velocity, live, mut i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
-    let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
+    for s in mut i.samplers { if s.slide_to(mut i.notes, pitch, place, i.values) { return true } }
+    let .Some(slot) = i.notes.start(pitch, place, velocity) else { return true }
     i.values.enter(i.kind, pitch, 0)
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
@@ -217,7 +234,10 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     n.gain = n.target_gain(sensitivity, level)
     i.notes.slots[slot] = n
     for a in mut i.analogs { a.start(slot, n, i.values) }
-    for s in mut i.samplers { s.start(slot, n, i.values) }
+    for s in mut i.samplers {
+        s.start(slot, n, i.values)
+        if i.values.target(catalog.SAMPLER_ONE_VOICE) == 1.0 { i.notes.leave_alone(slot) }
+    }
     for d in mut i.drums { drum_start(mut d, slot, n, i.values) }
     for w in mut i.tables { wavetable_start(mut w, slot, n, i.values) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values) }
@@ -242,7 +262,13 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for s in mut i.sampled { s.lift(pitch, i.values) }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
-    } else { i.notes.release(pitch) }
+    } else {
+        for s in mut i.samplers {
+            if s.slide_back(mut i.notes, pitch, i.values) { return }
+            s.let_ring(mut i.notes, pitch)
+        }
+        i.notes.release(pitch)
+    }
 }
 
 /// Releases every held note.
@@ -251,7 +277,7 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for s in mut i.strings_inst { s.release_all(); return }
     for g in mut i.grains_inst { g.release_all(); return }
     for s in mut i.sampled { s.release_all(i.values) }
-    if i.kind == DRUMS {
+    if i.kind == DRUMS || i.kind == SAMPLER {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
 }
@@ -277,6 +303,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     i.values.settle()
     i.at = 0
     for a in mut i.analogs { a.settle(i.values) }
+    for s in mut i.samplers { s.settle(i.values) }
     for s in mut i.sampled { s.settle(i.values) }
 }
 

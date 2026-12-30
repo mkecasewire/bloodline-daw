@@ -139,3 +139,65 @@ test('an audio file comes in parts, and one that is not there is refused', async
   assert.deepEqual(new Uint8Array(await found.arrayBuffer()), bytes)
   assert.equal(asked.at(-1), 'read 524288 D:/My  Drums/kick 1.wav')
 })
+
+test('Live sets come while the companion looks, and a stopped search does not end the next', async () => {
+  let say
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      if (hello(message, reply)) return
+      say = reply
+      reply(JSON.stringify({ re: Number(message.split(' ')[0]) }))
+    }),
+  })
+  const event = (search, files, done) => say(JSON.stringify({ event: 'sets', search, files, done }))
+  const found = []
+  let ended = false
+  const first = companion.findSets(() => assert.fail('nothing was found'))
+  await new Promise(setImmediate)
+  const second = companion.findSets((files) => found.push(...files)).then(() => (ended = true))
+  await new Promise(setImmediate)
+  event(2, [], true)
+  event(3, [{ path: 'D:/A.als', size: 1, time: 2 }], false)
+  await new Promise(setImmediate)
+  assert.equal(ended, false)
+  assert.equal(found[0].path, 'D:/A.als')
+  event(3, [], true)
+  await second
+  assert.ok(first)
+  let asked = 0
+  const third = companion.findSets(() => {}, () => asked++)
+  await new Promise(setImmediate)
+  say(JSON.stringify({ event: 'sets', search: 4, files: [], asks: true, done: false }))
+  say(JSON.stringify({ event: 'sets', search: 4, files: [], refused: true, done: true }))
+  await assert.rejects(third, /may not look for sets/)
+  assert.equal(asked, 1)
+})
+
+test('a chosen folder is listed one after the other, and its files are read by number and path', async () => {
+  const asked = []
+  let say
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      const [re, word, ...rest] = message.split(' ')
+      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, folders: true }))
+      asked.push([word, ...rest].join(' '))
+      say = reply
+      reply(JSON.stringify({ re: Number(re), size: 0, ...(asked.length === 1 ? { folder: { id: 'ab', name: 'Packs' } } : {}) }))
+    }),
+  })
+  assert.deepEqual([companion.folders, await companion.chooseFolder(), await companion.chooseFolder()], [true, { id: 'ab', name: 'Packs' }, undefined])
+  const paths = []
+  const first = companion.samples('ab', (some) => paths.push(...some))
+  const second = companion.samples('cd', () => {})
+  await new Promise(setImmediate)
+  assert.equal(asked.at(-1), 'samples ab')
+  say(JSON.stringify({ event: 'samples', list: 4, paths: ['a  b.wav'], done: false }))
+  say(JSON.stringify({ event: 'samples', list: 4, paths: [], done: true }))
+  await first
+  await new Promise(setImmediate)
+  assert.deepEqual([paths, asked.at(-1)], [['a  b.wav'], 'samples cd'])
+  say(JSON.stringify({ event: 'samples', list: 5, paths: [], gone: true, done: true }))
+  await assert.rejects(second, /not there/)
+  assert.equal((await companion.sample('ab', 'Deep/a  b.wav')).name, 'a  b.wav')
+  assert.equal(asked.at(-1), 'sample ab Deep/a  b.wav')
+})

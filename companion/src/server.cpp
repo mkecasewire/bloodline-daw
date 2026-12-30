@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <thread>
 
 /** Published addresses of Bloodline. Pages on this computer are always allowed to ask. */
 static const std::vector<std::string> ADDRESSES {};
@@ -121,10 +122,102 @@ private:
 	}
 };
 
+// ---- Live sets
+
+/** Whether pages may find and read Live sets, which is more than a page is paired for. Only the user decides, in the window. */
+class Consent {
+public:
+	enum State { UNASKED, ASKING, YES, NO };
+	void start (const std::wstring& folder) {
+		file = folder + L"\\sets.txt";
+		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+			char word[4] {};
+			auto length = fread (word, 1, 3, from);
+			fclose (from);
+			set (std::string (word, length) == "yes" ? YES : NO);
+		}
+	}
+	State get () const { return state; }
+	/** Lets the window ask, but only the first time: a page must not be able to go on asking. */
+	void ask () { auto from = UNASKED; state.compare_exchange_strong (from, ASKING); }
+	void answer (bool yes) {
+		set (yes ? YES : NO);
+		if (FILE* to = _wfopen (file.c_str (), L"wb")) { fputs (yes ? "yes" : "no", to); fclose (to); }
+	}
+	void forget () {
+		set (UNASKED);
+		DeleteFileW (file.c_str ());
+	}
+
+private:
+	std::atomic<State> state {UNASKED};
+	std::wstring file;
+	void set (State next) { allow_sets (next == YES); state = next; }
+};
+
+// ---- Folders of sounds
+
+/** The folders that the user chose for pages, one a line. A page knows them by a number that does not tell where they are. */
+class Folders {
+public:
+	void start (const std::wstring& folder) {
+		file = folder + L"\\folders.txt";
+		if (FILE* from = _wfopen (file.c_str (), L"rb")) {
+			std::string text;
+			for (int c; (c = fgetc (from)) != EOF;) {
+				if (c != '\n') { text += static_cast<char> (c); continue; }
+				known[number (text)] = widen (text);
+				text.clear ();
+			}
+			fclose (from);
+		}
+	}
+	/** Its path, or nothing if the user did not choose it or took it back. */
+	std::wstring find (const std::string& id) {
+		std::lock_guard<std::mutex> guard (lock);
+		auto found = known.find (id);
+		return found == known.end () ? L"" : found->second;
+	}
+	std::string add (const std::wstring& folder) {
+		std::lock_guard<std::mutex> guard (lock);
+		auto id = number (narrow (folder));
+		known[id] = folder;
+		save ();
+		return id;
+	}
+	void remove (const std::string& id) {
+		std::lock_guard<std::mutex> guard (lock);
+		if (known.erase (id)) save ();
+	}
+	void clear () {
+		std::lock_guard<std::mutex> guard (lock);
+		known.clear ();
+		save ();
+	}
+	int count () {
+		std::lock_guard<std::mutex> guard (lock);
+		return static_cast<int> (known.size ());
+	}
+
+private:
+	std::mutex lock;
+	std::map<std::string, std::wstring> known;
+	std::wstring file;
+	static std::string number (const std::string& path) { return hex (hash (BCRYPT_SHA256_ALGORITHM, 32, path)).substr (0, 32); }
+	void save () {
+		if (FILE* to = _wfopen (file.c_str (), L"wb")) {
+			for (auto& k : known) fprintf (to, "%s\n", narrow (k.second).c_str ());
+			fclose (to);
+		}
+	}
+};
+
 // ---- One page
 
 static Scanner* scanner;
 static Pairing pairing;
+static Consent consent;
+static Folders folders;
 static std::function<void ()> changed;
 static std::atomic<uint32_t> last_plugin {0};
 
@@ -145,6 +238,10 @@ private:
 	std::string origin;
 	std::mutex sending, lock;
 	std::map<uint32_t, std::shared_ptr<Child>> children;
+	/** True ends the search for Live sets that runs. */
+	std::shared_ptr<std::atomic<bool>> search;
+	/** Whether the names in a folder are on their way. */
+	std::atomic<bool> listing {false};
 
 	bool give (const void* data, size_t size);
 	bool take (void* data, size_t size);
@@ -154,6 +251,11 @@ private:
 	bool greet ();
 	void request (const std::string& message);
 	void open (const std::string& re, const std::string& id, const std::string& rate);
+	void look_for_sets (const std::string& re, bool stop);
+	void choose_folder (const std::string& re);
+	void list_folder (const std::string& re, const std::string& id);
+	void send_part (const std::string& re, uint64_t at, const Bytes& part);
+	std::weak_ptr<Page> self ();
 	std::shared_ptr<Child> child (uint32_t number) {
 		std::lock_guard<std::mutex> guard (lock);
 		auto found = children.find (number);
@@ -171,6 +273,11 @@ private:
 
 static std::mutex pages_lock;
 static std::set<std::shared_ptr<Page>> pages;
+
+/** The page that wants a folder, and its request. The window asks one question at a time. */
+static std::mutex choice_lock;
+static std::weak_ptr<Page> choice_page;
+static std::string choice;
 
 bool Page::give (const void* data, size_t size) {
 	auto* at = static_cast<const char*> (data);
@@ -309,6 +416,70 @@ void Page::run () {
 	shutdown (socket, SD_BOTH);
 }
 
+std::weak_ptr<Page> Page::self () {
+	std::lock_guard<std::mutex> guard (pages_lock);
+	for (auto& p : pages) if (p.get () == this) return p;
+	return {};
+}
+
+/** The search has a thread of its own, because sound shares the connection. Only the thread of the page calls this. */
+void Page::look_for_sets (const std::string& re, bool stop) {
+	if (search) *search = true;
+	search = nullptr;
+	text ("{\"re\":" + re + "}");
+	if (stop) return;
+	consent.ask ();
+	auto ended = search = std::make_shared<std::atomic<bool>> (false);
+	std::thread ([weak = self (), ended, re] {
+		auto send = [&] (const std::string& files, bool done, const char* more = "") {
+			auto page = weak.lock ();
+			if (page) page->text ("{\"event\":\"sets\",\"search\":" + re + ",\"files\":[" + files + "]" + more + ",\"done\":" + (done ? "true}" : "false}"));
+			return page != nullptr;
+		};
+		auto wanted = [&] { return !*ended && !weak.expired (); };
+		if (consent.get () == Consent::ASKING) send ("", false, ",\"asks\":true");
+		while (consent.get () == Consent::ASKING && wanted ()) Sleep (50);
+		auto allowed = [] { return consent.get () == Consent::YES; };
+		if (allowed ()) find_sets ([&] (const std::string& files) { return wanted () && allowed () && (files.empty () || send (files, false)); });
+		send ("", true, allowed () || *ended ? "" : ",\"refused\":true");
+	}).detach ();
+}
+
+/** The window asks. Its answer goes to the page in `answer_folder`. */
+void Page::choose_folder (const std::string& re) {
+	std::lock_guard<std::mutex> guard (choice_lock);
+	if (!choice.empty ()) return text (failure (re, "The Bloodline Companion is already asking for a folder"));
+	choice = re;
+	choice_page = self ();
+}
+
+/** Has a thread of its own, like the search for sets. */
+void Page::list_folder (const std::string& re, const std::string& id) {
+	if (folders.find (id).empty ()) return text (failure (re, "Choose this folder again"));
+	if (listing.exchange (true)) return text (failure (re, "Another folder is being read"));
+	text ("{\"re\":" + re + "}");
+	std::thread ([weak = self (), re, id] {
+		auto send = [&] (const std::string& paths, bool done, const char* more = "") {
+			auto page = weak.lock ();
+			if (page) page->text ("{\"event\":\"samples\",\"list\":" + re + ",\"paths\":[" + paths + "]" + more + ",\"done\":" + (done ? "true}" : "false}"));
+			return page != nullptr;
+		};
+		bool there = list_samples (folders.find (id), [&] (const std::string& paths) {
+			return !weak.expired () && !folders.find (id).empty () && (paths.empty () || send (paths, false));
+		});
+		if (auto page = weak.lock ()) page->listing = false;
+		send ("", true, there ? "" : ",\"gone\":true");
+	}).detach ();
+}
+
+void Page::send_part (const std::string& re, uint64_t at, const Bytes& part) {
+	Head head {4, static_cast<uint32_t> (strtoul (re.c_str (), nullptr, 10)), 0, 0, static_cast<double> (at), 0, 0, static_cast<uint32_t> (part.size ()), 0};
+	Bytes answer (sizeof head + part.size ());
+	memcpy (answer.data (), &head, sizeof head);
+	std::copy (part.begin (), part.end (), answer.begin () + sizeof head);
+	frame (2, answer.data (), answer.size ());
+}
+
 void Page::open (const std::string& re, const std::string& id, const std::string& rate_text) {
 	Found found;
 	char* end;
@@ -320,11 +491,7 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	uint32_t number = ++last_plugin;
 	std::wstring arguments = L"plugin " + std::to_wstring (number) + L" " + widen (re) + L" " + widen (id) + L" " + std::to_wstring (rate) + L" \"" + found.path + L"\"";
 	// The process may answer before this function returns, so it has to find itself in the list.
-	std::weak_ptr<Page> weak;
-	{
-		std::lock_guard<std::mutex> guard (pages_lock);
-		for (auto& p : pages) if (p.get () == this) weak = p;
-	}
+	auto weak = self ();
 	std::lock_guard<std::mutex> guard (lock);
 	auto child = Child::start (arguments,
 		[weak, number] (Pipe::Type type, const Bytes& data) {
@@ -364,7 +531,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"wheels\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"sets\":true,\"folders\":true,\"wheels\":true,\"hands\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -378,6 +545,8 @@ void Page::request (const std::string& message) {
 	} else if (word == "scan") {
 		scanner->scan (true);
 		text (ok + "}");
+	} else if (word == "sets") {
+		look_for_sets (re, first == "stop");
 	} else if (word == "look") {
 		uint64_t size;
 		bool there = audio_size (rest (message, 2), size);
@@ -386,23 +555,33 @@ void Page::request (const std::string& message) {
 		Bytes part;
 		uint64_t at = strtoull (first.c_str (), nullptr, 10);
 		if (!audio_part (rest (message, 3), at, part)) text (failure (re, NO_FILE));
-		else {
-			Head head {4, static_cast<uint32_t> (strtoul (re.c_str (), nullptr, 10)), 0, 0, static_cast<double> (at), 0, 0, static_cast<uint32_t> (part.size ()), 0};
-			Bytes answer (sizeof head + part.size ());
-			memcpy (answer.data (), &head, sizeof head);
-			std::copy (part.begin (), part.end (), answer.begin () + sizeof head);
-			frame (2, answer.data (), answer.size ());
-		}
+		else send_part (re, at, part);
+	} else if (word == "folder") {
+		if (first == "forget") { folders.remove (second); text (ok + "}"); }
+		else choose_folder (re);
+	} else if (word == "samples") {
+		list_folder (re, first);
+	} else if (word == "sample") {
+		uint64_t size;
+		auto folder = folders.find (first);
+		bool there = !folder.empty () && sample_size (folder, rest (message, 3), size);
+		text (there ? ok + ",\"size\":" + std::to_string (size) + "}" : failure (re, NO_FILE));
+	} else if (word == "piece") {
+		Bytes part;
+		uint64_t at = strtoull (first.c_str (), nullptr, 10);
+		auto folder = folders.find (second);
+		if (folder.empty () || !sample_part (folder, rest (message, 4), at, part)) text (failure (re, NO_FILE));
+		else send_part (re, at, part);
 	} else if (word == "open") {
 		open (re, first, second);
 	} else if (word == "close") {
 		auto c = remove (strtoul (first.c_str (), nullptr, 10));
 		if (c) c->stop ();
 		text (c ? ok + "}" : failure (re, "This plugin is not open"));
-	} else if (word == "show" || word == "hide" || word == "state" || word == "reset" || word == "settings" || word == "text") {
+	} else if (word == "show" || word == "hide" || word == "state" || word == "reset" || word == "settings" || word == "text" || word == "follow") {
 		auto c = child (strtoul (first.c_str (), nullptr, 10));
 		auto pass = re + " " + word;
-		if (word == "text") {
+		if (word == "text" || word == "follow") {
 			std::string values;
 			std::getline (stream, values);
 			pass += " " + second + values;
@@ -421,6 +600,8 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 	scanner = &the_scanner;
 	changed = std::move (on_change);
 	pairing.start (folder);
+	consent.start (folder);
+	folders.start (folder);
 	WSADATA data;
 	if (WSAStartup (MAKEWORD (2, 2), &data)) return false;
 	SOCKET door = socket (AF_INET, SOCK_STREAM, 0);
@@ -453,14 +634,40 @@ bool start_server (Scanner& the_scanner, const std::wstring& folder, std::functi
 }
 
 Status status () {
-	Status now {0, 0, scanner->busy (), pairing.shown ()};
+	Status now {0, 0, scanner->busy (), pairing.shown (), consent.get () == Consent::YES, consent.get () == Consent::ASKING, folders.count (), false};
+	{ std::lock_guard<std::mutex> guard (choice_lock); now.asks_for_folder = !choice.empty (); }
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) if (p->paired) { now.pages++; now.plugins += p->plugins (); }
 	return now;
 }
 
+void answer_sets (bool yes) { consent.answer (yes); }
+
+bool answer_folder (const std::wstring& folder) {
+	std::shared_ptr<Page> page;
+	std::string re;
+	{
+		std::lock_guard<std::mutex> guard (choice_lock);
+		page = choice_page.lock ();
+		re.swap (choice);
+	}
+	// Without a page nobody asked for it any more.
+	if (!page || re.empty ()) return true;
+	auto path = folder;
+	if (path.size () == 3 && path[2] == L'\\') path.pop_back ();
+	if (path.empty ()) { page->text ("{\"re\":" + re + "}"); return true; }
+	if (!is_folder (path)) { page->text ("{\"re\":" + re + "}"); return false; }
+	auto name = path.substr (path.rfind (L'\\') + 1);
+	page->text ("{\"re\":" + re + ",\"folder\":{\"id\":\"" + folders.add (path) + "\",\"name\":" + quoted (narrow (name)) + "}}");
+	return true;
+}
+
+void forget_folders () { folders.clear (); }
+
 void forget_pages () {
 	pairing.forget ();
+	consent.forget ();
+	folders.clear ();
 	std::lock_guard<std::mutex> guard (pages_lock);
 	for (auto& p : pages) p->end ();
 }

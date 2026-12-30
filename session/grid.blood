@@ -13,6 +13,10 @@ pub const MIN_CELL_BEATS: f64 = 0.0625
 pub struct Row {
     pub id: u32
     pub name: str
+    /// The tempo it brings when it is launched, or 0. It stays until a track goes back to the song, or another row has one.
+    pub tempo: f64 = 0.0
+    /// What follows it when it was launched as a whole.
+    pub then: Option<Then> = .None
 }
 
 /// What a row does to a track. A row without a cell for a track leaves that track alone.
@@ -43,6 +47,11 @@ pub struct CellClip {
     pub tempo: f64 = 0.0
     /// Semitones by which audio is raised, as in `Clip`.
     pub pitch: f64 = 0.0
+    /// What follows it.
+    pub then: Option<Then> = .None
+    /// As in `Clip`: one of the track colours, if it has its own.
+    @std.Json(omit_empty)
+    pub colour: Option<u32> = .None
 }
 
 /// The length of a cycle in beats.
@@ -58,7 +67,7 @@ pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, 
 priv fn clip_of(x: CellClip, track: u32, start: f64) -> Clip {
     Clip {
         id: 0, track, sample: x.sample, name: x.name.clone(), start, offset: x.offset, dur: x.dur, gain: x.gain
-        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch
+        fade_in: x.fade_in, fade_out: x.fade_out, tempo: x.tempo, pitch: x.pitch, colour: x.colour
     }
 }
 
@@ -86,7 +95,7 @@ priv fn is_even(p: Project) -> bool { p.bpm.is_steady() && p.beats_per_bar.is_st
 priv fn cells_fit(p: Project) -> bool {
     (p.cells.is_empty() || is_even(p)) && p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
         c.clip is .Some(x) && !(x.seconds(p.bpm) >= MIN_CELL_S && x.beats(p.bpm) >= MIN_CELL_BEATS)
-    })
+    }) && rows_fit(p)
 }
 
 priv fn cells_use(p: Project, sample: u32) -> bool {
@@ -187,7 +196,7 @@ pub fn Session.set_cell_clip(mut s: Session, row: u32, track: u32, clip: u32) ->
     let c = s.p.clips[i].clone()
     put_cell(mut s.p, Cell { row, track, clip: .Some(CellClip {
         id, sample: c.sample, name: c.name, offset: c.offset, dur: c.dur, gain: c.gain
-        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch
+        fade_in: c.fade_in, fade_out: c.fade_out, once: false, tempo: c.tempo, pitch: c.pitch, colour: c.colour
     }) })
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -318,7 +327,7 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
     check(p.rows.len() <= MAX_ROWS, "too many rows")?
     // Before anything that takes longer with every cell.
     check(p.cells.len() <= p.rows.len() * p.tracks.len(), "too many cells")?
-    for r in p.rows { check(valid_name(r.name), "invalid row")? }
+    for r in p.rows { check(valid_name(r.name) && (r.tempo == 0.0 || within(r.tempo, MIN_BPM, MAX_BPM)) && valid_rule(r.then), "invalid row")? }
     let used = Vec.filled(p.rows.len() * p.tracks.len(), false)
     for c in p.cells {
         let .Some(row) = row_index(p, c.row) else { fail LoadError { reason: "a cell is in a missing row" } }
@@ -332,7 +341,7 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
             if list_index(lists, x.sample).is_some() { check(x.tempo == NOTE_TEMPO && x.pitch == 0.0, "invalid cell tempo")? }
             else { check((x.tempo == 0.0 || within(x.tempo, MIN_BPM, MAX_BPM)) && within(x.pitch, -MAX_PITCH, MAX_PITCH), "invalid cell tempo")? }
             let length = most + SLACK_S
-            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN), "invalid cell")?
+            check(valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && valid_rule(x.then), "invalid cell")?
             check(within(x.offset, 0.0, length) && within(x.dur, 0.0, length - x.offset), "invalid cell length")?
             check(within(x.fade_in, 0.0, x.dur) && within(x.fade_out, 0.0, x.dur), "invalid cell fade")?
             check(x.fade_in + x.fade_out <= x.dur + SLACK_S, "invalid cell fade")?

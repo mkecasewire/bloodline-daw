@@ -34,6 +34,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   const waiting = new Map()
   let last = 0
   let closed = false
+  let setsFound
+  // The folder whose names are on their way. One waits for the other.
+  let listed
+  let lastList = Promise.resolve()
   const settle = (re, action) => {
     const promise = waiting.get(re)
     waiting.delete(re)
@@ -49,6 +53,22 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     if (typeof data !== 'string') return settle(new DataView(data).getUint32(4, true), ({ resolve }) => resolve(data))
     const message = JSON.parse(data)
     if (!('re' in message)) {
+      if (message.event === 'sets') {
+        // A search that was stopped may still say so after the next one began.
+        if (message.search !== setsFound?.search) return
+        if (message.files.length) setsFound.onFiles(message.files)
+        if (message.asks) setsFound.onAsk()
+        if (message.refused) setsFound.reject(new Error('The Bloodline Companion may not look for sets. You can allow it in its own window.'))
+        if (message.done) setsFound.resolve()
+        return
+      }
+      if (message.event === 'samples') {
+        if (message.list !== listed?.list) return
+        if (message.paths.length) listed.onPaths(message.paths)
+        if (message.gone) listed.reject(new Error('It is not there. Is its drive connected?'))
+        if (message.done) listed.resolve()
+        return
+      }
       if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
       return onEvent(message)
     }
@@ -58,6 +78,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   socket.onclose = () => {
     closed = true
     drop(undefined, GONE)
+    setsFound?.reject(new Error(GONE))
+    listed?.reject(new Error(GONE))
     onClose()
   }
 
@@ -77,6 +99,30 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     return view
   }
 
+  /** What an import uses of a `File`. `look` asks for its size, `read(at)` for a part of it. */
+  const fileFrom = async (path, look, read) => {
+    const { size } = await ask(look)
+    return {
+      name: path.split(/[\\/]/).at(-1),
+      size,
+      async arrayBuffer() {
+        const bytes = new Uint8Array(size)
+        let next = 0
+        const work = async () => {
+          while (next < size) {
+            const at = next
+            next += PART
+            const part = new Uint8Array(await ask(read(at)), HEAD)
+            if (part.length !== Math.min(PART, size - at)) throw new Error('The file has changed.')
+            bytes.set(part, at)
+          }
+        }
+        await Promise.all(Array.from({ length: PARTS }, work))
+        return bytes.buffer
+      },
+    }
+  }
+
   const hello = await ask(`hello ${/^[0-9a-f]{64}$/.test(key) ? key : '-'}`).catch(() => null)
   if (!hello) return null
   if (hello.version !== 1) {
@@ -92,8 +138,14 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settings: !!hello.settings,
     /** Whether it passes the bend and modulation wheels on to instruments. */
     wheels: !!hello.wheels,
+    /** Whether it tells which knobs a hand holds in a plugin's window, and moves knobs there. Earlier versions do not. */
+    hands: !!hello.hands,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
+    /** Whether it lists the Live sets of this computer. Earlier versions do not. */
+    sets: !!hello.sets,
+    /** Whether it lists folders of sounds that the user chooses in its window. Earlier versions do not. */
+    folders: !!hello.folders,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -131,6 +183,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settingsOf: async (plugin) => (await ask(`settings ${plugin}`, plugin)).settings,
     /** How a plugin writes values of a setting, at most 1,024 at once; empty where it does not say. */
     texts: async (plugin, setting, values) => (await ask(`text ${plugin} ${setting} ${values.map((x) => x.toFixed(9)).join(' ')}`, plugin)).texts,
+    /** Moves knobs in the plugin's window to `{ setting, value }`, except for those that a hand holds. The sound stays as it is. */
+    async follow(plugin, knobs) {
+      await ask(`follow ${plugin} ${knobs.map(({ setting, value }) => `${setting} ${value.toFixed(9)}`).join(' ')}`, plugin)
+    },
     /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
     async setState(plugin, bytes, vst2) {
       await send((re) => {
@@ -182,28 +238,35 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
      * An audio file of this computer by its whole path, with what an import uses of a `File`. It is read only when it is
      * needed. Rejects if there is none that the companion may read.
      */
-    async file(path) {
-      const { size } = await ask(`look ${path}`)
-      return {
-        name: path.split(/[\\/]/).at(-1),
-        size,
-        async arrayBuffer() {
-          const bytes = new Uint8Array(size)
-          let next = 0
-          const read = async () => {
-            while (next < size) {
-              const at = next
-              next += PART
-              const part = new Uint8Array(await ask(`read ${at} ${path}`), HEAD)
-              if (part.length !== Math.min(PART, size - at)) throw new Error('The file has changed.')
-              bytes.set(part, at)
-            }
-          }
-          await Promise.all(Array.from({ length: PARTS }, read))
-          return bytes.buffer
-        },
-      }
+    file: (path) => fileFrom(path, `look ${path}`, (at) => `read ${at} ${path}`),
+    /**
+     * Looks for Ableton Live sets on all drives of this computer. `onFiles` gets them as `{ path, size, time }` while it looks,
+     * with the time of the last change in milliseconds. `onAsk` is called if the companion first asks the user, who has to allow
+     * this there. Resolves at the end, or after `stopSets`; rejects if it is not allowed.
+     */
+    findSets: (onFiles, onAsk = () => {}) =>
+      new Promise((resolve, reject) => {
+        ask('sets').catch(reject)
+        // Known before the answer, because the first event may come together with it.
+        setsFound = { search: last, onFiles, onAsk, resolve, reject }
+      }),
+    stopSets: () => ask('sets stop'),
+    /** The user chooses a folder of sounds in the companion's window. Resolves to `{ id, name }`, or undefined if they do not. */
+    chooseFolder: async () => (await ask('folder')).folder,
+    async forgetFolder(id) {
+      await ask(`folder forget ${id}`)
     },
+    /** Lists the audio files in a chosen folder: `onPaths` gets their paths from the folder on. Rejects if it is not there or was taken back. */
+    samples(id, onPaths) {
+      const list = () =>
+        new Promise((resolve, reject) => {
+          ask(`samples ${id}`).catch(reject)
+          listed = { list: last, onPaths, resolve, reject }
+        })
+      return (lastList = lastList.then(list, list))
+    },
+    /** Like `file`, for a path from a chosen folder on. */
+    sample: (id, path) => fileFrom(path, `sample ${id} ${path}`, (at) => `piece ${at} ${id} ${path}`),
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
     stream: (chain) => socket.stream(chain),
     end: () => socket.close(),

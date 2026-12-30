@@ -1,0 +1,161 @@
+/// Drum racks whose pads need more than one of our drum machines: those with effects of their own, and those beyond sixteen.
+///
+/// Seen in real sets: `DrumGroupDevice` with a `DrumBranch` for each pad, whose devices are an instrument, often inside a rack
+/// with one chain, and effects behind it.
+namespace ableton
+
+priv const KIT_PADS: u64 = 16
+
+// Whether a drum rack may not fit into one drum machine. Which of its pads are played shows later.
+priv fn is_parted(d: Device) -> bool {
+    if d.kind != "DrumGroupDevice" || !d.on { return false }
+    let filled: u64 = 0
+    for c in d.chains {
+        if c.mute || c.key.is_none() || c.devices.is_empty() { continue }
+        filled += 1
+        if !pad_effects(c.devices).1.is_empty() { return true }
+    }
+    filled > KIT_PADS
+}
+
+// What plays a pad and the effects behind it. Those inside a rack with one chain come along.
+priv fn pad_effects(devices: [Device]) -> (Vec<Device>, Vec<Device>) {
+    let at = devices.find_index({ d => d.on && !d.kind.starts_with("Midi") }) ?? return (devices.to_vec(), [])
+    let player = devices[0..at + 1].to_vec()
+    let effects: Vec<Device> = []
+    if devices[at].kind == "InstrumentGroupDevice" && devices[at].chains.len() == 1 {
+        let (inner, behind) = pad_effects(devices[at].chains[0].devices)
+        player[at].chains[0].devices = inner
+        effects = behind
+    }
+    for d in devices[at + 1..] { if d.on || !d.switches.is_empty() { effects.push(d.clone()) } }
+    (player, effects)
+}
+
+// The keys that a track plays.
+priv fn heard_keys(t: Track) -> Vec<bool> {
+    let heard = Vec.filled(128, false)
+    for c in t.note_clips { if !c.off { for n in c.notes { if !n.off { heard[std.f64.clamp(n.key, 0.0, 127.0).to_u64()] = true } } } }
+    for x in t.slots { if x.held is .Notes { clip, .. } { for n in clip.notes { if !n.off { heard[std.f64.clamp(n.key, 0.0, 127.0).to_u64()] = true } } } }
+    heard
+}
+
+priv fn is_key(keys: [bool], key: f64) -> bool { keys[std.f64.clamp(key, 0.0, 127.0).to_u64()] }
+
+// Leaves the notes and recordings of some keys.
+priv fn keep_keys(mut t: Track, keys: [bool]) {
+    for x in mut t.note_clips { x.notes.retain { n => is_key(keys, n.key) } }
+    for x in mut t.slots {
+        if x.held is .Notes { clip, once } {
+            let kept = clip.clone()
+            kept.notes.retain { n => is_key(keys, n.key) }
+            x.held = .Notes { clip: kept, once }
+        }
+    }
+    t.strip.zones.retain { z => if z.low_key == z.high_key { is_key(keys, z.low_key.to_f64()) } else { true } }
+}
+
+// The kits for pads that stay together. Pads that nothing plays need no more than one.
+priv fn kits_for(played: u64, idle: u64) -> u64 { std.num.max((played + KIT_PADS - 1) / KIT_PADS, std.num.min(idle, 1)) }
+
+// Gives each played pad with effects a track, and further kits to more than sixteen others. False if one kit does.
+fn Rebuild.part_drums(mut b: Rebuild, mut s: Set, i: u64, at: u64) -> bool {
+    let whole = s.tracks[i].clone()
+    // What changes the notes on their way decides which pads they reach.
+    if whole.strip.devices[0..at].any({ d => d.on }) { return false }
+    let rack = whole.strip.devices[at].clone()
+    let heard = heard_keys(whole)
+    let single: Vec<u64> = []
+    let others: Vec<u64> = []
+    let seen = Vec.filled(128, false)
+    let idle: u64 = 0
+    // Those on the keys of our drum machine come first.
+    for inside in [true, false] {
+        for k in 0..rack.chains.len() {
+            let c: view Chain = rack.chains[k]
+            let key = c.key ?? continue
+            if c.mute || c.devices.is_empty() || key > 127 || (key >= 36 && key < 52) != inside || seen[key.to_u64()] { continue }
+            seen[key.to_u64()] = true
+            if !heard[key.to_u64()] { idle += 1; continue }
+            if pad_effects(c.devices).1.is_empty() { others.push(k) } else { single.push(k) }
+        }
+    }
+    let kits = kits_for(others.len(), idle)
+    if single.is_empty() && kits < 2 { return false }
+    let heavy = weight(whole)
+    let state = state_size(whole.strip.devices[0..at + 1])
+    // The kits come first; without room for all, some pads stay there without their effects.
+    let most = std.num.min(b.room, 1 + std.num.min((MAX_COPIED - std.num.min(b.copied, MAX_COPIED)) / heavy, 1000))
+    if most < 2 {
+        b.full.push("${rack_name(rack)} on ${whole.name}")
+        return false
+    }
+    while !single.is_empty() && single.len() + kits > most {
+        let k = single.pop() ?? break
+        b.full.push("the effects of “${rack.chains[k].name}” on ${whole.name}")
+        others.push(k)
+        kits = kits_for(others.len(), idle)
+    }
+    let kits = std.num.min(kits, most)
+    b.copied += heavy * (single.len() + kits - 1)
+    b.state += state
+    let owner = Vec.filled<u64>(128, 0)
+    let members: Vec<Track> = []
+    for n in 0..kits + single.len() {
+        let t = whole.clone()
+        let mine = rack.clone()
+        let keys = Vec.filled(128, false)
+        let strip = Strip { colour: whole.strip.colour, group: .Some(s.groups.len()) }
+        if n < kits {
+            // The first kit also has the pads that nothing plays, and the notes without a pad.
+            if n == 0 { for k in 0..128u64 { keys[k] = true } }
+            for k in single { keys[(rack.chains[k].key ?? 0).to_u64()] = false }
+            for j in 0..others.len() {
+                let key = (rack.chains[others[j]].key ?? 0).to_u64()
+                keys[key] = std.num.min(j / KIT_PADS, kits - 1) == n
+                if keys[key] { owner[key] = n }
+            }
+            strip.name = if n == 0 { whole.name.clone() } else { "${whole.name} ${n + 1}" }
+        } else {
+            let c = rack.chains[single[n - kits]].clone()
+            let key = (c.key ?? 0).to_u64()
+            keys[key] = true
+            owner[key] = n
+            let (player, effects) = pad_effects(c.devices)
+            strip.name = if c.name.is_empty() { "Pad ${key}" } else { c.name.clone() }
+            strip.gain = c.gain
+            strip.pan = c.pan
+            strip.volume = c.volume.clone()
+            strip.position = c.position.clone()
+            strip.devices = effects
+            mine.chains = [Chain { devices: player, gain: 1.0, pan: 0.0, volume: [], position: [], ..c.clone() }]
+        }
+        let zones = whole.strip.zones.clone()
+        if n >= kits {
+            // The level of the pad is now behind its effects, on the fader.
+            for z in mut zones {
+                if strip.gain > 0.0 { z.gain /= strip.gain }
+                z.pan = std.f64.clamp(z.pan - strip.pan, -1.0, 1.0)
+            }
+        } else { mine.chains.retain { c => if c.key is .Some(key) && key < 128 { keys[key.to_u64()] } else { false } } }
+        strip.zones = move zones
+        strip.devices.insert(0, move mine) catch { NotFound { .. } => return false }
+        t.name = strip.name.clone()
+        t.gain *= strip.gain
+        t.pan = strip.pan
+        t.solo = false
+        t.strip = move strip
+        if n >= kits { t.strip.zones.retain { z => z.low_key == z.high_key } }
+        keep_keys(mut t, keys)
+        leave_mixers(mut t)
+        members.push(move t)
+    }
+    for z in whole.strip.zones {
+        if z.mute || z.choke == 0 || z.low_key != z.high_key || z.low_key > 127 || !heard[z.low_key.to_u64()] { continue }
+        let here = owner[z.low_key.to_u64()]
+        if whole.strip.zones.view_of().any({ x => x.choke == z.choke && !x.mute && x.low_key == x.high_key && x.low_key < 128 && heard[x.low_key.to_u64()] && owner[x.low_key.to_u64()] != here }) { b.uncut += 1 }
+    }
+    b.drums.push("${rack_name(rack)} on ${whole.name} (${count(members.len(), "track")})")
+    b.enclose(mut s, i, at, whole, move members)
+    true
+}

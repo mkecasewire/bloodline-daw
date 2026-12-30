@@ -27,6 +27,33 @@ evenly from point to point.
 
 Each drag, drawing or typed value is one step for **Undo**.
 
+## Change a stretch at once
+
+Hold **Shift** and drag in the lane to select a stretch of time. You can then drag it up or down, or right-click it for more.
+Several selected points count as a stretch too.
+
+| I want to… | Do this |
+| --- | --- |
+| Copy or cut it | Press **Ctrl+C** or **Ctrl+X**. |
+| Paste it | Press **Ctrl+V**. It goes to the start of the selected time, or to the playhead. |
+| Repeat it right after itself | Press **Ctrl+D**, again and again if you like. |
+| Make its ups and downs larger or smaller | Press **Alt+Up** or **Alt+Down**. The middle stays where it is. |
+| Turn it upside down | Press **F**. |
+| Turn it backwards | Press **B**. |
+| Remove it | Press **Delete**. The curve on both sides stays as it is. |
+
+You can paste into any other lane. If that lane has another unit, the curve keeps its height: what was at the top of one lane is
+at the top of the other.
+
+## Put in a shape
+
+1. Select a stretch of time in the lane.
+2. Right-click it. Under **Length of a shape**, choose how long one round lasts. The lengths follow the grid.
+3. Click **Ramp up**, **Ramp down**, **Sine**, **Triangle** or **Steps**, or press **1** to **5** in the lane.
+
+The shape goes from the lowest to the highest value that the curve had there. If the curve was flat, the shape goes from there to the
+farther end of the lane. Rounds repeat until the end of the selected time.
+
 ## Automate a VST3 plugin
 
 The Bloodline Companion app must be running, in a version that lists settings. Bloodline says so if yours is too old.
@@ -50,13 +77,15 @@ Move a control while you listen, and Bloodline writes the lane for you.
 4. Let go. The control returns to what its lane had, within a fifth of a second. A control that had no lane
    stays where you left it.
 
-Only the stretch in which you hold the control is written, even if you hold it still. An arrow key holds it for
+The red line in an open lane shows what is being written. Only the stretch in which you hold the control is written, even if you hold it still. An arrow key holds it for
 half a second. Press **Escape** before you let go to forget a move.
 
 Everything from play to stop is one step for **Undo**, unless you change something else in between.
 
 - **In a loop** you can hold on past the end. The next round writes over the one before.
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
+  needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are not written.
 
 ## Choose what to change
@@ -75,6 +104,7 @@ The **Automation** button hides all lanes and shows them again.
 ## Move clips with their automation
 
 What the lanes of a track do below a clip goes along when you move, copy, paste, repeat or delete the clip.
+If you make a clip shorter, the automation below the part that you cut off goes too. After a split, each part has its own.
 The rest of the lane stays as it was. To leave automation in place, click the button with a clip and a
 curve, beside **Automation**, so that it is no longer blue. This browser remembers your choice.
 
@@ -114,8 +144,16 @@ The blue band on the slider shows how far it swings, and the red mark where it i
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
 
+## Automate arpeggios and other effects on notes
+
+The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and
+**Write** records them. A note takes the settings that hold when it starts and keeps them to its end. An arpeggio
+changes with its next step, so a lane for **Step** can go from eighths to sixteenths within one held chord. Keys that you
+play while the song runs follow the lanes in the same way. Clips in the launcher do not: they use the values you
+set by hand. These settings cannot **Move by itself**.
+
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
+- While the song plays, the open window of a VST3 plugin shows its knobs moving with their lanes.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

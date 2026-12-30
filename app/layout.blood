@@ -106,7 +106,7 @@ priv fn track_rows(m: Model) -> Vec<Row> {
         }
         if t.kind == session.GROUP { groups.insert(t.id, ix) }
         let h = if folded_by.is_some() { 0.0 } else { m.height(t.id) }
-        let lanes = if h < OPEN_H { 0.0 } else { m.autos_h(t.id) }
+        let lanes = if h < OPEN_H { 0.0 } else { m.takes_h(t.id) + m.autos_h(t.id) }
         rows.push(Row { ix, y, h, lanes, depth, folded_by })
         y += h + lanes
     }
@@ -196,6 +196,8 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
+    if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
+    if m.menu is .LiveSets { return m.wheel_live_sets(dy) }
     if !m.mixer && m.menu is .Sends { .. } {
         if mods & 9 == 0 {
             m.sends_first = scrolled(m.sends_first, m.wheel_rows(dy, SEND_H))

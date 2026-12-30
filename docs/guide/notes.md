@@ -13,6 +13,7 @@ grid, [record what you play](recording.md), or import a MIDI file.
    that bar or just after a clip in the way. It lasts one bar or stops at the next clip.
 3. With **Draw** on, click in the grid to add a note. Drag to the right for a longer
    note. Higher notes are further up. Later notes are further right.
+   Without a mouse, press **N** to add a note and the arrow keys to move it.
 4. Press **Space** to listen. You can keep drawing during playback.
 
 To start on a particular beat, right-click an empty spot and choose **New note clip**.
@@ -105,6 +106,38 @@ selected, only those change.
 
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
+
+## Swing, or the feel of another clip
+
+1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
+   **Ctrl+K**, then choose **Groove…**. It is also in the menu of a right-click on a clip.
+2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
+   and which are louder. A recording must have hits, as drums do.
+3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
+   louder or quieter they get, and **Chance** adds small differences. Double-click a slider to reset it.
+4. **Use groove** keeps it, as one step to undo. **Cancel** or **Esc** leaves everything as it was.
+
+**1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
+again changes the last groove instead of adding to it, as long as you have not edited the clips since.
+
+## Let notes play by chance
+
+1. Click **Velocity** at the left of the strip under the notes and choose **Chance**.
+2. Drag a column down. At 50% the note plays in about half the rounds. You can also type the value on the left.
+   In the grid such a note is only filled as high as its chance.
+3. For a strength that varies, choose **Velocity range** and drag from a note's velocity to where it may go.
+   Each round takes one in between.
+4. For a hi-hat that changes, choose **Chance** again, select a few notes and click **Play only one**. Exactly one
+   of them plays in each round, the likelier ones more often. They get a small mark in the grid. Click the button
+   again to part them.
+
+The notes are thrown again each time the loop goes round, in every copy of the clip, and each time a clip in the
+launcher starts over. From the start, a song always plays the same, and an export sounds like the first time through. If
+you don't like what came, click **New throw** beside the strip.
+
+On a track with effects on notes or a VST3 instrument, every round of the loop plays the same notes. **Change notes…**
+turns notes into ones that always play if you choose an effect such as **Arpeggiator**. MIDI files and sheet music get the notes with a
+chance above 50% and the likeliest of each group.
 
 ## Copy between clips
 

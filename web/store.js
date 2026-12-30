@@ -582,6 +582,21 @@ export async function openStore(report, now = Date.now, wanted) {
     await loadBlank()
   }
 
+  /** Large audio takes seconds, and people go on working meanwhile: that stays in the song before, or in a version of this one. */
+  async function keepLate(from, before, late) {
+    if (!late || isBlank(late) || (before && sameBytes(late, before))) return
+    if (from === song) return write((next, versions) => { keep(next, versions, song, late, now()); next.snapshot = undefined }, undefined, current)
+    await transaction(db, 'readwrite', (projects) => {
+      projects.put(late, songKey(PROJECT_KEY, from))
+      projects.get(SONGS_KEY).onsuccess = ({ target }) => {
+        const row = target.result?.songs.find((x) => x.id === from)
+        if (!row) return
+        Object.assign(row, { changed: now(), ...describe(late) })
+        projects.put(target.result, SONGS_KEY)
+      }
+    })
+  }
+
   /** Changes a song that is not open here, in one transaction. False if another tab has it open. */
   async function changeOther(id, work) {
     const { mine, release: free } = await claimSong(id)
@@ -609,10 +624,10 @@ export async function openStore(report, now = Date.now, wanted) {
   const rescueKey = () => songKey(RESCUE_KEY, song)
   // The recording under way. Each write stands alone, because the project does not know about it yet.
   let keeping = false
-  async function keepPiece(value, key) {
+  async function keepPieces(pieces) {
     if (!writable || !keeping) return
     try {
-      await transaction(db, 'readwrite', (_, samples) => { samples.put(value, key) })
+      await transaction(db, 'readwrite', (_, samples) => { for (const [value, key] of pieces) samples.put(value, key) })
     } catch (error) {
       keeping = false
       report(`The recording goes on, but a crash would lose it: ${explain(error)}.`, error)
@@ -631,52 +646,75 @@ export async function openStore(report, now = Date.now, wanted) {
     }).catch((error) => console.warn('An old recording was not cleared.', error))
   }
 
+  // Pieces of sound have the key `[RESCUE_KEY, frame, channel]`. Without the channel, they hold all of them: an older page
+  // kept them so.
+  let found = { pieces: [] }
+  const framesOf = ({ key, value }) => (key.length === 2 ? value[0] : value).length
+
   async function readRescue() {
     if (!writable) return
+    let info
     const mine = rescueKey()
-    const found = { pieces: [], notes: [] }
+    const pieces = []
+    const played = []
     await transaction(db, 'readonly', (_, samples) => {
-      samples.get(mine).onsuccess = ({ target }) => { found.info = target.result }
+      samples.get(mine).onsuccess = ({ target }) => (info = target.result)
       const keys = samples.getAllKeys()
       keys.onsuccess = () => {
         for (const key of keys.result) {
           if (!Array.isArray(key) || key[0] !== mine) continue
-          samples.get(key).onsuccess = ({ target }) => {
-            if (key[1] === 'notes') found.notes.push([key[2], target.result])
-            else found.pieces.push({ at: key[1], channels: target.result })
-          }
+          if (key[1] === 'notes') samples.get(key).onsuccess = ({ target }) => played.push([key[2], target.result])
+          else pieces.push(key)
         }
       }
     })
-    const { info, pieces } = found
     if (!info) return
-    const notes = found.notes.sort((a, b) => a[0] - b[0]).map(([, part]) => part)
+    const notes = played.sort((a, b) => a[0] - b[0]).map(([, part]) => part)
     if (!pieces.length) return notes.length ? { ...info, notes } : undefined
-    pieces.sort((a, b) => a.at - b.at)
-    const from = pieces[0].at
-    const last = pieces.at(-1)
-    const channels = pieces[0].channels.map(() => new Float32Array(last.at + last.channels[0].length - from))
-    for (const piece of pieces) channels.forEach((data, i) => data.set(piece.channels[i], piece.at - from))
-    return { ...info, from, channels, notes }
+    pieces.sort((a, b) => a[1] - b[1])
+    let last
+    await transaction(db, 'readonly', (_, samples) => {
+      const key = pieces.at(-1)
+      samples.get(key).onsuccess = ({ target }) => (last = { key, value: target.result })
+    })
+    const from = pieces[0][1]
+    const end = last.key[1] + framesOf(last)
+    found = { pieces, from, end }
+    const channels = last.key.length === 2 ? last.value.length : 1 + Math.max(...pieces.map((key) => key[2]))
+    return { ...info, from, end, channels, notes }
+  }
+
+  async function readSound(channel) {
+    const { pieces, from, end } = found
+    const data = new Float32Array(end - from)
+    await transaction(db, 'readonly', (_, samples) => {
+      for (const key of pieces) {
+        if ((key[2] ?? channel) !== channel) continue
+        samples.get(key).onsuccess = ({ target }) => data.set(key.length === 2 ? target.result[channel] : target.result, key[1] - from)
+      }
+    })
+    return data
   }
 
   return {
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
      * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
-     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, channels, notes }`,
-     * the first two only with sound, or undefined.
+     * the project has the recording. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
+     * or undefined. The frames `from` and `end` and the number of channels are there only with sound, which
+     * `sound(channel)` reads, one at a time to save memory.
      */
     rescue: {
       begin: (info) => enqueue(async () => {
         await dropRescue()
         keeping = true
-        await keepPiece(info, rescueKey())
+        await keepPieces([[info, rescueKey()]])
       }),
-      piece: (frame, channels) => enqueue(() => keepPiece(channels, [rescueKey(), frame])),
-      notes: (number, part) => enqueue(() => keepPiece(part, [rescueKey(), 'notes', number])),
+      piece: (frame, channels) => enqueue(() => keepPieces(channels.map((data, i) => [data, [rescueKey(), frame, i]]))),
+      notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: () => enqueue(dropRescue),
       read: () => enqueue(readRescue),
+      sound: (channel) => enqueue(() => readSound(channel)),
     },
 
     project: () => enqueue(() => current?.slice()),
@@ -822,10 +860,11 @@ export async function openStore(report, now = Date.now, wanted) {
 
     /**
      * Puts a project and all its audio in a song of its own, in one transaction: closing the page or running out of space
-     * leaves nothing of it, and the song before stays open. `progress(done, total)` counts audio files. In a page that
-     * cannot save, it all stays in memory.
+     * leaves nothing of it, and the song before stays open. `progress(done, total)` counts audio files. `latest()` gives the
+     * song before as it is once the audio is stored, so that it keeps what was changed meanwhile. In a page that cannot
+     * save, it all stays in memory.
      */
-    openProject: (json, samples, progress = () => {}) => swap(async () => {
+    openProject: (json, samples, progress = () => {}, latest = () => null) => swap(async () => {
       if (!db) {
         history = blankHistory()
         unsaved.clear()
@@ -833,6 +872,7 @@ export async function openStore(report, now = Date.now, wanted) {
         return true
       }
       try {
+        const [from, before] = [song, current]
         await change(async () => {
           await startSong()
           const audio = [...samples]
@@ -857,6 +897,7 @@ export async function openStore(report, now = Date.now, wanted) {
           current = json
           unsaved.clear()
           last = now()
+          await keepLate(from, before, latest())
         })
         dropLeft(song)
         return true
