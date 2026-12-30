@@ -52,7 +52,19 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
     e.play(at_s)
 }
 
-/// Stops after a short fade.
+/// Click before playback and return the number of frames to wait, or zero on failure.
+@export("bl_count_in")
+pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.count_in(at_s, beats)
+}
+
+/// Frames from the timeline to output. The delay of a limiter is not made up for yet.
+@export("bl_latency")
+pub fn bl_latency(_handle: u64) -> u32 { 0 }
+
+/// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
@@ -93,6 +105,14 @@ pub fn bl_playing(handle: u64) -> bool {
     e.is_playing()
 }
 
+/// Whether effects still sound after a stop.
+@export("bl_ringing")
+pub fn bl_ringing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_ringing()
+}
+
 /// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.
 @export("bl_meters")
 pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
@@ -110,6 +130,17 @@ pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], m
         render_demo(index, bpm, mut left[0..frames], mut right[0..frames])
     }
     frames.to_u32()
+}
+
+/// Plays a recording along a map of time (`stretch.warp`); returns the frames needed, 0 for a map or pitch it refuses, and
+/// writes only if both outputs hold exactly those.
+@export("bl_warp")
+pub fn bl_warp(
+    map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32],
+) -> u32 {
+    let rate = sample_rate.to_f64()
+    stretch.warp(map, semitones, rate, left, right, mut out_l, mut out_r)
+    stretch.warped_frames(map, semitones, rate).to_u32()
 }
 
 // Below this share of certainty a wrong tempo is about as likely as a useful one.

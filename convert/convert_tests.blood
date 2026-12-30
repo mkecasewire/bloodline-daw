@@ -1,0 +1,142 @@
+/// Check the public stream, including reads smaller than a single filter window.
+namespace convert
+
+priv fn pieces(settings: Settings, left: [f32], right: [f32], feed_size: u64, read_size: u64) -> (Vec<f32>, Vec<f32>) needs { std.r#test.Asserts } {
+    let .Some(s) = Resampler.new(settings) else { assert false; return ([], []) }
+    let stereo = settings.channels == 2
+    let l = Vec.filled(s.out_frames(), 0.0f32)
+    let r = Vec.filled(if stereo { s.out_frames() } else { 0 }, 0.0f32)
+    let before = std.perf.heap_allocs()
+    let sent = 0u64
+    while !s.is_finished() {
+        let used = 0u64
+        if s.next_frame() is .Some(at) {
+            assert at < left.len()
+            let end = std.num.min(at + feed_size, left.len())
+            used = if stereo { s.feed(left[at..end], right[at..end]) } else { s.feed(left[at..end], []) }
+            assert used <= end - at
+        }
+        let end = std.num.min(sent + read_size, l.len())
+        let n = if stereo { s.read(mut l[sent..end], mut r[sent..end]) } else { s.read(mut l[sent..end], mut r) }
+        assert n <= end - sent && n + used > 0
+        sent += n
+    }
+    assert std.perf.heap_allocs() == before
+    assert sent == s.out_frames() && s.next_frame().is_none()
+    assert s.read(mut l, mut r) == 0
+    (move l, move r)
+}
+
+test "invalid settings and mismatched channels are refused without advancing" {
+    let ok = Settings { input_rate: 44100, output_rate: 48000, frames: 4, channels: 2 }
+    for bad in [Settings { frames: 0, ..ok }, Settings { frames: std.u64.MAX, ..ok },
+                Settings { channels: 0, ..ok }, Settings { channels: 3, ..ok },
+                Settings { input_rate: 7999, ..ok }, Settings { output_rate: 192001, ..ok }] {
+        assert Resampler.new(bad).is_none()
+    }
+    let s = Resampler.new(ok).get()?
+    let x = [1.0f32, 0.0, -1.0, 0.0]
+    let a = Vec.filled(4, 9.0f32)
+    let b = a.clone()
+    assert s.feed(x, []) == 0 && s.feed(x, x[..3]) == 0
+    assert s.next_frame() == .Some(0)
+    assert s.feed(x, x) == 4
+    assert s.read(mut a, mut b[..3]) == 0 && a[0] == 9.0
+    assert s.read(mut a, mut b) == 4 && a == b
+}
+
+test "equal rates preserve every bit, including signed zero and NaN payloads" {
+    let x = [0.0f32, -0.0, 3.0, std.f32.from_bits(0x7fc01357), std.f32.INFINITY, std.f32.NEG_INFINITY]
+    let settings = Settings { input_rate: 96000, output_rate: 96000, frames: 6 }
+    let y = pieces(settings, x, [], 1, 7).0
+    for i in 0..6 { assert y[i].to_bits() == x[i].to_bits() }
+    let z = pieces(Settings { output_rate: 48000, ..settings }, x, [], 1, 7).0
+    assert z == pieces(Settings { output_rate: 48000, ..settings }, [0.0, 0.0, 3.0, 0.0, 0.0, 0.0], [], 7, 1).0
+}
+
+test "piece sizes do not change either channel across ring boundaries" {
+    let rng = std.rand.seeded(227)
+    let n = 8337u64
+    let l = [(rng.unit() - 0.5).to_f32() for _ in 0..n]
+    let r = [(rng.unit() - 0.5).to_f32() for _ in 0..n]
+    for (a, b) in [(44100u32, 48000u32), (192000, 44100), (48000, 48000)] {
+        let cfg = Settings { input_rate: a, output_rate: b, frames: n, channels: 2 }
+        let ref = pieces(cfg, l, r, n, 2 * n)
+        assert ref.0 != ref.1
+        for size in [1u64, 7, 128, 4096] {
+            assert pieces(cfg, l, r, size, size) == ref
+        }
+        assert pieces(cfg, l, r, 4096, 7) == ref
+        assert pieces(cfg, l, r, 1, 4096) == ref
+    }
+}
+
+test "a fractional impulse position is accurate to a tenth of an output frame" {
+    for (a, b) in [(44100u32, 48000u32), (48000, 44100), (96000, 48000), (48000, 96000), (192000, 44100)] {
+        let x = Vec.filled(2048, 0.0f32)
+        x[1001] = 1.0
+        let settings = Settings { input_rate: a, output_rate: b, frames: x.len() }
+        let y = pieces(settings, x, [], 128, 7).0
+        let (mass, moment) = (0.0f64, 0.0f64)
+        for i in 0..y.len() {
+            mass += y[i].to_f64()
+            moment += i.to_f64() * y[i].to_f64()
+        }
+        assert (moment / mass - 1001.0 * b.to_f64() / a.to_f64()).abs() < 0.1
+        x[1001] = 0.0
+        x[0] = 1.0
+        let first = pieces(settings, x, [], 7, 128).0
+        for sample in first[1..] { assert first[0] > sample.abs() }
+    }
+}
+
+test "rounded loops join on the same waveform, even when shorter than the filter" {
+    for frames in [31u64, 9271] {
+        let x = [std.f64.sin(std.f64.TAU * i.to_f64() / frames.to_f64()).to_f32() for i in 0..frames]
+        let cfg = Settings { input_rate: 44100, output_rate: 48000, frames, wrap: true }
+        let y = pieces(cfg, x, [], 7, 1).0
+        assert y == pieces(cfg, x, [], 4096, 128).0
+        for i in 0..2 * y.len() {
+            let expected = std.f64.sin(std.f64.TAU * i.to_f64() / y.len().to_f64())
+            assert (y[i % y.len()].to_f64() - expected).abs() < 0.000001
+        }
+    }
+    let tiny = Settings { input_rate: 192000, output_rate: 8000, frames: 1, wrap: true }
+    assert pieces(tiny, [0.5], [], 1, 1).0 == [0.5]
+}
+
+@timeout(ms: 120000)
+test "1000 random rates and lengths produce the exact number of frames" {
+    let rng = std.rand.seeded(9123)
+    for _ in 0..1000 {
+        let a = 8000u32 + rng.below(184001).to_u32()
+        let b = 8000u32 + rng.below(184001).to_u32()
+        let frames = 1 + rng.below(512)
+        let cfg = Settings { input_rate: a, output_rate: b, frames, quality: .Preview }
+        let x = Vec.filled(frames, 0.25f32)
+        let y = pieces(cfg, x, [], 128, 7).0
+        let want = std.f64.floor(frames.to_f64() * b.to_f64() / a.to_f64() + 0.5).to_u64()
+        assert y.len() == std.num.max(1, want)
+        let long = 1 + rng.below(1000000000)
+        let full = Settings { frames: long, quality: .Export, ..cfg }
+        let rounded = (2 * long * b.to_u64() + a.to_u64()) / (2 * a.to_u64())
+        assert full.out_frames() == .Some(std.num.max(1, rounded))
+    }
+    let half = Settings { input_rate: 48000, output_rate: 24000, frames: 5 }
+    assert half.out_frames() == .Some(3)
+    let one = Settings { input_rate: 192000, output_rate: 8000, frames: 1 }
+    assert pieces(one, [1.0], [], 1, 1).0.len() == 1
+    let up = Settings { input_rate: 8000, output_rate: 192000, frames: 1 }
+    assert pieces(up, [1.0], [], 1, 1).0.len() == 24
+}
+
+test "a long phase period keeps a high tone aligned between filter rows" {
+    let cfg = Settings { input_rate: 47999, output_rate: 44101, frames: 11003 }
+    let w = std.f64.TAU * 19000.0
+    let x = [std.f64.sin(w * i.to_f64() / 47999.0).to_f32() for i in 0..cfg.frames]
+    let y = pieces(cfg, x, [], 128, 7).0
+    for i in 256..(y.len() - 256) {
+        let expected = std.f64.sin(w * i.to_f64() / 44101.0)
+        assert (y[i].to_f64() - expected).abs() < 0.000001
+    }
+}

@@ -1,0 +1,175 @@
+/// Settings of the note effects. Setting numbers will be saved in projects: never change or reuse them,
+/// and append new settings at the end.
+namespace notefx
+
+/// The effects. Whoever saves them in a project gives them numbers.
+@derive(Copy, Eq, Show)
+pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range }
+
+/// Every kind, in menu order.
+pub const KINDS: [Kind; 7] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range]
+
+/// 0 up, 1 down, 2 up and down, 3 as played, 4 random.
+pub const ARP_ORDER: u32 = 0
+/// How many octaves the pattern climbs.
+pub const ARP_OCTAVES: u32 = 1
+/// 0 whole note, 1 half, 2 quarter, 3 eighth, 4 sixteenth, 5 thirty-second.
+pub const ARP_STEP: u32 = 2
+/// 0 straight, 1 triplet, 2 dotted.
+pub const ARP_FEEL: u32 = 3
+/// Note length as a part of the step.
+pub const ARP_GATE: u32 = 4
+/// How late every second step comes, as a part of the step.
+pub const ARP_SWING: u32 = 5
+/// 1 keeps the pattern going after the keys are released, until a new chord is pressed.
+pub const ARP_HOLD: u32 = 6
+/// Picks the random order.
+pub const ARP_SEED: u32 = 7
+
+/// First of the six added notes. Each is a distance from the key, and 0 adds nothing.
+pub const CHORD_NOTE: u32 = 0
+/// 0 counts the distances in semitones, 1 in steps of the scale.
+pub const CHORD_FOLLOW: u32 = 6
+/// The scale's first note, C = 0.
+pub const CHORD_TONIC: u32 = 7
+/// Position in `SCALE_NAMES`.
+pub const CHORD_SCALE: u32 = 8
+
+/// The scale's first note, C = 0.
+pub const SCALE_TONIC: u32 = 0
+/// Position in `SCALE_NAMES`.
+pub const SCALE_SCALE: u32 = 1
+/// 0 moves other keys to the nearest note of the scale (down when two are as near), 1 drops them.
+pub const SCALE_DROP: u32 = 2
+
+/// Time between repeats, with the choices of `ARP_STEP`.
+pub const ECHO_STEP: u32 = 0
+/// 0 straight, 1 triplet, 2 dotted.
+pub const ECHO_FEEL: u32 = 1
+/// Number of repeats.
+pub const ECHO_REPEATS: u32 = 2
+/// Strength of each repeat as a part of the one before.
+pub const ECHO_FALL: u32 = 3
+
+/// Above 0 makes soft notes stronger, below 0 makes them softer.
+pub const STRENGTH_CURVE: u32 = 0
+/// 1 plays every note with the value of `STRENGTH_VALUE`.
+pub const STRENGTH_FIXED: u32 = 1
+/// The fixed strength.
+pub const STRENGTH_VALUE: u32 = 2
+/// The most that chance adds or takes away.
+pub const STRENGTH_RANDOM: u32 = 3
+/// Picks the random values.
+pub const STRENGTH_SEED: u32 = 4
+
+/// Length of every note in beats.
+pub const LENGTH_BEATS: u32 = 0
+
+/// Moves every note.
+pub const RANGE_TRANSPOSE: u32 = 0
+/// Notes that end up below this key are dropped.
+pub const RANGE_LOW: u32 = 1
+/// Notes that end up above this key are dropped.
+pub const RANGE_HIGH: u32 = 2
+
+/// The scales, in the order of `notes.Scale`.
+pub const SCALE_NAMES: [str; 13] = [
+    "Major", "Natural minor", "Harmonic minor", "Melodic minor", "Dorian", "Phrygian", "Lydian", "Mixolydian",
+    "Locrian", "Major pentatonic", "Minor pentatonic", "Blues", "Chromatic",
+]
+// Bit n is set when the note n semitones above the tonic belongs to the scale.
+priv const SCALES: [u32; 13] = [
+    0b101010110101, 0b010110101101, 0b100110101101, 0b101010101101, 0b011010101101, 0b010110101011, 0b101011010101,
+    0b011010110101, 0b010101101011, 0b001010010101, 0b010010101001, 0b010011101001, 0b111111111111,
+]
+
+priv fn knob(name: str, unit: str, min: f64, max: f64, default: f64) -> catalog.Param {
+    catalog.Param { name: name.clone(), unit: unit.clone(), min, max, default, whole: false }
+}
+
+priv fn whole(name: str, unit: str, min: f64, max: f64, default: f64) -> catalog.Param {
+    catalog.Param { whole: true, ..knob(name, unit, min, max, default) }
+}
+
+/// The name of an effect.
+pub fn Kind.name(kind: Kind) -> str {
+    match kind {
+        .Arpeggiator => "Arpeggiator"
+        .Chord => "Chord"
+        .Scale => "Scale"
+        .Echo => "Note echo"
+        .Strength => "Strength"
+        .Length => "Note length"
+        .Range => "Range and transpose"
+    }
+}
+
+/// The settings of an effect in index order.
+pub fn Kind.params(kind: Kind) -> Vec<catalog.Param> {
+    match kind {
+        .Arpeggiator => [
+            whole("Order", "", 0.0, 4.0, 0.0), whole("Octaves", "", 1.0, 4.0, 1.0),
+            whole("Step", "", 0.0, 5.0, 4.0), whole("Feel", "", 0.0, 2.0, 0.0),
+            knob("Length", "", 0.05, 1.0, 0.5), knob("Swing", "", 0.0, 0.5, 0.0),
+            whole("Hold", "", 0.0, 1.0, 0.0), whole("Seed", "", 0.0, 9999.0, 0.0),
+        ]
+        .Chord => [
+            whole("Note 1", "", -24.0, 24.0, 4.0), whole("Note 2", "", -24.0, 24.0, 7.0),
+            whole("Note 3", "", -24.0, 24.0, 0.0), whole("Note 4", "", -24.0, 24.0, 0.0),
+            whole("Note 5", "", -24.0, 24.0, 0.0), whole("Note 6", "", -24.0, 24.0, 0.0),
+            whole("Follow scale", "", 0.0, 1.0, 0.0), whole("Tonic", "", 0.0, 11.0, 0.0),
+            whole("Scale", "", 0.0, 12.0, 0.0),
+        ]
+        .Scale => [
+            whole("Tonic", "", 0.0, 11.0, 0.0), whole("Scale", "", 0.0, 12.0, 0.0),
+            whole("Drop other keys", "", 0.0, 1.0, 0.0),
+        ]
+        .Echo => [
+            whole("Step", "", 0.0, 5.0, 3.0), whole("Feel", "", 0.0, 2.0, 0.0),
+            whole("Repeats", "", 1.0, 8.0, 3.0), knob("Fall", "", 0.0, 1.0, 0.6),
+        ]
+        .Strength => [
+            knob("Curve", "", -1.0, 1.0, 0.0), whole("Fixed", "", 0.0, 1.0, 0.0),
+            knob("Value", "", 0.0, 1.0, 0.8), knob("Random", "", 0.0, 1.0, 0.0),
+            whole("Seed", "", 0.0, 9999.0, 0.0),
+        ]
+        .Length => [knob("Length", "beats", 0.03125, 16.0, 0.5)]
+        .Range => [
+            whole("Transpose", "st", -48.0, 48.0, 0.0), whole("Lowest key", "", 0.0, 127.0, 0.0),
+            whole("Highest key", "", 0.0, 127.0, 127.0),
+        ]
+    }
+}
+
+// Beats in a step. `size` and `feel` are the choices of `ARP_STEP` and `ARP_FEEL`.
+priv fn step_beats(size: f64, feel: f64) -> f64 {
+    let straight = 4.0 / (1u64 << size.to_u64()).to_f64()
+    if feel == 1.0 { straight * 2.0 / 3.0 } else if feel == 2.0 { straight * 1.5 } else { straight }
+}
+
+// Whether a pitch from -24 up belongs to the scale.
+priv fn in_scale(pitch: i64, tonic: f64, scale: f64) -> bool {
+    let above = ((pitch + 36 - tonic.to_i64()) % 12).to_u32()
+    (SCALES[scale.to_u64()] >> above) & 1 == 1
+}
+
+// The nearest key of the scale, the lower one of two that are as near.
+priv fn snap(pitch: i64, tonic: f64, scale: f64) -> i64 {
+    for away in 0..12i64 {
+        if pitch - away >= 0 && in_scale(pitch - away, tonic, scale) { return pitch - away }
+        if pitch + away <= 127 && in_scale(pitch + away, tonic, scale) { return pitch + away }
+    }
+    pitch
+}
+
+// Moves by steps of the scale. Outside the keyboard the result is just some pitch outside it.
+priv fn walk(pitch: i64, steps: i64, tonic: f64, scale: f64) -> i64 {
+    let at = snap(pitch, tonic, scale)
+    let left = steps
+    let by: i64 = if steps < 0 { -1 } else { 1 }
+    while left != 0 && at >= 0 && at <= 127 {
+        at += by
+        if in_scale(at, tonic, scale) { left -= by }
+    }
+    at
+}
