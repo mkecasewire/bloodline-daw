@@ -76,6 +76,12 @@ pub const SAMPLER_VELOCITY: u32 = catalog.SAMPLER_VELOCITY
 /// Sampler level parameter.
 pub const SAMPLER_LEVEL: u32 = catalog.SAMPLER_LEVEL
 
+/// Settings of a sampled instrument; see `catalog`.
+priv const SAMPLED_TUNE: u32 = catalog.SAMPLED_TUNE
+priv const SAMPLED_RELEASE: u32 = catalog.SAMPLED_RELEASE
+priv const SAMPLED_VELOCITY: u32 = catalog.SAMPLED_VELOCITY
+priv const SAMPLED_LEVEL: u32 = catalog.SAMPLED_LEVEL
+
 priv fn param_count(kind: u32) -> u32 {
     if catalog.is_instrument(kind) { catalog.param_count(kind) } else { 0 }
 }

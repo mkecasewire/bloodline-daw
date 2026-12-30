@@ -55,8 +55,10 @@ pub const WAVETABLE: u32 = 105
 pub const ORGAN: u32 = 106
 /// Struck electric piano with tremolo.
 pub const PIANO: u32 = 107
+/// Plays the zones of an SF2 or SFZ instrument. The zones follow the settings in a device; see `multisample.read_zone`.
+pub const SAMPLED: u32 = 110
 /// Every kind of instrument.
-pub const INSTRUMENTS: [u32; 7] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO]
+pub const INSTRUMENTS: [u32; 8] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, SAMPLED]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -104,6 +106,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DRUMS => .Some("Drum machine")
         FM => .Some("FM synth")
         WAVETABLE => .Some("Wavetable")
+        SAMPLED => .Some("SF2 / SFZ")
         _ => .None
     }
 }
@@ -132,6 +135,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
         WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
         FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
+        SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
@@ -161,7 +165,7 @@ pub fn is_instrument(kind: u32) -> bool {
     false
 }
 
-/// Sample slots in the project, zero for unknown kinds. Check the kind before loading a device.
+/// Sample slots in the project, zero for unknown kinds and for `SAMPLED`, which has as many as its zones need. Check the kind before loading a device.
 pub fn sample_count(kind: u32) -> u32 {
     match kind {
         SAMPLER => 1

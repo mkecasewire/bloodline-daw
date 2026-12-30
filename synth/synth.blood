@@ -15,8 +15,10 @@ pub const WAVETABLE: u32 = catalog.WAVETABLE
 pub const ORGAN: u32 = catalog.ORGAN
 /// Struck electric piano.
 pub const PIANO: u32 = catalog.PIANO
+/// The zones of an SF2 or SFZ instrument, 64 voices.
+pub const SAMPLED: u32 = catalog.SAMPLED
 /// Every kind of instrument.
-pub const KINDS: [u32; 7] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 8] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -49,6 +51,8 @@ pub struct Instrument {
     priv drums: Vec<Drums>
     priv fm: Vec<Fm>
     priv tables: Vec<Wavetable>
+    /// Like the keyboards, it handles its own voices.
+    priv sampled: Vec<Sampled>
     /// The keyboards handle their own note slots, smoothing and rendering.
     priv keys: Vec<organ.Instrument>
     /// Frames of the current tick that have been rendered.
@@ -66,6 +70,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let drums: Vec<Drums> = []
     let fm: Vec<Fm> = []
     let tables: Vec<Wavetable> = []
+    let sampled: Vec<Sampled> = []
     let keys: Vec<organ.Instrument> = []
     let voices: u64 = 0
     if kind == SYNTH {
@@ -85,6 +90,8 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == WAVETABLE {
         tables.push(new_wavetable(hz, mut values))
         voices = WT_VOICES
+    } else if kind == SAMPLED {
+        sampled.push(Sampled.new(hz))
     } else if kind == ORGAN || kind == PIANO {
         let keyboard: organ.Kind = if kind == ORGAN { .Organ } else { .Piano }
         let .Some(k) = organ.Instrument.new(keyboard, rate) else { return .None }
@@ -101,6 +108,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         drums: move drums
         fm: move fm
         tables: move tables
+        sampled: move sampled
         keys: move keys
     })
 }
@@ -138,6 +146,10 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
+    for s in mut i.sampled {
+        s.press(pitch, velocity, i.values)
+        return true
+    }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
     let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
     let (sensitivity, level) = i.loudness()
@@ -155,6 +167,7 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
 /// Releases this key, including earlier overlapping hits on a drum pad.
 pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
     for k in mut i.keys { k.note_off(pitch) }
+    for s in mut i.sampled { s.lift(pitch, i.values) }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used && n.pitch == pitch { n.release() } }
     } else { i.notes.release(pitch) }
@@ -163,6 +176,7 @@ pub fn Instrument.note_off(mut i: Instrument, pitch: u32) {
 /// Releases every held note.
 pub fn Instrument.release_all(mut i: Instrument) {
     for k in mut i.keys { k.release_all() }
+    for s in mut i.sampled { s.release_all(i.values) }
     if i.kind == DRUMS {
         for n in mut i.notes.slots { if n.used { n.release() } }
     } else { i.notes.release_all() }
@@ -171,12 +185,14 @@ pub fn Instrument.release_all(mut i: Instrument) {
 /// Fades everything out in 5 ms (3 ms for the keyboards).
 pub fn Instrument.silence(mut i: Instrument) {
     for k in mut i.keys { k.silence() }
+    for s in mut i.sampled { s.silence() }
     i.notes.silence()
 }
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() })
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+        i.sampled.any({ s => s.active() })
 }
 
 /// While nothing sounds, parameters arrive at once and the next note starts a new tick.
@@ -184,12 +200,13 @@ priv fn Instrument.settle(mut i: Instrument) {
     i.values.settle()
     i.at = 0
     for a in mut i.analogs { a.settle(i.values) }
+    for s in mut i.sampled { s.settle(i.values) }
 }
 
 /// Velocity sensitivity and level as they are now.
 priv fn Instrument.loudness(i: Instrument) -> (f64, f64) {
     if i.kind == FM { return (i.values.now(FM_VELOCITY), i.values.now(FM_LEVEL)) }
-    if i.kind == DRUMS || i.kind == WAVETABLE { return (0.0, 1.0) }
+    if i.kind == DRUMS || i.kind == WAVETABLE || i.kind == SAMPLED { return (0.0, 1.0) }
     if i.kind == SYNTH {
         (i.values.now(SYNTH_VELOCITY), i.values.now(SYNTH_LEVEL))
     } else {
@@ -201,11 +218,32 @@ priv fn Instrument.loudness(i: Instrument) -> (f64, f64) {
 /// exceed `MAX_BLOCK`, or when `sample_r` is neither empty nor as long as `sample_l`.
 ///
 /// `sample_l` and `sample_r` are the sampler's recording, at the instrument's rate; `sample_r` is empty
-/// for a mono one. Drums use this recording for every sample layer unless you call `render_bank` instead.
+/// for a mono one. Drums use this recording for every sample layer unless you call `render_bank` instead, and a
+/// sampled instrument for every zone unless you call `render_voices`.
 /// The synths ignore both. Call `silence` and let it end before passing another recording.
 pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
     for k in mut i.keys { return k.render(mut left, mut right, sample_l, sample_r) }
     render_block(mut i, mut left, mut right, sample_l, sample_r, [])
+}
+
+/// Gives a sampled instrument its zones, as `multisample.zone_words` writes them, and allocates. False, and no change,
+/// for another kind or for zones that are not valid. Nothing may sound.
+pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
+    for s in mut i.sampled { return s.set_zones(words) }
+    false
+}
+
+/// The recording that a voice of a sampled instrument reads, for `voice` below `SAMPLED_SLOTS`.
+pub fn Instrument.recording_of(i: Instrument, voice: u64) -> Option<u64> {
+    for s in i.sampled { return s.recording_of(voice) }
+    .None
+}
+
+/// Renders a sampled instrument. `bank` holds the recording of each voice, empty for one that is missing, which ends the voice.
+pub fn Instrument.render_voices(mut i: Instrument, mut left: [f32], mut right: [f32], bank: [DrumSample]) -> bool {
+    if i.kind != SAMPLED || bank.len != SAMPLED_SLOTS { return false }
+    for sample in bank { if sample.right.len != 0 && sample.right.len != sample.left.len { return false } }
+    render_block(mut i, mut left, mut right, [], [], bank)
 }
 
 /// Renders drums with borrowed recordings. Slot pad * 8 + layer, both zero-based. Missing slots are silent.
@@ -236,6 +274,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
             drums_render(mut d, mut i.notes, i.values, mut left[done..to], mut right[done..to], sample_l, sample_r, bank)
         }
         for f in mut i.fm { fm_render(mut f, mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
+        for s in mut i.sampled { s.render(i.at, mut left[done..to], mut right[done..to], sample_l, sample_r, bank) }
         for w in mut i.tables { wavetable_render(mut w, mut i.notes, mut left[done..to], mut right[done..to]) }
         i.at += take
         done = to
@@ -247,6 +286,7 @@ priv fn Instrument.tick(mut i: Instrument) {
     i.at = 0
     i.values.tick()
     for w in mut i.tables { wavetable_tick(mut w, i.notes, i.values) }
+    for s in mut i.sampled { s.tick(i.values) }
     let (sensitivity, level) = i.loudness()
     for f in mut i.fm {
         i.notes.tick(sensitivity, level, TICK.to_f64())

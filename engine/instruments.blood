@@ -23,6 +23,8 @@ struct Player {
     id: u64
     kind: u32
     values: Vec<f64>
+    /// Those of a sampled instrument, as in the plan.
+    zones: Vec<f64> = []
     /// The recordings in its slots, and where they are in the engine's pool.
     samples: Vec<u32>
     places: Vec<Option<u64>>
@@ -76,9 +78,11 @@ priv fn read_notes(counts: [f64], words: [f64], tracks: [TrackSpec], rate: f64) 
 /// Finds or makes the players of a new mix, and lets the tracks of `old` dip whose instrument or recording changes.
 priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [synth.Instrument], pool: [Sample]) {
     m.players = Vec.filled(m.strips.len(), NO_UNIT)
-    for d in m.plan.devices {
+    for row in 0..m.plan.devices.len() {
+        let d = m.plan.devices[row]
         if !d.instrument { continue }
-        let known = players.find_index({ p => p.id == d.id && p.kind == d.kind })
+        // With other zones it is another instrument, as after opening another song.
+        let known = players.find_index({ p => p.id == d.id && p.kind == d.kind && p.zones == m.plan.zones[row] })
         // Only the instruments of `old` still sound. Any other must not come back with what it played last.
         if known is .Some(slot) {
             if old.players.contains(slot) {
@@ -90,9 +94,11 @@ priv fn prepare_players(mut m: Mix, old: Mix, mut players: Vec<Player>, kit: [sy
         let instrument = kit[k].clone()
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = instrument.set(i.to_u32(), values[i]) }
+        let zones = m.plan.zones[row].clone()
+        let _ = instrument.set_zones(zones)
         let samples = slots_of(m.plan, d).to_vec()
         let places: Vec<Option<u64>> = Vec.filled(samples.len(), .None)
-        let player = Player { id: d.id, kind: d.kind, values: move values, samples: move samples,
+        let player = Player { id: d.id, kind: d.kind, values: move values, zones: move zones, samples: move samples,
                               places: move places, instrument: move instrument }
         player.find_samples(pool)
         if known is .Some(slot) {
@@ -187,7 +193,7 @@ priv fn Player.release_due(mut p: Player, now: u64) {
 
 /// Releases every written note and every drum hit that still rings; what is left is the instrument's own release.
 fn Player.release_all(mut p: Player) {
-    if p.soonest == NEVER && p.kind != synth.DRUMS { return }
+    if p.soonest == NEVER && p.kind != synth.DRUMS && p.kind != synth.SAMPLED { return }
     if p.live_keys > 0 {
         for key in 0..128u64 { if p.ends[key] > 0 { p.let_go(key) } }
         p.soonest = NEVER
@@ -299,6 +305,13 @@ fn Player.sound(mut p: Player, pool: [Sample], mut left: [f32], mut right: [f32]
         let bank = [synth.DrumSample { left: [], right: [] }; 128]
         for i in 0..p.places.len() { if recording(pool, p.places[i]) is .Some(r) { bank[i] = r } }
         let _ = p.instrument.render_bank(mut left, mut right, bank)
+    } else if p.kind == synth.SAMPLED {
+        let bank = [synth.DrumSample { left: [], right: [] }; 128]
+        for i in 0..bank.len() {
+            let .Some(n) = p.instrument.recording_of(i) else { continue }
+            if n < p.places.len() && recording(pool, p.places[n]) is .Some(r) { bank[i] = r }
+        }
+        let _ = p.instrument.render_voices(mut left, mut right, bank)
     } else if p.kind == synth.SAMPLER {
         let r = recording(pool, p.places[0]) ?? synth.DrumSample { left: [], right: [] }
         let _ = p.instrument.render(mut left, mut right, r.left, r.right)

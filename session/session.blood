@@ -500,7 +500,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
     let params: u64 = 0
     let slots: u64 = 0
     for d in devices {
-        params += d.params.len()
+        params += sent_params(d, whole)
         slots += d.samples.len()
     }
     let lanes = if whole { lane_rows(p, devices) } else { [] }
@@ -523,9 +523,9 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
         put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
     for i in 0..tracks + 1 {
-        for d in chains[i] { put_device(mut out, mut at, d, i, flag(catalog.is_instrument(d.kind))) }
+        for d in chains[i] { put_device(mut out, mut at, d, sent_params(d, whole), i, flag(catalog.is_instrument(d.kind))) }
     }
-    for d in devices { put(mut out, mut at, d.params) }
+    for d in devices { put(mut out, mut at, d.params[0..sent_params(d, whole)]) }
     for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
@@ -566,9 +566,12 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
-priv fn put_device(mut out: [f64], mut at: u64, d: Device, owner: u64, role: f64) {
+// The zones of a sampled instrument never change, so only a whole plan has them.
+priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
+
+priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
     put(mut out, mut at, [
-        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), d.params.len().to_f64(), d.samples.len().to_f64(),
+        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), params.to_f64(), d.samples.len().to_f64(),
     ])
 }
 
