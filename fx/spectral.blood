@@ -1,0 +1,634 @@
+/// Changes the spectrum of short windows of the sound: holds it, blurs it, keeps only some tones, and moves them.
+///
+/// Windows of 1,024 to 8,192 frames overlap by three quarters. One complex Fourier transform carries both channels. The work
+/// for a window is cut into small steps and spread evenly over the time until the next one, so no block takes much longer
+/// than another. Whatever the window, the sound is late by the same `SPECTRAL_DELAY`: the engine lines the tracks up only when
+/// a chain changes, not when a setting does.
+///
+/// Each frame that comes out is divided by the sum of the windows that made it. So the sound goes on without a gap while the
+/// size of the window changes. All settings but the mix are read once for each window, whose overlap blends old and new.
+namespace fx
+
+priv const SPEC_LARGEST: u64 = 8192
+priv const SPEC_BITS: u64 = 13
+/// The longest window, and the time to work on it.
+priv const SPECTRAL_DELAY: u64 = SPEC_LARGEST + SPEC_LARGEST / 4
+priv const SPEC_RING: u64 = 16_384
+priv const SPEC_BINS: u64 = SPEC_LARGEST / 2 + 1
+/// Frames between two steps of the work.
+priv const SPEC_TICK: u64 = 32
+/// Bins on either side of a peak that belong to its tone.
+priv const TONE_SIDE: u64 = 3
+priv const MOST_TONES: u64 = 200
+/// Windows with sound before a moment is caught, so that it is not the beginning of a hit.
+priv const HEARD_WINDOWS: u32 = 4
+
+/// What there is to do for one window, in this order.
+priv const S_LOAD: u64 = 0
+priv const S_FORWARD: u64 = 1
+priv const S_BINS: u64 = 2
+priv const S_LOCK: u64 = 3
+priv const S_PEAKS: u64 = 4
+priv const S_MARK: u64 = 5
+priv const S_THIN: u64 = 6
+priv const S_SPREAD_UP: u64 = 7
+priv const S_SPREAD_DOWN: u64 = 8
+priv const S_MOVE: u64 = 9
+priv const S_PACK: u64 = 10
+priv const S_INVERSE: u64 = 11
+priv const S_ADD: u64 = 12
+priv const STAGES: u64 = 13
+/// About what one item of each stage costs. The items of `S_LOAD` and `S_ADD` are frames, those of the transforms
+/// butterflies, and all others bins.
+priv const STAGE_COST: [u64; 13] = [2, 3, 16, 5, 4, 2, 4, 2, 6, 10, 4, 3, 3]
+
+/// What one channel remembers for each bin.
+priv struct SpecSide {
+    last: Vec<convolve.Pair>
+    now: Vec<convolve.Pair>
+    out: Vec<convolve.Pair>
+    /// The lingering sound, and how a bin turns from one window to the next.
+    slow: Vec<convolve.Pair>
+    slow_turn: Vec<convolve.Pair>
+    /// The held moment: its direction, its turn, its level and the level it goes to.
+    held: Vec<convolve.Pair>
+    held_turn: Vec<convolve.Pair>
+    level: Vec<f32>
+    aim: Vec<f32>
+    /// Scratch: the powers that spread.
+    spread: Vec<f32>
+}
+
+priv fn spec_side() -> SpecSide {
+    let zero = Vec.filled(SPEC_BINS, convolve.Pair {})
+    let none = Vec.filled(SPEC_BINS, 0.0f32)
+    SpecSide {
+        last: zero.clone(), now: zero.clone(), out: zero.clone(), slow: zero.clone(), slow_turn: zero.clone()
+        held: zero.clone(), held_turn: move zero, level: none.clone(), aim: none.clone(), spread: move none
+    }
+}
+
+/// Where a tone begins, and its peak, which is past the end until there is one.
+@derive(Copy)
+priv struct Tone { from: u64 = 0, top: u64 = SPEC_BINS }
+
+/// The settings of the window that is being worked on.
+@derive(Copy)
+priv struct SpecPlan {
+    size: u64 = 0
+    bits: u64 = 0
+    /// The frame after its last one.
+    end: u64 = 0
+    /// Holds a moment, takes one now, and takes the first one, which needs no way from the one before.
+    freeze: bool = false
+    take: bool = false
+    first: bool = false
+    /// How much of the held moment is heard, and how far its levels go to the next in this window.
+    share: f32 = 0.0
+    way: f32 = 1.0
+    /// How far the lingering sound follows. 1 is no blur.
+    follow: f32 = 1.0
+    floor: f32 = 0.0
+    keep: u32 = 0
+    tones: u64 = 1
+    smear: f32 = 0.0
+    reach: f32 = 0.0
+    shift: f32 = 0.0
+    stretch: f32 = 1.0
+    /// It starts afresh, because the size is new.
+    anew: bool = true
+}
+
+priv struct Spectral {
+    rate: f64
+    values: [f64; 11] = [0.0; 11]
+    mix: Glide = Glide {}
+    /// Frames since the start, and frames until the next window.
+    frame: u64 = 0
+    wait: u64 = 0
+    hop: u64 = 0
+    in_l: Vec<f32>
+    in_r: Vec<f32>
+    out_l: Vec<f32>
+    out_r: Vec<f32>
+    weight: Vec<f32>
+    window: Vec<f32>
+    roots: Vec<convolve.Pair>
+    /// The place of each bin of the longest window in the order of the transform.
+    order: Vec<u64>
+    bins: Vec<convolve.Pair>
+    a: SpecSide
+    b: SpecSide
+    power: Vec<f32>
+    marked: Vec<bool>
+    mask: Vec<f32>
+    /// How far the tone of a bin has been turned by moving it, in rounds.
+    turned: Vec<f32>
+    /// The strongest peaks so far, the weakest first (a heap).
+    peaks: [f32; 200] = [0.0; 200]
+    peak_count: u64 = 0
+    plan: SpecPlan = SpecPlan {}
+    counts: [u64; 13] = [0; 13]
+    total: u64 = 0
+    done: u64 = 0
+    stage: u64 = STAGES
+    place: u64 = 0
+    run_a: f32 = 0.0
+    run_b: f32 = 0.0
+    /// The tone being moved: where its bins begin and its peak, which is past the end until there is one.
+    from: u64 = 0
+    top: u64 = SPEC_BINS
+    /// The same for the lingering tones and for those of a new moment.
+    slow_tone: Tone = Tone {}
+    held_tone: Tone = Tone {}
+    loud: f32 = 0.0
+    heard: u32 = 0
+    was_frozen: bool = false
+    holds: bool = false
+    share: f32 = 0.0
+    luck: u64 = 1
+}
+
+priv fn new_spectral(rate: f64) -> Spectral {
+    let ring = Vec.filled(SPEC_RING, 0.0f32)
+    let none = Vec.filled(SPEC_BINS, 0.0f32)
+    // The square of a sine is the window; it is applied on the way in and on the way out.
+    let window = [(0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / SPEC_LARGEST.to_f64())).to_f32() for i in 0..SPEC_LARGEST]
+    Spectral {
+        rate, in_l: ring.clone(), in_r: ring.clone(), out_l: ring.clone(), out_r: ring.clone(), weight: move ring, window: move window
+        roots: convolve.roots_of(SPEC_LARGEST), order: [convolve.reverse_bits(i, SPEC_BITS) for i in 0..SPEC_LARGEST]
+        bins: Vec.filled(SPEC_LARGEST, convolve.Pair {}), a: spec_side(), b: spec_side()
+        power: none.clone(), marked: Vec.filled(SPEC_BINS, false), mask: none.clone(), turned: move none
+    }
+}
+
+priv fn spectral_set(mut u: Spectral, index: u64, value: f64, snap: bool) {
+    u.values[index] = value
+    if index == catalog.SPEC_MIX { glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) }) }
+}
+
+priv fn spectral_reset(mut u: Spectral) {
+    for ring in 0..SPEC_RING {
+        u.in_l[ring] = 0.0
+        u.in_r[ring] = 0.0
+        u.out_l[ring] = 0.0
+        u.out_r[ring] = 0.0
+        u.weight[ring] = 0.0
+    }
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.frame = 0
+    u.wait = 0
+    u.stage = STAGES
+    // The first window finds that its size is new and clears what the bins remember.
+    u.plan = SpecPlan {}
+    u.heard = 0
+    u.loud = 0.0
+    u.was_frozen = false
+    u.holds = false
+    u.share = 0.0
+    u.luck = 1
+}
+
+priv fn spectral_process(mut u: Spectral, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        if u.wait == 0 { begin_window(mut u) }
+        let at = u.frame % SPEC_RING
+        u.in_l[at] = left[i]
+        u.in_r[at] = right[i]
+        let late = (u.frame + SPEC_RING - SPECTRAL_DELAY) % SPEC_RING
+        let sum = std.num.max(u.weight[late], 0.05)
+        let mix = glide_next(mut u.mix).to_f32()
+        // Before the first frame has come through there are only rounding errors.
+        let there = u.frame >= SPECTRAL_DELAY
+        left[i] = mixed(u.in_l[late], if there { u.out_l[late] / sum } else { 0.0 }, mix)
+        right[i] = mixed(u.in_r[late], if there { u.out_r[late] / sum } else { 0.0 }, mix)
+        u.out_l[late] = 0.0
+        u.out_r[late] = 0.0
+        u.weight[late] = 0.0
+        u.frame += 1
+        u.wait -= 1
+        if u.wait % SPEC_TICK == 0 && u.stage < STAGES { work_on(mut u, u.total * (u.hop - u.wait) / u.hop) }
+    }
+}
+
+@inline
+priv fn pair_times(a: convolve.Pair, b: convolve.Pair) -> convolve.Pair { convolve.Pair { x: a.x * b.x - a.y * b.y, y: a.x * b.y + a.y * b.x } }
+
+@inline
+priv fn pair_size(a: convolve.Pair) -> f32 { std.f32.sqrt(a.x * a.x + a.y * a.y) }
+
+@inline
+priv fn pair_power(a: convolve.Pair) -> f32 { a.x * a.x + a.y * a.y }
+
+/// The same direction with size 1, or 1 for next to nothing.
+@inline
+priv fn pair_unit(a: convolve.Pair) -> convolve.Pair {
+    let size = pair_size(a)
+    if size > 1.0e-15 { convolve.Pair { x: a.x / size, y: a.y / size } } else { convolve.Pair { x: 1.0, y: 0.0 } }
+}
+
+/// Reads the settings for the window that ends here, and counts what there is to do.
+priv fn begin_window(mut u: Spectral) {
+    let v = u.values
+    let bits = 10 + v[catalog.SPEC_WINDOW].to_u64()
+    let size = 1u64 << bits
+    let old = u.plan.size
+    let hop = size / 4
+    u.hop = hop
+    u.wait = hop
+    let p = SpecPlan { size, bits, end: u.frame, anew: old != size }
+    if old != 0 {
+        // Short windows after long ones begin where the last of those began to fade, and stay that much behind. There is
+        // time for it, as they need less than the delay.
+        let next = std.u64.saturating_sub(u.plan.end + hop, if size < old { old / 4 } else { 0 })
+        let latest = std.u64.saturating_sub(u.frame + size + hop, SPECTRAL_DELAY)
+        p.end = std.num.min(u.frame, std.num.max(next, latest))
+    }
+    let hz = u.rate / size.to_f64()
+    let step = hop.to_f64() / u.rate
+    if p.anew {
+        u.holds = false
+        u.share = 0.0
+        u.heard = 0
+        u.luck = 1
+    }
+    // A sine at full scale is a quarter of the size high.
+    let full = size.to_f64() / 4.0
+    u.heard = if u.loud > (1.0e-3 * full).to_f32() { std.num.min(u.heard + 1, HEARD_WINDOWS) } else { 0 }
+    u.loud = 0.0
+    // A moment
+    p.freeze = v[catalog.SPEC_FREEZE] != 0.0
+    if !p.freeze { u.was_frozen = false }
+    if p.freeze && (!u.was_frozen || !u.holds) && u.heard == HEARD_WINDOWS {
+        p.take = true
+        p.first = u.share == 0.0
+        u.was_frozen = true
+        u.holds = true
+    }
+    let way = std.f64.min(1.0, step / v[catalog.SPEC_FADE]).to_f32()
+    u.share = std.num.clamp(u.share + if p.freeze && u.holds { way } else { -way }, 0.0, 1.0)
+    if u.share == 0.0 { u.holds = false }
+    p.share = u.share
+    // Most of the way in the time of the fade.
+    p.way = std.num.min(1.0, 3.0 * way)
+    // The rest
+    let blur = v[catalog.SPEC_BLUR]
+    p.follow = if blur < 1.0e-4 { 1.0 } else { (1.0 - std.f64.exp(-step / blur)).to_f32() }
+    p.floor = if v[catalog.SPEC_GATE] <= catalog.SPEC_GATE_OFF { 0.0 } else { (full * db_to_gain(v[catalog.SPEC_GATE])).to_f32() }
+    p.keep = v[catalog.SPEC_KEEP].to_u32()
+    p.tones = v[catalog.SPEC_TONES].to_u64()
+    p.smear = std.f64.min(1.0, v[catalog.SPEC_SMEAR] / 25.0).to_f32()
+    // From nothing to an average reach of 400 Hz.
+    let reach = 400.0 * std.f64.pow(v[catalog.SPEC_SMEAR] / 100.0, 2.0) / hz
+    p.reach = (reach / (1.0 + reach)).to_f32()
+    p.shift = (v[catalog.SPEC_SHIFT] / hz).to_f32()
+    p.stretch = (v[catalog.SPEC_STRETCH] / 100.0).to_f32()
+    u.plan = p
+    let half = size / 2
+    let bins = half + 1
+    let thin = p.keep != catalog.SPEC_ALL
+    let moves = p.shift != 0.0 || p.stretch != 1.0
+    u.counts = [size, bits * half, bins, if p.take || p.follow < 1.0 { bins } else { 0 }, if thin || moves { bins } else { 0 }, if thin { bins } else { 0 }, if thin { bins } else { 0 }
+        if p.smear > 0.0 { bins } else { 0 }, if p.smear > 0.0 { bins } else { 0 }, if moves { bins } else { 0 }, bins, bits * half, size]
+    u.total = 0
+    for i in 0..STAGES { u.total += u.counts[i] * STAGE_COST[i] }
+    u.done = 0
+    u.stage = 0
+    u.place = 0
+    u.peak_count = 0
+    u.run_a = 0.0
+    u.run_b = 0.0
+    u.from = 0
+    u.top = SPEC_BINS
+    u.slow_tone = Tone {}
+    u.held_tone = Tone {}
+}
+
+/// Goes on until this much of the work is done.
+priv fn work_on(mut u: Spectral, until: u64) {
+    while u.stage < STAGES {
+        let left = u.counts[u.stage] - u.place
+        if left == 0 {
+            u.stage += 1
+            u.place = 0
+            continue
+        }
+        if u.done >= until { return }
+        let cost = STAGE_COST[u.stage]
+        let n = std.num.min(left, (until - u.done + cost - 1) / cost)
+        let (from, to) = (u.place, u.place + n)
+        match u.stage {
+            S_LOAD => load_window(mut u, from, to)
+            S_FORWARD => transform(mut u, from, to, false)
+            S_BINS => take_bins(mut u, from, to)
+            S_LOCK => lock_tones(mut u, from, to)
+            S_PEAKS => find_peaks(mut u, from, to)
+            S_MARK => mark_tones(mut u, from, to)
+            S_THIN => thin_out(mut u, from, to)
+            S_SPREAD_UP => spread_up(mut u, from, to)
+            S_SPREAD_DOWN => spread_down(mut u, from, to)
+            S_MOVE => move_tones(mut u, from, to)
+            S_PACK => pack_bins(mut u, from, to)
+            S_INVERSE => transform(mut u, from, to, true)
+            _ => add_window(mut u, from, to)
+        }
+        u.place = to
+        u.done += n * cost
+    }
+}
+
+priv fn load_window(mut u: Spectral, from: u64, to: u64) {
+    let first = u.plan.end + SPEC_RING - u.plan.size
+    let stride = SPEC_LARGEST / u.plan.size
+    for i in from..to {
+        let at = (first + i) % SPEC_RING
+        let w = u.window[i * stride]
+        u.bins[i] = convolve.Pair { x: w * within(u.in_l[at], LOUDEST), y: w * within(u.in_r[at], LOUDEST) }
+    }
+}
+
+priv fn transform(mut u: Spectral, from: u64, to: u64, inverse: bool) {
+    let half = u.plan.size / 2
+    let at = from
+    while at < to {
+        let stage = at / half
+        let end = std.num.min(to, (stage + 1) * half)
+        convolve.butterflies(mut u.bins, u.roots, if inverse { 1u64 << stage } else { half >> stage }, at - stage * half, end - stage * half, inverse)
+        at = end
+    }
+}
+
+/// Parts the channels, and lets bins linger, stand still or fall silent.
+priv fn take_bins(mut u: Spectral, from: u64, to: u64) {
+    let p = u.plan
+    let shorter = SPEC_BITS - p.bits
+    for k in from..to {
+        let z = u.bins[u.order[k] >> shorter]
+        let y = u.bins[u.order[(p.size - k) % p.size] >> shorter]
+        let l = take_bin(mut u.a, k, convolve.Pair { x: 0.5 * (z.x + y.x), y: 0.5 * (z.y - y.y) }, p)
+        let r = take_bin(mut u.b, k, convolve.Pair { x: 0.5 * (z.y + y.y), y: 0.5 * (y.x - z.x) }, p)
+        u.loud = std.num.max(u.loud, std.num.max(l, r))
+        let (a, b) = (u.a.now[k], u.b.now[k])
+        u.power[k] = a.x * a.x + a.y * a.y + b.x * b.x + b.y * b.y
+        u.a.spread[k] = pair_power(u.a.slow[k]) + pair_power(u.b.slow[k])
+        u.b.spread[k] = u.a.aim[k] * u.a.aim[k] + u.b.aim[k] * u.b.aim[k]
+        u.marked[k] = false
+        u.a.out[k] = convolve.Pair {}
+        u.b.out[k] = convolve.Pair {}
+        if p.anew {
+            u.mask[k] = if p.keep == catalog.SPEC_STRONGEST { 1.0 } else { 0.0 }
+            u.turned[k] = 0.0
+        }
+    }
+}
+
+/// One bin of one channel. Returns how loud it came in.
+@inline
+priv fn take_bin(mut s: SpecSide, k: u64, x: convolve.Pair, p: SpecPlan) -> f32 {
+    let size = pair_size(x)
+    let last = if p.anew { x } else { s.last[k] }
+    let turn = pair_unit(convolve.Pair { x: x.x * last.x + x.y * last.y, y: x.y * last.x - x.x * last.y })
+    s.last[k] = x
+    let y = x
+    let its_turn = turn
+    if p.follow == 1.0 || p.anew {
+        s.slow[k] = x
+        s.slow_turn[k] = turn
+    } else {
+        // It turns as it did when it was last fed, which keeps a tone a tone.
+        let was = pair_size(s.slow[k])
+        let level = settle_f64((was + (size - was) * p.follow).to_f64()).to_f32()
+        if size >= was { s.slow_turn[k] = turn }
+        let way = pair_unit(if size >= was { x } else { pair_times(s.slow[k], s.slow_turn[k]) })
+        y = if level < 1.0e-12 { convolve.Pair {} } else { convolve.Pair { x: way.x * level, y: way.y * level } }
+        s.slow[k] = y
+        its_turn = s.slow_turn[k]
+    }
+    if p.take {
+        let level = pair_size(y)
+        s.aim[k] = level
+        s.held_turn[k] = its_turn
+        if p.first {
+            s.level[k] = level
+            s.held[k] = pair_unit(y)
+        } else { s.held[k] = pair_unit(if level >= s.level[k] { y } else { pair_times(s.held[k], its_turn) }) }
+    } else if p.share > 0.0 { s.held[k] = pair_unit(pair_times(s.held[k], s.held_turn[k])) }
+    if p.share > 0.0 {
+        s.level[k] += (s.aim[k] - s.level[k]) * p.way
+        let part = p.share * s.level[k]
+        y = convolve.Pair { x: y.x * (1.0 - p.share) + part * s.held[k].x, y: y.y * (1.0 - p.share) + part * s.held[k].y }
+    }
+    if p.floor > 0.0 {
+        let part = pair_size(y) / p.floor
+        // Under the gate four times as many decibels are missing.
+        if part < 1.0 {
+            let gain = part * part * part
+            y = convolve.Pair { x: y.x * gain, y: y.y * gain }
+        }
+    }
+    s.now[k] = y
+    size
+}
+
+@inline
+priv fn is_peak(power: [f32], k: u64, last: u64) -> bool {
+    let x = power[k]
+    x > 1.0e-20 && (k == 0 || x > power[k - 1]) && (k == last || x >= power[k + 1])
+}
+
+/// Lets all bins of a tone turn like its peak. Each on its own they would slowly drift apart, and the tone would fade.
+priv fn lock_tones(mut u: Spectral, from: u64, to: u64) {
+    let last = u.plan.size / 2
+    for k in from..to {
+        if u.plan.follow < 1.0 { lock_bin(mut u.slow_tone, u.a.spread, u.a.slow, u.b.slow, mut u.a.slow_turn, mut u.b.slow_turn, k, last) }
+        if u.plan.take { lock_bin(mut u.held_tone, u.b.spread, u.a.slow, u.b.slow, mut u.a.held_turn, mut u.b.held_turn, k, last) }
+    }
+}
+
+@inline
+priv fn lock_bin(mut t: Tone, power: [f32], a: [convolve.Pair], b: [convolve.Pair], mut turn_a: Vec<convolve.Pair>, mut turn_b: Vec<convolve.Pair>, k: u64, last: u64) {
+    let peak = is_peak(power, k, last)
+    if (peak || k == last) && t.top <= last {
+        let end = if peak { (t.top + k + 1) / 2 } else { last + 1 }
+        let turn = if pair_power(a[t.top]) >= pair_power(b[t.top]) { turn_a[t.top] } else { turn_b[t.top] }
+        for i in t.from..end {
+            turn_a[i] = turn
+            turn_b[i] = turn
+        }
+        t.from = end
+    }
+    if peak { t.top = k }
+}
+
+/// Collects the strongest peaks in a heap.
+priv fn find_peaks(mut u: Spectral, from: u64, to: u64) {
+    if u.plan.keep == catalog.SPEC_ALL { return }
+    let most = u.plan.tones
+    let last = u.plan.size / 2
+    for k in from..to {
+        if !is_peak(u.power, k, last) { continue }
+        let x = u.power[k]
+        if u.peak_count < most {
+            let i = u.peak_count
+            u.peak_count += 1
+            while i > 0 && u.peaks[(i - 1) / 2] > x {
+                u.peaks[i] = u.peaks[(i - 1) / 2]
+                i = (i - 1) / 2
+            }
+            u.peaks[i] = x
+        } else if x > u.peaks[0] {
+            let i = 0u64
+            loop {
+                let c = 2 * i + 1
+                if c >= most { break }
+                if c + 1 < most && u.peaks[c + 1] < u.peaks[c] { c += 1 }
+                if u.peaks[c] >= x { break }
+                u.peaks[i] = u.peaks[c]
+                i = c
+            }
+            u.peaks[i] = x
+        }
+    }
+}
+
+priv fn mark_tones(mut u: Spectral, from: u64, to: u64) {
+    let last = u.plan.size / 2
+    if u.peak_count == 0 { return }
+    let least = u.peaks[0]
+    for k in from..to {
+        if u.power[k] < least || !is_peak(u.power, k, last) { continue }
+        for i in std.u64.saturating_sub(k, TONE_SIDE)..std.num.min(last, k + TONE_SIDE) + 1 { u.marked[i] = true }
+    }
+}
+
+priv fn thin_out(mut u: Spectral, from: u64, to: u64) {
+    let rest = u.plan.keep == catalog.SPEC_REST
+    for k in from..to {
+        let want: f32 = if u.marked[k] { 1.0 } else { 0.0 }
+        // Tones come and go within a few windows.
+        let part = u.mask[k] + 0.6 * (want - u.mask[k])
+        u.mask[k] = if part < 1.0e-6 { 0.0 } else { part }
+        let gain = if rest { 1.0 - part } else { part }
+        scale_bin(mut u, k, gain)
+    }
+}
+
+@inline
+priv fn scale_bin(mut u: Spectral, k: u64, gain: f32) {
+    u.a.now[k] = convolve.Pair { x: u.a.now[k].x * gain, y: u.a.now[k].y * gain }
+    u.b.now[k] = convolve.Pair { x: u.b.now[k].x * gain, y: u.b.now[k].y * gain }
+    u.power[k] = u.power[k] * gain * gain
+}
+
+// Two passes of a simple filter over the powers, one up and one down, keep their sum.
+priv fn spread_up(mut u: Spectral, from: u64, to: u64) {
+    let reach = u.plan.reach
+    for k in from..to {
+        let (a, b) = (u.a.now[k], u.b.now[k])
+        u.run_a = reach * u.run_a + (1.0 - reach) * (a.x * a.x + a.y * a.y)
+        u.run_b = reach * u.run_b + (1.0 - reach) * (b.x * b.x + b.y * b.y)
+        if u.run_a < 1.0e-24 { u.run_a = 0.0 }
+        if u.run_b < 1.0e-24 { u.run_b = 0.0 }
+        u.a.spread[k] = u.run_a
+        u.b.spread[k] = u.run_b
+    }
+}
+
+priv fn spread_down(mut u: Spectral, from: u64, to: u64) {
+    let reach = u.plan.reach
+    let part = u.plan.smear
+    if from == 0 {
+        u.run_a = 0.0
+        u.run_b = 0.0
+    }
+    for i in from..to {
+        let k = u.plan.size / 2 - i
+        u.run_a = reach * u.run_a + (1.0 - reach) * u.a.spread[k]
+        u.run_b = reach * u.run_b + (1.0 - reach) * u.b.spread[k]
+        // Any direction, but the same for both channels, so that the middle stays in the middle.
+        u.luck = u.luck.wrapping_mul(0x5851f42d4c957f2d).wrapping_add(0x14057b7ef767814f)
+        let r = u.luck >> 51
+        let way = u.roots[SPEC_LARGEST / 2 + (r & 4095)]
+        if r > 4095 { way = convolve.Pair { x: -way.x, y: -way.y } }
+        // Windows without a common direction add up to 6 dB less.
+        let a = part * 2.0 * std.f32.sqrt(u.run_a)
+        let b = part * 2.0 * std.f32.sqrt(u.run_b)
+        u.a.now[k] = convolve.Pair { x: u.a.now[k].x * (1.0 - part) + a * way.x, y: u.a.now[k].y * (1.0 - part) + a * way.y }
+        u.b.now[k] = convolve.Pair { x: u.b.now[k].x * (1.0 - part) + b * way.x, y: u.b.now[k].y * (1.0 - part) + b * way.y }
+    }
+}
+
+/// Moves each tone, a peak with the bins around it, as a whole.
+priv fn move_tones(mut u: Spectral, from: u64, to: u64) {
+    let last = u.plan.size / 2
+    for k in from..to {
+        if is_peak(u.power, k, last) {
+            if u.top <= last {
+                let middle = (u.top + k + 1) / 2
+                move_tone(mut u, middle)
+                u.from = middle
+            }
+            u.top = k
+        }
+        if k == last && u.top <= last { move_tone(mut u, last + 1) }
+    }
+}
+
+priv fn move_tone(mut u: Spectral, end: u64) {
+    let last = u.plan.size / 2
+    let k = u.top
+    // Where the tone lies between the bins follows from its two highest ones.
+    let up = k < last && (k == 0 || u.power[k + 1] > u.power[k - 1])
+    let next = if up { u.power[k + 1] } else if k > 0 { u.power[k - 1] } else { 0.0 }
+    let ratio = std.f32.sqrt(next / u.power[k])
+    let off = std.num.clamp((2.0 * ratio - 1.0) / (1.0 + ratio), 0.0, 0.5)
+    let place = k.to_f32() + if up { off } else { -off }
+    let by = place * (u.plan.stretch - 1.0) + u.plan.shift
+    let bins = std.f32.round(by)
+    // A quarter of the window goes by from one to the next. The bins also begin a quarter further into each round.
+    let turned = u.turned[k] + 0.25 * by
+    turned -= std.f32.floor(turned)
+    let (im, re) = std.f64.sin_cos(TAU_F64 * turned.to_f64())
+    let way = convolve.Pair { x: re.to_f32(), y: im.to_f32() }
+    // The phase is counted from the start of the window. Its middle is where the tone has to turn about.
+    if bins.to_i64() % 2 != 0 { way = convolve.Pair { x: -way.x, y: -way.y } }
+    for i in u.from..end {
+        u.turned[i] = turned
+        let to = i.to_i64() + bins.to_i64()
+        if to < 0 || to > last.to_i64() { continue }
+        let j = to.to_u64()
+        let (a, b) = (pair_times(u.a.now[i], way), pair_times(u.b.now[i], way))
+        u.a.out[j] = convolve.Pair { x: u.a.out[j].x + a.x, y: u.a.out[j].y + a.y }
+        u.b.out[j] = convolve.Pair { x: u.b.out[j].x + b.x, y: u.b.out[j].y + b.y }
+    }
+}
+
+priv fn pack_bins(mut u: Spectral, from: u64, to: u64) {
+    let p = u.plan
+    let moved = u.counts[S_MOVE] > 0
+    let half = p.size / 2
+    let shorter = SPEC_BITS - p.bits
+    for k in from..to {
+        let (l, r) = if moved { (u.a.out[k], u.b.out[k]) } else { (u.a.now[k], u.b.now[k]) }
+        // These two have no direction.
+        if k == 0 || k == half {
+            u.bins[u.order[k] >> shorter] = convolve.Pair { x: l.x, y: r.x }
+            continue
+        }
+        u.bins[u.order[k] >> shorter] = convolve.Pair { x: l.x - r.y, y: l.y + r.x }
+        u.bins[u.order[p.size - k] >> shorter] = convolve.Pair { x: l.x + r.y, y: r.x - l.y }
+    }
+}
+
+priv fn add_window(mut u: Spectral, from: u64, to: u64) {
+    let first = u.plan.end + SPEC_RING - u.plan.size
+    let stride = SPEC_LARGEST / u.plan.size
+    let scale = 1.0 / u.plan.size.to_f32()
+    for i in from..to {
+        let at = (first + i) % SPEC_RING
+        let w = u.window[i * stride]
+        u.out_l[at] = audio.denorm_guard(u.out_l[at] + w * scale * u.bins[i].x)
+        u.out_r[at] = audio.denorm_guard(u.out_r[at] + w * scale * u.bins[i].y)
+        u.weight[at] += w * w
+    }
+}
