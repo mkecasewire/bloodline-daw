@@ -1,0 +1,382 @@
+/// Six tuned resonators: whatever goes in makes strings, tubes, plates or bars ring.
+///
+/// Each resonator is a sum of up to 32 decaying tones, the lowest at its note and the others at the places that the physics of
+/// the thing gives them (modal synthesis). A tone is a complex number that turns by its frequency and shrinks a little in every
+/// frame, and the sound is added to it. So its pitch and its decay are exact at any sample rate, a new pitch bends the ringing
+/// sound without a jump, and nothing can grow by itself.
+///
+/// - String: all whole multiples. Struck at a point, each is as strong as it moves there.
+/// - Tube, closed at one end: the odd multiples.
+/// - Plate, held at its edges, 10 to 7: the squares of two whole numbers added up.
+/// - Bars, free at both ends: the solutions of cosh x cos x = 1, squared.
+///
+/// Every 32 frames the settings move on, and each tone goes in a straight line to where they put it.
+/// Both channels together make all six ring, and each has its place between the speakers. A limiter keeps the sum below 1.
+namespace fx
+
+priv const RESON_GROUPS: u64 = 8
+priv const RESON_TONES: u64 = 32
+/// Frames from one look at the settings to the next.
+priv const RESON_STEP: u64 = 32
+/// How long a setting takes to arrive, in seconds. A faster bend would sound like a pluck.
+priv const RESON_GLIDE_S: f64 = 0.05
+/// Below this level the limiter does nothing, and it adds at most `RESON_ROOM` to it.
+priv const RESON_KNEE: f32 = 0.5
+priv const RESON_ROOM: f32 = 0.45
+/// How long the limiter takes to let go, in seconds.
+priv const RESON_RELEASE_S: f64 = 0.2
+/// Makes a drum loop about as loud as the ringing it causes.
+priv const RESON_LOUD: f64 = 0.3
+/// Half waves along and across a plate, lowest tone first.
+priv const RESON_PLATE: [(u32, u32); 32] = [
+    (1, 1), (1, 2), (2, 1), (1, 3), (2, 2), (2, 3), (1, 4), (3, 1), (3, 2), (2, 4), (1, 5), (3, 3), (2, 5), (4, 1), (3, 4), (4, 2)
+    (1, 6), (4, 3), (3, 5), (2, 6), (4, 4), (1, 7), (5, 1), (3, 6), (5, 2), (2, 7), (4, 5), (5, 3), (1, 8), (5, 4), (3, 7), (4, 6)
+]
+
+/// What the settings make of one resonator's tones.
+priv struct ResonTones {
+    /// How far each tone turns and shrinks in a frame, as a complex number, how hard the sound hits it,
+    /// and how much of it is heard.
+    re: [simd<f32, 4>; 8]
+    im: [simd<f32, 4>; 8]
+    hit: [simd<f32, 4>; 8]
+    heard: [simd<f32, 4>; 8]
+    left: f32
+    right: f32
+}
+
+/// One resonator. `now` moves to `next` by `step` in every frame.
+priv struct Resonator {
+    re: [simd<f32, 4>; 8]
+    im: [simd<f32, 4>; 8]
+    now: ResonTones
+    next: ResonTones
+    step: ResonTones
+    /// Groups of four tones that can be heard now or soon. The others are silent.
+    groups: u64 = 0
+}
+
+priv struct Resonators {
+    rate: f64
+    /// On the heap, because a device moves with every block.
+    all: Vec<Resonator>
+    /// The logarithm of each tone's place above the lowest, for the four kinds.
+    places: Vec<[f64; 32]>
+    chord: u64 = 0
+    root: f64 = 48.0
+    spread: u64 = 0
+    notes: [f64; 6]
+    fine: [f64; 6]
+    /// How much of each kind there is. Between two kinds the tones are on their way.
+    kinds: [Glide; 4]
+    pitch: [Glide; 6]
+    level: [Glide; 6]
+    pan: [Glide; 6]
+    decay: Glide
+    bright: Glide
+    struck: Glide
+    mix: Glide
+    /// Settings changed before any sound: they apply at once.
+    stale: bool = true
+    moving: bool = false
+    frame: u64 = 0
+    loudest: f32 = 0.0
+    release: f32
+}
+
+priv fn reson_place(kind: u64, i: u64) -> f64 {
+    let n = i.to_f64() + 1.0
+    std.f64.ln(match kind {
+        0 => n
+        1 => 2.0 * n - 1.0
+        2 => {
+            let (a, b) = RESON_PLATE[i]
+            ((a * a).to_f64() + 0.49 * (b * b).to_f64()) / 1.49
+        }
+        _ => (reson_bar(i) / reson_bar(0)) * (reson_bar(i) / reson_bar(0))
+    })
+}
+
+/// The solutions of cosh x cos x = 1 above 0.
+priv fn reson_bar(i: u64) -> f64 {
+    if i == 0 { 4.730040744862704 } else if i == 1 { 7.853204624095838 } else { (i.to_f64() + 1.5) * PI_F64 }
+}
+
+/// How much tone `i` moves at the place where it is struck, from 0 to 0.5.
+priv fn reson_shape(kind: u64, i: u64, at: f64) -> f64 {
+    let n = i.to_f64() + 1.0
+    match kind {
+        0 => std.f64.sin(n * PI_F64 * at)
+        1 => std.f64.sin((n - 0.5) * PI_F64 * at)
+        2 => {
+            let (a, b) = RESON_PLATE[i]
+            std.f64.sin(a.to_f64() * PI_F64 * at) * std.f64.sin(b.to_f64() * PI_F64 * 0.9 * at)
+        }
+        _ => {
+            // The lowest tone does not move at 22 % of a bar, so the way to the middle begins behind that.
+            let x = 0.26 + 0.5 * (at - 0.02)
+            let turn = reson_bar(i) * x
+            let end = std.f64.exp(-reson_bar(i) * (1.0 - x))
+            0.5 * (std.f64.exp(-turn) + std.f64.cos(turn) - std.f64.sin(turn) + if i % 2 == 0 { end } else { -end })
+        }
+    }
+}
+
+priv fn new_resonators(rate: f64) -> Resonators {
+    let zero = [splat(0.0); 8]
+    let still = ResonTones { re: zero, im: zero, hit: zero, heard: zero, left: 0.0, right: 0.0 }
+    let rest = Glide {}
+    Resonators {
+        rate
+        all: Vec.filled(catalog.RESON_COUNT, Resonator { re: zero, im: zero, now: still.clone(), next: still.clone(), step: still.clone() })
+        places: Vec.from_fn(4) { kind =>
+            let row = [0.0f64; 32]
+            for i in 0..RESON_TONES { row[i] = reson_place(kind, i) }
+            row
+        }
+        notes: [48.0; 6]
+        fine: [0.0; 6]
+        kinds: [Glide { now: 1.0, target: 1.0 }, rest, rest, rest]
+        pitch: [Glide { now: 48.0, target: 48.0 }; 6]
+        level: [rest; 6]
+        pan: [rest; 6]
+        decay: Glide { now: 1.0, target: 1.0, step: 1.0 }
+        bright: rest
+        struck: Glide { now: 0.2, target: 0.2 }
+        mix: rest
+        release: std.f64.exp(-1.0 / (RESON_RELEASE_S * rate)).to_f32()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn resonators_set(mut u: Resonators, index: u64, value: f64, snap: bool) {
+    if index == catalog.RESON_MIX {
+        glide_to(mut u.mix, value / 100.0, if snap { 0 } else { frames_in(GLIDE_S, u.rate) })
+        return
+    }
+    let n: u64 = if snap { 0 } else { std.num.max(1, frames_in(RESON_GLIDE_S, u.rate) / RESON_STEP) }
+    if snap { u.stale = true }
+    match index {
+        catalog.RESON_KIND => for k in 0..4u64 { glide_to(mut u.kinds[k], if k == value.to_u64() { 1.0 } else { 0.0 }, n) }
+        catalog.RESON_CHORD => u.chord = value.to_u64()
+        catalog.RESON_ROOT => u.root = value
+        catalog.RESON_SPREAD => u.spread = value.to_u64()
+        catalog.RESON_DECAY => exp_glide_to(mut u.decay, value, n)
+        catalog.RESON_BRIGHT => glide_to(mut u.bright, value / 100.0, n)
+        catalog.RESON_STRUCK => glide_to(mut u.struck, value / 100.0, n)
+        _ => {
+            let i = (index - catalog.RESON_FIRST) / catalog.RESON_EACH
+            match (index - catalog.RESON_FIRST) % catalog.RESON_EACH {
+                catalog.RESON_NOTE => u.notes[i] = value
+                catalog.RESON_FINE => u.fine[i] = value
+                catalog.RESON_LEVEL => glide_to(mut u.level[i], value / 100.0, n)
+                _ => glide_to(mut u.pan[i], value / 100.0, n)
+            }
+        }
+    }
+    for i in 0..catalog.RESON_COUNT {
+        let note = if u.chord == 0 { u.notes[i] } else { catalog.resonator_note(u.root, u.chord, u.spread, i) }
+        glide_to(mut u.pitch[i], note + u.fine[i] / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn resonators_reset(mut u: Resonators) {
+    for k in 0..4u64 { glide_to(mut u.kinds[k], u.kinds[k].target, 0) }
+    for i in 0..catalog.RESON_COUNT {
+        glide_to(mut u.pitch[i], u.pitch[i].target, 0)
+        glide_to(mut u.level[i], u.level[i].target, 0)
+        glide_to(mut u.pan[i], u.pan[i].target, 0)
+        reson_empty(mut u.all[i], 0)
+    }
+    exp_glide_to(mut u.decay, u.decay.target, 0)
+    glide_to(mut u.bright, u.bright.target, 0)
+    glide_to(mut u.struck, u.struck.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.stale = true
+    u.moving = false
+    u.frame = 0
+    u.loudest = 0.0
+}
+
+/// Silences the groups of tones from `from` on.
+priv fn reson_empty(mut r: Resonator, from: u64) {
+    for g in from..RESON_GROUPS {
+        r.re[g] = splat(0.0)
+        r.im[g] = splat(0.0)
+    }
+}
+
+/// Where the tones of all six go with the settings as they are now.
+@budget(max_heap_allocs: 0)
+priv fn reson_aim(mut u: Resonators) {
+    let bright = 1.0 - u.bright.now
+    // What is the same for all six: the place above the lowest tone, how much is left after a frame, and how hard it is hit.
+    let place = [0.0f64; 32]
+    let keep = [0.0f64; 32]
+    let hit = [0.0f64; 32]
+    let sum: f64 = 0.0
+    // The lowest tone loses 60 dB in the decay time.
+    let loss = 6.907755278982137 / (u.decay.now * u.rate)
+    for i in 0..RESON_TONES {
+        let height: f64 = 0.0
+        let moves: f64 = 0.0
+        for k in 0..4u64 {
+            if u.kinds[k].now == 0.0 { continue }
+            height += u.kinds[k].now * u.places[k][i]
+            moves += u.kinds[k].now * reson_shape(k, i, u.struck.now)
+        }
+        place[i] = std.f64.exp(height)
+        // Dull things lose their high tones sooner.
+        let lost = loss * std.f64.exp(1.2 * bright * height)
+        keep[i] = std.f64.exp(-lost)
+        let part = moves * std.f64.exp(-1.5 * bright * height)
+        sum += part * part
+        // Steady noise comes out as loud whatever the decay, and so does a sound at another sample rate. What rings already keeps
+        // its level when a setting moves.
+        hit[i] = part * std.f64.sqrt(std.num.min(2.0 * lost, 1.0) * 48_000.0 / u.rate)
+    }
+    let even = RESON_LOUD / std.f64.sqrt(std.num.max(sum, 1.0e-9))
+    for v in 0..catalog.RESON_COUNT {
+        let hz = 440.0 * std.f64.exp2((u.pitch[v].now - 69.0) / 12.0)
+        let groups: u64 = 0
+        for g in 0..RESON_GROUPS {
+            let re: [f32; 4] = [0.0; 4]
+            let im: [f32; 4] = [0.0; 4]
+            let hits: [f32; 4] = [0.0; 4]
+            let heard: [f32; 4] = [0.0; 4]
+            for j in 0..4u64 {
+                let i = 4 * g + j
+                let part = hz * place[i] / u.rate
+                let (s, c) = std.f64.sin_cos(TAU_F64 * std.num.min(part, 0.49))
+                re[j] = (keep[i] * c).to_f32()
+                im[j] = (keep[i] * s).to_f32()
+                hits[j] = (even * hit[i]).to_f32()
+                // Tones fade out before half the sample rate.
+                heard[j] = std.num.clamp((0.47 - part) * 20.0, 0.0, 1.0).to_f32()
+                if heard[j] != 0.0 { groups = g + 1 }
+            }
+            u.all[v].next.re[g] = std.simd.f32x4.from_array(re)
+            u.all[v].next.im[g] = std.simd.f32x4.from_array(im)
+            u.all[v].next.hit[g] = std.simd.f32x4.from_array(hits)
+            u.all[v].next.heard[g] = std.simd.f32x4.from_array(heard)
+        }
+        // As loud in the middle as at a side, for both speakers together.
+        let (s, c) = std.f64.sin_cos(0.25 * PI_F64 * (1.0 + u.pan[v].now))
+        u.all[v].next.left = (u.level[v].now * c).to_f32()
+        u.all[v].next.right = (u.level[v].now * s).to_f32()
+        if u.level[v].now == 0.0 && u.all[v].now.left == 0.0 && u.all[v].now.right == 0.0 { groups = 0 }
+        u.all[v].groups = if u.moving { std.num.max(groups, u.all[v].groups) } else { groups }
+        if !u.moving { reson_empty(mut u.all[v], groups) }
+    }
+}
+
+/// Takes the settings one step further.
+@budget(max_heap_allocs: 0)
+priv fn reson_tick(mut u: Resonators) {
+    if u.moving { for v in 0..catalog.RESON_COUNT { u.all[v].now = u.all[v].next.clone() } }
+    let left = u.decay.left + u.bright.left + u.struck.left
+    for k in 0..4u64 { left += u.kinds[k].left }
+    for v in 0..catalog.RESON_COUNT { left += u.pitch[v].left + u.level[v].left + u.pan[v].left }
+    if left == 0 {
+        // Arrived: once more, to find the tones that are not heard any longer.
+        if u.moving {
+            u.moving = false
+            reson_aim(mut u)
+        }
+        return
+    }
+    for k in 0..4u64 { let _ = glide_next(mut u.kinds[k]) }
+    for v in 0..catalog.RESON_COUNT {
+        let _ = glide_next(mut u.pitch[v])
+        let _ = glide_next(mut u.level[v])
+        let _ = glide_next(mut u.pan[v])
+    }
+    let _ = exp_glide_next(mut u.decay)
+    let _ = glide_next(mut u.bright)
+    let _ = glide_next(mut u.struck)
+    u.moving = true
+    reson_aim(mut u)
+    let share = 1.0 / RESON_STEP.to_f32()
+    for v in 0..catalog.RESON_COUNT {
+        for g in 0..RESON_GROUPS {
+            u.all[v].step.re[g] = (u.all[v].next.re[g] - u.all[v].now.re[g]) * splat(share)
+            u.all[v].step.im[g] = (u.all[v].next.im[g] - u.all[v].now.im[g]) * splat(share)
+            u.all[v].step.hit[g] = (u.all[v].next.hit[g] - u.all[v].now.hit[g]) * splat(share)
+            u.all[v].step.heard[g] = (u.all[v].next.heard[g] - u.all[v].now.heard[g]) * splat(share)
+        }
+        u.all[v].step.left = (u.all[v].next.left - u.all[v].now.left) * share
+        u.all[v].step.right = (u.all[v].next.right - u.all[v].now.right) * share
+    }
+}
+
+/// Adds one resonator to `left` and `right`.
+@inline
+priv fn reson_ring(mut r: Resonator, moving: bool, input: [f32], mut left: [f32], mut right: [f32]) {
+    let groups = std.num.min(r.groups, RESON_GROUPS)
+    for i in 0..input.len() {
+        if moving {
+            for g in 0..groups {
+                r.now.re[g] = r.now.re[g] + r.step.re[g]
+                r.now.im[g] = r.now.im[g] + r.step.im[g]
+                r.now.hit[g] = r.now.hit[g] + r.step.hit[g]
+                r.now.heard[g] = r.now.heard[g] + r.step.heard[g]
+            }
+            r.now.left += r.step.left
+            r.now.right += r.step.right
+        }
+        let x = splat(input[i])
+        let sum = splat(0.0)
+        for g in 0..groups {
+            let re = r.re[g] * r.now.re[g] - r.im[g] * r.now.im[g] + x * r.now.hit[g]
+            r.im[g] = r.re[g] * r.now.im[g] + r.im[g] * r.now.re[g]
+            r.re[g] = re
+            sum = sum + re * r.now.heard[g]
+        }
+        let y = std.simd.f32x4.reduce_add(sum)
+        left[i] += y * r.now.left
+        right[i] += y * r.now.right
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn resonators_process(mut u: Resonators, mut left: [f32], mut right: [f32]) {
+    if u.stale {
+        u.stale = false
+        reson_aim(mut u)
+        for v in 0..catalog.RESON_COUNT { u.all[v].now = u.all[v].next.clone() }
+        // Now it is known which of them are silent.
+        reson_aim(mut u)
+    }
+    let at: u64 = 0
+    while at < left.len() {
+        if u.frame % RESON_STEP == 0 {
+            for v in 0..catalog.RESON_COUNT { for g in 0..u.all[v].groups {
+                u.all[v].re[g] = flush(u.all[v].re[g])
+                u.all[v].im[g] = flush(u.all[v].im[g])
+            } }
+            if u.loudest < 1.0e-20 { u.loudest = 0.0 }
+            reson_tick(mut u)
+        }
+        let n = std.num.min(RESON_STEP - u.frame % RESON_STEP, left.len() - at)
+        let input = [0.0f32; 32]
+        let wet_l = [0.0f32; 32]
+        let wet_r = [0.0f32; 32]
+        for i in 0..n { input[i] = 0.5 * (within(left[at + i], LOUDEST) + within(right[at + i], LOUDEST)) }
+        for v in 0..catalog.RESON_COUNT {
+            if u.all[v].groups > 0 { reson_ring(mut u.all[v], u.moving, input[0..n], mut wet_l[0..n], mut wet_r[0..n]) }
+        }
+        for i in 0..n {
+            u.loudest = std.num.max(u.loudest * u.release, std.num.max(wet_l[i].abs(), wet_r[i].abs()))
+            let gain: f32 = if u.loudest <= RESON_KNEE { 1.0 } else {
+                let over = (u.loudest - RESON_KNEE) / RESON_ROOM
+                (RESON_KNEE + RESON_ROOM * over / (1.0 + over)) / u.loudest
+            }
+            let mix = glide_next(mut u.mix).to_f32()
+            left[at + i] = mixed(left[at + i], wet_l[i] * gain, mix)
+            right[at + i] = mixed(right[at + i], wet_r[i] * gain, mix)
+        }
+        u.frame += n
+        at += n
+    }
+}

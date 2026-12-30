@@ -15,6 +15,8 @@ pub struct Note {
     pub pitch: u8
     pub velocity: u8
     pub release: u8 = 0
+    /// A number for the caller, neither read nor written.
+    pub mark: u32 = 0
 }
 
 /// A program number from 0 to 127, including the time of the first selection.
@@ -33,7 +35,7 @@ pub struct Bend { pub beat: f64, pub value: u16 }
 @derive(Copy, Eq, Show)
 pub struct Pressure { pub beat: f64, pub value: u8 }
 
-/// One channel of one source track. Channels are numbered 0 to 15.
+/// One channel of one source track. Channels are numbered 0 to 15. `joined` means the same source track as the one before.
 @derive(Eq)
 pub struct Track {
     pub name: str = ""
@@ -44,6 +46,7 @@ pub struct Track {
     pub controls: Vec<Control> = []
     pub bends: Vec<Bend> = []
     pub pressures: Vec<Pressure> = []
+    pub joined: bool = false
 }
 
 /// Quarter notes per minute from this beat onward.

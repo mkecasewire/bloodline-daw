@@ -1,0 +1,2 @@
+/// FLAC blocks: Blood 0.0.24's own `flac`, with the few lines changed that are slow in WebAssembly. See README.md.
+Package { name: "flac", caps: [] }
