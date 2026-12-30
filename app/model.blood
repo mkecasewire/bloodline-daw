@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 } }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -246,6 +246,8 @@ pub enum Msg {
     DeleteGroup { id: u32 }
     /// Clears the overload mark of a track, or with 0 that of the main track.
     ClearOver { id: u32 }
+    /// For the Ideas panel; see `on_idea`.
+    Idea { action: IdeaAction }
 }
 
 /// The host's side: see `app_host_state`.
@@ -326,6 +328,7 @@ pub struct Model {
     pub live: Option<LiveImport>
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
+    pub ideas: Ideas = Ideas {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -353,6 +356,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 pub fn Model.reset_view(mut m: Model) {
     m.disarm()
     cancel_tool(mut m)
+    close_ideas(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
     m.picked.clear()

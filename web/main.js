@@ -5,6 +5,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { createGuide } from './help.js'
+import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
@@ -43,6 +44,9 @@ const EFFECT = {
   showCode: 45,
   enterCode: 46,
   scanPlugins: 47,
+  hearIdea: 55,
+  stopIdea: 56,
+  addIdea: 57,
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
@@ -111,7 +115,18 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
-const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const ideas = createIdeas({
+  ui: () => ui,
+  rate: () => audio.sampleRate(),
+  preview: () => audio.preview,
+  select: selectPreview,
+  importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  report: show,
+})
+const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 const settings = openSettings()
 const plugins = createPlugins({ settings, onChange: sendCompanion })
 const output = createOutput({
@@ -157,13 +172,17 @@ function onFrame() {
 }
 
 function onPreview(id, seconds, playing) {
-  if (id < 0) return // Temporary Before and After audio has no file row.
+  if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   ui.exports.app_preview_state(ui.handle, id, seconds, playing)
   ui.wake()
 }
 
+function selectPreview() {
+  clipJobs.select(audio.preview, ideas.playing() || ui.exports.app_preview_sample(ui.handle))
+}
+
 function update() {
-  clipJobs.select(audio.preview, ui.exports.app_preview_sample(ui.handle))
+  selectPreview()
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const now = ui.exports.app_revision(ui.handle)
   if (now === revision) return
@@ -239,6 +258,9 @@ function perform(effect, argument) {
       audio.dropSamples()
       return store.clear()
     case EFFECT.guide: return openGuide()
+    case EFFECT.hearIdea: return ideas.hear()
+    case EFFECT.stopIdea: return ideas.stop()
+    case EFFECT.addIdea: return ideas.add(enqueue)
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
