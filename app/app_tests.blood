@@ -3118,3 +3118,96 @@ test "the keyboard alone can choose, edit and remove an instrument" {
     r.key(0, 13.0)
     assert r.m.song.project().tracks[0].instrument.is_none()
 }
+
+// Start from the second recording on A. The host replies in seconds from its trimmed start.
+priv fn Rig.hear(mut r: Rig, action: str, grid: bool) -> u32 {
+    r.click(RIGHT_BUTTON, at(9.5), wave(0.0))
+    assert r.m.picked.len() == 1
+    let clip = r.m.picked[0]
+    r.click_on(0, "Turn into notes…")
+    assert r.m.menu is .HearNotes && asked(mut r) == ""
+    if grid { r.click_on(0, "On the grid") }
+    r.click_on(0, action)
+    assert asked(mut r) == "163:$clip"
+    clip
+}
+
+test "Turn into notes places the melody of a trimmed recording below it in one undo step" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(90.0)
+    r.m.grid = .Sixteenth
+    r.redraw()
+    r.drag(0, (at(8.0) + 2.0, strip(0.0)), (at(8.75) + 2.0, strip(0.0)))
+    r.drag(0, (at(11.0) - 2.0, wave(0.0)), (at(10.25) - 2.0, wave(0.0)))
+    let before = r.m.song.save()
+    let id = r.hear("Melody", false)
+    let .Some(c) = r.m.song.clip(id) else { assert false; return }
+    let source = c.to_owned()
+    assert source.offset == 0.5 && source.dur == 1.0 && r.m.song.save() == before
+    assert place_heard(mut r.m, [0.125, 0.25, 60.0, 127.0, 0.625, 0.25, 64.0, 80.0])
+    let p = r.m.song.project()
+    assert p.tracks.len() == 3 && p.tracks[0].name == "A" && p.tracks[2].name == "B"
+    assert p.tracks[1].instrument is .Some(d) && d.kind == catalog.SYNTH
+    assert r.m.song.clip(id) is .Some(original) && original == source
+    assert clips(r) == "0:0+3 0:8.75+1.5 1:8.75+1.5 2:4+3"
+    let made = [x.id for x in p.clips if x.track == p.tracks[1].id]
+    let xs = r.m.song.clip_notes(made[0]) ?? []
+    assert xs.len() == 2 && xs[0].pitch == 60 && xs[1].pitch == 64
+    assert xs[0].start == 0.1875 && xs[0].length == 0.375 && xs[0].velocity == 1.0
+    assert xs[1].start == 0.9375 && xs[1].length == 0.375 && xs[1].velocity == 80.0 / 127.0
+    r.redraw()
+    r.click(RIGHT_BUTTON, at(9.5), wave(1.0))
+    assert r.controls("Turn into notes…").is_empty() && r.controls("Edit notes").len() == 1
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "Turn into notes snaps drum hits to the song grid even when the recording starts between lines" {
+    let r = Rig.new()
+    r.m.grid = .Eighth
+    assert r.m.song.trim_start(r.m.song.project().clips[1].id, 8.25)
+    r.redraw()
+    let before = r.m.song.save()
+    r.hear("Drums", true)
+    assert place_heard(mut r.m, [0.15, 0.125, 36.0, 90.0, 1.55, 0.3, 38.0, 120.0])
+    let p = r.m.song.project()
+    assert p.tracks[1].instrument is .Some(d) && d.kind == catalog.DRUMS
+    // Beat 8.55 rounds to 8.5. The last hit rounds to 11.5 and ends at the edge of the clip.
+    assert written(r) == "8.25+3.75: C2:0.25+0.25 D2:3.25+0.5"
+    r.redraw()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "Turn into notes ignores late results after Stop or deletion of the recording" {
+    for stop in [true, false] {
+        let r = Rig.new()
+        let id = r.hear("Melody", false)
+        hear_progress(mut r.m, 0.5)
+        r.redraw()
+        if stop {
+            r.click_on(0, "Stop")
+            assert asked(mut r) == "164:0"
+        } else {
+            assert r.m.song.delete_clips([id])
+        }
+        let before = r.m.song.save()
+        assert !place_heard(mut r.m, [0.0, 0.5, 60.0, 100.0])
+        assert r.m.song.save() == before
+    }
+}
+
+test "Turn into notes leaves the song alone for silence or a damaged reply" {
+    let replies: Vec<Vec<f64>> = [
+        [], [0.0, 0.5, 60.0], [std.f64.NAN, 0.5, 60.0, 100.0], [0.0, std.f64.INFINITY, 60.0, 100.0],
+        [0.0, 0.5, 60.5, 100.0], [0.0, 0.5, 60.0, 0.0], [0.0, 0.5, 60.0, 100.0, 0.5, 0.1, 128.0, 90.0],
+    ]
+    for data in replies {
+        let r = Rig.new()
+        let before = r.m.song.save()
+        r.hear("Melody", false)
+        assert !place_heard(mut r.m, data) && r.m.song.save() == before
+        if data.is_empty() { assert r.m.notice.contains("No notes") }
+    }
+}
