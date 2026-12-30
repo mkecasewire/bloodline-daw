@@ -141,8 +141,9 @@ function createComparison(context, { before, after, report, rate }) {
 }
 
 /**
- * Connects the app's panel. `send(state, values, text)` calls `app_finish`, `position()` is where the song stands in
- * seconds, `name()` gives the file's name without its ending, and `status` and `report` show words to the user.
+ * Connects the app's panel. `send(state, values, text)` calls `app_finish`, `readPlan()` gives or promises the plan,
+ * `position()` is where the song stands in seconds, `name()` gives the file's name without its ending, and `status` and
+ * `report` show words to the user.
  */
 export function createFinish({ context, sample, readPlan, send, position, name, status, report, download }) {
   let job = null
@@ -162,7 +163,8 @@ export function createFinish({ context, sample, readPlan, send, position, name, 
     discard()
     const mine = (job = new AbortController())
     try {
-      const plan = readPlan()
+      const plan = await readPlan()
+      if (job !== mine) return
       const rate = context().sampleRate
       const most = longest(rate, navigator.deviceMemory)
       const seconds = planSeconds(plan)

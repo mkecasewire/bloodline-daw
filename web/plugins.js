@@ -4,13 +4,17 @@ import { connectCompanion } from './companion.js'
 // The numbers of `app_companion`.
 export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready: 4, scanning: 5 }
 
-/** `onChange` gets `{ state, count, text }`, the arguments of `app_companion`, after every change. */
-export function createPlugins({ settings, onChange, connect = connectCompanion }) {
+/**
+ * `onChange` gets `{ state, count, text }`, the arguments of `app_companion`, after every change. `onReady` gets the paired
+ * companion with its plugins after every list, and null when it is gone. `onEvent` gets the events of the protocol.
+ */
+export function createPlugins({ settings, onChange, onReady = () => {}, onEvent = () => {}, connect = connectCompanion }) {
   let companion
   let connecting
 
   async function list() {
     const { plugins, failed, scanning } = await companion.list()
+    onReady(companion, plugins)
     onChange({
       state: scanning ? COMPANION.scanning : COMPANION.ready,
       count: plugins.length,
@@ -22,17 +26,22 @@ export function createPlugins({ settings, onChange, connect = connectCompanion }
     onChange({ state: COMPANION.looking })
     companion = await connect({
       key: settings.get('companionKey'),
-      onEvent: ({ event }) => {
-        if (event === 'scanned' && companion?.paired) list().catch(() => {})
+      onEvent: (message) => {
+        if (message.event === 'scanned' && companion?.paired) list().catch(() => {})
+        else onEvent(message)
       },
       onClose: () => {
         companion = undefined
+        onReady(null)
         onChange({ state: COMPANION.missing })
       },
     })
   }
 
   return {
+    /** Whether this page was paired before, so that connecting asks the user for nothing. */
+    known: () => !!settings.get('companionKey'),
+
     /** Connects if there is no connection yet, and shows what there is. */
     async find() {
       try {

@@ -306,7 +306,7 @@ priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f
         for x in chain[0..shown] {
             let id = x.id
             let chosen = m.dock is .Some(d) && d.track == track && d.device == id
-            let kind = catalog.kind_name(x.kind) ?? "Effect"
+            let kind = device_name(x)
             v.stack_at("effect", id.to_u64(), ui.Box { w: px(w - 13.0), h: px(19.0) }) { mut v =>
                 if chosen { block(mut v, 0.0, 0.0, w - 13.0, 19.0, rgb(ON)) }
                 write(mut v, kind, 6.0, 2.0, w - 25.0, 14.0, if chosen { WHITE } else if x.on { TEXT } else { RULE }, ui.Font.sized(11.0, 0))
