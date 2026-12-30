@@ -1,0 +1,71 @@
+/// What follows cells and rows, and the tempo of a row, in the project and in the plan.
+namespace session
+
+// Two rows. Track 1 has the 8 seconds of sample 1 in both, following the tempo from 60 bpm.
+priv fn chained() -> Session {
+    let s = fixture()
+    for name in ["A", "B"] {
+        let row = s.add_row(name) ?? 0
+        assert s.set_cell_sample(row, 1, 1).is_some() && s.set_cell_tempo(row, 1, 60.0)
+    }
+    s
+}
+
+// The table behind the cells.
+priv fn rules(s: Session) -> Vec<f64> {
+    let w = read_words(s, 0.0)
+    w.slice(w.len() + 1 - w[14].to_u64(), w.len())
+}
+
+test "the plan has what follows, the tempo of rows and the audio for it, and nothing if there is none" {
+    let s = chained()
+    let (a, b) = (s.project().rows[0].id, s.project().rows[1].id)
+    assert rules(s).is_empty()
+    let then = Then { after: 2.0, rounds: true, second: STOP, chance: 0.25 }
+    let material = read_words(s, 0.0)[13]
+    assert s.set_cell_then(a, 1, .Some(then)) && read_words(s, 0.0)[13] != material
+    let (x, y) = (a.to_f64(), b.to_f64())
+    assert rules(s) == [2.0, 1.0, 0.0, x, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 2.0, 1.0, 0.25]
+    assert s.undo() && rules(s).is_empty() && s.redo()
+    assert s.set_row_tempo(b, 90.0) && s.set_row_then(b, .Some(Then { after: 16.0, first: OTHER }))
+    // At 90 the whole sample plays half again as fast until its audio is made.
+    let w = rules(s)
+    assert w[10..17] == [y, 90.0, 16.0, 0.0, 6.0, 0.0, 0.0] && w[23..] == [1.0, 90.0, 1.0, 0.0, 1.5, 0.0]
+    assert s.cell_stretches(if s.project().cells[1].clip is .Some(c) { c.id } else { 0 })
+}
+
+test "audio is made for the tempo of the row, and for that which plays" {
+    let s = chained()
+    let b = s.project().rows[1].id
+    assert s.set_bpm(60.0) && s.missing_stretches(0.0).is_empty()
+    assert s.set_row_tempo(b, 90.0)
+    assert [x.speed for x in s.missing_stretches(0.0)] == [1.5]
+    assert make_all(mut s) == 1
+    let w = rules(s)
+    assert w[w.len() - 6..] == [1.0, 90.0, 2.0, 0.0, 1.0, 1.0]
+    s.set_pace(90.0)
+    // The cell of the other row has the same window, so it needs no more.
+    assert s.missing_stretches(0.0).is_empty() && rules(s)[2] == 2.0
+    s.set_pace(0.0)
+    assert rules(s)[2] == 1.0
+}
+
+test "what the launcher cannot do is refused, also in files, and a song keeps the rest" {
+    let s = chained()
+    let (a, b) = (s.project().rows[0].id, s.project().rows[1].id)
+    let good = Then { after: 4.0 }
+    for bad in [Then { after: 0.0 }, Then { after: 1.5, rounds: true }, Then { first: 7, ..good }, Then { chance: 1.5, ..good }, Then { after: std.f64.NAN }] {
+        assert !s.set_cell_then(a, 1, .Some(bad)) && !s.set_row_then(a, .Some(bad))
+    }
+    assert !s.set_cell_then(a, 2, .Some(good)) && !s.set_row_then(99, .Some(good)) && !s.set_row_tempo(99, 90.0)
+    // Audio for 60 bpm cannot play more than four times as fast.
+    assert !s.set_row_tempo(b, 300.0) && s.set_row_tempo(b, 100.0)
+    assert s.set_cell_then(a, 1, .Some(good)) && s.set_row_then(b, .Some(good))
+    let json = s.save()
+    let other = Session.new()
+    assert (try other.load(std.bytes.of_str(json))).is_ok()
+    assert other.project() == s.project()
+    for (from, to) in [("\"tempo\":100.0", "\"tempo\":10.0"), ("\"after\":4.0", "\"after\":0.0")] {
+        assert json.contains(from) && (try other.load(std.bytes.of_str(json.replace(from, to)))).is_err()
+    }
+}

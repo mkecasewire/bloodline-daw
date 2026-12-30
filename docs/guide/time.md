@@ -11,6 +11,16 @@ averaging the gaps on the second tap. One **Undo** takes back a series of taps.
 Click **4/4** to choose how many quarter notes make a bar, from **2/4** to **7/4**.
 Click the metronome beside it for a steady click during playback.
 
+Right-click the metronome to change how it sounds, also while the song plays:
+
+- Drag its **level**, from 24 dB softer to 12 dB louder. Double-click it for the usual level.
+- Choose **Click**, **Wood** or **Beep**. The first beat of a bar is always higher.
+- Add softer clicks between the beats: **Eighths**, **Triplets** or **Sixteenths**.
+- **Recording** has it click only while you record, and **Count-in only** just before.
+
+These choices stay on this computer and hold for every song. The metronome is never in
+an export.
+
 If the song has no clips and the tempo is 120 BPM, importing audio can set
 the tempo to the one Bloodline hears. Check the message at the bottom.
 If the guess is wrong, **Undo** once to restore 120 and keep the clip.

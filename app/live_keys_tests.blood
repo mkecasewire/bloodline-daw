@@ -8,8 +8,9 @@ priv fn keyed(bpm: f64) -> (Rig, u32) {
     r.click_on(0, "Keyboard: play an instrument")
     r.click_on(0, "Add a synth")
     let id = r.m.live_track()
-    r.click_on(0, "R")
-    assert r.m.rec.keys == .Some(id) && r.m.rec.open && r.m.rec.armed.is_none()
+    let name = if r.m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    r.click_on(0, "Arm $name for recording")
+    assert r.m.rec.keys == .Some(id) && r.m.rec.open && r.m.rec.armed.is_empty()
     r.m.effects.clear()
     (r, id)
 }
@@ -130,8 +131,8 @@ test "audio and notes are recorded together and undone together, and the notes s
         let (r, keys) = keyed(120.0)
         let voice = r.m.song.add_track("Voice") ?? 0
         r.m.arm(voice)
-        r.m.input_state(INPUT_OPEN)
-        assert r.m.rec.keys == .Some(keys) && r.m.rec.armed == .Some(voice)
+        r.m.input_state(INPUT_OPEN, 2)
+        assert r.m.rec.keys == .Some(keys) && r.m.armed_at(voice).is_some()
         r.m.effects.clear()
         r.redraw()
         r.m.marker = 0.0
@@ -144,7 +145,7 @@ test "audio and notes are recorded together and undone together, and the notes s
         r.m.record()
         assert r.m.rec.stage is .Saving && !r.m.take_note(1.0, 62, 0.5, true)
         let id = if good { sample(mut r.m, "take", 1.0) } else { 0 }
-        assert r.m.take(id, 0.0, 0.0, 1, 0) == good && !r.m.taking()
+        assert r.m.take([id], 0.0, 0.0, 1, 0) == good && !r.m.taking()
         assert sheet(r, keys) == "0+4 1:1:60"
         assert r.m.song.project().clips.len() == if good { 2 } else { 1 }
         assert r.m.song.undo() && r.m.song.project().clips.is_empty() && r.m.song.project().tracks.len() == 2
@@ -216,7 +217,7 @@ test "audio recorded over a loop becomes a clip with a take for each round" {
     let voice = r.m.song.add_track("Voice") ?? 0
     assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
     r.m.arm(voice)
-    r.m.input_state(INPUT_OPEN)
+    r.m.input_state(INPUT_OPEN, 2)
     r.m.effects.clear()
     r.m.marker = 6.0
     r.m.record()
@@ -224,15 +225,15 @@ test "audio recorded over a loop becomes a clip with a take for each round" {
     assert r.m.effects == [(86, 4.0), (172, 4.0), (9, 2.0)] && r.m.rec.from == 4.0
     begin_song(mut r)
     pass(mut r, 1.0)
-    r.m.input_level(0.5)
+    r.m.input_levels([0.5, 0.25])
     pass(mut r, 1.5)
-    r.m.input_level(0.5)
+    r.m.input_levels([0.5, 0.25])
     // The second round draws its own sound.
-    assert r.m.rec.wave.len() == 1 && r.m.take_round() == 1 && r.m.take_text().starts_with("Recording take 2 to Voice")
+    assert r.m.rec.armed[0].wave.len() == 1 && r.m.take_round() == 1 && r.m.take_text().starts_with("Recording take 2 to Voice")
     r.redraw()
     r.m.record()
     let id = sample(mut r.m, "take", 4.5)
-    assert !r.m.take(id, 0.5, 2.0, 2, 2) && r.m.take(id, 0.5, 2.0, 2, 0)
+    assert !r.m.take([id], 0.5, 2.0, 2, 2) && r.m.take([id], 0.5, 2.0, 2, 0)
     let clip = r.m.picked[0]
     assert r.m.song.clip(clip) is .Some(c) && c.start == 4.0 && c.offset == 0.5 && c.dur == 2.0
     r.m.rec.open = false
@@ -254,10 +255,10 @@ test "audio recorded over a loop becomes a clip with a take for each round" {
 test "a recording that was cut off comes back on a track of its own" {
     let r = Rig.empty()
     let id = sample(mut r.m, "take", 4.5)
-    assert !r.m.rescue(id, std.f64.NAN, 0.5, 0.0, 1, 0) && !r.m.rescue(id, 1.0, 0.5, 2.0, 0, 0) && !r.m.rescue(99, 1.0, 0.5, 0.0, 1, 0)
-    assert r.m.rescue(id, 1.0, 0.5, 2.0, 2, 1) && r.m.song.project().tracks.len() == 1
+    assert !r.m.rescue([id], std.f64.NAN, 0.5, 0.0, 1, 0) && !r.m.rescue([id], 1.0, 0.5, 2.0, 0, 0) && !r.m.rescue([99], 1.0, 0.5, 0.0, 1, 0)
+    assert r.m.rescue([id], 1.0, 0.5, 2.0, 2, 1) && r.m.song.project().tracks.len() == 1
     assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 2.0 && c.offset == 2.5
-    assert !app_rescue(0, id, 1.0, 0.5, 0.0, 1, 0)
+    assert !app_rescue(0, [id], 1.0, 0.5, 0.0, 1, 0)
 }
 
 test "notes that were cut off come back where they were played" {

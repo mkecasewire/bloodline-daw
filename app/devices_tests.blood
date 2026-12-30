@@ -131,6 +131,41 @@ test "a drag of a setting is one undo step, and a value can be typed" {
     assert r.m.notice == "Threshold goes from \u{2212}60 dB to 0 dB."
 }
 
+test "Room offers the calculated responses and a project recording in one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Room")
+    let id = edited(r)
+    for (name, value) in [("Wide Slaps", 1.0f64), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
+        r.press_button("Response")
+        r.press_button(name)
+        assert r.m.song.device(id) is .Some(x) && x.params[catalog.ROOM_SOURCE.to_u64()] == value
+    }
+    let before = r.m.song.save()
+    r.press_button("Choose recording")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(x) && x.samples == [1u32] && x.params[catalog.ROOM_SOURCE.to_u64()] == 3.0
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.ROOM_MATCH.to_u64()] == 1.0
+    let saved = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    assert r.m.load(saved) && r.m.song.save() == saved
+    assert r.m.song.sample(1) is .Some(s) && s.name == "loop"
+}
+
+test "Room warns about too many active effects and refuses an overlong recording" {
+    let r = effects_rig()
+    let _ = sample(mut r.m, "long", 10.5)
+    r.redraw()
+    for _ in 0..catalog.ROOM_LIMIT { add_named(mut r, "Room") }
+    assert r.m.notice.is_empty()
+    add_named(mut r, "Room")
+    assert r.m.notice.contains("dropouts")
+    let before = r.m.song.save()
+    r.press_button("Choose recording")
+    press_on(mut r, "long", r.controls("long").len() - 1)
+    assert r.m.notice.contains("long") && r.m.song.save() == before
+}
+
 test "values show and take their units" {
     let hz = catalog.params(catalog.EQUALISER)[2].clone()
     assert setting_text(hz, 400.0) == "400 Hz" && setting_text(hz, 2500.0) == "2.5 kHz"
@@ -294,4 +329,30 @@ test "a scale goes in front, and one of one's own begins with the notes of the s
     assert r.m.note_kinds() == catalog.NOTE_EFFECTS.len()
     press_on(mut r, "Effects of Main", 0)
     assert r.m.note_kinds() == 0
+}
+
+test "the offset of an arpeggiator has a menu with numbers below zero" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_ARPEGGIATOR, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.song.set_device_param(id, notefx.ARP_OFFSET, -3.0)
+    r.redraw()
+    r.m.menu = .Choice { index: notefx.ARP_OFFSET, x: 300.0, y: 300.0 }
+    r.redraw()
+    assert r.m.choices(notefx.ARP_OFFSET) == 17.0
+    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_OFFSET, -3.0) == "\u{2212}3" && choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_REPEATS, 0.0) == "Endless"
+    assert choice_text(catalog.NOTE_ARPEGGIATOR, notefx.ARP_STEP, 4.0) == "1/16" && choice_text(catalog.NOTE_SCALE, catalog.SCALE_SCALE, 13.0) == "Own notes"
+}
+
+test "Room keeps the original sound on a track and gives a return the room alone" {
+    let r = effects_rig()
+    add_named(mut r, "Room")
+    assert r.m.song.device(edited(r)) is .Some(x) && x.params[6] == 100.0 && x.params[7] == 25.0
+    let back = r.m.song.add_return("Hall") ?? 0
+    r.m.show_effects(back)
+    r.redraw()
+    add_named(mut r, "Room")
+    assert r.m.song.device(edited(r)) is .Some(x) && x.params[6] == 0.0 && x.params[7] == 100.0
 }

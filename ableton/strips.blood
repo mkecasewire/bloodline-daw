@@ -28,6 +28,10 @@ pub struct Strip {
     pub volume: Vec<Point> = []
     pub position: Vec<Point> = []
     pub send_moves: Vec<Vec<Point>> = []
+    /// How many seconds later than the others it is heard, or earlier below 0.
+    pub delay: f64 = 0.0
+    /// The automation that switches the whole track on, 1, and off, 0. Empty if it stays as `mute` says.
+    pub switches: Vec<Point> = []
 }
 
 /// A device in the order of its chain. `kind` is Live's name for it in the file, such as `Eq8`; `name` is the user's name
@@ -39,8 +43,10 @@ pub struct Device {
     pub params: Vec<Param>
     pub chains: Vec<Chain>
     pub plugin: Option<Plugin> = .None
-    /// Whether automation switches it on and off.
-    pub switched: bool = false
+    /// The automation that switches it on, 1, and off, 0. Empty if it stays as it is.
+    pub switches: Vec<Point> = []
+    /// How far the pitch wheel bends an instrument, in semitones, if the file says.
+    pub bend: Option<f64> = .None
     /// The `Strip.id` of the track its sidechain listens to, empty for none, and whether before that track's effects.
     pub side: str = ""
     pub side_before: bool = false
@@ -84,11 +90,16 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
         if !id.is_empty() && !r.curves.contains(id) { r.curves.insert(id, e) }
     }
-    if r.shifts(r.doc.child(mixer, "Speaker")) { r.switched += 1 }
     let sends: Vec<f64> = []
     let send_moves: Vec<Vec<Point>> = []
     for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
         if sends.len() == MAX_TRACKS { break }
+        // Live 9 to 11 write the first, Live 12 the second. Returns have a send to each other that is off until asked for.
+        if r.doc.text(s, "Active") == "false" || r.doc.text(s, "EnabledByUser") == "false" {
+            sends.push(0.0)
+            if sends.len() <= MAX_SEND_MOVES { send_moves.push([]) }
+            continue
+        }
         let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
         sends.push(if level > SEND_OFF { level } else { 0.0 })
         if sends.len() > MAX_SEND_MOVES { continue }
@@ -106,11 +117,18 @@ pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
         id: r.doc.attr(node, "Id"), name: r.track_name(node), colour: r.colour(node), group, sends, zones
         gain: std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
         pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
-        mute: r.doc.text(mixer, "Speaker/Manual") == "false", solo: r.doc.on(mixer, "SoloSink")
+        mute: r.doc.text(mixer, "Speaker/Manual") == "false", switches: r.switches(r.doc.child(mixer, "Speaker")), solo: r.doc.on(mixer, "SoloSink")
         devices: r.device_list(list, 0)
         volume: r.moves(r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(r.doc.child(mixer, "Pan"), -1.0, 1.0)
-        send_moves
+        send_moves, delay: r.track_delay(r.doc.child(node, "TrackDelay"))
     }
+}
+
+// Sets of Live 9 to 12 have milliseconds here. Samples, with the switch on, were not seen in any. A set does not say its
+// sample rate, so 44.1 kHz stands in.
+priv fn Reader.track_delay(r: Reader, node: u32) -> f64 {
+    let value = std.f64.clamp(r.doc.num(node, "Value") ?? 0.0, -1000000.0, 1000000.0)
+    value / if r.doc.on(node, "IsValueSampleBased") { 44100.0 } else { 1000.0 }
 }
 
 pub fn Reader.returns(mut r: Reader, live: u32) {
@@ -123,9 +141,7 @@ pub fn Reader.returns(mut r: Reader, live: u32) {
     }
     let before = r.doc.all(r.doc.child(live, "SendsPre"), "SendPreBool")
     for i in 0..std.num.min(before.len(), r.set.returns.len()) {
-        if r.doc.attr(before[i], "Value") == "true" {
-            r.change("Sends to “${r.set.returns[i].name}”: taken before the volume of the track in Live, and after it here.")
-        }
+        r.set.sends_before.push(r.doc.attr(before[i], "Value") == "true")
     }
 }
 
@@ -167,8 +183,10 @@ pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
         let plugin: Option<Plugin> = if kind == "PluginDevice" { read_plugin(mut r, d) } else { .None }
         if plugin.is_some() { name = plugin_name(name) }
         let (side, side_before) = r.side(d)
-        let switched = r.shifts(r.doc.child(d, "On"))
-        made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, switched, side, side_before })
+        made.push(Device {
+            kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, side, side_before
+            switches: r.switches(r.doc.child(d, "On")), bend: r.doc.num(d, "Globals/PitchBendRange")
+        })
         d = r.doc.next(d)
     }
     made
@@ -187,6 +205,16 @@ pub fn Reader.curve(r: Reader, setting: u32) -> Option<u32> {
 pub fn Reader.events(r: Reader, envelope: u32) -> u32 {
     let events = r.doc.find(envelope, "Automation/Events")
     if events != 0 { events } else { r.doc.child(envelope, "Events") }
+}
+
+// The automation of a switch, by its own envelope or by a macro, if it ever changes. Each value holds until the next one.
+pub fn Reader.switches(mut r: Reader, switch: u32) -> Vec<Point> {
+    let made: Vec<Point> = []
+    for p in r.course(switch) {
+        let value = if p.value >= 0.5 { 1.0 } else { 0.0 }
+        if made.is_empty() || value != made[made.len() - 1].value { made.push(Point { time: p.time, value }) }
+    }
+    if made.len() > 1 { made } else { [] }
 }
 
 // Whether an envelope has more than its one starting value.

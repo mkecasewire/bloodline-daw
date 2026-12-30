@@ -32,6 +32,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
                 let id = p.tracks[row.ix].id
                 v.col_at("row", id.to_u64(), ui.Box { h: px(row.h + row.lanes) }) { mut v =>
                     draw_head(mut v, m, row)
+                    if row.lanes > m.autos_h(id) { draw_take_heads(mut v, m, p.tracks[row.ix], row.y + row.h) }
                     if row.lanes > 0.0 { draw_track_autos(mut v, m, id, true) }
                 }
             } }
@@ -89,15 +90,12 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     }
                     if t.kind == session.TRACK {
-                        let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
-                        button(mut v, "arm", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, false, Msg.Arm { id })
-                        v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
+                        let armed = m.is_armed(id)
+                        letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, Msg.Arm { id })
                     }
-                    button(mut v, "mute", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, false, Msg.ToggleMute { id })
-                    v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
+                    letter_button(mut v, "mute", "Mute ${t.name}", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, Msg.ToggleMute { id })
                     if t.kind != session.RETURN {
-                        button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, false, Msg.ToggleSolo { id })
-                        v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
+                        letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, Msg.ToggleSolo { id })
                     }
                 }
                 // Lower rows have no room for the sliders.
