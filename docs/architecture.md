@@ -1143,6 +1143,25 @@ The worker turns them into a map with `beats_map` and plays the recording along 
 beat and after the last keeps the speed beside it, and a pause lasts a whole number of beats. `app_clip_replace` also moves
 the clip onto a bar, in the same undo step.
 
+## Devices that come and go
+
+`watchSound` in `web/devices.js` compares the clock of the AudioContext with the time of day four times a second, because
+browsers do not always say that the sound has gone. It acts only while the song plays or a take runs:
+
+| The sound has stood still for | What happens |
+|---|---|
+| 1 second | one sentence, the playhead waits; the song goes on by itself if the sound comes back |
+| 3 seconds | a recording ends and is kept; the output is suspended and resumed |
+| 6 seconds, and the browser says it runs | `audio.renew()` |
+| 30 seconds, also when the computer slept | the song stops where it was, held keys are let go, a recording ends and is kept |
+
+`audio.renew()` also runs when the system closes the AudioContext. It makes a new one, perhaps with another sample rate, and
+a new engine that gets the plan, the samples and the position again. `onRenew` tells `web/main.js`, which makes a new recorder
+and opens the input again. A recording always ends through `recorder.interrupt`, the same way as with Stop.
+
+An input that goes away by itself is opened again when `devicechange` says that it is back. `trouble(part, text)` in
+`web/main.js` keeps one sentence for each kind of device and takes it back when that device works again.
+
 ## Drum steps
 
 Project → Drum steps sends effect `121` with the start marker in beats. The non-modal panel in `web/steps.js` keeps

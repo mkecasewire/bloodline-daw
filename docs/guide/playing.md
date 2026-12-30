@@ -103,3 +103,18 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 - **Transpose** moves everything that comes out.
 - **Lowest key** and **Highest key** limit it to a part of the keyboard. Other keys play as they are.
 - **Own notes**, the last scale in the list, lets you choose what each of the twelve keys plays.
+
+## When a device goes away
+
+Unplugged headphones, a Bluetooth break or a closed laptop do not harm the song. A line at the
+top of the page says what happened and goes away when all is well again.
+
+- After a short break the song goes on by itself. After half a minute or more, or when the
+  computer slept, it stops where it was. **Shift+Space** goes on from there.
+- A recording ends when its microphone or the sound is gone. Everything up to then is kept. The
+  microphone opens again when you plug it in.
+- Notes held on a MIDI keyboard end when it is unplugged. Plug it in again and play on.
+- When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
+  again and Bloodline finds it by itself.
+
+If there is still no sound, click the page once and check the output in the preferences.

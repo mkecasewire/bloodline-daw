@@ -28,6 +28,7 @@ import { createMatch } from './match.js'
 import { startOffline } from './offline.js'
 import { load } from './blood-ui/render.js'
 import { createProblems } from './problems.js'
+import { watchSound } from './devices.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -239,6 +240,19 @@ function inform(text) {
     drawNotice()
   }, 15_000))
 }
+// What is wrong with the devices, one sentence for each `part`. An empty one takes it back.
+const troubles = new Map()
+function trouble(part, text, passing = false) {
+  takeBack(troubles.get(part))
+  troubles.set(part, text)
+  if (text) (passing ? inform : show)(text)
+}
+function takeBack(text) {
+  if (!lines.delete(text)) return
+  clearTimeout(brief.get(text))
+  brief.delete(text)
+  drawNotice()
+}
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
   notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
@@ -332,6 +346,7 @@ const audio = createAudio({
     sendHostState()
   },
   onEngineError: error => problems.notice('engine', error),
+  onRenew: renewed,
 })
 const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
 
@@ -479,6 +494,7 @@ const livePlay = createLivePlay({
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
   },
+  onGone: (names) => trouble('keyboard', names.length ? `${names.join(' and ')} was disconnected. Plug it in again to go on playing.` : '', true),
   onDevices(names) {
     lend(ui.exports, [new TextEncoder().encode(names.map((name) => name.replaceAll('\n', ' ')).join('\n'))], (...slice) => ui.exports.app_live_midi(ui.handle, ...slice))
     ui.wake()
@@ -491,6 +507,7 @@ const output = createOutput({
   settings,
   onChange: sendOutputs,
   report: show,
+  missing: (text) => trouble('output', text),
 })
 // Set when the app closes with the page. Browsers report the page as hidden once more after that.
 let pageClosed = false
@@ -511,7 +528,35 @@ addEventListener('pagehide', (event) => {
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
 })
-navigator.mediaDevices?.addEventListener('devicechange', () => problems.playing(false))
+navigator.mediaDevices?.addEventListener('devicechange', () => {
+  problems.playing(false)
+  audio.resume()
+  settle(reopenInput())
+})
+watchSound({
+  context: () => audio.opened(),
+  active: () => songPlaying || !!take,
+  onQuiet() {
+    // This is said here, in one sentence and without a dialog.
+    problems.playing(false)
+    trouble('sound', 'The sound stands still. Bloodline is waiting for the audio device. If it stays silent, click the page.')
+    // The playhead waits too. A take ends only if it goes on like this.
+    if (!take) ui?.exports.app_transport(ui.handle, songPosition, false)
+    ui?.wake()
+  },
+  onStuck: () => recorder?.interrupt('Recording stopped because the audio device stopped.'),
+  renew: audio.renew,
+  onSlept() {
+    livePlay.releaseAll()
+    if (!songPlaying && !take) return
+    trouble('sound', SLEPT, true)
+    recorder?.interrupt('Recording stopped because the computer slept.')
+    audio.stop()
+    ui?.exports.app_transport(ui.handle, songPosition, false)
+    ui?.wake()
+  },
+  onBack: (again) => troubles.get('sound') !== SLEPT && trouble('sound', again ? AGAIN : '', true),
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     problems.playing(false)
@@ -874,6 +919,20 @@ async function resumeMidi() {
   if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
+const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there.'
+const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there.'
+
+/** There is a new output. The recorder belongs to the old one. */
+function renewed() {
+  recorder?.interrupt('Recording stopped because the audio device stopped.')
+  recorder?.close()
+  recorder = null
+  songPlaying = false
+  trouble('sound', AGAIN, true)
+  settle(output.refresh())
+  if (inputWanted) settle(openInput(inputWanted))
+}
+
 function sendOutputs({ state, chosen, names }) {
   if (!ui || appFailed) return
   const { exports, handle } = ui
@@ -966,9 +1025,12 @@ function stretchCalls() {
 }
 
 function useCompanion(companion, list = []) {
+  const had = liveCompanion
   liveCompanion = companion
   pluginTracks.use(companion, list)
   if (!ui) return
+  if (companion) trouble('companion', '')
+  else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
@@ -1215,10 +1277,14 @@ const INPUT = { closed: 0, open: 1, refused: 2 }
 const CHANNELS = [null, 1, 2, 'stereo']
 const INPUT_KEY = 'bloodline.input'
 let recorder = null
+let lastProblem = ''
 let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
+// The channels that the app asked for, and what was said when they went away by themselves.
+let inputWanted = 0
+let inputLost = ''
 let countIn = 4
 let take = null
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
@@ -1256,6 +1322,7 @@ function onLevel(peaks) {
 }
 
 function onRecordingProblem(text, ended, passing) {
+  lastProblem = text
   if (passing) inform(text)
   else show(text)
   if (!ended) return
@@ -1265,11 +1332,17 @@ function onRecordingProblem(text, ended, passing) {
 
 /** Opens the chosen input, or closes it for 0. */
 async function openInput(channels) {
+  inputWanted = channels
+  inputLost = ''
   const mine = ++inputRequest
   if (!channels) return recorder?.close()
   let state = INPUT.refused
   try {
-    recorder ??= createRecorder({ context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput })
+    recorder ??= createRecorder({
+      context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
+      onSolved: takeBack,
+      onLost: () => (inputLost = lastProblem),
+    })
     const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
     inputName = label
     state = INPUT.open
@@ -1286,6 +1359,17 @@ async function openInput(channels) {
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
   inputState(state)
+}
+
+/** Opens the input again that went away by itself, once it is back. */
+async function reopenInput() {
+  const said = inputLost
+  if (!said || take) return
+  const found = (await recorder.inputs()).map((one) => one.id)
+  const { id } = inputSettings()
+  if (inputLost !== said || take || !(id ? found.includes(id) : found.length)) return
+  await openInput(inputWanted)
+  if (recorder?.opened()) takeBack(said)
 }
 
 /** Seconds from playing a sound to having it recorded: measured, or else what the browser says. */
@@ -1357,6 +1441,7 @@ function endTake(id, { offset, pass, takes, take: chosen } = { offset: 0, pass: 
   refreshReload()
   const placed = ui.exports.app_take(ui.handle, id, offset, pass, takes, chosen)
   ui.wake()
+  settle(reopenInput())
   return placed
 }
 
