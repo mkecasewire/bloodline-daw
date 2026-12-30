@@ -1,0 +1,353 @@
+/// Works on a selected range of time in an automation lane: copies it, changes it and puts shapes into it.
+///
+/// Everything counts in height, the place between the lowest and the highest value, as dragging does. That way a curve also
+/// fits a lane with another unit.
+namespace app;
+
+// How much one press makes a range larger, or smaller.
+priv const GROW: f64 = 1.25
+priv const SINE_POINTS: u64 = 16
+priv const STAIRS: u64 = 8
+// Pieces of a line on a scale that bends it, before thinning.
+priv const BENT_POINTS: u64 = 16
+priv const RANGE_W: f64 = 170.0
+/// The lengths of a shape to choose from, in steps of the grid. 0 is the whole range.
+pub const ROUNDS: [u32; 6] = [0, 1, 2, 4, 8, 16]
+
+@derive(Copy, Eq)
+pub enum LaneShape { RampUp, RampDown, Sine, Triangle, Steps }
+
+/// The shapes with their names, in the order of the keys from 1 on.
+pub const LANE_SHAPES: [(str, LaneShape); 5] = [("Ramp up", .RampUp), ("Ramp down", .RampDown), ("Sine", .Sine), ("Triangle", .Triangle), ("Steps", .Steps)]
+
+@derive(Copy, Eq)
+pub enum RangeAct { Copy, Cut, Paste, Duplicate, Larger, Smaller, Flip, Reverse, Shape { shape: LaneShape } }
+
+/// A copied range: what it was copied from, and its points from beat 0 on, with one at both ends.
+pub struct LaneCopy {
+    knob: LaneKnob
+    points: Vec<session.Point>
+}
+
+/// Whether time is selected, or several points.
+pub fn AutoLane.has_part(l: AutoLane) -> bool { l.span.is_some() || l.chosen_count > 1 }
+
+// The selected time, or that between the first and the last of several selected points.
+fn AutoLane.part(l: AutoLane) -> Option<(f64, f64)> {
+    if l.span.is_some() { return l.span }
+    let mine = l.chosen()
+    if mine.len() < 2 || mine[mine.len() - 1].beat - mine[0].beat < SAME { return .None }
+    .Some((mine[0].beat, mine[mine.len() - 1].beat))
+}
+
+/// The curve between two beats, with a point at both.
+pub fn AutoLane.stretch(l: AutoLane, xs: [session.Point], from: f64, to: f64) -> Vec<session.Point> {
+    let (a, b) = if xs.len == 0 { (l.base, l.base) } else { (l.knob.settle(curve_at(xs, from, true)), l.knob.settle(curve_at(xs, to, false))) }
+    let out: Vec<session.Point> = [session.Point { beat: from, value: a }]
+    for p in xs { if p.beat > from + SAME && p.beat < to - SAME { out.push(p) } }
+    out.push(session.Point { beat: to, value: b })
+    out
+}
+
+// Puts a curve over what is there and selects it.
+priv fn AutoLane.put(mut l: AutoLane, xs: [session.Point]) {
+    let (list, first) = spliced(l.knob, l.list, xs, l.base)
+    l.list = list
+    l.span = .Some((xs[0].beat, xs[xs.len - 1].beat))
+    l.pick_run(first, xs.len)
+}
+
+// The same from a beat on. What would lie after the end of the timeline is left out.
+priv fn AutoLane.put_at(mut l: AutoLane, xs: [session.Point], at: f64) {
+    let by = at - xs[0].beat
+    if session.MAX_BEATS - at < SAME { l.notice = "There is no room at the end of the timeline."; return }
+    let part = [session.Point { beat: p.beat + by, value: p.value } for p in xs]
+    if part[part.len() - 1].beat > session.MAX_BEATS { part = l.stretch(part, at, session.MAX_BEATS) }
+    l.put(part)
+}
+
+/// Removes the points in the selected time. The curve beside it keeps its course, and between its ends it runs straight.
+pub fn AutoLane.clear_part(mut l: AutoLane, from: f64, to: f64) {
+    let xs = l.list.clone()
+    l.pick_none()
+    if !xs.view_of().any({ p => p.beat >= from - SAME && p.beat <= to + SAME }) { return }
+    let out = [p for p in xs if p.beat < from - SAME]
+    let after = [p for p in xs if p.beat > to + SAME]
+    if !out.is_empty() || !after.is_empty() {
+        let ends: Vec<session.Point> = []
+        if from > 0.0 { ends.push(session.Point { beat: from, value: l.knob.settle(curve_at(xs, from, false)) }) }
+        if to < session.MAX_BEATS { ends.push(session.Point { beat: to, value: l.knob.settle(curve_at(xs, to, true)) }) }
+        for i in 0..ends.len() {
+            let next: Option<session.Point> = if i + 1 < ends.len() { .Some(ends[i + 1]) } else if after.is_empty() { .None } else { .Some(after[0]) }
+            if xs.contains(ends[i]) || !is_idle(out, ends[i], next) { out.push(ends[i]) }
+        }
+        for p in after { out.push(p) }
+    }
+    l.list = out
+    l.picked = Vec.filled(l.list.len(), false)
+}
+
+// Whether the curve is the same without a point after `before`.
+priv fn is_idle(before: [session.Point], x: session.Point, next: Option<session.Point>) -> bool {
+    if before.len == 0 { return next is .Some(b) && b.value == x.value }
+    let a = before[before.len - 1]
+    let .Some(b) = next else { return a.value == x.value }
+    std.f64.abs(a.value + (b.value - a.value) * (x.beat - a.beat) / (b.beat - a.beat) - x.value) < SAME
+}
+
+/// Does something with the selected range. The caller stores the new points.
+pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
+    let part = l.part()
+    if act is .Paste {
+        let .Some(kept) = l.kept.clone() else { l.notice = "Copy a range of an automation lane first."; return }
+        let (from, to) = (kept.knob.param(), l.knob.param())
+        let xs = if kept.knob == l.knob { kept.points.clone() }
+            else { [session.Point { beat: p.beat, value: l.knob.value(to, kept.knob.up(from, p.value)) } for p in kept.points] }
+        l.put_at(xs, if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
+        return
+    }
+    let .Some(s) = part else { l.notice = "Hold Shift and drag in the lane to select time first."; return }
+    let xs = l.stretch(l.list, s.0, s.1)
+    match act {
+        .Copy | .Cut => {
+            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, value: p.value } for p in xs] })
+            if act is .Cut { l.clear_part(s.0, s.1) } else { l.notice = "Copied. Ctrl+V pastes it at the selection or the playhead, in any lane." }
+        }
+        .Duplicate => l.put_at(xs, s.1)
+        .Larger | .Smaller => l.scaled(xs, act is .Larger)
+        .Flip => {
+            let p = l.knob.param()
+            let (low, high) = l.reach(xs)
+            l.put([session.Point { beat: x.beat, value: l.knob.value(p, low + high - l.knob.up(p, x.value)) } for x in xs])
+        }
+        .Reverse => l.put([session.Point { beat: if i == 0 { s.0 } else if i + 1 == xs.len() { s.1 } else { s.0 + s.1 - xs[xs.len() - 1 - i].beat }, value: xs[xs.len() - 1 - i].value } for i in 0..xs.len()])
+        .Shape { shape } => l.shaped(shape, xs)
+        .Paste => ()
+    }
+}
+
+// The lowest and the highest place of these points.
+priv fn AutoLane.reach(l: AutoLane, xs: [session.Point]) -> (f64, f64) {
+    let p = l.knob.param()
+    let (low, high) = (1.0f64, 0.0f64)
+    for x in xs {
+        let up = l.knob.up(p, x.value)
+        low = std.f64.min(low, up)
+        high = std.f64.max(high, up)
+    }
+    (low, high)
+}
+
+// Stretches a range away from its middle, as far as it stays in the lane, or presses it together.
+priv fn AutoLane.scaled(mut l: AutoLane, xs: [session.Point], larger: bool) {
+    let p = l.knob.param()
+    let (low, high) = l.reach(xs)
+    let (middle, half) = ((low + high) / 2.0, (high - low) / 2.0)
+    if half < SAME { l.notice = "The curve is flat here, so it cannot be made larger or smaller."; return }
+    // A choice moves by a whole one at least.
+    let step: f64 = if p is .Some(x) && x.whole { 1.0 / (x.max - x.min) } else { 0.0 }
+    let by = if larger { std.f64.min(std.f64.max(GROW, (half + step) / half), std.f64.min(middle, 1.0 - middle) / half) }
+        else { std.f64.max(0.0, std.f64.min(1.0 / GROW, (half - step) / half)) }
+    if larger && by < 1.0 + SAME { l.notice = "This part reaches the edge of the lane already."; return }
+    l.put([session.Point { beat: x.beat, value: l.knob.value(p, middle + (l.knob.up(p, x.value) - middle) * by) } for x in xs])
+}
+
+// Shapes
+
+// How long one round of a shape is in a range, in beats.
+priv fn AutoLane.round_beats(l: AutoLane, from: f64, to: f64, steps: u32) -> f64 {
+    if steps == 0 { return to - from }
+    let step = l.lines.step(from)
+    if step > 0.0 { step } else { 0.25 } * steps.to_f64()
+}
+
+// Fills the range with rounds of a shape. The last one ends with the range.
+priv fn AutoLane.shaped(mut l: AutoLane, shape: LaneShape, xs: [session.Point]) {
+    let (low, high) = l.reach(xs)
+    if high - low < 0.000001 {
+        // A flat range says only where one end is; the other is the far end of the lane.
+        if low < 0.499 { high = 1.0 } else if low > 0.501 { low = 0.0 } else { low = 0.0; high = 1.0 }
+    }
+    let (from, to) = (xs[0].beat, xs[xs.len - 1].beat)
+    let long = l.round_beats(from, to, l.round)
+    let one = l.one_round(shape, low, high)
+    let count = std.f64.ceil((to - from) / long - 0.000001)
+    if count * one.len().to_f64() + l.list.len().to_f64() > session.MAX_POINTS.to_f64() {
+        l.notice = "That would take more points than a project holds. Choose a longer shape or less time."
+        return
+    }
+    let whole = count.to_u64()
+    // The last round has the room that is left.
+    let rest = (to - from) / long - (count - 1.0)
+    let last = l.stretch(one, 0.0, std.f64.min(1.0, rest))
+    let out: Vec<session.Point> = []
+    for k in 0..whole {
+        let start = from + k.to_f64() * long
+        let mine = if k + 1 == whole { last.view_of() } else { one.view_of() }
+        for i in 0..mine.len {
+            let end = if k + 1 == whole { to } else { from + (k + 1).to_f64() * long }
+            let x = session.Point { beat: if mine[i].beat == mine[mine.len - 1].beat { end } else { start + mine[i].beat * long }, value: mine[i].value }
+            // Rounds that meet at one value need one point there.
+            if !out.is_empty() && out[out.len() - 1] == x { continue }
+            out.push(x)
+        }
+    }
+    l.put(out)
+}
+
+// One round from beat 0 to 1, between two places in the lane.
+priv fn AutoLane.one_round(l: AutoLane, shape: LaneShape, low: f64, high: f64) -> Vec<session.Point> {
+    let p = l.knob.param()
+    match shape {
+        .RampUp => l.ramp(low, high)
+        .RampDown => l.ramp(high, low)
+        .Triangle => {
+            let out = [session.Point { beat: x.beat / 2.0, value: x.value } for x in l.ramp(low, high)]
+            for x in l.ramp(high, low) { if x.beat > 0.0 { out.push(session.Point { beat: 0.5 + x.beat / 2.0, value: x.value }) } }
+            out
+        }
+        .Sine => {
+            let (middle, half) = ((low + high) / 2.0, (high - low) / 2.0)
+            [session.Point {
+                beat: i.to_f64() / SINE_POINTS.to_f64()
+                // Rounded, because the sine of half a round is not quite 0.
+                value: l.knob.value(p, middle + half * std.f64.round(std.f64.sin(2.0 * std.f64.PI * i.to_f64() / SINE_POINTS.to_f64()) * 1000000000.0) / 1000000000.0)
+            } for i in 0..SINE_POINTS + 1]
+        }
+        .Steps => {
+            let out: Vec<session.Point> = []
+            for i in 0..STAIRS {
+                let value = l.knob.value(p, low + (high - low) * i.to_f64() / (STAIRS - 1).to_f64())
+                out.push(session.Point { beat: i.to_f64() / STAIRS.to_f64(), value })
+                out.push(session.Point { beat: (i + 1).to_f64() / STAIRS.to_f64(), value })
+            }
+            out
+        }
+    }
+}
+
+// A line that is straight in the lane, also on a scale in decibels or octaves.
+priv fn AutoLane.ramp(l: AutoLane, from: f64, to: f64) -> Vec<session.Point> {
+    let p = l.knob.param()
+    let n: u64 = if l.knob.straight(p) || (p is .Some(x) && x.whole) { 1 } else { BENT_POINTS }
+    l.thinned([session.Point { beat: i.to_f64() / n.to_f64(), value: l.knob.value(p, from + (to - from) * i.to_f64() / n.to_f64()) } for i in 0..n + 1])
+}
+
+// Selecting by key
+
+/// Moves the end of the selected time by a step of the grid. Without one it begins at the selected point or the playhead.
+pub fn AutoLane.extend(mut l: AutoLane, later: bool) {
+    let at = if l.lead() is .Some(ix) { l.list[ix].beat } else { l.lines.near(std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS)) }
+    let (fixed, free) = if l.span is .Some(s) { if l.backwards { (s.1, s.0) } else { s } } else { (at, at) }
+    let step = l.lines.step(free)
+    let to = if step <= 0.0 { free + if later { 0.25 } else { -0.25 } } else if later { l.lines.after(free + 0.001) } else { l.lines.before(free - 0.001) }
+    to = std.f64.clamp(to, 0.0, session.MAX_BEATS)
+    l.pick_none()
+    if std.f64.abs(to - fixed) < SAME { return }
+    l.backwards = to < fixed
+    let (from, end) = (std.f64.min(fixed, to), std.f64.max(fixed, to))
+    l.span = .Some((from, end))
+    l.picked = [p.beat >= from - SAME && p.beat <= end + SAME for p in l.list]
+}
+
+/// The keys of the lane that need a range, and those that make one.
+pub fn range_keys(mut v: ui.View<Msg>, l: AutoLane) {
+    let (plain, ctrl, shift) = (ui.Mods {}, ui.Mods { cmd: true }, ui.Mods { shift: true })
+    v.on_key(.Left, shift, l.ask(.Extend { later: false }))
+    v.on_key(.Right, shift, l.ask(.Extend { later: true }))
+    if l.can_paste { v.on_key(.Char { ch: 'v' }, ctrl, l.ask(.Range { act: .Paste })) }
+    if !l.has_part() { return }
+    v.on_key(.Char { ch: 'c' }, ctrl, l.ask(.Range { act: .Copy }))
+    v.on_key(.Char { ch: 'x' }, ctrl, l.ask(.Range { act: .Cut }))
+    v.on_key(.Char { ch: 'd' }, ctrl, l.ask(.Range { act: .Duplicate }))
+    v.on_key(.Up, ui.Mods { opt: true }, l.ask(.Range { act: .Larger }))
+    v.on_key(.Down, ui.Mods { opt: true }, l.ask(.Range { act: .Smaller }))
+    v.on_key(.Char { ch: 'f' }, plain, l.ask(.Range { act: .Flip }))
+    v.on_key(.Char { ch: 'b' }, plain, l.ask(.Range { act: .Reverse }))
+    // 49 is the digit 1.
+    for i in 0..LANE_SHAPES.len { v.on_key(.Char { ch: 49 + i.to_u32() }, plain, l.ask(.Range { act: .Shape { shape: LANE_SHAPES[i].1 } })) }
+    v.on_key(.F { n: 10 }, shift, l.ask(.RangeMenu))
+    v.on_key(.Char { ch: 63285 }, plain, l.ask(.RangeMenu))
+}
+
+/// Draws the menu of the selected range: what to do with it, and the shapes with their length.
+pub fn draw_range_menu(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: f64) {
+    let (from, to) = l.part() ?? (0.0, 1.0)
+    lane_popup(mut v, l, x, y, w, h, 2.0 * RANGE_W, 6 + ROUNDS.len) { mut v =>
+        v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("edit", ui.Box { w: px(RANGE_W) }) { mut v =>
+                item(mut v, "copy", "Copy", RANGE_W, false, l.ask(.Range { act: .Copy }))
+                item(mut v, "cut", "Cut", RANGE_W, false, l.ask(.Range { act: .Cut }))
+                if l.can_paste { item(mut v, "paste", "Paste", RANGE_W, false, l.ask(.Range { act: .Paste })) }
+                item(mut v, "duplicate", "Duplicate", RANGE_W, false, l.ask(.Range { act: .Duplicate }))
+                item(mut v, "delete", "Delete", RANGE_W, false, l.ask(.Delete))
+                item(mut v, "larger", "Larger", RANGE_W, false, l.ask(.Range { act: .Larger }))
+                item(mut v, "smaller", "Smaller", RANGE_W, false, l.ask(.Range { act: .Smaller }))
+                item(mut v, "flip", "Turn upside down", RANGE_W, false, l.ask(.Range { act: .Flip }))
+                item(mut v, "reverse", "Turn backwards", RANGE_W, false, l.ask(.Range { act: .Reverse }))
+            }
+            v.col("shapes", ui.Box { w: px(RANGE_W) }) { mut v =>
+                for (name, shape) in LANE_SHAPES { item(mut v, name, name, RANGE_W, false, l.ask(.Range { act: .Shape { shape } })) }
+                v.stack("title", ui.Box { w: px(RANGE_W), h: px(ITEM_H) }) { mut v =>
+                    write(mut v, "Length of a shape", 9.0, 5.0, RANGE_W - 12.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                }
+                for steps in ROUNDS {
+                    v.col_ix(steps.to_u64(), ui.Box { h: px(ITEM_H) }) { mut v =>
+                        let beats = l.round_beats(from, to, steps)
+                        item(mut v, "item", if steps == 0 { "Whole range" } else { "${short_number(beats, 3)} ${if beats == 1.0 { "beat" } else { "beats" }}" }, RANGE_W, l.round == steps, l.ask(.Round { steps }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// From the command search
+
+/// Sends a message to the lane that has time selected, or else to the one used last.
+pub fn Model.on_lane_range(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let .Some(id) = m.range_lane() else { return cmds }
+    m.on_auto(id, move msg, move cmds)
+}
+
+/// The lane that a command for a range works on.
+pub fn Model.range_lane(m: Model) -> Option<u32> {
+    let last: Option<u32> = .None
+    if m.notes is .Some(n) && n.roll.on_curve() {
+        if n.roll.curve.has_part() { return .Some(NOTE_LANE) }
+        if m.autos.last == .Some(NOTE_LANE) { last = .Some(NOTE_LANE) }
+    }
+    for o in m.autos.open {
+        if !m.autos.visible(o) { continue }
+        if o.auto.has_part() { return .Some(o.auto.id) }
+        if m.autos.last == .Some(o.auto.id) { last = .Some(o.auto.id) }
+    }
+    last
+}
+
+/// Whether a lane in view has a range.
+pub fn Model.range_part(m: Model) -> bool {
+    if m.notes is .Some(n) && n.roll.on_curve() && n.roll.curve.has_part() { return true }
+    m.autos.open.view_of().any({ o => m.autos.visible(o) && o.auto.has_part() })
+}
+
+/// The commands for ranges of automation.
+pub fn range_commands() -> Vec<Command> {
+    let out: Vec<Command> = []
+    for (name, act) in [("Copy", RangeAct.Copy), ("Cut", .Cut), ("Paste", .Paste), ("Duplicate", .Duplicate), ("Larger", .Larger), ("Smaller", .Smaller), ("Turn upside down", .Flip), ("Turn backwards", .Reverse)] {
+        out.push(Command { name: "Automation: $name", msg: .LaneRange { msg: .Range { act } }, needs: if act is .Paste { .AutoLane } else { .AutoRange } })
+    }
+    out.push(Command { name: "Automation: Delete the range", msg: .LaneRange { msg: .Delete }, needs: .AutoRange })
+    out.push(Command { name: "Automation: Move up", msg: .LaneRange { msg: .Shift { up: true, fine: false } }, needs: .AutoRange })
+    out.push(Command { name: "Automation: Move down", msg: .LaneRange { msg: .Shift { up: false, fine: false } }, needs: .AutoRange })
+    out.push(Command { name: "Automation: Select more, later", msg: .LaneRange { msg: .Extend { later: true } }, needs: .AutoLane })
+    out.push(Command { name: "Automation: Select more, earlier", msg: .LaneRange { msg: .Extend { later: false } }, needs: .AutoLane })
+    for (name, shape) in LANE_SHAPES { out.push(Command { name: "Automation shape: $name", msg: .LaneRange { msg: .Range { act: .Shape { shape } } }, needs: .AutoRange }) }
+    for steps in ROUNDS {
+        out.push(Command {
+            name: "Automation shape length: ${if steps == 0 { "Whole range" } else if steps == 1 { "1 grid step" } else { "$steps grid steps" }}"
+            msg: .LaneRange { msg: .Round { steps } }, needs: .AutoRange
+        })
+    }
+    out
+}

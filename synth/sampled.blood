@@ -482,7 +482,7 @@ priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Ar
                     if i < 0 { i += a.cycle * ((-1 - i) / a.cycle + 1) }
                 }
             }
-            window[k] = frame_or_zero(sample, i)
+            window[k] = frame_or_zero(sample, i, false)
         }
         dot(window[0..taps.count], weights)
     }

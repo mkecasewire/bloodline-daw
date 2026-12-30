@@ -29,7 +29,7 @@ std::string failure (const std::string& re, const std::string& why) { return "{\
 
 static const wchar_t* const NAME = L"Bloodline Companion";
 static const UINT CHANGED = WM_APP + 1;
-static HWND window, message, code, forget;
+static HWND window, message, code, sets, forget;
 static HFONT plain, large;
 static bool log_codes;
 
@@ -42,11 +42,13 @@ static void place () {
 	}
 	SendMessageW (message, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
 	SendMessageW (forget, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
+	SendMessageW (sets, WM_SETFONT, reinterpret_cast<WPARAM> (plain), TRUE);
 	SendMessageW (code, WM_SETFONT, reinterpret_cast<WPARAM> (large), TRUE);
 	MoveWindow (message, s (20), s (16), s (340), s (64), TRUE);
 	MoveWindow (code, s (20), s (84), s (340), s (52), TRUE);
-	MoveWindow (forget, s (20), s (148), s (190), s (32), TRUE);
-	RECT size {0, 0, s (380), s (196)};
+	MoveWindow (sets, s (20), s (142), s (340), s (24), TRUE);
+	MoveWindow (forget, s (20), s (178), s (190), s (32), TRUE);
+	RECT size {0, 0, s (380), s (226)};
 	AdjustWindowRectExForDpi (&size, static_cast<DWORD> (GetWindowLongPtrW (window, GWL_STYLE)), FALSE, 0, dpi);
 	SetWindowPos (window, nullptr, 0, 0, size.right - size.left, size.bottom - size.top, SWP_NOMOVE | SWP_NOZORDER);
 }
@@ -67,12 +69,24 @@ static void refresh () {
 		if (log_codes && !now.code.empty ()) { printf ("code %s\n", now.code.c_str ()); fflush (stdout); }
 		shown = now.code;
 	}
+	SendMessageW (sets, BM_SETCHECK, now.sets ? BST_CHECKED : BST_UNCHECKED, 0);
+	static bool asking;
+	if (now.asks_for_sets && !asking) {
+		// Messages go on while the question is open, so this function runs again.
+		asking = true;
+		answer_sets (MessageBoxW (window, L"Bloodline wants to look for Ableton Live sets on all drives of this computer.\n\n"
+			L"The page in your browser can then see the names of all your sets and read them. Nothing is changed. "
+			L"You can switch this off again in the companion's window.\n\nAllow this?", NAME, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES);
+		asking = false;
+		refresh ();
+	}
 }
 
 static LRESULT CALLBACK on_message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
 	switch (kind) {
 		case CHANGED: refresh (); return 0;
 		case WM_COMMAND:
+			if (reinterpret_cast<HWND> (second) == sets) { answer_sets (SendMessageW (sets, BM_GETCHECK, 0, 0) == BST_CHECKED); refresh (); }
 			if (reinterpret_cast<HWND> (second) == forget &&
 				MessageBoxW (hwnd, L"Disconnect every browser page? Each one then needs a new code to use your plugins.", NAME, MB_OKCANCEL | MB_ICONQUESTION) == IDOK) forget_pages ();
 			return 0;
@@ -109,6 +123,7 @@ static int run_companion () {
 	window = CreateWindowW (NAME, NAME, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT, 400, 240, nullptr, nullptr, kind.hInstance, nullptr);
 	message = CreateWindowW (L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	code = CreateWindowW (L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
+	sets = CreateWindowW (L"BUTTON", L"Let Bloodline find Ableton Live sets on all drives", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	forget = CreateWindowW (L"BUTTON", L"Disconnect all pages\u2026", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 0, 0, window, nullptr, kind.hInstance, nullptr);
 	place ();
 

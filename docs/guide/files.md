@@ -71,7 +71,7 @@ Check the status line for anything left out.
 
 ## Import from Ableton Live
 
-Choose **Import from Ableton…** for a Live set (`.als`). It brings in the arrangement, the
+Choose **Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the
 Session View, note clips, automation, your VST3 plugins and the closest effects and instruments.
 [From Ableton Live](ableton.md) explains the steps and what stays behind.
 
