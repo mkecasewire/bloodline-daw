@@ -203,8 +203,14 @@ pub fn preset_count(kind: u32) -> u32 {
         MULTIBAND => MULTIBAND_PRESET_COUNT
         VOCODER => VOCODER_SOUNDS.len().to_u32()
         FILTER => FILTER_SOUNDS.len().to_u32()
+        SPACE => SPACE_SOUNDS.len().to_u32()
+        SHIFTER => SHIFTER_SOUNDS.len().to_u32()
         TREMOLO => TREMOLO_SOUNDS.len().to_u32()
         ROTARY => ROTARY_SOUNDS.len().to_u32()
+        DRUM_BUS => DRUM_BUS_SOUNDS.len().to_u32()
+        GRAINS => GRAINS_SOUNDS.len().to_u32()
+        DISTORTION => DISTORTION_SOUNDS.len().to_u32()
+        CLIPPER => CLIPPER_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
         FM => FM_PRESETS.len().to_u32() + FM_NEW
         WAVETABLE => WT_PRESET_COUNT
@@ -238,12 +244,36 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         let p = FILTER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
+    if kind == SPACE {
+        let p = SPACE_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == SHIFTER {
+        let p = SHIFTER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == TREMOLO {
         let p = TREMOLO_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == ROTARY {
         let p = ROTARY_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == DRUM_BUS {
+        let p = DRUM_BUS_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == GRAINS {
+        let p = GRAINS_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == DISTORTION {
+        let p = DISTORTION_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == CLIPPER {
+        let p = CLIPPER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {

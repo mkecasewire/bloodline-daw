@@ -89,6 +89,34 @@ is in the way, or you are editing a launcher clip, Step by step stops and tells 
 Each step counts as one undo step (**Ctrl+Z**). Step by step ends when you turn it off, start
 playback, or close the editor.
 
+## Change a drum clip as steps
+
+Open the notes of a clip on a track with a drum machine or a sampled drum kit, and click **Steps** at the top of the
+editor. Each row is a pad and each square a step. **Notes** goes back. Both show the same notes, so you can change
+between them at any time. In the launcher, you can do this while the clip plays.
+
+- Click a square to set a hit and drag up or down for its strength. Right-click clears it. A click on a step that is set
+  only chooses it.
+- The panel on the left changes the chosen step: **Strength**, **Chance**, **Timing** (earlier or later) and **Hits**, which makes
+  a roll of 2, 3, 4 or 6. Each hit of a roll plays by chance on its own.
+- A hit between two steps is a narrower mark in its place. It stays there until you change that step. If the clip swings, a new hit
+  on an off-beat step swings along.
+- **Length** makes a row shorter than the clip. It then repeats to the end of the clip, against the other rows, and a change
+  of one step changes every round. **As long as the clip** brings the whole row back. Bloodline writes the repeats out as notes
+  and remembers the length only while you edit this clip.
+- **Another version** makes a new rhythm for the chosen row. **Fill the last bar** puts snare and toms on the last two beats
+  and keeps the kick. Click again for another one.
+
+With the keyboard, the arrows choose a step and **Enter** sets or clears it. **Ctrl+Left** and **Ctrl+Right** go a bar on.
+
+| Keys | What they change |
+| --- | --- |
+| **Ctrl+Up**, **Ctrl+Down** | strength |
+| **Shift+Up**, **Shift+Down** | chance |
+| **Shift+Left**, **Shift+Right** | timing |
+| **1**, **2**, **3**, **4**, **6** | hits |
+| **Delete** | clears the step |
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to
