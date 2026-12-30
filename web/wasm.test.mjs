@@ -183,6 +183,22 @@ test('an export holds the echoes after the last clip, cuts the silence and equal
   assert.equal((await renderMix(load(), quiet, RATE)).frames, RATE)
 })
 
+test('an export with delayed effects starts on the first frame, like one without', async () => {
+  const engine = new Engine(module, RATE)
+  const wave = Float32Array.from({ length: RATE / 2 }, (_, i) => Math.sin(i / 5) / 8)
+  engine.begin(1, 1, wave.length)
+  engine.write(1, 0, [wave])
+  const words = plan(clip(1, 0, 0.5))
+  const dry = await renderMix(engine, words, RATE)
+  // Two limiters on the main track: ceiling and release.
+  const wet = await renderMix(engine, withDevices(words, [[5, 1, 0, 5], [6, 1, 0, 5]], [[0, 100], [0, 100]]), RATE)
+  assert.ok(engine.x.bl_latency(engine.handle) > 0)
+  assert.equal(wet.frames, dry.frames)
+  const [a, b] = [dry, wet].map(({ blocks }) => blocks.flatMap(([left]) => [...left]))
+  assert.equal(b.length, wet.frames)
+  assert.ok(a.every((value, i) => Math.abs(value - b[i]) < 1e-6))
+})
+
 test('a mix is scaled only when it would clip', async () => {
   for (const [level, peak, highest] of [
     [2, 2, 1],
