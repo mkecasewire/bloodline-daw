@@ -903,8 +903,12 @@ function buildStrokeBuckets(data, count, clipCount, part) {
   return { order, baseFirst, ovFirst }
 }
 
+// Bloodline: text lies between the shapes on this page. With WebGPU that means uploading every shape and copying the
+// whole page to the text canvas for each layer of text, up to eight times a frame, even when only the playhead moved.
+const USE_WEBGPU = false
+
 export async function renderer(back, fail, overlay = null) {
-  if (typeof navigator !== 'undefined' && navigator.gpu) {
+  if (USE_WEBGPU && typeof navigator !== 'undefined' && navigator.gpu) {
     let device = null
     let destroyed = false
     try {

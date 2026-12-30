@@ -20,6 +20,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
+| `render.js` | always Canvas 2D, never WebGPU (`USE_WEBGPU`) | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
 | `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds | the playhead and meters move all the time, the waveforms do not |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
