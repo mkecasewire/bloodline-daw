@@ -44,6 +44,9 @@ pub struct GridTrack {
     pub level: str = ""
     pub mute: bool = false
     pub solo: bool = false
+    /// The side of the crossfader that fades it, and whether that is its own.
+    pub side: Option<session.Side> = .None
+    pub own_side: bool = true
     pub meter: f64 = 0.0
 }
 
@@ -74,7 +77,7 @@ pub struct GridCell {
 @derive(Copy, Eq)
 pub enum GridAction {
     None, Select, Launch, LaunchRow, Stop, Back, StopAll, BackAll, Cancel, Details, Rename,
-    Move, Copy, Paste, Clear, Menu, AddRow, Mute, Solo, InsertStop, CloseDetails, Transport,
+    Move, Copy, Paste, Clear, Menu, AddRow, Mute, Solo, Side, InsertStop, CloseDetails, Transport,
     RenameRow, RenameTrack, Record, SelectRow, SelectTrack, DropFile, DropClip
 }
 
@@ -89,7 +92,7 @@ pub enum GridMsg {
 }
 
 @derive(Copy, Eq)
-priv enum GridPart { Header, Row, Body, Handle, Go, RowGo, Back, Stop, BackAll, StopAll, Add, Details, Mute, Solo }
+priv enum GridPart { Header, Row, Body, Handle, Go, RowGo, Back, Stop, BackAll, StopAll, Add, Details, Mute, Solo, Side }
 
 @derive(Copy, Eq)
 priv struct GridHit { part: GridPart, pos: GridPos }
@@ -219,8 +222,7 @@ pub fn Grid.hit(g: Grid, x: f64, y: f64) -> Option<GridHit> {
         else { part = if local < 68.0 { .Back } else { .Stop } }
     } else if y >= g.h - GRID_BOTTOM {
         if left { part = if local < 72.0 { .Add } else { .Details } }
-        else if local < 48.0 { return .None }
-        else { part = if local < 92.0 { .Mute } else { .Solo } }
+        else { part = if local < 48.0 { .Side } else if local < 92.0 { .Mute } else { .Solo } }
     } else {
         if y - GRID_TOP >= g.visible_rows().to_f64() * g.row_h() { return .None }
         pos.row = g.first_row + ((y - GRID_TOP) / g.row_h()).to_u64()
@@ -271,6 +273,7 @@ priv fn Grid.tap(mut g: Grid, hit: GridHit, twice: bool) {
         .BackAll => g.emit(.BackAll, p)
         .Mute => g.emit(.Mute, p)
         .Solo => g.emit(.Solo, p)
+        .Side => g.emit(.Side, p)
         .Add => g.emit(.AddRow, p)
         .Details => if g.valid(p) { g.emit(.Details, p) }
     }
@@ -370,7 +373,7 @@ pub fn on_grid(mut g: Grid, move msg: GridMsg, move cmds: ui.Cmds<GridMsg>) -> u
 
 // The web surface exposes each button as a tab stop. Keep a single virtual cursor and describe
 // its controls by name. The description changes on acknowledgement, never with the progress bar.
-priv fn Grid.label(g: Grid) -> str {
+fn Grid.label(g: Grid) -> str {
     let p = g.cursor
     if !g.valid(p) { return "Clip launcher. Add row. All back. Stop grid." }
     let row = g.rows[p.row].name
@@ -390,8 +393,9 @@ priv fn Grid.label(g: Grid) -> str {
     let sound = if track.state == .Next { "Next ${track.target}" } else { grid_source_text(track.state) }
     let mute = if track.mute { " Muted." } else { "" }
     let solo = if track.solo { " Solo." } else { "" }
+    let side = if track.side is .Some(x) { " Side ${side_name(x)} of the crossfader." } else { "" }
     let move_hint = if g.touch && g.selected == .Some(p) && cell.kind != .Empty { " Move $name." } else { "" }
-    "Clip launcher. $row, ${track.name}, $sound. $name$state$coming.$follows$leads$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo"
+    "Clip launcher. $row, ${track.name}, $sound. $name$state$coming.$follows$leads$play$move_hint Shift L launches $row. X stops ${track.name}. B returns ${track.name} to Song.$mute$solo$side"
 }
 
 /// Draw just the grid area. The caller owns the surrounding workbench and handles requests.
@@ -538,10 +542,12 @@ priv fn grid_strip(mut v: ui.View<GridMsg>, t: GridTrack, x: f64, bottom: f64) {
     grid_face(mut v, x + w / 2.0, GRID_TOP - 44.0, w / 2.0, 44.0, "Stop", .Plain)
 
     grid_block(mut v, x + w - 1.0, bottom, 1.0, GRID_BOTTOM, rgb(RULE))
-    grid_write(mut v, t.level, x + 2.0, bottom + 8.0, 46.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
-    grid_block(mut v, x + 5.0, bottom + 26.0, 40.0, 6.0, rgb(METER))
+    // The button of the crossfader is as large as the others, though the level and the meter lie on its lower part.
+    grid_face(mut v, x + 3.0, bottom, 45.0, 22.0, if t.side is .Some(s) { side_name(s) } else { "AB" }, if t.side.is_some() && t.own_side { .On } else { .Plain })
+    grid_write(mut v, t.level, x + 2.0, bottom + 23.0, 46.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
+    grid_block(mut v, x + 5.0, bottom + 37.0, 40.0, 5.0, rgb(METER))
     if t.meter > 0.0 {
-        grid_block(mut v, x + 5.0, bottom + 26.0, std.f64.round(40.0 * std.f64.min(t.meter, 1.0)), 6.0, rgb(METER_LEVEL))
+        grid_block(mut v, x + 5.0, bottom + 37.0, std.f64.round(40.0 * std.f64.min(t.meter, 1.0)), 5.0, rgb(METER_LEVEL))
     }
     grid_face(mut v, x + w - 88.0, bottom, 44.0, GRID_BOTTOM, "M", if t.mute { .Muted } else { .Plain })
     grid_face(mut v, x + w - 44.0, bottom, 44.0, GRID_BOTTOM, "S", if t.solo { .On } else { .Plain })

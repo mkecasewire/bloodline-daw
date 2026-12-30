@@ -76,6 +76,9 @@ test "grid track buttons and global buttons address different sources" {
     assert r.click(108, 50) == .StopAll
     assert r.click(214, 636) == .Mute && r.g.from.col == 0
     assert r.click(258, 636) == .Solo && r.g.from.col == 0
+    assert r.click(170, 636) == .Side && r.click(170, 618) == .Side && r.g.from.col == 0
+    r.g.tracks[0].side = .Some(.B)
+    assert r.g.label().ends_with("Side B of the crossfader.")
 }
 
 test "dragging a grid name moves or copies and replacing an occupied cell asks first" {

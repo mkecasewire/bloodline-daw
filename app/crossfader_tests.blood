@@ -1,0 +1,237 @@
+/// Tests for the crossfader in the mixer, in the launcher, in a performance and from a controller. At 120 bpm a beat is half a
+/// second, and `wait` draws a frame every 16 ms.
+namespace app
+
+priv fn fade_place(r: Rig) -> f64 { r.m.song.project().fader().place }
+
+priv fn side_of(r: Rig, ix: u64) -> str { if r.m.song.project().tracks[ix].side is .Some(x) { side_name(x) } else { "" } }
+
+priv fn fade(mut r: Rig, msg: FadeMsg) {
+    let _ = on(mut r.m, .Crossfader { msg }, ui.Cmds.new<Msg>())
+    r.redraw()
+}
+
+// The mixer with the first track on side A and the second on B.
+priv fn faded_desk() -> Rig {
+    let r = Rig.new()
+    r.key(0, 109.0)
+    r.click_on(0, "Side of A on the crossfader")
+    for _ in 0..2 { r.click_on(0, "Side of B on the crossfader") }
+    r
+}
+
+test "the button of a strip goes from neither to A and B, and the bar shows only while a track has a side" {
+    let r = Rig.new()
+    r.key(0, 109.0)
+    let whole = r.m.desk_end()
+    assert r.controls("Middle").is_empty() && r.m.fade_bar_h() == 0.0
+    for want in ["A", "B", ""] {
+        r.click_on(0, "Side of A on the crossfader")
+        assert side_of(r, 0) == want && r.controls("Middle").is_empty() == want.is_empty()
+        assert r.m.desk_end() == whole - if want.is_empty() { 0.0 } else { FADE_BAR_H }
+    }
+    // It lies above the status bar in every place, and nothing of the mixer below it.
+    r.click_on(0, "Side of A on the crossfader")
+    let (_, y, _, h) = r.control("Crossfader")
+    let (_, my, _, mh) = r.control("Mute A")
+    assert y >= r.m.desk_end() && y + h <= 900.0 - STATUS_H && my + mh <= r.m.desk_end()
+}
+
+test "a track in a group on a side goes with it, and its button says so" {
+    let r = Rig.new()
+    let group = r.m.song.add_group("Bus") ?? 0
+    let a = r.m.song.project().tracks.view_of().find_index({ t => t.name == "A" }) ?? 0
+    let id = r.m.song.project().tracks[a].id
+    assert r.m.song.set_track_group(id, group)
+    r.key(0, 109.0)
+    r.click_on(0, "Side of Bus on the crossfader")
+    assert shown_side(r.m.song.project(), id) == (.Some(.A), false) && shown_side(r.m.song.project(), group) == (.Some(.A), true)
+    r.click_on(0, "Side of A on the crossfader")
+    assert r.m.notice.contains("goes with the group Bus") && r.m.song.track(id) is .Some(t) && t.side.is_none()
+}
+
+test "the fader is dragged, stepped and reset, each as one undo step" {
+    let r = faded_desk()
+    let (x, y, w, h) = r.control("Crossfader")
+    let steps = r.m.song.step_counts().0
+    r.drag(0, (x + w * 0.3, y + h / 2.0), (x + w * 0.75, y + h / 2.0))
+    assert std.f64.abs(fade_place(r) - 0.75) < 0.01 && r.m.song.step_counts().0 == steps + 1
+    r.key(CTRL, 122.0)
+    assert fade_place(r) == 0.5
+    r.m.nudge(.Crossfader, true)
+    assert fade_place(r) == 0.52
+    // It holds on to the middle, and reaches both ends.
+    r.click(0, x + w * 0.51, y + h / 2.0)
+    assert fade_place(r) == 0.5
+    r.drag(0, (x + w * 0.5, y + h / 2.0), (x - 9.0, y + h / 2.0))
+    assert fade_place(r) == 0.0
+    for (name, want) in [("B", 1.0f64), ("Middle", 0.5), ("A", 0.0)] { fade(mut r, .Go { to: want }); assert fade_place(r) == want && r.controls(name).len() > 0 }
+    r.m.set_knob(.Crossfader, reset_value(.Crossfader))
+    assert fade_place(r) == 0.5
+}
+
+test "a button takes the chosen beats, and the way is one undo step" {
+    let r = faded_desk()
+    let steps = r.m.song.step_counts().0
+    fade(mut r, .Beats { beats: 2.0 })
+    fade(mut r, .Go { to: 1.0 })
+    r.wait(30)
+    // Half a second of the whole one.
+    assert r.m.fades() && fade_place(r) == 0.5 && std.f64.abs(r.m.knob(.Crossfader) - 0.75) < 0.03
+    r.wait(34)
+    assert !r.m.fades() && fade_place(r) == 1.0 && r.m.song.step_counts().0 == steps + 1
+    // A hand takes over where it is.
+    fade(mut r, .Go { to: 0.0 })
+    r.wait(15)
+    r.m.nudge(.Crossfader, true)
+    let now = fade_place(r)
+    assert !r.m.fades() && now > 0.6 && now < 0.9
+    // An undo ends the way first, so that nothing comes after it.
+    fade(mut r, .Go { to: 0.0 })
+    r.wait(15)
+    r.key(CTRL, 122.0)
+    r.wait(80)
+    assert !r.m.fades() && fade_place(r) == now
+    r.key(CTRL | SHIFT, 122.0)
+    assert fade_place(r) < now && fade_place(r) > 0.0
+}
+
+test "a way that ends during a drag is kept, and so is the drag" {
+    let r = faded_desk()
+    fade(mut r, .Beats { beats: 1.0 })
+    fade(mut r, .Go { to: 0.0 })
+    let (x, y, w, h) = r.control("A pan")
+    r.press(0, x + w * 0.5, y + h / 2.0)
+    for i in 0..60 { r.move_to(0, x + w * (0.5 + 0.005 * i.to_f64()), y + h / 2.0) }
+    assert r.m.knob(.Crossfader) == 0.0
+    r.lift(0, x + w * 0.8, y + h / 2.0)
+    assert fade_place(r) == 0.0 && r.m.song.project().tracks[0].pan > 0.5
+}
+
+test "with Write a move and a way go into the lane, which then has the say" {
+    let r = faded_desk()
+    r.write_from(1.0)
+    let (x, y, w, h) = r.control("Crossfader")
+    r.press(0, x + w * 0.5, y + h / 2.0)
+    for i in 0..50 { r.move_to(0, x + w * (0.5 - 0.01 * i.to_f64()), y + h / 2.0) }
+    r.lift(0, x, y + h / 2.0)
+    let of = session.crossfader()
+    let .Some(l) = r.m.song.lane(of) else { assert false; return }
+    assert l.value_at(1.0) == 0.5 && l.value_at(30.0) < 0.02 && fade_place(r) == 0.5
+    fade(mut r, .Beats { beats: 1.0 })
+    let from = r.m.playhead()
+    fade(mut r, .Go { to: 1.0 })
+    r.wait(80)
+    r.halt()
+    let .Some(after) = r.m.song.lane(of) else { assert false; return }
+    assert std.f64.abs(after.value_at(from + 0.5) - 0.5) < 0.1 && after.value_at(from + 1.1) == 1.0 && !r.m.fades()
+    // Without Write the lane leads, and says so.
+    r.press_button("Write")
+    fade(mut r, .Go { to: 0.0 })
+    assert !r.m.fades() && r.m.notice.contains("Main / Crossfader follows its automation lane")
+}
+
+test "a performance takes the moves of the crossfader along, with the cells in one step" {
+    let r = performer()
+    assert r.m.song.set_side(track_id(r, 0), .Some(.A)) && r.m.song.set_side(track_id(r, 1), .Some(.B)) && r.m.song.set_crossfader(0.0)
+    r.redraw()
+    r.click_on(0, "Capture")
+    r.m.transport(1.0, true)
+    accept(mut r, 1, row_id(r, 0), 2.0, 4.0)
+    r.m.place(3.0, true)
+    fade(mut r, .Beats { beats: 2.0 })
+    fade(mut r, .Go { to: 1.0 })
+    r.wait(100)
+    // It is not in the song yet, and stays where it went.
+    assert r.m.song.lane(session.crossfader()).is_none() && fade_place(r) == 1.0 && r.m.knob(.Crossfader) == 1.0
+    stop_at(mut r, 12.0)
+    let .Some(l) = r.m.song.lane(session.crossfader()) else { assert false; return }
+    assert l.value_at(5.0) == 0.0 && std.f64.abs(l.value_at(7.0) - 0.5) < 0.06 && l.value_at(9.0) == 1.0
+    assert r.m.notice.contains("clips and the automation of the crossfader") && track_beats(r, 0).contains("4-8")
+    r.key(CTRL, 122.0)
+    assert r.m.song.lane(session.crossfader()).is_none() && !track_beats(r, 0).contains("4-8")
+}
+
+test "a performance with the crossfader alone is added, and a discarded one is forgotten" {
+    let r = performer()
+    assert r.m.song.set_side(track_id(r, 0), .Some(.A))
+    r.redraw()
+    for (keep, from) in [(false, 0.5f64), (true, 1.0)] {
+        r.click_on(0, "Capture")
+        r.m.transport(1.0, true)
+        r.m.set_knob(.Crossfader, 1.0 - from * 0.5)
+        r.wait(60)
+        r.m.set_knob(.Crossfader, 1.0)
+        r.wait(60)
+        if !keep {
+            // Something launched as well makes it ask.
+            accept(mut r, 1, row_id(r, 0), 0.0, 2.0)
+        }
+        stop_at(mut r, 12.0)
+        if !keep { r.click_on(0, "Discard") }
+        assert r.m.song.lane(session.crossfader()).is_some() == keep && r.m.capture.fades.is_empty() && fade_place(r) == 1.0
+        if keep { assert r.m.song.lane(session.crossfader()) is .Some(l) && l.value_at(0.0) == 1.0 && l.value_at(30.0) == 1.0 }
+    }
+}
+
+test "the strip of the launcher has the button, and the grid leaves room for the bar" {
+    let r = stage()
+    let y = BAR_H + r.m.launch.grid.h - 20.0
+    r.click(0, FILES_W + GRID_LEFT + 20.0, y)
+    assert side_of(r, 0) == "A" && r.m.launch.grid.tracks[0].side == .Some(.A) && r.m.fade_bar_h() == FADE_BAR_H
+    // The bar takes its room from the grid.
+    assert r.controls("Middle").len() == 1 && r.control("Crossfader").1 >= BAR_H + r.m.launch.grid.h
+    r.m.launch.grid.cursor = GridPos { row: 0, col: 1 }
+    r.run("Side A, B or neither")
+    assert side_of(r, 1) == "A"
+}
+
+test "commands move it and put the chosen track on a side" {
+    let r = Rig.new()
+    r.m.track = .Some(r.m.song.project().tracks[1].id)
+    r.run("Put track on side B")
+    assert side_of(r, 1) == "B"
+    r.run("Crossfader: To side B")
+    assert fade_place(r) == 1.0
+    r.run("within 4 beats")
+    assert r.m.fade.beats == 4.0
+    r.run("Quick cut")
+    assert r.m.song.project().fader().curve == .Cut
+    r.run("off the crossfader")
+    assert side_of(r, 1) == ""
+}
+
+test "a controller moves it in one undo step, and hears where it is" {
+    let r = faded_desk()
+    let of = session.crossfader()
+    assert controller_key(of) == .Some("crossfader") && r.m.control_snapshot().ends_with("\nX\t0.5")
+    let steps = r.m.song.step_counts().0
+    assert r.m.control_gesture(0, FADE_KIND, 0, 0.0)
+    for x in [0.6f64, 0.8, 7.0] { assert r.m.control_gesture(1, FADE_KIND, 0, x) }
+    assert !r.m.control_gesture(1, FADE_KIND, 0, std.f64.NAN) && r.m.control_gesture(2, FADE_KIND, 0, 0.0)
+    assert fade_place(r) == 1.0 && r.m.song.step_counts().0 == steps + 1 && r.m.control_snapshot().ends_with("\nX\t1.0")
+    // While it is written, it goes into the lane.
+    r.write_from(1.0)
+    assert r.m.control_gesture(0, FADE_KIND, 0, 0.0) && r.m.control_gesture(1, FADE_KIND, 0, 0.2) && r.m.control_gesture(2, FADE_KIND, 0, 0.0)
+    r.wait(60)
+    r.halt()
+    assert r.m.song.lane(of) is .Some(l) && l.value_at(30.0) == 0.2 && fade_place(r) == 1.0
+    assert Rig.new().m.control_snapshot().contains("\nX") == false
+}
+
+test "the menu of the fader offers its lane, a controller and a macro, but no motion" {
+    let r = faded_desk()
+    let (x, y, w, h) = r.control("Crossfader")
+    r.send(4, 0, x + w / 2.0, y + h / 2.0)
+    r.send(5, 0, x + w / 2.0, y + h / 2.0)
+    r.m.menu = .Control { of: session.crossfader(), x: 200.0, y: 200.0 }
+    r.redraw()
+    for name in ["Show automation lane", "Assign to a controller", "Move with a macro…"] { assert r.controls(name).len() == 1 }
+    assert r.controls("Move by itself").is_empty()
+    r.click_on(0, "Show automation lane")
+    assert !r.m.mixer && r.m.autos.open.view_of().any({ o => o.of == session.crossfader() })
+}
+
+test "every place of the crossfader has words" {
+    for (at, text) in [(0.0f64, "A"), (0.25, "25 % to B"), (0.5, "Middle"), (1.0, "B")] { assert fade_text(at) == text }
+}

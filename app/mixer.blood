@@ -68,7 +68,7 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
 }
 
 /// Where the strips end: at the status bar, or at the effects panel.
-pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } }
+pub fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else if m.rec.open { DETAIL_H } else if m.launch.open { m.notes_h() } else { 0.0 } - m.fade_bar_h() }
 
 priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
@@ -256,7 +256,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 bar_slider(mut v, m, "${t.name} pan", pan_text(t.pan), .Pan { id }, w - 47.0)
             }
             draw_fader(mut v, m, "${t.name} level", .Volume { id }, 2 + 2 * ix, id, w)
-            draw_readout(mut v, m, "${t.name} level", .Volume { id }, w)
+            draw_readout(mut v, m, t.name, .Volume { id }, w)
             v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 7.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 // A track that can record has a third button.
                 let count = if t.kind == session.TRACK { 3.0 } else { 2.0 }
@@ -451,14 +451,16 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
     }
 }
 
-priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, w: f64) {
+priv fn draw_readout(mut v: ui.View<Msg>, m: Model, name: str, knob: Knob, w: f64) {
     v.row("readout", ui.Box { h: px(READOUT_H), pad: ui.Insets { left: 24.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let label = "$name level"
         let what = Editing.Level { knob }
         if m.edit is .Some(e) && e.what == what {
             edit_field(mut v, e, label, w - 48.0, 22.0)
         } else {
             value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 48.0, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
         }
+        if knob is .Volume { id } { side_button(mut v, m, id, name, 20.0, 20.0) }
     }
 }
 
@@ -475,7 +477,7 @@ priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
             if !m.is_low() { strip_effects(mut v, m, 0, "Main", MAIN_W) }
             v.stack("sends", ui.Box { h: px(PAN_H + if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
             draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W)
-            draw_readout(mut v, m, "Main level", .Master, MAIN_W)
+            draw_readout(mut v, m, "Main", .Master, MAIN_W)
         }
     }
 }

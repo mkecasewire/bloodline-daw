@@ -23,12 +23,18 @@ pub struct Capture {
     priv turns: Vec<Turn> = []
     /// What was heard, until it is in the song or discarded.
     pub played: Vec<session.Played> = []
+    /// What a hand did to the crossfader, and where that was before.
+    fades: Vec<Vec<session.Point>> = []
+    fade_from: f64 = 0.5
 }
 
 /// No performance has more changes than this.
 priv const MAX_TURNS: u64 = 65536
 // The actions of `bl_launch` that are not in `launcher.blood` by name end here.
 priv const LAST_ACTION: u32 = 6
+
+/// Whether something was heard that is not in the song yet.
+priv fn Capture.waits(c: Capture) -> bool { !c.played.is_empty() || !c.fades.is_empty() }
 
 /// Handles the Capture button and the answers to its question.
 pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
@@ -37,7 +43,7 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
         .Toggle => {
             if m.capture.on {
                 if m.clock.playing { stop(mut m, m.position()) } else { m.end_capture() }
-            } else if !m.capture.played.is_empty() { m.menu = .Capture } else { m.begin_capture() }
+            } else if m.capture.waits() { m.menu = .Capture } else { m.begin_capture() }
         }
         .Add => m.add_performance()
         .Discard => m.capture = Capture {}
@@ -122,11 +128,14 @@ pub fn Model.check_capture(mut m: Model) {
 /// Ends the performance where the playhead is. Asks before it replaces something in the song.
 pub fn Model.end_capture(mut m: Model) {
     if !m.capture.on { return }
+    m.end_fade(true)
+    m.settle_fade()
     let end = std.f64.min(m.playhead(), session.MAX_BEATS)
     let played = spans(m.capture.turns, end)
-    m.capture = Capture { played: move played }
+    let old = std.mem.replace(mut m.capture, Capture {})
+    m.capture = Capture { played: move played, fades: move old.fades, fade_from: old.fade_from }
     m.stale = true
-    if m.capture.played.is_empty() { m.notice = "Nothing was launched, so there is nothing to add to the song."; return }
+    if !m.capture.waits() { m.notice = "Nothing was launched, so there is nothing to add to the song."; return }
     if m.covered().is_empty() { m.add_performance() } else { m.menu = .Capture }
 }
 
@@ -168,25 +177,34 @@ priv fn Model.add_performance(mut m: Model) {
         }
     }
     let old = std.mem.replace(mut m.capture, Capture {})
-    if old.played.is_empty() { return }
-    let .Some(made) = m.song.capture(old.played) else {
+    if !old.waits() { return }
+    m.song.begin()
+    let made: Vec<u32> = []
+    if !old.played.is_empty() { made = m.song.capture(old.played) ?? {
+        m.song.cancel()
         let slides = m.bpm().points().any({ p => p.ramp }) && old.played.view_of().any({ x => x.clip is .Some(c) && c.tempo != 0.0 && !m.song.has_notes(c) })
         m.notice = if slides { "Audio that follows the tempo cannot be written into the song where the tempo slides. Stop before that, or launch it later." }
             else { "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips." }
         return
-    }
+    } }
+    let fades = !old.fades.is_empty()
+    m.notice = ""
+    m.add_fades(old.fade_from, move old.fades)
+    m.song.commit()
+    if !m.notice.is_empty() { return }
+    if made.is_empty() { m.notice = "What you did with the crossfader is in its automation lane."; return }
     m.range = .None
     m.on_track = false
     let how = if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }
     m.picked = move made
-    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}"
+    m.notice = "The performance is in the song, as $how${if fades { " and the automation of the crossfader" } else { "" }}.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}"
 }
 
 /// The Capture button, in the corner of the grid.
 pub fn draw_capture(mut v: ui.View<Msg>, m: Model) {
     let pad = ui.Insets { left: 72.0, top: 3.0, right: 0.0, bottom: 0.0 }
     v.col("capture", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-        let look: Look = if m.capture.on { .Record } else if m.capture.played.is_empty() { .Plain } else { .On }
+        let look: Look = if m.capture.on { .Record } else if !m.capture.waits() { .Plain } else { .On }
         button(mut v, "button", "Capture", look, 68.0, 22.0, false, Msg.Capture { act: .Toggle })
         v.on_input(|move e| { assign_menu(e) })
         v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch into the song.")
@@ -198,7 +216,7 @@ pub fn Model.capture_hint(m: Model) -> Option<str> {
     if m.capture.on {
         return .Some(if m.clock.playing { "Capturing what you launch. Press Capture or Stop to end." } else { "Ready to capture. Press Go or Play to start." })
     }
-    if m.capture.played.is_empty() { .None } else { .Some("A performance is waiting. Press Capture to add it to the song or discard it.") }
+    if !m.capture.waits() { .None } else { .Some("A performance is waiting. Press Capture to add it to the song or discard it.") }
 }
 
 /// Asks before a performance replaces something in the song.

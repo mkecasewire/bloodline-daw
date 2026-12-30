@@ -25,6 +25,7 @@ const KIND = {
   trackPan: 2,
   // The first macro of a track; the other seven follow.
   macro: 3,
+  crossfader: 32,
 }
 
 const PRESS = {
@@ -68,6 +69,8 @@ function parseSnapshot(text) {
     grid: [],
     tracks: [],
     macros: new Map(),
+    // From 0 for side A to 1 for side B, or null while no track is on either.
+    crossfader: null,
     byId: new Map(),
   }
   if (!text) return snap
@@ -99,6 +102,8 @@ function parseSnapshot(text) {
       }
       snap.tracks.push(track)
       snap.byId.set(track.id, track)
+    } else if (cols[0] === 'X' && cols.length >= 2) {
+      snap.crossfader = Number(cols[1])
     } else if (cols[0] === 'K' && cols.length >= 5) {
       snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
@@ -118,6 +123,7 @@ function parseSaved(raw) {
 
 function resolveTarget(snap, key) {
   if (key === 'master.gain') return { kind: KIND.masterGain, trackId: 0 }
+  if (key === 'crossfader') return snap.crossfader === null ? null : { kind: KIND.crossfader, trackId: 0 }
   const macro = snap.macros.get(key)
   if (macro) return { kind: KIND.macro + macro.slot, trackId: macro.trackId }
   const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
@@ -167,6 +173,7 @@ function formatTarget(snap, parameter) {
   const pad = padOf(parameter)
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
+  if (parameter === 'crossfader') return 'Crossfader'
   const macroMatch = /^track\.id\.(\d+)\.macro\.(\d)$/.exec(parameter)
   if (macroMatch) {
     const track = macroMatch[1] === '0' ? 'Main' : snap.byId.get(Number(macroMatch[1]))?.name ?? 'Deleted track'
@@ -340,6 +347,7 @@ export function createControls({
       if (key === 'stop') return !snap.playing
       if (key === 'loop') return snap.loop
       if (key === 'record') return snap.record
+      if (key === 'crossfader') return snap.crossfader ?? undefined
       if (snap.macros.has(key)) return snap.macros.get(key).value
       const idMatch = /^track\.id\.(\d+)\.(gain|pan)$/.exec(key)
       if (idMatch) {

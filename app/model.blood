@@ -38,7 +38,7 @@ pub enum Area {
 
 /// A value set by a slider.
 @derive(Copy, Eq)
-pub enum Knob { Master, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 }, Cell { row: u32, track: u32 }, Macro { track: u32, slot: u32 }, Way { track: u32, target: u32, param: u32, high: bool } }
+pub enum Knob { Master, Crossfader, Preview, Volume { id: u32 }, Pan { id: u32 }, Send { track: u32, to: u32 }, Cell { row: u32, track: u32 }, Macro { track: u32, slot: u32 }, Way { track: u32, target: u32, param: u32, high: bool } }
 
 /// What a press took hold of, or what the pointer is over.
 @derive(Copy, Eq)
@@ -417,6 +417,7 @@ pub enum Msg {
     Grid { msg: GridMsg }
     Launcher { act: LauncherAct }
     Capture { act: CaptureAct }
+    Crossfader { msg: FadeMsg }
     KeepPlayed { act: KeepAct }
     UndoSteps { msg: StepMsg }
     Imported { msg: ImportedMsg }
@@ -544,6 +545,7 @@ pub struct Model {
     /// The clip launcher, which covers the arrangement as the mixer does.
     pub launch: Launcher = Launcher {}
     pub capture: Capture = Capture {}
+    pub fade: FadeBar = FadeBar {}
     pub last: LastPlayed = LastPlayed {}
     pub undo_steps: UndoSteps = UndoSteps {}
     pub drag: Option<Drag>
@@ -669,6 +671,7 @@ pub fn Model.reset_view(mut m: Model) {
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.disarm()
     m.capture = Capture {}
+    m.fade = FadeBar { beats: m.fade.beats }
     m.forget_played()
     close_listen(mut m)
     cancel_tool(mut m)
