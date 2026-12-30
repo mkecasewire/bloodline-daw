@@ -11,7 +11,7 @@ priv const HEAD: u64 = 128
 priv const QUANTUM: u64 = 32
 
 @derive(Copy)
-priv struct Pair { x: f32 = 0.0, y: f32 = 0.0 }
+pub struct Pair { pub x: f32 = 0.0, pub y: f32 = 0.0 }
 
 @derive(Copy)
 priv struct Tap { ll: f32, lr: f32, rl: f32, rr: f32 }
