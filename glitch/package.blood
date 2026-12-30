@@ -1,0 +1,6 @@
+/// Performance effects in time with the song: stutter, tape stop, gate and filter sweeps.
+Package {
+    name: "glitch"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
