@@ -1199,7 +1199,9 @@ to use a local Chromium executable. The check imports test tones and prints fram
 `web/exchange.js` reads and writes `.bloodtracks` files and `app/exchange.blood` shows them. The preview keeps a second
 `Session`: the song with all the tracks of the file. While the panel is open `app_plan` gives that one's plan, so the engine
 plays the friend's tracks in place, without a change to the song, its revision or what is saved. Tracks that should not be
-heard are muted in it. Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
+heard are muted in it. If the whole file does not fit, it holds only the chosen tracks. A song without clips may take over
+the tempo and the bars of the file (`Session.add_tracks_in_time`); until then `Model.bpm` gives that tempo while the panel is
+open. Clips that cannot follow the tempo keep their own speed in the preview (`Session.free_clips`). Its `material` numbers start at 2^40, so neither session's plan is taken for the other's.
 
 After effect `145` the host asks `app_tracks_audio` which audio the new sample ids in the plan stand for, and hands it to the
 engine from memory. These ids are free in the song, which may use them later, so the engine drops them when the preview ends.
