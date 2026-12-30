@@ -48,6 +48,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     if msg is .Open { track } { open_instrument(mut m, track); return }
     let .Some(d) = m.dock else { return }
     if !d.instrument {
+        if msg is .Assign { sample } { assign_room(mut m, d.device, sample) }
         // Effects share the sound menu and its single undo step.
         if msg is .Sound { index } && m.song.device(d.device) is .Some(x) {
             apply_sound(mut m, d, x.kind, index)
@@ -556,7 +557,9 @@ priv fn sample_menu(mut v: ui.View<Msg>, m: Model, page: u64) {
     let rows = end - first + (if first > 0 { 1 } else { 0 }) + (if end < m.files.len() { 1 } else { 0 }) + 1
     let w = 260.0
     let h = rows.to_f64() * ITEM_H
-    panel(mut v, m, 8.0, m.h - STATUS_H - 34.0 - h, w, h) { mut v =>
+    // An instrument has its files at the left edge, the room effect a button above its settings.
+    let (left, top): (f64, f64) = if d.instrument { (8.0, m.h - STATUS_H - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
+    panel(mut v, m, left, top, w, h) { mut v =>
         if first > 0 { item(mut v, "prev", "Previous files", w, false, Msg.Open { menu: .Instrument { menu: .Samples { page: page - 1 } } }) }
         for i in first..end {
             if m.song.sample(m.files[i]) is .Some(s) {

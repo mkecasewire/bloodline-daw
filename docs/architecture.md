@@ -30,7 +30,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `notes/` | pure Blood package, not connected yet | note editing |
 | `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
-| `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
+| `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas |
+| `convolve/` | pure Blood package, used by `fx/` | preparation and playback of impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `score/` | pure Blood package | turning notes into sheet music and writing MusicXML |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
@@ -215,7 +216,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   with the track it follows. `can_start_with_notes` says whether a setting can move from the start of each note.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
-and need no sample slots, new project fields or plan version.
+without new project fields or a new plan version.
 
 | Kind | Device | Parameters in saved order |
 |---|---|---|
@@ -223,12 +224,24 @@ and need no sample slots, new project fields or plan version.
 | 16 | Dynamic EQ | Six bands of nine settings each. On, shape, frequency, gain limit, Q, threshold, ratio, attack, release |
 | 17 | Amp | Character, input, gate, gate level, gain, bass, middle, treble, sag, cabinet, microphone, output |
 | 18 | Multiband compressor | Band count, low, mid and high borders, mix, then four bands of threshold, ratio, attack, release, knee, gain, on, solo, upwards and max lift |
+| 19 | Room | Pre-delay, length, fade-out, low cut, high cut, match level, dry, wet, response. One recording slot |
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
 | 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
+
+Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
+Response 3 uses the single sample slot. With no usable recording the signal passes through.
+A chain containing Room allows up to 10.25 seconds of silence before resting, to retain late taps.
+
+A plan or sample change schedules work for `bl_room_step`. The worklet calls it once before each
+render. Offline rendering calls it until it returns false before rendering the first frame.
+Generation, shaping, normalisation and preparation of the partitioned transforms run in steps.
+The old response continues until the new one is ready. Switching takes 20 ms. If a third response
+arrives during the fade, the most recent one waits for the exact frame when that fade ends.
+Dry and wet levels change without rebuilding the response. Only these two can be automated or move by themselves. No preparation runs inside `bl_render`.
 
 The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
@@ -391,6 +404,7 @@ Slices cross as pointer and length; the host allocates with the built-in `blood_
 ```
 bl_open(sample_rate: f32) -> u64                 0 if the rate is not in 8000..=192000
 bl_close(h) -> bool
+bl_room_step(h) -> bool                         prepare part of a room, true while more work remains
 bl_plan(h, words: [f64]) -> u32                  0 accepted, otherwise an error code; the old plan stays
 bl_sample_begin(h, id: u32, channels: u32, frames: u32) -> bool     channels 1 or 2, silent until written
 bl_sample_write(h, id: u32, channel: u32, at: u32, data: [f32]) -> bool

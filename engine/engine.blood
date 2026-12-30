@@ -191,6 +191,7 @@ pub struct Engine {
     priv swap_left: u64 = 0
     priv dip_left: u64 = 0
     priv units: Vec<Unit> = []
+    priv room_work: bool = false
     /// How much gives way because the computer is too slow; see `Engine.shed`.
     priv level: u32 = 0
     priv players: Vec<Player> = []
@@ -384,6 +385,7 @@ priv fn swap_material(mut a: Plan, mut b: Plan) {
 /// Carry over the ramps and peaks as they are now, not as they were when queued.
 priv fn Engine.activate(mut e: Engine) {
     e.pending = false
+    e.room_work = true
     e.automation_left = 0
     let live = e.live()
     let clock = e.clock()
@@ -492,7 +494,8 @@ pub fn Engine.begin_sample(mut e: Engine, id: u32, channels: u32, frames: u32) -
         if s.id != id { pool += s.frames * s.channels.len() }
     }
     if pool > MAX_POOL { return false }
-    let _ = e.drop_sample(id)
+    e.samples.retain { s => s.id != id }
+    e.room_changed(id)
     let data: Vec<Vec<f32>> = []
     for _ in 0..channels { data.push(Vec.with_capacity(n + 1)) }
     e.samples.push(Sample { id, frames: n, channels: move data })
@@ -511,6 +514,7 @@ pub fn Engine.write_sample(mut e: Engine, id: u32, channel: u32, at: u32, data: 
     if data.len() == 0 { return true }
     store_values(mut e.samples[slot].channels[channel.to_u64()], frames, from, data)
     if from + data.len() == frames { e.mark_ready() }
+    if e.samples[slot].channels[..].all({ c => c.len() > frames }) { e.room_changed(id) }
     true
 }
 
@@ -533,6 +537,7 @@ pub fn Engine.drop_sample(mut e: Engine, id: u32) -> bool {
     let before = e.samples.len()
     e.samples.retain { s => s.id != id }
     if e.samples.len() == before { return false }
+    e.room_changed(id)
     e.link()
     true
 }

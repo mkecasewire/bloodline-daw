@@ -306,6 +306,7 @@ const CALLS = {
     bl_sample_begin: ['h', 'id', 'channels', 'frames'],
     bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
     bl_sample_drop: ['h', 'id'],
+    bl_room_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
     bl_seek: ['h', 'time'],

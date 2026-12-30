@@ -547,3 +547,53 @@ test('keys played by hand go through the effects on notes, and end when those go
   press(plain, 60, false)
   assert.deepEqual(turned.render(20), plain.render(20))
 })
+
+test('Room keeps the old recording while a replacement loads and passes missing audio through', () => {
+  const p = loaded()
+  const setRoom = (serial, id) => {
+    const words = Float64Array.from([
+      ...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1,
+      0, 100, 0, 0, 0, 0, 0, 100, 3, id, ...PLAN.slice(26),
+    ])
+    words.set([1, 9, 1], 9)
+    p.send({ type: 'plan', words, serial, waitForRooms: true })
+  }
+  const upload = (serial, id, level) => {
+    p.send({ type: 'begin', id, channels: 1, frames: 1 })
+    p.send({ type: 'write', id, at: 0, parts: [Float32Array.of(level)] })
+    p.send({ type: 'roomsReady', serial })
+  }
+  setRoom(1, 6)
+  upload(1, 6, 0.5)
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const output = () => p.render(16)[0][127]
+  assert.equal(output(), 0.25)
+  setRoom(2, 7)
+  p.send({ type: 'roomsReady', serial: 1 })
+  assert.equal(output(), 0.25)
+  upload(2, 7, -0.25)
+  assert.equal(output(), -0.125)
+  setRoom(3, 8)
+  p.send({ type: 'roomsReady', serial: 3 })
+  assert.equal(output(), 0.5)
+})
+
+test('an export has the room from its first frame', async () => {
+  const { Engine } = await import('./engine.js')
+  const { renderMix } = await import('./wav.js')
+  const words = Float64Array.from([...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1, 0, 100, 0, 0, 0, 0, 0, 100, 3, 6, ...PLAN.slice(26)])
+  words.set([1, 9, 1], 9)
+  const module = new WebAssembly.Module(wasm)
+  const mix = async (level) => {
+    const engine = new Engine(module, RATE)
+    engine.begin(5, 1, RATE)
+    for (let at = 0; at < RATE; at += 16000) engine.write(5, at, [Float32Array.from({ length: 16000 }, (_, i) => 0.4 * Math.sin(i / 9))])
+    engine.begin(6, 1, 1)
+    engine.write(6, 0, [Float32Array.of(level)])
+    const { blocks } = await renderMix(engine, words, RATE)
+    return blocks[0].left ?? blocks[0][0]
+  }
+  const [half, full] = [await mix(0.5), await mix(1)]
+  assert.ok(full.some((x) => Math.abs(x) > 0.1))
+  assert.deepEqual(half.slice(0, 4096), full.slice(0, 4096).map((x) => x / 2))
+})

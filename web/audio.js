@@ -370,7 +370,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function sendPlan(plan, serial) {
-    port.postMessage({ type: 'plan', words: plan, serial })
+    const waitForRooms = wholePlan(plan) && plan[11] > 0
+    port.postMessage({ type: 'plan', words: plan, serial, waitForRooms })
     if (!wholePlan(plan)) return
     if (cells !== plan[19] > 0) {
       cells = !cells
@@ -386,6 +387,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
         .then(() => upload(id, () => sent.get(id) === token))
         .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
     }
+    // Keep the old room while a newly selected file is being read from storage.
+    const target = port
+    if (waitForRooms) uploads.then(() => target.postMessage({ type: 'roomsReady', serial }))
   }
 
   async function upload(id, current) {
