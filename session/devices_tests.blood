@@ -123,7 +123,7 @@ test "devices survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false}"
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false,\"motions\":[]}"
     let many = limiter.clone()
     for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
@@ -156,7 +156,7 @@ test "devices survive saving, and damaged ones are refused" {
 test "amp and multiband settings round trip alongside older devices" {
     let old = rack()
     let s = Session.new()
-    let v6 = old.save().replace("\"version\":13", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v6 = old.save().replace("\"version\":14", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
     assert v6.contains("\"version\":6") && !v6.contains("lanes")
     assert v5.contains("\"version\":5") && !v5.contains("plugin")

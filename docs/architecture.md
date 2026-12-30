@@ -122,6 +122,12 @@ main track (`track_index` = `track_count`) stands in for all that reaches it, be
 plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
+The settings of a device are followed by its motions, four numbers each: `param, shape, beats, depth`, sorted by `param`, one
+for each setting at most. `param_count` includes them. A motion moves the setting along its slider by `depth` times its
+shape, around the setting's value or that of its lane, in every step that reads lanes. Its place in a round is that of the
+song, and in a stopped song it runs on from the playhead. The formulas are in `catalog/motion.blood`, for the app too. A plan
+without material may have other motions than the one before. [The design](design/modulators.md) has the reasons.
+
 A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
 to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
@@ -144,7 +150,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 13, and versions 1 to 12 still open. The number must rise with every new stored field, because
+- Saved files have version 14, and versions 1 to 13 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -159,6 +165,9 @@ Groups, sends and keys together may not go round in a circle (code 8).
 - `set_device_key` lets a compressor or a vocoder follow another track (`Device.key`), before or after the effects there. An edit that
   would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
   the tracks that fit. An effect whose key track is deleted follows its own sound again; a vocoder then lets the sound through.
+
+- `Device.motions` are settings that move by themselves (not those of a sampled instrument), sorted by setting. `set_motion` starts or changes one and
+  `clear_motion` ends it. They go with their device when it is copied, moved, frozen or deleted. A project holds up to 512.
 
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
@@ -759,6 +768,9 @@ Curves with more than 192 corners in view are painted by pixel columns, because 
 undone. `Model.sync_autos` runs before each frame and after each message. It shows the points of the project when its revision
 changed, hides the lanes of controls that are gone and adds up the heights, which `Row.lanes` hands to everything that finds
 a track by its place. The lanes of the main track lie above its row and take room from the others.
+
+`app/motions.blood` has the panel of a setting that moves by itself, opened from the same menu as its lane. The slider keeps the
+setting's own value, and `Model.swung` is where it is at the playhead.
 
 `Model.led` is the value a lane gives a control at the playhead. `Model.knob` and `Model.heard` use it, so every slider,
 fader and setting follows. `Model.refuse_led` keeps them from being set by hand: `set_knob` and `write_setting` ask it first.

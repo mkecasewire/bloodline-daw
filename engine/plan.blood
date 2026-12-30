@@ -133,7 +133,9 @@ priv struct Plan {
     tracks: Vec<TrackSpec>
     /// Sorted by owner, then chain order.
     devices: Vec<DeviceSpec> = []
+    /// The settings as they are now. Those of a device are followed by the words of its motions.
     params: Vec<f64> = []
+    motions: Vec<Motion> = []
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
@@ -245,6 +247,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let zones: Vec<Vec<f64>> = Vec.with_capacity(device_count)
     let taken = 0u64
     let devices: Vec<DeviceSpec> = Vec.with_capacity(device_count)
+    let motions: Vec<Motion> = []
     let device_samples: Vec<u32> = Vec.with_capacity(device_sample_count)
     let param_at = 0u64
     let sample_at = 0u64
@@ -274,17 +277,19 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let count = catalog.param_count(kind).to_u64()
         let sampled = kind == catalog.SAMPLED
         let slots = if sampled { whole(d[5], multisample.MAX_RECORDINGS) ?? return .Err(PLAN_DEVICE) } else { catalog.sample_count(kind).to_u64() }
-        let total = if sampled && full { whole(d[4], MAX_DEVICE_PARAMS) ?? return .Err(PLAN_DEVICE) } else { count }
-        if d[4] != total.to_f64() || total < count || d[5] != slots.to_f64() { return .Err(PLAN_DEVICE) }
-        if total > param_count - taken || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
+        let total = whole(d[4], param_count - taken) ?? return .Err(PLAN_DEVICE)
+        if total < count || d[5] != slots.to_f64() || slots > device_sample_count - sample_at { return .Err(PLAN_DEVICE) }
+        if sampled && (total > MAX_DEVICE_PARAMS || (!full && total != count)) { return .Err(PLAN_DEVICE) }
         for k in 0..count {
             let .Some(p) = catalog.param(kind, k.to_u32()) else { return .Err(PLAN_DEVICE) }
             if !p.accepts(sent[taken + k]) { return .Err(PLAN_DEVICE) }
             params.push(sent[taken + k])
         }
-        let own = sent[taken + count..taken + total]
+        // What follows the settings is the zones of a sampled instrument, or the motions of any other device.
+        let own = if sampled { sent[taken + count..taken + total] } else { [] }
         if !multisample.valid_zones(own, slots) { return .Err(PLAN_DEVICE) }
         zones.push(own.to_vec())
+        if !sampled && !read_motions(sent[taken + count..taken + total], i, kind, param_at, mut motions, params) { return .Err(PLAN_DEVICE) }
         for k in 0..slots {
             let .Some(s) = whole(words[device_samples_at + sample_at + k], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
             device_samples.push(s.to_u32())
@@ -365,6 +370,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         devices: move devices
         params: move params
         zones: move zones
+        motions: move motions
         device_samples: move device_samples
         sends: move sends
         order: move order
