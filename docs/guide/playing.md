@@ -55,8 +55,8 @@ Select a track with a VST3 instrument and play. The Bloodline Companion app must
 sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
 effect on the track adds a little more.
 
-- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
-  left out while you play, and come back when you start the song again.
+- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track add
+  about 20 ms each time the sound goes through one of these. For the least delay, switch them off while you play.
 - The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
   is up to the instrument, and some ignore the wheels.

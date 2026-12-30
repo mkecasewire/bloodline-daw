@@ -42,6 +42,8 @@ const LOOK_AGAIN_MS = 1000
 const MOST_CELL_BYTES = 2 ** 28
 // A plugin of a group that answers too late this often gets more time, up to so many blocks.
 const LATE_TIMES = 3
+// What the way to the companion and back usually takes on top of what the browser asks for at once.
+const SPARE_BLOCKS = 3
 const MORE_LEAD = 2
 const MOST_BLOCKS = 24
 const BLOCK_FRAMES = 128
@@ -917,7 +919,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       report('While launcher cells or live notes play, plugins on groups, returns and Main need the Bloodline Companion. You hear the song without them.')
     }
     const able = companion && (hasCells || byHand) ? wanted.filter((track) => track.sound && !needsNew(track) && !track.stages.some((stage) => stage.crashed)) : []
-    if (able.length) blocks ||= audio.blocks() + 1
+    if (able.length) blocks ||= audio.blocks() + SPARE_BLOCKS
     const list = able.flatMap((track) => placesOf(track).map((chain) => ({
       device: chain.at(-1).device,
       frames: blocks * BLOCK_FRAMES + chain.reduce((sum, stage) => sum + stage.latency, 0),

@@ -819,11 +819,11 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   tracks.playCells([])
   assert.deepEqual(log.buses, [])
   tracks.launcher(true)
-  assert.deepEqual(log.buses.splice(0), [[{ device: 9, frames: 5 * 128 + 30 }]])
+  assert.deepEqual(log.buses.splice(0), [[{ device: 9, frames: 7 * 128 + 30 }]])
   resets = 0
   tracks.playCells([70])
   await new Promise((resolve) => setTimeout(resolve, 5))
-  assert.deepEqual([log.buses.splice(0), resets], [[['open', 9, 5, '2', 1]], 1])
+  assert.deepEqual([log.buses.splice(0), resets], [[['open', 9, 7, '2', 1]], 1])
   tracks.mix(true)
   // It belongs to what plays live now, so a changed track goes no further than its own sound.
   companion.open_.get(1).gain = 3
@@ -844,7 +844,7 @@ test('while a cell plays, a plugin on the main track is lent to the audio thread
   log.buses.length = 0
   for (const times of [1, 2, 3]) tracks.late(9, times)
   await new Promise((resolve) => setTimeout(resolve, 5))
-  assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 7 * 128 + 30 }], ['open', 9, 7, '2', 1]])
+  assert.deepEqual(log.buses.splice(0), [['close', 9], [{ device: 9, frames: 9 * 128 + 30 }], ['open', 9, 9, '2', 1]])
   assert.deepEqual(log.reports, ['Gain answers too late, so it is left out for a moment.'])
   // The companion goes away.
   tracks.use(null)

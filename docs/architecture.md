@@ -137,7 +137,9 @@ An export leaves the cells and their notes out (`mixPlan`).
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
 main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
-plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
+plugins get there. While any cell plays, they give way to the live mix. For that, the devices whose place the clip takes are in
+the plan too, and a plugin among them has the kind 1000 without settings: sound leaves the engine there and comes back, see
+[Plugins while something plays live](#plugins-while-something-plays-live). Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
 A motion moves one control along its slider by `depth` times its shape, around the stored value or that of the control's lane,
@@ -368,6 +370,10 @@ bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
 bl_input(h, left: [f32], right: [f32]) -> bool   the input for the next render; false while no track hears it
+bl_outside(h, device: u32, frames: u32, on: bool) -> bool   how late sound comes back to a plugin of a group, a return or the main track
+bl_outside_give(h, device: u32, left: [f32], right: [f32]) -> bool   what came back, for the next render
+bl_outside_take(h, device: u32, mut left: [f32], mut right: [f32]) -> f64   what left in the last render, and its place in the song, or -1
+bl_mixes_live(h) -> bool                        whether cells or live notes have taken the place of the stand-ins
 bl_skip_late(h, on: bool) -> bool                whole plans from now on leave out the effects that look ahead
 bl_latency(h) -> u32                             frames from timeline to output, for the newest plan
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
@@ -456,12 +462,31 @@ A VST3 instrument plays through the companion instead, together with the plugins
 - `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
   gap and makes the delay one block longer; the next silence takes that back.
 - `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
-  sends. A plugin on a group, a return or Main is not heard with it: its stand-in would hide what is played, so all is mixed live until
-  playback starts again.
+  sends. A stand-in on a group, a return or Main would hide what is played, so all is mixed live until playback starts again, with
+  the plugins there as below.
 - After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
   processing ahead of playback.
 - The wheels go along as moves of the settings `BEND` and `MODULATION` (`web/played-stream.js`), in a straight line through each block.
   They rest again when the stream ends.
+
+### Plugins while something plays live
+
+The sound of plugins on groups, returns and the main track is made ahead of playback, so it lacks what a cell or a hand plays.
+While one does (`bl_mixes_live`), these are mixed live, and what reaches such a plugin goes to the companion block by block.
+
+- `arrange` in `web/plugin-tracks.js` decides. Neighbouring plugins share one way there and back (`placesOf`). The way takes a fixed
+  number of blocks, what the browser asks for at once and 3 more, plus the delay of the plugins: 7 blocks or 19 ms in Chrome at 48 kHz.
+  A group and the main track one after the other take twice that.
+- `bl_outside` announces it, and the next whole plan holds back everything else as it does for an effect that looks ahead. A song with
+  cells is held back from the start, so nothing moves when one starts. One without cells is held back from the first live
+  note on, which leaves one short gap if the song plays. Songs without such plugins, or without the companion, are not held back.
+- A cell gives the plugin to the stream as soon as it waits for its beat. When the cell starts, the stand-in fades out at each bus on the
+  frame at which the sound of the cell gets there (`Bus.hold`), and back in the same way. Processing ahead of playback goes on
+  after that.
+- `BusStream` in `web/played-stream.js` gives the engine an answer only in the block it is meant for. Without one, the engine fades to the
+  sound without the plugin, equally late, in 3 ms. It tries again after half a second in time, then after 1, 2, 4 and 8. Every
+  third gap adds two blocks to the way, up to 24.
+- Lanes of the plugins go along, read where the sound left the timeline.
 
 ### Hearing the input
 
