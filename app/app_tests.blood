@@ -3507,3 +3507,24 @@ test "Turn into notes leaves the song alone for silence or a damaged reply" {
         if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
 }
+
+test "the first page of a synth has the ten settings that matter most, and the Synth keeps its movement on a second one" {
+    for kind in [catalog.SYNTH, catalog.FM, catalog.WAVETABLE] {
+        let pages = paged_settings(kind)
+        // Every setting is there once.
+        assert pages.len() == catalog.param_count(kind).to_u64()
+        for i in 0..catalog.param_count(kind) { assert pages.contains(i) }
+        assert pages[0..10].to_vec().contains(if kind == catalog.SYNTH { catalog.SYNTH_UNISON } else if kind == catalog.FM { catalog.FM_UNISON } else { catalog.WT_UNISON })
+    }
+    let grid = synth_page(0).to_vec()
+    for i in synth_page(1) { grid.push(i) }
+    for i in 0..catalog.param_count(catalog.SYNTH) { assert grid.contains(i) }
+    let r = instrument_rig(catalog.SYNTH)
+    assert r.controls("Cutoff").len() == 1 && r.controls("LFO 2 to pitch").is_empty()
+    r.press_button("Pitch and LFOs")
+    assert r.controls("Cutoff").is_empty() && r.controls("LFO 2 to pitch").len() == 1
+    let id = edited(r)
+    let (x, y, w, _) = r.control("Sub")
+    r.drag(0, (x + 1.0, y + 23.0), (x + w / 2.0, y + 23.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_SUB.to_u64()] > 0.3
+}
