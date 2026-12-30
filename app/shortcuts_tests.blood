@@ -20,8 +20,10 @@ test "every shortcut of the table can be read, is the only one with its keys and
     let seen: Vec<str> = []
     for c in commands(r.m) { for keys in [c.keys.clone(), c.also.clone()] {
         if keys.is_empty() { continue }
-        assert parse_keys(keys).is_some() && !seen.contains(keys)
-        seen.push(keys.clone())
+        // Those of an automation lane or a level line come first while it has the focus.
+        let mine = "${c.reach is .Line} $keys"
+        assert parse_keys(keys).is_some() && !seen.contains(mine)
+        seen.push(mine)
     } }
     assert r.m.shortcuts.bound.len() == seen.len()
 }

@@ -15,8 +15,9 @@ Choose **Preferences** and then **Keyboard**, or find "Preferences: Keyboard" wi
 3. If another command has those keys, the page names it. **Use here instead** takes them from it.
 
 **Reset** gives a command its own keys back. Some keys belong to the browser, such as **Ctrl+T**, **Ctrl+W** and
-**Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys inside
-the note editor, automation lanes and the clip launcher stay as they are.
+**Ctrl+1**. The page says so when you press one. Your changes stay in this browser and belong to no song. Keys of
+points work only in an automation lane or level line, so they may do something else elsewhere. Keys inside the note editor and the
+clip launcher stay as they are.
 
 ## Project and playback
 
@@ -62,6 +63,8 @@ For a whole track, click its name on the right.
 | Ctrl+Up or Ctrl+Down | Move selected clips to the track above or below. With only a track selected, move the track. With its [takes](recording.md) shown, change the take of the selected part. |
 | Alt+Left or Alt+Right | Trim the end of the selected clips by a grid step. Add Shift for the start. |
 | Alt+Up or Alt+Down | Make the fade at the end longer or shorter. Add Shift for the fade at the start. |
+| A | Go to the automation of the selected track. |
+| L | Go to the level line of the selected audio clip. |
 | F2 | Rename one selected clip or track. |
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
@@ -152,13 +155,18 @@ With the piano panel open, these keys use their physical positions. See
 
 ## Draw automation
 
-Click in an [automation lane](automation.md) first.
+Click in an [automation lane](automation.md) first, or press **A**. All but D, V and Ctrl+A also work in the
+[level line](arrangement.md) of a clip, which **L** opens.
 
 | Keys | What happens |
 | --- | --- |
 | D or V | Switch to drawing or selecting. |
-| Left or Right | Move the selected points one grid step. |
+| Ctrl+Left or Ctrl+Right | Go to the previous or next point. |
+| N | Add a point at the start marker, or at the playhead during playback. |
+| Left or Right | Move the selected points one grid step. Hold Ctrl+Shift for a tenth of it. |
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
+| P or T | Type the place or the value of the point. |
+| J | Add a jump: a second point on the same beat. |
 | Ctrl+A | Select all points of the lane. |
 | Delete or Backspace | Remove the selected points or stretch of time. |
 | Shift+Left or Shift+Right | Select time, from the playhead or the selected point on. |

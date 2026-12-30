@@ -266,8 +266,8 @@ pub fn Model.show_launcher(mut m: Model, open: bool) {
     if open { m.mixer = false }
 }
 
-// Does what the grid asked for last.
-priv fn Model.grid_action(mut m: Model) {
+/// Does what the grid asked for last.
+pub fn Model.grid_action(mut m: Model) {
     let action = std.mem.replace(mut m.launch.grid.action, .None)
     let at = m.launch.grid.from
     let from = m.place_at(at)
@@ -712,6 +712,9 @@ pub fn Model.launcher_hint(m: Model) -> str {
     if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_stretches(id) { return "Stretching this cell. Until then it stays on the beat, but higher or lower than it should be." }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or drag a clip of the song over the Launch button and into a cell." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
+    let g = m.launch.grid
+    let shown = g.visible_cols()
+    if shown < g.tracks.len() { return "Tracks ${g.first_col + 1} to ${g.first_col + shown} of ${g.tracks.len()}: Shift+wheel or the arrow keys show the others. Go starts a cell or a row $when." }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
 }
 
@@ -728,12 +731,13 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
     let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
     let clip = m.clip_at(place).is_some()
     let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
-    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 1.0 } else { 0.0 } + if clip { 5.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
+    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 2.0 } else { 0.0 } + if clip { 5.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if place.is_some() {
             if clip {
                 shortcut_item(mut v, "Launch", "L", w, on_cursor(.Launch))
                 if noted { shortcut_item(mut v, "Edit notes", "Enter", w, on_cursor(.Details)) }
+                if noted { item(mut v, "groove", "Groove…", w, false, Msg.Groove { msg: .OpenCell }) }
                 shortcut_item(mut v, "Details…", if noted { "" } else { "Enter" }, w, Msg.Launcher { act: .Details })
                 item(mut v, "follows", "What follows…", w, false, Msg.Launcher { act: .Follow { act: .Open { row: false } } })
                 item(mut v, "colour", "Colour…", w, false, Msg.Open { menu: .ClipColour { x, y } })

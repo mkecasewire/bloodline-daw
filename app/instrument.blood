@@ -494,6 +494,7 @@ priv fn reveal_sample(mut m: Model) {
 priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     let slot = sample_slot(d, kind)
+    let empty = m.song.device(d.device) is .Some(dev) && dev.samples[slot.to_u64()] == 0
     m.song.begin()
     let ok = m.song.set_device_sample(d.device, slot, sample)
     if ok && kind == catalog.SAMPLER && sample != 0 && m.setting(d.device, catalog.SAMPLER_END) is .Some((_, end)) {
@@ -509,6 +510,8 @@ priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
                 if m.setting(d.device, source + control) is .Some((p, now)) && now == p.default { m.song.set_device_param(d.device, source + control, plain) }
             }
         }
+        // A pad that was silent for want of a sound is heard now.
+        if empty && m.setting(d.device, source + 6) is .Some((_, level)) && level == 0.0 { m.song.set_device_param(d.device, source + 6, 0.7) }
         ok = m.song.set_device_param(d.device, source, catalog.PAD_SAMPLE.to_f64())
             && m.song.set_device_param(d.device, layers, std.f64.max(count, (d.layer + 1).to_f64()))
     }
@@ -618,7 +621,8 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
     }
 }
 
-/// A short name for each pad of a drum machine: its drum, or its recording. Drums that come again are numbered.
+/// A short name for each pad of a drum machine: its drum, or its recording. Drums that come again are numbered. One without any
+/// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []
@@ -626,14 +630,14 @@ pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     for pad in 0..catalog.DRUM_PADS.to_u64() {
         let at = pad * catalog.PAD_PARAMS.to_u64()
         let source = x.params[at].to_u64()
-        let name = if source >= drums.len() {
+        let name = if x.params[at + 6] == 0.0 { "Silent" } else if source >= drums.len() {
             if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
         } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" }
         // The noise of a snare around a high, short tone.
         else if source == 1 && x.params[at + 1] >= 18.0 { "Stick" } else { drums[source].clone() }
         let before = [0u32 for s in seen if s == name].len()
         seen.push(name.clone())
-        out.push(if before > 0 && source < drums.len() { "$name ${before + 1}" } else { name })
+        out.push(if before > 0 && source < drums.len() && name != "Silent" { "$name ${before + 1}" } else { name })
     }
     out
 }

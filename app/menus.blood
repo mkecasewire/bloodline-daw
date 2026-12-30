@@ -516,7 +516,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
     ]
     let rows: Vec<(str, str)> = []
-    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() { rows.push((keys, c.name.clone())) } }
+    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
     let keyed = rows.len()
     for x in mouse { rows.push((x.0.clone(), x.1.clone())) }
     // Three columns of the same length. The mouse comes last, below an empty row and its title.

@@ -205,16 +205,21 @@ priv fn moves(id: str) -> str {
     "<AutomationEnvelopes><Envelopes><AutomationEnvelope><EnvelopeTarget>${v("PointeeId", id)}</EnvelopeTarget><Automation><Events>$events</Events></Automation></AutomationEnvelope></Envelopes></AutomationEnvelopes>"
 }
 
+test "locators keep their names, and one without a name is counted" {
+    let named = "<Locators><Locators><Locator Id=\"0\">${v("Time", "0")}${v("Name", "Intro")}</Locator><Locator Id=\"1\">${v("Time", "16")}${v("Name", " ")}</Locator></Locators></Locators>"
+    assert read(std.bytes.of_str(live("", "", named)))?.locators == [(0.0, "Intro"), (16.0, "Part 2")]
+}
+
 test "what cannot come across is listed" {
     let plugin = "<PluginDevice><On>${v("Manual", "true")}</On><PluginDesc><Vst3PluginInfo>${v("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice><Eq8><On>${v("Manual", "false")}</On></Eq8>"
     let slot = "<ClipSlotList><ClipSlot><ClipSlot><Value><AudioClip /></Value></ClipSlot></ClipSlot><ClipSlot><ClipSlot><Value /></ClipSlot></ClipSlot></ClipSlotList>"
     let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
     let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
     let s = read(std.bytes.of_str(xml))?
-    for text in ["1 marker ", "2 clips whose"] {
+    for text in ["2 clips whose"] {
         assert says(s, text)
     }
-    assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3
+    assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3 && s.locators.is_empty()
     assert s.tracks[0].strip.devices[0].name == "Pro-Q 3 (plugin)" && !s.tracks[0].strip.devices[1].on
 }
 

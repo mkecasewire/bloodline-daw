@@ -140,7 +140,7 @@ pub struct Drag {
 pub enum Menu { None, SongKey, Macro { of: session.Control, x: f64 }, MoveWith { of: session.Control, x: f64, y: f64 }, StandIns, StandIn { device: u32 }, StandMemory, Assign, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control } }
+pub enum Editing { Name, Point { clip: u32, point: u64, field: PointField }, Tempo, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob }, Delay { id: u32 }, Macro { of: session.Control } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -307,6 +307,8 @@ pub enum Msg {
     /// Ends the search for recordings in a folder.
     StopLooking
     BuildLiveSet
+    /// Moves the report of an import by lines.
+    ScrollReport { by: i64 }
     Tuner
     Video
     DrumSteps
@@ -380,6 +382,10 @@ pub enum Msg {
     ToggleTrackAutos { id: u32 }
     /// For the automation lane that has a range selected.
     LaneRange { msg: LaneMsg }
+    /// For the points of the line that is worked on, and those of a level line.
+    LinePoint { msg: LaneMsg }
+    LevelLine { msg: LaneMsg }
+    FocusLane
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
     OpenMotion { of: session.Control, x: f64, y: f64 }
@@ -563,6 +569,8 @@ pub struct Model {
     pub filed: Option<u64> = .None
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
+    /// The first line of the report of the last import that shows.
+    pub report_top: u64 = 0
     /// The Live sets found on the computer.
     pub live_sets: LiveSets = LiveSets {}
     pub reaper: Option<ReaperImport> = .None
@@ -589,6 +597,7 @@ pub struct Model {
     pub find: Finder = Finder {}
     pub access: Access = Access {}
     pub shortcuts: Shortcuts = Shortcuts {}
+    pub point_keys: LineKeys = LineKeys {}
     pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -611,7 +620,10 @@ pub fn Model.new(w: f64, h: f64) -> Model {
 /// Queues a request to the host; the numbers are in docs/architecture.md.
 pub fn Model.ask(mut m: Model, effect: u32, arg: f64) { m.effects.push((effect, arg)) }
 
-pub fn Model.bpm(m: Model) -> view session.Tempo { m.song.project().bpm }
+pub fn Model.bpm(m: Model) -> view session.Tempo {
+    // While a friend's tracks are tried at their tempo.
+    if m.swap.trying { m.swap.tempo } else { m.song.project().bpm }
+}
 
 /// The tempo change in force at the start marker, which the tempo field shows and edits.
 pub fn Model.tempo_here(m: Model) -> session.TempoPoint { m.bpm().change(m.marker) }

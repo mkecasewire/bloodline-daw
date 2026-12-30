@@ -750,6 +750,47 @@ const livePlay = createLivePlay({
   },
   report: show,
 })
+// Made before `watchSound`, whose timer asks it while a slow computer still starts the editor.
+const cellTake = createCellTake({
+  audio,
+  recorder: () => recorder,
+  delay: () => recordingDelay(),
+  liveTake,
+  app: {
+    request: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_cell_take(ui.handle, ptr, length)),
+    routes: inputRoutes,
+    began: (joined) => ui.exports.app_cell_began(ui.handle, joined),
+    loop(ids, seconds) {
+      const made = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_cell_loop(ui.handle, ptr, length, seconds))
+      ui.wake()
+      return made ? [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_cell_ids(ui.handle, ptr, length))] : []
+    },
+    done() {
+      ui.exports.app_cell_done(ui.handle)
+      refreshReload()
+      ui.wake()
+      settle(reopenInput())
+    },
+    accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
+  },
+  importSample,
+  again(id, { channels }) {
+    if (!ui.exports.app_import_again(ui.handle, id)) return
+    for (const { parts } of chunks(channels)) {
+      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
+    }
+  },
+  // Not at the next frame of the page, which may be hidden.
+  plan() {
+    stretches.sync()
+    syncPlugins()
+    audio.planChanged()
+  },
+  stop: () => audio.stop(),
+  keep: store.rescue,
+  store: keepRecordings,
+  report: show,
+})
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
@@ -1932,47 +1973,6 @@ function record(at) {
   })
 }
 
-const cellTake = createCellTake({
-  audio,
-  recorder: () => recorder,
-  delay: recordingDelay,
-  liveTake,
-  app: {
-    request: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_cell_take(ui.handle, ptr, length)),
-    routes: inputRoutes,
-    began: (joined) => ui.exports.app_cell_began(ui.handle, joined),
-    loop(ids, seconds) {
-      const made = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_cell_loop(ui.handle, ptr, length, seconds))
-      ui.wake()
-      return made ? [...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_cell_ids(ui.handle, ptr, length))] : []
-    },
-    done() {
-      ui.exports.app_cell_done(ui.handle)
-      refreshReload()
-      ui.wake()
-      settle(reopenInput())
-    },
-    accepted: (action, id, { frame, asked, beat }) => ui.exports.app_capture(ui.handle, LAUNCHES[action], id, frame, asked, beat),
-  },
-  importSample,
-  again(id, { channels }) {
-    if (!ui.exports.app_import_again(ui.handle, id)) return
-    for (const { parts } of chunks(channels)) {
-      lend(ui.exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) => ui.exports.app_import_feed(ui.handle, id, left, n, right, m))
-    }
-  },
-  // Not at the next frame of the page, which may be hidden.
-  plan() {
-    stretches.sync()
-    syncPlugins()
-    audio.planChanged()
-  },
-  stop: () => audio.stop(),
-  keep: store.rescue,
-  store: keepRecordings,
-  report: show,
-})
-
 /** Ends the take in the app, with a sample for each track that records sound. */
 function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
   take = null
@@ -2181,6 +2181,9 @@ async function loadDemo(turn = demoTurn) {
           }
           ids[index] = id
           run.ids.push(id)
+          // The app shows it from now on, so it can be heard and used before the other loops are ready.
+          store.putSample(id, { rate, channels })
+          ui.wake()
         }).catch((error) => {
           if (isCurrent() && !importError) importError = error
         })
@@ -2188,7 +2191,7 @@ async function loadDemo(turn = demoTurn) {
       },
     })
     run.cancelPool = pool.cancel
-    const loops = await pool.promise
+    await pool.promise
     if (!isCurrent()) return
     await Promise.all(imports)
     if (!isCurrent()) return
@@ -2198,7 +2201,6 @@ async function loadDemo(turn = demoTurn) {
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
-    loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
     run.ids.length = 0
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
