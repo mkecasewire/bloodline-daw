@@ -143,6 +143,14 @@ test "parts of words find commands, and what was used last comes first" {
     assert r.m.menu is .Find
 }
 
+test "a name typed in full comes before one used last that has its words too" {
+    let r = Rig.new()
+    r.run("Clip launcher or arrangement")
+    r.run("Launcher: New notes in the cell")
+    r.find("Launcher: Launch the cell")
+    assert found(r)[0] == "Launcher: Launch the cell"
+}
+
 test "the keys of the search choose, run and close, and none of them reach the song" {
     let r = Rig.new()
     r.m.picked = [r.m.song.project().clips[0].id]

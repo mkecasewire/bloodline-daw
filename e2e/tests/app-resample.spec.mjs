@@ -1,5 +1,6 @@
 // The whole app recording its own mix, beside an input that hears the same through the browser's own nodes.
 import { expect, test } from '@playwright/test'
+import { RATE, wav } from './page.mjs'
 
 test.setTimeout(60_000)
 test.use({ permissions: ({ browserName }, use) => use(browserName === 'chromium' ? ['microphone'] : []) })
@@ -58,13 +59,15 @@ test('Main and an input that hears it are the same to the frame, in one take', a
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await control(page, 'Play (Space)').waitFor({ state: 'attached' })
-  await press(page, 'Load the demo song')
-  // The four of the demo.
-  await expect.poll(() => page.evaluate(() => seen.samples.size)).toBe(4)
+  // A tune that never repeats on the left, and noise on the right.
+  const tune = wav(8, 2, (i, side) => (side ? ((i * 7919) % 40009) / 80018 - 0.25 : 0.3 * Math.sin((i / RATE) ** 2 * 900)))
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press(page, 'Import audio')])
+  await chooser.setFiles({ name: 'Tune.wav', mimeType: 'audio/wav', buffer: tune })
+  await expect.poll(() => page.evaluate(() => seen.samples.size)).toBe(1)
   await press(page, 'Record')
   for (let i = 0; i < 2; i++) {
     await press(page, 'Audio track')
-    await press(page, `Arm Track ${5 + i} for recording`)
+    await press(page, `Arm Track ${2 + i} for recording`)
   }
   const inputs = page.getByRole('button', { name: /^Input of Track/ })
   await expect(inputs).toHaveCount(2)
@@ -80,7 +83,7 @@ test('Main and an input that hears it are the same to the frame, in one take', a
   await page.waitForTimeout(3000)
   await shot(page, 'recording')
   await press(page, 'Stop recording')
-  await expect.poll(() => page.evaluate(() => seen.samples.size), { timeout: 20_000 }).toBe(6)
+  await expect.poll(() => page.evaluate(() => seen.samples.size), { timeout: 20_000 }).toBe(3)
   await page.waitForTimeout(1000)
   const found = await page.evaluate((late) => {
     // The second track records the right side of the device.
