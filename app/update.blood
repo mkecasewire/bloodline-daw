@@ -412,6 +412,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
         .DropWheels => m.drop_wheels()
+        .Linked { msg: asked } => m.on_linked(asked)
         .CloseNotes => {
             m.stop_step_notes()
             m.notes = .None

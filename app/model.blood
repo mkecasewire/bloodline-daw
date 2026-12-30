@@ -383,6 +383,7 @@ pub enum Msg {
     EditNotes { clip: u32 }
     /// Takes the bends and the modulation out of the selected note clips.
     DropWheels
+    Linked { msg: LinkedMsg }
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }
