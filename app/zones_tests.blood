@@ -154,7 +154,7 @@ test "loudness and silence are evened out from what the host heard" {
     on(mut r.m, .Zones { msg: .Even }, ui.Cmds.new())
     let id = r.m.zones.jobs
     // Two recordings for three zones.
-    assert r.m.effects[r.m.effects.len() - 1] == (241, id.to_f64()) && r.m.zones_job().contains("\"kind\":\"measure\"")
+    assert r.m.effects[r.m.effects.len() - 1] == (243, id.to_f64()) && r.m.zones_job().contains("\"kind\":\"measure\"")
     assert !r.m.zones_done(id + 1, [0.0, 1.0, 0.2, 0.0, 1.0, 0.1]) && r.m.zones_done(id, [0.0, 1.0, 0.2, 0.0, 1.0, 0.1])
     assert [p.zone.gain for p in r.m.zones.zones] == [1.0, 2.0, 1.0] && r.m.zones.undos == 1
     on(mut r.m, .Zones { msg: .Trim }, ui.Cmds.new())
@@ -180,6 +180,9 @@ test "a found loop gets a recording of its own, and another can be chosen" {
     assert r.m.zones_done(id + 1, [faded.to_f64()])
     let p = r.m.zones.zones[0].clone()
     assert loops(p) && p.loop_start == 0.25 && p.loop_end == 0.75 && r.m.zones.samples[p.zone.recording] == faded
+    // What it replaced is no file to place in the song.
+    r.m.list_files()
+    assert r.m.files.is_empty()
     // The third zone still plays the recording as it was.
     assert r.m.zones.samples[r.m.zones.zones[2].zone.recording] != faded && r.m.zones.undos == 1
     r.redraw()

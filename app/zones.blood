@@ -3,8 +3,8 @@
 namespace app;
 
 // Requests to the host; see docs/architecture.md. The work of `app_zones_job`, and the SFZ file of `app_zones_sfz`.
-priv const ZONE_JOB: u32 = 241
-priv const SAVE_ZONES: u32 = 242
+priv const ZONE_JOB: u32 = 243
+priv const SAVE_ZONES: u32 = 244
 
 priv const ZONES_W: f64 = 900.0
 priv const MAP_W: f64 = 868.0
@@ -712,6 +712,16 @@ priv struct SfzRecording { sample: u32, path: str }
 priv struct SfzPack { name: str, text: str, recordings: Vec<SfzRecording> }
 
 priv fn instrument_title(m: Model) -> str { if m.song.device(m.zones.device) is .Some(d) { sampled_name(m, d) } else { "" } }
+
+// What the names of the recordings of the song's instruments begin with. One that a loop or an edit replaced has it as well, and is
+// only kept for undo.
+priv fn instrument_titles(m: Model) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(d) && d.kind == catalog.SAMPLED && !sampled_name(m, d).is_empty() { out.push("${sampled_name(m, d)}: ") }
+    }
+    out
+}
 
 // Without the name of the instrument in front of it.
 priv fn recording_name(name: str, title: str) -> str {

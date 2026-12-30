@@ -1094,7 +1094,7 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
 
-`240` chooses recordings for a new instrument, `241` does the work of `app_zones_job` with the number arg, and `242` saves what
+`240` chooses recordings for a new instrument, `243` does the work of `app_zones_job` with the number arg, and `244` saves what
 `app_zones_sfz` says as a ZIP. `Session.set_zones` changes the zones of an instrument, which makes new material: the host then
 reads a whole plan and uploads the recordings.
 
