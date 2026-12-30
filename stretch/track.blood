@@ -1,0 +1,276 @@
+/// Sliding stereo buffers, and the source audio with its ends extended.
+namespace stretch
+
+/// A stretch of stereo audio addressed by absolute frame. Old frames are dropped at the front.
+priv struct Track {
+    base: i64
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+pub fn Track.new(base: i64) -> Track { Track { base, left: [], right: [] } }
+
+/// One past the last frame held.
+pub fn Track.end(t: Track) -> i64 { t.base + t.left.len().to_i64() }
+
+/// Position of `frame` in the buffers. The caller knows it is held.
+@inline
+pub fn Track.at(t: Track, frame: i64) -> u64 { (frame - t.base).to_u64() }
+
+@inline
+pub fn Track.push(mut t: Track, left: f32, right: f32) {
+    t.left.push(left)
+    t.right.push(right)
+}
+
+/// Forgets frames before `frame`, in large steps so the cost of moving the rest stays small.
+pub fn Track.drop_before(mut t: Track, frame: i64) {
+    if frame <= t.base { return }
+    let n = std.num.min((frame - t.base).to_u64(), t.left.len())
+    if n < t.left.len() / 2 { return }
+    t.left.drop_front(n)
+    t.right.drop_front(n)
+    t.base += n.to_i64()
+}
+
+/// Changes the level of the frames from `from` on, gradually from `start` to `stop`.
+pub fn Track.ramp(mut t: Track, from: i64, start: f32, stop: f32) {
+    let first = Track.at(t, from)
+    let count = (t.left.len() - first).to_f32()
+    for i in first..t.left.len() {
+        let gain = start + (stop - start) * (i - first).to_f32() / count
+        t.left[i] *= gain
+        t.right[i] *= gain
+    }
+}
+
+/// Two halves of a signal that overlap: `weight` is the sum of the windows added so far.
+priv struct Overlap {
+    sum: Track
+    weight: Vec<f32>
+}
+
+pub fn Overlap.new(base: i64) -> Overlap { Overlap { sum: Track.new(base), weight: [] } }
+
+/// Adds a windowed frame that starts at `from`. `window` is the product of the analysis and synthesis windows and
+/// `left` and `right` already carry the first of them.
+pub fn Overlap.add(mut o: Overlap, from: i64, left: [f32], right: [f32], window: [f32], weights: [f32]) {
+    let skip = if from < o.sum.base { std.num.min((o.sum.base - from).to_u64(), window.len()) } else { 0 }
+    let start = Track.at(o.sum, from + skip.to_i64())
+    while o.weight.len() < start + window.len() - skip {
+        Track.push(mut o.sum, 0.0, 0.0)
+        o.weight.push(0.0)
+    }
+    add_product(mut o.sum.left[start..], left[skip..], window[skip..])
+    add_product(mut o.sum.right[start..], right[skip..], window[skip..])
+    for i in skip..window.len() { o.weight[start + i - skip] += weights[i] }
+}
+
+/// Adds `a * b` to `out`, value by value, as far as `b` goes.
+priv fn add_product(mut out: [f32], a: [f32], b: [f32]) {
+    let n = b.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        let x = std.simd.f32x4.load_slice(a, i) * std.simd.f32x4.load_slice(b, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) + x, mut out, i)
+        i += 4
+    }
+    while i < n {
+        out[i] += a[i] * b[i]
+        i += 1
+    }
+}
+
+/// Moves everything before `end`, which no later frame may touch, to `out`.
+pub fn Overlap.take(mut o: Overlap, end: i64, mut out: Track) {
+    if end <= o.sum.base { return }
+    let n = std.num.min((end - o.sum.base).to_u64(), o.weight.len())
+    for i in 0..n {
+        let scale = if o.weight[i] > 1.0e-6 { 1.0 / o.weight[i] } else { 0.0 }
+        Track.push(mut out, o.sum.left[i] * scale, o.sum.right[i] * scale)
+    }
+    o.sum.left.drop_front(n)
+    o.sum.right.drop_front(n)
+    o.weight.drop_front(n)
+    o.sum.base += n.to_i64()
+}
+
+/// What lies beyond the ends of the source.
+@derive(Copy, Eq)
+priv enum Ends {
+    /// The source played backwards, so a tone at the very edge keeps its level.
+    Mirrored
+    /// The source again, for loops.
+    Wrapped
+}
+
+/// The source audio as it arrives, readable as if it had no ends.
+///
+/// Usually only a sliding part is held. A wrapped source longer than `reach` starts with its own tail; a shorter one
+/// is held whole.
+priv struct Source {
+    frames: i64
+    ends: Ends
+    /// How far beyond the ends anything is read.
+    reach: i64
+    held: Track
+}
+
+pub fn Source.new(frames: i64, ends: Ends, reach: i64) -> Source {
+    let base = if ends == .Wrapped && frames > reach { -reach } else { 0 }
+    Source { frames, ends, reach, held: Track.new(base) }
+}
+
+/// Whether frames are asked for in order from the tail of the loop, rather than each once.
+priv fn Source.runs_on(s: Source) -> bool { s.ends == .Wrapped && s.frames > s.reach }
+
+/// The frame of the file to feed next, or none once every frame needed has arrived.
+pub fn Source.next(s: Source) -> Option<u64> {
+    let end = Track.end(s.held)
+    if s.runs_on() { return .Some(std.i64.rem_floor(end, s.frames).to_u64()) }
+    if end < s.frames { .Some(end.to_u64()) } else { .None }
+}
+
+/// Whether every frame in `from..to` can be read now.
+pub fn Source.ready(s: Source, from: i64, to: i64) -> bool {
+    let need = if s.runs_on() {
+        to
+    } else if s.ends == .Wrapped {
+        s.frames
+    } else {
+        std.num.min(s.frames, std.num.max(to, -from))
+    }
+    Track.end(s.held) >= need
+}
+
+/// Where frame `i` of the endless signal is held.
+@inline
+priv fn Source.place(s: Source, i: i64) -> u64 {
+    if i >= 0 && i < s.frames { return (i - s.held.base).to_u64() }
+    if s.runs_on() { return (i - s.held.base).to_u64() }
+    if s.ends == .Wrapped { return std.i64.rem_floor(i, s.frames).to_u64() }
+    let j = std.i64.rem_floor(i, 2 * s.frames)
+    ((if j < s.frames { j } else { 2 * s.frames - 1 - j }) - s.held.base).to_u64()
+}
+
+/// Copies the frames `from..` of the endless signal, which must be ready.
+pub fn Source.copy_to(s: Source, from: i64, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let k = s.place(from + i.to_i64())
+        left[i] = s.held.left[k]
+        right[i] = s.held.right[k]
+    }
+}
+
+/// Says that nothing before `frame` will be read again.
+pub fn Source.drop_before(mut s: Source, frame: i64) {
+    if s.runs_on() {
+        Track.drop_before(mut s.held, frame)
+    } else if s.ends == .Mirrored {
+        // The mirror at the end reads backwards from the last frame.
+        Track.drop_before(mut s.held, frame - 2 * s.reach)
+    }
+}
+
+/// Reads the source at another speed, which shifts its pitch: `step` source frames per output frame.
+priv struct Reader {
+    step: f64
+    /// Frames on each side of a position that take part, 0 for plain copying.
+    radius: i64
+    /// The windowed sinc at `PHASES + 1` positions between two frames, `2 * radius` values each.
+    kernel: Vec<f32>
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+priv const PHASES: u64 = 512
+/// Zero crossings of the sinc on each side.
+priv const LOBES: f64 = 24.0
+/// Frames read at a time.
+priv const READ_BLOCK: u64 = 512
+
+pub fn Reader.new(step: f64) -> Reader {
+    if step == 1.0 {
+        return Reader { step, radius: 0, kernel: [], left: [], right: [] }
+    }
+    // Reading faster folds high frequencies down, so they are removed first.
+    let cutoff = if step > 1.0 { 0.94 / step } else { 1.0 }
+    let radius = std.f64.ceil(LOBES / cutoff).to_u64()
+    let kernel: Vec<f32> = Vec.with_capacity((PHASES + 1) * 2 * radius)
+    for p in 0..=PHASES {
+        let row = kernel.len()
+        let total: f64 = 0.0
+        for i in 0..2 * radius {
+            let x = (i + 1).to_f64() - radius.to_f64() - p.to_f64() / PHASES.to_f64()
+            let arg = std.f64.PI * x * cutoff
+            let sinc = if arg.abs() < 1.0e-9 { 1.0 } else { std.f64.sin(arg) / arg }
+            let turn = std.f64.PI * x / radius.to_f64()
+            let blackman = 0.42 + 0.5 * std.f64.cos(turn) + 0.08 * std.f64.cos(2.0 * turn)
+            let w = sinc * std.f64.max(blackman, 0.0)
+            total += w
+            kernel.push(w.to_f32())
+        }
+        for i in row..kernel.len() { kernel[i] /= total.to_f32() }
+    }
+    Reader { step, radius: radius.to_i64(), kernel, left: [], right: [] }
+}
+
+/// First source frame needed to produce frame `i`.
+pub fn Reader.first(r: Reader, i: i64) -> i64 { std.f64.floor(i.to_f64() * r.step).to_i64() - r.radius }
+
+/// Appends the next block to `out` if the source has arrived far enough.
+pub fn Reader.advance(mut r: Reader, mut source: Source, mut out: Track) -> bool {
+    let from = Track.end(out)
+    let first = r.first(from)
+    let last = r.first(from + READ_BLOCK.to_i64() - 1) + 2 * r.radius + 1
+    if !Source.ready(source, first, last) { return false }
+    let n = (last - first).to_u64()
+    r.left.truncate(0)
+    r.right.truncate(0)
+    for _ in 0..n {
+        r.left.push(0.0)
+        r.right.push(0.0)
+    }
+    Source.copy_to(source, first, mut r.left, mut r.right)
+    if r.radius == 0 {
+        for i in 0..READ_BLOCK { Track.push(mut out, r.left[i], r.right[i]) }
+    } else {
+        let width = 2 * r.radius.to_u64()
+        for i in 0..READ_BLOCK {
+            let at = (from + i.to_i64()).to_f64() * r.step
+            let whole = std.f64.floor(at)
+            let phase = (at - whole) * PHASES.to_f64()
+            let row = std.num.min(phase.to_u64(), PHASES - 1)
+            let start = (whole.to_i64() - r.radius + 1 - first).to_u64()
+            let (l, right) = blend_rows(r.kernel[row * width..(row + 2) * width], (phase - row.to_f64()).to_f32(),
+                r.left[start..start + width], r.right[start..start + width])
+            Track.push(mut out, l, right)
+        }
+    }
+    Source.drop_before(mut source, r.first(from + READ_BLOCK.to_i64()))
+    true
+}
+
+/// Convolves both channels with a kernel `mix` of the way from the first row to the second.
+priv fn blend_rows(rows: [f32], mix: f32, left: [f32], right: [f32]) -> (f32, f32) {
+    let width = left.len()
+    let l = std.simd.f32x4.splat(0.0)
+    let r = std.simd.f32x4.splat(0.0)
+    let m = std.simd.f32x4.splat(mix)
+    let i: u64 = 0
+    while i + 4 <= width {
+        let a = std.simd.f32x4.load_slice(rows, i)
+        let w = a + (std.simd.f32x4.load_slice(rows, i + width) - a) * m
+        l = l + std.simd.f32x4.load_slice(left, i) * w
+        r = r + std.simd.f32x4.load_slice(right, i) * w
+        i += 4
+    }
+    let (sum_l, sum_r) = (std.simd.f32x4.reduce_add(l), std.simd.f32x4.reduce_add(r))
+    while i < width {
+        let w = rows[i] + (rows[i + width] - rows[i]) * mix
+        sum_l += left[i] * w
+        sum_r += right[i] * w
+        i += 1
+    }
+    (sum_l, sum_r)
+}
