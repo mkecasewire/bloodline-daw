@@ -1,0 +1,98 @@
+namespace glitch
+
+// Start each block at the song position of its first frame. A prime block size
+// makes successive echoes fall at different offsets within a block.
+priv fn timed_blocks(mut d: Device, mut xs: [f32], rate: f64, beat: f64, bpm: f64) {
+    let at: u64 = 0
+    while at < xs.len() {
+        let right: [f32; 997] = [0.0; 997]
+        let end = std.num.min(at + right.len(), xs.len())
+        let start = beat + at.to_f64() * bpm / (60.0 * rate)
+        assert d.process(mut xs[at..end], mut right[0..end - at], start, bpm)
+        at = end
+    }
+}
+
+// Interpolation spreads an impulse across adjacent frames. Measure its peak.
+priv fn impulse_frames(xs: [f32]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for i in 1..xs.len() - 1 {
+        let x = xs[i].abs()
+        if x > 0.45 && x > xs[i - 1].abs() && x > xs[i + 1].abs() { found.push(i) }
+    }
+    found
+}
+
+test "five repeats stay on the nearest frame at every division, even between beats" {
+    for rate in [8000.0f64, 44_100.0, 48_000.0, 192_000.0] {
+        for bpm in [75.0f64, 123.0, 171.0] {
+            for division in 0..5u64 {
+                let .Some(d) = Device.new(rate.to_f32()) else { assert false; return }
+                assert d.set(DIVISION, division.to_f64())
+                let frames = rate * 60.0 / bpm
+                let period = frames / [1.0f64, 2.0, 4.0, 8.0, 16.0][division]
+                let before = std.f64.round(period * 0.4).to_u64()
+                let history: Vec<f32> = Vec.filled(std.f64.ceil(period).to_u64() + 97, 0.0)
+                history[history.len() - before] = 1.0
+                let trigger = 7.137
+                let start = trigger - history.len().to_f64() / frames
+                timed_blocks(mut d, mut history, rate, start, bpm)
+
+                assert d.set(MODE, 1.0)
+                let out: Vec<f32> = Vec.filled(std.f64.ceil(5.0 * period).to_u64(), 0.0)
+                timed_blocks(mut d, mut out, rate, trigger, bpm)
+                // Round each arrival independently. Rounding the period itself drifts.
+                let expected: Vec<u64> = []
+                for n in 1..=5u64 { expected.push(std.f64.round(n.to_f64() * period).to_u64() - before) }
+                assert impulse_frames(out) == expected
+            }
+        }
+    }
+}
+
+test "slowing down partway through a repeat preserves its place in the slice" {
+    let .Some(d) = Device.new(48_000.0) else { assert false; return }
+    assert d.set(DIVISION, 1.0)
+    // At 120 bpm an eighth note lasts 12,000 frames. The impulse is three quarters of the way in.
+    let history: Vec<f32> = Vec.filled(12_000, 0.0)
+    history[9000] = 1.0
+    timed_blocks(mut d, mut history, 48_000.0, 0.0, 120.0)
+    assert d.set(MODE, 1.0)
+    let out: Vec<f32> = Vec.filled(48_000, 0.0)
+    timed_blocks(mut d, mut out[0..15_000], 48_000.0, 0.5, 120.0)
+    // A quarter of the second slice has played. Half a slice at 80 bpm takes 9,000 more frames.
+    timed_blocks(mut d, mut out[15_000..48_000], 48_000.0, 1.125, 80.0)
+    assert impulse_frames(out) == [9000u64, 24_000, 42_000]
+}
+
+test "reverse loops the most recent beat backwards whatever the repeat division" {
+    let .Some(d) = Device.new(48_000.0) else { assert false; return }
+    assert d.set(DIVISION, 4.0)
+    let history: Vec<f32> = Vec.filled(48_000, 0.0)
+    history[2000] = 1.0
+    history[24_000 + 3800] = 0.75
+    history[24_000 + 14_200] = -0.6
+    timed_blocks(mut d, mut history, 48_000.0, 0.25, 120.0)
+    assert d.set(MODE, 2.0)
+    let out: Vec<f32> = Vec.filled(48_000, 0.0)
+    timed_blocks(mut d, mut out, 48_000.0, 2.25, 120.0)
+    assert impulse_frames(out) == [9799u64, 20_199, 33_799, 44_199]
+    assert (out[9799] + 0.6).abs() < 1.0e-5
+    assert (out[20_199] - 0.75).abs() < 1.0e-5
+}
+
+test "a held three-second repeat survives the input history wrapping" {
+    let .Some(d) = Device.new(8000.0) else { assert false; return }
+    assert d.set(DIVISION, 0.0)
+    // The last beat spans two ends of the ring. Listen near both ends of the held audio.
+    let history: Vec<f32> = Vec.filled(60_000, 0.0)
+    history[36_320] = 0.75
+    history[59_680] = -0.6
+    timed_blocks(mut d, mut history, 8000.0, 0.0, 20.0)
+    assert d.set(MODE, 1.0)
+    for beat in 0..4u64 {
+        let out: Vec<f32> = Vec.filled(24_000, 0.0)
+        timed_blocks(mut d, mut out, 8000.0, 2.5 + beat.to_f64(), 20.0)
+        assert impulse_frames(out) == [320u64, 23_680]
+    }
+}

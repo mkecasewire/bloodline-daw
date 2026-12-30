@@ -1,0 +1,180 @@
+/// Stereo-linked noise gate and downward expander.
+///
+/// A causal 5 ms sliding peak detector tracks the louder channel so AC cycles down to 100 Hz stay smoothly open
+/// without zero-crossing chatter while level drops reach the state machine promptly. Hysteresis separates the open
+/// and close thresholds, hold keeps the gate open for the full hold time after the level falls below close, and
+/// smooth decoupled attack/release in dB prevents clicks when opening or closing.
+namespace fx
+
+priv const GATE_THRESHOLD: u64 = catalog.GATE_THRESHOLD
+priv const GATE_RATIO: u64 = catalog.GATE_RATIO
+priv const GATE_FLOOR: u64 = catalog.GATE_FLOOR
+priv const GATE_ATTACK: u64 = catalog.GATE_ATTACK
+priv const GATE_HOLD: u64 = catalog.GATE_HOLD
+priv const GATE_RELEASE: u64 = catalog.GATE_RELEASE
+priv const GATE_HYSTERESIS: u64 = catalog.GATE_HYSTERESIS
+
+/// Sliding peak window in seconds: one half-cycle of a 100 Hz tone.
+priv const GATE_WIN_S: f64 = 0.005
+/// `-ln(10) / 20`, to turn positive attenuation in dB into linear gain via `exp`.
+priv const GATE_DB_TO_LN: f64 = -0.11512925464970229
+
+/// One candidate peak still inside the sliding detector window.
+@derive(Copy)
+priv struct GatePeak {
+    frame: u64 = 0
+    peak: f64 = 0.0
+}
+
+priv struct Gate {
+    rate: f64
+    threshold: Glide
+    ratio: Glide
+    /// Positive maximum attenuation in dB: `-Floor`.
+    floor_cut: Glide
+    hysteresis: Glide
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    hold_frames: u64 = 0
+    /// Monotonic deque of falling peaks over the sliding window; front is the current maximum.
+    peaks: Vec<GatePeak>
+    p_first: u64 = 0
+    p_count: u64 = 0
+    frame: u64 = 0
+    open: bool = false
+    hold_left: u64 = 0
+    /// Reduction in dB after the release stage, and after the attack stage.
+    rel_env: f64 = 0.0
+    gain_red_db: f64 = 0.0
+}
+
+priv fn new_gate(rate: f64) -> Gate {
+    let win = frames_in(GATE_WIN_S, rate) + 1
+    Gate {
+        rate
+        threshold: Glide { now: -40.0, target: -40.0 }
+        ratio: Glide { now: 10.0, target: 10.0, step: 1.0, left: 0 }
+        floor_cut: Glide { now: 80.0, target: 80.0 }
+        hysteresis: Glide { now: 3.0, target: 3.0 }
+        peaks: Vec.filled(win, GatePeak {})
+    }
+}
+
+/// Hold frames still to count after the sliding peak window has already elapsed.
+@inline
+priv fn gate_rem_hold(g: Gate) -> u64 {
+    let lead = g.peaks.len() - 1
+    if g.hold_frames > lead { g.hold_frames - lead } else { 0 }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn gate_set(mut g: Gate, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, g.rate) }
+    match index {
+        catalog.GATE_THRESHOLD => glide_to(mut g.threshold, value, n)
+        catalog.GATE_RATIO => exp_glide_to(mut g.ratio, value, n)
+        catalog.GATE_FLOOR => glide_to(mut g.floor_cut, -value, n)
+        catalog.GATE_ATTACK => { g.attack = decay_of(value, g.rate) }
+        catalog.GATE_HOLD => {
+            g.hold_frames = frames_in(value * 0.001, g.rate)
+            let rem = gate_rem_hold(g)
+            if g.hold_left > rem { g.hold_left = rem }
+        }
+        catalog.GATE_RELEASE => { g.release = decay_of(value, g.rate) }
+        _ => glide_to(mut g.hysteresis, value, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn gate_reset(mut g: Gate) {
+    glide_to(mut g.threshold, g.threshold.target, 0)
+    exp_glide_to(mut g.ratio, g.ratio.target, 0)
+    glide_to(mut g.floor_cut, g.floor_cut.target, 0)
+    glide_to(mut g.hysteresis, g.hysteresis.target, 0)
+    std.slice.fill(mut g.peaks, GatePeak {})
+    g.p_first = 0
+    g.p_count = 0
+    g.frame = 0
+    g.open = false
+    g.hold_left = 0
+    g.rel_env = 0.0
+    g.gain_red_db = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn gate_reduction(g: Gate) -> f32 { g.gain_red_db.to_f32() }
+
+/// Pushes `x` into the causal sliding peak window and returns the current window maximum.
+@inline
+priv fn gate_peak_push(mut g: Gate, x: f64) -> f64 {
+    let cap = g.peaks.len()
+    if g.p_count > 0 && g.peaks[g.p_first].frame + cap <= g.frame {
+        g.p_first = if g.p_first + 1 == cap { 0 } else { g.p_first + 1 }
+        g.p_count -= 1
+    }
+    while g.p_count > 0 {
+        let last = g.p_first + g.p_count - 1
+        let idx = if last >= cap { last - cap } else { last }
+        if g.peaks[idx].peak > x { break }
+        g.p_count -= 1
+    }
+    let end = g.p_first + g.p_count
+    let idx = if end >= cap { end - cap } else { end }
+    g.peaks[idx] = GatePeak { frame: g.frame, peak: x }
+    g.p_count += 1
+    g.frame += 1
+    g.peaks[g.p_first].peak
+}
+
+@budget(max_heap_allocs: 0)
+priv fn gate_process(mut g: Gate, mut left: [f32], mut right: [f32]) {
+    let most = LARGEST_F32.to_f64()
+    for i in 0..left.len() {
+        let open_db = glide_next(mut g.threshold)
+        let ratio = exp_glide_next(mut g.ratio)
+        let floor_cut = glide_next(mut g.floor_cut)
+        let hyst = glide_next(mut g.hysteresis)
+        let close_db = open_db - hyst
+
+        let l_det = within(left[i], LOUDEST).to_f64()
+        let r_det = within(right[i], LOUDEST).to_f64()
+        let inst = std.num.max(std.f64.abs(l_det), std.f64.abs(r_det))
+        let det = gate_peak_push(mut g, inst)
+        let level_db: f64 = if det > 1.0e-12 { 20.0 * std.f64.log10(det) } else { -240.0 }
+
+        let rem = gate_rem_hold(g)
+        if g.open {
+            if level_db >= close_db {
+                g.hold_left = rem
+            } else if g.hold_left > 0 {
+                g.hold_left -= 1
+            } else {
+                g.open = false
+            }
+        } else if level_db >= open_db {
+            g.open = true
+            g.hold_left = rem
+        }
+
+        let target_red: f64 = if g.open {
+            0.0
+        } else {
+            let below = std.num.max(0.0, open_db - level_db)
+            std.num.min(floor_cut, below * (ratio - 1.0))
+        }
+
+        // Smooth decoupled dB envelope: opens via attack, closes via release followed by attack.
+        g.rel_env = std.num.min(target_red, target_red + g.release * (g.rel_env - target_red))
+        g.gain_red_db = g.rel_env + g.attack * (g.gain_red_db - g.rel_env)
+        if g.gain_red_db < 1.0e-9 && g.rel_env < 1.0e-9 {
+            g.gain_red_db = 0.0
+            g.rel_env = 0.0
+        }
+
+        if g.gain_red_db > 0.0 {
+            let gain = std.f64.exp(g.gain_red_db * GATE_DB_TO_LN)
+            left[i] = std.num.clamp(settle_f64(left[i].to_f64() * gain), -most, most).to_f32()
+            right[i] = std.num.clamp(settle_f64(right[i].to_f64() * gain), -most, most).to_f32()
+        }
+    }
+}

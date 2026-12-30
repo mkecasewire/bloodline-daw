@@ -1,7 +1,10 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { alloc, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
+// Of `bl_launch`: ask again before the next block.
+const LATER = 2
 
 class Player extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
@@ -9,8 +12,12 @@ class Player extends AudioWorkletProcessor {
     this.failed = false
     // Number of the last transport command, echoed so the page can ignore reports from before it.
     this.seq = 0
+    this.count = null
+    // Launches that wait for the next block, in order.
+    this.launches = []
     this.elapsed = 0
     this.quiet = true
+    this.measuring = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -21,6 +28,7 @@ class Player extends AudioWorkletProcessor {
     }
     try {
       this.engine = new Engine(new WebAssembly.Module(processorOptions.wasm), sampleRate)
+      this.launchPtr = alloc(this.engine.x, 16)
     } catch (error) {
       this.fail(error)
     }
@@ -47,6 +55,18 @@ class Player extends AudioWorkletProcessor {
       case 'drop':
         x.bl_sample_drop(handle, message.id)
         return
+      case 'measure':
+        this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
+        this.report()
+        return
+      case 'launch':
+        this.launches.push(message)
+        return
+      case 'count':
+        this.dropLaunches()
+        if (this.count) this.answerCount(-1)
+        this.count = message
+        return
       case 'play':
         x.bl_play(handle, message.at)
         break
@@ -57,6 +77,9 @@ class Player extends AudioWorkletProcessor {
         x.bl_seek(handle, message.at)
         break
     }
+    // A newer transport command supersedes launches and a count that have not started yet.
+    this.dropLaunches()
+    if (this.count) this.answerCount(-1)
     this.seq = message.seq
     this.report()
   }
@@ -65,21 +88,67 @@ class Player extends AudioWorkletProcessor {
     this.port.postMessage({ type: 'answer', ok })
   }
 
+  answerCount(frame) {
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'count', seq: this.count.seq, frame, latency: x.bl_latency(handle) })
+    this.count = null
+  }
+
+  answerLaunch(code, frame = -1, beat = 0) {
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat })
+  }
+
+  dropLaunches() {
+    while (this.launches.length) this.answerLaunch(LATER)
+  }
+
+  /** Hands the waiting launches to the engine, which refuses them while it jumps or changes plans. */
+  launch() {
+    const { x, handle } = this.engine
+    let changed = false
+    while (this.launches.length) {
+      const { seq, action, id, expected, grid, at } = this.launches[0]
+      const code = x.bl_launch(handle, seq, action, id, expected, grid, at, this.launchPtr, 2) >>> 0
+      if (code === LATER) break
+      if (code) this.answerLaunch(code)
+      else {
+        const [wait, beat] = new Float64Array(x.memory.buffer, this.launchPtr, 2)
+        this.answerLaunch(0, currentFrame + wait, beat)
+        changed = true
+      }
+    }
+    if (changed) this.report()
+  }
+
   report() {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
     const peaks = this.engine.meters()
     this.elapsed = 0
-    this.quiet = !playing && peaks.every((peak) => peak === 0)
-    this.port.postMessage({ type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }, [
-      peaks.buffer,
-    ])
+    // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
+    this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }
+    const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
+    if (launches.length) state.launches = launches
+    if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    this.port.postMessage(state, [peaks.buffer])
   }
 
   process(_inputs, outputs) {
     const [left, right] = outputs[0]
     if (this.failed) return false
     try {
+      // Only here does currentFrame identify the first frame we are about to play.
+      if (this.count) {
+        const { x, handle } = this.engine
+        const { at, beats, seq } = this.count
+        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats > 0 && beats <= 0xffffffff
+        const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
+        this.answerCount(wait ? currentFrame + wait : -1)
+        this.seq = seq
+        this.report()
+      }
+      if (this.launches.length) this.launch()
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)

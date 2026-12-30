@@ -1,0 +1,178 @@
+/// Stereo carrier shaped by a second, controlling sound.
+namespace vocoder
+
+/// Largest block accepted by process.
+pub const MAX_BLOCK: u64 = 4096
+
+@derive(Copy)
+priv struct Glide {
+    value: f64 = 0.0
+    target: f64 = 0.0
+    step: f64 = 0.0
+    left: u64 = 0
+}
+
+priv fn Glide.to(mut g: Glide, target: f64, frames: u64) {
+    g.target = target
+    g.left = frames
+    if frames == 0 { g.value = target } else { g.step = (target - g.value) / frames.to_f64() }
+}
+
+@inline
+priv fn next(mut g: Glide) -> f32 {
+    if g.left > 0 {
+        g.left -= 1
+        g.value = if g.left == 0 { g.target } else { g.value + g.step }
+    }
+    g.value.to_f32()
+}
+
+/// All filter histories, chord phases and control glides for one device.
+pub struct Device {
+    priv rate: f64
+    priv values: [f64; 11] = [0.0; 11]
+    priv glide: [Glide; 11] = [Glide {}; 11]
+    priv frequency: [Glide; 3] = [Glide {}; 3]
+    priv phase: [f32; 3] = [0.0; 3]
+    priv seed: u64 = 2311
+    priv fresh: bool = true
+    priv fade: u64
+    priv left: u64 = 0
+    priv current: Bank
+    priv old: Bank
+    priv pending: Bank
+}
+
+/// Create the device and reserve storage for all bank sizes. Accepted rates are 8000–192000 Hz.
+pub fn Device.new(rate: f32) -> Option<Device> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let hz = rate.to_f64()
+    let d = Device {
+        rate: hz, fade: std.f64.round(0.02 * hz).to_u64()
+        current: bank(), old: bank(), pending: bank()
+    }
+    for i in 0..PARAM_COUNT {
+        if param(i) is .Some(p) { d.values[i.to_u64()] = p.default }
+    }
+    d.reset()
+    .Some(move d)
+}
+
+priv fn Device.exchange(mut d: Device) {
+    transfer(mut d.pending, d.current)
+    std.mem.swap(mut d.old, mut d.current)
+    std.mem.swap(mut d.current, mut d.pending)
+    d.left = d.fade
+}
+
+priv fn Device.update(mut d: Device, i: u64) {
+    let frames: u64 = if d.fresh { 0 } else { d.fade }
+    let x = d.values[i]
+    if i == 0 {
+        let count = x.to_u64()
+        if d.fresh { tune(mut d.current, d.rate, count) } else if count != d.current.count {
+            // Prepare the newest request now. Do not interrupt a crossfade already in flight.
+            tune(mut d.pending, d.rate, count)
+            if d.left == 0 { d.exchange() }
+        }
+    } else if i == 6 || i == 7 {
+        let chords: [[f64; 3]; 4] = [[0.0, 4.0, 7.0], [0.0, 3.0, 7.0], [0.0, 5.0, 7.0], [0.0, 7.0, 12.0]]
+        for j in 0..3u64 {
+            let key = d.values[6] + chords[d.values[7].to_u64()][j]
+            d.frequency[j].to(440.0 * std.f64.exp2((key - 69.0) / 12.0) / d.rate, frames)
+        }
+    } else if i != 8 {
+        let target = match i {
+            1 | 2 => 1.0 - std.f64.exp(-1000.0 / (d.rate * x))
+            4 | 9 => x / 100.0
+            10 => std.f64.pow(10.0, x / 20.0)
+            _ => x
+        }
+        d.glide[i].to(target, frames)
+    }
+}
+
+/// Set one numbered control. Invalid requests leave the device unchanged.
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    let .Some(p) = param(index) else { return false }
+    if !(value >= p.min && value <= p.max) || (p.whole && value != std.f64.floor(value)) { return false }
+    let i = index.to_u64()
+    if value != d.values[i] {
+        d.values[i] = value
+        d.update(i)
+    }
+    true
+}
+
+/// Clear the captured shape and filter histories and finish every move, retaining the settings.
+pub fn Device.reset(mut d: Device) {
+    d.left = 0
+    d.fresh = true
+    d.phase = [0.0; 3]
+    d.seed = 2311
+    for i in 0..11u64 { d.update(i) }
+}
+
+/// No block delay or lookahead.
+pub fn Device.latency(_d: Device) -> u32 { 0 }
+
+priv fn Device.saws(mut d: Device) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..3u64 {
+        let dt = next(mut d.frequency[i])
+        let phase = d.phase[i]
+        sum += 2.0 * phase - 1.0 - audio.poly_blep(phase, dt)
+        d.phase[i] = phase + dt
+        if d.phase[i] >= 1.0 { d.phase[i] -= 1.0 }
+    }
+    sum * 0.25
+}
+
+@inline
+priv fn clean(x: f32) -> f32 { if x.is_finite() { x } else { 0.0 } }
+
+@inline
+priv fn feed(x: f32) -> f32 { std.num.clamp(clean(x), -32.0, 32.0) }
+
+@inline
+priv fn output(dry: f32, wet: f32, mix: f32, level: f32) -> f32 {
+    if mix == 0.0 && level == 1.0 { return dry }
+    let sum = dry.to_f64() * (1.0 - mix.to_f64()) + wet.to_f64() * mix.to_f64()
+    let scaled = sum * level.to_f64()
+    if scaled.abs() < 1.0e-30 { return 0.0 }
+    std.num.clamp(scaled, -std.f32.MAX.to_f64(), std.f32.MAX.to_f64()).to_f32()
+}
+
+/// Replace stereo carrier audio in place. The two voice channels are read-only.
+/// Unequal, empty or oversized blocks leave the audio and state unchanged.
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], voice_l: [f32], voice_r: [f32]) {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n || voice_l.len() != n || voice_r.len() != n { return }
+    d.fresh = false
+    let hold = d.values[8] == 1.0
+    for i in 0..n {
+        let source = next(mut d.glide[5])
+        let internal = d.saws() * source
+        let x = std.simd.f32x4.from_array([
+            feed(left[i]) * (1.0 - source) + internal,
+            feed(right[i]) * (1.0 - source) + internal,
+            feed(voice_l[i]), feed(voice_r[i]),
+        ])
+        let noise = audio.rng_bipolar(mut d.seed) * next(mut d.glide[4])
+        let attack = next(mut d.glide[1])
+        let release = next(mut d.glide[2])
+        let shift = next(mut d.glide[3])
+        let wet = speak(mut d.current, x, noise, attack, release, shift, hold)
+        if d.left > 0 {
+            d.left -= 1
+            let prior = speak(mut d.old, x, noise, attack, release, shift, hold)
+            wet += splat(d.left.to_f32() / d.fade.to_f32()) * (prior - wet)
+            if d.left == 0 && d.current.count != d.values[0].to_u64() { d.exchange() }
+        }
+        let stereo = std.simd.f32x4.to_array(wet)
+        let mix = next(mut d.glide[9])
+        let level = next(mut d.glide[10])
+        left[i] = output(clean(left[i]), stereo[0], mix, level)
+        right[i] = output(clean(right[i]), stereo[1], mix, level)
+    }
+}

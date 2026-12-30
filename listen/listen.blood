@@ -1,0 +1,149 @@
+/// Finds keys, chords, notes and parts in recordings, away from the page. Builds `listen.wasm`.
+namespace listen
+
+priv enum Source {
+    Harmony(harmony.Analyzer)
+    Notes(transcribe.Recording)
+    Ready(Vec<f64>)
+}
+
+priv struct AnalysisJob {
+    kind: u32
+    stereo: bool
+    remaining: u64
+    source: Source
+}
+
+/// Starts a key and chord (0), melody (1) or drum (2) job. Returns zero on failure.
+@export("listen_open")
+pub fn listen_open(kind: u32, rate: u32, channels: u32, frames: u32) -> u64 {
+    if channels < 1 || channels > 2 || frames == 0 || frames > 100_000_000 { return 0 }
+    let source: Source = match kind {
+        0 => {
+            if frames.to_u64() > rate.to_u64() * 7200 { return 0 }
+            let .Some(a) = move harmony.Analyzer.new(rate.to_f32()) else { return 0 }
+            .Harmony(move a)
+        }
+        1 | 2 => {
+            let .Some(r) = move transcribe.Recording.new(rate.to_f32()) else { return 0 }
+            .Notes(move r)
+        }
+        _ => { return 0 }
+    }
+    std.hot.box_new<AnalysisJob>(AnalysisJob { kind, stereo: channels == 2, remaining: frames.to_u64(), source: move source })
+}
+
+priv fn valid_audio(data: [f32]) -> bool {
+    for x in data { if !x.is_finite() || x.abs() > 1.0e5 { return false } }
+    true
+}
+
+/// Appends one consecutive piece, with an empty right channel for mono. A rejected piece consumes no frames.
+@export("listen_feed")
+pub fn listen_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(job) = std.hot.try_box_take<AnalysisJob>(h) else { return false }
+    defer { std.hot.box_put<AnalysisJob>(h, move job) }
+    let n = left.len()
+    if n == 0 || n > job.remaining || right.len() != (if job.stereo { n } else { 0u64 }) { return false }
+    if !valid_audio(left) || !valid_audio(right) { return false }
+    let accepted = match move job.source {
+        .Harmony(a) => {
+            let ok = if job.stereo { a.feed_stereo(left, right) } else { a.feed_mono(left) }
+            job.source = .Harmony(move a)
+            ok
+        }
+        .Notes(r) => {
+            let ok = if job.stereo { r.stereo(left, right) } else { r.mono(left) }
+            job.source = .Notes(move r)
+            ok
+        }
+        .Ready(words) => {
+            job.source = .Ready(move words)
+            false
+        }
+    }
+    if accepted { job.remaining -= n }
+    accepted
+}
+
+// All times are seconds. The first word identifies the job, even when there are no events.
+priv fn analyse(kind: u32, source: Source) -> Vec<f64> {
+    let words: Vec<f64> = [kind.to_f64()]
+    match source {
+        .Harmony(a) => {
+            // Tonic, mode, confidence, then rows of start, end, root and chord kind.
+            let result = a.finish()
+            if result.key is .Some(k) {
+                words.push(k.primary.tonic.to_f64())
+                words.push(if k.primary.mode is .Major { 0.0 } else { 1.0 })
+                words.push(k.primary.confidence)
+            } else {
+                words.push(-1.0)
+                words.push(0.0)
+                words.push(0.0)
+            }
+            for span in result.chords {
+                words.push(span.start)
+                words.push(span.end)
+                if span.chord is .Some(c) {
+                    words.push(c.root.to_f64())
+                    words.push(match c.kind {
+                        .Major => 0.0
+                        .Minor => 1.0
+                        .Dominant7 => 2.0
+                        .Minor7 => 3.0
+                        .Sus2 => 4.0
+                        .Sus4 => 5.0
+                        .Power => 6.0
+                    })
+                } else {
+                    words.push(-1.0)
+                    words.push(0.0)
+                }
+            }
+        }
+        .Notes(r) => {
+            if kind == 1 {
+                for note in transcribe.melody(r, .None) {
+                    words.push(note.start)
+                    words.push(note.length)
+                    words.push(note.pitch.to_f64())
+                    words.push(note.velocity.to_f64())
+                    words.push(note.cents)
+                }
+            } else {
+                for hit in transcribe.drums(r, .None) {
+                    words.push(hit.time)
+                    words.push(match hit.kind {
+                        .Kick => 0.0
+                        .Snare => 1.0
+                        .ClosedHat => 2.0
+                        .OpenHat => 3.0
+                        .Other => 4.0
+                    })
+                    words.push(hit.strength.to_f64())
+                }
+            }
+        }
+        .Ready(_) => ()
+    }
+    words
+}
+
+/// Returns the word count or zero for an invalid or incomplete job. Writes only when the output fits.
+@export("listen_finish")
+pub fn listen_finish(h: u64, mut out: [f64]) -> u32 {
+    let .Some(job) = std.hot.try_box_take<AnalysisJob>(h) else { return 0 }
+    defer { std.hot.box_put<AnalysisJob>(h, move job) }
+    if job.remaining != 0 { return 0 }
+    if !(job.source is .Ready(_)) { job.source = .Ready(analyse(job.kind, job.source)) }
+    let .Ready(words) = job.source else { return 0 }
+    if out.len() >= words.len() {
+        for i in 0..words.len() { out[i] = words[i] }
+    }
+    words.len().to_u32()
+}
+
+/// Frees a job, including a partial recording or a cached result.
+@export("listen_close")
+pub fn listen_close(h: u64) -> bool { std.hot.try_box_drop<AnalysisJob>(h) }

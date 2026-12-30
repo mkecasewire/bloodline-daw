@@ -1,0 +1,64 @@
+namespace glitch
+
+test "swing delays odd sixteenths without changing the bar or the following pair" {
+    for swing in [0.0f64, 0.5, 1.0] {
+        for bar in [-4.0f64, 0.0, 4.0, 4000.0] {
+            for i in 0..16u32 {
+                let mask = 1u32 << i
+                let odd = i % 2 == 1
+                let start = bar + i.to_f64() * 0.25 + if odd { swing * 0.125 } else { 0.0 }
+                let end = start + 0.25 + if odd { -swing * 0.125 } else { swing * 0.125 }
+                let frame = 2.0 / 48_000.0
+                assert !gate_open(start - frame, mask, swing)
+                assert gate_open(start - 1.0e-9, mask, swing)
+                assert gate_open(end - frame, mask, swing)
+                assert !gate_open(end, mask, swing)
+            }
+        }
+    }
+}
+
+// Measure the gain on a 1 kHz tone, with silence in the other channel.
+priv fn sweep_gain(high: bool, beat: f64, period: f64) -> f64 {
+    let s = Sweep {}
+    let power = 0.0
+    for i in 0..4800u64 {
+        let tone = std.f64.sin(std.f64.TAU * i.to_f64() / 48.0).to_f32()
+        let (x, y) = sweep_step(mut s, tone, 0.0, beat, 48_000.0, high, period, 100.0, 10_000.0)
+        assert y == 0.0
+        if i >= 2400 { power += x.to_f64() * x.to_f64() }
+    }
+    std.f64.sqrt(power / 1200.0)
+}
+
+test "sweep passes through the geometric mean on both halves of the cycle" {
+    for period in [0.25f64, 1.5, 16.0] {
+        for high in [false, true] {
+            let bottom = sweep_gain(high, 0.0, period)
+            let top = sweep_gain(high, period * 0.5, period)
+            assert if high { bottom > 0.99 && top < 0.02 } else { bottom < 0.02 && top > 0.99 }
+            assert sweep_gain(high, period, period) == bottom
+            for phase in [0.25f64, 0.75] {
+                assert (sweep_gain(high, period * phase, period) - 0.707).abs() < 0.01
+            }
+        }
+    }
+}
+
+test "sweep glides through a seek and filter type change at every rate" {
+    for rate in [8000.0f64, 44_100.0, 48_000.0, 192_000.0] {
+        let s = Sweep {}
+        let prev: f32 = 0.0
+        let change = (rate * 0.1).to_u64()
+        for i in 0..change * 2 {
+            let high = i >= change
+            let beat = if high { 0.5 } else { 0.0 }
+            let (x, y) = sweep_step(mut s, 1.0, -1.0, beat, rate, high, 1.0, 20.0, 20_000.0)
+            assert x == -y && x.abs() < 1.1
+            if i == change { assert prev > 0.99 }
+            if high { assert (x - prev).abs() < 0.03 }
+            prev = x
+        }
+        assert prev.abs() < 0.001
+    }
+}

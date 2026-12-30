@@ -9,18 +9,10 @@
 /// 192-frame window whatever the rate.
 namespace fx
 
-priv const LIMIT_CEILING: u64 = 0
-priv const LIMIT_RELEASE: u64 = 1
+priv const LIMIT_CEILING: u64 = catalog.LIMIT_CEILING
+priv const LIMIT_RELEASE: u64 = catalog.LIMIT_RELEASE
 
 priv const LOOK_AHEAD_S: f64 = 0.002
-
-priv fn limiter_param(index: u32) -> Option<Param> {
-    match index.to_u64() {
-        LIMIT_CEILING => .Some(knob("Ceiling", "dB", -24.0, 0.0, -0.3))
-        LIMIT_RELEASE => .Some(knob("Release", "ms", 1.0, 1000.0, 100.0))
-        _ => .None
-    }
-}
 
 /// One frame on its way through the look-ahead.
 @derive(Copy)
@@ -68,7 +60,7 @@ priv fn new_limiter(rate: f64) -> Limiter {
 
 priv fn limiter_set(mut m: Limiter, index: u64, value: f64, snap: bool) {
     match index {
-        LIMIT_CEILING => glide_to(mut m.ceiling, db_to_gain(value), if snap { 0 } else { frames_in(GLIDE_S, m.rate) })
+        catalog.LIMIT_CEILING => glide_to(mut m.ceiling, db_to_gain(value), if snap { 0 } else { frames_in(GLIDE_S, m.rate) })
         _ => { m.release = decay_of(value, m.rate) }
     }
 }

@@ -1,0 +1,173 @@
+namespace multisample
+
+priv fn no_files(_path: str) -> Option<Vec<u8>> { .None }
+
+priv fn sfz(text: str) -> Loaded { sfz_with(text, no_files) }
+
+priv fn sfz_with(text: str, include: |str| -> Option<Vec<u8>>) -> Loaded {
+    match read_sfz(std.bytes.of_str(text), include) {
+        .Ok(l) => l
+        .Err(_) => Loaded { instrument: Instrument {}, left_out: [] }
+    }
+}
+
+priv fn uses(l: Loaded, name: str) -> u64 {
+    for x in l.left_out { if x.name == name { return x.uses } }
+    0
+}
+
+priv fn path(l: Loaded, zone: u64) -> str {
+    match l.instrument.recordings[l.instrument.zones[zone].recording].source {
+        .File { path } => path.clone()
+        .Inside { .. } => ""
+    }
+}
+
+test "settings pass from level to level" {
+    let l = sfz("
+<control> default_path=sounds/
+<global> volume=-6 lovel=10 sample=all.wav
+<master> hivel=100
+<group> lovel=20 key=c4
+<region>
+<region> lovel=30 key=62
+<group>
+<region>
+<master>
+<region>
+<global>
+<region> sample=last.wav
+")
+    // For each zone: keys, velocities, whether the volume came down, and the recording.
+    let want = [
+        "60-60 20-100 true sounds/all.wav",
+        "62-62 30-100 true sounds/all.wav",
+        "0-127 10-100 true sounds/all.wav",
+        "0-127 10-127 true sounds/all.wav",
+        "0-127 0-127 false sounds/last.wav",
+    ]
+    assert l.instrument.zones.len() == want.len()
+    for i in 0..want.len() {
+        let z = l.instrument.zones[i]
+        let quiet = (z.gain - std.f64.pow(10.0, -0.3)).abs() < 1.0e-9
+        assert "${z.key_low}-${z.key_high} ${z.velocity_low}-${z.velocity_high} $quiet ${path(l, i)}" == want[i]
+    }
+    assert l.instrument.zones[1].root == 62.0
+    assert l.instrument.recordings.len() == 2
+    assert l.left_out.is_empty()
+}
+
+test "every supported setting of a zone" {
+    let l = sfz("<region> sample=a b\\C#4 soft.wav lokey=c#3 hikey=Db5 pitch_keycenter=61 tune=-5 transpose=1 pitch_keytrack=50 offset=10 end=99 loop_mode=loop_sustain loop_start=20 loop_end=89 amplitude=50 pan=-50 amp_veltrack=40 group=1 off_by=2 seq_length=4 seq_position=3 lorand=0.5 hirand=0.75 ampeg_delay=1 ampeg_attack=2 ampeg_hold=3 ampeg_decay=4 ampeg_sustain=50 ampeg_release=5 cutoff=1000 resonance=6 fileg_depth=2400 fileg_attack=0.5 // the end")
+    assert path(l, 0) == "a b/C#4 soft.wav"
+    assert l.instrument.recordings[0].name == "C#4 soft.wav"
+    assert l.instrument.zones[0] == Zone {
+        key_low: 49, key_high: 73, root: 61.0, tune: 95.0, key_track: 50.0
+        start: 10, end: .Some(100), loop_kind: .UntilRelease, loop_start: .Some(20), loop_end: .Some(90)
+        gain: 0.5, pan: -0.5, velocity_depth: 0.4, group: 1, stopped_by: 2
+        round_length: 4, round_place: 2, random_low: 0.5, random_high: 0.75
+        amp: Envelope { delay: 1.0, attack: 2.0, hold: 3.0, decay: 4.0, sustain: 0.5, release: 5.0 }
+        filter: .Some(Filter { cutoff: 1000.0, resonance: 6.0, depth: 2400.0, envelope: Envelope { attack: 0.5 } })
+    }
+    assert l.left_out.is_empty()
+}
+
+test "variables, comments, offsets and old line ends" {
+    let l = sfz("#define $$KEY 40 #define $$KEY2 50\r<control> note_offset=1 octave_offset=-1\r/* <region> sample=no.wav\r*/ <region> sample=$$KEY.wav key=$$KEY2 <region> sample=b.wav key=$$KEY")
+    assert l.instrument.zones.len() == 2
+    assert path(l, 0) == "40.wav" && l.instrument.zones[0].key_low == 39
+    assert path(l, 1) == "b.wav" && l.instrument.zones[1].key_low == 29
+}
+
+test "included files share variables, and a circle ends" {
+    let l = sfz_with("#include \"parts/one.sfz\"\n<region> sample=$$NAME.wav") { path =>
+        match path {
+            "parts/one.sfz" => .Some(std.bytes.of_str("#define $$NAME deep\n#include \"parts\\two.sfz\""))
+            "parts/two.sfz" => .Some(std.bytes.of_str("<region> sample=two.wav\n#include \"parts/one.sfz\"\n#include \"missing.sfz\""))
+            _ => .None
+        }
+    }
+    assert l.instrument.zones.len() == 2
+    assert path(l, 0) == "two.wav" && path(l, 1) == "deep.wav"
+    assert uses(l, "#include") == 2
+}
+
+test "includes that multiply stop at the limit" {
+    // Each file names the next one twice; 16 levels of this would be 65,536 files.
+    let big = Vec.filled(100_000, 32u8)
+    let result = read_sfz(std.bytes.of_str("#include \"a\"")) { path =>
+        let out = big.clone()
+        let next = "${path}a"
+        out.append_move(std.bytes.of_str("\n#include \"$next\"\n#include \"$next\""))
+        Option.Some(out)
+    }
+    assert result.err() == .Some(Error.Limit)
+}
+
+test "file names stay in the folder" {
+    for bad in ["../a.wav", "x/../../a.wav", "x\\..\\a.wav", "/etc/a.wav", "\\\\host\\a.wav", "C:\\a.wav", "https:a.wav"] {
+        let l = sfz("<region> sample=ok.wav <region> sample=$bad")
+        assert l.instrument.zones.len() == 1
+        assert uses(l, "sample outside the folder") == 1
+    }
+    let l = sfz("<control> default_path=../ <region> sample=a.wav <control> default_path= <region> sample=./b..c/./d.wav")
+    assert l.instrument.zones.len() == 1 && path(l, 0) == "b..c/d.wav"
+    assert sfz("#include \"../x.sfz\"\n<region> sample=a.wav").left_out[0].name == "#include"
+}
+
+test "zones that need more than a key are left out and counted" {
+    let l = sfz("
+<global> sw_default=25
+<group> sw_last=24 <region> sample=legato.wav <region> sample=legato2.wav
+<group> sw_last=25 <region> nonsense sample=long.wav lfo01_freq=3 lfo02_freq=4
+<group> <region> sample=always.wav
+<region> sample=off.wav trigger=release
+<region> sample=pedal.wav locc64=64
+<region> sample=no_pedal.wav hicc64=63
+<region> sample=*sine <region> sample=never.wav lokey=-1 hikey=-1 <region> sample=silent.wav end=-1
+")
+    assert l.instrument.zones.len() == 3
+    assert path(l, 0) == "long.wav" && path(l, 1) == "always.wav" && path(l, 2) == "no_pedal.wav"
+    assert uses(l, "sw_last") == 2
+    assert uses(l, "lfoN_freq") == 2
+    assert uses(l, "unreadable text") == 1
+    assert uses(l, "trigger other than a key") == 1
+    assert uses(l, "zone for a controller") == 1
+    assert uses(l, "sample=*") == 1
+    assert uses(l, "zone that never plays") == 1
+}
+
+test "too many zones and none" {
+    assert read_sfz(std.bytes.of_str("<global> sample=a.wav ${std.text.repeat("<region>", 16_384)}"), no_files).is_ok()
+    assert read_sfz(std.bytes.of_str("<global> sample=a.wav ${std.text.repeat("<region>", 16_385)}"), no_files).err() == .Some(Error.Limit)
+    assert read_sfz([], no_files).err() == .Some(Error.Empty)
+}
+
+/// The next number of a fixed sequence, below `n`.
+fn draw(mut state: u64, n: u64) -> u64 {
+    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
+    state / 8 % n
+}
+
+fn play_all(i: Instrument) {
+    for key in 0..=127u8 { let _ = choose(i, key, 100, key.to_u64(), 0.5) }
+}
+
+test "shortened and damaged text never traps" {
+    let good = std.bytes.of_str("#define $$K 60\n<control> default_path=a/ set_cc1=5\n<global> volume=-3 /* x */\n<group> lokey=c3 hikey=$$K seq_length=2\n#include \"b\"\n<region> sample=é f.wav end=9 loop_start=2 locc1=5 ampeg_release=1e3 // c")
+    for n in 0..=good.len() { if read_sfz(good[0..n], no_files) is .Ok(l) { play_all(l.instrument) } }
+    let state: u64 = 99
+    let read: u64 = 0
+    for _ in 0..10_000u64 {
+        let bad = good.clone()
+        for _ in 0..1 + draw(mut state, 5) {
+            let at = draw(mut state, bad.len())
+            bad[at] = if draw(mut state, 2) == 0 { good[draw(mut state, good.len())] } else { draw(mut state, 256).to_u8() }
+        }
+        if read_sfz(bad, no_files) is .Ok(l) {
+            play_all(l.instrument)
+            read += 1
+        }
+    }
+    assert read > 100
+}
