@@ -76,6 +76,33 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Launch with pads and number keys
+
+While the launcher is open, **1** to **9** launch the first nine rows and **0** the tenth.
+
+A box with pads works too, and it goes on working while the launcher is closed.
+
+1. Right-click a cell, choose **Assign to a controller…**, then **A whole box of pads: press its two corners**. The browser
+   may ask whether it may use MIDI devices.
+2. Press the lowest pad on the left, then the highest pad on the right. The pads now stand for a block of the grid.
+
+To assign one pad or button, choose something else from that list: this cell, this row, stopping this track, **Stop grid**,
+**All back**, **Capture**, the buttons of the transport, or moving the pads. Then press the pad. A right click on **Capture**
+or on a button of the transport opens the same list. **Esc** stops assigning.
+
+A pad belongs to a place in the grid, not to one loop, so it works in every song. **Move the pads one row down** and its three
+sisters bring other places under the same pads. The assignments stay in this browser and come back when you plug the box in
+again. After opening the page anew, click **Connect** under **Controllers** in the preferences.
+
+The pads show what is in the grid: dark is empty, and filled, waiting and playing have a colour each. If the box can only
+light in one colour, waiting and playing are bright and filled is dim.
+
+The numbers of the lamps come from the makers' documents for Launchpad X, the older Launchpad S, and APC40 in both kinds. Other
+Launchpads, APC mini, APC Key 25, Fire, Push and boxes with 16 or 8 pads are expected to work the same way. No box has been
+tried yet. Put a newer Launchpad in its **Programmer** mode first. If a box has another order, assign its pads one by one.
+
+A pad that launches plays no note on the armed track.
+
 ## Let one follow the other
 
 Cells and rows can change by themselves, exactly on the beat.

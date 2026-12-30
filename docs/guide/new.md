@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Launch loops from pads or number keys.** In the launcher, press **1** to **9** for a row, or right-click a cell and choose
+  **Assign to a controller…**. Read more in [Launching loops](launcher.md).
 - **Hear all of an SF2 or SFZ instrument.** Vibrato, sounds on letting go, playing styles you choose by name or key, and the sliders of the file.
   Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Export your video with the finished music.** The picture stays as it is and gets your mix as its sound.

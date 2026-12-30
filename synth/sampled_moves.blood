@@ -3,7 +3,7 @@
 namespace synth
 
 /// The state of those movements in a voice.
-struct Motion {
+struct ZoneMotion {
     lift: Contour = Contour {}
     /// Of each LFO, in cycles.
     phase: [f64; 3] = [0.0; 3]
@@ -37,7 +37,7 @@ priv fn wave_of(shape: multisample.Shape, phase: f64) -> f64 {
 }
 
 /// Moves the LFOs of a voice on by one tick and adds everything up. `age` is in seconds.
-fn Motion.follow(mut m: Motion, z: multisample.Zone, controls: [f64; 9], age: f64, tick: f64) -> Moved {
+fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 9], age: f64, tick: f64) -> Moved {
     let out = Moved { cents: z.pitch_depth * m.lift.level, cutoff: m.tilt }
     let depths = [[0.0f64; 4]; 3]
     let count = std.num.min(z.lfos.len(), 3)
@@ -75,7 +75,7 @@ fn Motion.follow(mut m: Motion, z: multisample.Zone, controls: [f64; 9], age: f6
 }
 
 /// Has the level and the place between the sides move to what was worked out, over one tick or at once.
-fn Motion.steer(mut m: Motion, to: Moved, at_once: bool) {
+fn ZoneMotion.steer(mut m: ZoneMotion, to: Moved, at_once: bool) {
     // Up to 48 dB louder, as a file may be itself.
     let gain = if to.db == 0.0 { to.factor } else { to.factor * std.f64.pow(10.0, std.f64.clamp(to.db, -200.0, 48.0) / 20.0) }
     gain = std.f64.clamp(gain, 0.0, 1000.0)

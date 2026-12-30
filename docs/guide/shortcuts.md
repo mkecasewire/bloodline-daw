@@ -39,6 +39,7 @@ the note editor, automation lanes and the clip launcher stay as they are.
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
+| 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
