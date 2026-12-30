@@ -99,3 +99,20 @@ test('a sampler and a late clip in a group are checked before the group fader', 
   assert.ok(rows.some((r) => r.id === 18 && r.title === 'Clipping' && r.at === 1 + 123 / rate))
   assert.ok(!rows.some((r) => r.id === 0 && r.title === 'Clipping'))
 })
+
+test('limiter delay keeps the final peak at its original time', async () => {
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 8, 1, 1, 1, 2, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    1, 2, 0, 1, 0, 1, // double gain after the limiter
+    2, 0, 0, 5, 2, 0, -0.3, 100,
+    0, 3, 0, 0, 1, 1, 0, 0, 1, 0,
+  ])
+  const audio = new Float32Array(rate)
+  audio[rate - 2] = 0.65
+  const sample = () => ({ rate, channels: [audio] })
+  const bytes = await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })
+  const rows = JSON.parse(new TextDecoder().decode(bytes))
+  for (const id of [0, 1]) {
+    assert.ok(rows.some((r) => r.id === id && r.title === 'Clipping' && r.at === (rate - 2) / rate))
+  }
+})
