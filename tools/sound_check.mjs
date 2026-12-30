@@ -29,6 +29,10 @@ const songs = [
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Bass and air', tracks: [{
+    effects: [{ id: 900, kind: 31, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]

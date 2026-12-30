@@ -183,6 +183,7 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -230,6 +231,19 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Hear a bass on small speakers
+
+Small speakers cannot play a deep bass, and an equaliser cannot turn up treble that was never recorded.
+**Bass and air** makes new overtones from what is there. The track stays as loud as it was, so compare it
+freely with the effect off.
+
+1. Add **Bass and air** and choose **Bass on small speakers** from its sounds.
+2. Turn on **Listen** to hear only what is added. Turn **Bass overtones** until the tune of the bass is clear.
+3. Turn **Listen** off again.
+
+**Octave below** puts a new tone under a kick that is thin. **Air** adds overtones above **Air above**.
+A higher **Edge** makes them sharper. **Spare S sounds** holds the air back where a voice hisses.
 
 ## Play through an amp
 

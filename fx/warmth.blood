@@ -1,0 +1,504 @@
+/// Bass and air: overtones that an equaliser cannot turn up, because they are not in the sound.
+///
+/// Only what is new is filtered and delayed, so the sound itself passes at once and unchanged. Both parts divide the
+/// band they work on by its level and send the result through Chebyshev polynomials, which turn a sine into chosen
+/// overtones. So a quiet sound gets as many as a loud one.
+///
+/// - Bass: overtones 2 to 6 of what lies below a frequency. Even the sixth of 250 Hz is far below half of any sample rate, so
+///   this needs no oversampling. The octave below comes from turning the bass upside down in every other cycle.
+/// - Air: overtones 2 to 5 at four times the sample rate. The fifth of anything folds back only above 72 kHz there (at 48 kHz),
+///   where the filters on the way down take it out.
+///
+/// The loudness before and after is compared over 0.4 s, and the difference is taken back.
+namespace fx
+
+priv const WARM_BASS: u64 = catalog.WARMTH_BASS
+priv const WARM_OCTAVE: u64 = catalog.WARMTH_OCTAVE
+priv const WARM_BASS_HZ: u64 = catalog.WARMTH_BASS_HZ
+priv const WARM_AIR: u64 = catalog.WARMTH_AIR
+priv const WARM_AIR_HZ: u64 = catalog.WARMTH_AIR_HZ
+priv const WARM_EDGE: u64 = catalog.WARMTH_EDGE
+priv const WARM_SPARE: u64 = catalog.WARMTH_SPARE
+priv const WARM_LISTEN: u64 = catalog.WARMTH_LISTEN
+priv const WARM_MIX: u64 = catalog.WARMTH_MIX
+
+/// Quality of one of two filters that make a fourth-order Butterworth, and of the other.
+priv const WARM_Q1: f64 = 0.541196100146197
+priv const WARM_Q2: f64 = 1.306562964876377
+priv const WARM_Q: f64 = 0.7071067811865476
+/// Overtones 2 to 6 of the bass at 100 %, as shares of its level.
+priv const WARM_BASS_PARTS: [f64; 5] = [0.35, 0.4, 0.35, 0.25, 0.2]
+/// The corners in Hz of two chains of three all-pass filters. What leaves them is a quarter of a cycle apart, within 1.3 degrees
+/// from 25 to 600 Hz, so both together give the level of the bass at every moment, without a delay or a ripple.
+priv const WARM_QUARTERS: [[f64; 3]; 2] = [[7.2826, 50.3901, 310.0742], [23.656, 117.2514, 1224.1355]]
+/// Smoothing of the level under the air, in Hz.
+priv const WARM_LEVEL_HZ: f64 = 60.0
+/// S sounds have most of their power above this.
+priv const WARM_S_HZ: f64 = 5000.0
+/// How long the loudness before and after is compared, in seconds.
+priv const WARM_MATCH_S: f64 = 0.4
+/// A level below this makes no overtones.
+priv const WARM_FLOOR: f64 = 1.0e-9
+
+/// Half of the 32 even taps of a halfband filter of 63: a sinc under a Kaiser window with beta 8.5. It passes up to 0.2 of the
+/// rate and takes out 86 dB from 0.297 on. The middle tap is 0.5 and the other odd ones are 0.
+priv const WARM_H63_HALF: [f64; 16] = [
+    -3.69883174154347758e-05,
+    1.28253352402225016e-04,
+    -3.18690694857817986e-04,
+    6.67913083827547673e-04,
+    -1.25452598098012768e-03,
+    2.17844794549904236e-03,
+    -3.56436224964580810e-03,
+    5.56863808565359695e-03,
+    -8.39459930132452868e-03,
+    1.23267295536424459e-02,
+    -1.78090742336309005e-02,
+    2.56367674594631008e-02,
+    -3.74853825721688030e-02,
+    5.77195235309800186e-02,
+    -1.02440119527639650e-01,
+    3.17077469866195061e-01,
+]
+
+/// The bass of one channel.
+@derive(Copy)
+priv struct WarmBass {
+    low1: Svf64
+    low2: Svf64
+    /// The states of the all-pass filters.
+    quarters: [[f64; 3]; 2]
+    /// Under the octave below: only its lowest partial is wanted.
+    sub1: Svf64
+    sub2: Svf64
+    /// Takes out what does not move.
+    still: Svf64
+}
+
+/// The band of one channel that the air is made from, and what is kept of the result.
+@derive(Copy)
+priv struct WarmAir {
+    from: Svf64
+    to1: Svf64
+    to2: Svf64
+    level: Svf64
+    keep1: Svf64
+    keep2: Svf64
+}
+
+/// A rough ear: less bass, more treble.
+@derive(Copy)
+priv struct WarmEar { deep: Svf64, high: Svf64 }
+
+priv struct Warmth {
+    rate: f64
+    bass: Glide
+    octave: Glide
+    bass_hz: Glide
+    air: Glide
+    air_hz: Glide
+    edge: Glide
+    spare: Glide
+    listen: Glide
+    mix: Glide
+    /// How much of a new value each all-pass filter takes in.
+    quarter_steps: [[f64; 3]; 2]
+    /// How much of a new value the loudness and the measure of S sounds take in.
+    match_step: f64
+    s_step: f64
+    lows: [WarmBass; 2]
+    /// Upside down in every other cycle of the bass.
+    turn: f64 = 1.0
+    ready: bool = false
+    highs: [WarmAir; 2]
+    hiss: [Svf64; 2]
+    hiss_power: f64 = 0.0
+    all_power: f64 = 0.0
+    /// The air has been off for a while and holds nothing.
+    air_empty: bool = true
+    up1: [simd<f64, 2>; 32]
+    up2: [simd<f64, 2>; 8]
+    down2_even: [simd<f64, 2>; 8]
+    down2_odd: [simd<f64, 2>; 4]
+    down1_even: [simd<f64, 2>; 32]
+    down1_odd: [simd<f64, 2>; 16]
+    before: [WarmEar; 2]
+    after: [WarmEar; 2]
+    power_before: f64 = 0.0
+    power_after: f64 = 0.0
+    frame: u64 = 0
+}
+
+priv fn warm_svf(rate: f64, hz: f64, q: f64) -> Svf64 {
+    let f = svf64_new()
+    svf64_tune(mut f, rate, hz, q)
+    f
+}
+
+priv fn new_warmth(rate: f64) -> Warmth {
+    let zero = std.simd.f64x2.splat(0.0)
+    let blank = svf64_new()
+    let low = WarmBass { low1: blank, low2: blank, quarters: [[0.0; 3]; 2], sub1: blank, sub2: blank, still: warm_svf(rate, 20.0, WARM_Q) }
+    let high = WarmAir { from: blank, to1: blank, to2: blank, level: warm_svf(rate, WARM_LEVEL_HZ, WARM_Q), keep1: blank, keep2: blank }
+    let ear = WarmEar { deep: warm_svf(rate, 38.0, 0.5), high: warm_svf(rate, 1500.0, WARM_Q) }
+    let quarter_steps: [[f64; 3]; 2] = [[0.0; 3]; 2]
+    for k in 0..2u64 { for i in 0..3u64 {
+        let g = std.f64.tan(PI_F64 * WARM_QUARTERS[k][i] / rate)
+        quarter_steps[k][i] = g / (1.0 + g)
+    } }
+    let u = Warmth {
+        rate
+        bass: Glide {}, octave: Glide {}, air: Glide {}, edge: Glide {}, spare: Glide {}, listen: Glide {}, mix: Glide {}
+        bass_hz: Glide { now: 120.0, target: 120.0, step: 1.0, left: 0 }
+        air_hz: Glide { now: 6000.0, target: 6000.0, step: 1.0, left: 0 }
+        quarter_steps
+        match_step: 1.0 - std.f64.exp(-1.0 / (WARM_MATCH_S * rate))
+        s_step: 1.0 - std.f64.exp(-1.0 / (0.005 * rate))
+        lows: [low; 2]
+        highs: [high; 2]
+        hiss: [warm_svf(rate, WARM_S_HZ, WARM_Q); 2]
+        up1: [zero; 32], up2: [zero; 8]
+        down2_even: [zero; 8], down2_odd: [zero; 4]
+        down1_even: [zero; 32], down1_odd: [zero; 16]
+        before: [ear; 2]
+        after: [ear; 2]
+    }
+    warm_tune_bass(mut u)
+    warm_tune_air(mut u)
+    u
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_tune_bass(mut u: Warmth) {
+    let hz = u.bass_hz.now
+    for c in 0..2u64 {
+        svf64_tune(mut u.lows[c].low1, u.rate, hz, WARM_Q1)
+        svf64_tune(mut u.lows[c].low2, u.rate, hz, WARM_Q2)
+        svf64_tune(mut u.lows[c].sub1, u.rate, 0.6 * hz, WARM_Q1)
+        svf64_tune(mut u.lows[c].sub2, u.rate, 0.6 * hz, WARM_Q2)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_tune_air(mut u: Warmth) {
+    let hz = u.air_hz.now
+    for c in 0..2u64 {
+        svf64_tune(mut u.highs[c].from, u.rate, hz / 3.0, WARM_Q)
+        svf64_tune(mut u.highs[c].to1, u.rate, hz, WARM_Q1)
+        svf64_tune(mut u.highs[c].to2, u.rate, hz, WARM_Q2)
+        svf64_tune(mut u.highs[c].keep1, u.rate, hz, WARM_Q1)
+        svf64_tune(mut u.highs[c].keep2, u.rate, hz, WARM_Q2)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warmth_set(mut u: Warmth, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.WARMTH_BASS => glide_to(mut u.bass, value / 100.0, n)
+        catalog.WARMTH_OCTAVE => glide_to(mut u.octave, value / 100.0, n)
+        catalog.WARMTH_BASS_HZ => {
+            exp_glide_to(mut u.bass_hz, value, n)
+            if snap { warm_tune_bass(mut u) }
+        }
+        catalog.WARMTH_AIR => glide_to(mut u.air, value / 100.0, n)
+        catalog.WARMTH_AIR_HZ => {
+            exp_glide_to(mut u.air_hz, value, n)
+            if snap { warm_tune_air(mut u) }
+        }
+        catalog.WARMTH_EDGE => glide_to(mut u.edge, value / 100.0, n)
+        catalog.WARMTH_SPARE => glide_to(mut u.spare, value / 100.0, n)
+        catalog.WARMTH_LISTEN => glide_to(mut u.listen, value, n)
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_empty_air(mut u: Warmth) {
+    let zero = std.simd.f64x2.splat(0.0)
+    for c in 0..2u64 {
+        svf64_reset(mut u.highs[c].from)
+        svf64_reset(mut u.highs[c].to1)
+        svf64_reset(mut u.highs[c].to2)
+        svf64_reset(mut u.highs[c].level)
+        svf64_reset(mut u.highs[c].keep1)
+        svf64_reset(mut u.highs[c].keep2)
+        svf64_reset(mut u.hiss[c])
+    }
+    u.hiss_power = 0.0
+    u.all_power = 0.0
+    for i in 0..32u64 {
+        u.up1[i] = zero
+        u.down1_even[i] = zero
+    }
+    for i in 0..16u64 { u.down1_odd[i] = zero }
+    for i in 0..8u64 {
+        u.up2[i] = zero
+        u.down2_even[i] = zero
+    }
+    for i in 0..4u64 { u.down2_odd[i] = zero }
+    u.air_empty = true
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warmth_reset(mut u: Warmth) {
+    glide_to(mut u.bass, u.bass.target, 0)
+    glide_to(mut u.octave, u.octave.target, 0)
+    exp_glide_to(mut u.bass_hz, u.bass_hz.target, 0)
+    glide_to(mut u.air, u.air.target, 0)
+    exp_glide_to(mut u.air_hz, u.air_hz.target, 0)
+    glide_to(mut u.edge, u.edge.target, 0)
+    glide_to(mut u.spare, u.spare.target, 0)
+    glide_to(mut u.listen, u.listen.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    warm_tune_bass(mut u)
+    warm_tune_air(mut u)
+    for c in 0..2u64 {
+        svf64_reset(mut u.lows[c].low1)
+        svf64_reset(mut u.lows[c].low2)
+        svf64_reset(mut u.lows[c].sub1)
+        svf64_reset(mut u.lows[c].sub2)
+        svf64_reset(mut u.lows[c].still)
+        u.lows[c].quarters = [[0.0; 3]; 2]
+        svf64_reset(mut u.before[c].deep)
+        svf64_reset(mut u.before[c].high)
+        svf64_reset(mut u.after[c].deep)
+        svf64_reset(mut u.after[c].high)
+    }
+    warm_empty_air(mut u)
+    u.turn = 1.0
+    u.ready = false
+    u.power_before = 0.0
+    u.power_after = 0.0
+    u.frame = 0
+}
+
+/// Overtones 2 to 6 of a band between -1 and 1. Without the constant parts of the even ones silence stays silent.
+@inline
+priv fn warm_bass_shape(x: f64) -> f64 {
+    let t2 = 2.0 * x * x - 1.0
+    let t3 = 2.0 * x * t2 - x
+    let t4 = 2.0 * x * t3 - t2
+    let t5 = 2.0 * x * t4 - t3
+    let t6 = 2.0 * x * t5 - t4
+    WARM_BASS_PARTS[0] * (t2 + 1.0) + WARM_BASS_PARTS[1] * t3 + WARM_BASS_PARTS[2] * (t4 - 1.0) + WARM_BASS_PARTS[3] * t5
+        + WARM_BASS_PARTS[4] * (t6 + 1.0)
+}
+
+/// How strong overtones 2 to 5 of the air are at an edge from 0 to 1.
+@inline
+priv fn warm_air_parts(edge: f64) -> [f64; 4] {
+    [0.6 - 0.3 * edge, 0.15 + 0.45 * edge, 0.4 * edge * edge, 0.35 * edge * edge]
+}
+
+/// The same as a polynomial: the factors of x to the power of 1 to 5.
+@inline
+priv fn warm_air_powers(p: [f64; 4]) -> [f64; 5] {
+    [5.0 * p[3] - 3.0 * p[1], 2.0 * p[0] - 8.0 * p[2], 4.0 * p[1] - 20.0 * p[3], 8.0 * p[2], 16.0 * p[3]]
+}
+
+@inline
+priv fn warm_air_shape(v: simd<f64, 2>, over: [f64; 2], k: [f64; 5]) -> simd<f64, 2> {
+    let a = std.simd.f64x2.to_array(v)
+    let l = std.num.clamp(a[0] * over[0], -1.0, 1.0)
+    let r = std.num.clamp(a[1] * over[1], -1.0, 1.0)
+    std.simd.f64x2.from_array([
+        l * (k[0] + l * (k[1] + l * (k[2] + l * (k[3] + l * k[4])))),
+        r * (k[0] + r * (k[1] + r * (k[2] + r * (k[3] + r * k[4])))),
+    ])
+}
+
+/// One frame at twice the rate: up to four times, through the polynomial and down again. The filter is the one of the saturator.
+@inline
+priv fn warm_inner(mut u: Warmth, x: simd<f64, 2>, at: u64, odd: u64, over: [f64; 2], k: [f64; 5]) -> simd<f64, 2> {
+    u.up2[at] = x
+    let sum = std.simd.f64x2.splat(0.0)
+    for i in 0..4u64 {
+        sum = sum + std.simd.f64x2.splat(SAT_H15_HALF[i]) * (u.up2[(at + 8 - i) & 7] + u.up2[(at + 1 + i) & 7])
+    }
+    let first = warm_air_shape(sum + sum, over, k)
+    let second = warm_air_shape(u.up2[(at + 5) & 7], over, k)
+    let out = std.simd.f64x2.splat(0.5) * u.down2_odd[odd]
+    u.down2_odd[odd] = second
+    u.down2_even[at] = first
+    for i in 0..4u64 {
+        out = out + std.simd.f64x2.splat(SAT_H15_HALF[i]) * (u.down2_even[(at + 8 - i) & 7] + u.down2_even[(at + 1 + i) & 7])
+    }
+    out
+}
+
+/// The new overtones at the top for one frame of both channels.
+@inline
+priv fn warm_air(mut u: Warmth, x: [f64; 2], edge: f64, spare: f64) -> [f64; 2] {
+    let band: [f64; 2] = [0.0, 0.0]
+    let level: [f64; 2] = [0.0, 0.0]
+    let over: [f64; 2] = [0.0, 0.0]
+    let hiss: f64 = 0.0
+    for c in 0..2u64 {
+        let (_, _, above) = svf64_step(mut u.highs[c].from, x[c])
+        let (once, _, _) = svf64_step(mut u.highs[c].to1, above)
+        let (low, _, _) = svf64_step(mut u.highs[c].to2, once)
+        band[c] = low
+        let (power, _, _) = svf64_step(mut u.highs[c].level, 2.0 * low * low)
+        level[c] = std.f64.sqrt(std.num.max(power, 0.0))
+        over[c] = if level[c] > WARM_FLOOR { 1.0 / level[c] } else { 0.0 }
+        let (_, _, s) = svf64_step(mut u.hiss[c], x[c])
+        hiss += s * s
+    }
+    // An S has nearly all of its power at the top, a vowel hardly any.
+    u.hiss_power += u.s_step * (hiss - u.hiss_power)
+    u.all_power += u.s_step * (x[0] * x[0] + x[1] * x[1] - u.all_power)
+    let share = u.hiss_power / (u.all_power + 1.0e-12)
+    let rest = 1.0 - spare * std.num.clamp((share - 0.2) / 0.4, 0.0, 1.0)
+
+    let k = warm_air_powers(warm_air_parts(edge))
+    let at = u.frame & 31
+    u.up1[at] = std.simd.f64x2.from_array(band)
+    let sum = std.simd.f64x2.splat(0.0)
+    for i in 0..16u64 {
+        sum = sum + std.simd.f64x2.splat(WARM_H63_HALF[i]) * (u.up1[(at + 32 - i) & 31] + u.up1[(at + 1 + i) & 31])
+    }
+    let second = u.up1[(at + 17) & 31]
+    let inner = (u.frame & 3) * 2
+    let odd = (u.frame & 1) * 2
+    let even_out = warm_inner(mut u, sum + sum, inner, odd, over, k)
+    let odd_out = warm_inner(mut u, second, inner + 1, odd + 1, over, k)
+
+    let old = u.frame & 15
+    let down = std.simd.f64x2.splat(0.5) * u.down1_odd[old]
+    u.down1_odd[old] = odd_out
+    u.down1_even[at] = even_out
+    for i in 0..16u64 {
+        down = down + std.simd.f64x2.splat(WARM_H63_HALF[i]) * (u.down1_even[(at + 32 - i) & 31] + u.down1_even[(at + 1 + i) & 31])
+    }
+    let made = std.simd.f64x2.to_array(down)
+    let out: [f64; 2] = [0.0, 0.0]
+    for c in 0..2u64 {
+        let (_, _, once) = svf64_step(mut u.highs[c].keep1, made[c] * level[c] * rest)
+        let (_, _, high) = svf64_step(mut u.highs[c].keep2, once)
+        out[c] = high
+    }
+    out
+}
+
+/// The new overtones and the new octave at the bottom for one frame of both channels.
+@inline
+priv fn warm_bass(mut u: Warmth, x: [f64; 2], amount: f64, octave: f64) -> [f64; 2] {
+    let band: [f64; 2] = [0.0, 0.0]
+    let wave: [f64; 2] = [0.0, 0.0]
+    let level: [f64; 2] = [0.0, 0.0]
+    for c in 0..2u64 {
+        let (once, _, _) = svf64_step(mut u.lows[c].low1, x[c])
+        let (low, _, _) = svf64_step(mut u.lows[c].low2, once)
+        band[c] = low
+        let turned: [f64; 2] = [low, low]
+        for k in 0..2u64 { for i in 0..3u64 {
+            let step = (turned[k] - u.lows[c].quarters[k][i]) * u.quarter_steps[k][i]
+            let slow = u.lows[c].quarters[k][i] + step
+            u.lows[c].quarters[k][i] = slow + step
+            turned[k] = 2.0 * slow - turned[k]
+        } }
+        wave[c] = turned[0]
+        level[c] = std.f64.sqrt(turned[0] * turned[0] + turned[1] * turned[1])
+    }
+    // Both channels turn together. Unequal shares keep channels that are each other's opposite from cancelling out.
+    let beat = band[0] + 0.7 * band[1]
+    if beat < -0.05 * (level[0] + 0.7 * level[1]) { u.ready = true }
+    if beat >= 0.0 && u.ready {
+        u.ready = false
+        u.turn = -u.turn
+    }
+    let out: [f64; 2] = [0.0, 0.0]
+    for c in 0..2u64 {
+        let tones = if level[c] > WARM_FLOOR { level[c] * warm_bass_shape(wave[c] / level[c]) } else { 0.0 }
+        let (once, _, _) = svf64_step(mut u.lows[c].sub1, u.turn * band[c])
+        let (sub, _, _) = svf64_step(mut u.lows[c].sub2, once)
+        let (_, _, moving) = svf64_step(mut u.lows[c].still, amount * tones + octave * sub)
+        out[c] = moving
+    }
+    out
+}
+
+@inline
+priv fn warm_heard(mut e: WarmEar, x: f64) -> f64 {
+    let (_, _, y) = svf64_step(mut e.deep, x)
+    let (_, _, high) = svf64_step(mut e.high, y)
+    let loud = y + 0.58 * high
+    loud * loud
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warmth_process(mut u: Warmth, mut left: [f32], mut right: [f32]) {
+    for i in 0..left.len() {
+        let dry_l = left[i]
+        let dry_r = right[i]
+        let x = [within(dry_l, LOUDEST).to_f64(), within(dry_r, LOUDEST).to_f64()]
+
+        let bass = glide_next(mut u.bass)
+        let octave = glide_next(mut u.octave)
+        let air = glide_next(mut u.air)
+        let edge = glide_next(mut u.edge)
+        let spare = glide_next(mut u.spare)
+        let listen = glide_next(mut u.listen)
+        let mix = glide_next(mut u.mix).to_f32()
+        if u.bass_hz.left > 0 {
+            let _ = exp_glide_next(mut u.bass_hz)
+            warm_tune_bass(mut u)
+        }
+        if u.air_hz.left > 0 {
+            let _ = exp_glide_next(mut u.air_hz)
+            warm_tune_air(mut u)
+        }
+
+        let new = warm_bass(mut u, x, bass, octave)
+        if air > 0.0 || u.air.left > 0 {
+            u.air_empty = false
+            let high = warm_air(mut u, x, edge, spare)
+            new[0] += air * high[0]
+            new[1] += air * high[1]
+        } else if !u.air_empty { warm_empty_air(mut u) }
+
+        let was = warm_heard(mut u.before[0], x[0]) + warm_heard(mut u.before[1], x[1])
+        let is_now = warm_heard(mut u.after[0], x[0] + new[0]) + warm_heard(mut u.after[1], x[1] + new[1])
+        u.power_before += u.match_step * (was - u.power_before)
+        u.power_after += u.match_step * (is_now - u.power_after)
+        // The small constant keeps the first moments after silence steady.
+        let gain = std.num.clamp(std.f64.sqrt((u.power_before + 1.0e-7) / (u.power_after + 1.0e-7)), 0.25, 1.5)
+
+        let kept = 1.0 - listen
+        let wet_l = settle_f64((kept * x[0] + new[0]) * gain).to_f32()
+        let wet_r = settle_f64((kept * x[1] + new[1]) * gain).to_f32()
+        left[i] = if mix == 0.0 { dry_l } else { mixed(dry_l, wet_l, mix) }
+        right[i] = if mix == 0.0 { dry_r } else { mixed(dry_r, wet_r, mix) }
+
+        u.frame += 1
+        if u.frame % 64 == 0 { warm_flush(mut u) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn warm_flush(mut u: Warmth) {
+    for c in 0..2u64 {
+        svf64_flush(mut u.lows[c].low1)
+        svf64_flush(mut u.lows[c].low2)
+        svf64_flush(mut u.lows[c].sub1)
+        svf64_flush(mut u.lows[c].sub2)
+        svf64_flush(mut u.lows[c].still)
+        for k in 0..2u64 { for i in 0..3u64 { u.lows[c].quarters[k][i] = settle_f64(u.lows[c].quarters[k][i]) } }
+        svf64_flush(mut u.highs[c].from)
+        svf64_flush(mut u.highs[c].to1)
+        svf64_flush(mut u.highs[c].to2)
+        svf64_flush(mut u.highs[c].level)
+        svf64_flush(mut u.highs[c].keep1)
+        svf64_flush(mut u.highs[c].keep2)
+        svf64_flush(mut u.hiss[c])
+        svf64_flush(mut u.before[c].deep)
+        svf64_flush(mut u.before[c].high)
+        svf64_flush(mut u.after[c].deep)
+        svf64_flush(mut u.after[c].high)
+    }
+    u.hiss_power = settle_f64(u.hiss_power)
+    u.all_power = settle_f64(u.all_power)
+    u.power_before = settle_f64(u.power_before)
+    u.power_after = settle_f64(u.power_after)
+}
