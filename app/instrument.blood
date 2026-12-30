@@ -13,6 +13,8 @@ pub enum InstrumentMsg {
     Layer { layer: u32 }
     Assign { sample: u32 }
     Reveal
+    /// A source of the wavetable that begins to move a setting.
+    Connect { from: u32, to: u32 }
 }
 
 /// Choices for the current track.
@@ -24,6 +26,8 @@ pub enum InstrumentMenu {
     Samples { page: u64 }
     /// The playing styles of a sampled instrument.
     Styles { first: u64 }
+    /// The tables of the wavetable, or what its sources can move.
+    Wave { menu: WaveMenu }
 }
 
 priv fn check_instrument(mut m: Model, d: Dock) {
@@ -82,6 +86,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Layer { layer } => select_layer(mut m, layer)
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
+        .Connect { from, to } => m.connect_wave(from, to)
     }
 }
 
@@ -170,6 +175,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
+        .Wave { menu: list } => wave_menu(mut v, m, list)
         .Styles { first } => style_menu(mut v, m, d, left + 492.0, y, first)
         .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 2).to_f64() * ITEM_H) { mut v =>
             for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
@@ -250,6 +256,8 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
         if m.song.device(d.device) is .Some(x) {
             if x.kind == catalog.SAMPLED {
                 sampled_strip(mut v, m, x.to_owned())
+            } else if x.kind == catalog.WAVETABLE {
+                wavetable_strip(mut v, m, x.to_owned())
             } else if x.kind == catalog.HARDWARE {
                 hardware_strip(mut v, m, x.to_owned())
             } else if voice_grid(m, x.kind) {
@@ -294,6 +302,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
     // Sections break into pages of their own.
     let pages = if x.kind == catalog.STRINGS { m.section_count(strings_sections()) } else { rows_of(total, page_size(m, x.kind)) }
+    if x.kind == catalog.WAVETABLE { pages = m.section_count(wave_sections()) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
@@ -313,6 +322,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
             button(mut v, "more", "More", .Plain, 54.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + 1) % pages } })
         }
     }
+    if x.kind == catalog.WAVETABLE { draw_wavetable(mut v, m, d, m.heard(x)); return }
     if x.kind == catalog.STRINGS { draw_strings(mut v, m, d, x) } else { draw_fields(mut v, m, d, x) }
 }
 

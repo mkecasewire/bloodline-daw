@@ -39,8 +39,9 @@ silent until you choose an instrument again.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
-- **Wavetable** moves through a set of wave shapes. Try a preset, then change
-  the position in a table or the mix between the two oscillators.
+- **Wavetable** moves through a set of wave shapes. Each oscillator shows its table as a stack of lines, from the first
+  wave in front to the last at the back, and the present one is bold. Drag up or down on the picture to move
+  through it, or click the name above to choose another table by its picture. [Let one thing move another](#let-the-wavetable-move).
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
@@ -57,7 +58,7 @@ silent until you choose an instrument again.
 ## Make a synth wide or let it move
 
 The Synth, FM synth and Wavetable share some settings. In the Synth the first are on the page **Sound** and the rest on **Pitch and LFOs**.
-The others show the ten most useful first, and **More** has the rest.
+The FM synth shows the ten most useful first, and **More** has the rest. In Wavetable they stand in sections.
 
 - **Unison** plays up to seven copies of each note, a little out of tune with **Unison detune** (**Detune** in Wavetable) and
   from side to side with **Unison width**. With seven copies a note takes several times the work, so a slow computer plays
@@ -70,6 +71,19 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Let the Wavetable move
+
+Three envelopes and three LFOs can move almost every control of the Wavetable. They stand on the left of its panel.
+
+- Drag **Env 2** or **LFO 1** onto a knob, a picture or a button to connect them. Or press it and choose from the list, which
+  also has **Pitch** and **Pan**. There are six connections.
+- Below is a line for each connection: what moves, what it moves, and how much. Click the first two to change them. Drag the
+  bar up or down for the amount, or click the number to type it. At 0 the connection is free again.
+- A blue square marks a control that is moved. Point at it, and the line at the bottom names what moves it.
+- In the picture of a table, the dark lines are those that the connections can reach. The bold line shows the position that
+  is set, with its automation. It does not follow single notes.
+- Envelope 1 is also the level of each note. An LFO says below its knob how often it goes round.
 
 ## Play a recording
 

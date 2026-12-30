@@ -166,6 +166,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .NotesEdge => .NotesEdge
         .InstrumentEdge => .InstrumentEdge
         .Handle { id, across, up } => .Handle { id, across, up }
+        .Source { from } => .Source { from }
     }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
@@ -543,6 +544,7 @@ priv fn release(mut m: Model, t: Touch) {
     let .Some(d) = move held else { return }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
+        if d.grab is .Source { from } { m.drop_source(from, t.x, t.y) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -580,6 +582,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
+        .Source { from } => m.menu = .Instrument { menu: .Wave { menu: .Connect { from } } }
         _ => ()
     }
 }

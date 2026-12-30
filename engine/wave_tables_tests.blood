@@ -1,0 +1,36 @@
+/// Compares the harmonics that the app draws for the wavetable with those that the instrument plays.
+namespace engine
+
+test "every named wave table is drawn as it sounds" {
+    // One second is 110 whole cycles of A2.
+    let left: Vec<f32> = Vec.filled(48_000, 0.0)
+    for table in 0..catalog.wave_table_count() {
+        if catalog.wave_table(table).is_none() { continue }
+        for (position, warp) in [(0.0f64, 0.0f64), (0.6, 0.5), (1.0, 1.7)] {
+            let .Some(i) = synth.Instrument.new(catalog.WAVETABLE, 48_000.0) else { assert false; return }
+            for (setting, value) in [
+                (catalog.WT_TABLE_A, table.to_f64()), (catalog.WT_POSITION_A, position), (catalog.WT_WARP_A, warp), (catalog.WT_MIX, 0.0)
+                (catalog.WT_CUTOFF, 20_000.0), (catalog.WT_RESONANCE, 0.0), (catalog.WT_VELOCITY, 0.0), (catalog.WT_SUSTAIN, 1.0)
+            ] { assert i.set(setting, value) }
+            // The settings glide to where they were set before the note begins to count.
+            let right: Vec<f32> = Vec.filled(48_000, 0.0)
+            assert i.note_on(45, 1.0)
+            for _ in 0..2 {
+                for x in mut left { x = 0.0 }
+                assert i.render(mut left, mut right, [], [])
+            }
+            let .Some(drawn) = catalog.wave_harmonics(table, position, warp) else { assert false; return }
+            let heard: [f64; 16] = [0.0; 16]
+            for h in 0..16u64 {
+                let (re, im) = (0.0f64, 0.0f64)
+                let turn = std.f64.TAU * 110.0 * (h + 1).to_f64() / 48_000.0
+                for k in 0..4800u64 {
+                    re += left[k].to_f64() * std.f64.sin(turn * k.to_f64())
+                    im += left[k].to_f64() * std.f64.cos(turn * k.to_f64())
+                }
+                heard[h] = std.f64.sqrt(re * re + im * im) * if re < 0.0 { -1.0 } else { 1.0 }
+            }
+            for h in 1..16u64 { assert (heard[h] / heard[0] - drawn[h] / drawn[0]).abs() < 0.02 }
+        }
+    }
+}

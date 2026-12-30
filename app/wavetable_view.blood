@@ -1,0 +1,593 @@
+/// The panel of the wavetable: its tables as pictures, what moves what, three envelopes, three LFOs and the filter.
+///
+/// `wave_spots` says where every control lies. Drawing and dropping a source both go by it.
+namespace app;
+
+/// The lists that open from the panel.
+@derive(Copy, Eq)
+pub enum WaveMenu {
+    /// The tables of an oscillator, by its setting.
+    Tables { index: u32 }
+    /// What a connection moves, by its setting.
+    Targets { index: u32 }
+    /// What a source could move that is not connected yet.
+    Connect { from: u32 }
+}
+
+priv const WAVE_ROUTES: u32 = (catalog.WT_STEREO - catalog.WT_SOURCE) / 3
+// How much a new connection moves its target.
+priv const WAVE_START: f64 = 0.25
+priv const WAVE_PICTURE_W: f64 = 180.0
+priv const WAVE_KNOB_W: f64 = 64.0
+priv const WAVE_LINES: u64 = 9
+priv const WAVE_STEPS: u64 = 64
+priv const WAVE_PICTURE_MAX: f64 = 260.0
+priv const SOURCES: [str; 6] = ["Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3"]
+
+// What a place in a section holds.
+@derive(Copy, Eq)
+priv enum WaveControl { Knob, Table, Stack, Row, Curve, Menu, Switch, Rate, Envelope, Within }
+
+// A control and its place inside its section.
+priv struct WaveSpot {
+    index: u32
+    name: str
+    look: WaveControl
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+}
+
+priv fn at_spot(index: u32, name: str, look: WaveControl, x: f64, y: f64, w: f64, h: f64) -> WaveSpot { WaveSpot { index, name: name.clone(), look, x, y, w, h } }
+
+/// The sections of the panel, each a title and a width.
+priv fn wave_sections() -> [(str, f64); 9] {
+    let osc = section_w(WAVE_PICTURE_W + 8.0 + 2.0 * WAVE_KNOB_W)
+    let envelope = section_w(208.0)
+    [("Oscillator A", osc), ("Oscillator B", osc), ("Mix", section_w(72.0)), ("Filter", section_w(466.0)), ("Voices and output", section_w(280.0))
+        ("Envelope 1: level", envelope), ("Envelope 2", envelope), ("Envelope 3", envelope), ("LFOs", section_w(400.0))]
+}
+
+// The controls of a section in a room of this height.
+priv fn wave_spots(section: u64, room: f64) -> Vec<WaveSpot> {
+    let second = KNOB_H + 6.0
+    match section {
+        0 | 1 => {
+            let base = section.to_u32() * (catalog.WT_TABLE_B - catalog.WT_TABLE_A)
+            let left = WAVE_PICTURE_W + 8.0
+            [
+                at_spot(catalog.WT_TABLE_A + base, "Table", .Table, 0.0, 0.0, WAVE_PICTURE_W, CHOICE_H)
+                at_spot(catalog.WT_POSITION_A + base, "", .Stack, 0.0, CHOICE_H + 6.0, WAVE_PICTURE_W, std.f64.min(WAVE_PICTURE_MAX, room - CHOICE_H - 6.0))
+                at_spot(catalog.WT_POSITION_A + base, "Position", .Knob, left, 0.0, WAVE_KNOB_W, KNOB_H)
+                at_spot(catalog.WT_WARP_A + base, "Warp", .Knob, left + WAVE_KNOB_W, 0.0, WAVE_KNOB_W, KNOB_H)
+                at_spot(catalog.WT_TUNE_A + base, "Tune", .Knob, left, second, WAVE_KNOB_W, KNOB_H)
+            ]
+        }
+        2 => [at_spot(catalog.WT_MIX, "Mix", .Knob, 0.0, 0.0, 72.0, KNOB_H), at_spot(catalog.WT_SUB, "Sub", .Knob, 0.0, second, 72.0, KNOB_H)]
+        3 => [
+            at_spot(catalog.WT_FILTER, "Filter type", .Row, 0.0, 0.0, 248.0, CHOICE_H)
+            at_spot(catalog.WT_STEEP, "Steep", .Switch, 254.0, 0.0, 44.0, CHOICE_H)
+            at_spot(catalog.WT_CUTOFF, "", .Curve, 0.0, CHOICE_H + 6.0, 298.0, std.f64.min(WAVE_PICTURE_MAX, room - CHOICE_H - 6.0))
+            at_spot(catalog.WT_CUTOFF, "Cutoff", .Knob, 306.0, 0.0, 80.0, KNOB_H)
+            at_spot(catalog.WT_RESONANCE, "Resonance", .Knob, 386.0, 0.0, 80.0, KNOB_H)
+            at_spot(catalog.WT_HIGH_PASS, "High pass", .Knob, 306.0, second, 80.0, KNOB_H)
+            at_spot(catalog.WT_HIGH_RESONANCE, "Resonance", .Knob, 386.0, second, 80.0, KNOB_H)
+        ]
+        4 => [
+            at_spot(catalog.WT_UNISON, "Unison", .Knob, 0.0, 0.0, 70.0, KNOB_H)
+            at_spot(catalog.WT_DETUNE, "Detune", .Knob, 70.0, 0.0, 70.0, KNOB_H)
+            at_spot(catalog.WT_STEREO, "Width", .Knob, 140.0, 0.0, 70.0, KNOB_H)
+            at_spot(catalog.WT_GLIDE, "Glide", .Knob, 210.0, 0.0, 70.0, KNOB_H)
+            at_spot(catalog.WT_VELOCITY, "Velocity", .Knob, 0.0, second, 70.0, KNOB_H)
+            at_spot(catalog.WT_LEVEL, "Level", .Knob, 70.0, second, 70.0, KNOB_H)
+            at_spot(catalog.WT_PRESSURE, "Pressure", .Menu, 142.0, second, 66.0, 41.0)
+            at_spot(catalog.WT_ONE_VOICE, "One voice", .Switch, 212.0, second + 18.0, 66.0, CHOICE_H)
+        ]
+        5 | 6 | 7 => {
+            let base = catalog.WT_ATTACK + (section.to_u32() - 5) * (catalog.WT_ATTACK_2 - catalog.WT_ATTACK)
+            let h = std.f64.min(WAVE_PICTURE_MAX, room)
+            let all: Vec<WaveSpot> = [at_spot(base, "", .Envelope, 0.0, 0.0, 208.0, h)]
+            for i in 0..4u32 { all.push(at_spot(base + i, "", .Within, 52.0 * i.to_f64(), h - NUMBERED_H, 52.0, NUMBERED_H)) }
+            move all
+        }
+        _ => {
+            let all: Vec<WaveSpot> = []
+            for i in 0..3u32 {
+                let x = 104.0 * i.to_f64()
+                all.push(at_spot(catalog.WT_RATE + 2 * i, SOURCES[(3 + i).to_u64()], .Knob, x, 0.0, 104.0, KNOB_H))
+                all.push(at_spot(catalog.WT_SYNC + 2 * i, "", .Menu, x + 8.0, second, 88.0, CHOICE_H))
+                all.push(at_spot(catalog.WT_RATE + 2 * i, "", .Rate, x, second + CHOICE_H + 6.0, 104.0, 14.0))
+            }
+            all.push(at_spot(catalog.WT_BPM, "Tempo", .Knob, 312.0, 0.0, 88.0, KNOB_H))
+            all.push(at_spot(catalog.WT_FOLLOW, "Song tempo", .Switch, 314.0, second, 84.0, CHOICE_H))
+            move all
+        }
+    }
+}
+
+// What moves what
+
+// A connection that does something: its number, source and amount.
+priv fn wave_moves(p: [f64], index: u32) -> Vec<(u32, f64)> {
+    let out: Vec<(u32, f64)> = []
+    for r in 0..WAVE_ROUTES.to_u64() {
+        let at = catalog.WT_SOURCE.to_u64() + 3 * r
+        if p[at + 2] != 0.0 && p[at + 1] == index.to_f64() { out.push((p[at].to_u32(), p[at + 2])) }
+    }
+    out
+}
+
+// How far the connections can move a setting down and up, as shares of its range.
+priv fn wave_reach(p: [f64], index: u32) -> (f64, f64) {
+    let (low, high) = (0.0f64, 0.0f64)
+    for (from, amount) in wave_moves(p, index) {
+        // An envelope goes only one way, an LFO both.
+        if from >= 3 || amount < 0.0 { low -= amount.abs() }
+        if from >= 3 || amount > 0.0 { high += amount.abs() }
+    }
+    (low, high)
+}
+
+/// What the status bar says about a source in the hand, or a control under the pointer that a source moves.
+pub fn Model.wave_hint(m: Model) -> Option<str> {
+    if m.drag is .Some(d) {
+        if !(d.grab is .Source { .. }) { return .None }
+        return if m.wave_target(d.at.x, d.at.y) is .Some(index) && d.moved { .Some("Drop it to move ${wave_name(index)}.") } else { .None }
+    }
+    let .Handle { id, up, .. } = m.hover else { return .None }
+    let .Some(index) = up else { return .None }
+    let .Some(x) = m.song.device(id) else { return .None }
+    if x.kind != catalog.WAVETABLE { return .None }
+    let all = wave_moves(m.heard(x.to_owned()).params, index)
+    if all.is_empty() { return .None }
+    let names = [{ let (from, amount) = one; "${SOURCES[from.to_u64()]} by ${amount_text(amount)}" } for one in all]
+    .Some("${wave_name(index)} is moved by ${std.text.join(names, " and ")}. The connections are on the left.")
+}
+
+priv fn wave_name(index: u32) -> str { if catalog.param(catalog.WAVETABLE, index) is .Some(p) { p.name } else { "" } }
+
+// As the list of connections shows it.
+priv fn amount_text(x: f64) -> str { if catalog.param(catalog.WAVETABLE, catalog.WT_AMOUNT) is .Some(p) { setting_text(p, x) } else { "" } }
+
+/// The names of the choices of a setting: tables, sources and targets. None for any other.
+priv fn wavetable_choices(index: u32) -> Vec<str> {
+    if index == catalog.WT_TABLE_A || index == catalog.WT_TABLE_B { return [table_name(i) for i in 0..catalog.wave_table_count()] }
+    if index < catalog.WT_SOURCE || index >= catalog.WT_STEREO { return [] }
+    match (index - catalog.WT_SOURCE) % 3 { 0 => [x.clone() for x in SOURCES], 1 => [wave_target_name(i) for i in 0..catalog.WT_TO_PAN + 1], _ => [] }
+}
+
+priv fn table_name(i: u32) -> str { if catalog.wave_table(i) is .Some(t) { t.name } else { "Table $i" } }
+
+// Short enough for the list of connections.
+priv fn wave_target_name(i: u32) -> str {
+    if i == catalog.WT_TO_PITCH { return "Pitch" }
+    if i == catalog.WT_TO_PAN { return "Pan" }
+    if i == catalog.WT_CUTOFF { return "Cutoff" }
+    if i == catalog.WT_RESONANCE { return "Resonance" }
+    if i == catalog.WT_HIGH_PASS { return "High pass" }
+    if i == catalog.WT_HIGH_RESONANCE { return "High-pass res." }
+    wave_name(i).replace("Osc ", "")
+}
+
+/// Connects a source to a setting with the first connection that does nothing yet, as one undo step.
+pub fn Model.connect_wave(mut m: Model, from: u32, to: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.WAVETABLE || from.to_u64() >= SOURCES.len() || to > catalog.WT_TO_PAN { return }
+    let p = found.params.clone()
+    let free: Option<u32> = .None
+    for r in 0..WAVE_ROUTES {
+        let first = catalog.WT_SOURCE + 3 * r
+        let at = first.to_u64()
+        if p[at + 2] != 0.0 {
+            if p[at] == from.to_f64() && p[at + 1] == to.to_f64() {
+                m.notice = "${SOURCES[from.to_u64()]} moves ${wave_target_name(to)} already. Change the amount on the left."
+                return
+            }
+            continue
+        }
+        // One whose amount moves by itself or on a lane is in use too.
+        let of = m.setting_control(d.device, first + 2)
+        if free.is_none() && m.led(of).is_none() && m.song.motion(of).is_none() { free = .Some(first) }
+    }
+    let .Some(first) = free else {
+        m.notice = "All $WAVE_ROUTES connections are in use. Set the amount of one to 0 to free it."
+        return
+    }
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
+    for (index, value) in [(first, from.to_f64()), (first + 1, to.to_f64()), (first + 2, WAVE_START)] { let _ = write_setting(mut m, d.device, index, value) }
+    if own { m.song.commit() }
+}
+
+/// Drops a source where the pointer is.
+pub fn Model.drop_source(mut m: Model, from: u32, x: f64, y: f64) {
+    if m.wave_target(x, y) is .Some(index) { m.connect_wave(from, index) }
+    else if m.wave_spot(x, y) is .Some(index) { m.notice = "Nothing can move ${wave_name(index)} within a note." }
+}
+
+// The setting under a point of the surface that a source can move.
+priv fn Model.wave_target(m: Model, x: f64, y: f64) -> Option<u32> {
+    if m.wave_spot(x, y) is .Some(index) && index < catalog.WT_SOURCE { .Some(index) } else { .None }
+}
+
+priv fn Model.wave_spot(m: Model, x: f64, y: f64) -> Option<u32> {
+    let .Some(d) = m.dock else { return .None }
+    if !d.instrument || m.song.device(d.device).is_none() { return .None }
+    let all = wave_sections()
+    let pages = m.section_pages([w for (_, w) in all])
+    let page = std.num.min(d.page.to_u64(), m.section_count(all) - 1)
+    let left = FILES_W + 12.0 + SECTION_PAD
+    let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H
+    for i in 0..all.len() {
+        if pages[i] != page { continue }
+        for s in wave_spots(i, m.section_room()) {
+            if x >= left + s.x && x < left + s.x + s.w && y >= top + s.y && y < top + s.y + s.h { return .Some(s.index) }
+        }
+        left += all[i].1 + SECTION_GAP
+    }
+    .None
+}
+
+// The strip on the left
+
+priv const WAVE_ROUTE_H: f64 = 22.0
+priv const WAVE_ROUTE_SOURCE_W: f64 = 42.0
+priv const WAVE_ROUTE_TARGET_W: f64 = 92.0
+priv const WAVE_ROUTE_AMOUNT_W: f64 = 58.0
+
+/// The sources, to drag onto a control or to press, and the connections, each a line.
+priv fn wavetable_strip(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
+    let x = m.heard(stored)
+    v.col("moves", ui.Box { w: px(FILES_W - 1.0), h: .Fill, pad: ui.Insets.xy(6.0, 5.0) }) { mut v =>
+        v.stack("title", ui.Box { h: px(18.0) }) { mut v =>
+            write(mut v, "Drag onto a control to move it", 0.0, 0.0, 194.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        }
+        for row in 0..2u64 { v.row_at("sources", row, ui.Box { h: px(23.0), gap: 3.0 }) { mut v =>
+            for i in row * 3..row * 3 + 3 { source_chip(mut v, m, i.to_u32()) }
+        } }
+        v.rect("space", ui.Box { h: px(6.0) })
+        for r in 0..WAVE_ROUTES { route_line(mut v, m, x, r) }
+    }
+}
+
+priv fn source_chip(mut v: ui.View<Msg>, m: Model, from: u32) {
+    let held = m.drag is .Some(d) && d.grab is .Source { from: f } && f == from
+    v.stack_at("source", from.to_u64(), ui.Box { w: px(63.0), h: px(20.0) }) { mut v =>
+        let style = button_style(mut v, if held { .On } else { .Plain }, false, ui.Font.aligned(11.0, 0, .Center))
+        v.button_box("press", SOURCES[from.to_u64()], .Fill, .Fill, style, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Connect { from } } } })
+        v.describe(0, "Drag it to a control, or press to choose what it moves")
+        v.on_input(|move e| { pointer(m, e, .Source { from }) })
+    }
+}
+
+priv fn route_line(mut v: ui.View<Msg>, m: Model, x: session.Device, r: u32) {
+    let first = catalog.WT_SOURCE + 3 * r
+    let used = x.params[(first + 2).to_u64()] != 0.0
+    // Where the lists open, below the button.
+    let y = m.dock_top() + 1.0 + TABS_H + 5.0 + 18.0 + 46.0 + 6.0 + WAVE_ROUTE_H * (r + 1).to_f64()
+    let look: Look = if used { .Field } else { .Plain }
+    v.row_at("route", r.to_u64(), ui.Box { h: px(WAVE_ROUTE_H), gap: 1.0 }) { mut v =>
+        choice_button(mut v, m, x, first, look, WAVE_ROUTE_SOURCE_W, 20.0, Msg.Open { menu: .Choice { index: first, x: 6.0, y } })
+        choice_button(mut v, m, x, first + 1, look, WAVE_ROUTE_TARGET_W, 20.0, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Targets { index: first + 1 } } } })
+        amount_box(mut v, m, x, first + 2)
+    }
+}
+
+// An amount from -100 % to 100 %: a bar that turns as a knob does, and its number to type.
+priv fn amount_box(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let value = wave_value(x, index)
+    let (w, h, bar_w) = (WAVE_ROUTE_AMOUNT_W, 20.0f64, 21.0f64)
+    v.stack_at("amount", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        paper(mut v, w, h)
+        let middle = 3.0 + bar_w / 2.0
+        let to = middle + value * bar_w / 2.0
+        block(mut v, 3.0, 7.0, bar_w, 6.0, rgb(TROUGH))
+        block(mut v, std.f64.min(middle, to), 7.0, std.f64.abs(to - middle), 6.0, rgb(m.control_ink(.Some(m.setting_control(id, index)), FILL)))
+        block(mut v, std.f64.floor(middle), 5.0, 1.0, 10.0, rgb(TEXT))
+        write(mut v, setting_text(p, value), bar_w + 4.0, 3.0, w - bar_w - 7.0, 14.0, wave_ink(m, x, index), ui.Font.aligned(11.0, 0, .Right))
+        let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
+        let clear = invisible(mut v)
+        v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
+        describe_slider(mut v, travel_of(p, value), setting_text(p, value))
+        for fine in [false, true] {
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+            }
+        }
+        v.on_key(.Home, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.min } })
+        v.on_key(.End, ui.Mods {}, Msg.Device { msg: .Set { index, value: p.max } })
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Left, .. } && e.x.to_f64() > bar_w + 4.0 { return .Send(Msg.Edit { what }) }
+            // A whole turn is as long as that of a knob.
+            e.rect.h = TURN.to_f32()
+            pointer(m, e, .Handle { id, across: .None, up: .Some(index) })
+        })
+        typing_field(mut v, m, x, p, index, 2.0, w)
+    }
+}
+
+// Buttons
+
+// The value of a setting. The panel has the device as it is heard now.
+priv fn wave_value(x: session.Device, index: u32) -> f64 { if index.to_u64() < x.params.len() { x.params[index.to_u64()] } else { 0.0 } }
+
+// The colour of a name or number: blue if something else sets it.
+priv fn wave_ink(m: Model, x: session.Device, index: u32) -> u32 {
+    let of = m.setting_control(x.id, index)
+    if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
+}
+
+// A choice that opens a list.
+priv fn choice_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, look: Look, w: f64, h: f64, move msg: Msg) {
+    wave_button(mut v, m, x, index, choice_text(x.kind, index, wave_value(x, index)), look, w, h, move msg)
+}
+
+priv fn switch_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, w: f64, h: f64) {
+    let on = wave_value(x, index) != 0.0
+    wave_button(mut v, m, x, index, name, if on { .On } else { .Plain }, w, h, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+}
+
+// A button for a setting with this text on it. A right click has the menu of every control, and the pointer over it names the
+// sources that move it.
+priv fn wave_button(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, text: str, look: Look, w: f64, h: f64, move msg: Msg) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let id = x.id
+    let moved = !wave_moves(x.params, index).is_empty()
+    v.stack_at("choice", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", p.name, .Fill, .Fill, style, move msg)
+        v.describe(if p.max > 1.0 { 0 } else if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if p.max > 1.0 { text } else { "" })
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Right, .. } || (moved && e.kind is .Move | .Leave) { pointer(m, e, .Handle { id, across: .None, up: .Some(index) }) } else { .Pass }
+        })
+        let ink = v.style(ui.Style { color: .Some(rgb(if look is .On { WHITE } else { wave_ink(m, x, index) })), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+// The panel
+
+/// The panel of the wavetable.
+priv fn draw_wavetable(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let over = if m.drag is .Some(g) && g.grab is .Source { .. } && g.moved { m.wave_target(g.at.x, g.at.y) } else { Option<u32>.None }
+    draw_sections(mut v, m, d, wave_sections()) { mut v, i =>
+        v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let all = wave_spots(i, m.section_room())
+            for k in 0..all.len() {
+                let s: view WaveSpot = all[k]
+                let pad = ui.Insets { left: s.x.to_f32(), top: s.y.to_f32(), right: 0.0, bottom: 0.0 }
+                v.stack_at("spot", k, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => draw_spot(mut v, m, x, s) }
+            }
+            v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for s in all {
+                    if s.look is .Rate | .Envelope | .Curve { continue }
+                    if !wave_moves(x.params, s.index).is_empty() {
+                        // Beside the dial of a knob, or in the corner.
+                        let (dx, dy): (f64, f64) = if s.look is .Knob { (s.w / 2.0 + 19.0, 16.0) } else { (s.w - 8.0, 2.0) }
+                        block(mut v, s.x + dx, s.y + dy, 6.0, 6.0, rgb(ON))
+                    }
+                    if over == .Some(s.index) {
+                        for (bx, by, bw, bh) in [(0.0f64, 0.0f64, s.w, 2.0f64), (0.0, s.h - 2.0, s.w, 2.0), (0.0, 0.0, 2.0, s.h), (s.w - 2.0, 0.0, 2.0, s.h)] {
+                            block(mut v, s.x + bx, s.y + by, bw, bh, rgb(ON))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_spot(mut v: ui.View<Msg>, m: Model, x: session.Device, s: WaveSpot) {
+    match s.look {
+        .Knob => knob(mut v, m, x, s.index, s.name, s.w)
+        .Table => choice_button(mut v, m, x, s.index, .Field, s.w, s.h, Msg.Open { menu: .Instrument { menu: .Wave { menu: .Tables { index: s.index } } } })
+        .Stack => wave_stack(mut v, m, x, s.index, s.w, s.h)
+        .Row => choice_row(mut v, m, x, s.index, [], s.w)
+        .Curve => filter_box(mut v, m, x, WAVE_FILTER, s.w, s.h)
+        .Switch => switch_button(mut v, m, x, s.index, s.name, s.w, s.h)
+        .Menu => v.col("menu", ui.Box { w: px(s.w), h: px(s.h) }) { mut v =>
+            if !s.name.is_empty() { v.stack("name", ui.Box { h: px(18.0) }) { mut v => write(mut v, s.name, 0.0, 0.0, s.w, 14.0, wave_ink(m, x, s.index), ui.Font.aligned(11.0, 0, .Center)) } }
+            choice_button(mut v, m, x, s.index, .Field, s.w, CHOICE_H, Msg.Open { menu: .Choice { index: s.index, x: m.wave_left(s.index), y: m.h } })
+        }
+        .Rate => v.stack("words", ui.Box { w: px(s.w), h: px(s.h) }) { mut v =>
+            write(mut v, rate_words(wave_value(x, s.index), wave_value(x, s.index + 1)), 0.0, 0.0, s.w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        }
+        .Envelope => envelope_box(mut v, m, x, Envelope { attack: .Some(s.index), decay: .Some(s.index + 1), sustain: .Some(s.index + 2), release: .Some(s.index + 3) }, s.w, s.h)
+        .Within => ()
+    }
+}
+
+priv const WAVE_FILTER: Filter = Filter { kind: .Some(catalog.WT_FILTER), cutoff: catalog.WT_CUTOFF, resonance: catalog.WT_RESONANCE, steep: .Some(catalog.WT_STEEP) }
+
+// Where a control of the open page begins on the surface.
+priv fn Model.wave_left(m: Model, index: u32) -> f64 {
+    let all = wave_sections()
+    let pages = m.section_pages([w for (_, w) in all])
+    let left = FILES_W + 12.0 + SECTION_PAD
+    for i in 0..all.len() {
+        if i > 0 && pages[i] != pages[i - 1] { left = FILES_W + 12.0 + SECTION_PAD }
+        for s in wave_spots(i, m.section_room()) { if s.index == index { return left + s.x } }
+        left += all[i].1 + SECTION_GAP
+    }
+    left
+}
+
+/// How often an LFO goes round, in words.
+priv fn rate_words(hz: f64, sync: f64) -> str {
+    let step = std.f64.round(sync).to_i64()
+    if step > 0 { return ["8 times a beat", "4 times a beat", "Twice a beat", "Once a beat", "Every 2 beats", "Every 4 beats", "Every 8 beats"][std.num.min(step, 7).to_u64() - 1].clone() }
+    if hz < 0.995 { return "Once in ${short_number(1.0 / std.f64.max(0.001, hz), if hz > 0.1 { 1 } else { 0 })} s" }
+    let times = short_number(hz, if hz < 10.0 { 1 } else { 0 })
+    if times == "1" { "Once a second" } else if times == "2" { "Twice a second" } else { "$times times a second" }
+}
+
+// The picture of a table
+
+// One cycle of a wave from its harmonics.
+priv fn wave_cycle(harmonics: [f64; 16], steps: u64) -> Vec<f64> {
+    [{
+        let x = 0.0f64
+        for h in 0..16u64 { x += harmonics[h] * std.f64.sin(std.f64.TAU * (h + 1).to_f64() * k.to_f64() / steps.to_f64()) }
+        x
+    } for k in 0..steps + 1]
+}
+
+// The highest point of a table, so that quiet ones fill their picture too.
+priv fn stack_height(table: u32, warp: f64) -> f64 {
+    let top = 0.001f64
+    for i in 0..WAVE_LINES {
+        if catalog.wave_harmonics(table, i.to_f64() / (WAVE_LINES - 1).to_f64(), warp) is .Some(h) { for x in wave_cycle(h, WAVE_STEPS) { top = std.f64.max(top, x.abs()) } }
+    }
+    top
+}
+
+// How far the lines of a stack go up from the first to the last.
+priv fn wave_rise(h: f64) -> f64 { std.f64.round((h - 16.0) * 0.5) }
+
+// A table as lines from its beginning in front to its end at the back, with the wave at the position in bold. Lines that the
+// connections can reach are darker. A drag up or down takes the bold line along.
+priv fn wave_stack(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, w: f64, h: f64) {
+    let id = x.id
+    let table = x.params[(index - catalog.WT_POSITION_A + catalog.WT_TABLE_A).to_u64()].to_u32()
+    let warp = x.params[(index - catalog.WT_POSITION_A + catalog.WT_WARP_A).to_u64()]
+    let set = wave_value(x, index)
+    let position = if m.swing(m.setting_control(id, index), set) is .Some(s) { s.now ?? set } else { set }
+    let (down, up) = wave_reach(x.params, index)
+    let stamp = mix(mix(table.to_u64(), if x.on { 1 } else { 0 }), index.to_u64())
+    for n in [warp, position, down, up, w, h] { stamp = mix(stamp, n.to_bits()) }
+    v.stack_at("stack", index.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        if v.begin_memo("picture", stamp) is .Some(memo) {
+            v.stack("lines", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                v.decorative()
+                paper(mut v, w, h)
+                if catalog.wave_table(table).is_none() { write(mut v, "No picture of this table", 0.0, h / 2.0 - 7.0, w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center)) }
+                else {
+                    let height = stack_height(table, warp)
+                    // From the back to the front, a canvas for each because one holds 256 strokes.
+                    for i in 0..WAVE_LINES {
+                        let at = 1.0 - i.to_f64() / (WAVE_LINES - 1).to_f64()
+                        let reached = down != up && at >= position + down - 0.001 && at <= position + up + 0.001
+                        stack_line(mut v, i, table, at, warp, height, w, h, 1.0, if reached { TEXT } else { SOFT_RULE })
+                    }
+                    stack_line(mut v, WAVE_LINES, table, position, warp, height, w, h, 2.5, if x.on { ON } else { RULE })
+                }
+            }
+            v.end_memo(move memo)
+        }
+    }
+    v.on_input(|move e| {
+        // The way from the first line to the last is the whole range.
+        e.rect.h = wave_rise(h).to_f32()
+        pointer(m, e, .Handle { id, across: .None, up: .Some(index) })
+    })
+}
+
+priv fn stack_line(mut v: ui.View<Msg>, key: u64, table: u32, at: f64, warp: f64, height: f64, w: f64, h: f64, width: f32, ink: u32) {
+    let .Some(harmonics) = catalog.wave_harmonics(table, at, warp) else { return }
+    let rise = wave_rise(h)
+    let side = std.f64.round(w * 0.2)
+    let half = (h - rise - 16.0) / 2.0
+    let (left, middle) = (6.0 + side * at, h - 8.0 - half - rise * at)
+    let wide = w - 12.0 - side
+    let ys = wave_cycle(harmonics, WAVE_STEPS)
+    v.col_ix(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            for k in 0..WAVE_STEPS {
+                let a = ui.canvas.Pt.new((left + wide * k.to_f64() / WAVE_STEPS.to_f64()).to_f32(), (middle - half * ys[k] / height).to_f32())
+                let b = ui.canvas.Pt.new((left + wide * (k + 1).to_f64() / WAVE_STEPS.to_f64()).to_f32(), (middle - half * ys[k + 1] / height).to_f32())
+                c.line(a, b, ui.canvas.StrokeStyle { width, ink: rgb(ink) })
+            }
+        })
+    }
+}
+
+// Lists
+
+priv const TABLE_CELL_W: f64 = 84.0
+priv const TABLE_CELL_H: f64 = 46.0
+priv const TARGET_W: f64 = 118.0
+priv const TARGET_GROUPS: [str; 4] = ["Oscillators", "Filter and level", "Envelopes", "LFOs"]
+
+/// The list of tables or targets that is open, above the panel.
+priv fn wave_menu(mut v: ui.View<Msg>, m: Model, menu: WaveMenu) {
+    match menu {
+        .Tables { index } => table_menu(mut v, m, index)
+        .Targets { index } => {
+            let now = if m.dock is .Some(d) && m.setting(d.device, index) is .Some((_, value)) { value.to_u32() } else { 0 }
+            target_menu(mut v, m, .Some(now)) { to => Msg.Device { msg: .Set { index, value: to.to_f64() } } }
+        }
+        .Connect { from } => target_menu(mut v, m, .None) { to => Msg.Instrument { msg: .Connect { from, to } } }
+    }
+}
+
+priv fn table_menu(mut v: ui.View<Msg>, m: Model, index: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some((_, now)) = m.setting(d.device, index) else { return }
+    // The groups in the order of their first table. A long one goes on in the next column.
+    let columns: Vec<(str, Vec<u32>)> = []
+    let most = std.num.max(1, std.f64.floor((m.h - 40.0) / TABLE_CELL_H).to_u64())
+    let groups: Vec<str> = []
+    for i in 0..catalog.wave_table_count() { if !groups.contains(table_group(i)) { groups.push(table_group(i)) } }
+    for g in groups {
+        let all = [i for i in 0..catalog.wave_table_count() if table_group(i) == g]
+        for part in 0..rows_of(all.len(), most) { columns.push((g.clone(), all[part * most..std.num.min(all.len(), (part + 1) * most)].to_vec())) }
+    }
+    let rows = 0u64
+    for (_, all) in columns { rows = std.num.max(rows, all.len()) }
+    let h = 22.0 + rows.to_f64() * TABLE_CELL_H
+    panel(mut v, m, m.wave_left(index), m.dock_top() - h - 6.0, columns.len().to_f64() * TABLE_CELL_W, h) { mut v =>
+        v.row("groups", ui.Box { h: .Fill }) { mut v =>
+            for c in 0..columns.len() { v.col_ix(c, ui.Box { w: px(TABLE_CELL_W) }) { mut v =>
+                v.stack("name", ui.Box { h: px(22.0) }) { mut v => write(mut v, columns[c].0, 8.0, 5.0, TABLE_CELL_W - 10.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+                for i in columns[c].1 { table_cell(mut v, index, i, now == i.to_f64()) }
+            } }
+        }
+    }
+}
+
+priv fn table_group(i: u32) -> str { if catalog.wave_table(i) is .Some(t) { t.group } else { "More" } }
+
+priv fn table_cell(mut v: ui.View<Msg>, index: u32, i: u32, on: bool) {
+    v.stack_at("table", i.to_u64(), ui.Box { w: px(TABLE_CELL_W), h: px(TABLE_CELL_H) }) { mut v =>
+        let style = button_style(mut v, if on { .On } else { .Bare }, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", table_name(i), .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: i.to_f64() } })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, table_name(i), 2.0, 29.0, TABLE_CELL_W - 4.0, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(11.0, 0, .Center))
+            if catalog.wave_harmonics(i, 0.5, 0.0) is .Some(harmonics) {
+                let ys = wave_cycle(harmonics, 40)
+                let top = 0.001f64
+                for y in ys { top = std.f64.max(top, y.abs()) }
+                wave_line(mut v, [y / top for y in ys], TABLE_CELL_W, 30.0, if on { CHALK } else { ON })
+            }
+        }
+    }
+}
+
+// Which column of the list a target is in.
+priv fn target_group(i: u32) -> u64 {
+    if i < catalog.WT_CUTOFF { 0 } else if i < catalog.WT_ATTACK || i >= catalog.WT_TO_PITCH { 1 } else if i < catalog.WT_RATE { 2 } else { 3 }
+}
+
+priv fn target_menu(mut v: ui.View<Msg>, m: Model, now: Option<u32>, msg: u32 -> Msg) {
+    let h = 13.0 * ITEM_H
+    panel(mut v, m, 6.0, m.dock_top() - h - 6.0, TARGET_GROUPS.len().to_f64() * TARGET_W, h) { mut v =>
+        v.row("groups", ui.Box { h: .Fill }) { mut v =>
+            for g in 0..TARGET_GROUPS.len() { v.col_ix(g, ui.Box { w: px(TARGET_W) }) { mut v =>
+                v.stack("name", ui.Box { h: px(ITEM_H) }) { mut v => write(mut v, TARGET_GROUPS[g], 10.0, 6.0, TARGET_W - 12.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+                for i in 0..catalog.WT_TO_PAN + 1 {
+                    if target_group(i) == g { v.col_ix(i.to_u64(), ui.Box {}) { mut v => item(mut v, "target", wave_target_name(i), TARGET_W, now == .Some(i), msg(i)) } }
+                }
+            } }
+        }
+    }
+}

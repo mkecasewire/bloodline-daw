@@ -13,6 +13,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **See the wavetables move.** The Wavetable shows each table as a stack of waves: drag through it, and choose tables by their picture.
+  Drag an envelope or LFO onto a control to let it move. Envelopes and the filter are pictures too.
+  [Instrument of the track](app) Read more in [Instruments](instruments.md).
 - **Turn knobs on Strings.** The instrument has knobs, a picture of how the sound dies away, and its three models side by side. In the
   Synth, drag the square in the picture of the filter. Drag the strip above any instrument up for more room.
   [Instrument of the track](app) Read more in [Instruments](instruments.md).

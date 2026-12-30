@@ -47,6 +47,7 @@ priv fn is_sync(kind: u32, index: u32) -> bool {
 
 /// The words for a choice of a synth, or none for one that shows its number.
 priv fn synth_choices(kind: u32, index: u32) -> Vec<str> {
+    if kind == catalog.WAVETABLE && !wavetable_choices(index).is_empty() { return wavetable_choices(index) }
     if is_sync(kind, index) { return ["Free", "1/8 beat", "1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats", "8 beats"] }
     if (kind == catalog.SYNTH && index == catalog.SYNTH_FILTER) || (kind == catalog.WAVETABLE && index == catalog.WT_FILTER) {
         return ["Low pass", "Band pass", "High pass", "Notch"]

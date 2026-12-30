@@ -37,6 +37,8 @@ pub enum Area {
     InstrumentEdge
     /// A knob, or a handle on a picture: what it changes sideways and what up and down.
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    /// An envelope or LFO of the wavetable, on its way to a control.
+    Source { from: u32 }
 }
 
 /// A value set by a slider.
@@ -81,6 +83,7 @@ pub enum Grab {
     /// The strip above an instrument, which sets its height.
     InstrumentEdge
     Handle { id: u32, across: Option<u32>, up: Option<u32> }
+    Source { from: u32 }
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
