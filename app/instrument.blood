@@ -132,10 +132,11 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
-        .Kinds => panel(mut v, m, left, y, 160.0, catalog.INSTRUMENTS.len().to_f64() * ITEM_H) { mut v =>
+        .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 1).to_f64() * ITEM_H) { mut v =>
             for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
             } }
+            item(mut v, "vst", "VST3 instrument…", 160.0, kind == session.PLUGIN, Msg.Plugin { msg: .Choose })
         }
         .Confirm { kind: new_kind, index } => {
             let replacing = kind != new_kind
@@ -215,6 +216,15 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     }
     let x = dev.to_owned()
     if voice_grid(m, x.kind) { draw_voice(mut v, m, d, x); return }
+    if x.kind == session.PLUGIN {
+        v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            button(mut v, "kind", device_name(x), .Field, 232.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
+            button(mut v, "on", if x.on { "On" } else { "Off" }, if x.on { .On } else { .Plain }, 44.0, 23.0, false, Msg.Device { msg: .Switch { id: x.id } })
+            button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
+        }
+        draw_plugin(mut v, m, x)
+        return
+    }
     let selected = current_sound(x)
     let count = sound_count(x.kind)
     let here = selected ?? 0

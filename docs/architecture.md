@@ -342,7 +342,7 @@ app_notice(h, text: [u8])                        a message from the host for the
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
@@ -638,7 +638,7 @@ Fade lengths are read as beats and a Simpler's velocity as linear; both are gues
 ## Plugins on tracks
 
 A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
-tracks here. The engine never sees it: the page processes the track ahead of playback with the [companion
+tracks here. A VST3 instrument is one in `Track.instrument` and comes first. The engine never sees it: the page processes the track ahead of playback with the [companion
 app](design/companion.md) and gives the engine the result as a sample.
 
 1. `web/plugin-tracks.js` compares `app_plugin_list` and `app_plugin_input` with what it has after every change. An engine
@@ -655,6 +655,11 @@ app](design/companion.md) and gives the engine the result as a sample.
    new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
    heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's
    settings go into the project.
+
+The plan of an instrument holds the notes of its track, which the engine ignores for want of an instrument, and its audio
+clips. The page sends the notes along as key presses with silence for audio, and adds the clips to what comes back. After a
+jump the instrument lets go of its keys and presses those that are down there. Any change of notes starts processing again
+from the playhead. Playing by hand needs an instrument of the engine: one in the companion would answer too late.
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in

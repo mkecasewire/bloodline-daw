@@ -478,7 +478,7 @@ pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
 // `armed` is the track being recorded, or 0.
 priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, material: f64, whole: bool, armed: u32, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
-    let renders = [if t.id == armed { Option<(Render, u64)>.None } else { render_of(t.effects, ready) } for t in p.tracks]
+    let renders = [if t.id == armed { Option<(Render, u64)>.None } else { render_of(track_devices(t), ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
     let clips: u64 = 0
     if whole {
@@ -495,8 +495,8 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
     let cells: u64 = 0
     if whole { for c in p.cells { if c.track != armed { cells += 1 } } }
     let sends = send_count(p)
-    let chains = [live_devices(p.tracks[i].instrument, p.tracks[i].effects, renders[i]) for i in 0..tracks]
-    chains.push(live_devices(.None, p.main_effects, main))
+    let chains = [live_devices(track_devices(p.tracks[i]), renders[i]) for i in 0..tracks]
+    chains.push(live_devices(p.main_effects, main))
     let devices: Vec<Device> = []
     for chain in chains { for d in chain { devices.push(d.clone()) } }
     let params: u64 = 0

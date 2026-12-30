@@ -185,8 +185,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check(unique([x.to for x in t.sends]), "invalid send")?
         if t.instrument is .Some(d) {
             check(t.kind == TRACK, "an instrument is on a group or return")?
-            check(catalog.is_instrument(d.kind), "unknown instrument")?
-            check(d.plugin.is_none(), "unknown instrument")?
+            check_kind(d, catalog.is_instrument(d.kind), "unknown instrument")?
             check_device(d, samples)?
         }
         check_effects(t.effects, samples)?

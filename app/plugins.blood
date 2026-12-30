@@ -1,4 +1,4 @@
-/// VST3 effects in the effects panel: choosing one, what its processing is doing, and the functions the host uses.
+/// VST3 plugins in the panels of effects and instruments: choosing one, what its processing is doing, and the functions the host uses.
 namespace app;
 
 priv const PICK_W: f64 = 380.0
@@ -16,7 +16,7 @@ pub struct Known {
 
 /// What the host said about plugins. None of it is in the project.
 pub struct Vst {
-    /// The effects among them, by name.
+    /// Effects and instruments, by name.
     pub known: Vec<Known> = []
     pub filter: ui.TextField = ui.TextField {}
     /// The first page of the list shown, counted from 0.
@@ -34,18 +34,21 @@ pub enum PluginMsg {
     Window { device: u32 }
 }
 
-/// The name of an effect.
+/// The name of an effect or an instrument.
 pub fn device_name(d: session.Device) -> str {
     if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "Effect" }
 }
 
-// Those that have every typed word in their name or maker.
+priv fn Model.wants_instrument(m: Model) -> bool { m.dock is .Some(d) && d.instrument }
+
+// The effects, or the instruments, that have every typed word in their name or maker.
 priv fn Model.matching(m: Model) -> Vec<u64> {
+    let instrument = m.wants_instrument()
     let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
     [i for i in 0..m.vst.known.len() if {
         let x: view Known = m.vst.known[i]
         let text = std.text.lower("${x.name} ${x.vendor}")
-        words.all({ w => text.contains(w) })
+        x.instrument == instrument && words.all({ w => text.contains(w) })
     }]
 }
 
@@ -69,6 +72,13 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             let .Some(d) = m.dock else { return }
             let .Some(i) = m.vst.known.find_index({ x => x.id == id }) else { return }
             let x: view Known = m.vst.known[i]
+            if d.instrument {
+                if m.song.set_plugin_instrument(d.track, x.id, x.name, x.vendor) is .Some(device) {
+                    m.check_dock()
+                    m.ask(PLUGIN_WINDOW, device.to_f64())
+                } else { m.notice = "No room for another instrument. Remove a device first." }
+                return
+            }
             let at = if d.device == 0 { 0 } else { d.row + 1 }
             if m.song.add_plugin(d.track, x.id, x.name, x.vendor, at) is .Some(device) {
                 m.pick_device(device)
@@ -84,8 +94,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
 pub fn Model.set_plugins(mut m: Model, json: [u8]) -> bool {
     if json.len() > 4000000 { return false }
     let all = std.json.decode_bytes<Vec<Known>>(json) catch { std.json.Bad { .. } => return false }
-    let known: Vec<Known> = []
-    for x in all { if !x.instrument { known.push(Known { id: x.id.clone(), name: x.name.clone(), vendor: x.vendor.clone(), instrument: false }) } }
+    let known = move all
     known.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
     m.vst.known = known
     m.stale = true
@@ -101,7 +110,7 @@ pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
         let page = std.num.min(m.vst.page, pages - 1)
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
             v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
-                write(mut v, "Add a VST3 plugin to $name", 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, if m.wants_instrument() { "Choose a VST3 instrument for $name" } else { "Add a VST3 plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             }
             let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
             let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
@@ -132,7 +141,7 @@ priv fn picker_note(m: Model) -> str {
         .Missing => "Start the Bloodline Companion on this computer. This list then fills by itself."
         .Unpaired | .Asking => "Pair Bloodline with the companion first: press Connect."
         .Scanning => if m.vst.filter.value.is_empty() { "The companion is still looking for plugins." } else { "No plugin has this in its name." }
-        .Ready => if m.vst.filter.value.is_empty() { "The companion found no effects on this computer." } else { "No plugin has this in its name." }
+        .Ready => if m.vst.filter.value.is_empty() { if m.wants_instrument() { "The companion found no instruments on this computer." } else { "The companion found no effects on this computer." } } else { "No plugin has this in its name." }
     }
 }
 
