@@ -49,6 +49,20 @@ Double-click a slider to return to 0 dB or centre.
 - **S** solos a track. Turn on **S** for the bass and drums to hear just those two.
   **Clear solo** above the tracks brings back the rest, leaving muted tracks muted.
 
+## Freeze a track
+
+A long chain of effects makes the computer work hard. Open the track menu and choose
+**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
+brings all of them back. A group menu has **Freeze its tracks**.
+
+After a tempo change a frozen track plays its clips and effects again and stays locked.
+Choose **Freeze again**, or go back to the old tempo.
+
+**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. To do this with some clips only, select them, open the clip menu and choose
+**Bounce in place**. **Undo** takes back each of these.
+
 ## Fix one loud clip
 
 Click the clip’s name strip. In the bottom panel click **Gain**, type `-6` and press

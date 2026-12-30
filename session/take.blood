@@ -14,14 +14,14 @@ fn Take.covers(t: Take, track: u32) -> bool { track != 0 && (track == t.audio ||
 
 /// Begins a take on a track at a beat, committing an open gesture. Until `end_take`, undo, redo, tempo and loop changes,
 /// loading, replacing the project and deleting the track are refused, and the plan leaves out the loop and the track's
-/// clips. False for a group, a return, an unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
+/// clips. False for a group, a return, a frozen or unknown track, a beat outside 0 to `MAX_BEATS`, and during another take.
 pub fn Session.begin_take(mut s: Session, track: u32, beat: f64) -> bool { track != 0 && s.begin_takes(track, 0, beat) }
 
 /// The same for audio on one track and notes on another, or with 0 for only one of them. A take of notes keeps the loop.
 /// False also if both are the same.
 pub fn Session.begin_takes(mut s: Session, audio: u32, keys: u32, beat: f64) -> bool {
     if s.take.is_some() || audio == keys || !within(beat, 0.0, MAX_BEATS) { return false }
-    for id in [audio, keys] { if id != 0 && kind_of(s.p, id) != .Some(TRACK) { return false } }
+    for id in [audio, keys] { if id != 0 && (kind_of(s.p, id) != .Some(TRACK) || !s.frozen_tracks(id).is_empty()) { return false } }
     s.commit()
     s.take = .Some(Take { audio, keys, beat })
     s.rev += 1
