@@ -1,0 +1,245 @@
+/// Several mixes of one song: volume, pan, mute, sends, effects and macros of every track, and those of the main track, under a
+/// name. Clips, notes, instruments and automation belong to the song and are the same in all of them.
+namespace session
+
+/// Most mixes that a song keeps.
+pub const MAX_MIXES: u64 = 16
+
+/// A mix that was kept.
+@derive(Eq, std.Json)
+priv struct Mix {
+    id: u32
+    name: str
+    // The main track.
+    gain: f64
+    effects: Vec<u32>
+    macros: Vec<Macro>
+    tracks: Vec<MixTrack>
+}
+
+@derive(Eq, std.Json)
+priv struct MixTrack {
+    id: u32
+    name: str
+    gain: f64
+    pan: f64
+    mute: bool
+    sends: Vec<Send>
+    // Places in `Project.mix_devices`, where effects with the same settings are kept once for all mixes.
+    effects: Vec<u32>
+    macros: Vec<Macro>
+}
+
+// Which mix was used last, and how often any was, which gives the undo step its name.
+@derive(Copy, Eq, std.Json)
+priv struct LastMix { id: u32, times: u32 }
+
+/// What a mix could not give to the song as it is now, each by the names of the tracks.
+pub struct MixGaps {
+    /// Tracks that came after it and stay as they are.
+    pub later: Vec<str> = []
+    /// Tracks of the mix that the song has no more.
+    pub gone: Vec<str> = []
+    /// Frozen tracks, which keep their effects.
+    pub frozen: Vec<str> = []
+}
+
+/// The ids and names of the mixes, the oldest first.
+pub fn Session.mixes(s: Session) -> Vec<(u32, str)> { [(x.id, x.name.clone()) for x in s.p.mixes] }
+
+/// Keeps the mix as it is now. `.None` for a blank name, with `MAX_MIXES`, and if the settings of plugins need too much room.
+pub fn Session.keep_mix(mut s: Session, name: str) -> Option<u32> {
+    let .Some(own) = clean_name(name) else { return .None }
+    if s.p.mixes.len() >= MAX_MIXES { return .None }
+    let before = s.p.clone()
+    let id = new_id(mut s.p)
+    let pool = std.mem.replace(mut s.p.mix_devices, [])
+    let tracks = [MixTrack {
+        id: t.id, name: t.name.clone(), gain: t.gain, pan: t.pan, mute: t.mute, sends: t.sends.clone()
+        effects: pooled(mut pool, t.effects), macros: t.macros.clone()
+    } for t in s.p.tracks]
+    let effects = pooled(mut pool, s.p.main_effects)
+    s.p.mixes.push(Mix { id, name: own, gain: s.p.master_gain, effects, macros: s.p.main_macros.clone(), tracks })
+    s.p.mix_devices = pool
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// Renames a mix. False for a blank name or an unknown mix.
+pub fn Session.rename_mix(mut s: Session, id: u32, name: str) -> bool {
+    let .Some(own) = clean_name(name) else { return false }
+    let .Some(k) = s.p.mixes.find_index({ x => x.id == id }) else { return false }
+    let before = s.p.clone()
+    s.p.mixes[k].name = own
+    finish(mut s, move before)
+}
+
+/// Forgets a mix. False for an unknown one.
+pub fn Session.delete_mix(mut s: Session, id: u32) -> bool {
+    if s.p.mixes.find_index({ x => x.id == id }).is_none() { return false }
+    let before = s.p.clone()
+    s.p.mixes.retain { x => x.id != id }
+    // Effects that only this one had go too, so the places of the others change.
+    let old = std.mem.replace(mut s.p.mix_devices, [])
+    let pool: Vec<Device> = []
+    for x in mut s.p.mixes {
+        x.effects = pooled(mut pool, [old[i.to_u64()].clone() for i in x.effects])
+        for t in mut x.tracks { t.effects = pooled(mut pool, [old[i.to_u64()].clone() for i in t.effects]) }
+    }
+    s.p.mix_devices = pool
+    finish(mut s, move before)
+}
+
+// The places of these effects among those of the mixes, where new ones are added.
+priv fn pooled(mut pool: Vec<Device>, chain: [Device]) -> Vec<u32> {
+    let places: Vec<u32> = []
+    for d in chain {
+        let at = pool.find_index({ x => x.id == d.id && x == d }) ?? pool.len()
+        if at == pool.len() { pool.push(d.clone()) }
+        places.push(at.to_u32())
+    }
+    places
+}
+
+/// Gives the song a mix again, as one undo step: all of it or only the volumes, on every track and the main track or only on
+/// those in `only`. An effect or a send that the mix does not have is removed, but stays, switched off or turned down, if it
+/// has automation. `.None`, changing nothing, for an unknown mix and if the song has no room for its effects.
+pub fn Session.use_mix(mut s: Session, id: u32, volumes: bool, only: Option<Vec<u32>>) -> Option<MixGaps> {
+    let .Some(k) = s.p.mixes.find_index({ x => x.id == id }) else { return .None }
+    let mix = s.p.mixes[k].clone()
+    let before = s.p.clone()
+    let gaps = MixGaps {}
+    for i in 0..s.p.tracks.len() {
+        let t = s.p.tracks[i].clone()
+        if only is .Some(ids) && !has(ids, t.id) { continue }
+        let .Some(j) = mix.tracks.find_index({ x => x.id == t.id }) else { gaps.later.push(t.name.clone()); continue }
+        let x: view MixTrack = mix.tracks[j]
+        t.gain = x.gain
+        if !volumes {
+            t.pan = x.pan
+            t.mute = x.mute
+            t.sends = mixed_sends(mut s.p, t, x.sends, mix.tracks)
+            let effects = mixed_effects(mut s.p, t.effects, x.effects, t.lanes, t.kind == TRACK)
+            if t.frozen.is_none() {
+                t.effects = effects
+                t.macros = mixed_macros(t.macros, x.macros, t.lanes)
+            } else if t.effects != effects { gaps.frozen.push(t.name.clone()) }
+        }
+        s.p.tracks[i] = t
+    }
+    if only.is_none() {
+        s.p.master_gain = mix.gain
+        if !volumes {
+            let (chain, lanes) = (s.p.main_effects.clone(), s.p.main_lanes.clone())
+            s.p.main_effects = mixed_effects(mut s.p, chain, mix.effects, lanes, false)
+            s.p.main_macros = mixed_macros(s.p.main_macros, mix.macros, s.p.main_lanes)
+        }
+        for x in mix.tracks { if track_index(s.p, x.id).is_none() { gaps.gone.push(x.name.clone()) } }
+    }
+    prune_macros(mut s.p)
+    prune_lanes(mut s.p)
+    prune_keys(mut s.p)
+    // The song may have been wired differently since, so that sound would now go round in a circle.
+    if !keys_fit(s.p) { for i in 0..s.p.tracks.len() { let _ = cut_circles(mut s.p, s.p.tracks[i].id, [d.id for d in s.p.tracks[i].effects]) } }
+    // Nothing changed but the ids that were tried.
+    if (Project { next_id: before.next_id, ..s.p.clone() }) == before { s.p = before; return .Some(gaps) }
+    s.p.last_mix = .Some(LastMix { id, times: if before.last_mix is .Some(x) { std.u32.wrapping_add(x.times, 1) } else { 1 } })
+    // Whatever cannot be saved and opened again is refused here.
+    if (try check_project(without_texts(s.p), s.samples, s.lists)).is_err() { s.p = before; return .None }
+    if finish(mut s, move before) { .Some(gaps) } else { .None }
+}
+
+priv fn is_automated(lanes: [Lane], target: u32) -> bool { lanes.any({ l => l.target == target }) }
+
+// The effects of a mix as a chain. One that was moved to another track since comes as a copy.
+priv fn mixed_effects(mut p: Project, now: Vec<Device>, places: [u32], lanes: [Lane], with_notes: bool) -> Vec<Device> {
+    let own = [d.id for d in now]
+    let elsewhere = [d.id for d in all_devices(p) if !has(own, d.id)]
+    let chain: Vec<Device> = []
+    for i in places {
+        let d = p.mix_devices[i.to_u64()].clone()
+        if !with_notes && catalog.is_note_effect(d.kind) { continue }
+        if has(elsewhere, d.id) || chain.view_of().any({ x => x.id == d.id }) { d.id = new_id(mut p) }
+        chain.push(move d)
+    }
+    let left = [Device { on: false, ..d.clone() } for d in now if is_automated(lanes, d.id) && !chain.view_of().any({ x => x.id == d.id })]
+    // Those on notes stand in front.
+    let out = [d.clone() for d in left if catalog.is_note_effect(d.kind)]
+    out.append_move(move chain)
+    for d in left { if !catalog.is_note_effect(d.kind) { out.push(d.clone()) } }
+    out
+}
+
+// The sends of a mix from track `t`. Those to returns that came after it stay.
+priv fn mixed_sends(mut p: Project, t: Track, wanted: [Send], known: [MixTrack]) -> Vec<Send> {
+    let used: Vec<u32> = []
+    for x in p.tracks { if x.id != t.id { for y in x.sends { used.push(y.id) } } }
+    let out: Vec<Send> = []
+    for x in wanted {
+        if kind_of(p, x.to) != .Some(RETURN) || x.to == t.id || out.view_of().any({ y => y.to == x.to }) { continue }
+        // The one there is now keeps its id, because its automation goes by that.
+        let id = if t.sends.find_index({ y => y.to == x.to }) is .Some(i) { t.sends[i].id } else if has(used, x.id) || t.sends.view_of().any({ y => y.id == x.id }) { new_id(mut p) } else { x.id }
+        out.push(Send { id, ..x.clone() })
+    }
+    for y in t.sends {
+        if out.view_of().any({ x => x.to == y.to }) { continue }
+        if !known.any({ x => x.id == y.to }) { out.push(y.clone()) } else if is_automated(t.lanes, y.id) { out.push(Send { gain: 0.0, motions: [], ..y.clone() }) }
+    }
+    out
+}
+
+// The macros of a mix, and the later ones that have automation, without what the former move already.
+priv fn mixed_macros(now: [Macro], wanted: [Macro], lanes: [Lane]) -> Vec<Macro> {
+    let out = wanted.to_vec()
+    for m in now {
+        if out.view_of().any({ x => x.slot == m.slot }) || !lanes.any({ l => l.target == 0 && l.param == MACRO + m.slot }) { continue }
+        let moves = [y.clone() for y in m.moves if !out.view_of().any({ x => x.moves.view_of().any({ z => z.target == y.target && z.param == y.param }) })]
+        if !moves.is_empty() { out.push(Macro { moves, ..m.clone() }) }
+    }
+    out.sort_by { a, b => a.slot.cmp(b.slot) }
+    out
+}
+
+/// Plays the song this much quieter, from 0 to 1, until the next call. It changes neither the project nor its history.
+pub fn Session.turn_down(mut s: Session, gain: f64) {
+    let to = if gain.is_finite() { std.f64.clamp(gain, 0.0, 1.0) } else { 1.0 }
+    if s.quieter == to { return }
+    s.quieter = to
+    // The lanes of the main volume are in whole plans only.
+    if !s.p.main_lanes.is_empty() { new_material(mut s) }
+    s.rev += 1
+}
+
+priv fn turned_down(s: Session, move p: Project) -> Project {
+    if s.quieter == 1.0 { return p }
+    let out = if p.main_macros.is_empty() { p } else { without_macros(p) }
+    out.master_gain *= s.quieter
+    for l in mut out.main_lanes { if l.target == 0 && l.param == VOLUME { for x in mut l.points { x.value *= s.quieter } } }
+    out
+}
+
+// Checks the mixes of a file. What depends on the song is checked when one is used.
+priv fn check_mixes(p: Project, samples: Vec<Sample>) fails { LoadError } {
+    check(p.mixes.len() <= MAX_MIXES && p.mix_devices.len() <= MAX_MIXES * MAX_DEVICES, "too many mixes")?
+    check(unique([x.id for x in p.mixes]), "two mixes share an id")?
+    for d in p.mix_devices {
+        check(known_id(p, d.id) && d.motions.view_of().all({ x => x.is_whole() }), "invalid mix")?
+        check_effects([d.clone()], samples, true)?
+    }
+    for x in p.mixes {
+        check(known_id(p, x.id) && valid_name(x.name) && within(x.gain, 0.0, MAX_GAIN) && x.tracks.len() <= MAX_TRACKS, "invalid mix")?
+        check(places_fit(p, x.effects) && macros_whole(x.macros), "invalid mix")?
+        for t in x.tracks {
+            check(known_id(p, t.id) && valid_name(t.name) && within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid mix")?
+            check(places_fit(p, t.effects) && macros_whole(t.macros) && t.sends.len() <= MAX_SENDS, "invalid mix")?
+            for y in t.sends { check(known_id(p, y.id) && within(y.gain, 0.0, MAX_GAIN) && y.motions.view_of().all({ z => z.is_whole() }), "invalid mix")? }
+        }
+    }
+}
+
+priv fn known_id(p: Project, id: u32) -> bool { valid_item_id(id) && id < p.next_id }
+
+priv fn places_fit(p: Project, places: [u32]) -> bool { places.len() <= MAX_EFFECTS && places.all({ i => i.to_u64() < p.mix_devices.len() }) }
+
+priv fn macros_whole(macros: [Macro]) -> bool {
+    macros.len() <= MAX_MACROS.to_u64() && macros.all({ m => m.slot < MAX_MACROS && within(m.value, 0.0, 1.0) && m.moves.len() <= MAX_MOVED && m.moves.view_of().all({ x => within(x.low, 0.0, 1.0) && within(x.high, 0.0, 1.0) }) })
+}

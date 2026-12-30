@@ -228,7 +228,7 @@ priv fn draw_dawproject(mut v: ui.View<Msg>, m: Model, x: DawprojectImport) {
             if e > max_end { max_end = e }
         }
     }
-    let bars = if x.project.numerator > 0 { std.f64.ceil(max_end / x.project.numerator.to_f64()).to_u64() } else { 0u64 }
+    let bars = std.f64.ceil(max_end / (session.Signature.new(x.project.numerator, x.project.denominator) ?? session.Signature { bar: 0, beats: 4 }).long()).to_u64()
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("dawproj", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
@@ -365,7 +365,7 @@ priv fn dawproject_limits(p: dawproject.Project) -> Vec<str> {
     let bad_level = false
     let bad_sig = false
     for s in p.signatures {
-        if s.denominator != 4 || s.numerator < 1 || s.numerator > 16 { bad_sig = true }
+        if session.Signature.new(s.numerator, s.denominator).is_none() { bad_sig = true }
     }
     for t in p.tracks {
         if t.gain < 0.0 || t.gain > session.MAX_GAIN { bad_level = true }
@@ -374,7 +374,7 @@ priv fn dawproject_limits(p: dawproject.Project) -> Vec<str> {
         }
     }
     if bad_level { notes.push("Levels outside Bloodline’s range are limited.") }
-    if bad_sig { notes.push("Time signatures with denominators other than 4 use the numerator as beats per bar.") }
+    if bad_sig { notes.push("Time signatures with more than 16 notes in a bar are left out.") }
     notes
 }
 
@@ -445,7 +445,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
 
     let p = x.project
     let base_bpm = clamp_bpm(p.bpm)
-    let base_beats = std.num.clamp(p.numerator, 1, 16)
+    let base = session.Signature.new(p.numerator, p.denominator) ?? session.Signature { bar: 0, beats: 4 }
     let master_gain = 1.0
     for t in p.tracks {
         if t.kind == dawproject.MASTER { master_gain = clamp_gain(t.gain) }
@@ -453,10 +453,10 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
     let arr = session.Arrangement {
         name: x.name.clone()
         bpm: base_bpm
-        beats_per_bar: base_beats
+        signature: base
         loop_on: false
         loop_start: 0.0
-        loop_end: base_beats.to_f64() * 4.0
+        loop_end: base.long() * 4.0
         master_gain
         tracks: []
         clips: []
@@ -522,17 +522,14 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             tempos.push(session.TempoPoint { beat: tc.beat, bpm: clamp_bpm(tc.bpm), ramp: tc.ramp })
         }
     }
-    let sigs: Vec<session.Signature> = [session.Signature { bar: 0, beats: base_beats }]
-    for sc in p.signatures {
-        if !sc.beat.is_finite() || sc.beat < 0.0 || sc.beat > session.MAX_BEATS { continue }
-        let bar = std.f64.round(m.song.project().beats_per_bar.bars(sc.beat)).to_u32()
-        let beats = std.num.clamp(sc.numerator, 1, 16)
-        if bar == 0 {
-            sigs[0] = session.Signature { bar: 0, beats }
-        } else if sigs.len() < session.MAX_CHANGES && !sigs.any({ s => s.bar == bar }) {
-            sigs.push(session.Signature { bar, beats })
-        }
+    let first = base
+    let changes: Vec<(f64, session.Signature)> = []
+    for x in p.signatures {
+        let .Some(sign) = session.Signature.new(x.numerator, x.denominator) else { continue }
+        if !x.beat.is_finite() || x.beat < 0.0 { continue }
+        if x.beat == 0.0 { first = sign } else { changes.push((x.beat, sign)) }
     }
+    let (sigs, _) = import_meter(first, changes)
     let _ = m.song.set_time(move tempos, move sigs)
 
     // Place audio clips and note clips.
@@ -609,7 +606,6 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
     let p = song.project()
     let base_bpm = p.bpm.start()
     let sigs = p.beats_per_bar.signatures()
-    let base_beats = if sigs.is_empty() { 4u32 } else { sigs[0].beats }
     let tempos: Vec<dawproject.TempoChange> = []
     for tp in p.bpm.points() {
         tempos.push(dawproject.TempoChange { beat: tp.beat, bpm: tp.bpm, ramp: tp.ramp })
@@ -617,7 +613,7 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
     let signatures: Vec<dawproject.TimeSigChange> = []
     for sg in sigs {
         let beat = p.beats_per_bar.beat_of(sg.bar.to_f64())
-        signatures.push(dawproject.TimeSigChange { beat, numerator: sg.beats, denominator: 4 })
+        signatures.push(dawproject.TimeSigChange { beat, numerator: sg.beats, denominator: sg.value })
     }
     let markers: Vec<dawproject.Marker> = []
     for mk in p.markers {
@@ -717,8 +713,8 @@ priv fn session_to_dawproject(song: session.Session) -> dawproject.Project {
     dawproject.Project {
         title: if p.name.trim().is_empty() { "Untitled" } else { p.name.clone() }
         bpm: base_bpm
-        numerator: base_beats
-        denominator: 4
+        numerator: sigs[0].beats
+        denominator: sigs[0].value
         tempos
         signatures
         tracks

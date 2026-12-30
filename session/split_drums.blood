@@ -67,7 +67,7 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
         let name = if rest { t.name.clone() } else { clean_name(std.text.join([names[k.to_u64()].clone() for k in pads if played[k.to_u64()] || only == .Some(k)], ", ")) ?? "Drum" }
         let x = Track {
             id, name, colour: t.colour, gain: 1.0, pan: 0.0, mute: false, solo: false, group: if grouped { track } else { t.group }
-            instrument: .Some(kit_with(kit, device, pads[..]))
+            instrument: .Some(kit_with(kit, device, pads[..])), layer: t.layer
         }
         for l in t.lanes {
             if l.target == kit.id && has(pads[..], l.param / catalog.PAD_PARAMS) { x.lanes.push(Lane { target: device, ..l.clone() }) }
@@ -79,13 +79,13 @@ pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names:
         for c in before.clips {
             if c.track != track { continue }
             let .Some(list) = narrow_list(mut s, mut lists, c.sample, pads[..], n == 0) else { continue }
-            clips.push(Clip { id: if n == 0 { c.id } else { new_id(mut s.p) }, track: id, sample: list, ..c.clone() })
+            clips.push(Clip { id: if n == 0 { c.id } else { new_id(mut s.p) }, track: id, sample: list, link: .None, ..c.clone() })
         }
         for c in before.cells {
             if c.track != track { continue }
             let clip: Option<CellClip> = .None
             if c.clip is .Some(old) && narrow_list(mut s, mut lists, old.sample, pads[..], n == 0) is .Some(list) {
-                clip = .Some(CellClip { id: if n == 0 { old.id } else { new_id(mut s.p) }, sample: list, ..old.clone() })
+                clip = .Some(CellClip { id: if n == 0 { old.id } else { new_id(mut s.p) }, sample: list, link: .None, ..old.clone() })
             }
             // Where a row has nothing for a pad it silences it, as the clip did.
             cells.push(Cell { row: c.row, track: id, clip })
