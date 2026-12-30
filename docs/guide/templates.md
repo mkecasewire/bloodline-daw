@@ -35,7 +35,7 @@ If every song starts with the same tracks, keep them:
 3. Type a name. Tick **Keep the clips and recordings too** if they belong to it, and press **Keep**.
 
 Without the tick, tracks, groups, effects, instruments with their recordings, sends, colours, tempo, time signature, key, named
-parts and the rows of the launcher stay. Clips, automation, notes in the notepad and the video go.
+parts, mixes and the rows of the launcher stay. Clips, chords, automation, notes in the notepad and the video go.
 
 Your templates stand under the built-in ones in **New from template…**, with a small picture of their tracks. A song made from one is
 a song of its own: what you change there never changes the template. Press **…** beside a template to

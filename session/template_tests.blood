@@ -18,7 +18,7 @@ priv fn studio() -> Session {
     assert s.set_bpm(98.0) && s.set_song_key(.Some(SongKey { tonic: 9, scale: 1 }))
     assert s.draw_points(Control { track: lead, target: 0, param: 0 }, [Point { beat: 4.0, value: 0.5 }], 0.0)
     let row = s.add_row("Verse") ?? 0
-    assert s.set_cell_stop(row, lead) && s.set_notepad("Words")
+    assert s.set_cell_stop(row, lead) && s.set_notepad("Words") && s.put_chord(SongChord { beat: 0.0, length: 4.0, root: 0, kind: 0, bass: 0 })
     s
 }
 
@@ -27,7 +27,7 @@ test "a template without clips keeps everything that is set up, and only its aud
     let song = s.project().to_owned()
     assert !song.clips.is_empty() && s.make_template(" Band night ", false)
     let p = s.project()
-    assert p.name == "Band night" && p.clips.is_empty() && p.cells.is_empty() && s.notepad() == ""
+    assert p.name == "Band night" && p.clips.is_empty() && p.cells.is_empty() && p.chords.is_empty() && s.notepad() == ""
     assert p.bpm == song.bpm && p.key == song.key && p.rows == song.rows && p.tracks.len() == song.tracks.len()
     for i in 0..p.tracks.len() {
         let (a, b) = (p.tracks[i].clone(), song.tracks[i].clone())

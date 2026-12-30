@@ -117,6 +117,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Look through Ableton sets…", msg: .LiveSets { msg: .Open } },
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
         Command { name: "Import DAWproject…", msg: .Dawproject { msg: .Choose } },
+        Command { name: "New instrument from recordings…", msg: .Sampled { msg: .Open } },
+        Command { name: "Zones of the instrument…", msg: .Zones { msg: .Open } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
@@ -145,6 +147,11 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Keep as a template…", msg: .OwnTemplate { msg: .Name { over: 0 } } },
         Command { name: "Load the demo song", msg: .Demo },
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
+        Command { name: "Mixes of the song", msg: .Mixes { msg: .Toggle } },
+        Command { name: "Keep this mix", msg: .Mixes { msg: .Keep } },
+        Command { name: "Narrow or wide strips in the mixer", msg: .Strips { msg: .Narrow } },
+        Command { name: "Narrow or wide strip of the selected track", msg: .Strips { msg: .NarrowChosen } },
+        Command { name: "Reset the peaks of the mixer", msg: .Strips { msg: .ResetPeaks } },
         Command { name: "Write slider moves while playing on or off", msg: .ToggleWrite },
         Command { name: "Move automation with clips on or off", msg: .ToggleCarry },
         Command { name: "Clip launcher or arrangement", keys: "G", msg: .Launcher { act: .Toggle } },
@@ -237,6 +244,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Fold: only the keys of the scale, on or off", msg: .Roll { msg: .Fold { to: .Scale } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
         Command { name: "Step by step", msg: .StepNotes { msg: .Toggle }, needs: .Notes },
+        Command { name: "Notes or steps of a drum clip", msg: .StepGrid { msg: .Flip }, needs: .Notes },
+        Command { name: "Steps: Another version of the row", msg: .StepGrid { msg: .Another }, needs: .Notes },
+        Command { name: "Steps: Fill the last bar", msg: .StepGrid { msg: .Fill }, needs: .Notes },
         Command { name: "Step: Rest", keys: "0", msg: .StepNotes { msg: .Rest }, needs: .Notes },
         Command { name: "Step: Tie", keys: "I", msg: .StepNotes { msg: .Tie }, needs: .Notes },
         Command { name: "Step: Back", keys: "B", msg: .StepNotes { msg: .Back }, needs: .Notes },
@@ -244,7 +254,11 @@ priv fn song_commands() -> Vec<Command> {
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
         all.push(Command { name: "Grid: ${grid_name(grid)}", msg: .SetGrid { grid } })
     }
-    for n in 2..8 { all.push(Command { name: "Beats per bar: $n/4", msg: .SetBeats { n: n.to_u32() } }) }
+    for (beats, value) in COMMON_SIGNATURES {
+        let sign = session.Signature { bar: 0, beats, value }
+        all.push(Command { name: "Time signature: ${sign.text()}", msg: .SetSignature { sign } })
+    }
+    all.push(Command { name: "Time signature: another, or its accents…", msg: .Open { menu: .Signature } })
     all
 }
 
@@ -261,6 +275,11 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Show or hide the chord track", msg: .Chords { msg: .Toggle } },
+        Command { name: "Chord at the start marker…", msg: .Chords { msg: .Open { beat: .None } } },
+        Command { name: "Find the chords", msg: .Chords { msg: .Find }, lanes: true },
+        Command { name: "Draw chord", msg: .Chords { msg: .Draw }, needs: .Notes },
+        Command { name: "Move notes to the chords…", msg: .Chords { msg: .Move }, needs: .NoteClip, lanes: true },
         Command { name: "Make a song from this…", msg: .LoopSong { msg: .Open }, needs: .Selected, lanes: true },
         Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Groove, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
@@ -356,6 +375,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
+        Command { name: "Notes from…", msg: .Layers { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Add a layer", msg: .Layers { msg: .Add { track: id } }, needs: .Plain, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
         Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
@@ -365,6 +386,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Match the level of the open effect", msg: .MatchLevel },
+        Command { name: "Tune Boom to the key of the song", msg: .Device { msg: .TuneBoom } },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
     for kind in catalog.EFFECTS {
@@ -394,7 +416,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
     let (met, why) = match needs {
         .Nothing => (true, "")
         .Selected => (some, "Select clips or drag across audio first.")
-        .Chosen => (some || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
+        .Chosen => (some || m.has_chords() || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
         .Clip => (m.picked.len() == 1, "Select one clip first.")
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")

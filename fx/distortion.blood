@@ -1,0 +1,786 @@
+/// Distortion in one to three bands with twelve bends, from warm to destroyed.
+///
+/// Way of the sound: gate, feedback, low cut and tilt, borders, then for each band drive, bend and level at four times
+/// the rate, removal of the offset, tilt and high cut, level match, output and mix. The borders are Linkwitz-Riley
+/// filters of the fourth order, whose bands add up to an all-pass. The original gets the same all-pass, so that a part
+/// of it mixes in without holes. The oversampling uses the linear-phase filters of the saturator: 19 frames late.
+///
+/// Three bends have corners or steps. They give the mean of the bend between two samples instead of its value, from the
+/// antiderivative (Parker, Zavalishin, Le Bivic: Reducing the aliasing of nonlinear waveshaping, DAFx 2016).
+namespace fx
+
+priv const DIST_LATENCY: u64 = 19
+/// Highest value that enters a bend.
+priv const DIST_MOST: f64 = 1.0e6
+priv const DIST_TILT_HZ: f64 = 800.0
+priv const DIST_DC_HZ: f64 = 10.0
+/// Time for the sound to go and to come back when the number of bands changes, in seconds.
+priv const DIST_DIP_S: f64 = 0.01
+/// Input above this (-60 dB) keeps the feedback and the level match going.
+priv const DIST_HEARD: f64 = 0.001
+priv const DIST_HOLD_S: f64 = 0.1
+priv const DIST_FEED_FALL_S: f64 = 0.25
+/// How long the level match listens, in seconds. It is quicker at the start and after a change of the sound.
+priv const DIST_LISTEN_S: f64 = 2.0
+priv const DIST_START_S: f64 = 0.02
+priv const DIST_AGAIN_S: f64 = 0.25
+/// The mean square it starts from.
+priv const DIST_FIRST_POWER: f64 = 1.0e-4
+priv const DIST_ROOT_2: f64 = 1.4142135623730951
+
+// Bends on both channels at once
+
+@inline
+priv fn d2(x: f64) -> simd<f64, 2> { std.simd.f64x2.splat(x) }
+
+/// The nearest whole number, ties to even. The sum has no bits left for a fraction. Right below 2^51.
+@inline
+priv fn d_round(x: simd<f64, 2>) -> simd<f64, 2> {
+    let big = d2(6755399441055744.0)
+    (x + big) - big
+}
+
+/// Close to tanh, with a slope of 0 where it arrives at 1.
+@inline
+priv fn d_tanh(x: simd<f64, 2>) -> simd<f64, 2> {
+    let c = std.simd.f64x2.clamp(x, -3.0, 3.0)
+    let q = c * c
+    c * (d2(27.0) + q) / (d2(27.0) + d2(9.0) * q)
+}
+
+/// Goes no further than `most`, softly.
+@inline
+priv fn d_rein(x: simd<f64, 2>, most: f64) -> simd<f64, 2> { d2(most) * d_tanh(x * d2(1.0 / most)) }
+
+/// The mean of `d_round` on the way from `a` to `x`.
+@inline
+priv fn d_stairs(x: simd<f64, 2>, a: simd<f64, 2>) -> simd<f64, 2> {
+    let n = d_round(x)
+    let o = d_round(a)
+    let way = x - a
+    let still = std.simd.f64x2.abs(way) < d2(1.0e-12)
+    let share = (n - o) * (a - d2(0.5) * (n + o)) / std.simd.f64x2.select(still, d2(1.0), way)
+    n + std.simd.f64x2.select(still, d2(0.0), share)
+}
+
+/// Which slope of a triangle wave `x` lies on, how far from its middle, and whether it rises (1) or falls (-1).
+@inline
+priv fn d_slope(x: simd<f64, 2>) -> (simd<f64, 2>, simd<f64, 2>, simd<f64, 2>) {
+    let k = d_round(d2(0.5) * x)
+    let odd = std.simd.f64x2.abs(k - d2(2.0) * d_round(d2(0.5) * k))
+    (k, x - d2(2.0) * k, d2(1.0) - d2(2.0) * odd)
+}
+
+/// The mean on the way from `a` to `x` of a triangle wave that follows the input between -1 and 1.
+@inline
+priv fn d_fold(x: simd<f64, 2>, a: simd<f64, 2>) -> simd<f64, 2> {
+    let (k, w, s) = d_slope(x)
+    let (j, v, t) = d_slope(a)
+    let way = x - a
+    let still = std.simd.f64x2.abs(way) < d2(1.0e-6)
+    let area = d2(0.5) * (s * (w * w - d2(1.0)) - t * (v * v - d2(1.0)))
+    let across = area / std.simd.f64x2.select(still, d2(1.0), way)
+    std.simd.f64x2.select(std.simd.f64x2.abs(k - j) < d2(0.5), d2(0.5) * s * (w + v), std.simd.f64x2.select(still, s * w, across))
+}
+
+/// One bend at the sample `x` after `a`. Silence gives the value that `d_rest` names.
+@inline
+priv fn d_bend(kind: u64, x: simd<f64, 2>, a: simd<f64, 2>) -> simd<f64, 2> {
+    match kind {
+        // Warm: gives way slowly and never quite ends.
+        0 => x / std.simd.f64x2.sqrt(d2(1.0) + x * x)
+        1 => d_tanh(x)
+        // Tube: one side gives way first.
+        2 => d_tanh(x + d2(0.5))
+        // Diode: an exponential knee, lower on one side.
+        3 => {
+            let up = d2(0.0) < x
+            let most = std.simd.f64x2.select(up, d2(1.0), d2(0.55))
+            let u = std.simd.f64x2.abs(x) / most
+            let y = most - most / (d2(1.0) + u * (d2(1.0) + u * (d2(0.5) + u * d2(1.0 / 6.0))))
+            std.simd.f64x2.select(up, y, d2(0.0) - y)
+        }
+        // Hard: straight, with a short knee.
+        4 => {
+            let size = std.simd.f64x2.abs(x)
+            let t = std.simd.f64x2.clamp((size - d2(0.85)) * d2(1.0 / 0.3), 0.0, 1.0)
+            let y = std.simd.f64x2.min(size, d2(0.85)) + d2(0.3) * (t - t * t * t * (d2(1.0) - d2(0.5) * t))
+            std.simd.f64x2.select(d2(0.0) < x, y, d2(0.0) - y)
+        }
+        // Fuzz: two stages, nearly a square wave, wider on one side.
+        5 => d_tanh(d2(3.0) * d_tanh(d2(4.0) * x) + d2(0.4))
+        // Starved: too little current for the quiet parts.
+        6 => {
+            let q = x * x
+            d_tanh(x * q / (q + d2(0.04)))
+        }
+        // Rectify: the lower half points up too, an octave higher, but not as far.
+        7 => {
+            let t = d_tanh(x)
+            d2(0.5) * t + std.simd.f64x2.sqrt(t * t + d2(0.01))
+        }
+        8 => {
+            let (_, w, s) = d_slope(d_rein(x, 8.0))
+            let q = w * w
+            s * w * (d2(1.5707963) + q * (d2(-0.6459641) + q * (d2(0.0796926) - q * d2(0.0046818))))
+        }
+        9 => d_fold(d_rein(x, 8.0), d_rein(a, 8.0))
+        // Steps: seven levels on each side at most.
+        10 => d2(1.0 / 6.0) * d_stairs(d2(6.0) * d_tanh(x), d2(6.0) * d_tanh(a))
+        // Overflow: what passes 1 comes back at -1.
+        _ => {
+            let p = d_rein(x, 16.0)
+            let o = d_rein(a, 16.0)
+            d2(0.5) * (p + o) - d2(2.0) * d_stairs(d2(0.5) * p, d2(0.5) * o)
+        }
+    }
+}
+
+/// What a bend makes of silence, exactly.
+priv fn d_rest(kind: u64) -> simd<f64, 2> { d_bend(kind, d2(0.0), d2(0.0)) }
+
+/// The gain that makes a sine of -9 dB as loud after a bend as before.
+@budget(max_heap_allocs: 0)
+priv fn d_even(kind: u64, drive: f64) -> f64 {
+    let sum = 0.0f64
+    let power = 0.0f64
+    for i in 0..32u64 {
+        let x = d2(drive * 0.3548 * std.f64.sin(TAU_F64 * (i.to_f64() + 0.5) / 32.0))
+        let y = std.simd.f64x2.lane(d_bend(kind, x, x), 0)
+        sum += y
+        power += y * y
+    }
+    let spread = std.num.max(power / 32.0 - sum * sum / 1024.0, 0.0)
+    let loud = std.f64.sqrt(spread)
+    std.num.clamp(0.3548 / DIST_ROOT_2 / std.num.max(loud, 1.0e-6), 0.01, 4.0)
+}
+
+// Filters on both channels at once
+
+/// Two states of a trapezoidal state-variable filter.
+@derive(Copy)
+priv struct DState { a: simd<f64, 2>, b: simd<f64, 2> }
+
+@derive(Copy)
+priv struct DTune { a: f64 = 0.0, b: f64 = 0.0, c: f64 = 0.0 }
+
+priv fn d_still() -> DState { DState { a: d2(0.0), b: d2(0.0) } }
+
+/// A Butterworth filter, from the tangent of its angle.
+@inline
+priv fn d_tune(g: f64) -> DTune {
+    let a = 1.0 / (1.0 + g * (g + DIST_ROOT_2))
+    DTune { a, b: g * a, c: g * g * a }
+}
+
+priv fn d_tan(hz: f64, rate: f64) -> f64 { std.f64.tan(PI_F64 * std.num.min(hz, 0.45 * rate) / rate) }
+
+/// Low-pass and band-pass. The all-pass is `x - 2√2 bp` and the high-pass `x - √2 bp - lp`.
+@inline
+priv fn d_filter(mut s: DState, t: DTune, x: simd<f64, 2>) -> (simd<f64, 2>, simd<f64, 2>) {
+    let v = x - s.b
+    let bp = d2(t.a) * s.a + d2(t.b) * v
+    let lp = s.b + d2(t.b) * s.a + d2(t.c) * v
+    s.a = bp + bp - s.a
+    s.b = lp + lp - s.b
+    (lp, bp)
+}
+
+/// A low-pass of the first order.
+@inline
+priv fn d_slow(mut s: simd<f64, 2>, g: f64, x: simd<f64, 2>) -> simd<f64, 2> {
+    let v = (x - s) * d2(g)
+    let lp = v + s
+    s = lp + v
+    lp
+}
+
+@inline
+priv fn d_settle(x: simd<f64, 2>) -> simd<f64, 2> {
+    std.simd.f64x2.select(std.simd.f64x2.abs(x) < d2(1.0e-30), d2(0.0), x)
+}
+
+priv fn d_settle_state(mut s: DState) {
+    s.a = d_settle(s.a)
+    s.b = d_settle(s.b)
+}
+
+/// A cut that is out of the way at the end of its range.
+priv struct DCut {
+    hz: Glide
+    out: Glide
+    tune: DTune
+    state: DState
+}
+
+priv fn d_cut(hz: f64) -> DCut {
+    DCut { hz: Glide { now: hz, target: hz }, out: Glide { now: 1.0, target: 1.0 }, tune: DTune {}, state: d_still() }
+}
+
+priv fn d_cut_to(mut c: DCut, hz: f64, off: f64, rate: f64, n: u64) {
+    exp_glide_to(mut c.hz, hz, n)
+    glide_to(mut c.out, if hz == off { 1.0 } else { 0.0 }, n)
+    if n == 0 { c.tune = d_tune(d_tan(hz, rate)) }
+}
+
+@inline
+priv fn d_cut_step(mut c: DCut, high_pass: bool, rate: f64, x: simd<f64, 2>) -> simd<f64, 2> {
+    if c.hz.left > 0 { c.tune = d_tune(d_tan(exp_glide_next(mut c.hz), rate)) }
+    let out = glide_next(mut c.out)
+    let (lp, bp) = d_filter(mut c.state, c.tune, x)
+    if out == 1.0 { return x }
+    let y = if high_pass { x - d2(DIST_ROOT_2) * bp - lp } else { lp }
+    y + d2(out) * (x - y)
+}
+
+/// Lifts one end and lowers the other by as much.
+@derive(Copy)
+priv struct DTilt { gain: Glide, low: simd<f64, 2> }
+
+@inline
+priv fn d_tilt_step(mut t: DTilt, g: f64, x: simd<f64, 2>) -> simd<f64, 2> {
+    let gain = exp_glide_next(mut t.gain)
+    let low = d_slow(mut t.low, g, x)
+    if gain == 1.0 { return x }
+    low * d2(1.0 / gain) + (x - low) * d2(gain)
+}
+
+/// The filters between two bands.
+priv struct DBorder {
+    g: Glide
+    tune: DTune
+    first: DState
+    second: DState
+    /// Turns the phase of the band below the border before this one.
+    below: DState
+    /// Turns the phase of the original.
+    original: DState
+}
+
+priv fn d_border(g: f64) -> DBorder {
+    DBorder { g: Glide { now: g, target: g }, tune: d_tune(g), first: d_still(), second: d_still(), below: d_still(), original: d_still() }
+}
+
+@inline
+priv fn d_split(mut b: DBorder, x: simd<f64, 2>) -> (simd<f64, 2>, simd<f64, 2>) {
+    let (lp, bp) = d_filter(mut b.first, b.tune, x)
+    let (low, _) = d_filter(mut b.second, b.tune, lp)
+    (low, x - d2(2.0 * DIST_ROOT_2) * bp - low)
+}
+
+@inline
+priv fn d_turn(mut s: DState, t: DTune, x: simd<f64, 2>) -> simd<f64, 2> {
+    let (_, bp) = d_filter(mut s, t, x)
+    x - d2(2.0 * DIST_ROOT_2) * bp
+}
+
+// Bands
+
+priv struct DBand {
+    up1: [simd<f64, 2>; 16]
+    up2: [simd<f64, 2>; 8]
+    /// The last sample that went into the bend.
+    last: simd<f64, 2>
+    /// The bend that sounds and the one that it fades to, with what silence becomes and the gain that evens it out.
+    kind: [u64; 2]
+    rest: [simd<f64, 2>; 2]
+    even: [Glide; 2]
+    /// Frames left of the fade, and the kind that was asked for last.
+    fade: u64
+    want: u64
+    drive: Glide
+    level: Glide
+    on: Glide
+}
+
+priv fn d_band() -> DBand {
+    let one = Glide { now: 1.0, target: 1.0 }
+    DBand {
+        up1: [d2(0.0); 16], up2: [d2(0.0); 8], last: d2(0.0)
+        kind: [0; 2], rest: [d_rest(0); 2], even: [one; 2], fade: 0, want: 0
+        drive: one, level: one, on: one
+    }
+}
+
+priv fn d_band_kind(mut b: DBand, slot: u64, kind: u64, matching: bool) {
+    b.kind[slot] = kind
+    b.rest[slot] = d_rest(kind)
+    glide_to(mut b.even[slot], if matching { d_even(kind, b.drive.target) } else { 1.0 }, 0)
+}
+
+/// The gains that even out the bends head for the present drive.
+priv fn d_band_even(mut b: DBand, matching: bool, n: u64) {
+    for slot in 0..2u64 { exp_glide_to(mut b.even[slot], if matching { d_even(b.kind[slot], b.drive.target) } else { 1.0 }, n) }
+}
+
+/// What the bends do in one frame: the way of the drive and the weights of the two of them.
+@derive(Copy)
+priv struct DMoment { drive: f64, first: f64, second: f64 }
+
+@inline
+priv fn d_shape(mut b: DBand, m: DMoment, x: simd<f64, 2>) -> simd<f64, 2> {
+    let v = std.simd.f64x2.clamp(x * d2(m.drive), -DIST_MOST, DIST_MOST)
+    let y = d2(m.first) * (d_bend(b.kind[0], v, b.last) - b.rest[0])
+    if m.second != 0.0 { y = y + d2(m.second) * (d_bend(b.kind[1], v, b.last) - b.rest[1]) }
+    b.last = v
+    y
+}
+
+/// One frame of a band at four times the rate, added to `out`.
+@inline
+priv fn d_band_run(mut b: DBand, m: DMoment, frame: u64, x: simd<f64, 2>, mut out: [simd<f64, 2>; 4]) {
+    let at = frame & 15
+    b.up1[at] = x
+    let even = d2(0.0)
+    for k in 0..8u64 { even = even + d2(2.0 * SAT_H31_HALF[k]) * (b.up1[(at + 16 - k) & 15] + b.up1[(at + 1 + k) & 15]) }
+    let half = [even, b.up1[(at + 9) & 15]]
+    for i in 0..2u64 {
+        let w = (2 * frame + i) & 7
+        b.up2[w] = half[i]
+        let between = d2(0.0)
+        for k in 0..4u64 { between = between + d2(2.0 * SAT_H15_HALF[k]) * (b.up2[(w + 8 - k) & 7] + b.up2[(w + 1 + k) & 7]) }
+        out[2 * i] = out[2 * i] + d_shape(mut b, m, between)
+        out[2 * i + 1] = out[2 * i + 1] + d_shape(mut b, m, b.up2[(w + 5) & 7])
+    }
+}
+
+/// Brings four samples back to one. Late by the alignment that makes the whole way 19 frames.
+priv struct DDown {
+    dn2_even: [simd<f64, 2>; 8]
+    dn2_odd: [simd<f64, 2>; 4]
+    align: simd<f64, 2>
+    dn1_even: [simd<f64, 2>; 16]
+    dn1_odd: [simd<f64, 2>; 8]
+}
+
+priv fn d_down() -> DDown {
+    let zero = d2(0.0)
+    DDown { dn2_even: [zero; 8], dn2_odd: [zero; 4], align: zero, dn1_even: [zero; 16], dn1_odd: [zero; 8] }
+}
+
+@inline
+priv fn d_down_run(mut d: DDown, frame: u64, x: [simd<f64, 2>; 4]) -> simd<f64, 2> {
+    let half = [d2(0.0); 2]
+    for i in 0..2u64 {
+        let w = (2 * frame + i) & 7
+        let sum = d2(0.5) * d.dn2_odd[w & 3]
+        d.dn2_odd[w & 3] = x[2 * i + 1]
+        d.dn2_even[w] = x[2 * i]
+        for k in 0..4u64 { sum = sum + d2(SAT_H15_HALF[k]) * (d.dn2_even[(w + 8 - k) & 7] + d.dn2_even[(w + 1 + k) & 7]) }
+        half[i] = sum
+    }
+    let at = frame & 15
+    let sum = d2(0.5) * d.dn1_odd[frame & 7]
+    d.dn1_odd[frame & 7] = half[0]
+    d.dn1_even[at] = d.align
+    d.align = half[1]
+    for k in 0..8u64 { sum = sum + d2(SAT_H31_HALF[k]) * (d.dn1_even[(at + 16 - k) & 15] + d.dn1_even[(at + 1 + k) & 15]) }
+    sum
+}
+
+// The level match and the gate
+
+/// Compares how loud the sound is before and after, with less weight on the lows and more on the highs.
+priv struct DMatch {
+    low: [simd<f64, 2>; 2]
+    high: [simd<f64, 2>; 2]
+    power: [f64; 2]
+    /// Frames it has listened to, as far as they count.
+    learned: f64
+    target: f64
+    gain: f64
+}
+
+priv fn d_match(rate: f64) -> DMatch {
+    DMatch { low: [d2(0.0); 2], high: [d2(0.0); 2], power: [DIST_FIRST_POWER; 2], learned: DIST_START_S * rate, target: 1.0, gain: 1.0 }
+}
+
+@inline
+priv fn d_listen(mut m: DMatch, i: u64, x: simd<f64, 2>, low: f64, high: f64, part: f64) {
+    let y = x - d_slow(mut m.low[i], low, x)
+    let z = y + d2(0.6) * (y - d_slow(mut m.high[i], high, y))
+    if part > 0.0 { m.power[i] += part * (0.5 * std.simd.f64x2.reduce_add(z * z) - m.power[i]) }
+}
+
+/// Opens within 1 ms, closes 40 ms after the last peak in 60 ms, and opens again 6 dB above the level.
+@derive(Copy)
+priv struct DGate { on: bool, level: f64, open: f64, peak: f64, hold: u64 }
+
+@inline
+priv fn d_gate_step(mut g: DGate, x: f64, rate: f64, fall: f64) -> f64 {
+    g.peak = settle_f64(std.num.max(x, g.peak * fall))
+    if g.peak > 2.0 * g.level || (g.hold > 0 && g.peak > g.level) { g.hold = (0.04 * rate).to_u64() } else if g.hold > 0 { g.hold -= 1 }
+    g.open = if !g.on || g.hold > 0 { std.num.min(1.0, g.open + 1000.0 / rate) } else { std.num.max(0.0, g.open - 1.0 / (0.06 * rate)) }
+    g.open
+}
+
+// The device
+
+priv struct Distortion {
+    rate: f64
+    frame: u64
+    /// Bands that run, and how many were asked for. The sound dips to change them.
+    count: u64
+    want: u64
+    dip: Glide
+    wait: u64
+    matching: bool
+    match_share: Glide
+    bands: [DBand; 3]
+    borders: [DBorder; 2]
+    low_hz: f64
+    high_hz: f64
+    down: DDown
+    /// The bands that are switched off, and the original with the phase of the borders, both as late as the rest.
+    clean: [simd<f64, 2>; 19]
+    turned: [simd<f64, 2>; 19]
+    dry_left: [f32; 19]
+    dry_right: [f32; 19]
+    late: u64
+    offset: simd<f64, 2>
+    before: DTilt
+    after: DTilt
+    low_cut: DCut
+    high_cut: DCut
+    gate: DGate
+    level: DMatch
+    output: Glide
+    mix: Glide
+    ring: Vec<simd<f64, 2>>
+    ring_at: u64
+    tap: Tap
+    feedback: Glide
+    /// How far the feedback is open: it goes when nothing comes in.
+    feed_open: f64
+    heard: u64
+    /// Fixed for the rate: filters of the first order as `g / (1 + g)`, and shares of one frame.
+    dc_g: f64
+    tilt_g: f64
+    ear_low: f64
+    ear_high: f64
+    soft: f64
+    fall: f64
+}
+
+priv fn d_first(hz: f64, rate: f64) -> f64 {
+    let g = d_tan(hz, rate)
+    g / (1.0 + g)
+}
+
+priv fn new_distortion(rate: f64) -> Distortion {
+    let one = Glide { now: 1.0, target: 1.0 }
+    let zero = d2(0.0)
+    Distortion {
+        rate, frame: 0, count: 1, want: 1, dip: one, wait: 0, matching: true, match_share: one
+        bands: [d_band(), d_band(), d_band()]
+        borders: [d_border(d_tan(150.0, rate)), d_border(d_tan(2500.0, rate))]
+        low_hz: 150.0, high_hz: 2500.0
+        down: d_down(), clean: [zero; 19], turned: [zero; 19], dry_left: [0.0f32; 19], dry_right: [0.0f32; 19], late: 0
+        offset: zero
+        before: DTilt { gain: one, low: zero }, after: DTilt { gain: one, low: zero }
+        low_cut: d_cut(catalog.DIST_LOW_CUT_OFF), high_cut: d_cut(catalog.DIST_HIGH_CUT_OFF)
+        gate: DGate { on: false, level: 0.0, open: 1.0, peak: 0.0, hold: 0 }
+        level: d_match(rate), output: one, mix: one
+        ring: Vec.filled((rate / 40.0).to_u64() + 2, zero), ring_at: 0, tap: Tap {}, feedback: Glide {}, feed_open: 0.0, heard: 0
+        dc_g: d_first(DIST_DC_HZ, rate), tilt_g: d_first(DIST_TILT_HZ, rate), ear_low: d_first(80.0, rate), ear_high: d_first(1800.0, rate)
+        soft: 1.0 / (0.03 * rate), fall: decay_of(10.0, rate)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn distortion_set(mut u: Distortion, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    if !(index.to_u32() is catalog.DIST_MIX | catalog.DIST_OUTPUT) { u.level.learned = std.num.min(u.level.learned, DIST_AGAIN_S * u.rate) }
+    match index.to_u32() {
+        catalog.DIST_BANDS => {
+            u.want = value.to_u64() + 1
+            if snap { u.count = u.want }
+        }
+        catalog.DIST_BEFORE => exp_glide_to(mut u.before.gain, db_to_gain(value), n)
+        catalog.DIST_AFTER => exp_glide_to(mut u.after.gain, db_to_gain(value), n)
+        catalog.DIST_HIGH_CUT => d_cut_to(mut u.high_cut, value, catalog.DIST_HIGH_CUT_OFF, u.rate, n)
+        catalog.DIST_LOW_CUT => d_cut_to(mut u.low_cut, value, catalog.DIST_LOW_CUT_OFF, u.rate, n)
+        catalog.DIST_GATE => {
+            u.gate.on = value > catalog.DIST_GATE_OFF
+            u.gate.level = db_to_gain(value)
+        }
+        catalog.DIST_MATCH => {
+            u.matching = value == 1.0
+            glide_to(mut u.match_share, value, n)
+            for b in mut u.bands { d_band_even(mut b, u.matching, n) }
+        }
+        catalog.DIST_OUTPUT => exp_glide_to(mut u.output, db_to_gain(value), n)
+        catalog.DIST_MIX => glide_to(mut u.mix, value / 100.0, n)
+        catalog.DIST_FEEDBACK => glide_to(mut u.feedback, 0.95 * value / 100.0, n)
+        catalog.DIST_PITCH => {
+            let way = std.f64.round(u.rate / value).to_u64()
+            tap_to(mut u.tap, if way > DIST_LATENCY + 1 { way - DIST_LATENCY } else { 1 }, snap)
+        }
+        catalog.DIST_LOW_BORDER => {
+            u.low_hz = value
+            distortion_borders(mut u, n)
+        }
+        catalog.DIST_HIGH_BORDER => {
+            u.high_hz = value
+            distortion_borders(mut u, n)
+        }
+        _ => for i in 0..3u64 {
+            for j in 0..4u64 { if catalog.DIST_BAND[i][j].to_u64() == index { d_band_set(mut u.bands[i], j, value, u.matching, n) } }
+        }
+    }
+}
+
+priv fn distortion_borders(mut u: Distortion, n: u64) {
+    exp_glide_to(mut u.borders[0].g, d_tan(u.low_hz, u.rate), n)
+    // The borders may meet but not cross.
+    exp_glide_to(mut u.borders[1].g, d_tan(std.num.max(u.low_hz, u.high_hz), u.rate), n)
+    if n == 0 { for b in mut u.borders { b.tune = d_tune(b.g.now) } }
+}
+
+priv fn d_band_set(mut b: DBand, what: u64, value: f64, matching: bool, n: u64) {
+    match what {
+        0 => {
+            b.want = value.to_u64()
+            if n == 0 {
+                b.fade = 0
+                d_band_kind(mut b, 0, b.want, matching)
+            } else if b.fade == 0 && b.want != b.kind[0] {
+                d_band_kind(mut b, 1, b.want, matching)
+                b.fade = n
+            }
+        }
+        1 => {
+            exp_glide_to(mut b.drive, db_to_gain(value), n)
+            d_band_even(mut b, matching, n)
+        }
+        2 => exp_glide_to(mut b.level, db_to_gain(value), n)
+        _ => glide_to(mut b.on, value, n)
+    }
+}
+
+/// Empties the filters around the bends, as after a change of the number of bands.
+priv fn distortion_clear_bands(mut u: Distortion) {
+    for b in mut u.bands {
+        for x in mut b.up1 { x = d2(0.0) }
+        for x in mut b.up2 { x = d2(0.0) }
+        b.last = d2(0.0)
+    }
+    for b in mut u.borders {
+        b.first = d_still()
+        b.second = d_still()
+        b.below = d_still()
+        b.original = d_still()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn distortion_reset(mut u: Distortion) {
+    for b in mut u.bands {
+        d_band_kind(mut b, 0, b.want, u.matching)
+        b.fade = 0
+        exp_glide_to(mut b.drive, b.drive.target, 0)
+        exp_glide_to(mut b.level, b.level.target, 0)
+        glide_to(mut b.on, b.on.target, 0)
+    }
+    distortion_borders(mut u, 0)
+    distortion_clear_bands(mut u)
+    u.count = u.want
+    glide_to(mut u.dip, 1.0, 0)
+    u.wait = 0
+    glide_to(mut u.match_share, u.match_share.target, 0)
+    u.down = d_down()
+    for i in 0..DIST_LATENCY {
+        u.clean[i] = d2(0.0)
+        u.turned[i] = d2(0.0)
+        u.dry_left[i] = 0.0
+        u.dry_right[i] = 0.0
+    }
+    u.late = 0
+    u.offset = d2(0.0)
+    for t in [true, false] {
+        let gain = if t { u.before.gain.target } else { u.after.gain.target }
+        let made = DTilt { gain: Glide { now: gain, target: gain }, low: d2(0.0) }
+        if t { u.before = made } else { u.after = made }
+    }
+    u.low_cut.state = d_still()
+    u.high_cut.state = d_still()
+    d_cut_to(mut u.low_cut, u.low_cut.hz.target, catalog.DIST_LOW_CUT_OFF, u.rate, 0)
+    d_cut_to(mut u.high_cut, u.high_cut.hz.target, catalog.DIST_HIGH_CUT_OFF, u.rate, 0)
+    u.gate.open = 1.0
+    u.gate.peak = 0.0
+    u.gate.hold = 0
+    u.level = d_match(u.rate)
+    exp_glide_to(mut u.output, u.output.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    for x in mut u.ring { x = d2(0.0) }
+    u.ring_at = 0
+    tap_to(mut u.tap, u.tap.want, true)
+    glide_to(mut u.feedback, u.feedback.target, 0)
+    u.feed_open = 0.0
+    u.heard = 0
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn distortion_latency(_u: Distortion) -> u32 { DIST_LATENCY.to_u32() }
+
+/// The bands between the borders, and the original with the same change of phase.
+@inline
+priv fn distortion_split(mut u: Distortion, x: simd<f64, 2>, original: simd<f64, 2>) -> ([simd<f64, 2>; 3], simd<f64, 2>) {
+    let bands = [x, d2(0.0), d2(0.0)]
+    let turned = original
+    if u.count == 1 { return (bands, turned) }
+    for i in 0..u.count - 1 {
+        if u.borders[i].g.left > 0 {
+            let g = exp_glide_next(mut u.borders[i].g)
+            u.borders[i].tune = d_tune(g)
+        }
+        let tune = u.borders[i].tune
+        if i == 1 { bands[0] = d_turn(mut u.borders[1].below, tune, bands[0]) }
+        let (low, high) = d_split(mut u.borders[i], bands[i])
+        bands[i] = low
+        bands[i + 1] = high
+        turned = d_turn(mut u.borders[i].original, tune, turned)
+    }
+    (bands, turned)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32]) {
+    let fade = frames_in(GLIDE_S, u.rate)
+    let tap_fade = frames_in(TAP_FADE_S, u.rate)
+    let hold = frames_in(DIST_HOLD_S, u.rate)
+    let feed_fall = 1.0 / (DIST_FEED_FALL_S * u.rate)
+    let feed_rise = 1.0 / (0.005 * u.rate)
+    let size = u.ring.len()
+    for i in 0..left.len() {
+        let dry_left = u.dry_left[u.late]
+        let dry_right = u.dry_right[u.late]
+        u.dry_left[u.late] = left[i]
+        u.dry_right[u.late] = right[i]
+        let input = std.simd.f64x2.from_array([within(left[i], LOUDEST).to_f64(), within(right[i], LOUDEST).to_f64()])
+
+        // The number of bands changes while nothing is heard.
+        if u.want != u.count && u.dip.target == 1.0 { glide_to(mut u.dip, 0.0, frames_in(DIST_DIP_S, u.rate)) }
+        if u.wait > 0 { u.wait -= 1 }
+        let dip = if u.wait > 0 { u.dip.now } else { glide_next(mut u.dip) }
+        if u.dip.target == 0.0 && dip == 0.0 {
+            u.count = u.want
+            distortion_clear_bands(mut u)
+            glide_to(mut u.dip, 1.0, frames_in(DIST_DIP_S, u.rate))
+            // Until what the lines still hold has gone.
+            u.wait = 2 * DIST_LATENCY
+        }
+
+        let gated = input * d2(d_gate_step(mut u.gate, std.simd.f64x2.reduce_max(std.simd.f64x2.abs(input)), u.rate, u.fall))
+        if std.simd.f64x2.reduce_max(std.simd.f64x2.abs(gated)) > DIST_HEARD { u.heard = hold } else if u.heard > 0 { u.heard -= 1 }
+        u.feed_open = if u.heard > 0 { std.num.min(1.0, u.feed_open + feed_rise) } else { std.num.max(0.0, u.feed_open - feed_fall) }
+
+        let feedback = glide_next(mut u.feedback) * u.feed_open
+        let share = tap_blend(mut u.tap, tap_fade).to_f64()
+        let x = gated
+        if feedback > 0.0 {
+            let back_now = u.ring[back(u.ring_at, u.tap.now, size)]
+            let back_next = u.ring[back(u.ring_at, u.tap.next, size)]
+            x = x + d2(feedback) * d_tanh(back_now + d2(share) * (back_next - back_now))
+        }
+        tap_advance(mut u.tap)
+
+        x = d_cut_step(mut u.low_cut, true, u.rate, x)
+        x = d_tilt_step(mut u.before, u.tilt_g, x)
+        let (pieces, turned) = distortion_split(mut u, x, input)
+
+        let bent = [d2(0.0); 4]
+        let clean = d2(0.0)
+        for k in 0..u.count {
+            let on = glide_next(mut u.bands[k].on)
+            let drive = exp_glide_next(mut u.bands[k].drive)
+            let level = on * exp_glide_next(mut u.bands[k].level)
+            let first = exp_glide_next(mut u.bands[k].even[0])
+            let second = exp_glide_next(mut u.bands[k].even[1])
+            let old = 1.0
+            if u.bands[k].fade > 0 {
+                u.bands[k].fade -= 1
+                old = u.bands[k].fade.to_f64() / fade.to_f64()
+            }
+            if on < 1.0 { clean = clean + d2(1.0 - on) * pieces[k] }
+            // A band that is off goes on filling its filters only while it fades.
+            if on > 0.0 {
+                let m = DMoment { drive, first: level * first * old, second: level * second * (1.0 - old) }
+                d_band_run(mut u.bands[k], m, u.frame, pieces[k], mut bent)
+            }
+            if u.bands[k].fade == 0 && old < 1.0 {
+                u.bands[k].kind[0] = u.bands[k].kind[1]
+                u.bands[k].rest[0] = u.bands[k].rest[1]
+                u.bands[k].even[0] = u.bands[k].even[1]
+                if u.bands[k].want != u.bands[k].kind[0] {
+                    d_band_kind(mut u.bands[k], 1, u.bands[k].want, u.matching)
+                    u.bands[k].fade = fade
+                }
+            }
+        }
+        let wet = d_down_run(mut u.down, u.frame, bent)
+        wet = wet - d_slow(mut u.offset, u.dc_g, wet)
+        wet = wet + u.clean[u.late]
+        u.clean[u.late] = clean
+        let original = u.turned[u.late]
+        u.turned[u.late] = turned
+        u.late = if u.late + 1 == DIST_LATENCY { 0 } else { u.late + 1 }
+
+        wet = d_tilt_step(mut u.after, u.tilt_g, wet)
+        wet = d_cut_step(mut u.high_cut, false, u.rate, wet)
+        u.ring[u.ring_at] = wet * d2(dip)
+        u.ring_at = if u.ring_at + 1 == size { 0 } else { u.ring_at + 1 }
+
+        let part = 0.0f64
+        if u.heard > 0 {
+            u.level.learned = std.num.min(u.level.learned + 1.0, DIST_LISTEN_S * u.rate)
+            part = 1.0 / u.level.learned
+        }
+        d_listen(mut u.level, 0, gated, u.ear_low, u.ear_high, part)
+        d_listen(mut u.level, 1, wet, u.ear_low, u.ear_high, part)
+        if u.frame % 32 == 0 {
+            u.level.target = std.num.clamp(std.f64.sqrt(u.level.power[0] / std.num.max(u.level.power[1], 1.0e-12)), 0.03, 4.0)
+        }
+        u.level.gain += u.soft * (u.level.target - u.level.gain)
+
+        let gain = exp_glide_next(mut u.output) * dip * (1.0 + glide_next(mut u.match_share) * (u.level.gain - 1.0))
+        let mix = glide_next(mut u.mix)
+        if mix == 0.0 {
+            left[i] = dry_left
+            right[i] = dry_right
+        } else {
+            let y = wet * d2(gain * mix)
+            if mix < 1.0 {
+                // Towards 0 the original comes back with its own phase, and while the bands change too.
+                let raw = std.simd.f64x2.from_array([dry_left.to_f64(), dry_right.to_f64()])
+                y = y + d2(1.0 - mix) * (raw + d2(dip * std.num.min(1.0, 5.0 * mix)) * (original - raw))
+            }
+            let both = std.simd.f64x2.to_array(d_settle(std.simd.f64x2.clamp(y, -1.0e30, 1.0e30)))
+            left[i] = both[0].to_f32()
+            right[i] = both[1].to_f32()
+        }
+
+        u.frame += 1
+        if u.frame % 64 == 0 { distortion_settle(mut u) }
+    }
+}
+
+/// Ends tiny states in zero before they turn into slow numbers.
+priv fn distortion_settle(mut u: Distortion) {
+    for b in mut u.borders {
+        d_settle_state(mut b.first)
+        d_settle_state(mut b.second)
+        d_settle_state(mut b.below)
+        d_settle_state(mut b.original)
+    }
+    d_settle_state(mut u.low_cut.state)
+    d_settle_state(mut u.high_cut.state)
+    u.before.low = d_settle(u.before.low)
+    u.after.low = d_settle(u.after.low)
+    u.offset = d_settle(u.offset)
+    for i in 0..2u64 {
+        u.level.low[i] = d_settle(u.level.low[i])
+        u.level.high[i] = d_settle(u.level.high[i])
+    }
+}

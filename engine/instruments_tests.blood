@@ -308,12 +308,12 @@ test "a count-in releases what plays and then starts long notes late" {
     let e = open()
     assert e.set_plan(organ([note(0, 4000, 60), note(8000, 30_000, 62)])) == PLAN_OK
     assert e.play(0.0) && sounds_for(mut e, 1000)
-    assert e.count_in(0.25, 1) == 4000
+    assert e.count_in(0.25, 1.0) == 4000
     let _ = render(mut e, 1000, 64)
     assert !sounds_for(mut e, 2000) // the click has ended too
     let _ = render(mut e, 1000, 64)
     assert e.is_playing() && !sounds_for(mut e, 500)
-    assert e.count_in(2.0, 1) == 4000
+    assert e.count_in(2.0, 1.0) == 4000
     let _ = render(mut e, 4000, 64)
     assert sounds_for(mut e, 500)
 }
