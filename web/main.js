@@ -7,6 +7,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
+import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -655,8 +656,11 @@ function perform(effect, argument) {
     }
     case EFFECT.cancelExport:
       return cancelExport()
-    case EFFECT.demo:
-      return enqueue(loadDemo)
+    case EFFECT.demo: {
+      cancelDemo()
+      const turn = demoTurn
+      return enqueue(() => loadDemo(turn))
+    }
     case EFFECT.chooseReaper:
       return chooseReaperFiles(false, false)
     case EFFECT.addReaperAudio:
@@ -688,6 +692,7 @@ function perform(effect, argument) {
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
+      cancelDemo()
       const file = projectFile
       return enqueue(() => openProjectFile(file))
     }
@@ -698,6 +703,7 @@ function perform(effect, argument) {
     case EFFECT.saveSheet:
       return saveSheet(argument)
     case EFFECT.newProject:
+      cancelDemo()
       opening = null
       stretches.forget()
       audio.dropSamples()
@@ -1388,29 +1394,93 @@ function saveSheet(kind) {
   download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
 }
 
-async function loadDemo() {
+// Active demo generation: incremented on every Demo press, New Project or Open Project.
+let demoTurn = 0
+let activeDemo = null
+
+function cancelDemo() {
+  demoTurn++
+  const current = activeDemo
+  activeDemo = null
+  if (!current) return
+  current.cancelled = true
+  current.cancelPool?.()
+  const ids = current.ids.splice(0)
+  if (ui && !appFailed) {
+    for (const id of ids) {
+      if (id) ui.exports.app_import_cancel(ui.handle, id)
+    }
+  }
+}
+
+async function loadDemo(turn = demoTurn) {
+  if (turn !== demoTurn) return
   await keepCurrent()
+  if (turn !== demoTurn) return
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
-  const ids = []
+  const run = { turn, cancelled: false, ids: [], cancelPool: null }
+  activeDemo = run
+  const isCurrent = () => !run.cancelled && turn === demoTurn
+  const imports = []
+  const ids = new Array(DEMO_LOOPS.length).fill(0)
+  let importError = null
   try {
     const rate = audio.sampleRate()
-    const loops = await synthesise(rate)
-    for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
+    const wasm = await loadEngine()
+    if (!isCurrent()) return
+    const url = new URL('./demo-worker.js', import.meta.url)
+    const pool = startDemoPool({
+      createWorker: () => {
+        const worker = new Worker(url, { type: 'module' })
+        const detach = problems.worker(worker)
+        return { worker, detach }
+      },
+      wasm,
+      count: DEMO_LOOPS.length,
+      bpm: DEMO_BPM,
+      rate,
+      concurrency: navigator.hardwareConcurrency,
+      order: DEMO_ORDER,
+      onStem: (index, channels) => {
+        if (!isCurrent()) return
+        // Feed each stem to the app as soon as its worker finishes so there is no extra copy wait at the end.
+        const job = importSample(DEMO_LOOPS[index], { rate, channels }).then((id) => {
+          if (!isCurrent()) {
+            if (!appFailed) exports.app_import_cancel(handle, id)
+            return
+          }
+          ids[index] = id
+          run.ids.push(id)
+        }).catch((error) => {
+          if (isCurrent() && !importError) importError = error
+        })
+        imports.push(job)
+      },
+    })
+    run.cancelPool = pool.cancel
+    const loops = await pool.promise
+    if (!isCurrent()) return
+    await Promise.all(imports)
+    if (!isCurrent()) return
+    if (importError) throw importError
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
+    run.ids.length = 0
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
+    if (!isCurrent() || error?.name === 'AbortError') return
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-    for (const id of ids) exports.app_import_cancel(handle, id)
+    for (const id of run.ids.splice(0)) exports.app_import_cancel(handle, id)
     throw Error(`The demo song did not load: ${error.message}.`)
   } finally {
-    status('')
+    if (activeDemo === run) activeDemo = null
+    if (turn === demoTurn) status('')
   }
 }
 
@@ -1672,12 +1742,6 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
   }
 }
 
-async function synthesise(rate) {
-  const wasm = await loadEngine()
-  const url = new URL('./demo-worker.js', import.meta.url)
-  return ask(url, { wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
-}
-
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
 async function findTempo({ rate, channels }) {
   try {
@@ -1826,6 +1890,7 @@ function offerProjectFile(file) {
 }
 
 async function openProjectFile(file) {
+  cancelDemo()
   status(`Reading ${file.name}…`)
   try {
     const unpacked = await unpackProject(file).catch((error) => {
