@@ -404,6 +404,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
+        .Controllers { msg: action } => m.on_controllers(action)
         // These leave the panel open.
         .UseTheme { theme } => {
             m.menu = .Preferences { page: .Appearance }

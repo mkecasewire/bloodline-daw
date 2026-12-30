@@ -76,6 +76,9 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  controllers: 92,
+  controllerLearn: 93,
+  controllerPair: 94,
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
@@ -432,6 +435,21 @@ const freezer = createFreezer({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const controls = createControls({
+  settings,
+  readSnapshot: () => {
+    if (!ui || appFailed) return ''
+    const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_control_snapshot(ui.handle, ptr, length))
+    return bytes.length ? new TextDecoder().decode(bytes) : ''
+  },
+  gesture: (op, kind, trackId, value) => {
+    if (!ui || appFailed) return false
+    const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
+    ui.wake()
+    return ok
+  },
+  report: sendControllers,
+})
 let companionTried = false
 let liveCompanion
 const liveTake = createLiveTake({
@@ -746,7 +764,25 @@ function perform(effect, argument) {
       return enqueue(freezer.run)
     case EFFECT.preferences:
       settle(output.refresh())
+      controls.refresh()
       return settle(sendStorage())
+    case EFFECT.controllers:
+      if (argument === 0) return settle(controls.connect())
+      if (argument === 1) return controls.disconnect()
+      if (argument === 2) return controls.refresh()
+      if (argument === 3) return controls.cancelLearn()
+      if (argument >= 100) return settle(Promise.resolve(controls.remove(Math.floor(argument - 100))))
+      return
+    case EFFECT.controllerLearn: {
+      const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_controller_learn(ui.handle, ptr, length))
+      const key = bytes.length ? new TextDecoder().decode(bytes) : ''
+      return settle(controls.learn(key || null))
+    }
+    case EFFECT.controllerPair: {
+      const inIndex = Math.floor(argument % 1024)
+      const outIndex = Math.floor(argument / 1024)
+      return settle(Promise.resolve(controls.pair(inIndex, outIndex)))
+    }
     case EFFECT.useTheme:
       return appearance.useTheme(argument)
     case EFFECT.useSize:
@@ -1063,6 +1099,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   problems.pulse()
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
