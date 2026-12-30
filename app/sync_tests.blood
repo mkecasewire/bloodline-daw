@@ -1,0 +1,69 @@
+/// Tests for MIDI clock sync state, Preferences page, device mutual exclusion, and undo-free tempo following.
+namespace app;
+
+priv fn sync_fixture() -> Model {
+    let m = Model.new(1280.0, 800.0)
+    m.menu = .Preferences { page: .Sync }
+    m
+}
+
+test "sync is off by default and toggles effects 96 and 95" {
+    let m = sync_fixture()
+    assert !m.sync.on && m.sync.state is .Off && m.sync.following.is_empty()
+    on_sync(mut m, .ToggleOn)
+    assert m.sync.on && m.effects.len() == 1 && m.effects[0].0 == SYNC_ON
+    m.effects.clear()
+    on_sync(mut m, .ToggleOn)
+    assert !m.sync.on && m.sync.state is .Off && m.effects.len() == 1 && m.effects[0].0 == SYNC_OFF
+}
+
+test "sync never follows and sends to the same device" {
+    let m = sync_fixture()
+    let json = "{\"on\":true,\"following\":\"\",\"problem\":\"\",\"inputs\":[{\"id\":\"in-1\",\"name\":\"Drum Machine\",\"on\":false,\"offset\":0}],\"outputs\":[{\"id\":\"out-1\",\"name\":\"Drum Machine\",\"on\":true,\"offset\":5},{\"id\":\"out-2\",\"name\":\"Synth\",\"on\":true,\"offset\":-10}]}"
+    assert m.set_sync(2, std.bytes.of_str(json))
+    assert m.sync.outputs[0].on && m.sync.outputs[1].on
+
+    // Following "Drum Machine" turns off its matching output, leaving "Synth" on.
+    on_sync(mut m, .Follow { index: 0 })
+    assert m.sync.inputs[0].on
+    assert !m.sync.outputs[0].on
+    assert m.sync.outputs[1].on
+    assert status_text(m) == "Following Drum Machine"
+
+    // Turning output "Drum Machine" back on clears Follow.
+    on_sync(mut m, .ToggleOutput { index: 0 })
+    assert m.sync.outputs[0].on
+    assert !m.sync.inputs[0].on
+    assert m.sync.following.is_empty()
+}
+
+test "sync clamps offset and rejects bad input" {
+    let m = sync_fixture()
+    assert !m.set_sync(99, std.bytes.of_str("{}"))
+    assert !m.set_sync(2, std.bytes.of_str("not json"))
+    let json = "{\"on\":true,\"following\":\"Box\",\"problem\":\"\",\"inputs\":[{\"id\":\"a\",\"name\":\"Box\",\"on\":true,\"offset\":0}],\"outputs\":[{\"id\":\"b\",\"name\":\"box\",\"on\":true,\"offset\":500}]}"
+    assert m.set_sync(2, std.bytes.of_str(json))
+    assert !m.sync.outputs[0].on
+    assert m.sync.outputs[0].offset == MAX_SYNC_OFFSET
+
+    on_sync(mut m, .StepOffset { index: 0, by: -250.0 })
+    assert m.sync.outputs[0].offset == MIN_SYNC_OFFSET
+}
+
+test "follow_bpm leaves undo history unchanged" {
+    let m = sync_fixture()
+    assert m.song.set_bpm(110.0)
+    assert m.song.can_undo()
+    let rev_before = m.song.revision()
+    assert m.song.follow_bpm(145.5)
+    assert m.bpm().start() == 145.5
+    assert m.song.revision() > rev_before
+    // Undo reverts the user's set_bpm edit, not the followed tempo change.
+    assert m.song.undo()
+    assert !m.song.can_undo()
+    // NaN / Inf are refused safely.
+    assert !m.song.follow_bpm(0.0 / 0.0)
+    assert !m.song.follow_bpm(1.0 / 0.0)
+    // A song that changes its tempo itself follows nobody.
+    assert m.song.set_tempo(8.0, 90.0, false) && !m.song.follow_bpm(100.0)
+}

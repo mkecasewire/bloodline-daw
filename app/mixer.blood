@@ -377,7 +377,7 @@ priv fn bar_slider(mut v: ui.View<Msg>, m: Model, label: str, text: str, knob: K
     v.stack("slider", ui.Box { w: px(w), h: px(18.0) }) { mut v =>
         block(mut v, 0.0, 6.0, w, 6.0, rgb(RULE))
         block(mut v, 1.0, 7.0, w - 2.0, 4.0, rgb(TROUGH))
-        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), slider_at(knob, x.now), slider_at(knob, x.high), w, 6.0) }
+        if m.knob_swing(knob) is .Some(x) { draw_swing(mut v, slider_at(knob, x.low), x.now.map({ move t => slider_at(knob, t) }), slider_at(knob, x.high), w, 6.0) }
         else if !pan { block(mut v, 0.0, 6.0, w * at, 6.0, rgb(m.control_ink(m.control_of(knob), FILL))) }
         block(mut v, std.f64.clamp(std.f64.round(w * at) - 1.0, 0.0, w - 3.0), 4.0, 3.0, 10.0, rgb(TEXT))
         knob_input(mut v, m, knob, label, text, .Knob { knob })
@@ -402,7 +402,7 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
             block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
             block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(m.control_ink(m.control_of(knob), TEXT)))
-            if swing is .Some(x) { block(mut v, rail - 8.0, fader_y(long, x.now) - 1.0, 17.0, 3.0, rgb(RED)) }
+            if swing is .Some(x) && x.now is .Some(t) { block(mut v, rail - 8.0, fader_y(long, t) - 1.0, 17.0, 3.0, rgb(RED)) }
             // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
             for i in 0..9 {

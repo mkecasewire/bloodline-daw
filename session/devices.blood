@@ -32,11 +32,13 @@ priv fn make_device(mut p: Project, kind: u32) -> Device {
     Device { id, kind, on: true, params, samples: Vec.filled<u32>(catalog.sample_count(kind).to_u64(), 0) }
 }
 
-// The devices of a track, instrument first, then in chain order.
+// The devices of a track in the order of the sound: effects on notes, the instrument, the other effects.
 priv fn track_devices(t: Track) -> Vec<Device> {
     let all: Vec<Device> = []
+    let before = note_effects(t.effects)
+    for d in t.effects[0..before] { all.push(d.clone()) }
     if t.instrument is .Some(d) { all.push(d.clone()) }
-    for d in t.effects { all.push(d.clone()) }
+    for d in t.effects[before..] { all.push(d.clone()) }
     all
 }
 
@@ -105,13 +107,21 @@ priv fn find_effect(p: Project, id: u32) -> Option<(u32, u64)> {
     .None
 }
 
+// The place nearest to `at` where an effect may stand: those on notes come before all others.
+priv fn chain_place(chain: [Device], on_notes: bool, at: u64) -> u64 {
+    let first = note_effects(chain)
+    if on_notes { std.num.min(at, first) } else { std.num.clamp(at, first, chain.len) }
+}
+
 priv fn insert_effect(mut s: Session, track: u32, at: u64, move d: Device, move before: Project) -> Option<u32> {
     let id = d.id
     let fits = false
+    let on_notes = catalog.is_note_effect(d.kind)
+    if on_notes && kind_of(s.p, track) != .Some(TRACK) { s.p = before; return .None }
     edit_chain(mut s.p, track) { mut chain =>
         if chain.len() < MAX_EFFECTS {
             fits = true
-            let k = std.num.min(at, chain.len())
+            let k = chain_place(chain, on_notes, at)
             let rest = [x.clone() for x in chain[k..]]
             chain.truncate(k)
             chain.push(d.clone())
@@ -123,9 +133,10 @@ priv fn insert_effect(mut s: Session, track: u32, at: u64, move d: Device, move 
 }
 
 /// Adds an effect with its default settings to a track, group or return, or to the main track for 0. It takes place
-/// `at` in the chain, or the last one. `.None` for an unknown track, a kind that is not an effect, or no room.
+/// `at` in the chain, or the last one. An effect on notes goes in front of the others, and only on an ordinary track.
+/// `.None` for an unknown track, a kind that is not an effect, or no room.
 pub fn Session.add_effect(mut s: Session, track: u32, kind: u32, at: u64) -> Option<u32> {
-    if !catalog.is_effect(kind) { return .None }
+    if !catalog.is_effect(kind) && !catalog.is_note_effect(kind) { return .None }
     let before = s.p.clone()
     let d = make_device(mut s.p, kind)
     insert_effect(mut s, track, at, move d, move before)
@@ -149,7 +160,7 @@ pub fn Session.reorder_effect(mut s: Session, id: u32, to: u64) -> bool {
     edit_chain(mut s.p, track) { mut chain =>
         let d = chain[from].clone()
         let others = [x.clone() for x in chain if x.id != id]
-        let k = std.num.min(to, others.len())
+        let k = chain_place(others, catalog.is_note_effect(d.kind), to)
         chain.clear()
         for x in others[0..k] { chain.push(x.clone()) }
         chain.push(move d)
@@ -268,12 +279,15 @@ priv fn check_kind(d: Device, known: bool, reason: str) fails { LoadError } {
     if d.plugin is .Some(x) { check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")? } else { check(known, reason)? }
 }
 
-priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadError } {
+// `with_notes` says that effects on notes may come first.
+priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>, with_notes: bool) fails { LoadError } {
+    let first = if with_notes { note_effects(chain) } else { 0u64 }
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
-    for d in chain {
+    for i in 0..chain.len() {
+        let d: view Device = chain[i]
         // An instrument that is kept among the effects cannot run.
         check(!d.on || !(d.plugin is .Some(x)) || !x.active_id().is_empty(), "invalid plugin")?
-        check_kind(d, catalog.is_effect(d.kind), "unknown effect")?
+        check_kind(d, i < first || catalog.is_effect(d.kind), "unknown effect")?
         check_device(d, samples)?
     }
 }

@@ -3,4 +3,5 @@ Package {
     name: "reference"
     caps: [.Fs]
     deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }, Dep { name: "meter", caps: [.Fs] }, Dep { name: "fx", caps: [.Fs] }, Dep { name: "catalog" }]
+    ffi: Ffi { symbols: ["reference_*"] }
 }

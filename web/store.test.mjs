@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { packProject, unpackProject } from './bundle.js'
-import { openStore } from './store.js'
+import { openStore, whyRefused } from './store.js'
 
 // IndexedDB compares keys that are arrays by what is in them; a Map does not.
 const asKey = (key) => (Array.isArray(key) ? JSON.stringify(key) : key)
@@ -467,6 +467,24 @@ test('a recording under way survives saving, a reload and the clean-up, until it
   assert.equal(await s.rescue.read(), undefined)
 })
 
+test('played notes are kept in order beside the sound of a take, or alone', async () => {
+  const env = browser()
+  let s = await env.open()
+  await s.rescue.begin({ at: 2, track: 3 })
+  for (const n of [2, 10, 9]) await s.rescue.notes(n, { events: [[1, n, 60, 1]], seconds: n })
+  s = await env.open()
+  const seconds = ({ notes }) => notes.map((part) => part.seconds)
+  const alone = await s.rescue.read()
+  assert.deepEqual([alone.at, alone.track, alone.channels, seconds(alone)], [2, 3, undefined, [2, 9, 10]])
+  await s.rescue.begin({ rate: 48000, played: 0, track: 3 })
+  await s.rescue.notes(1, { events: [], seconds: 1 })
+  await s.rescue.piece(5, [Float32Array.of(1)])
+  const both = await s.rescue.read()
+  assert.deepEqual([both.from, both.channels.length, seconds(both)], [5, 1, [1]])
+  await s.rescue.end()
+  assert.equal(await s.rescue.read(), undefined)
+})
+
 test('no room for the copy of a recording is told once, and the project is still saved', async () => {
   const env = browser()
   const s = await env.open()
@@ -477,4 +495,58 @@ test('no room for the copy of a recording is told once, and the project is still
   assert.equal(env.messages.length, 1)
   assert.match(env.messages[0], /a crash would lose it/)
   assert.equal(await s.saveProject(song('one')), true)
+})
+
+test('a song from a newer Bloodline is not called damaged', () => {
+  const saved = (text) => new TextEncoder().encode(text)
+  assert.match(whyRefused(saved('{"version":23}'), saved('{"version":22}')), /a newer version of Bloodline/)
+  for (const text of ['{"version":22}', '{"version":23', '[]', 'null']) assert.match(whyRefused(saved(text), saved('{"version":22}')), /damaged/)
+})
+
+test('a page that closes before its last change is stored loses nothing, and never brings back an older song', async () => {
+  const kept = new Map()
+  globalThis.localStorage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, text) => kept.set(key, text), removeItem: (key) => kept.delete(key) }
+  const env = browser()
+  let s = await env.open()
+  await s.saveProject(song('first'))
+  // The browser ends the writes of a page that goes away.
+  await s.putSample(1, audio(1))
+  s.leave(song('Käse 🎹', [{ id: 1 }]))
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('Käse 🎹', [{ id: 1 }]))
+  assert.deepEqual(await s.sample(1), audio(1))
+  assert.equal(kept.size, 0)
+
+  // What is stored already needs no second copy.
+  s.leave(await s.project())
+  assert.equal(kept.size, 0)
+  // The page was only hidden, and went on.
+  s.leave(song('hidden'))
+  await s.saveProject(song('later'))
+  s = await env.open()
+  assert.deepEqual(await s.project(), song('later'))
+
+  // Another project is on its way in: neither the empty page nor the old song may replace what the database decides.
+  s.leave(song('hidden'))
+  const cleared = s.clear()
+  s.leave(song('empty'))
+  await cleared
+  s = await env.open()
+  assert.equal(await s.project(), undefined)
+  assert.deepEqual(await s.readVersion((await s.versions())[0].id), song('later'))
+
+  // A second tab saves nothing.
+  env.owner = false
+  s = await env.open()
+  s.leave(song('second tab'))
+  assert.equal(kept.size, 0)
+  assert.deepEqual(env.messages, ['Bloodline is already open in another tab. Changes made in this one are not saved.'])
+
+  // No room for the copy, or no storage at all.
+  env.owner = true
+  globalThis.localStorage = { getItem() { throw Error('no') }, setItem() { throw Error('full') }, removeItem() { throw Error('no') } }
+  s = await env.open()
+  s.leave(song('too large'))
+  assert.equal(await s.saveProject(song('still works')), true)
+  delete globalThis.localStorage
 })

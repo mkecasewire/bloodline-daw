@@ -192,17 +192,22 @@ export function watch() {
   // Sends one event before each of `count` frames and gives the time from frame to frame.
   window.frames = async (count, event) => {
     const frame = () => new Promise(requestAnimationFrame)
+    // The work of a frame, from its start until the browser is ready for the next task.
+    const { port1, port2 } = new MessageChannel()
+    const works = []
+    port1.onmessage = ({ data }) => works.push(performance.now() - data)
     await frame()
     const times = []
     let last = performance.now()
     for (let i = 0; i < count; i++) {
       event(i)
-      await frame()
+      port2.postMessage(await frame())
       const now = performance.now()
       times.push(now - last)
       last = now
     }
-    return times
+    await frame()
+    return { times, works }
   }
   window.point = (type, x, y, more = {}) => {
     const surface = document.getElementById('surface')
@@ -274,10 +279,10 @@ async function measure(dist, file, only) {
       await settle()
       await page.run(before)
       const from = await metrics()
-      const { times, step } = await long(`(async () => { seen.step.length = 0; const times = await frames(${count}, ${event}); return { times, step: seen.step } })()`)
+      const { times, works, step } = await long(`(async () => { seen.step.length = 0; const measured = await frames(${count}, ${event}); return { ...measured, step: seen.step } })()`)
       const work = 1000 * ((await metrics()).TaskDuration - from.TaskDuration) / count
       await page.run(after)
-      rows.push({ name, work, app: step.reduce((a, b) => a + b, 0) / count, middle: quantile(times, 0.5), slow: quantile(times, 0.95) })
+      rows.push({ name, work, most: quantile(works, 0.95), app: step.reduce((a, b) => a + b, 0) / count, middle: quantile(times, 0.5), slow: quantile(times, 0.95) })
     }
 
     if (wanted('opening')) {
@@ -343,6 +348,9 @@ async function measure(dist, file, only) {
       await page.press(' ')
       await delay(2000)
       await smooth('Playing', 120, '() => {}')
+      await smooth('Scrolling along while playing', 80, `(i) => point('wheel', 900, 500, { deltaX: i < 40 ? 60 : -60 })`)
+      await smooth('Scrolling through while playing', 80, `(i) => point('wheel', 900, 500, { deltaY: i < 40 ? 60 : -60 })`)
+      await smooth('Zooming while playing', 60, `(i) => point('wheel', 900, 500, { deltaY: i < 30 ? 60 : -60, ctrlKey: true })`)
       await smooth('Dragging a clip while playing', 80, move, pick, drop(80))
       await page.press(' ')
     }
@@ -383,8 +391,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (values.save) await writeFile(values.save, file)
   const only = values.only?.toLowerCase().split(',')
   const rows = await measure(values.dist, file, only)
-  console.log('| Action | Work per frame (ms) | of it app.wasm | Frame, median (ms) | Frame, 95% (ms) |\n|---|---:|---:|---:|---:|')
-  for (const r of rows) if (!('once' in r)) console.log(`| ${r.name} | ${r.work.toFixed(1)} | ${r.app.toFixed(1)} | ${r.middle.toFixed(1)} | ${r.slow.toFixed(1)} |`)
+  console.log('| Action | Work per frame (ms) | of it app.wasm | Start of frame to done, 95% (ms) | Frame, median (ms) | Frame, 95% (ms) |\n|---|---:|---:|---:|---:|---:|')
+  for (const r of rows) if (!('once' in r)) console.log(`| ${r.name} | ${r.work.toFixed(1)} | ${r.app.toFixed(1)} | ${r.most.toFixed(1)} | ${r.middle.toFixed(1)} | ${r.slow.toFixed(1)} |`)
   console.log('\n| Once | ms, or as named |\n|---|---:|')
   for (const r of rows) if ('once' in r) console.log(`| ${r.name} | ${r.once.toFixed(1)} |`)
   if (!only) {

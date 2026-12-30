@@ -1,0 +1,21 @@
+/// The song's plain-text notepad.
+namespace session
+
+/// Maximum size of the song notepad in UTF-8 bytes.
+pub const MAX_NOTEPAD: u64 = 16384
+
+/// Returns the song's plain-text notepad.
+pub fn Session.notepad(s: Session) -> str { s.notepad.clone() }
+
+/// Replaces the song's notepad without adding a song undo step; false if longer than `MAX_NOTEPAD` bytes.
+pub fn Session.set_notepad(mut s: Session, text: str) -> bool {
+    if text.len() > MAX_NOTEPAD { return false }
+    if text == s.notepad { return true }
+    s.notepad = text.clone()
+    s.rev += 1
+    true
+}
+
+priv fn check_notepad(text: str) fails { LoadError } {
+    check(text.len() <= MAX_NOTEPAD, "the notepad is too long")?
+}

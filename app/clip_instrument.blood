@@ -142,17 +142,17 @@ priv fn show_instrument(mut m: Model, track: u32) {
 }
 
 // A track below that of the clip, in the same group.
-priv fn track_below(mut m: Model, c: session.Clip, name: str, kind: u32) -> Option<u32> {
+priv fn track_below(mut m: Model, c: session.Clip, name: str) -> Option<u32> {
     let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? return .None
     let parent = m.song.project().tracks[row].group
     let id = m.song.add_track(name) ?? return .None
     if parent != 0 && !m.song.set_track_group(id, parent) { return .None }
-    if !m.song.reorder_track(id, row + 1) { return .None }
-    m.song.set_instrument(id, kind)
+    if m.song.reorder_track(id, row + 1) { .Some(id) } else { .None }
 }
 
 priv fn sampler_below(mut m: Model, c: session.Clip) -> Option<u32> {
-    let id = track_below(mut m, c, "${c.name} keys", catalog.SAMPLER) ?? return .None
+    let track = track_below(mut m, c, "${c.name} keys") ?? return .None
+    let id = m.song.set_instrument(track, catalog.SAMPLER) ?? return .None
     let .Some(p) = catalog.param(catalog.SAMPLER, catalog.SAMPLER_LEVEL) else { return .None }
     if m.song.set_device_param(id, catalog.SAMPLER_LEVEL, p.default * c.gain) { .Some(id) } else { .None }
 }
@@ -229,7 +229,7 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
     let pad = if to == 0 { 0 } else { next_pad(m, to) ?? catalog.DRUM_PADS }
     if pad == catalog.DRUM_PADS { m.notice = "All pads of this drum machine are in use. Choose another one."; return }
     m.song.begin()
-    let id = if to == 0 { track_below(mut m, c, "Drums", catalog.DRUMS) ?? 0 }
+    let id = if to == 0 { m.song.set_instrument(track_below(mut m, c, "Drums") ?? 0, catalog.DRUMS) ?? 0 }
         else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
     if id == 0 || !fill_pad(mut m, clip, id, pad) {
         m.song.cancel()

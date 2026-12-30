@@ -27,7 +27,7 @@ priv fn stop_at(mut r: Rig, beat: f64) {
 
 // The clips of a track in order, as `start-end`.
 priv fn track_beats(r: Rig, ix: u64) -> str {
-    let list = [(c.start, c.end(120.0)) for c in r.m.song.project().clips if c.track == track_id(r, ix)]
+    let list = [(c.start, c.end(session.Tempo.steady(120.0))) for c in r.m.song.project().clips if c.track == track_id(r, ix)]
     list.sort_by { a, b => a.0.cmp(b.0) }
     std.text.join(["${short_number(x.0, 3)}-${short_number(x.1, 3)}" for x in list], " ")
 }

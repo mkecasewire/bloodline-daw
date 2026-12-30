@@ -112,6 +112,9 @@ struct Values {
     written: Wheels
     all: Vec<Smooth>
     ticks: u32
+    /// Those that move with each note, and the beats in a second.
+    moves: Vec<NoteMove> = []
+    beat_rate: f64 = 2.0
 }
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {

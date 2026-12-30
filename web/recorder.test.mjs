@@ -614,6 +614,44 @@ test('setting the clock or a frozen page is not lost sound; falling behind is', 
   assert.match(problems[0][0], /too busy and lost about 0.3 seconds/)
 })
 
+test('a microphone that is unplugged keeps the recording and says so; one that is muted takes it back', async () => {
+  const lost = []
+  const solved = []
+  recorder = createRecorder({
+    context, onLevel() {}, onProblem: (text, ended) => problems.push([text, ended]), onSolved: (text) => solved.push(text), onLost: () => lost.push(recorder.opened()),
+  })
+  await recorder.open()
+  recorder.start(0)
+  render(BLOCK * 20)
+  track.onmute()
+  track.onunmute()
+  assert.deepEqual(solved, [problems[0][0]])
+  track.onended()
+  assert.deepEqual(lost, [false])
+  assert.match(problems[1][0], /unplugged.*kept/)
+  assert.equal(problems[1][1], true)
+  render(BLOCK)
+  const { channels } = await recorder.stop()
+  assertSame(channels[0].subarray(0, BLOCK * 20), signal(0, BLOCK * 20), 'the recording')
+  await recorder.open()
+  assert.ok(recorder.opened())
+})
+
+test('an output that has gone keeps what had arrived', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await recorder.open()
+  recorder.start(0)
+  render(BLOCK * 400)
+  context.alive = false
+  recorder.interrupt('Recording stopped because the audio device stopped.')
+  assert.equal(problems.at(-1)[1], true)
+  const stopped = recorder.stop()
+  for (let i = 0; i < 8; i++) t.mock.timers.tick(300)
+  const { channels } = await stopped
+  assert.ok(channels[0].length > BLOCK * 350, `${channels[0].length} frames`)
+  assertSame(channels[0], signal(0, channels[0].length), 'the recording')
+})
+
 test('audio time that stands still for seconds does not end the recording early', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   await recorder.open()
@@ -802,7 +840,8 @@ test('twenty rounds of a loop lie a whole number of frames apart, and pieces hol
     assert.equal(channels[0].subarray(at, at + step).findIndex(Boolean), click, `round ${n}`)
   }
   assert.equal(infos.length, 1)
-  assert.equal(pieces.length, 2)
+  // One each half second.
+  assert.equal(pieces.length, 18)
   for (const [at, sound] of pieces) assertSame(sound, channels[0].subarray(at - infos[0].played + first, at - infos[0].played + first + sound.length))
 })
 
