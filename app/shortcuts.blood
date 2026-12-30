@@ -146,7 +146,7 @@ pub fn Model.bind_keys(mut m: Model) {
 
 // Whether a number key still launches a row, because the person gave it to no command.
 priv fn row_key_free(m: Model, n: u32) -> bool {
-    !m.shortcuts.bound.view_of().any({ b => b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
+    !m.shortcuts.bound.view_of().any({ b => !(b.reach is .Line) && b.key == .Char { ch: 48 + n } && b.mods == ui.Mods {} })
 }
 
 /// Listens for the shortcuts that make sense now.
