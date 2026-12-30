@@ -1,0 +1,235 @@
+/// Divides notes between hands and voices.
+namespace score
+
+// Notes that start and end together. Chords of one voice never overlap.
+priv struct Chord { start: u64, end: u64, notes: Vec<Placed> }
+
+priv fn by_start(a: Placed, b: Placed) -> Ordering { a.start.cmp(b.start).then(a.pitch.cmp(b.pitch)) }
+
+priv fn mean_pitch(notes: [Placed]) -> f64 {
+    let sum = 0.0
+    for n in notes { sum += n.pitch.to_f64() }
+    sum / std.num.max(notes.len(), 1).to_f64()
+}
+
+// What one hand holds, and where it last played.
+priv struct Hand { held: Vec<Raw> = [], centre: f64 }
+
+// Cost of taking these pitches, sorted from low to high: a reach over a ninth, then a jump.
+priv fn Hand.effort(h: Hand, pitches: [u8]) -> f64 {
+    if pitches.is_empty() { return 0.0 }
+    let low = pitches[0]
+    let high = pitches[pitches.len() - 1]
+    let centre = (low.to_f64() + high.to_f64()) / 2.0
+    for r in h.held {
+        low = std.num.min(low, r.pitch)
+        high = std.num.max(high, r.pitch)
+    }
+    20.0 * std.num.max(0.0, (high - low).to_f64() - 14.0) + 0.6 * std.f64.abs(centre - h.centre)
+}
+
+// Keeps one note for each key.
+priv fn Hand.hold(mut h: Hand, n: Raw) {
+    h.held.retain { r => r.pitch != n.pitch }
+    h.held.push(n)
+}
+
+// Right and left hand of notes sorted by start.
+priv fn hands(raws: [Raw]) -> (Vec<Raw>, Vec<Raw>) {
+    let right: Vec<Raw> = []
+    let left: Vec<Raw> = []
+    let r = Hand { centre: 72.0 }
+    let l = Hand { centre: 48.0 }
+    let i: u64 = 0
+    while i < raws.len() {
+        let start = raws[i].start
+        let group: Vec<Raw> = []
+        while i < raws.len() && raws[i].start - start <= TOGETHER {
+            group.push(raws[i])
+            i += 1
+        }
+        group.sort_by { a, b => a.pitch.cmp(b.pitch) }
+        let pitches = group.map { n => n.pitch }
+        r.held.retain { n => n.end > start + 3.0 }
+        l.held.retain { n => n.end > start + 3.0 }
+        // Start with everything in the right hand and pass notes over from the bottom.
+        let middle = 0.0
+        for p in pitches { middle += std.num.max(0.0, 60.0 - p.to_f64()) }
+        let best: u64 = 0
+        let least = std.f64.INFINITY
+        for k in 0..=pitches.len() {
+            if k > 0 {
+                let p = pitches[k - 1].to_f64()
+                middle += std.num.max(0.0, p - 60.0) - std.num.max(0.0, 60.0 - p)
+            }
+            let cost = middle + l.effort(pitches[0..k]) + r.effort(pitches[k..pitches.len()])
+            if cost < least {
+                least = cost
+                best = k
+            }
+        }
+        for k in 0..group.len() {
+            if k < best {
+                l.hold(group[k])
+                left.push(group[k])
+            } else {
+                r.hold(group[k])
+                right.push(group[k])
+            }
+        }
+        if best > 0 { l.centre = (pitches[0].to_f64() + pitches[best - 1].to_f64()) / 2.0 }
+        if best < pitches.len() { r.centre = (pitches[best].to_f64() + pitches[pitches.len() - 1].to_f64()) / 2.0 }
+    }
+    right.sort_by { a, b => by_beat(a.start, b.start) }
+    left.sort_by { a, b => by_beat(a.start, b.start) }
+    (move right, move left)
+}
+
+// One key sounds once at a time: joins doubles and ends a note where its pitch repeats.
+priv fn tidy(move notes: Vec<Placed>, mut report: Report) -> Vec<Placed> {
+    notes.sort_by { a, b => by_start(a, b) }
+    let last: Vec<u64> = Vec.filled(128, REST)
+    let out: Vec<Placed> = []
+    for n in notes {
+        let p = last[n.pitch.to_u64()]
+        if p != REST {
+            if out[p].start == n.start {
+                report.merged += 1
+                out[p].end = std.num.max(out[p].end, n.end)
+                out[p].velocity = std.num.max(out[p].velocity, n.velocity)
+                continue
+            }
+            if out[p].end > n.start {
+                report.shortened += 1
+                out[p].end = n.start
+            }
+        }
+        last[n.pitch.to_u64()] = out.len()
+        out.push(n)
+    }
+    out
+}
+
+// Makes one chord that ends at `end`, counting the notes that had another length.
+priv fn chord(notes: [Placed], end: u64, mut report: Report) -> Chord {
+    for n in notes { if n.end != end { report.shortened += 1 } }
+    Chord { start: notes[0].start, end, notes: notes.to_vec() }
+}
+
+priv fn shortest(notes: [Placed]) -> u64 {
+    let end = notes[0].end
+    for n in notes { end = std.num.min(end, n.end) }
+    end
+}
+
+priv fn longest(notes: [Placed]) -> u64 {
+    let end = notes[0].end
+    for n in notes { end = std.num.max(end, n.end) }
+    end
+}
+
+// Where to divide a chord, sorted by pitch, so that the fewest lengths are lost.
+priv fn best_split(notes: [Placed]) -> u64 {
+    let best: u64 = 1
+    let least = std.u64.MAX
+    for k in 1..notes.len() {
+        let low = shortest(notes[0..k])
+        let high = shortest(notes[k..notes.len()])
+        let lost: u64 = 0
+        for i in 0..notes.len() { lost += notes[i].end - if i < k { low } else { high } }
+        if lost < least {
+            least = lost
+            best = k
+        }
+    }
+    best
+}
+
+// Upper and lower voice of tidy notes. The lower one is used only where notes overlap.
+priv fn voices(notes: [Placed], mut report: Report) -> (Vec<Chord>, Vec<Chord>) {
+    let upper: Vec<Chord> = []
+    let lower: Vec<Chord> = []
+    let i: u64 = 0
+    // End of everything so far, and whether the notes that sound now need two voices.
+    let sounding: u64 = 0
+    let two = false
+    while i < notes.len() {
+        let start = notes[i].start
+        let to = i
+        while to < notes.len() && notes[to].start == start { to += 1 }
+        let group = notes[i..to]
+        i = to
+        let low_end = shortest(group)
+        let high_end = longest(group)
+        let next = if to < notes.len() { notes[to].start } else { std.u64.MAX }
+        if start >= sounding { two = false }
+        sounding = std.num.max(sounding, high_end)
+        // Ragged ends of one chord are not a second voice.
+        if !two && high_end <= next && high_end - low_end <= 12 {
+            upper.push(chord(group, high_end, mut report))
+            continue
+        }
+        two = true
+        let free_up = upper.is_empty() || upper[upper.len() - 1].end <= start
+        let free_low = lower.is_empty() || lower[lower.len() - 1].end <= start
+        if free_up && free_low {
+            if low_end != high_end {
+                let k = best_split(group)
+                lower.push(chord(group[0..k], shortest(group[0..k]), mut report))
+                upper.push(chord(group[k..group.len()], shortest(group[k..group.len()]), mut report))
+                continue
+            }
+            // A chord that is still held when a higher one comes is the lower voice.
+            let end = to
+            while end < notes.len() && notes[end].start == next { end += 1 }
+            if next < high_end && mean_pitch(notes[to..end]) > mean_pitch(group) {
+                lower.push(chord(group, high_end, mut report))
+            } else {
+                upper.push(chord(group, high_end, mut report))
+            }
+        } else if free_up {
+            upper.push(chord(group, low_end, mut report))
+        } else if free_low {
+            lower.push(chord(group, low_end, mut report))
+        } else {
+            // Both are busy: the voice nearest in pitch moves on.
+            let here = mean_pitch(group)
+            let u = upper.len() - 1
+            let l = lower.len() - 1
+            if std.f64.abs(mean_pitch(upper[u].notes) - here) <= std.f64.abs(mean_pitch(lower[l].notes) - here) {
+                report.shortened += upper[u].notes.len()
+                upper[u].end = start
+                upper.push(chord(group, low_end, mut report))
+            } else {
+                report.shortened += lower[l].notes.len()
+                lower[l].end = start
+                lower.push(chord(group, low_end, mut report))
+            }
+        }
+    }
+    (move upper, move lower)
+}
+
+// Hands above, feet below. A drum rings to the next one or to the end of the beat.
+priv fn drum_voices(notes: [Placed], beats: [Beat]) -> (Vec<Chord>, Vec<Chord>) {
+    let upper: Vec<Chord> = []
+    let lower: Vec<Chord> = []
+    for n in notes {
+        let b = beats[beat_at(beats, n.start)]
+        let end = b.at + b.length
+        if drum(n.pitch).foot { strike(mut lower, n, end) } else { strike(mut upper, n, end) }
+    }
+    (move upper, move lower)
+}
+
+priv fn strike(mut voice: Vec<Chord>, n: Placed, end: u64) {
+    if !voice.is_empty() {
+        let last = voice.len() - 1
+        if voice[last].start == n.start {
+            voice[last].notes.push(n)
+            return
+        }
+        voice[last].end = std.num.min(voice[last].end, n.start)
+    }
+    voice.push(Chord { start: n.start, end, notes: [n] })
+}

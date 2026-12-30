@@ -1,0 +1,556 @@
+namespace amp
+
+priv const RATE: f32 = 48_000.0
+
+/// An amplifier at `rate` with some parameters set before any audio.
+priv fn device(rate: f32, settings: [(u64, f64)]) -> Amp {
+    let a = Amp.new(rate) ?? panic_amp()
+    for s in settings { assert a.set(s.0.to_u32(), s.1) }
+    a
+}
+priv fn panic_amp() -> Amp {
+    assert false
+    panic_amp()
+}
+
+/// Runs `left` and `right` through an amplifier in blocks of `block`.
+priv fn play(mut a: Amp, mut left: [f32], mut right: [f32], block: u64) {
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        a.process(mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+}
+
+/// What comes out on the left for the same input on both channels.
+priv fn through(mut a: Amp, input: [f32]) -> Vec<f32> {
+    let left = input.to_vec()
+    let right = input.to_vec()
+    play(mut a, mut left, mut right, 512)
+    left
+}
+
+/// Plucked strings by the method of Karplus and Strong: single notes, a fifth and a chord, half a second each. `scale`
+/// moves the pitch, 0.5 for a bass. The peak is -8 dBFS, as from a guitar plugged into an interface.
+priv fn strings(rate: f64, scale: f64) -> Vec<f32> {
+    let half = (0.5 * rate).to_u64()
+    let out: Vec<f32> = Vec.filled(8 * half, 0.0)
+    let state: u64 = 7
+    let notes: Vec<(u64, f64)> = [
+        (0, 82.4), (1, 110.0), (2, 146.8), (3, 220.0), (4, 110.0), (4, 164.8), (5, 329.6),
+        (6, 98.0), (6, 123.5), (6, 146.8), (6, 196.0),
+    ]
+    for note in notes {
+        let size = (rate / (note.1 * scale)).to_u64()
+        let ring: Vec<f32> = Vec.with_capacity(size)
+        let dull: f32 = 0.0
+        for _ in 0..size {
+            dull += 0.35 * (audio.rng_bipolar(mut state) - dull)
+            ring.push(dull)
+        }
+        let length = if note.0 == 6 { 2 * half } else { half }
+        for i in 0..length {
+            let at = i % size
+            let x = ring[at]
+            ring[at] = 0.498 * (x + ring[(at + 1) % size])
+            out[note.0 * half + i] += x
+        }
+    }
+    let top = peak(out)
+    for x in mut out { x *= 0.4 / top }
+    out
+}
+
+priv fn peak(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    // A NaN fails the comparison and so ends up as the peak.
+    for x in xs { if !(x.abs() <= most) { most = x.abs() } }
+    most
+}
+
+priv fn loudness(xs: [f32]) -> f64 {
+    let both: Vec<f32> = Vec.with_capacity(2 * xs.len())
+    for x in xs {
+        both.push(x)
+        both.push(x)
+    }
+    audio.measure_lufs(both, 48_000).integrated_lufs.to_f64()
+}
+
+
+priv const TAU: f64 = 6.283185307179586
+
+priv fn silence(frames: u64) -> Vec<f32> { Vec.filled(frames, 0.0) }
+
+priv fn noise(frames: u64, level: f32, seed: u64) -> Vec<f32> {
+    let state = seed
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames { xs.push(level * audio.rng_bipolar(mut state)) }
+    xs
+}
+
+priv fn sine(frames: u64, hz: f64, level: f64, rate: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames { xs.push((level * std.f64.sin(TAU * hz * i.to_f64() / rate)).to_f32()) }
+    xs
+}
+
+priv fn db(gain: f64) -> f64 { 20.0 * std.f64.log10(gain) }
+
+/// The height of the sine at `hz` in `xs`, which holds whole periods of it.
+priv fn height(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..xs.len() {
+        let (s, c) = std.f64.sin_cos(TAU * hz * i.to_f64() / rate)
+        re += xs[i].to_f64() * c
+        im += xs[i].to_f64() * s
+    }
+    std.f64.hypot(re, im) * 2.0 / xs.len().to_f64()
+}
+
+/// Second to fifth harmonic of 200 Hz at -10 dBFS against the first, in dB, without a cabinet.
+priv fn harmonics(which: u32, gain: f64) -> Vec<f64> {
+    let a = device(RATE, [(CHARACTER, which.to_f64()), (GAIN, gain), (CABINET, 0.0)])
+    let y = through(mut a, sine(12_000, 200.0, 0.316, 48_000.0))
+    let first = height(y[9600..], 200.0, 48_000.0)
+    let out: Vec<f64> = []
+    for i in 2..6u64 { out.push(db(height(y[9600..], 200.0 * i.to_f64(), 48_000.0) / first)) }
+    out
+}
+
+/// Everything that is not a harmonic of a full-level 5 kHz sine at the highest gain, against that sine, in dB.
+priv fn aliases(which: u32, rate: f64, cabinet: f64) -> f64 {
+    let a = device(rate.to_f32(), [(CHARACTER, which.to_f64()), (GAIN, 100.0), (CABINET, cabinet)])
+    let settle = (0.3 * rate).to_u64()
+    let y = through(mut a, sine(settle + (0.05 * rate).to_u64(), 5000.0, 1.0, rate))
+    let xs = y[settle..]
+    let mean: f64 = 0.0
+    for x in xs { mean += x.to_f64() / xs.len().to_f64() }
+    let rest: f64 = 0.0
+    for x in xs { rest += (x.to_f64() - mean) * (x.to_f64() - mean) / xs.len().to_f64() }
+    let first = height(xs, 5000.0, rate)
+    let hz: f64 = 5000.0
+    while hz < rate / 2.0 {
+        let h = height(xs, hz, rate)
+        rest -= h * h / 2.0
+        hz += 5000.0
+    }
+    10.0 * std.f64.log10(std.num.max(rest, 1.0e-30) * 2.0 / (first * first))
+}
+
+/// The tone at the difference of 220 and 330 Hz against the one at 220 Hz, in dB.
+priv fn difference(which: u32, gain: f64) -> f64 {
+    let a = device(RATE, [(CHARACTER, which.to_f64()), (GAIN, gain), (CABINET, 0.0)])
+    let xs = sine(19_200, 220.0, 0.2, 48_000.0)
+    let ys = sine(19_200, 330.0, 0.2, 48_000.0)
+    for i in 0..xs.len() { xs[i] += ys[i] }
+    let y = through(mut a, xs)
+    db(height(y[9600..], 110.0, 48_000.0) / height(y[9600..], 220.0, 48_000.0))
+}
+
+/// The response of a cabinet at some frequencies, in dB, without its evening of loudness.
+priv fn cabinet_response(cabinet: u32, edge: f64) -> Vec<f64> {
+    let c = new_cone(48_000.0)
+    let f = cabinet_filters(cabinet, edge, 48_000.0)
+    let e = echoes(cabinet, 48_000.0)
+    let ys: Vec<f32> = []
+    for i in 0..9600u64 {
+        let (y, _) = cone_step(mut c, f, e, i % c.left.len(), if i == 0 { 1.0 } else { 0.0 }, 0.0)
+        ys.push(y)
+    }
+    let out: Vec<f64> = []
+    for hz in [40.0f64, 100.0, 200.0, 400.0, 800.0, 1600.0, 2500.0, 4000.0, 6000.0, 10_000.0] {
+        out.push(db(height(ys, hz, 48_000.0) * 4800.0))
+    }
+    out
+}
+
+/// Whether each value is within `most` of the one wanted.
+priv fn near(got: Vec<f64>, want: [f64], most: f64) -> bool {
+    for i in 0..want.len() { if !((got[i] - want[i]).abs() <= most) { return false } }
+    got.len() == want.len()
+}
+
+/// Settings that make a character do a lot.
+priv fn lively(which: u32) -> Vec<(u64, f64)> { [(CHARACTER, which.to_f64()), (GAIN, 80.0), (TREBLE, 70.0), (SAG, 80.0), (GATE, 1.0)] }
+
+test "the parameters keep their numbers" {
+    let parts: Vec<str> = []
+    for p in params() {
+        assert p.min < p.max && p.default >= p.min && p.default <= p.max
+        parts.push(if p.unit.is_empty() { p.name.clone() } else { "${p.name} ${p.unit}" })
+    }
+    assert std.text.join(parts, ", ") == "Character, Input dB, Gate, Gate level dB, Gain %, Bass %, Middle %, Treble %, Sag %, Cabinet, Microphone %, Output dB"
+    assert parts.len() == PARAMS
+    assert param(PARAMS.to_u32()) is .None
+    let list = params()
+    assert list[CHARACTER].max == CHARACTERS.len().to_f64() - 1.0
+    assert list[CABINET].max == CABINETS.len().to_f64() - 1.0
+}
+
+test "rates outside 8000 to 192000 are refused" {
+    for rate in [0.0f32, 7999.0, 192_001.0, std.f32.NAN, std.f32.INFINITY, -48_000.0] { assert Amp.new(rate) is .None }
+    for rate in [8000.0f32, 192_000.0] {
+        for c in 0..5u32 {
+            let a = device(rate, lively(c))
+            assert a.latency() == 0
+            let y = through(mut a, noise(3000, 0.5, 1))
+            assert peak(y) > 0.01 && peak(y) < 4.0
+        }
+    }
+}
+
+test "a refused setting changes nothing" {
+    let input = noise(2000, 0.5, 5)
+    let touched = device(RATE, lively(CRUNCH))
+    let plain = device(RATE, lively(CRUNCH))
+    let list = params()
+    for i in 0..list.len() {
+        let p = list[i]
+        for x in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, p.min - 0.001, p.max + 0.001] { assert !touched.set(i.to_u32(), x) }
+        if p.whole { assert !touched.set(i.to_u32(), 0.5) }
+    }
+    assert !touched.set(PARAMS.to_u32(), 0.0)
+    assert !touched.set(std.u32.MAX, 0.0)
+    assert through(mut touched, input) == through(mut plain, input)
+}
+
+test "blocks that differ in length or are too long are left alone" {
+    let a = device(RATE, [])
+    let long = noise(MAX_BLOCK + 1, 0.5, 3)
+    let l = long.clone()
+    let r = long.clone()
+    a.process(mut l, mut r)
+    a.process(mut l[0..10], mut r[0..9])
+    a.process(mut l[0..0], mut r[0..0])
+    assert l == long && r == long
+    a.process(mut l[0..MAX_BLOCK], mut r[0..MAX_BLOCK])
+    assert l != long
+}
+
+/// Noise, a change of every parameter, changes back before the first glides and crossfade have ended, silence.
+priv fn journey(which: u32, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let a = device(RATE, lively(which))
+    let left = noise(6000, 0.7, 11)
+    let right = noise(6000, 0.4, 12)
+    for i in 4500..6000u64 {
+        left[i] = 0.0
+        right[i] = 0.0
+    }
+    play(mut a, mut left[0..1500], mut right[0..1500], block)
+    let list = params()
+    for i in 0..PARAMS { assert a.set(i.to_u32(), if list[i].whole { 1.0 } else { 0.7 * list[i].min + 0.3 * list[i].max }) }
+    play(mut a, mut left[1500..2000], mut right[1500..2000], block)
+    for i in 0..PARAMS { assert a.set(i.to_u32(), list[i].default) }
+    play(mut a, mut left[2000..6000], mut right[2000..6000], block)
+    (left, right)
+}
+
+test "the result does not depend on the block size" {
+    for c in 0..5u32 {
+        let (left, right) = journey(c, 4096)
+        assert left != right
+        for block in [1u64, 37, 128] {
+            let (l, r) = journey(c, block)
+            assert l == left && r == right
+        }
+    }
+}
+
+/// Traps if anything in it allocates.
+@budget(max_heap_allocs: 0)
+priv fn work_without_heap(mut a: Amp, list: [Param], mut left: [f32], mut right: [f32]) {
+    for round in 0..3u64 {
+        for i in 0..list.len() {
+            let p = list[i]
+            assert a.set(i.to_u32(), if round == 0 { p.min } else if round == 1 { p.max } else { p.default })
+            a.process(mut left, mut right)
+        }
+        a.reset()
+    }
+}
+
+test "set, process and reset allocate nothing" {
+    let a = device(RATE, [])
+    let left = noise(500, 0.9, 1)
+    let right = noise(500, 0.9, 2)
+    let list = params()
+    let before = std.perf.heap_allocs()
+    work_without_heap(mut a, list, mut left, mut right)
+    assert std.perf.heap_allocs() == before
+}
+
+test "reset makes an amplifier like new, with its settings" {
+    let input = noise(3000, 0.7, 9)
+    for c in 0..5u32 {
+        let used = device(RATE, [])
+        let _ = through(mut used, input)
+        for s in lively(c) { assert used.set(s.0.to_u32(), s.1) }
+        // Leave glides and the crossfade unfinished.
+        let _ = through(mut used, input[0..100])
+        used.reset()
+        let fresh = device(RATE, lively(c))
+        assert through(mut used, input) == through(mut fresh, input)
+    }
+}
+
+test "NaN and infinity in the input count as silence and leave no trace" {
+    for c in 0..5u32 {
+        let poisoned = noise(2500, 0.5, 31)
+        let holes = poisoned.clone()
+        let bad = [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY]
+        for i in 0..200u64 {
+            poisoned[1000 + 3 * i] = bad[i % 3]
+            holes[1000 + 3 * i] = 0.0
+        }
+        let a = device(RATE, lively(c))
+        let b = device(RATE, lively(c))
+        let y = through(mut a, poisoned)
+        assert y == through(mut b, holes)
+        assert peak(y) < 4.0
+    }
+}
+
+test "the largest finite input stays bounded" {
+    for c in 0..5u32 {
+        for alternating in [true, false] {
+            let a = device(RATE, lively(c))
+            let xs = silence(4000)
+            for i in 0..2000u64 { xs[i] = if alternating && i % 2 == 1 { -std.f32.MAX } else { std.f32.MAX } }
+            assert peak(through(mut a, xs)) < 8.0
+        }
+    }
+}
+
+test "long random movement stays bounded and ends in silence" (seed: u64) {
+    let rate: f32 = [8000.0f32, 44_100.0, 48_000.0, 192_000.0][seed % 4]
+    let a = device(rate, [])
+    let list = params()
+    let state = seed * 7919 + 1
+    let most: f32 = 0.0
+    for round in 0..150u64 {
+        for _ in 0..3 {
+            let i = (audio.rng_u01(mut state) * 11.0).to_u64()
+            let p = list[i]
+            let t = audio.rng_u01(mut state).to_f64()
+            // Half of the values are extremes.
+            let x = if t < 0.25 { p.min } else if t > 0.75 { p.max } else { p.min + (2.0 * t - 0.5) * (p.max - p.min) }
+            assert a.set(i.to_u32(), if p.whole { std.f64.round(x) } else { x })
+        }
+        let n = 1 + (audio.rng_u01(mut state) * 200.0).to_u64()
+        let left = if round % 5 == 4 { silence(n) } else { noise(n, 1.0, state) }
+        let right = silence(n)
+        for i in 0..n { right[i] = if (i / 40 + round) % 2 == 0 { 1.0 } else { -1.0 } }
+        play(mut a, mut left, mut right, n)
+        most = std.num.max(most, std.num.max(peak(left), peak(right)))
+    }
+    // The clean amplifier turned down has 19 dB more level after its bends than it needs at full gain.
+    assert most > 0.05 && most < 30.0
+    // Exact zeros after three seconds, never denormal numbers: the slowest tone control falls by 180 dB a second.
+    let _ = through(mut a, silence(3 * rate.to_u64()))
+    for x in through(mut a, silence(2000)) { assert x == 0.0 }
+}
+
+test "silence stays silence, with the gate on or off" {
+    for c in 0..5u32 { for gate in [0.0f64, 1.0] {
+        let a = device(RATE, [(CHARACTER, c.to_f64()), (GAIN, 100.0), (INPUT, 24.0), (GATE, gate)])
+        for x in through(mut a, silence(2000)) { assert x == 0.0 }
+    } }
+}
+
+/// The peak of high gain with the gate at -50 dB, once it has settled.
+priv fn run(gate: f64, input: [f32]) -> f32 {
+    let a = device(RATE, [(CHARACTER, HIGH_GAIN.to_f64()), (GATE, gate), (GATE_LEVEL, -50.0)])
+    peak(through(mut a, input)[12_000..])
+}
+
+test "the gate closes under its level and opens above it" {
+    let quiet = noise(24_000, 0.001, 4)
+    assert run(0.0, quiet) > 0.02
+    assert run(1.0, quiet) == 0.0
+    let loud = noise(24_000, 0.1, 4)
+    assert run(1.0, loud) == run(0.0, loud)
+}
+
+/// The sharpest corner: the largest second difference.
+priv fn sharpest(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 2..xs.len() { most = std.num.max(most, (xs[i] - 2.0 * xs[i - 1] + xs[i - 2]).abs()) }
+    most
+}
+
+/// How much sharper the sharpest corner is around a change of settings than while the settings rest, before or after
+/// it, against the level. The straight lines of a crossfade leave less than 0.002, and 48 dB in
+/// 20 ms less than 0.006 (the limit in `fx/`); a jump leaves its height.
+priv fn click(before: [(u64, f64)], after: [(u64, f64)]) -> f32 {
+    let a = device(RATE, before)
+    let left = sine(16_000, 110.0, 0.1, 48_000.0)
+    let right = left.clone()
+    play(mut a, mut left[0..8000], mut right[0..8000], 128)
+    for s in after { assert a.set(s.0.to_u32(), s.1) }
+    play(mut a, mut left[8000..], mut right[8000..], 128)
+    let rest = std.num.max(sharpest(left[5000..7900]), sharpest(left[12_500..]))
+    (sharpest(left[7990..11_000]) - rest) / std.num.max(peak(left[5000..7900]), peak(left[12_500..]))
+}
+test "changing the character or the cabinet makes no click" {
+    for from in 0..5u64 { for step in 1..5u64 {
+        assert click([(CHARACTER, from.to_f64())], [(CHARACTER, ((from + step) % 5).to_f64())]) < 0.002
+    } }
+    for from in 0..4u64 { for step in 1..4u64 {
+        assert click([(CHARACTER, 0.0), (CABINET, from.to_f64())], [(CABINET, ((from + step) % 4).to_f64())]) < 0.002
+    } }
+}
+
+test "a control that jumps across its range makes no click" {
+    let list = params()
+    for i in 0..PARAMS {
+        let p = list[i]
+        if p.whole { continue }
+        for up in [true, false] {
+            let ends = if up { (p.min, p.max) } else { (p.max, p.min) }
+            assert click([(CHARACTER, 1.0), (i, ends.0)], [(i, ends.1)]) < 0.006
+        }
+    }
+}
+
+test "harmonics of a 200 Hz sine at five gains" {
+    // Second to fifth against the first, in dB. Rows: gain 0, 25, 50, 75, 100 % for each character in turn.
+    let table: [[f64; 4]; 25] = [
+        [-52.1, -54.7, -94.9, -101.3]
+        [-52.5, -42.5, -83.7, -79.6]
+        [-48.0, -30.7, -73.1, -56.7]
+        [-44.3, -21.5, -59.3, -38.2]
+        [-50.4, -16.8, -54.0, -27.9]
+        [-33.3, -25.1, -49.5, -46.2]
+        [-32.2, -17.2, -40.6, -30.2]
+        [-37.9, -13.7, -41.6, -23.0]
+        [-33.9, -12.9, -35.4, -21.2]
+        [-32.7, -13.0, -33.8, -21.4]
+        [-32.7, -19.1, -39.9, -33.7]
+        [-34.4, -13.5, -36.3, -22.2]
+        [-36.8, -11.5, -37.2, -17.9]
+        [-45.1, -10.9, -44.8, -16.3]
+        [-52.8, -10.8, -51.7, -15.9]
+        [-28.1, -12.3, -29.7, -19.6]
+        [-27.7, -11.5, -28.3, -17.6]
+        [-28.9, -11.4, -29.1, -16.9]
+        [-31.4, -11.4, -31.4, -16.7]
+        [-35.3, -11.4, -35.2, -16.6]
+        [-36.4, -43.7, -68.8, -83.0]
+        [-36.3, -30.1, -54.5, -55.6]
+        [-38.9, -19.0, -45.5, -33.0]
+        [-33.3, -13.4, -34.6, -21.1]
+        [-28.7, -11.6, -28.7, -16.7]
+    ]
+    for i in 0..25u64 {
+        let want = table[i]
+        let got = harmonics((i / 5).to_u32(), 25.0 * (i % 5).to_f64())
+        for k in 0..4u64 {
+            // Below -60 dB only the order of size matters.
+            assert (got[k] - want[k]).abs() < (if want[k] > -60.0 { 1.0 } else { 6.0 })
+        }
+    }
+}
+
+test "aliases of a full-level 5 kHz sine at the highest gain stay 60 dB below it" (seed: u64) {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] { for cabinet in [0.0f64, 2.0] {
+        assert aliases((seed % 5).to_u32(), rate, cabinet) < -60.0
+    } }
+}
+
+/// The circuit's own response at `hz`, in dB.
+priv fn circuit_response(c: ([f64; 4], [f64; 4]), hz: f64) -> f64 {
+    let w = TAU * hz
+    db(size_at(c.0, w) / size_at(c.1, w))
+}
+priv fn size_at(p: [f64; 4], w: f64) -> f64 { std.f64.hypot(p[0] - p[2] * w * w, p[1] * w - p[3] * w * w * w) }
+
+test "the tone controls follow the formula at nine settings" {
+    let rate: f64 = 384_000.0
+    for s in [(0.0f64, 0.0f64, 0.0f64), (1.0, 1.0, 1.0), (0.5, 0.5, 0.5), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (0.2, 0.8, 0.4), (0.8, 0.3, 0.9)] {
+        for parts in [SCOOPED, FORWARD, DEEP] {
+            let circuit = tone_circuit(parts, bass_track(s.0), s.1, s.2)
+            let c = digital(circuit, rate)
+            let wide: [simd<f64, 2>; 7] = [std.simd.f64x2.splat(0.0); 7]
+            for i in 0..7u64 { wide[i] = std.simd.f64x2.splat(c[i]) }
+            for hz in [40.0f64, 100.0, 300.0, 1000.0, 3000.0, 10_000.0, 20_000.0] {
+                // A sine, once the filter has settled: 0.1 s holds whole periods of every frequency.
+                let z: [simd<f64, 2>; 3] = [std.simd.f64x2.splat(0.0); 3]
+                let ys: Vec<f32> = Vec.with_capacity(38_400)
+                for i in 0..76_800u64 {
+                    let y = tone_step(wide, mut z, std.simd.f64x2.splat(std.f64.sin(TAU * hz * i.to_f64() / rate)))
+                    if i >= 38_400 { ys.push(std.simd.f64x2.lane(y, 0).to_f32()) }
+                }
+                assert (db(height(ys, hz, rate)) - circuit_response(circuit, hz)).abs() < 0.5
+            }
+        }
+    }
+}
+
+test "the formula agrees with the circuit solved by hand" {
+    // With middle and treble at 0 and the bass at 0, only R4, C2 and C3 matter at low frequencies: the output is at the
+    // junction of C2 and the bass pot, which is grounded through the middle pot's full track R3.
+    let p = SCOOPED
+    let hz: f64 = 20.0
+    let w = TAU * hz
+    let (num, den) = tone_circuit(p, 0.0, 1.0, 0.0)
+    // Middle at 1: C2 and C3 both end at the top of R3, so R4 in series with C2 + C3 and then R3.
+    let both = p.c2 + p.c3
+    let want = w * both * p.r3 / std.f64.hypot(1.0, w * both * (p.r3 + p.r4))
+    assert (circuit_response((num, den), hz) - db(want)).abs() < 0.1
+}
+
+test "each cabinet has its own response, and it gets darker towards the edge" {
+    // In dB at 40, 100, 200, 400, 800, 1600, 2500, 4000, 6000 and 10,000 Hz: middle of the speaker, then its edge.
+    assert near(cabinet_response(1, 0.0), [-20.9, -3.2, -0.3, -5.8, -0.8, 2.4, 5.0, 3.0, -2.9, -27.8], 0.5)
+    assert near(cabinet_response(1, 1.0), [-20.9, -3.0, 0.5, -3.4, 0.3, 1.8, 1.3, -10.4, -24.2, -50.0], 0.5)
+    assert near(cabinet_response(2, 0.0), [-14.8, 0.8, -1.0, -8.5, 1.0, 2.8, 5.9, 1.9, -7.8, -28.1], 0.5)
+    assert near(cabinet_response(2, 1.0), [-14.8, 1.0, -0.2, -6.1, 2.0, 1.5, -0.6, -14.0, -29.5, -49.9], 0.5)
+    assert near(cabinet_response(3, 0.0), [-8.4, 1.2, -4.4, -1.2, -2.1, 1.2, 3.7, 1.7, -11.9, -35.2], 0.5)
+    assert near(cabinet_response(3, 1.0), [-8.3, 1.4, -3.6, 1.1, -1.3, -1.5, -4.6, -16.6, -33.6, -56.8], 0.5)
+}
+
+test "two notes at once keep their difference tone in bounds" {
+    // The tone at 110 Hz against 220 Hz when 220 and 330 Hz play together, gain 50 %.
+    let most = [-25.0f64, -12.0, -10.0, -12.0, -16.0]
+    for c in 0..5u32 { assert difference(c, 50.0) < most[c.to_u64()] }
+}
+
+test "gain, character and cabinet keep the loudness within 3 dB" (seed: u64) {
+    // One character per seed.
+    let which = seed % 5
+    let input = strings(48_000.0, if which == BASS_AMP.to_u64() { 0.5 } else { 1.0 })
+    for s in [(0.0f64, 2.0f64), (35.0, 2.0), (65.0, 2.0), (100.0, 2.0), (50.0, 0.0), (50.0, 1.0), (50.0, 3.0)] {
+        let a = device(RATE, [(CHARACTER, which.to_f64()), (GAIN, s.0), (CABINET, s.1)])
+        assert (loudness(through(mut a, input)) + 18.0).abs() < 1.5
+    }
+}
+
+/// A loud tone, 0.6 s of rest, the tone again: how much louder the start of each is than the end of the first, in dB.
+priv fn fall(sag: f64) -> (f64, f64) {
+    let a = device(RATE, [(CHARACTER, 1.0), (GAIN, 100.0), (CABINET, 0.0), (SAG, sag)])
+    let xs = sine(62_400, 1000.0, 0.5, 48_000.0)
+    for i in 16_800..45_600u64 { xs[i] = 0.0 }
+    let y = through(mut a, xs)
+    let steady = height(y[14_400..16_800], 1000.0, 48_000.0)
+    (db(height(y[96..240], 1000.0, 48_000.0) / steady), db(height(y[45_696..45_840], 1000.0, 48_000.0) / steady))
+}
+
+test "the output stage gives way under load and comes back" {
+    let none = fall(0.0)
+    let full = fall(100.0)
+    assert full.0 - none.0 > 1.0 && full.0 - none.0 < 3.5
+    assert (full.1 - none.1 - (full.0 - none.0)).abs() < 0.3
+}
+
+test "every sound is a valid list of settings at a usual level" {
+    for i in 0..SOUNDS.len() {
+        let s = SOUNDS[i]
+        let a = device(RATE, [])
+        for k in 0..PARAMS { assert a.set(k.to_u32(), s.values[k]) }
+        let y = through(mut a, strings(48_000.0, if s.values[CHARACTER] == 4.0 { 0.5 } else { 1.0 })[0..48_000])
+        assert peak(y) > 0.1 && peak(y) < 1.0
+    }
+}
