@@ -262,3 +262,17 @@ test "only the levels of a room can move, because its other settings make it ane
         assert s.control_range(Control { track, target: id, param }).is_some() == moves
     }
 }
+
+test "a drum bus and the automation of its boom come back with a saved file and leave with undo" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.DRUM_BUS, 99) ?? 0
+    let boom = Control { track: 1, target: id, param: catalog.DB_BOOM }
+    assert s.set_device_param(id, catalog.DB_NOTE, 38.0) && s.add_point(boom, 0.0, 0.0) && s.add_point(boom, 4.0, 80.0)
+    assert !s.set_device_param(id, catalog.DB_OUTPUT + 1, 0.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 32 && d.params.len() == 11 && d.params[5] == 38.0
+    assert copy.lane(boom) is .Some(l) && l.points.len() == 2
+    assert s.undo() && s.undo() && s.undo() && s.undo() && s.device(id).is_none() && s.lane(boom).is_none()
+}

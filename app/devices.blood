@@ -138,10 +138,13 @@ pub enum DeviceMsg {
     Nudge { index: u32, up: bool, fine: bool }
     Follow { track: u32 }
     KeyBefore { before: bool }
+    /// Gives Boom the key of the song.
+    TuneBoom
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
 pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .TuneBoom { m.tune_boom(); return }
     let .Some(d) = m.dock else { return }
     match msg {
         .Add { kind } => {
@@ -166,6 +169,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
                 m.notice = "A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}. Remove one first."
             }
         }
+        .TuneBoom => ()
         .Pick { id } => m.pick_device(id)
         .Step { down } => {
             let chain = m.chain(d.track)
@@ -355,6 +359,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
+        else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
@@ -662,6 +667,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {

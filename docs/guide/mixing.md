@@ -170,7 +170,7 @@ Only the one you hear is saved with the song. Before you close the page, switch 
 
 Play the song and open an effect. The line above its controls shows what it does to the sound:
 
-- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ or **Duck to the
+- **Turns down** shows how much a compressor, limiter, gate, de-esser, multiband compressor, dynamic EQ, **Drum bus** or **Duck to the
   beat** lowers the sound now. The mark, and the number after **most**, show the most of the last three seconds.
 - **In** and **Out** are the levels before and after the effect. After three seconds you also read how much louder or
   quieter the effect makes the sound.
@@ -212,6 +212,7 @@ In a narrow window some of the numbers are left out.
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
+| **Drum bus** | Make drums hit harder with one effect. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -279,6 +280,22 @@ A **Vocoder** gives a synth or any other sound the shape of a voice, so that the
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Make drums hit
+
+Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
+**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
+
+- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
+  middles and highs only and leaves the kick alone.
+- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
+- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
+  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
+- **Damp** takes off the highs. All the way right it is off.
+- **Squeeze** evens out loud and quiet hits.
+
+**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
+level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
 
 ## Play through an amp
 

@@ -59,8 +59,10 @@ pub const SHIFTER: u32 = catalog.SHIFTER
 pub const TREMOLO: u32 = catalog.TREMOLO
 /// Rotating speaker cabinet with independent horn and drum rotors.
 pub const ROTARY: u32 = catalog.ROTARY
+/// Compressor, drive, sharper beginnings and a tuned low ring for drums.
+pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 /// Every kind, in menu order.
-pub const KINDS: [u32; 26] = catalog.EFFECTS
+pub const KINDS: [u32; 27] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -104,6 +106,7 @@ priv enum Unit {
     Shifter(Shifter)
     Tremolo(Tremolo)
     Rotary(Rotary)
+    DrumBus(DrumBus)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -163,6 +166,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.SHIFTER => .Shifter(new_shifter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
+        catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -301,6 +305,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
+        }
+        .DrumBus(u) => {
+            drum_bus_set(mut u, i, value, snap)
+            d.unit = .DrumBus(move u)
         }
     }
     true
@@ -479,6 +487,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             rotary_process(mut u, mut left, mut right)
             d.unit = .Rotary(move u)
         }
+        .DrumBus(u) => {
+            drum_bus_process(mut u, mut left, mut right)
+            d.unit = .DrumBus(move u)
+        }
     }
 }
 
@@ -617,6 +629,10 @@ pub fn Device.reset(mut d: Device) {
             rotary_reset(mut u)
             d.unit = .Rotary(move u)
         }
+        .DrumBus(u) => {
+            drum_bus_reset(mut u)
+            d.unit = .DrumBus(move u)
+        }
     }
 }
 
@@ -646,6 +662,7 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .DrumBus(u) => drum_bus_reduction(u)
         _ => 0.0
     }
 }

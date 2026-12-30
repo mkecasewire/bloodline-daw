@@ -114,6 +114,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.AMP => [(amp.CHARACTER, amp.CRUNCH.to_f64()), (amp.GAIN, 70.0), (amp.CABINET, 3.0)]
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
+        catalog.DRUM_BUS => [(0, 1.0), (1, 60.0), (2, 40.0), (3, 50.0), (4, 60.0), (7, 9000.0), (8, 50.0), (9, 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.SPACE => [(SPACE_DECAY, 3.0), (SPACE_SHIMMER, 60.0), (SPACE_LOW_CUT, 20.0), (SPACE_EARLY, 60.0), (SPACE_MOVEMENT, 80.0), (SPACE_MIX, 60.0)]
@@ -163,6 +164,7 @@ test "the kinds and their parameters keep their numbers" {
         "24 Space: Decay s, Size %, Pre-delay ms, Shimmer %, Pitch, Freeze, Tail, Tail length ms, Damp highs %, Mix %, Damp lows %, Low cut Hz, Early sound %, Density %, Movement %, Delay in, Duck %, Add sound",
         "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
+        "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
     assert KINDS.len() == want.len()
@@ -350,7 +352,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -504,6 +506,8 @@ priv fn bound(kind: u32) -> f32 {
         // 1 / (1 - 0.95), and a little more where the split of the phases ends.
         catalog.SHIFTER => 40.0
         catalog.TREMOLO => 4.0
+        // +12 dB output on top of hit, squeeze and boom.
+        catalog.DRUM_BUS => 30.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -526,6 +530,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.STEREO_TOOL => 0.5
         catalog.SHIFTER => 0.8 + values[catalog.SHIFT_DELAY] / 1000.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.SHIFT_FEEDBACK] / 100.0)))
         catalog.TREMOLO => 0.1
+        // The ring falls by 60 dB in its decay.
+        catalog.DRUM_BUS => 0.5 + 2.0 * values[catalog.DB_DECAY.to_u64()]
         _ => 0.01
     }
 }
@@ -598,6 +604,7 @@ test "long random movement stays bounded: transient shaper" (seed: u64) { wander
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
+test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BUS, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {
