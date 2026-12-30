@@ -105,6 +105,14 @@ pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
     e.read_launches(mut out).to_u32()
 }
 
+/// Starts or ends a note played by hand; see `Engine.play_live`.
+@export("bl_live")
+pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.play_live(track, key, velocity, on)
+}
+
 /// Renders the next block; returns the frames written.
 @export("bl_render")
 pub fn bl_render(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {
