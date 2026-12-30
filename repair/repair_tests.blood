@@ -361,3 +361,50 @@ test "a clean continuous chord is not learned as noise" {
     tone(mut s.left, 48000, 277.0, 0.2)
     assert s.denoise(.None, .{}).left == s.left
 }
+
+test "hiss that grows a little or swings slowly is still reduced" {
+    let quiet = Option.Some(Span { start: 0, end: 48000 })
+    // Rise after the first second in dB, and the least reduction with a selection and without.
+    let cases: Vec<(f64, f64, f64)> = [(2.0, 13.0, 12.0), (3.0, 11.5, 10.5), (4.0, 9.5, 8.5)]
+    for (rise, chosen, automatic) in cases {
+        let s = blank(48000, 144000)
+        hiss(mut s.left, 5, 0.02)
+        for i in 48000..144000u64 { s.left[i] *= std.f64.pow(10.0, rise / 20.0).to_f32() }
+        for (selection, least) in [(quiet, chosen), (.None, automatic)] {
+            let out = s.denoise(selection, .{})
+            let fall = 20.0 * std.f64.log10(rms(s.left[60000..]) / rms(out.left[60000..]))
+            std.test.assert_eq("rise ${rise}: ${fall} dB", fall > least, true)
+        }
+    }
+    for period in [2.0f64, 5.0, 10.0] {
+        let s = blank(48000, 480000)
+        hiss(mut s.left, 5, 0.02)
+        for i in 0..s.left.len() {
+            let swing = 2.0 * std.f64.sin(std.f64.TAU * i.to_f64() / 48000.0 / period)
+            s.left[i] *= std.f64.pow(10.0, swing / 20.0).to_f32()
+        }
+        let out = s.denoise(.None, .{})
+        let fall = 20.0 * std.f64.log10(rms(s.left) / rms(out.left))
+        std.test.assert_eq("period ${period}: ${fall} dB", fall > 10.5, true)
+    }
+}
+
+test "digital silence beside hum with overtones stays silent" {
+    for rate in [8000u64, 44100] {
+        for step in 0..14u64 {
+            let onset = (13000 + 200 * step) * rate / 8000
+            for flip in [false, true] {
+                let s = blank(rate, 5 * rate)
+                tone(mut s.left[onset..], rate, 50.0, 0.1)
+                tone(mut s.left[onset..], rate, 100.0, 0.05)
+                tone(mut s.left[onset..], rate, 150.0, 0.03)
+                if flip { s.left.reverse() }
+                s.right = s.left.clone()
+                let out = s.dehum(.{})
+                let silent = if flip { out.left[s.left.len() - onset..] } else { out.left[..onset] }
+                std.test.assert_eq("rate ${rate}, onset ${onset}: ${rms(silent)}", rms(silent) == 0.0, true)
+                assert out.right == out.left
+            }
+        }
+    }
+}

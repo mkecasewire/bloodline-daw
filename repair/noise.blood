@@ -109,8 +109,9 @@ priv const REACH: u64 = 16
 
 /// Ephraim and Malah (1984), decision-directed prior SNR, with a Wiener gain.
 /// A gain floor and smoothing across neighbours limit isolated ringing bins. Where the
-/// neighbourhood jumps above the noise, the current frame counts for more, so onsets pass.
-priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut ratios: [f64], mut gain: [f32]) {
+/// neighbourhood jumps above its own recent level, the current frame counts for more, so
+/// onsets pass while hiss that only drifts above the profile does not.
+priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut recent: [f64], mut ratios: [f64], mut gain: [f32]) {
     for k in 0..noise.len() {
         ratios[k] = if noise[k] <= 1.0e-20 { 1.0 } else { (power(left, k) + power(right, k)) / noise[k] }
     }
@@ -127,7 +128,9 @@ priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mu
         }
         let ratio = ratios[k]
         let around = sum / bins.to_f64()
-        let onset = std.f64.clamp(around - 1.75, 0.0, 1.0)
+        let onset = std.f64.clamp(around - recent[k] - 0.75, 0.0, 1.0)
+        // Falls at once but rises slowly, so a burst barely moves it. The profile itself is 1.
+        recent[k] = std.f64.clamp(around, 1.0, recent[k] + 0.05)
         let weight = std.f64.max(0.05, onset)
         // In an onset, chance dips between the bins are part of it.
         let now = std.f64.max(std.f64.max(ratio, onset * around) - 1.0, 0.0)
@@ -171,6 +174,7 @@ pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
     let right = spectrum(if stereo { n } else { 0 })
     let gain = Vec.filled<f32>(hop + 1, 0.0)
     let prior = Vec.filled<f64>(hop + 1, 0.0)
+    let recent = Vec.filled<f64>(hop + 1, 1.0)
     let ratios = prior.clone()
     let out = Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
     let mix = std.f32.min(edit.amount, 1.0)
@@ -184,7 +188,7 @@ pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
             let start = centre + skip - hop
             analyse(mut left, s.left[start..], window, skip)
             if stereo { analyse(mut right, s.right[start..], window, skip) }
-            mask(left, right, noise, mut prior, mut ratios, mut gain)
+            mask(left, right, noise, mut prior, mut recent, mut ratios, mut gain)
             synthesise(mut left, mut out.left[start..], window, gain, mix, skip)
             if stereo { synthesise(mut right, mut out.right[start..], window, gain, mix, skip) }
             centre += hop

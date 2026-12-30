@@ -157,6 +157,21 @@ priv fn cut_hum(s: Sample, mut out: Sample, at: u64, window: [f64], previous: u6
     }
 }
 
+/// Digital silence stays silent. A zero run over a millisecond is no zero crossing of hum.
+priv fn keep_silence(s: Sample, mut out: Sample) {
+    let start: u64 = 0
+    for i in 0..=s.left.len() {
+        if i < s.left.len() && clean(s.left[i]) == 0.0 && (s.right.is_empty() || clean(s.right[i]) == 0.0) { continue }
+        if i - start > s.rate / 1000 {
+            for j in start..i {
+                out.left[j] = 0.0
+                if !out.right.is_empty() { out.right[j] = 0.0 }
+            }
+        }
+        start = i + 1
+    }
+}
+
 /// Tracks mains hum and its first five overtones with at most one second of lookahead.
 pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
     if bypass(s, edit) { return s.clone() }
@@ -179,10 +194,11 @@ pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
         while at < stop {
             let next = std.num.min(last, at + n / 2)
             cut_hum(s, mut out, at, window, previous, next, nominal, std.f32.min(edit.amount, 1.0))
-            if at == last { return out }
+            if at == last { break }
             previous = at
             at = next
         }
     }
+    keep_silence(s, mut out)
     out
 }

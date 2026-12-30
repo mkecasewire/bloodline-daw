@@ -33,12 +33,14 @@ These are offline operations, with no net delay in the result.
   Ephraim and Malah's 1984
   [decision-directed SNR estimate](https://webee.technion.ac.il/Sites/People/IsraelCohen/Publications/icassp04.pdf)
   with Wiener gain, a 0.16 gain floor and mild smoothing across bins. Where a
-  group of bins jumps above the noise, the current frame counts for more, so
-  onsets pass. Both channels share a gain computed from their combined power.
+  group of bins jumps above its own recent level, the current frame counts for
+  more, so onsets pass. Both channels share a gain computed from their combined power.
   Lookahead is one FFT window, the smallest power of two covering 20 ms, at
   least 256 frames. A profile containing music can dull it. With `.None`, a take
   whose quietest block is tonal and less than 10 dB below the whole take is
-  returned as it was: ask for a selection. Changing noise and bursts may remain
+  returned as it was: ask for a selection. Noise louder than the learned stretch
+  is reduced less: steady hiss falls by about 15 dB, but by about 12 dB when it
+  is 3 dB louder and 6 dB when it is 6 dB louder. Noise bursts may remain
   audible. Quiet broadband bursts, such as consonants and hats, lose up to about
   3 dB when they start 10 dB above the hiss and about 0.5 dB at 20 dB.
   An empty or silent selection bypasses filtering.
@@ -49,10 +51,13 @@ These are offline operations, with no net delay in the result.
   Each cut needs a peak above the two neighbouring guard frequencies, and stops
   where the audio holds less energy than the hum. Up to about a second next to a
   point where hum starts or stops may keep part of it.
+  Digital silence longer than a millisecond stays silent.
   Fits overlap by at least half a window, with at most one second of lookahead.
   Takes under half a second pass through. A missing fundamental, rapid drift,
   drift beyond 0.5 Hz, hum in only a small part of the take, or strong bass or
-  frequent kicks can hide hum. Notes within 0.5 Hz of a mains frequency, and
+  frequent kicks can hide hum. If bass hides it in more than three quarters of
+  the take, nothing is cut, not even in the pauses where the hum is heard: pass
+  each pause of half a second or more as its own sample. Notes within 0.5 Hz of a mains frequency, and
   regular kicks with energy there, can be mistaken for it.
 - **Clicks.** Two kinds of click trigger a cubic bridge on both channels: a pair
   of opposed steps above the surrounding slopes, and a sudden bend after which
