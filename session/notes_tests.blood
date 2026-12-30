@@ -15,9 +15,20 @@ priv fn random_notes(mut t: std.Tape) -> Vec<notes.Note> {
 // Eight beats with a note on each, so that every clip in the table below has something in it.
 priv fn scale() -> Vec<notes.Note> { tune([(i.to_f64(), 1.0, 60 + i) for i in 0..8i32]) }
 
-// `put_clip` of `session_tests.blood`, for either kind of clip.
-priv fn put_any(mut s: Session, noted: bool, track: u32, from: f64, to: f64) -> u32 {
-    if !noted { return put_clip(mut s, track, from, to) }
+@derive(Copy)
+priv enum Kind { Audio, Following, Noted }
+
+// `put_clip` of `session_tests.blood`, for any kind of clip. At 60 bpm of its own, a second of audio that follows the
+// tempo is a beat.
+priv fn put_any(mut s: Session, kind: Kind, track: u32, from: f64, to: f64) -> u32 {
+    if !(kind is .Noted) {
+        let bpm = s.project().bpm
+        s.set_bpm(60.0)
+        let id = put_clip(mut s, track, from, to)
+        if kind is .Following { s.set_clip_tempo(id, 60.0) }
+        s.set_bpm(bpm)
+        return id
+    }
     let id = s.add_note_clip(track, "tone", 1000.0 - std.f64.min(1.0, from), 8.0, scale()) ?? 0
     s.trim_start(id, 1000.0)
     s.trim_end(id, 1000.0 + to - from)
@@ -82,9 +93,12 @@ priv fn edits() -> Vec<(str, str, str)> {
     ]
 }
 
-test "every edit treats audio and note clips alike" {
-    // Which clips hold notes. Seconds and beats read the same at 60 bpm; notes do so at any tempo.
-    for (first, second, bpm) in [(false, false, 60.0f64), (true, true, 60.0), (true, true, 90.0), (true, false, 60.0), (false, true, 60.0)] {
+test "every edit treats audio, audio that follows the tempo, and note clips alike" {
+    // Seconds and beats read the same at 60 bpm; notes and audio that follows the tempo do so at any tempo.
+    for (first, second, bpm) in [
+        (Kind.Audio, Kind.Audio, 60.0f64), (.Noted, .Noted, 60.0), (.Noted, .Noted, 90.0), (.Noted, .Audio, 60.0), (.Audio, .Noted, 60.0),
+        (.Following, .Following, 90.0), (.Following, .Noted, 90.0), (.Noted, .Following, 200.0), (.Audio, .Following, 60.0),
+    ] {
         for (name, one, two) in edits() {
             let s = fixture()
             s.set_bpm(bpm)
@@ -211,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":6", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":11", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -237,4 +251,24 @@ test "50,000 notes stay editable within the limits" {
     assert s.copy_clips(ids, 0.0, 1).len() == 2
     let rev = s.revision()
     assert s.add_note_clip(1, "", 90000.0, 1.0, tune([(0.0, 1.0, 60)])).is_none() && s.revision() == rev
+}
+
+test "a take of notes keeps the loop, and lands in one undo step together with the audio" {
+    let s = fixture()
+    s.set_loop_on(true)
+    let before = s.project().to_owned()
+    for (audio, keys) in [(0u32, 0u32), (2, 2), (4, 1), (1, 4), (0, 99)] { assert !s.begin_takes(audio, keys, 0.0) }
+    assert s.begin_takes(0, 1, 4.0) && s.recording().is_none() && !s.undo() && !s.delete_track(1)
+    assert read_words(s, 0.0)[4] == 1.0
+    let played = PlayedNotes { start: 4.0, dur: 4.0, notes: tune([(0.5, 1.0, 60)]) }
+    let made = s.end_takes(0, 0.0, played)
+    assert made.len() == 1 && s.clip_notes(made[0]) is .Some(xs) && xs == played.notes[..]
+    assert s.undo() && s.project() == before
+    let sample = add_sample(mut s, 24000)
+    assert s.begin_takes(2, 1, 4.0) && s.recording() == .Some(2) && read_words(s, 0.0)[4] == 0.0
+    assert s.end_takes(sample, 0.5, played).len() == 2
+    assert s.undo() && s.project() == before
+    // Nothing was played and nothing recorded.
+    assert s.begin_takes(2, 1, 4.0) && s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [] }).is_empty()
+    assert s.project() == before && s.set_bpm(100.0)
 }

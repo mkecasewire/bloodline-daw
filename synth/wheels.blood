@@ -1,0 +1,39 @@
+/// Live pitch controls advance with the existing eight-frame instrument clock.
+namespace synth
+
+// A wheel can move before the first note. While the instrument sounds, interpolate
+// both controls for 10 ms without resetting the vibrato or oscillator phases.
+@derive(Copy)
+struct Wheels {
+    seconds: f64
+    remaining: u64 = 0
+    bend: f64 = 0.0
+    depth: f64 = 0.0
+    target: f64 = 0.0
+    modulation: f64 = 0.0
+    phase: f64 = 0.0
+    offset: f64 = 0.0
+}
+
+fn Wheels.moving(w: Wheels) -> bool { w.remaining != 0 || w.depth != 0.0 }
+
+fn Wheels.set(mut w: Wheels, bend: f64, modulation: f64, playing: bool) {
+    if bend == w.target && modulation == w.modulation { return }
+    w.target = bend
+    w.modulation = modulation
+    w.remaining = if playing { std.f64.ceil(0.01 / w.seconds).to_u64() } else { 1 }
+    if !playing { w.advance() }
+}
+
+fn Wheels.advance(mut w: Wheels) {
+    if w.remaining > 0 {
+        w.bend += (w.target - w.bend) / w.remaining.to_f64()
+        w.depth += (w.modulation - w.depth) / w.remaining.to_f64()
+        w.remaining -= 1
+    }
+    w.offset = 2.0 * w.bend
+    if w.depth != 0.0 {
+        w.offset += 0.5 * w.depth * std.f64.sin(std.f64.TAU * w.phase)
+        w.phase = std.f64.fract(w.phase + 5.0 * w.seconds)
+    }
+}
