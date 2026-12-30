@@ -348,6 +348,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if links is .Some(x) && x.source[t] != NO_ROW && p.tracks[t].layer is .Some(l) {
             let more = layer_rows(l, played[x.source[t]], MAX_NOTES - std.num.min(MAX_NOTES, total))
             total += more.len()
+            last_clip[t] = std.f64.max(last_clip[t], last_clip[x.source[t]])
             let mixed = !rows[t].is_empty()
             rows[t].append_move(move more)
             if mixed { rows[t].sort_by { a, b => a[0].cmp(b[0]) } }
