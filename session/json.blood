@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 17
+priv const VERSION: u64 = 13
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -142,6 +142,9 @@ priv fn valid_id(id: u32) -> bool { id >= 1 && id <= 2147483647 }
 priv fn valid_item_id(id: u32) -> bool { id >= 1 && id < ID_CAP }
 
 priv fn unique(move ids: Vec<u32>) -> bool {
+    // Mostly they are in order already, and sorting thousands takes a good part of the time to load.
+    let rising = for i in 1..ids.len() { if ids[i] <= ids[i - 1] { break false } } else { true }
+    if rising { return true }
     ids.sort()
     for i in 1..ids.len() {
         if ids[i] == ids[i - 1] { return false }
@@ -234,6 +237,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
+        check(takes_fit(c, most), "invalid takes")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
         check(within(c.cross_in, 0.0, MAX_BEATS) && within(c.cross_out, 0.0, MAX_BEATS), "invalid crossfade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?

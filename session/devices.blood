@@ -168,6 +168,34 @@ pub fn Session.set_instrument(mut s: Session, track: u32, kind: u32) -> Option<u
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
 
+/// Gives a track a sampled instrument with these zones, written by `multisample.zone_words`, in place of the instrument it
+/// has. `samples` are its recordings. `.None` as for `set_instrument`, and for zones or samples that are not valid.
+pub fn Session.set_sampled(mut s: Session, track: u32, zones: [f64], samples: [u32]) -> Option<u32> {
+    let .Some(i) = track_index(s.p, track) else { return .None }
+    if s.p.tracks[i].kind != TRACK || !multisample.valid_zones(zones, samples.len()) { return .None }
+    for id in samples { if !(s.sample(id) is .Some(x) && x.complete()) { return .None } }
+    let before = s.p.clone()
+    let d = make_device(mut s.p, catalog.SAMPLED)
+    for x in zones { d.params.push(x) }
+    d.samples = samples.to_vec()
+    let id = d.id
+    s.p.tracks[i].instrument = .Some(d)
+    if finish(mut s, move before) { .Some(id) } else { .None }
+}
+
+/// The zones of a sampled instrument, empty for any other device.
+pub fn Device.zones(d: Device) -> [f64] {
+    d.params[if d.kind == catalog.SAMPLED { catalog.param_count(d.kind).to_u64() } else { d.params.len() }..]
+}
+
+/// The next complete sample, with an id above `after`, that looks like this one in every way kept here. Compare the audio
+/// itself before using it.
+pub fn Session.twin(s: Session, id: u32, after: u32) -> Option<u32> {
+    let .Some(k) = sample_index(s.samples, id) else { return .None }
+    for x in s.samples { if x.id != id && x.id > after && same_look(s.samples[k], x) { return .Some(x.id) } }
+    .None
+}
+
 /// Removes an effect or an instrument. False if there is no such device.
 pub fn Session.remove_device(mut s: Session, id: u32) -> bool {
     if s.device(id).is_none() { return false }
@@ -222,10 +250,13 @@ pub fn Session.set_device_sample(mut s: Session, id: u32, slot: u32, sample: u32
 
 // Checks a device from a file, apart from its id.
 priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
-    check(d.params.len() == catalog.param_count(d.kind).to_u64(), "a device has the wrong number of settings")?
+    let sampled = d.kind == catalog.SAMPLED
+    let count = catalog.param_count(d.kind).to_u64()
+    check(d.params.len() == count || (sampled && d.params.len() > count), "a device has the wrong number of settings")?
     let settings = catalog.params(d.kind)
     for i in 0..settings.len() { check(settings[i].accepts(d.params[i]), "a device setting is out of range")? }
-    check(d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
+    check(sampled || d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
+    check(multisample.valid_zones(d.zones(), if sampled { d.samples.len() } else { 0 }), "a sampled instrument has invalid zones")?
     check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }

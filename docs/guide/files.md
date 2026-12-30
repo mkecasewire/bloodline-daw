@@ -33,6 +33,20 @@ first clip, dragging from the list gives you the whole file again.
 
 See [Bring in a song from Ableton Live](ableton.md), which also says what happens to plugins.
 
+## Use the built-in sounds
+
+Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or **Drum loops**,
+to open it, or type a name or a style, such as "house", above the list.
+
+- Click a sound and press **Play preview** to hear it. With **Auto** on, it plays when you click it.
+- Drag it to a track, below the tracks, to a cell of the clip launcher or onto a sampler or
+  drum pad. Double-click it to place it at the start marker.
+- Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
+  list. Loops in minor stay minor, and drums have no key.
+
+A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+loop in again to get it at the new tempo.
+
 ## Import a REAPER project
 
 **Save a copy of the current song first.** Import replaces it and clears the old undo history.
