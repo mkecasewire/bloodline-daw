@@ -150,6 +150,8 @@ pub fn status_text(m: Model) -> str {
         .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
         .Level { clip, point } => m.level_hint(clip, point)
         .AddLevel { .. } => "Click or drag to add a point to the level line."
+        .TakeLane { .. } => "Drag over a part to play this take there, or double-click. Click selects a part, up and down change its take. Alt ignores the grid."
+        .Seam { .. } => "Drag to move the change from one take to the other. Alt ignores the grid."
         .Lane => "Click to set the start marker. Drag to select time."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom. Right-click to name a part."
         .Part { id } => m.part_hint(id)
@@ -179,11 +181,11 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
         .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
-        .Slip { .. } | .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
+        .Slip { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1
         .HeadEdge { .. } | .NotesEdge => 4
-        .Body { .. } | .Lane | .Detail { .. } => 5
+        .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
         .Tempo | .Fader { .. } => 7
         _ => 0
