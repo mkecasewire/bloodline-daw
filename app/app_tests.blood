@@ -1385,6 +1385,46 @@ test "a Live set replaces the project once its audio is there" {
     r.redraw()
 }
 
+test "preferences open from the project menu, change pages and pass on what is chosen" {
+    let r = Rig.new()
+    assert r.m.set_outputs(2, 1, "Speakers\nHeadphones")
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Preferences")
+    assert r.m.menu == (Menu.Preferences { page: .Audio })
+    r.click_on(0, "Headphones")
+    r.click_on(0, "The computer's default output")
+    r.click_on(0, "Files")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert r.m.set_storage(1250000000.0, 60000000000.0, 0)
+    r.redraw()
+    r.click_on(0, "Ask the browser to keep them")
+    assert r.m.menu == (Menu.Preferences { page: .Files })
+    assert [e.0 for e in r.m.effects] == [40, 42, 42, 40, 43] && r.m.effects[1].1 == 2.0 && r.m.effects[2].1 == 0.0
+    r.click_on(0, "Close")
+    assert r.m.menu is .None
+}
+
+test "sixteen devices fit in the smallest window" {
+    let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
+    let names = "Device 1"
+    for i in 2..17 { names = "${names}\nDevice ${i}" }
+    assert r.m.set_outputs(2, 0, names)
+    on(mut r.m, .Preferences { page: .Audio }, ui.Cmds.new())
+    r.redraw()
+    let (_, last, _, h) = r.control("Device 16")
+    let (_, close, _, high) = r.control("Close")
+    assert last + h <= close && close + high <= 620.0
+}
+
+test "device lists and storage that make no sense are refused" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.set_outputs(2, 1, "Speakers") && m.set_storage(5.0, 10.0, 1)
+    assert !m.set_outputs(3, 0, "") && !m.set_outputs(2, 2, "Speakers") && !m.set_outputs(2, 1, "")
+    assert !m.set_storage(std.f64.NAN, 1.0, 0) && !m.set_storage(1.0, std.f64.INFINITY, 0) && !m.set_storage(1.0, 1.0, 4)
+    assert m.prefs.names.len() == 1 && m.prefs.chosen == 1 && m.prefs.used == 5.0 && m.prefs.kept is .Never
+    assert size_text(2400000.0) == "2.4 MB" && size_text(1250000000.0) == "1.3 GB"
+}
+
 priv fn Rig.press_button(mut r: Rig, name: str) {
     let (x, y, w, h) = r.control(name)
     r.click(0, x + w / 2.0, y + h / 2.0)
