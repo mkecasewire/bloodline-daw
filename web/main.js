@@ -27,6 +27,7 @@ import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
+import { createCutPauses } from './cut-pauses.js'
 import { matchReaper, reaperDrop, reaperProject, turned } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { parseProjectXml } from './dawproject.js'
@@ -156,6 +157,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  findPauses: 262,
+  stopPauses: 263,
   makeVoices: 241,
   stopVoices: 242,
   hearIdea: 55,
@@ -447,6 +450,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const cutPauses = createCutPauses({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
@@ -1414,6 +1418,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.findPauses: return cutPauses.start(argument)
+    case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.makeVoices: return harmonies.start()
     case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()

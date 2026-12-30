@@ -289,6 +289,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Cut out pauses…", msg: .CutPauses { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Show or hide the chord track", msg: .Chords { msg: .Toggle } },
         Command { name: "Chord at the start marker…", msg: .Chords { msg: .Open { beat: .None } } },
