@@ -124,6 +124,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     check_idea(mut m)
+    m.check_capture()
     m.hush_finish()
     m.check_tracks()
     m.list_files()
@@ -163,6 +164,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {
+                m.end_capture()
                 m.place(0.0, true)
                 m.ask(SEEK, 0.0)
             }
@@ -327,6 +329,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Group { id } => group_track(mut m, id)
         .Launcher { act } => m.launcher_act(act)
+        .Capture { act } => m.on_capture(act)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1

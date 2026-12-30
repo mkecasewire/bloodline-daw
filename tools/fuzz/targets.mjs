@@ -396,6 +396,7 @@ const CALLS = {
     app_launch: ['h', 'out64'],
     app_launched: ['h', 'channel'],
     app_launches: ['h', 'map'],
+    app_capture: ['h', 'channel', 'id', 'time', 'time', 'time'],
     app_touch: ['h', 'channel'],
     app_view: ['h', 'channel'],
     app_restore_view: ['h', 'px', 'time', 'px'],

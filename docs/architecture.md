@@ -232,6 +232,9 @@ session edit, so undo and save need no separate preset field.
 - Clips in cells count towards the 10,000 clips of a project. Deleting or copying a track includes its column, and a sample
   that a cell uses, now or in the undo history, cannot be dropped.
 - What is playing is not part of the project. The plan holds the cells, without those of a track being recorded.
+- `capture(spans)` puts a performance into the song as one undo step. A span is a track, two beats and a cell's clip or none
+  for silence. It clears that stretch and repeats the clip in it, each time measured from the launch with the exact length
+  of the window, as the engine does. It is refused as a whole if a span is bad or the clips do not fit.
 
 ## `engine.wasm`
 
@@ -342,7 +345,8 @@ cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then
   gives way to the song, and one that waits and is gone is dropped.
 
 The worklet receives `{ type: 'launch', seq, action, id, expected, grid, at }`, repeats code 2 by itself, and answers
-`{ type: 'launch', seq, code, frame, beat }` with the context's `frame`, or −1. A later play, stop, seek or count-in
+`{ type: 'launch', seq, code, frame, beat, asked }` with the context's `frame`, or −1. `asked` is the first frame not yet
+played when it answered. A later play, stop, seek or count-in
 drops launches that still wait to be asked, with code 2. Its `state` reports have `launches` when `bl_launches` writes any.
 `launch` in `web/audio.js` sends one and returns the answer.
 
@@ -433,6 +437,7 @@ app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctr
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
+app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
@@ -556,6 +561,9 @@ arrangement, by its button or the G key, and closes the mixer.
   does not know which Stop cell silenced a track, so `Launcher.stops` keeps that for the grid.
 - The grid's requests name places on the screen; `grid_action` turns them into ids. Everything that fills a cell goes
   through `ask_fill`, which asks before it replaces one.
+- `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
+  drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
+  spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
 ## Earlier versions
