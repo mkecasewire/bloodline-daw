@@ -73,7 +73,7 @@ export async function openStore(report) {
     async saveProject(json) {
       if (!writable) return false
       // Asks the browser not to evict the project when space runs low; some browsers answer no.
-      if (!asked) navigator.storage?.persist?.().catch(() => {})
+      if (!asked) navigator.storage?.persist?.().catch((error) => console.warn('Storage may be cleared by the browser', error))
       asked = true
       try {
         const listed = savedSampleIds(json)

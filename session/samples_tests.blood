@@ -99,6 +99,77 @@ test "columns outside the audio are silent" {
     assert out == [full, full, full, full]
 }
 
+test "peaks on unfed and partially fed samples never trap" {
+    let s = Session.new()
+    let id = s.begin_sample("x", 8000.0, 1, 8000) ?? 0
+    let none = Peak { min: 0.0, max: 0.0 }
+    let full = Peak { min: 1.0, max: 1.0 }
+    let out = Vec.filled<Peak>(4, full)
+
+    // Before any audio is fed, every column is 0.
+    assert s.peaks(id, -0.3, 1.0, mut out)
+    assert out == [none, none, none, none]
+    for r in [(0.0f64, 1.0f64), (-1.0, 2.0), (-1e308, 1e308), (-std.f64.MAX, std.f64.MAX)] {
+        out = Vec.filled<Peak>(4, full)
+        assert s.peaks(id, r.0, r.1, mut out)
+        assert out == [none, none, none, none]
+    }
+
+    // Fewer than PEAK_FRAMES fed: still no completed peaks.
+    assert s.feed_sample(id, Vec.filled<f32>(100, 1.0), [])
+    out = Vec.filled<Peak>(4, full)
+    assert s.peaks(id, -0.3, 1.0, mut out)
+    assert out == [none, none, none, none]
+    assert s.peaks(id, -1e308, 1e308, mut out)
+    assert out == [none, none, none, none]
+
+    // Two completed peaks (512 frames = 0.064 s); unfed tail columns remain 0.
+    assert s.feed_sample(id, Vec.filled<f32>(412, 1.0), [])
+    assert s.peaks(id, -0.3, 1.0, mut out)
+    assert out == [full, full, none, none]
+    assert s.peaks(id, -1e308, 1e308, mut out)
+    assert out == [none, none, full, none]
+    let one = Vec.filled<Peak>(1, none)
+    assert s.peaks(id, -1e308, 1e308, mut one)
+    assert one == [full]
+}
+
+test "peaks handle extreme finite ranges without trapping" {
+    let s = Session.new()
+    let id = s.begin_sample("x", 8000.0, 1, 8000) ?? 0
+    assert s.feed_sample(id, Vec.filled<f32>(8000, 1.0), [])
+    let none = Peak { min: 0.0, max: 0.0 }
+    let full = Peak { min: 1.0, max: 1.0 }
+    let out = Vec.filled<Peak>(4, none)
+
+    let cases: Vec<(f64, f64, Vec<Peak>)> = [
+        (-1e308, 1e308, [none, none, full, none]),
+        (-std.f64.MAX, std.f64.MAX, [none, none, full, none]),
+        (-1e305, 1e305, [none, none, full, none]),
+        (0.0, 1e308, [full, none, none, none]),
+        (-1e308, 1.0, [none, none, none, full]),
+        (-1e308, 1e-300, [none, none, none, full]),
+        (-1e308, -1e307, [none, none, none, none]),
+        (1e307, 1e308, [none, none, none, none]),
+        (-std.f64.MAX, 0.0, [none, none, none, none]),
+        (1.0, std.f64.MAX, [none, none, none, none]),
+    ]
+    for c in cases {
+        assert s.peaks(id, c.0, c.1, mut out)
+        assert out == c.2
+    }
+
+    let one = Vec.filled<Peak>(1, none)
+    assert s.peaks(id, -1e308, 1e308, mut one)
+    assert one == [full]
+    let three = Vec.filled<Peak>(3, none)
+    assert s.peaks(id, -1e308, 1e308, mut three)
+    assert three == [none, full, none]
+    assert s.peaks(id, 0.0, std.f64.MIN_POSITIVE, mut out)
+    assert s.peaks(id, 0.0, 1e-322, mut out)
+    assert s.peaks(id, 0.5, 0.5 + 1e-15, mut out)
+}
+
 test "bad audio values stay in range" {
     let s = Session.new()
     let id = s.begin_sample("x", 8000.0, 1, 256) ?? 0

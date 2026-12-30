@@ -1,0 +1,98 @@
+/// Every colour and size of the interface. The design is docs/design/a-neutral-workbench.png.
+namespace app;
+
+// Rows, top to bottom. The lanes take what is left.
+pub const BAR_H: f64 = 40.0
+pub const MAP_H: f64 = 28.0
+pub const RULER_H: f64 = 30.0
+pub const MAIN_H: f64 = 44.0
+pub const DETAIL_H: f64 = 156.0
+pub const STATUS_H: f64 = 22.0
+/// Lowest window that still has room for the clip detail.
+pub const DETAIL_MIN_H: f64 = 760.0
+// Columns. The timeline takes what is left.
+pub const FILES_W: f64 = 208.0
+pub const HEADS_W: f64 = 248.0
+pub const DETAIL_FIELDS_W: f64 = 232.0
+
+pub const ROW_H: f64 = 66.0
+pub const ADD_H: f64 = 52.0
+/// A clip leaves one pixel for the line under its row.
+pub const CLIP_H: f64 = 65.0
+pub const CLIP_HEAD_H: f64 = 15.0
+pub const LOOP_H: f64 = 14.0
+pub const HANDLE: f64 = 6.0
+
+pub const BASE: u32 = 0xC8C9CA
+pub const PANEL: u32 = 0xD3D4D5
+pub const FIELD: u32 = 0xEDEEEE
+pub const BUTTON: u32 = 0xDCDDDE
+pub const BUTTON_HOVER: u32 = 0xE8E9EA
+pub const BUTTON_EDGE: u32 = 0x8E9092
+pub const TEXT: u32 = 0x161616
+pub const DIM_TEXT: u32 = 0x3A3B3C
+pub const DARK: u32 = 0x2B2C2D
+pub const WHITE: u32 = 0xFFFFFF
+pub const LINK: u32 = 0x1F4C94
+pub const RULE: u32 = 0x7E8082
+pub const DETAIL_RULE: u32 = 0x55575A
+pub const SOFT_RULE: u32 = 0xA4A6A8
+pub const ON: u32 = 0x2457A6
+pub const ON_EDGE: u32 = 0x173B73
+pub const RED: u32 = 0xA3152A
+pub const RED_EDGE: u32 = 0x6E101B
+pub const MUTE: u32 = 0xE9A820
+pub const MAP: u32 = 0x9FA1A3
+pub const MAP_VIEW: u32 = 0xC4C6C7
+pub const LANE: u32 = 0xB3B5B7
+pub const LANE_LOOP: u32 = 0xC0C2C4
+pub const GRID_MINOR: u32 = 0xA7A9AB
+pub const GRID_MAJOR: u32 = 0x94969A
+pub const ROW_RULE: u32 = 0x8A8C8E
+pub const ROW_PICKED: u32 = 0xE2E3E4
+pub const MAIN: u32 = 0xBFC1C2
+pub const OUTLINE: u32 = 0x111111
+pub const TROUGH: u32 = 0xE4E5E6
+pub const FILL: u32 = 0x55585B
+pub const METER: u32 = 0x3B3D3F
+pub const METER_LEVEL: u32 = 0x6CC07A
+pub const METER_PEAK: u32 = 0xF2F2F2
+
+/// Track colours, by palette index.
+pub const TRACK_COLOURS: [u32; 12] = [
+    0xE0785C, 0xDD9F48, 0xC6B63F, 0x82B35C, 0x4FAE95, 0x62A5CF, 0xA08BDD, 0xD285B4,
+    0xB98A6A, 0x9A9FA6, 0x5F8FD9, 0xC76B8A,
+]
+
+/// A colour from its hex number.
+pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+/// A track's colour.
+pub fn track_colour(ix: u32) -> ui.Color { rgb(TRACK_COLOURS[(ix % 12).to_u64()]) }
+
+/// The waveform of the clip detail: a dark, strong shade of the track's colour.
+pub fn detail_ink(hue: ui.Color) -> ui.Color {
+    ui.Color.srgb(darker(hue.r), darker(hue.g), darker(hue.b), 1.0)
+}
+
+priv fn darker(x: f32) -> u8 { std.f32.max(0.0, color.to_srgb_u8(x).to_f32() * 0.905 - 84.0).to_u8() }
+
+/// The colours of a clip. A track that is not heard is mixed towards the lane.
+@derive(Copy)
+pub struct ClipInks {
+    pub head: ui.Color
+    pub body: ui.Color
+    pub edge: ui.Color
+    pub wave: ui.Color
+}
+
+/// Clip colours for a track colour.
+pub fn ClipInks.of(hue: ui.Color, quiet: bool) -> ClipInks {
+    let pale = if quiet { 0.6 } else { 0.0f32 }
+    ClipInks {
+        head: ui.Color.mix_srgb(hue, rgb(LANE), pale)
+        body: ui.Color.mix_srgb(ui.Color.mix_srgb(hue, rgb(WHITE), 0.62), rgb(LANE), pale)
+        edge: ui.Color.mix_srgb(ui.Color.mix_srgb(hue, rgb(0), 0.55), rgb(LANE), pale)
+        wave: ui.Color.mix_srgb(ui.Color.mix_srgb(hue, rgb(0), 0.62), rgb(LANE), pale)
+    }
+}
