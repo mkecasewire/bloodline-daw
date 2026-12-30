@@ -37,10 +37,10 @@ priv fn voice(root: Note, intervals: [i64], v: Voicing) -> Vec<Note> fails { Inv
     let inversion = v.inversion.to_u64()
     if inversion >= intervals.len { fail .BadSetting }
     let out: Vec<Note> = []
-    let last = intervals[inversion]
+    let last = intervals[inversion] - 1
     for i in 0..intervals.len {
         let pitch = intervals[(i + inversion) % intervals.len]
-        while pitch < last { pitch += 12 }
+        while pitch <= last { pitch += 12 }
         last = pitch
         emit(mut out, root, root.pitch.to_i64() + pitch + 12 * i.to_i64() * v.spread.to_i64())
     }

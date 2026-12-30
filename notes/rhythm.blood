@@ -125,7 +125,8 @@ pub fn arpeggiate(xs: [Note], arp: Arp) -> Vec<Note> fails { Invalid } {
     let out = Vec.with_capacity<Note>(steps.to_u64())
     for i in 0..steps.to_u64() {
         let start = first + i.to_f64() * arp.rate
-        if start >= last { break }
+        // Rounding can leave a sliver after the last step. A real final tick may round just below one.
+        if last - start < 0.5 * MIN_LENGTH { break }
         if start > LIMIT { fail .TooLarge }
         let length = std.f64.max(MIN_LENGTH, std.f64.min(last - start, arp.rate * arp.gate))
         let index = match arp.pattern {

@@ -115,14 +115,14 @@ priv fn by_start(xs: [Note]) -> Vec<Note> fails { Invalid } {
     out
 }
 
-/// Extends or trims a chord to the next distinct onset. The final chord keeps its lengths.
+/// Extends or trims a chord to the next onset. Starts less than one tick apart are one chord.
+/// The final chord keeps its lengths.
 pub fn legato(xs: [Note]) -> Vec<Note> fails { Invalid } {
     let out = by_start(xs)?
     let chord = 0u64
     for i in 1..out.len() {
-        let gap = out[i].start - out[chord].start
-        if gap > 0.0 {
-            for j in chord..i { out[j].length = std.f64.max(MIN_LENGTH, gap) }
+        if out[i].start - out[chord].start >= MIN_LENGTH {
+            for j in chord..i { out[j].length = std.f64.max(MIN_LENGTH, out[i].start - out[j].start) }
             chord = i
         }
     }

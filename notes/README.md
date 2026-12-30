@@ -17,9 +17,9 @@ note out of range.
   Inputs outside these bounds, pitches outside 0–127, velocities outside 0–1 and all non-finite
   numbers are refused. Edits drop voices that leave the MIDI range, clip velocities to 0–1,
   and respect the minimum length even when that extends a note slightly.
-- Edits keep input order unless they need a particular order. Legato and overlap removal
-  return chronological order. Chords run low to high. Sorts preserve ties. Muted notes
-  participate in edits and retain their flag. Key and chord detection ignore muted and zero-velocity notes.
+- Edits keep input order unless they need a particular order. Legato and overlap removal return
+  chronological order. Chords run low to high. Sorts preserve ties. Muted notes participate in edits
+  and retain their flag. Key and chord detection ignore muted and zero-velocity notes.
 - Grid spacing is in beats. Triplet multiplies it by 2/3 and dotted by 3/2. The resulting
   step must be at least two ticks. Swing (0–0.5) delays odd lines by that fraction of the step.
   Window is the inclusive distance in beats from the nearest line. Both settings default to zero.
@@ -28,23 +28,24 @@ note out of range.
 - Humanise takes maximum absolute offsets in beats and velocity units. Its seed and the arpeggiator
   seed apply in list order. Each invocation starts a new generator.
 - For `snap` and `move_steps`, the tonic is a pitch class from 0 (C) to 11 (B). For `scale_chord`
-  supply a tonic **note** including octave and a signed degree, with zero for the tonic.
-  Inversions start at zero and must be less than the number of voices. Spread is the extra
-  octave count between adjacent voices. Chord detection matches exact pitch classes, preferring a
-  root in the bass and then searching upwards. Call `ChordName.text()` for a symbol such as C/E.
+  supply a tonic **note** including octave and a signed degree, with zero for the tonic. Inversions
+  start at zero and must be less than the number of voices. Spread is the extra octave count between
+  adjacent voices. Voices always rise: a blues seventh doubles the tonic, so its inversions move a
+  repeated pitch up another octave. Chord detection matches exact pitch classes, preferring a root
+  in the bass and then searching upwards. Call `ChordName.text()` for a symbol such as C/E.
 - Key suggestions require three distinct sounding pitch classes and at least 75% of duration
   weighted by velocity in the candidate scale. Confidence is the weighted mean fit of those
   notes across the whole selection. The tonic scores 1, third and fifth 0.85, other scale
   tones 0.7 and outside tones 0. Up to three major or natural minor candidates are returned.
 - Arpeggios span the earliest start through the last end. Rate is beats per note (at least one
-  tick), gate is 0–1, and 1–11 octaves includes the original. Random samples with replacement.
-  The last gate is trimmed to the selection. The expanded pool and the output are each limited
-  to a million entries to bound memory.
-- Legato extends or trims to the next distinct onset, leaving the final chord alone.
-  Overlap removal trims only the same pitch. Starts less than one tick apart on that pitch
-  keep the earliest, with input order deciding ties. Reverse mirrors the full selection.
-  Time scaling uses beat zero as its origin. A velocity ramp uses the earliest and latest
-  starts, giving notes in a single chord the first velocity.
+  tick), gate is 0–1, and 1–11 octaves includes the original. Random samples with replacement. The
+  last gate is trimmed to the selection, and a remainder under half a tick gets no note. The
+  expanded pool and the output are each limited to a million entries to bound memory.
+- Legato extends or trims to the next onset, leaving the final chord alone. Starts less than one
+  tick apart count as one chord. Overlap removal trims only the same pitch. Starts less than one
+  tick apart on that pitch keep the earliest, with input order deciding ties. Reverse mirrors the
+  full selection. Time scaling uses beat zero as its origin. A velocity ramp uses the earliest and
+  latest starts, giving notes in a single chord the first velocity.
 
 Run `blood test notes/` for examples and random selections. Run `blood bench notes/`
 to measure quantising both edges of 10,000 notes independently of compiler and test startup time.
