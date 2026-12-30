@@ -35,14 +35,22 @@ priv fn template_text(t: Template) -> str {
 pub fn Model.on_template(mut m: Model, msg: TemplateMsg) {
     match msg {
         .Choose => m.menu = .Templates
-        .Ask { which } => if m.song.project().tracks.is_empty() { m.use_template(which) } else { m.menu = .UseTemplate { which } }
+        .Ask { which } => if m.song.project().tracks.is_empty() || m.kept() { m.use_template(which) } else { m.menu = .UseTemplate { which } }
         .Make { which } => m.use_template(which)
     }
 }
 
-/// Replaces the project with a template. Undo goes back to an empty song.
+/// Asks for a new song, which the host then has filled by `app_template`.
 pub fn Model.use_template(mut m: Model, which: Template) {
-    clear_project(mut m)
+    stop(mut m, 0.0)
+    m.menu = .None
+    m.ask(NEW_PROJECT, match which { .Beat => 1.0, .Song => 2.0, .Voice => 3.0, .Loops => 4.0 })
+}
+
+/// Replaces the project with a template. Undo goes back to an empty song.
+pub fn Model.make_template(mut m: Model, which: Template) {
+    m.song.reset([])
+    m.reset_view()
     m.song.begin()
     match which {
         .Beat => beat_song(mut m)
@@ -254,4 +262,14 @@ priv fn draw_template_buttons(mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+/// Fills a new song with a template, numbered from 1 as in the request for it.
+@export("app_template")
+pub fn app_template(handle: u64, which: u32) -> bool {
+    if which == 0 || which.to_u64() > TEMPLATES.len() { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.make_template(TEMPLATES[which.to_u64() - 1])
+    true
 }
