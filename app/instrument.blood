@@ -703,7 +703,7 @@ priv fn sample_handle(mut v: ui.View<Msg>, m: Model, dev: session.Device, frames
             let value = dev.params[index.to_u64()]
             let name = if index == catalog.SAMPLER_LOOP_START { "Loop start" } else { label.clone() }
             v.button_box("press", "$name handle", .Fill, .Fill, clear, Msg.Edit { what: .Setting { id, index } })
-            v.describe(0, "Frame ${std.f64.round(value * frames.to_f64()).to_u64()}")
+            describe_slider(mut v, value, "Frame ${std.f64.round(value * frames.to_f64()).to_u64()}")
             for shift in [false, true] {
                 let step = (if shift { 10.0 } else { 1.0 }) / frames.to_f64()
                 v.on_key(.Left, ui.Mods { shift }, Msg.Device { msg: .Set { index, value: value - step } })

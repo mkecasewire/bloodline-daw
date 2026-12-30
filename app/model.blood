@@ -187,6 +187,16 @@ pub enum Msg {
     Rename
     Context { area: Area, x: f64, y: f64 }
     MenuKey
+    /// A press of a clip's element.
+    PickClip { id: u32 }
+    /// The arrow keys, through tracks and clips.
+    Walk { direction: ui.KeyIn, add: bool }
+    /// Moves an edge of the selected clips, or changes a fade, by a grid step. `right` is the end.
+    TrimStep { right: bool, later: bool }
+    FadeStep { right: bool, longer: bool }
+    StepMarker { later: bool, select: bool }
+    MarkerEnd
+    MarkerToSelection
     Duplicate
     Ripple { edit: session.Ripple }
     OpenRepeat
@@ -514,6 +524,7 @@ pub struct Model {
     pub live_play: LivePlay = LivePlay {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}
+    pub access: Access = Access {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>

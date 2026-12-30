@@ -109,7 +109,7 @@ async function firstClick(page) {
   await click(page, 'Load the demo song')
   await fourTracks(page)
   const mute = () => page.run(`(() => {
-    const b = document.querySelector('button[aria-description="Mute Drums"]')
+    const b = document.querySelector('button[aria-label="Mute Drums"]')
     const r = b.getBoundingClientRect()
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, pressed: b.ariaPressed }
   })()`)
@@ -447,7 +447,9 @@ export function accessibilityFaults(nodes, tabOrder, visible) {
     if (name && (role === 'button' || role === 'togglebutton') && (!visible || visible.has(id))) {
       names.set(name, (names.get(name) ?? 0) + 1)
     }
-    if (!property(node, 'disabled') && !reached.has(id)) faults.push('Tab missed ' + role + ': ' + name)
+    // Tab stops at one clip, or at the arrangement. The arrow keys reach the others: e2e/tests/keyboard.spec.mjs.
+    const byArrows = property(node, 'roledescription') === 'clip'
+    if (!property(node, 'disabled') && !reached.has(id) && !byArrows) faults.push('Tab missed ' + role + ': ' + name)
   }
   for (const [name, count] of names) if (count > 1) faults.push('Duplicate button: ' + name + ' (' + count + ')')
   if (tabOrder.length && (tabOrder.length < 2 || tabOrder[0] !== tabOrder.at(-1))) faults.push('Tab did not return to start')

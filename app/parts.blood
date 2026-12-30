@@ -68,6 +68,7 @@ pub fn draw_parts(mut v: ui.View<Msg>, m: Model, names: [(u64, f64, f64)]) {
     for (i, from, to) in names {
         write(mut v, p.markers[i].name, from + 6.0, NAME_Y + 1.0, to - from - 7.0, 13.0, TEXT, ui.Font.sized(10.5, ui.FACE_SEMIBOLD))
     }
+    draw_marker(mut v, m)
     for (i, from, to) in names {
         let x = p.markers[i]
         let id = x.id

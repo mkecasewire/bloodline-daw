@@ -432,6 +432,7 @@ const CALLS = {
     app_render_done: ['h', 'ids'],
     app_live_track: ['h'],
     app_note_effects: ['h', 'out64'],
+    app_spoken: ['h', 'out8'],
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_live_midi: ['h', 'text'],

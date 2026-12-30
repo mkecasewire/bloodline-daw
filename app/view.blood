@@ -35,7 +35,6 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                         draw_autos(mut v, m)
                         if m.song.project().tracks.is_empty() { draw_empty(mut v) }
                     }
-                    v.on_input(|move e| { pointer(m, e, .Lanes) })
                     draw_main_autos(mut v, m, false)
                     draw_seconds(mut v, m)
                 }

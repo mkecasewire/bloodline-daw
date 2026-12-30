@@ -339,6 +339,17 @@ export function shortcutCode(e) {
 // Ctrl+K opens the search from any field. In a field of a menu, Up, Down and the page keys choose a line of its list.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 export const worksWhileTyping = (code, mods, inMenu) => (code === 107 && mods === 1) || (inMenu && mods === 0 && LIST_KEYS.has(code))
+// Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
+// after U+0001 (app/access.blood): `slider`, percent and text, or `clip`.
+export function controlRole(value) {
+  if (!value?.startsWith('\u0001')) return { value }
+  const [, kind, now, text] = value.split('\u0001')
+  return { kind, now, value: text }
+}
+const setAttr = (node, name, value) => {
+  if (value === undefined) { if (node.getAttribute(name) !== null) node.removeAttribute(name) }
+  else if (node.getAttribute(name) !== value) node.setAttribute(name, value)
+}
 const keyCode = key => key === 'Enter' ? 13
   : key === 'Escape' ? 27
   : typeof key === 'string' && key.length === 1 ? key.codePointAt(0)
@@ -667,11 +678,25 @@ export function semantics(access, accessOverlay, send, commit, getPointerMode = 
           const checked = isMixedSwitch ? 'mixed' : String(!!(c.flags & A11Y_FLAG.checked))
           if (b.role !== wantRole) b.role = wantRole
           if (b.ariaChecked !== checked) b.ariaChecked = checked
-        } else if (b.role) {
+        } else if (b.role && !(isPlainButton && c.value?.startsWith('\u0001slider'))) {
           b.removeAttribute('role')
           b.removeAttribute('aria-checked')
         }
-        const desc = !input && c.value && c.value !== c.name && !isMixedSwitch ? c.value : ''
+        // Bloodline: sliders with a value, and clips. Tab stops only at a clip that is selected or has the focus; the arrow keys
+        // reach the others.
+        const special = isPlainButton ? controlRole(c.value) : { value: c.value }
+        const isSlider = special.kind === 'slider', isClip = special.kind === 'clip'
+        if (isSlider) b.role = 'slider'
+        if (isPlainButton) {
+          setAttr(b, 'aria-valuemin', isSlider ? '0' : undefined)
+          setAttr(b, 'aria-valuemax', isSlider ? '100' : undefined)
+          setAttr(b, 'aria-valuenow', isSlider ? special.now : undefined)
+          setAttr(b, 'aria-valuetext', isSlider ? special.value : undefined)
+          setAttr(b, 'aria-roledescription', isClip ? 'clip' : undefined)
+          setAttr(b, 'tabindex', isClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
+        }
+        const value = special.kind ? '' : c.value
+        const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
         if (desc) b.setAttribute('aria-description', desc)
         else b.removeAttribute('aria-description')
         const ref = host.children[idx] ?? null
@@ -1363,7 +1388,8 @@ export async function start(opts = {}) {
     resize()
     // Bloodline: what the page needs. `wake` steps and draws again on the next animation frame.
     // Bloodline: `close` is for a trap in a host call, outside the UI step.
-    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame }
+    // Bloodline: `announce` tells screen readers a short text.
+    return { exports: ui.exports, handle: ui.handle, close: teardown, wake: nextFrame, announce: announcer.announce }
   } catch (err) {
     teardown()
     throw err

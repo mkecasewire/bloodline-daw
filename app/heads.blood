@@ -90,14 +90,11 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                     }
                     if t.kind == session.TRACK {
                         let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
-                        button(mut v, "arm", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, false, Msg.Arm { id })
-                        v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
+                        letter_button(mut v, "arm", "Arm ${t.name} for recording", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, Msg.Arm { id })
                     }
-                    button(mut v, "mute", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, false, Msg.ToggleMute { id })
-                    v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
+                    letter_button(mut v, "mute", "Mute ${t.name}", "M", if t.mute { .Muted } else { .Plain }, 24.0, 24.0, Msg.ToggleMute { id })
                     if t.kind != session.RETURN {
-                        button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, false, Msg.ToggleSolo { id })
-                        v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
+                        letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, 24.0, 24.0, Msg.ToggleSolo { id })
                     }
                 }
                 // Lower rows have no room for the sliders.

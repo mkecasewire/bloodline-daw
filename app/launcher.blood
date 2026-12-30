@@ -494,8 +494,10 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
     let none = ui.Box { w: px(0.0), h: px(0.0) }
     if m.launch.open && d.grab is .Header { .. } {
         v.col("timeline", none) { mut v =>
-            v.stack("lanes-box", none) { _ => }
-            v.on_input(|move e| { pointer(m, e, .Lanes) })
+            v.stack("lanes-box", none) { mut v =>
+                v.stack("ground", none) { _ => }
+                v.on_input(|move e| { pointer(m, e, .Lanes) })
+            }
         }
     }
     if !m.launch.open && d.grab is .Cell { .. } {

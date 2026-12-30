@@ -257,11 +257,9 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
             draw_readout(mut v, m, "${t.name} level", .Volume { id }, w)
             v.row("switches", ui.Box { h: px(SWITCHES_H), gap: 2.0, pad: ui.Insets { left: 7.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 let half = std.f64.floor((w - 17.0) / 2.0)
-                button(mut v, "mute", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, false, Msg.ToggleMute { id })
-                v.describe(if t.mute { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Mute ${t.name}")
+                letter_button(mut v, "mute", "Mute ${t.name}", if sends { "M" } else { "Mute" }, if t.mute { .Muted } else { .Plain }, if sends { half } else { w - 15.0 }, 23.0, Msg.ToggleMute { id })
                 if sends {
-                    button(mut v, "solo", "S", if t.solo { .On } else { .Plain }, half, 23.0, false, Msg.ToggleSolo { id })
-                    v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Solo ${t.name}")
+                    letter_button(mut v, "solo", "Solo ${t.name}", "S", if t.solo { .On } else { .Plain }, half, 23.0, Msg.ToggleSolo { id })
                 }
             }
         }
@@ -438,9 +436,7 @@ priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, w: f
         if m.edit is .Some(e) && e.what == what {
             edit_field(mut v, e, label, w - 48.0, 22.0)
         } else {
-            let style = button_style(mut v, .Bare, true, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
-            v.button_box("value", gain_text(m.knob(knob)), px(w - 48.0), px(22.0), style, Msg.Edit { what })
-            v.describe(0, "$label. Click to type it.")
+            value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 48.0, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
         }
     }
 }

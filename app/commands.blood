@@ -403,8 +403,8 @@ priv fn Model.show_lanes(mut m: Model) {
     if m.launch.open { m.show_launcher(false) }
 }
 
-// Brings a track's row and strip into view.
-priv fn Model.show_track(mut m: Model, id: u32) {
+/// Brings a track's row and strip into view.
+pub fn Model.show_track(mut m: Model, id: u32) {
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) {
         let y = m.row_y(row)
         if y < 0.0 { m.top += y }

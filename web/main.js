@@ -660,6 +660,7 @@ let noteEffects = ''
 function onFrame() {
   if (!ui || appFailed) return
   try {
+    announce()
     update()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
@@ -708,6 +709,12 @@ function update() {
   saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
+}
+
+/** Reads out what the app wants to tell those who do not see it. */
+function announce() {
+  const text = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_spoken(ui.handle, ptr, length))
+  if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
 /** Tells the audio engine which effects change the notes that are played by hand, if that is new. */

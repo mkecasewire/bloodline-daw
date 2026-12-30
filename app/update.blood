@@ -171,6 +171,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sync_autos()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
+    if std.mem.replace(mut m.access.focus, .None) is .Some(at) { cmds.focus(at) }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
         m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
@@ -219,8 +220,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => m.change_signature(n)
-        .Undo => { m.settle_moves(); let _ = m.song.undo() }
-        .Redo => { let _ = m.song.redo() }
+        .Undo => { m.settle_moves(); if m.song.undo() { m.say("Undone") } }
+        .Redo => if m.song.redo() { m.say("Redone") }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
         .Paste => paste(mut m)
@@ -229,7 +230,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.picked = [c.id for c in m.song.project().clips]
             m.on_track = false
         }
-        .MoveSelection { direction, fine } => move_selection(mut m, direction, fine)
+        .MoveSelection { direction, fine } => if m.picked.is_empty() && m.on_track && direction is .Up | .Down { m.carry_track(direction is .Down) } else { move_selection(mut m, direction, fine) }
         .SlipSelection { later } => m.slip_selection(later)
         .Join => {
             if m.picked.len() == 2 && m.song.join_clips(m.picked[0], m.picked[1]) is .Some(id) {
@@ -252,6 +253,19 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
+        .PickClip { id } => m.pick_clip_element(id)
+        .Walk { direction, add } => m.walk(direction, add)
+        .TrimStep { right, later } => trim_step(mut m, right, later)
+        .FadeStep { right, longer } => fade_step(mut m, right, longer)
+        .StepMarker { later, select } => step_marker(mut m, later, select)
+        .MarkerEnd => { let to = m.song.project().length(); m.go_to_beat(to) }
+        .MarkerToSelection => {
+            let to = if m.range is .Some(r) { r.from } else if !m.picked.is_empty() && m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) { c.start } else {
+                m.notice = "Select a clip or time first."
+                return
+            }
+            m.go_to_beat(to)
+        }
         .ToggleAutos => m.toggle_autos()
         .ToggleWrite => m.toggle_write()
         .ToggleCarry => { let on = !m.song.carries(); m.song.set_carries(on) }
@@ -707,6 +721,8 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     }
     if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
         m.track = .Some(c.track)
+        let text = m.clip_label(c)
+        m.say(text)
         let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
         m.top = std.f64.max(0.0, m.top + std.f64.min(0.0, m.row_y(row)))
         m.reveal_picked()
