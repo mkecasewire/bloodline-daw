@@ -34,7 +34,7 @@ test "edits of devices that make no sense change nothing" {
     let s = rack()
     let rev = s.revision()
     let made = [
-        s.add_effect(99, catalog.DELAY, 0), s.add_effect(1, catalog.SYNTH, 0), s.add_effect(1, 6, 0), s.copy_effect(6, 1, 0),
+        s.add_effect(99, catalog.DELAY, 0), s.add_effect(1, catalog.SYNTH, 0), s.add_effect(1, 99, 0), s.copy_effect(6, 1, 0),
         s.copy_effect(7, 99, 0), s.copy_effect(99, 1, 0), s.set_instrument(4, catalog.SYNTH), s.set_instrument(5, catalog.SYNTH),
         s.set_instrument(0, catalog.SYNTH), s.set_instrument(1, catalog.DELAY),
     ]
@@ -129,7 +129,7 @@ test "devices survive saving, and damaged ones are refused" {
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
     let later = good.replace("\"next_id\":", "\"next_id\":9")
     for (from, to, reason) in [
-        ("\"id\":9,\"kind\":5", "\"id\":9,\"kind\":6", "unknown effect"),
+        ("\"id\":9,\"kind\":5", "\"id\":9,\"kind\":99", "unknown effect"),
         ("\"id\":9,\"kind\":5", "\"id\":9,\"kind\":101", "unknown effect"),
         ("\"id\":6,\"kind\":102", "\"id\":6,\"kind\":1", "unknown instrument"),
         ("\"id\":6,\"kind\":102", "\"id\":6,\"kind\":199", "unknown instrument"),

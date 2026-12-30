@@ -526,8 +526,8 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         21 => { if t.pick(4) == 0 { let _ = s.ungroup(track) } }
         22 => { let _ = s.set_send(track, other, beat / 40.0) }
         23 => { let _ = s.remove_send(track, other) }
-        24 => { let _ = s.set_instrument(track, catalog.INSTRUMENTS[t.pick(5)]) }
-        25 => { let _ = s.add_effect(chain, catalog.EFFECTS[t.pick(5)], t.pick(4)) }
+        24 => { let _ = s.set_instrument(track, catalog.INSTRUMENTS[t.pick(catalog.INSTRUMENTS.len())]) }
+        25 => { let _ = s.add_effect(chain, catalog.EFFECTS[t.pick(catalog.EFFECTS.len())], t.pick(4)) }
         26 => { let _ = s.copy_effect(device, chain, t.pick(4)) }
         27 => { let _ = if t.bool() { s.reorder_effect(device, t.pick(4)) } else { s.remove_device(device) } }
         28 => { let _ = s.set_device_param(device, t.pick(8).to_u32(), by) }
