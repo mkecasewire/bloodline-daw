@@ -38,7 +38,7 @@ priv const EXPORT_PICTURE: u32 = 226
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Shortcut { at } { return if m.shortcut(at) is .Some(found) { on(mut m, move found, move cmds) } else { cmds } }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
-    if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) { return cmds }
+    if m.end_trial(msg) || m.end_voices(msg) || m.end_groove(msg) || m.end_levels(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -89,6 +89,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Align { action } => if m.drag.is_none() { on_align(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
+        .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
@@ -193,7 +194,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
-                || m.trying_groove()
+                || m.trying_groove() || m.trying_levels()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -212,6 +213,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_beat(mut m)
     m.check_harmony()
     m.check_groove()
+    m.check_levels()
     m.follow_song_key()
     check_slices(mut m)
     check_idea(mut m)

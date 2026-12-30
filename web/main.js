@@ -171,6 +171,8 @@ const EFFECT = {
   trimClip: 100,
   checkMix: 130,
   stopCheck: 131,
+  listenLevels: 271,
+  stopLevels: 272,
   guide: 136,
   news: 206,
   exportFilm: 225,
@@ -1304,8 +1306,10 @@ function perform(effect, argument) {
     case EFFECT.video: return film.toggle()
     case EFFECT.drumSteps: return steps.open(argument)
     case EFFECT.tuner: return openTuner(audio.context(), settings)
-    case EFFECT.checkMix: return startCheck()
-    case EFFECT.stopCheck: return stopCheck()
+    case EFFECT.checkMix: return mixCheck.start()
+    case EFFECT.stopCheck: return mixCheck.stop()
+    case EFFECT.listenLevels: return levelCheck.start()
+    case EFFECT.stopLevels: return levelCheck.stop()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
@@ -1634,52 +1638,57 @@ async function finishedPlan({ silent = false } = {}) {
 }
 
 // Analysis never borrows the playback engine. A replacement or Stop invalidates pending sample reads.
-let runningCheck = null
-function stopCheck() {
-  runningCheck?.worker?.terminate()
-  runningCheck = null
-}
-
-async function startCheck() {
-  stopCheck()
-  const check = {}
-  runningCheck = check
-  function update(progress, bytes = new Uint8Array()) {
-    if (runningCheck !== check) return
-    const { exports, handle } = ui
-    const accepted = lend(exports, [bytes], (p, n) => exports.app_mix_check(handle, progress, p, n))
-    if (!accepted && progress >= 0) return fail(Error('The mix report could not be displayed.'))
-    if (progress === 1 || progress < 0) stopCheck()
-    ui.wake()
+// `answer` is the function of the app that takes progress and the result, `calls` what the analyser is asked.
+function createCheck(answer, calls) {
+  let running = null
+  function stop() {
+    running?.worker?.terminate()
+    running = null
   }
-  function fail(error) {
-    update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
-  }
-  try {
-    const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
-    if (runningCheck !== check) return
-    const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
-    check.worker = worker
-    worker.onerror = fail
-    worker.onmessage = async ({ data }) => {
-      if (runningCheck !== check) return
-      try {
-        if (data.id !== undefined) {
-          const sample = await audio.load(data.id)
-          // The sample may also be in use by the file player or a plugin. Never detach it.
-          if (runningCheck === check) worker.postMessage({ sample })
-        } else if (data.error) fail(Error(data.error))
-        else if (data.result) update(1, data.result)
-        else update(data.progress)
-      } catch (error) {
-        fail(error)
-      }
+  async function start() {
+    stop()
+    const check = {}
+    running = check
+    function update(progress, bytes = new Uint8Array()) {
+      if (running !== check) return
+      const { exports, handle } = ui
+      const accepted = lend(exports, [bytes], (p, n) => exports[answer](handle, progress, p, n))
+      if (!accepted && progress >= 0) return fail(Error('The mix report could not be displayed.'))
+      if (progress === 1 || progress < 0) stop()
+      ui.wake()
     }
-    worker.postMessage({ plan, wasm, rate: audio.sampleRate() }, [plan.buffer])
-  } catch (error) {
-    fail(error)
+    function fail(error) {
+      update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
+    }
+    try {
+      const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])
+      if (running !== check) return
+      const worker = new Worker(new URL('./advice-worker.js', import.meta.url), { type: 'module' })
+      check.worker = worker
+      worker.onerror = fail
+      worker.onmessage = async ({ data }) => {
+        if (running !== check) return
+        try {
+          if (data.id !== undefined) {
+            const sample = await audio.load(data.id)
+            // The sample may also be in use by the file player or a plugin. Never detach it.
+            if (running === check) worker.postMessage({ sample })
+          } else if (data.error) fail(Error(data.error))
+          else if (data.result) update(1, data.result)
+          else update(data.progress)
+        } catch (error) {
+          fail(error)
+        }
+      }
+      worker.postMessage({ plan, wasm, calls, rate: audio.sampleRate() }, [plan.buffer])
+    } catch (error) {
+      fail(error)
+    }
   }
+  return { start, stop }
 }
+const mixCheck = createCheck('app_mix_check', 'advice')
+const levelCheck = createCheck('app_start_levels', 'advice_balance')
 
 // The numbers of `app_storage`.
 const KEPT = { no: 0, yes: 1, refused: 2, unknown: 3 }

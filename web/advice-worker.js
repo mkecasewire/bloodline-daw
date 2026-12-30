@@ -169,8 +169,11 @@ async function load(engine, id, sample) {
   }
 }
 
-/** Run on a private snapshot. The caller may terminate this worker at any point. */
-export async function checkMix({ plan, rate, wasm, analyser, sample, progress }) {
+/**
+ * Run on a private snapshot. The caller may terminate this worker at any point.
+ * `calls` names the functions of the analyser: `advice` for the check, `advice_balance` for a first balance.
+ */
+export async function checkMix({ plan, rate, wasm, analyser, sample, progress, calls = 'advice' }) {
   if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Mix checks need a whole plan')
   const frames = Math.round(planSeconds(plan) * rate)
   if (!frames) return new TextEncoder().encode('[]')
@@ -178,7 +181,7 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
   const tracks = streams(mix)
   const engine = new Engine(new WebAssembly.Module(wasm), rate)
   const x = instantiate(analyser)
-  const h = x.advice_open(rate)
+  const h = x[`${calls}_open`](rate)
   if (!h) throw Error('Unsupported sample rate')
   let nextUpdate = 0
   try {
@@ -186,7 +189,7 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
       const track = tracks[i - 1]
       const words = !track ? mix : track.keyed ? keyedStem(mix, track.index) : stem(mix, track)
       const { begin, drop, edges } = schedule(words, rate, frames, track?.row[0])
-      if (!lend(x, [edges], (p, n) => x.advice_begin(h, track ? track.row[0] : 0, p, n))) {
+      if (!lend(x, [edges], (p, n) => x[`${calls}_begin`](h, track ? track.row[0] : 0, p, n))) {
         throw Error('Could not start the mix check')
       }
       if (i) {
@@ -208,7 +211,7 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
         // Align clip edges and findings to the timeline, even with a lookahead limiter.
         const skip = Math.min(size, Math.max(0, latency - at))
         const channels = [engine.left.subarray(skip), engine.right.subarray(skip)]
-        if (skip < size && !lend(x, channels, (...args) => x.advice_feed(h, ...args))) {
+        if (skip < size && !lend(x, channels, (...args) => x[`${calls}_feed`](h, ...args))) {
           throw Error('Invalid audio in the mix')
         }
         while (last < drop.length && drop[last].end <= at + size) engine.x.bl_sample_drop(engine.handle, drop[last++].id)
@@ -218,11 +221,11 @@ export async function checkMix({ plan, rate, wasm, analyser, sample, progress })
         }
         at += size
       }
-      if (!x.advice_finish(h)) throw Error('Could not finish a mix check')
+      if (!x[`${calls}_finish`](h)) throw Error('Could not finish a mix check')
     }
-    return pull(x, Uint8Array, (p, n) => x.advice_report(h, p, n))
+    return pull(x, Uint8Array, (p, n) => x[`${calls}_report`](h, p, n))
   } finally {
-    x.advice_close(h)
+    x[`${calls}_close`](h)
     engine.x.bl_close(engine.handle)
   }
 }
