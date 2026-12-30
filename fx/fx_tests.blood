@@ -114,6 +114,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.AMP => [(amp.CHARACTER, amp.CRUNCH.to_f64()), (amp.GAIN, 70.0), (amp.CABINET, 3.0)]
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
+        catalog.PITCHER => [(catalog.PITCHER_VOICE_1, 5.0), (catalog.PITCHER_LEVEL_2, 60.0), (catalog.PITCHER_DOUBLE, 50.0), (catalog.PITCHER_MIX, 60.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
@@ -158,6 +159,7 @@ test "the kinds and their parameters keep their numbers" {
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
+        "25 Pitch and harmony: Voice 1 st, Level 1 %, Voice 2 st, Level 2 %, In key, Steps 1, Steps 2, Key, Scale, Keep natural, Double %, Smooth, Fine 1 cents, Fine 2 cents, Pan 1 %, Pan 2 %, Delay 1 ms, Delay 2 ms, Mix %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
@@ -226,7 +228,7 @@ test "rates outside 8000 to 192000 are refused" {
         }
         for rate in [8000.0f32, 192_000.0] {
             let d = device(kind, rate, lively(kind))
-            let (l, _) = both(mut d, noise(2000, 0.5, 1))
+            let (l, _) = both(mut d, noise(2000 + d.latency().to_u64(), 0.5, 1))
             assert peak(l) > 0.01
             assert peak(l) < 20.0
         }
@@ -400,6 +402,8 @@ test "neutral settings return the input unchanged" {
             assert d.latency() > 0
         } else if kind == SATURATOR {
             assert d.latency() == 19
+        } else if kind == PITCHER {
+            assert d.latency() == 528
         } else {
             assert d.latency() == 0
         }
@@ -496,6 +500,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.GATE => 1.0
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
+        // Two voices with two copies each, whose periods may add up.
+        catalog.PITCHER => 14.0
         // Equal-power pan (sqrt 2) times harmonic crossover overshoot on step input.
         catalog.TREMOLO => 4.0
         // +18 dB maximum attack/sustain boost.
@@ -518,6 +524,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        catalog.PITCHER => 0.4
         catalog.TREMOLO => 0.1
         _ => 0.01
     }
@@ -588,6 +595,7 @@ test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed)
 test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
+test "long random movement stays bounded: pitch and harmony" (seed: u64) { wander(PITCHER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 

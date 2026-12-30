@@ -24,6 +24,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.VOCODER => 93
         catalog.AMP => 43
         catalog.SATURATOR => 42
+        catalog.PITCHER => 25
         catalog.PHASER => 24
         catalog.ROTARY => 18
         catalog.DYNAMIC_EQ => 17

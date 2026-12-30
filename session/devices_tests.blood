@@ -249,3 +249,20 @@ test "only the levels of a room can move, because its other settings make it ane
         assert s.control_range(Control { track, target: id, param }).is_some() == moves
     }
 }
+
+test "pitch and harmony is saved, and all but its way can move, because that decides how late it is" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.PITCHER, 99) ?? 0
+    for (i, value) in [(catalog.PITCHER_VOICE_1, -5.0f64), (catalog.PITCHER_STEPS_2, -3.0), (catalog.PITCHER_KEY, 9.0), (catalog.PITCHER_WAY, 1.0), (catalog.PITCHER_DELAY_2, 12.5)] {
+        assert s.set_device_param(id, i.to_u32(), value)
+    }
+    for param in 0..catalog.param_count(catalog.PITCHER) {
+        assert s.control_range(Control { track: 1, target: id, param }).is_some() == (param.to_u64() != catalog.PITCHER_WAY)
+    }
+    let level = Control { track: 1, target: id, param: catalog.PITCHER_VOICE_1.to_u32() }
+    assert s.set_lane_points(level, [Point { beat: 0.0, value: -5.0 }, Point { beat: 4.0, value: 7.0 }])
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project() && copy.lane(level).is_some()
+    assert copy.device(id) is .Some(d) && d.kind == 25 && d.params.len() == 19 && d.params[0] == -5.0 && d.params[11] == 1.0 && d.params[17] == 12.5
+}

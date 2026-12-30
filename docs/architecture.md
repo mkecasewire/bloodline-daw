@@ -125,7 +125,8 @@ number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip, note, lane, point and cell counts are zero, and none of the tables after the sends follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
-samples may differ.
+samples may differ, except a setting that decides how late a device is (`catalog.sets_delay`): the device is then made anew, which needs
+the whole plan. Nothing moves such a setting, so it has no control range.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
@@ -289,6 +290,7 @@ without new project fields or a new plan version.
 | 19 | Room | Pre-delay, length, fade-out, low cut, high cut, match level, dry, wet, response. One recording slot |
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
+| 25 | Pitch and harmony | Voice 1, level 1, voice 2, level 2, in key, steps 1 and 2, key, scale, keep natural, double, smooth, fine tuning, pan and delay of both, mix |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |

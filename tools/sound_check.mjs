@@ -31,6 +31,11 @@ const songs = [
   } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // Kind 25: a fifth below that slides up an octave, a second voice and doubles, beside a dry track.
+  { name: 'Pitch and harmony', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 25, on: true, params: [-7, 100, 12, 60, 0, 2, 4, 0, 0, 0, 60, 0, 0, 0, -40, 40, 0, 12, 60] }],
+    lanes: [{ target: 900, param: 0, points: [{ beat: 0, value: -7 }, { beat: 1, value: 5 }] }],
+  }, { gain: 0.3 }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
