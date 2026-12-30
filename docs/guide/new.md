@@ -39,9 +39,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
   second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
   [Writing notes](notes.md).
-- **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings, tubes, plates or bars that
-  ring on six notes, in the key of the song if it has one. Choose it under **+ Add**, **Colour** in the effects of a track. Read more in
-  [Mixing](mixing.md).
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
   sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Click **FX** on a
   track, then **+ Add**. Read more in [Mixing](mixing.md).
