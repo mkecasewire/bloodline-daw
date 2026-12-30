@@ -10,9 +10,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 30.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 28.0 * ITEM_H + 4.0 * GROUP_GAP) { mut v =>
             // A low window has no room between the groups.
-            let gap = if m.h < BAR_H + 30.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
+            let gap = if m.h < BAR_H + 28.0 * ITEM_H + 4.0 * GROUP_GAP + 2.0 { 1.0 } else { GROUP_GAP }
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "template", "New from template…", 170.0, false, Msg.Template { msg: .Choose })
@@ -43,8 +43,9 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
             item(mut v, "check", "Check the mix", 170.0, false, Msg.CheckMix { action: .Open })
             divider(mut v, 4, 170.0, gap)
-            item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
-            item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle })
+            // The bar has these two if there is room, and a window of 720 has no room for them here as well.
+            if m.w < BAR_MIXER { item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer) }
+            if m.w < BAR_LAUNCH { item(mut v, "launcher", "Clip launcher", 170.0, m.launch.open, Msg.Launcher { act: .Toggle }) }
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
         }
