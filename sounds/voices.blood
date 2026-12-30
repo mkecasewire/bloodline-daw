@@ -1,0 +1,296 @@
+/// The voices sounds are made of: one drum model and a few pitched ones. Each adds a finite sound to a bus.
+namespace sounds
+
+/// Parts of a drum hit. Times are for a 60 dB fall, in milliseconds.
+struct Drum {
+    // Two sine partials; the pitch falls by `sweep` octaves with time constant `sweep_ms`.
+    tone: f32 = 0.0
+    hz: f32 = 100.0
+    tone_ms: f32 = 200.0
+    sweep: f32 = 0.0
+    sweep_ms: f32 = 12.0
+    ratio: f32 = 1.5
+    upper: f32 = 0.0
+    // Filtered noise. `bursts` short ones come before the decay, 11 ms apart.
+    noise: f32 = 0.0
+    noise_ms: f32 = 150.0
+    noise_attack_ms: f32 = 0.4
+    mode: audio.SvfMode = audio.SvfMode.HighPass
+    cut: f32 = 3000.0
+    q: f32 = 0.7
+    bursts: u32 = 0
+    // Six detuned pulses above `metal_cut`, for cymbals.
+    metal: f32 = 0.0
+    metal_hz: f32 = 400.0
+    metal_ms: f32 = 100.0
+    metal_cut: f32 = 6000.0
+    // A 3 ms noise tick at the front.
+    snap: f32 = 0.0
+    // 1 makes the noise independent on each side.
+    wide: f32 = 0.0
+}
+
+priv const METAL_RATIOS: [f32; 6] = [1.0, 1.327, 1.571, 1.893, 2.284, 2.711]
+priv const BURST_FRAMES: u64 = 528
+
+priv fn decay_per_frame(ms: f32) -> f32 { std.f32.exp(-6907.755 / (ms * RATE_F)) }
+
+fn Bus.drum(mut b: Bus, at: u64, d: Drum, vel: f32, seed: u64) {
+    let rng = seed
+    let longest = std.num.max(
+        if d.tone > 0.0 { d.tone_ms } else { 0.0 },
+        std.num.max(if d.noise > 0.0 { d.noise_ms + d.noise_attack_ms } else { 0.0 }, if d.metal > 0.0 { d.metal_ms } else { 0.0 }),
+    )
+    let burst_end = d.bursts.to_u64() * BURST_FRAMES
+    let n = (longest * 1.3 * 48.0).to_u64() + burst_end + 480
+    let fl = audio.CytomicSvf.new(d.cut, d.q)
+    let fr = audio.CytomicSvf.new(d.cut, d.q)
+    let metal_filter = audio.CytomicSvf.new(d.metal_cut, 0.8)
+    let oscs: [audio.PolyBlepOsc; 6] = [audio.PolyBlepOsc.new(0.0); 6]
+    for i in 0..6u64 { oscs[i] = audio.PolyBlepOsc.new(audio.rng_u01(mut rng)) }
+    let phase: f32 = 0.0
+    let phase_up: f32 = 0.0
+    let tone_env: f32 = 1.0
+    let up_env: f32 = 1.0
+    let noise_env: f32 = 1.0
+    let metal_env: f32 = 1.0
+    let sweep: f32 = d.sweep
+    let snap_env: f32 = 1.0
+    let tone_c = decay_per_frame(d.tone_ms)
+    let up_c = decay_per_frame(d.tone_ms * 0.6)
+    let noise_c = decay_per_frame(d.noise_ms)
+    let metal_c = decay_per_frame(d.metal_ms)
+    let snap_c = decay_per_frame(9.0)
+    let sweep_c = std.f32.exp(-1000.0 / (d.sweep_ms * RATE_F))
+    let burst_c = decay_per_frame(18.0)
+    let attack = std.num.max(d.noise_attack_ms * 48.0, 1.0)
+    for i in 0..n {
+        let start = std.num.min(i.to_f32() / 20.0, 1.0)
+        let mid: f32 = 0.0
+        if d.tone > 0.0 {
+            let dt = d.hz * audio.fast_exp2(sweep) / RATE_F
+            mid += audio.fast_sin01(phase) * tone_env * d.tone
+            mid += audio.fast_sin01(phase_up) * up_env * d.upper
+            phase = audio.wrap01(phase + dt)
+            phase_up = audio.wrap01(phase_up + dt * d.ratio)
+            tone_env *= tone_c
+            up_env *= up_c
+            sweep *= sweep_c
+        }
+        if d.metal > 0.0 {
+            let sum: f32 = 0.0
+            for k in 0..6u64 { sum += oscs[k].step(.Pulse, d.metal_hz * METAL_RATIOS[k], 0.5) }
+            mid += metal_filter.step(.HighPass, sum) * metal_env * d.metal * 0.3
+            metal_env *= metal_c
+        }
+        let nl = audio.rng_bipolar(mut rng)
+        let nr = nl + (audio.rng_bipolar(mut rng) - nl) * d.wide
+        if d.snap > 0.0 && i < 800 {
+            mid += nl * snap_env * d.snap
+            snap_env *= snap_c
+        }
+        let l = mid
+        let r = mid
+        if d.noise > 0.0 {
+            let env = noise_env * std.num.min(i.to_f32() / attack, 1.0) * d.noise
+            if i >= burst_end {
+                noise_env *= noise_c
+            } else if i % BURST_FRAMES == BURST_FRAMES - 1 {
+                noise_env = 1.0
+            } else {
+                noise_env *= burst_c
+            }
+            l += fl.step(d.mode, nl) * env
+            r += fr.step(d.mode, nr) * env
+        }
+        b.add(at + i, l * start * vel, r * start * vel)
+    }
+}
+
+/// Saw stack through a ladder filter: basses, stabs, strings and pads.
+@derive(Copy)
+struct Saw {
+    // Spread of eight saws in cents; 0 is one saw, for an even bass.
+    detune: f32 = 12.0
+    width: f32 = 0.7
+    // Level of a sine at the same pitch.
+    sub: f32 = 0.0
+    cut: f32 = 900.0
+    // Octaves the filter opens at the start, and how fast it closes.
+    open: f32 = 2.0
+    open_ms: f32 = 220.0
+    res: f32 = 0.2
+    drive: f32 = 1.2
+    attack_ms: f32 = 4.0
+    // 60 dB fall while held; 0 holds the level.
+    fall_ms: f32 = 0.0
+    release_ms: f32 = 160.0
+}
+
+@derive(Copy)
+struct Fm {
+    algo: audio.FmAlgo = audio.FmAlgo.TwoTwo
+    bright: f32 = 0.3
+    tight: f32 = 0.2
+    warm: f32 = 0.5
+    attack_ms: f32 = 2.0
+    decay: f32 = 2.0
+    release_ms: f32 = 60.0
+}
+
+@derive(Copy)
+priv enum Voice {
+    Saw(Saw)
+    Fm(Fm)
+    // Damping, picking position, brightness.
+    Pluck(f32, f32, f32)
+    // Warmth, attack knock, semitones to slide in from.
+    Sub(f32, f32, f32)
+    Reese(audio.ReeseTone)
+    // Sine bar with a short overtone two octaves up, and its 60 dB fall in milliseconds.
+    Mallet(f32)
+}
+
+/// Plays one note at `at`, held for `held` frames.
+fn Bus.note(mut b: Bus, at: u64, held: u64, voice: Voice, midi: f32, vel: f32, pan: f32, seed: u64) {
+    let hz = audio.midi_to_hz(midi)
+    let (gl, gr) = audio.equal_power_pan(pan)
+    match voice {
+        .Saw(p) => b.saw(at, held, p, hz, vel * gl, vel * gr, seed)
+        .Fm(p) => {
+            let v = audio.FmVoice.new()
+            v.set_release(p.release_ms)
+            v.trigger(p.algo, hz, vel, pan, p.bright, p.tight, p.warm)
+            v.shape(p.attack_ms, p.decay, 5.0)
+            // Long enough for every release; `is_active` ends it sooner.
+            for i in 0..held + 96_000 {
+                if i == held { v.release() }
+                if !v.is_active() { break }
+                let (l, r) = v.step()
+                b.add(at + i, l, r)
+            }
+        }
+        .Pluck(damping, pick, bright) => {
+            let v = audio.PluckVoice.new()
+            v.trigger(hz, vel, pan, damping, pick, bright, 0.0, seed)
+            let c = decay_per_frame(120.0)
+            let g: f32 = 1.0
+            for i in 0..held + 7_200 {
+                if i >= held { g *= c }
+                let (l, r) = v.step()
+                b.add(at + i, l * g, r * g)
+            }
+        }
+        .Sub(warm, knock, slide) => {
+            let v = audio.WarmSubOsc.new()
+            v.set_tight(0.95)
+            v.trigger(audio.midi_to_hz(midi + slide), vel, held, 0.0, knock)
+            if slide != 0.0 { v.trigger(hz, vel, held, 45.0, knock) }
+            for i in 0..held + 24_000 {
+                let x = v.step(warm)
+                b.add(at + i, x * gl, x * gr)
+            }
+        }
+        .Reese(tone) => {
+            let v = audio.ReeseBass.new()
+            v.set_tone(tone)
+            v.trigger(hz, vel, held, 0.0, 6.0, 45.0, 0.0)
+            for i in 0..held + 48_000 {
+                if !v.is_active() { break }
+                if i % 64 == 0 { v.update_quantum() }
+                let (l, r) = v.step()
+                b.add(at + i, l * gl, r * gr)
+            }
+        }
+        .Mallet(ms) => {
+            let bar = Drum { tone: 0.8, hz, tone_ms: ms, ratio: 3.98, upper: 0.22, snap: 0.05 }
+            let hit = Bus.shot(ms.to_f64() * 0.0014 + 0.02)
+            hit.drum(0, bar, vel, seed)
+            b.mix(hit, at, 1.0, pan, hit.frames)
+        }
+    }
+}
+
+fn Bus.saw(mut b: Bus, at: u64, held: u64, p: Saw, hz: f32, vel_l: f32, vel_r: f32, seed: u64) {
+    let stack = audio.UnisonSupersaw.new(seed)
+    let single = audio.PolyBlepOsc.new(0.0)
+    let ladder_l = audio.LadderFilter.new(p.cut * audio.fast_exp2(p.open), p.res, p.drive)
+    let ladder_r = ladder_l
+    let env: f32 = 0.0
+    let fall: f32 = 1.0
+    let attack = 1.0 / std.num.max(p.attack_ms * 48.0, 1.0)
+    let fall_c = if p.fall_ms > 0.0 { decay_per_frame(p.fall_ms) } else { 1.0 }
+    let release = decay_per_frame(p.release_ms)
+    let open_c = std.f32.exp(-64_000.0 / (p.open_ms * RATE_F))
+    let open = p.open
+    let phase: f32 = 0.0
+    for i in 0..held + (p.release_ms * 48.0 * 1.35).to_u64() {
+        if i < held {
+            env = std.num.min(env + attack, 1.0)
+            fall *= fall_c
+        } else {
+            env *= release
+        }
+        if i % 64 == 0 {
+            open *= open_c
+            let cut = audio.clamp_f32(p.cut * audio.fast_exp2(open), 40.0, 16_000.0)
+            ladder_l.set_params_smooth(cut, p.res, p.drive, 64)
+            ladder_r.set_params_smooth(cut, p.res, p.drive, 64)
+        }
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        if p.detune > 0.0 {
+            let (a, c) = stack.step(hz, p.detune, p.width)
+            l = a
+            r = c
+        } else {
+            l = single.step(.Saw, hz, 0.5)
+            r = l
+        }
+        let low: f32 = 0.0
+        if p.sub > 0.0 {
+            // Upside down, to match the saw's own fundamental.
+            low = -audio.fast_sin01(phase) * p.sub
+            phase = audio.wrap01(phase + hz / RATE_F)
+        }
+        // A squared envelope starts and ends without a corner.
+        let g = env * env * (3.0 - 2.0 * env) * fall
+        b.add(at + i, (ladder_l.step(l * 0.5) + low) * g * vel_l, (ladder_r.step(r * 0.5) + low) * g * vel_r)
+    }
+}
+
+/// Steady filtered noise from overlapping grains, so it has no seam. `count` grains cover the bus.
+fn Bus.air(mut b: Bus, count: u64, hz: f32, spread: f32, q: f32, gain: f32, seed: u64) {
+    let rng = seed
+    let hop = b.frames / count
+    let n = hop * 2
+    for k in 0..count {
+        let cut = hz * audio.fast_exp2(audio.rng_bipolar(mut rng) * spread)
+        let swell = gain * (0.75 + 0.25 * audio.rng_u01(mut rng))
+        let fl = audio.CytomicSvf.new(cut, q)
+        let fr = audio.CytomicSvf.new(cut * 1.07, q)
+        for i in 0..n {
+            // Half a sine: neighbouring grains add up to constant power.
+            let g = audio.fast_sin01(i.to_f32() / n.to_f32() * 0.5) * swell
+            let l = fl.step(.BandPass, audio.rng_bipolar(mut rng))
+            let r = fr.step(.BandPass, audio.rng_bipolar(mut rng))
+            b.add(k * hop + i, l * g, r * g)
+        }
+    }
+}
+
+/// Random soft ticks, `count` of them, like dust on a record.
+fn Bus.crackle(mut b: Bus, count: u64, gain: f32, seed: u64) {
+    let rng = seed
+    for k in 0..count {
+        let at = (audio.rng_u01(mut rng).to_f64() * b.frames.to_f64()).to_u64()
+        let size = audio.rng_u01(mut rng)
+        let tick = Drum {
+            noise: 1.0, noise_ms: 3.0 + 9.0 * audio.rng_u01(mut rng), noise_attack_ms: 0.1, mode: .BandPass
+            cut: 900.0 + 5200.0 * audio.rng_u01(mut rng), q: 1.6
+        }
+        let hit = Bus.shot(0.03)
+        hit.drum(0, tick, size * size * size, seed + k)
+        b.mix(hit, at, gain, audio.rng_bipolar(mut rng) * 0.7, hit.frames)
+    }
+}
