@@ -313,7 +313,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
     let playing: u32 = if m.clock.playing { 1 } else { 0 }
     let looping: u32 = if p.loop_on { 1 } else { 0 }
     let recording: u32 = if m.taking() { 1 } else { 0 }
-    let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${p.bpm}\t${meter_norm(m, 0)}"
+    let out: str = "M\t${norm_gain(p.master_gain)}\t${playing}\t${looping}\t${recording}\t${m.marker}\t${m.bpm().at(m.marker)}\t${meter_norm(m, 0)}"
     for i in 0..p.tracks.len() {
         let t = p.tracks[i]
         let mute: u32 = if t.mute { 1 } else { 0 }
