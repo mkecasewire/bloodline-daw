@@ -29,51 +29,51 @@ priv const TO_MAJOR: [i32; 12] = [0, 3, 3, 3, 10, 8, 7, 5, 1, 0, 3, 3]
 // The scales whose minor third makes a raised seventh likelier than a lowered second.
 priv const MINOR_SCALES: [bool; 12] = [false, true, true, true, true, true, false, false, true, false, true, true]
 
-priv const LETTERS: [str; 7] = ["F", "C", "G", "D", "A", "E", "B"]
+priv const CHORD_LETTERS: [str; 7] = ["F", "C", "G", "D", "A", "E", "B"]
 // How far apart two starts still are one chord, in beats, and how long a note must go on to belong to the next one.
-priv const STRUM: f64 = 0.15
+priv const CHORD_STRUM: f64 = 0.15
 
-priv fn wrapped(a: i32, n: i32) -> i32 { ((a % n) + n) % n }
+priv fn chord_wrapped(a: i32, n: i32) -> i32 { ((a % n) + n) % n }
 
 // Notes are spelled by their place in the row of fifths … Bb F C G D …, in which C is 0.
-priv fn spelled(place: i32) -> str {
-    let marks = (place + 1 - wrapped(place + 1, 7)) / 7
+priv fn chord_spelled(place: i32) -> str {
+    let marks = (place + 1 - chord_wrapped(place + 1, 7)) / 7
     let mark = match marks { -1 => "b", 1 => "#", _ => "" }
-    "${LETTERS[wrapped(place + 1, 7).to_u64()]}$mark"
+    "${CHORD_LETTERS[chord_wrapped(place + 1, 7).to_u64()]}$mark"
 }
 
 // Sharps in the signature of a key, or flats if negative. Without a key, C major.
-priv fn signature(key: Option<session.SongKey>) -> i32 {
+priv fn chord_signature(key: Option<session.SongKey>) -> i32 {
     let .Some(k) = key else { return 0 }
-    let sharps = wrapped((k.tonic.to_i32() + TO_MAJOR[k.scale.to_u64()]) * 7, 12)
+    let sharps = chord_wrapped((k.tonic.to_i32() + TO_MAJOR[k.scale.to_u64()]) * 7, 12)
     if sharps > 6 { sharps - 12 } else { sharps }
 }
 
 // The place of a pitch class in a key.
-priv fn place_in(pc: i32, key: Option<session.SongKey>) -> i32 {
-    let s = signature(key)
+priv fn chord_place(pc: i32, key: Option<session.SongKey>) -> i32 {
+    let s = chord_signature(key)
     let minor = key is .Some(k) && MINOR_SCALES[k.scale.to_u64()]
     let low = if minor { s - 3 } else { s - 5 }
-    let place = low + wrapped(pc * 7 - low, 12)
+    let place = low + chord_wrapped(pc * 7 - low, 12)
     // Beyond the signature, B# and Fb would only puzzle. No key gets a double sharp.
     if place > std.num.max(10, s + 5) { place - 12 } else if place < -7 { place + 12 } else { place }
 }
 
 /// A pitch class, C = 0, as the key wants it: Bb in F major, and A# in B major.
-pub fn spelled_in(pc: u32, key: Option<session.SongKey>) -> str { spelled(place_in((pc % 12).to_i32(), key)) }
+pub fn spelled_in(pc: u32, key: Option<session.SongKey>) -> str { chord_spelled(chord_place((pc % 12).to_i32(), key)) }
 
 // The bass, spelled as the tone of the chord it is: G# under E, and Ab under Fm.
 priv fn bass_place(root: i32, step: i32, tones: u32) -> i32 {
     let fifths = match step {
         1 => -5
         2 => 2
-        3 => if has(tones, 4) { 9 } else { -3 }
+        3 => if chord_has(tones, 4) { 9 } else { -3 }
         4 => 4
         5 => -1
-        6 => if has(tones, 7) { 6 } else { -6 }
+        6 => if chord_has(tones, 7) { 6 } else { -6 }
         7 => 1
         8 => 8
-        9 => if has(tones, 6) && !has(tones, 7) { -9 } else { 3 }
+        9 => if chord_has(tones, 6) && !chord_has(tones, 7) { -9 } else { 3 }
         10 => -2
         11 => 5
         _ => 0
@@ -82,7 +82,7 @@ priv fn bass_place(root: i32, step: i32, tones: u32) -> i32 {
     if place > 12 { place - 12 } else if place < -8 { place + 12 } else { place }
 }
 
-priv fn has(tones: u32, step: u32) -> bool { (tones >> step) & 1 == 1 }
+priv fn chord_has(tones: u32, step: u32) -> bool { (tones >> step) & 1 == 1 }
 
 // All readings of the held keys, those with the bass as root first. None for a cluster, where each key is next to the one before.
 priv fn chord_fits(held: [bool], key: Option<session.SongKey>) -> Vec<ChordFit> {
@@ -100,9 +100,9 @@ priv fn chord_fits(held: [bool], key: Option<session.SongKey>) -> Vec<ChordFit> 
     bass = bass % 12
     for shift in 0..12i32 {
         let root = (bass + shift) % 12
-        if !has(heard, root.to_u32()) { continue }
+        if !chord_has(heard, root.to_u32()) { continue }
         let tones = 0u32
-        for i in 0..12u32 { if has(heard, (root.to_u32() + i) % 12) { tones = tones | (1u32 << i) } }
+        for i in 0..12u32 { if chord_has(heard, (root.to_u32() + i) % 12) { tones = tones | (1u32 << i) } }
         for q in notes.QUALITIES {
             let all = 0u32
             for t in q.tones() { all = all | (1u32 << t.to_u32()) }
@@ -122,22 +122,22 @@ priv fn chord_fits(held: [bool], key: Option<session.SongKey>) -> Vec<ChordFit> 
 priv fn add_fit(mut out: Vec<ChordFit>, suffix: str, all: u32, cost: i32, at: (i32, i32), tones: u32, key: Option<session.SongKey>) {
     let (root, bass) = at
     // Only with a third and a minor seventh, or a major third and a major one, is it still the same chord.
-    let two = tones != all && has(all, 7) && tones == all - 128 && (has(all, 10) || (has(all, 4) && has(all, 11))) && (has(all, 3) || has(all, 4))
+    let two = tones != all && chord_has(all, 7) && tones == all - 128 && (chord_has(all, 10) || (chord_has(all, 4) && chord_has(all, 11))) && (chord_has(all, 3) || chord_has(all, 4))
     if tones != all && !two { return }
     let worth = cost + if two { 2 } else { 0 }
     // Every tone of these can be the root, so the bass says little.
     let even = all == 0b1001001001 || all == 0b100010001
     if root != bass { worth += if even { 1 } else { 5 } }
     if key is .Some(k) {
-        let step = wrapped(root - k.tonic.to_i32(), 12)
+        let step = chord_wrapped(root - k.tonic.to_i32(), 12)
         if step == 0 { worth -= 4 }
         if step == 7 { worth -= 2 }
         if step == 11 && all == 0b1001001001 { worth -= 3 }
         else if !session.SONG_SCALES[k.scale.to_u64()].intervals().contains(step) { worth += 3 }
     }
-    let place = place_in(root, key)
-    let low = if root == bass { "" } else { "/${spelled(bass_place(place, wrapped(bass - root, 12), all))}" }
-    out.push(ChordFit { name: "${spelled(place)}$suffix$low", cost: worth, two })
+    let place = chord_place(root, key)
+    let low = if root == bass { "" } else { "/${chord_spelled(bass_place(place, chord_wrapped(bass - root, 12), all))}" }
+    out.push(ChordFit { name: "${chord_spelled(place)}$suffix$low", cost: worth, two })
 }
 
 /// Names the chord of the held keys, `held[60]` being middle C. `.None` for one key, a cluster and what has no name.
@@ -155,7 +155,7 @@ pub fn name_held(held: [bool], key: Option<session.SongKey>) -> Option<NamedChor
     .Some(NamedChord { name: fits[first].name.clone(), other: if other is .Some(o) { fits[o].name.clone() } else { "" } })
 }
 
-priv fn hold(mut held: Vec<bool>, n: notes.Note) {
+priv fn hold_chord(mut held: Vec<bool>, n: notes.Note) {
     if !n.mute && n.velocity > 0.0 && n.pitch >= 0 && n.pitch < 128 { held[n.pitch.to_u64()] = true }
 }
 
@@ -164,13 +164,13 @@ pub fn Roll.chord(r: Roll) -> Option<NamedChord> {
     if !r.drums.is_empty() { return .None }
     let held = Vec.filled(128, false)
     let chosen = r.chosen()
-    if !chosen.is_empty() { for n in chosen { hold(mut held, n) } } else {
+    if !chosen.is_empty() { for n in chosen { hold_chord(mut held, n) } } else {
         let .Some(at) = r.playhead else { return .None }
         if at < r.from || at >= r.to { return .None }
         for n in r.list {
             let start = r.origin + n.start
             if start > at { break }
-            if start + n.length > at { hold(mut held, n) }
+            if start + n.length > at { hold_chord(mut held, n) }
         }
     }
     name_held(held, r.key_named)
@@ -196,15 +196,15 @@ pub fn chord_line(list: [notes.Note], origin: f64, from: f64, to: f64, meter: se
         let first = std.f64.max(from, origin + all[i].start)
         // Fingers never land together.
         let at = first
-        while i < all.len() && origin + all[i].start <= first + STRUM {
+        while i < all.len() && origin + all[i].start <= first + CHORD_STRUM {
             at = std.f64.max(first, origin + all[i].start)
             sounding.push(all[i])
             i += 1
         }
         // What only overlaps from the chord before is no part of this one.
-        sounding = [n for n in move sounding if origin + n.start + n.length > at && (origin + n.start >= first || origin + n.start + n.length > at + STRUM)]
+        sounding = [n for n in move sounding if origin + n.start + n.length > at && (origin + n.start >= first || origin + n.start + n.length > at + CHORD_STRUM)]
         let held = Vec.filled(128, false)
-        for n in sounding { hold(mut held, n) }
+        for n in sounding { hold_chord(mut held, n) }
         let .Some(c) = name_held(held, key) else { continue }
         // Two notes of a melody are no chord.
         if c.name == last || c.name.contains("(no5)") { continue }

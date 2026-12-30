@@ -1,0 +1,60 @@
+namespace session
+
+priv fn late_sample(mut s: Session, name: str) -> u32 {
+    let id = s.begin_sample(name, 8000.0, 1, 800) ?? 0
+    let data: Vec<f32> = [0.5f32 for _ in 0..800]
+    assert s.feed_sample(id, data, [])
+    id
+}
+
+// The edit that asks: pads 0 and 1 play recordings, and the pitch of pad 0 says which kit it is.
+priv fn ask_kit(mut s: Session, id: u32, kit: f64) {
+    s.begin()
+    assert s.set_device_param(id, 0, 6.0) && s.set_device_param(id, 13, 6.0) && s.set_device_param(id, 1, kit)
+    assert s.set_device_sample(id, 0, 0) && s.set_device_sample(id, 8, 0)
+    s.commit()
+}
+
+priv fn kit_one(p: [f64]) -> Option<bool> { if p[0] != 6.0 || p[1] == 2.0 { .Some(false) } else if p[1] == 1.0 { .Some(true) } else { .None } }
+
+priv fn on_pads(s: Session, id: u32) -> (u32, u32) { if s.device(id) is .Some(d) { (d.samples[0], d.samples[8]) } else { (0, 0) } }
+
+test "a late recording joins the step that asked for it and all steps after it" {
+    let s = Session.new()
+    let track = s.add_track("Drums") ?? 0
+    let id = s.set_instrument(track, catalog.DRUMS) ?? 0
+    let first = late_sample(mut s, "first")
+    let second = late_sample(mut s, "second")
+    // Nothing waits yet.
+    assert !s.fill_pads(id, [0], first, kit_one)
+    ask_kit(mut s, id, 1.0)
+    let steps = s.step_counts()
+    let rev = s.revision()
+    assert s.fill_pads(id, [0], first, kit_one) && on_pads(s, id) == (first, 0)
+    assert s.step_counts() == steps && s.revision() > rev && !s.drop_sample(first)
+    // The pitch is changed by hand before the second arrives, then a drag is under way.
+    assert s.set_device_param(id, 1, 5.0)
+    s.begin()
+    assert s.set_device_param(id, 6, 0.1)
+    assert s.fill_pads(id, [1], second, kit_one) && !s.fill_pads(id, [1], second, kit_one)
+    assert s.restart() && on_pads(s, id) == (first, second)
+    s.cancel()
+    assert s.undo() && on_pads(s, id) == (first, second) && s.undo() && on_pads(s, id) == (0, 0)
+    assert s.device(id) is .Some(d) && d.params[0] == 0.0
+    assert s.redo() && on_pads(s, id) == (first, second) && s.redo() && on_pads(s, id) == (first, second)
+}
+
+test "a late recording comes to a step that was undone, and not to another kit chosen since" {
+    let s = Session.new()
+    let track = s.add_track("Drums") ?? 0
+    let id = s.set_instrument(track, catalog.DRUMS) ?? 0
+    let first = late_sample(mut s, "first")
+    ask_kit(mut s, id, 1.0)
+    ask_kit(mut s, id, 2.0)
+    assert s.fill_pads(id, [0, 1, 99], first, kit_one) && on_pads(s, id) == (0, 0)
+    assert s.undo() && on_pads(s, id) == (first, first) && s.undo()
+    let second = late_sample(mut s, "second")
+    assert !s.fill_pads(id, [0], second, kit_one) && s.drop_sample(second)
+    assert s.redo() && on_pads(s, id) == (first, first)
+    assert !s.fill_pads(id, [0], 77, kit_one) && !s.fill_pads(99, [0], first, kit_one)
+}
