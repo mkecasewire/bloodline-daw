@@ -64,7 +64,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: p.clone(), samples, notepad: s.notepad.clone() })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: Project { others: [], ..p.clone() }, samples, notepad: s.notepad.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -100,7 +100,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     for x in samples { next = std.num.max(next, x.id + 1) }
     for x in lists { next = std.num.max(next, x.id + 1) }
     for x in stretches { next = std.num.max(next, x.id + 1) }
-    let project = f.project.clone()
+    let project = Project { others: [], ..f.project.clone() }
     fit_crossfades(samples, mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1

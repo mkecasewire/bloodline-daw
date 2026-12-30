@@ -137,6 +137,9 @@ pub struct Project {
     pub cells: Vec<Cell> = []
     /// Where the named parts of the song begin, in order.
     pub markers: Vec<Marker> = []
+    // The settings that wait behind devices; see compare.blood. Never in a file.
+    @std.Json(omit_empty)
+    priv others: Vec<Other> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -374,6 +377,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_lanes(mut s.p)
+    prune_others(mut s.p)
     fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
@@ -419,6 +423,10 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
+    for x in p.others {
+        settings += x.kept.params.len() + x.kept.samples.len()
+        if x.kept.plugin is .Some(y) { settings += (y.state.len() + y.replacement_state.len()) / 16 }
+    }
     p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8 + plugin_text(p) / 128
 }
 

@@ -19,6 +19,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   you play and what your clips hold. [Effects of the track](app) Read more in [Play an instrument](playing.md).
 - **Automate your arpeggios.** Their speed, length and order can change within a held chord, and so can the settings of all
   note effects. Arpeggiator also has an offset, repeats, a groove and a fade. Read more in [Automation](automation.md).
+- **Copy effects to other tracks.** Use Ctrl+C and Ctrl+V, or drag an effect onto a track. Its settings, movement and sidechain
+  come along. [Effects of the track](app) Read more in [Mixing](mixing.md).
+- **Compare two settings.** Press **A** and **B** on any effect or instrument while the song plays.
+  Read more in [Mixing](mixing.md).
 - **Bring in a whole folder of sounds.** Drop a folder on the page, or a video for its sound.
   [Import a folder…](app) Read more in [Files and formats](files.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan slider.

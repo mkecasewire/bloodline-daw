@@ -1,0 +1,91 @@
+/// Two settings of a device, A and B, to switch between while listening. The one that is not heard waits in the project,
+/// so that undo covers it, but it is not saved.
+namespace session
+
+/// What differs between A and B. Which track a device follows and how its settings move by themselves is the same in both.
+@derive(Eq, std.Json)
+priv struct Settings {
+    params: Vec<f64>
+    samples: Vec<u32>
+    plugin: Option<Plugin>
+}
+
+// The settings that wait behind a device.
+@derive(Eq, std.Json)
+priv struct Other {
+    device: u32
+    // Whether B is heard, so that these are A.
+    shows_b: bool
+    kept: Settings
+}
+
+priv fn settings_of(d: Device) -> Settings { Settings { params: d.params.clone(), samples: d.samples.clone(), plugin: d.plugin.clone() } }
+
+priv fn other_of(p: Project, id: u32) -> Option<Other> {
+    if p.others.find_index({ x => x.device == id }) is .Some(i) { .Some(p.others[i].clone()) } else { .None }
+}
+
+priv fn settings_in(p: Project, id: u32) -> Option<Settings> {
+    for d in all_devices(p) { if d.id == id { return .Some(settings_of(d)) } }
+    .None
+}
+
+/// Whether a device has a B, and whether that is the one that is heard.
+pub fn Session.compared(s: Session, id: u32) -> (bool, bool) {
+    if other_of(s.p, id) is .Some(x) { (true, x.shows_b) } else { (false, false) }
+}
+
+/// Switches a device between A and B. The first time B begins as a copy of A. This is no undo step: earlier steps that had
+/// the same settings switch along, and undoing a change of the settings goes back to the ones that were changed.
+/// False for an unknown device, on a frozen track, and during a gesture.
+pub fn Session.switch_settings(mut s: Session, id: u32) -> bool {
+    if s.base.is_some() { return false }
+    let .Some(now) = settings_in(s.p, id) else { return false }
+    let old = other_of(s.p, id)
+    let next = if old is .Some(x) { x.kept.clone() } else { now.clone() }
+    // The plugin may have been replaced since, and its settings with it.
+    if !same_plugin(now.plugin, next.plugin) { next = now.clone() }
+    let made = Other { device: id, shows_b: if old is .Some(x) { !x.shows_b } else { true }, kept: now.clone() }
+    let before = s.p.clone()
+    exchange(mut s.p, next, made)
+    if !keeps_frozen(s.p, before) || plugin_text(s.p) > MAX_PLUGIN_TEXT {
+        s.refused = plugin_text(s.p) <= MAX_PLUGIN_TEXT
+        s.p = before
+        return false
+    }
+    for p in mut s.undos { if settings_in(p, id) == .Some(now.clone()) && other_of(p, id) == old { exchange(mut p, next, made) } }
+    for p in mut s.redos { if settings_in(p, id) == .Some(now.clone()) && other_of(p, id) == old { exchange(mut p, next, made) } }
+    changed(mut s, before)
+    true
+}
+
+/// Gives the settings that wait the values of those that are heard. False without a B.
+pub fn Session.match_settings(mut s: Session, id: u32) -> bool {
+    let .Some(now) = settings_in(s.p, id) else { return false }
+    let .Some(i) = s.p.others.find_index({ x => x.device == id }) else { return false }
+    let before = s.p.clone()
+    s.p.others[i].kept = now
+    finish(mut s, move before)
+}
+
+priv fn exchange(mut p: Project, to: Settings, made: Other) {
+    change_device(mut p, made.device) { mut d =>
+        d.params = to.params.clone()
+        d.samples = to.samples.clone()
+        d.plugin = to.plugin.clone()
+    }
+    p.others.retain { x => x.device != made.device }
+    p.others.push(made.clone())
+}
+
+priv fn same_plugin(a: Option<Plugin>, b: Option<Plugin>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return x.id == y.id && x.replacement == y.replacement }
+    a.is_none() && b.is_none()
+}
+
+// Forgets the settings that wait behind devices that are gone.
+priv fn prune_others(mut p: Project) {
+    if p.others.is_empty() { return }
+    let ids = [d.id for d in all_devices(p)]
+    p.others.retain { x => has(ids, x.device) }
+}

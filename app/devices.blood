@@ -101,6 +101,7 @@ pub fn Model.check_dock(mut m: Model) {
 /// Edits an effect from now on, and scrolls the list to it.
 pub fn Model.pick_device(mut m: Model, id: u32) {
     let .Some(d) = m.dock else { return }
+    m.desk.picked.clear()
     d.device = id
     m.dock = .Some(d)
     m.check_dock()
@@ -175,8 +176,9 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let _ = m.song.set_device_on(id, !on)
         }
         .Remove => {
-            let _ = m.song.remove_device(d.device)
-            m.check_dock()
+            let ids = m.chosen_effects()
+            if ids.is_empty() { ids = [d.device] }
+            let _ = m.remove_effects(ids)
             // Another press of Delete must not reach the clips or the track.
             if !d.instrument { focus_row(m, mut cmds) }
         }
@@ -380,16 +382,6 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
     m.dock = .Some(d)
 }
 
-/// Puts a dragged effect where it was let go. Only now, so that the sound changes once.
-pub fn Model.drop_device(mut m: Model, id: u32) {
-    let .Some(d) = m.dock else { return }
-    let .Some(gap) = d.gap else { return }
-    m.dock = .Some(Dock { gap: .None, ..d })
-    let from = m.chain(d.track).find_index({ x => x.id == id }) ?? gap
-    let _ = m.song.reorder_effect(id, if gap > from { gap - 1 } else { gap })
-    m.pick_device(id)
-}
-
 // The equaliser's curve
 
 /// How much an equaliser with these settings changes a frequency, in decibels. The same filters as `fx/`, which this
@@ -488,7 +480,10 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                         v.describe(if d.instrument { ui.SELECTABLE } else { ui.SELECTABLE | ui.SELECTED }, "")
                         button(mut v, "notes", "Notes", .Plain, 90.0, 21.0, true, Msg.EditNotes { clip: 0 })
                     }
-                    button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
+                    v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+                        draw_compare(mut v, m, d)
+                        button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
+                    }
                 }
                 if d.instrument { draw_instrument(mut v, m, d) } else if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
                     v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -537,7 +532,8 @@ priv fn draw_chain(mut v: ui.View<Msg>, m: Model, d: Dock, chain: [session.Devic
 priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.Device) {
     let id = x.id
     let chosen = d.device == id
-    let bg = fill(mut v, if chosen { ON } else { FIELD })
+    let along = !chosen && m.chosen_effects().contains(id)
+    let bg = fill(mut v, if chosen { ON } else if along { ROW_PICKED } else { FIELD })
     let ink = if chosen { WHITE } else if x.on { TEXT } else { DIM_TEXT }
     let name = device_name(x)
     v.stack_at("device", id.to_u64(), ui.Box { h: px(DEVICE_H), style: bg }) { mut v =>
@@ -549,7 +545,8 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
         write(mut v, label, 35.0, 6.0, 112.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Device { msg: .Pick { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effect ${i + 1}")
+        v.describe(if chosen || along { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effect ${i + 1}")
+        effect_keys(mut v)
         v.on_key(.Up, ui.Mods {}, Msg.Device { msg: .Step { down: false } })
         v.on_key(.Down, ui.Mods {}, Msg.Device { msg: .Step { down: true } })
         v.on_key(.Up, ui.Mods { opt: true }, Msg.Device { msg: .Shift { down: false } })

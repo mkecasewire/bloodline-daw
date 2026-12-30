@@ -224,7 +224,12 @@ pub fn Session.remove_device(mut s: Session, id: u32) -> bool {
 priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
     if s.device(id).is_none() { return false }
     let before = s.p.clone()
-    for t in mut s.p.tracks {
+    change_device(mut s.p, id, f)
+    finish(mut s, move before)
+}
+
+priv fn change_device(mut p: Project, id: u32, f: (mut Device) -> ()) {
+    for t in mut p.tracks {
         if t.instrument is .Some(d) && d.id == id {
             let changed = d.clone()
             f(mut changed)
@@ -232,8 +237,7 @@ priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
         }
         for d in mut t.effects { if d.id == id { f(mut d) } }
     }
-    for d in mut s.p.main_effects { if d.id == id { f(mut d) } }
-    finish(mut s, move before)
+    for d in mut p.main_effects { if d.id == id { f(mut d) } }
 }
 
 /// Switches a device on or off. It keeps its settings.

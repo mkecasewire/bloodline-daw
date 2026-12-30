@@ -87,7 +87,7 @@ priv fn Model.fader_h(m: Model) -> f64 {
 }
 
 // How many strips show at a time, and how wide they are. Whole strips only, so that none is cut off.
-priv fn Model.strips(m: Model) -> (u64, f64) {
+fn Model.strips(m: Model) -> (u64, f64) {
     let room = std.f64.max(STRIP_MIN_W, m.w - MAIN_W)
     let count = std.num.min(m.song.project().tracks.len(), std.f64.floor(room / STRIP_MIN_W).to_u64())
     (count, std.f64.min(STRIP_MAX_W, std.f64.floor(room / std.num.max(1, count).to_f64())))

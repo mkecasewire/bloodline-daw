@@ -1,0 +1,132 @@
+/// Several effects at once: copied, pasted and moved between chains, with all that belongs to them.
+namespace session
+
+/// An effect as it was when it was copied, with its automation and the settings that wait behind it.
+pub struct EffectCopy {
+    priv device: Device
+    priv lanes: Vec<Lane>
+    priv other: Option<Other>
+    // The track it was on, or 0 for the main track.
+    priv from: u32
+}
+
+/// Whether it changes notes, so that only an ordinary track can hold it.
+pub fn EffectCopy.is_on_notes(x: EffectCopy) -> bool { catalog.is_note_effect(x.device.kind) }
+
+/// The effects that were placed, in their order. `cut_off` counts those that no longer follow another track, because its
+/// sound would have gone round in a circle.
+pub struct Placed { pub ids: Vec<u32>, pub cut_off: u64 = 0 }
+
+/// Takes copies of effects, in the order of their chain. Ids of anything else are left out.
+pub fn Session.copy_effects(s: Session, ids: [u32]) -> Vec<EffectCopy> {
+    let all: Vec<EffectCopy> = []
+    for t in s.p.tracks { for d in t.effects { if has(ids, d.id) { all.push(copy_of(s.p, d, t.id, t.lanes)) } } }
+    for d in s.p.main_effects { if has(ids, d.id) { all.push(copy_of(s.p, d, 0, s.p.main_lanes)) } }
+    all
+}
+
+priv fn copy_of(p: Project, d: Device, from: u32, lanes: Vec<Lane>) -> EffectCopy {
+    let other = if p.others.find_index({ x => x.device == d.id }) is .Some(i) { Option.Some(p.others[i].clone()) } else { Option<Other>.None }
+    EffectCopy { device: d.clone(), lanes: [l.clone() for l in lanes if l.target == d.id], other, from }
+}
+
+/// Puts copies into the chain of a track, or of the main track for 0, from place `at` on. Effects on notes go in front of
+/// the others. Automation comes along while `carries` is on. Places nothing for an unknown track, when there is no room for
+/// all, and for an effect on notes anywhere but on an ordinary track.
+pub fn Session.paste_effects(mut s: Session, all: [EffectCopy], track: u32, at: u64) -> Placed {
+    let before = s.p.clone()
+    let placed = place_effects(mut s, all, track, at, s.carries())
+    if placed.ids.is_empty() || !finish(mut s, move before) { return Placed { ids: [] } }
+    placed
+}
+
+/// Moves effects to place `at` of a chain, counted before they are taken out. In another chain they get new ids.
+/// Places nothing under the same conditions as `paste_effects`.
+pub fn Session.move_effects(mut s: Session, ids: [u32], track: u32, at: u64) -> Placed {
+    let all = s.copy_effects(ids)
+    let before = s.p.clone()
+    // Within its chain an effect stays the same one, so its automation stays too.
+    let stay = all.view_of().all({ x => x.from == track })
+    let gone: u64 = 0
+    for x in all {
+        edit_chain(mut s.p, x.from) { mut chain =>
+            if chain.find_index({ d => d.id == x.device.id }) is .Some(k) && x.from == track && k + gone < at { gone += 1 }
+            chain.retain { d => d.id != x.device.id }
+        }
+    }
+    let placed = if stay { return_effects(mut s, all, track, at - gone) } else { place_effects(mut s, all, track, std.u64.saturating_sub(at, gone), s.carries()) }
+    if placed.ids.is_empty() { s.p = before; return placed }
+    if !finish(mut s, move before) { return Placed { ids: [] } }
+    placed
+}
+
+priv fn return_effects(mut s: Session, all: [EffectCopy], track: u32, at: u64) -> Placed {
+    let to = at
+    for x in all { to = put_effect(mut s.p, track, to, x.device) ?? to }
+    Placed { ids: [x.device.id for x in all] }
+}
+
+// Puts one effect into a chain with room for it and gives the place for the next one.
+priv fn put_effect(mut p: Project, track: u32, at: u64, d: Device) -> Option<u64> {
+    let on_notes = catalog.is_note_effect(d.kind)
+    if on_notes && kind_of(p, track) != .Some(TRACK) { return .None }
+    let next: Option<u64> = .None
+    edit_chain(mut p, track) { mut chain =>
+        if chain.len() < MAX_EFFECTS {
+            let k = chain_place(chain, on_notes, at)
+            let rest = [x.clone() for x in chain[k..]]
+            chain.truncate(k)
+            chain.push(d.clone())
+            chain.append_move(move rest)
+            // One on notes goes in front of place `at`, which moves on by one.
+            next = .Some(std.num.max(k, std.num.min(at, chain.len())) + 1)
+        }
+    }
+    next
+}
+
+// Puts copies with new ids into a chain. Places all or, with the project as it was, none.
+priv fn place_effects(mut s: Session, all: [EffectCopy], track: u32, at: u64, lanes: bool) -> Placed {
+    let before = s.p.clone()
+    let ids: Vec<u32> = []
+    let to = at
+    for x in all {
+        let id = new_id(mut s.p)
+        let d = Device { id, ..x.device.clone() }
+        d.samples = known_samples(s.samples, d.samples)
+        // One that listened to its own track goes on listening to its own.
+        if track != 0 && x.from != 0 { for y in mut d.motions { if y.track == x.from { y.track = track } } }
+        let .Some(next) = put_effect(mut s.p, track, to, d) else { s.p = before; return Placed { ids: [] } }
+        to = next
+        ids.push(id)
+        if x.other is .Some(o) {
+            s.p.others.push(Other { device: id, kept: Settings { samples: known_samples(s.samples, o.kept.samples), ..o.kept.clone() }, ..o.clone() })
+        }
+        if !lanes { continue }
+        let made = [Lane { target: id, ..l.clone() } for l in x.lanes]
+        if track == 0 { s.p.main_lanes.append_move(move made) } else if track_index(s.p, track) is .Some(i) { s.p.tracks[i].lanes.append_move(move made) }
+    }
+    let cut_off = if track == 0 { 0 } else { cut_circles(mut s.p, track, ids) }
+    Placed { ids, cut_off }
+}
+
+// A recording may have been removed since it was copied.
+priv fn known_samples(samples: Vec<Sample>, ids: Vec<u32>) -> Vec<u32> {
+    [if sample_index(samples, id).is_some() { id } else { 0 } for id in ids]
+}
+
+// Has effects of a track let go of the tracks that get sound from it, and gives the number of those that did.
+priv fn cut_circles(mut p: Project, track: u32, ids: [u32]) -> u64 {
+    let .Some(i) = track_index(p, track) else { return 0 }
+    let cut: u64 = 0
+    for id in ids {
+        if keys_fit(p) { break }
+        let after = fed_by(p, track)
+        let .Some(k) = p.tracks[i].effects.find_index({ d => d.id == id }) else { continue }
+        let old = p.tracks[i].effects[k].clone()
+        if has(after, old.key) { p.tracks[i].effects[k].key = 0; p.tracks[i].effects[k].key_before = false }
+        p.tracks[i].effects[k].motions.retain { x => x.track == track || !has(after, x.track) }
+        if p.tracks[i].effects[k] != old { cut += 1 }
+    }
+    cut
+}
