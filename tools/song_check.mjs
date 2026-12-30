@@ -256,10 +256,19 @@ async function exportMix() {
   }
 }
 
+/** A reload keeps the song and the settings that nobody has changed. */
+async function reload() {
+  await page.run('window.beforeReload = true')
+  await page.send('Page.reload')
+  await until('the page after a reload', () => page.run('!window.beforeReload'))
+  await box('Drum machine menu')
+  assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
+}
+
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix]) {
+  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload]) {
     await step()
     console.log('Passed:', step.name)
   }

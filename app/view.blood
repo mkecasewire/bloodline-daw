@@ -220,6 +220,7 @@ pub fn status_text(m: Model) -> str {
         .File { .. } | .Builtin { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Shift or Ctrl+click selects more. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
+        .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { .. } => "Drag to change. Double-click to reset."
         .Tempo => "Drag up or down to change the tempo, or click to type it. Tap sets it to the speed you click at."
@@ -242,7 +243,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Slip { .. } | .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .Level { .. } | .AddLevel { .. } => 1
-        .HeadEdge { .. } => 4
+        .HeadEdge { .. } | .NotesEdge => 4
         .Body { .. } | .Lane | .Detail { .. } => 5
         .Ruler | .MapBox => 6
         .Tempo | .Fader { .. } => 7

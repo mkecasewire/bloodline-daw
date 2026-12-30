@@ -209,9 +209,23 @@ function offerUpdate(update) {
 }
 
 const lines = new Set()
+// The timers of those that go away by themselves.
+const brief = new Map()
 function show(text) {
+  clearTimeout(brief.get(text))
+  brief.delete(text)
   lines.add(text)
   drawNotice()
+}
+/** Shows a message that only informs and goes away by itself. */
+function inform(text) {
+  if (lines.has(text) && !brief.has(text)) return
+  show(text)
+  brief.set(text, setTimeout(() => {
+    brief.delete(text)
+    lines.delete(text)
+    drawNotice()
+  }, 15_000))
 }
 function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
@@ -448,11 +462,14 @@ const output = createOutput({
   onChange: sendOutputs,
   report: show,
 })
+// Set when the app closes with the page. Browsers report the page as hidden once more after that.
+let pageClosed = false
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', (event) => {
   problems.playing(false)
   saveBeforeLeaving()
   if (event.persisted) return
+  pageClosed = true
   problems.close()
   removeEventListener('error', markTrap)
   removeEventListener('unhandledrejection', markTrap)
@@ -461,7 +478,7 @@ navigator.mediaDevices?.addEventListener('devicechange', () => problems.playing(
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     problems.playing(false)
-    saveBeforeLeaving()
+    if (!pageClosed) saveBeforeLeaving()
   } else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
@@ -492,7 +509,9 @@ try {
       opened.exports.app_export_load(opened.handle, ptr, length),
     )
   }
-  if (settings.get('carry') === false) opened.exports.app_carry(opened.handle, 0)
+  if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const notesHeight = settings.get('notesHeight')
+  if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
@@ -988,7 +1007,9 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || opening || !store.writable()) return
   const { exports, handle } = ui
-  settings.set('carry', !!exports.app_carry(handle, 2))
+  // Under the name `carry`, earlier versions could store false without being asked.
+  settings.set('carryLanes', !!exports.app_carry(handle, 2))
+  settings.set('notesHeight', exports.app_notes_height(handle, -1))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }
@@ -1150,8 +1171,9 @@ function onLevel(peaks) {
   ui.wake()
 }
 
-function onRecordingProblem(text, ended) {
-  show(text)
+function onRecordingProblem(text, ended, passing) {
+  if (passing) inform(text)
+  else show(text)
   if (!ended) return
   audio.stop()
   keepTake()
@@ -1365,7 +1387,7 @@ async function loadDemo() {
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
     const bpm = planBpm(readPlan())
-    if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
+    if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)

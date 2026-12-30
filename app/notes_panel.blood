@@ -29,7 +29,41 @@ pub struct NotesPanel {
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
 pub fn Model.notes_h(m: Model) -> f64 {
     let shows = m.notes is .Some(n) && !m.mixer && n.cell == m.launch.open
-    if !shows { 0.0 } else if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H }
+    if shows { m.notes_room() } else { 0.0 }
+}
+
+priv fn Model.normal_notes(m: Model) -> f64 { if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H } }
+
+// The tallest the panel gets: one track stays in view above it.
+priv fn Model.tallest_notes(m: Model) -> f64 { std.f64.max(m.normal_notes(), m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H) }
+
+// The height of the panel while it shows.
+priv fn Model.notes_room(m: Model) -> f64 {
+    if m.notes_size == 0.0 { m.normal_notes() } else { std.f64.clamp(m.notes_size, NOTES_LOW_H, m.tallest_notes()) }
+}
+
+/// Gives the panel a height in whole pixels, within what the window has room for. 0 leaves it to the window.
+pub fn Model.set_notes_h(mut m: Model, h: f64) {
+    m.notes_size = if h == 0.0 { 0.0 } else { std.f64.round(std.f64.clamp(h, NOTES_LOW_H, m.tallest_notes())) }
+    m.list_grid()
+    m.clamp_view()
+}
+
+/// Makes the panel as tall as it gets, or normal again.
+pub fn Model.toggle_tall_notes(mut m: Model) { m.set_notes_h(if m.notes_room() > m.normal_notes() { 0.0 } else { m.tallest_notes() }) }
+
+/// The height given to the note editor, for the host to keep with the person's settings; 0 leaves it to the window. A
+/// negative `set` only asks. Negative for an unknown handle.
+@export("app_notes_height")
+pub fn app_notes_height(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    // The window can still change its size, so what it has room for is looked up when drawing.
+    if set >= 0.0 && set <= 100000.0 {
+        s.model.notes_size = set
+        s.model.stale = true
+    }
+    s.model.notes_size
 }
 
 /// Changes the open note editor, if there is one.
@@ -212,7 +246,7 @@ priv fn Model.follow_clips(mut m: Model) {
     if !shown.contains(n.clip) {
         if m.drag.is_none() && !shown.is_empty() { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
     }
-    let h = (if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H }) - 1.0 - TABS_H
+    let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
     if n.seen != m.song.revision() || n.shown != shown {
         let .Some(c) = m.song.clip(n.clip) else { return }
@@ -245,7 +279,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
     let .Some(c) = m.song.cell_of(n.clip) else { return false }
     let .Some(x) = c.clip else { return false }
     let .Some(xs) = m.song.clip_notes(n.clip) else { return false }
-    let h = (if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }) - 1.0 - TABS_H
+    let h = m.notes_room() - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
     if n.seen != m.song.revision() {
         n.roll.name = x.name.clone()
@@ -339,6 +373,7 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
             }
             button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
         }
+        v.on_input(|move e| { pointer(m, e, .NotesEdge) })
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_roll(mut v, n.roll, !n.cell) }
     }
 }
