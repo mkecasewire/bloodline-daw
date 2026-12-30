@@ -192,8 +192,11 @@ pub fn draw_detail(mut v: ui.View<Msg>, m: Model) {
                     v.stack("body", ui.Box { w: .Fill, h: .Fill, style: body }) { mut v => paint_detail(mut v, m, c, hue) }
                     v.end_memo(move memo)
                 }
+                let clear = invisible(mut v)
+                v.button_box("press", "Clip in detail", .Fill, .Fill, clear, Msg.MarkerToSelection)
+                v.describe(0, "Moves the start marker to the clip")
+                v.on_input(|move e| { pointer(m, e, .Detail) })
             }
-            v.on_input(|move e| { pointer(m, e, .Detail) })
         }
     }
 }

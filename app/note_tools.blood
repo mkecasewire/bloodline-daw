@@ -275,7 +275,7 @@ priv fn draw_change_setting(mut v: ui.View<Msg>, c: Changing, i: u64, p: catalog
             write(mut v, text, 0.0, 1.0, CHANGE_BAR_W, 14.0, if on { WHITE } else { TEXT }, ui.Font.aligned(10.5, 0, .Center))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, if switch { ask_change(.Step { index: i, up: value == 0.0 }) } else { ask_change(.Reset { index: i }) })
-            v.describe(0, text)
+            if switch { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "") } else { describe_slider(mut v, (value - p.min) / (p.max - p.min), text) }
             v.on_key(.Right, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Up, ui.Mods {}, ask_change(.Step { index: i, up: true }))
             v.on_key(.Left, ui.Mods {}, ask_change(.Step { index: i, up: false }))

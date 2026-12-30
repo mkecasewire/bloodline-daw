@@ -1,7 +1,7 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
 import { connectBeats } from './beats.js'
-import { start } from './blood-ui/host.js'
+import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
@@ -118,6 +118,7 @@ const EFFECT = {
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
+  keepKeys: 230,
   findHits: 133,
   stopHits: 134,
   hearIdea: 55,
@@ -806,6 +807,18 @@ document.addEventListener('visibilitychange', () => {
   } else audio.resume()
 })
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
+// Before the listeners of the interface and the piano: the preferences may be waiting for the new keys of a command.
+addEventListener('keydown', (event) => {
+  if (!ui || appFailed || !ui.exports.app_press_keys(ui.handle, 0, 0)) return
+  // These still go through the page and press what has the focus, such as "Remove".
+  if (event.key === 'Tab' || event.key === 'Enter') return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const text = event.repeat ? '' : keyText(event)
+  if (!text) return
+  lend(ui.exports, [new TextEncoder().encode(text)], (ptr, length) => ui.exports.app_press_keys(ui.handle, ptr, length))
+  ui.wake()
+}, { capture: true })
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -836,6 +849,9 @@ try {
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
+  const keys = settings.get('shortcuts')
+  if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
+  listenForKeys()
   // The host gives a control the keyboard only while the page's focus is inside the surface.
   if (document.activeElement === document.body) surface.focus({ preventScroll: true })
   if (matchMedia('(pointer: coarse)').matches) ui.exports.app_touch(ui.handle, 1)
@@ -873,6 +889,7 @@ let notesSeen = ''
 function onFrame() {
   if (!ui || appFailed) return
   try {
+    announce()
     update()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
@@ -925,6 +942,17 @@ function update() {
   saveTimer = setTimeout(saveNow, Math.max(0, Math.min(SAVE_DELAY_MS, saveBy - performance.now())))
   // Telling the app draws it again, which a drag must not pay for on every move.
   if (saveState !== SAVE.saving) sendHostState(SAVE.saving)
+}
+
+/** Tells the host which keys the app wants instead of the browser. */
+function listenForKeys() {
+  ui.listenFor(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_shortcuts(ui.handle, ptr, length))))
+}
+
+/** Reads out what the app wants to tell those who do not see it. */
+function announce() {
+  const text = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_spoken(ui.handle, ptr, length))
+  if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
 /** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
@@ -1057,6 +1085,9 @@ function perform(effect, argument) {
       return audio.measure(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
+    case EFFECT.keepKeys:
+      settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
+      return listenForKeys()
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.chooseFile:
@@ -2875,20 +2906,6 @@ projectPicker.addEventListener('change', () => {
 addEventListener('keydown', () => {
   if (ui && document.activeElement === document.body) surface.focus({ preventScroll: true })
 }, { capture: true })
-
-// Taken here, before the browser's own save and open dialogs, so that they also work while typing.
-addEventListener(
-  'keydown',
-  (event) => {
-    const key = event.key.toLowerCase()
-    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || (key !== 's' && key !== 'o')) return
-    event.preventDefault()
-    if (!ui || event.repeat) return
-    if (key === 's') saveCopy()
-    else projectPicker.click()
-  },
-  { capture: true },
-)
 
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]

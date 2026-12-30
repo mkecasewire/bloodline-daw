@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
+  clips, Alt to trim and fade them, and press N in the note editor to write notes. You can also change every shortcut.
+  [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine over MIDI.
   Select an instrument track first. [Use instrument: Hardware synth](app) Read more in [Choose an instrument](instruments.md).
 - **Let loops play a song by themselves.** In the launcher, right-click a cell and choose **What follows…**, or give a whole
