@@ -761,7 +761,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
                 assert x >= end && x + cw <= w
                 end = x + cw
             }
-            for (button, first) in [("Project menu", "New project"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
+            for (button, first) in [("Project menu", "New project"), ("Time signature", "2/4"), ("Grid", "Adaptive")] {
                 let (x, y, _, _) = r.control(button)
                 r.click(0, x + 4.0, y + 8.0)
                 assert std.f64.abs(r.control(first).0 - x) <= 3.0
@@ -786,12 +786,18 @@ test "menus open, act and close with Escape or a click elsewhere" {
     assert r.m.menu is .None && r.m.grid is .Bar
 }
 
-test "a project with tracks is only replaced after a question" {
+test "only a project the browser could not save is left after a question" {
     let r = Rig.new()
+    r.m.host.save = 2
     on(mut r.m, .Demo, ui.Cmds.new())
     assert r.m.menu == (Menu.Replace { demo: true }) && r.m.effects.is_empty()
     on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
-    assert r.m.song.project().tracks.is_empty() && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 7
+    // The host starts the new song once it has saved this one.
+    assert clips(r) == START
+    r.m.host.save = 0
+    on(mut r.m, .Demo, ui.Cmds.new())
+    assert r.m.effects.len() == 2 && r.m.effects[1].0 == 6
 }
 
 test "a project file opens at once only when nothing would be lost" {
@@ -801,6 +807,9 @@ test "a project file opens at once only when nothing would be lost" {
     let data: Vec<f32> = [0.5f32 for _ in 0..16000]
     let id = app_import_begin(h, std.bytes.of_str("loop"), 8000.0, 1, 16000)
     assert app_import_feed(h, id, data, data) && app_import_end(h, id, 400.0, 200.0)
+    app_file_ready(h)
+    assert app_effect(h) == 26
+    app_host_state(h, 2, 0, 0.0)
     app_file_ready(h)
     assert app_effect(h) == 0
     app_file_saved(h, app_revision(h))
@@ -1052,7 +1061,7 @@ test "a clip follows the tempo from the detail, keeps its picture and shows that
 
 test "ruler labels get finer with the zoom" {
     for (zoom, label, tick) in [(6.0f64, 8.0f64, 4.0f64), (0.05, 1024.0, 512.0), (31.25, 4.0, 1.0), (100.0, 1.0, 0.25), (800.0, 0.25, 0.25)] {
-        assert ruler_steps(4, zoom) == (label, tick)
+        assert ruler_steps(session.Signature { bar: 0, beats: 4 }, zoom) == (label, tick)
     }
     for (beat, text) in [(0.0f64, "1"), (64.0, "17"), (65.0, "17.2"), (64.25, "17.1.2"), (40.0, "11")] { assert ruler_label(beat, session.Meter.steady(4)) == text }
 }
@@ -1648,7 +1657,7 @@ test "heights stay with their tracks, and undo leaves them alone" {
     r.key(CTRL, 122.0)
     r.key(ALT, 116.0)
     assert heights(r) == "A27 B150 Track 366 "
-    on(mut r.m, .ReplaceNow { demo: false }, ui.Cmds.new())
+    r.m.reset_view()
     assert r.m.heights.is_empty()
 }
 
@@ -1903,7 +1912,7 @@ test "REAPER shows the selected take and missing recording before replacing the 
     let id = sample(mut r.m, "lead", 2.0)
     assert r.m.build_reaper([id, 0])
     let p = r.m.song.project()
-    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3
+    assert p.name == "Session" && p.bpm.start() == 90.0 && p.beats_per_bar.at(0.0) == 3.0
     assert p.tracks.len() == 3 && p.clips.len() == 1
     let group = p.tracks[0]
     let lead = p.tracks[1]
@@ -2522,6 +2531,73 @@ test "malformed version lists and ids that cannot round trip are refused" {
     assert r.controls("Restore").is_empty() && clips(r) == START
 }
 
+priv fn Rig.songs(mut r: Rig) {
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    let rows: Vec<str> = []
+    for i in 0..7 { rows.push("{\"id\":${20-i},\"name\":\"Song ${i}\",\"changed\":\"09:41\",\"seconds\":90,\"bytes\":2500000}") }
+    assert r.m.show_songs(std.bytes.of_str("{\"open\":20,\"rows\":[${std.text.join(rows, ",")}]}"))
+    r.redraw()
+}
+
+test "songs are listed by page, and the open one cannot be opened or deleted" {
+    let r = Rig.new()
+    r.songs()
+    assert asked(mut r) == "158:0"
+    assert r.controls("Copy").len() == 6 && r.controls("Open").len() == 5 && r.controls("Delete…").len() == 5
+    r.press_button("Older")
+    r.press_button("Open")
+    assert asked(mut r) == "159:14" && r.m.songs.busy && clips(r) == START
+    r.key(0, 27.0)
+    assert r.m.menu is .Songs
+}
+
+test "deleting a song asks first" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Delete…")
+    r.press_button("Cancel")
+    assert asked(mut r) == "" && r.controls("Delete song").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete song")
+    assert asked(mut r) == "162:14"
+}
+
+test "another song is renamed in the list, and the open one in the bar" {
+    let r = Rig.new()
+    r.songs()
+    r.press_button("Older")
+    let _ = asked(mut r)
+    r.press_button("Rename…")
+    assert r.m.songs.field.value == "Song 6"
+    r.m.songs.field.set(" ")
+    r.press_button("Save name")
+    assert asked(mut r) == ""
+    r.m.songs.field.set("Night")
+    r.press_button("Save name")
+    assert asked(mut r) == "161:14" && r.m.songs.field.value == "Night"
+    let q = Rig.new()
+    q.songs()
+    on(mut q.m, .Song { action: .Rename { id: 20 } }, ui.Cmds.new())
+    assert q.m.menu is .None && q.m.edit.is_some()
+}
+
+test "a damaged list of songs is refused, and a take keeps its song open" {
+    let r = ready()
+    r.songs()
+    assert !r.m.show_songs([255])
+    assert !r.m.show_songs(std.bytes.of_str("{\"open\":1,\"rows\":[{\"id\":0,\"name\":\"\",\"changed\":\"\",\"seconds\":0,\"bytes\":0}]}"))
+    r.key(0, 27.0)
+    r.push("Record")
+    r.m.transport(1.5, true)
+    let _ = asked(mut r)
+    r.songs()
+    on(mut r.m, .Song { action: .Load { id: 14 } }, ui.Cmds.new())
+    assert asked(mut r) == "158:0" && r.m.notice == "Stop recording before you open another project."
+}
+
 test "restoring an earlier version is refused while a take is in progress" {
     let r = ready()
     r.push("Record")
@@ -2989,7 +3065,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert r.m.import_midi("song", file_of(song), -1.0, -1.0)
     r.redraw()
     let p = r.m.song.project()
-    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3
+    assert p.bpm.start() == 96.0 && p.beats_per_bar.at(0.0) == 3.0
     assert [t.name.clone() for t in p.tracks] == ["Piano", "Bass", "Kit"]
     assert [if t.instrument is .Some(d) && d.on { d.kind } else { 0u32 } for t in p.tracks] == [catalog.SYNTH, catalog.SYNTH, catalog.DRUMS]
     assert p.tracks.view_of().all({ t => t.gain == 0.5 })
@@ -3004,7 +3080,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
     let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
     assert got.song.tempos.len() == 2 && got.song.tempos[1].beat == 8.0 && got.song.tempos[1].bpm == 150.0
-    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 6 && got.song.signatures[0].denominator == 8
 
     // A second file joins the song at its tempo, and one undo takes each away.
     assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
@@ -3308,7 +3384,7 @@ priv fn instrument_rig(kind: u32) -> Rig {
 test "each instrument takes a preset and a drag in one undo step each at 1280 by 720" {
     for (kind, index) in [
         (catalog.SYNTH, catalog.SYNTH_DETUNE), (catalog.SAMPLER, catalog.SAMPLER_TUNE), (catalog.DRUMS, 1),
-        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A),
+        (catalog.FM, catalog.FM_FEEDBACK), (catalog.WAVETABLE, catalog.WT_POSITION_A), (catalog.CHOIR, catalog.VOICES_BREATH),
     ] {
         let r = instrument_rig(kind)
         let id = edited(r)
@@ -3496,6 +3572,24 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "H4").is_none()
 }
 
+test "the voices show their vowels by letter, and say what waits for the steps" {
+    let .Some(p) = catalog.param(catalog.CHOIR, catalog.VOICES_VOWEL) else { assert false; return }
+    assert setting_text(p, 0.0) == "A" && setting_text(p, 1.4) == "E\u{2013}I 40%" && setting_text(p, 3.999) == "U" && setting_text(p, 4.0) == "U"
+    assert parse_setting(p, "o") == .Some(3.0) && parse_setting(p, "2.5") == .Some(2.5) && parse_setting(p, "5").is_none() && parse_setting(p, "x").is_none()
+    let r = instrument_rig(catalog.CHOIR)
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert synth_idle(x.kind, catalog.VOICES_STEPS, x.params) && !synth_idle(x.kind, catalog.VOICES_VOWEL, x.params)
+    while r.controls("Vowel steps").is_empty() { r.press_button("More") }
+    r.press_button("Vowel steps")
+    r.press_button("1/2 beat")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.VOICES_STEP.to_u64()] == 3.0
+    assert !synth_idle(d.kind, catalog.VOICES_STEPS, d.params) && synth_idle(d.kind, catalog.VOICES_VOWEL, d.params)
+    // Four of the eight vowels take part.
+    assert !synth_idle(d.kind, catalog.VOICES_STEP_1 + 3, d.params) && synth_idle(d.kind, catalog.VOICES_STEP_1 + 4, d.params)
+}
+
 pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
@@ -3674,6 +3768,20 @@ test "Turn into notes leaves the song alone for silence or a damaged reply" {
         assert !place_heard(mut r.m, data) && r.m.song.save() == before
         if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
+}
+
+test "all songs are backed up from the menu, the list of songs and an empty song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Back up all songs…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    r.songs()
+    let _ = asked(mut r)
+    r.press_button("Back up all…")
+    assert asked(mut r) == "197:0" && r.m.menu is .None
+    let empty = Rig.empty()
+    empty.press_button("Back up all songs…")
+    assert asked(mut empty) == "197:0"
 }
 
 test "the first page of a synth has the ten settings that matter most, and the Synth keeps its movement on a second one" {

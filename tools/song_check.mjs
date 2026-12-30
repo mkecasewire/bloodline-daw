@@ -1,19 +1,35 @@
 // Makes a whole song in the built app with the pointer and the keyboard only.
-// node tools/song_check.mjs [folder]     needs Chrome or Chromium, as tools/page_check.mjs does. With
-// BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
+// node tools/song_check.mjs [folder] [--song first|second|third]     needs Chrome or Chromium, as tools/page_check.mjs does.
+// With BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
+// The three songs do not need each other: Chrome makes them side by side. After a failure, --song repeats only that one.
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { writeLiveSong } from './live_song.mjs'
 import { serve } from './serve.mjs'
 
+const SONGS = ['first', 'second', 'third']
+const { values: { song }, positionals: [site = 'dist'] } = parseArgs({ allowPositionals: true, options: { song: { type: 'string' } } })
+if (song && !SONGS.includes(song)) throw Error('Expected --song first, second or third')
 const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
 const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
 
-const output = resolve(firefox ? 'out/song-check-firefox' : 'out/song-check')
+// Each song in a process of its own. Firefox takes them one after another, as it needs the processor for itself.
+if (!song && !firefox) {
+  const ends = await Promise.all(SONGS.map((name) => new Promise((done) => {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), site, '--song', name], { stdio: 'inherit' })
+    child.on('error', () => done(1))
+    child.on('exit', done)
+  })))
+  process.exit(ends.every((code) => code === 0) ? 0 : 1)
+}
+
+const output = join(resolve(firefox ? 'out/song-check-firefox' : 'out/song-check'), song ?? '')
 const ALT = 1
 const CTRL = 2
 const SHIFT = 8
@@ -23,7 +39,7 @@ const LANES_Y = 98
 const ROW = 66
 const BAR = 48
 
-const server = serve(process.argv[2] ?? 'dist')
+const server = serve(site)
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 // The test microphone beeps once a second.
@@ -97,9 +113,13 @@ function stored(expected, check) {
       request.onerror = () => reject(request.error)
       request.onsuccess = () => {
         const db = request.result
-        const read = db.transaction('project').objectStore('project').get('current')
-        read.onsuccess = () => resolve(read.result ? JSON.parse(new TextDecoder().decode(read.result)) : null)
-        read.onerror = () => reject(read.error)
+        const projects = db.transaction('project').objectStore('project')
+        projects.get('songs').onsuccess = ({ target }) => {
+          const song = target.result?.last ?? 1
+          const read = projects.get(song === 1 ? 'current' : 'current:' + song)
+          read.onsuccess = () => resolve(read.result ? JSON.parse(new TextDecoder().decode(read.result)) : null)
+          read.onerror = () => reject(read.error)
+        }
         db.close()
       }
     })`)
@@ -259,8 +279,7 @@ async function download(work, name) {
 async function startOver() {
   await click('Project menu')
   await click('New project')
-  await click('New project')
-  await stored('an empty song', p => p.tracks.length === 0)
+  await box('Load the demo song')
 }
 
 async function saveAndOpen() {
@@ -268,6 +287,7 @@ async function saveAndOpen() {
   const path = await download(() => key('s', CTRL), 'Song.bloodline')
   await startOver()
   await page.drop(path, 700, 300)
+  await box('Drum machine menu')
   const after = await stored('the opened song', p => p.tracks.length === before.tracks.length)
   const outline = p => [p.tracks.map(t => [t.name, t.kind, t.gain, t.effects.length]), p.clips.map(c => [c.name, c.start, c.dur])]
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
@@ -307,7 +327,43 @@ async function reload() {
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
 }
 
-/** What is done while the demo song is being made goes to the earlier versions with the rest, and its files play at once. */
+/** All songs go into one file and come back beside themselves, with the same sound. */
+async function backUp() {
+  const panel = (work) => until(`the backup panel with ${work.slice(0, 200)}`, () => page.run(`(() => { const panel = document.getElementById('backup'); return panel && (${work}) })()`))
+  const button = (label) => panel(`[...panel.querySelectorAll('button')].some(b => b.textContent === '${label}' && !b.disabled && (b.click(), true))`)
+  const says = (text) => panel(`panel.querySelector('[data-status]').textContent.includes('${text}')`)
+  const songs = () => page.run(`(async () => {
+    const { openStore } = await import('./store.js')
+    const { createFlacStorage } = await import('./flac-storage.js')
+    const { loadEngine } = await import('./audio.js')
+    const store = await openStore(() => {}, Date.now, undefined, { flac: createFlacStorage(loadEngine) })
+    const found = []
+    for (const { id } of await store.songs()) {
+      const { json, samples, missing } = await store.wholeSong(id)
+      const parts = [json, ...[...samples.values()].flatMap(({ channels }) => channels)]
+      const sums = await Promise.all(parts.map(async (part) => new Uint32Array(await crypto.subtle.digest('SHA-256', part)).join()))
+      found.push([missing, samples.size, ...sums].join(' '))
+    }
+    return found.sort()
+  })()`)
+  const before = await songs()
+  // Nobody could press the buttons of a save dialog here.
+  await page.run('delete window.showSaveFilePicker')
+  await click('Project menu')
+  await click('Project')
+  await click('Back up all songs…')
+  const file = await download(() => button('Back up'), 'All.bloodbackup')
+  await says(`Backed up ${before.length} of ${before.length} songs`)
+  await button('Close')
+  await page.drop(file, 700, 300)
+  await panel(`panel.querySelectorAll('li').length === ${before.length} && [...panel.querySelectorAll('li input')].every(box => box.checked || (box.click(), true))`)
+  await button('Bring back')
+  await says(`Brought back ${before.length} of ${before.length} songs`)
+  await button('Close')
+  assert.deepEqual(await songs(), [...before, ...before].sort(), 'Expected every song twice')
+}
+
+/** What is done while the demo song is being made stays in the song before, and the demo's files play at once. */
 async function keepLateWork() {
   await startOver()
   await click('Load the demo song')
@@ -316,17 +372,13 @@ async function keepLateWork() {
   await click('Play preview')
   await box('Stop preview')
   await stored('the demo song', p => p.name === 'Demo song')
-  const tracks = await page.run(`new Promise((resolve, reject) => {
-    const request = indexedDB.open('bloodline')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const read = request.result.transaction('versions').objectStore('versions').getAll()
-      read.onsuccess = () => resolve(JSON.parse(new TextDecoder().decode(read.result.at(-1))).project.tracks.length)
-      read.onerror = () => reject(read.error)
-      request.result.close()
-    }
-  })`)
-  assert.equal(tracks, 1, 'Expected the track added meanwhile in the newest earlier version')
+  const songs = await page.run(`(async () => {
+    const { openStore } = await import('./store.js')
+    const store = await openStore(() => {})
+    const all = await Promise.all((await store.songs()).map(({ id }) => store.readSong(id)))
+    return all.map((json) => JSON.parse(new TextDecoder().decode(json)).project).map(({ name, tracks }) => [name, tracks.length])
+  })()`)
+  assert(songs.some(([name, tracks]) => name !== 'Demo song' && tracks === 1), 'Expected the track added meanwhile in the song before')
 }
 
 /** A song of an older version, opened before there was any sound. Its file lacks the stretched audio, which is made again. */
@@ -344,7 +396,6 @@ async function openOldSong() {
 /** Another kind of song: from a template, with what the first one does not use. */
 async function secondSong() {
   await click('Project menu')
-  await click('New project')
   await click('New project')
   await click('Song')
   await stored('the template', p => p.tracks.length === 7 && p.markers.length === 0)
@@ -420,11 +471,9 @@ async function freeze() {
 async function sameSound() {
   const before = await exported('Before.wav')
   const path = await download(() => key('s', CTRL), 'Second.bloodline')
-  await click('Project menu')
-  await click('New project')
-  await click('New project')
-  await stored('an empty song', p => p.tracks.length === 0)
+  await startOver()
   await page.drop(path, 700, 300)
+  await box('Keys menu')
   await stored('the second song', p => p.tracks.find(t => t.name === 'Keys')?.frozen)
   const after = await exported('After.wav')
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
@@ -500,6 +549,7 @@ async function sameSet() {
   assert(parts.includes('Verse.wav') && parts.includes('Bells.wav') && parts.length > 1e6, 'Expected a file for every track')
   await startOver()
   await page.drop(path, 700, 300)
+  await box('Top Loop menu')
   await stored('the set again', p => p.tracks.length === 30)
   const after = await exported('After set.wav', ['Whole mix', 'Whole song'])
   assert(before.length > 1e6 && before.equals(after), 'Expected the same sound after saving and opening')
@@ -508,14 +558,19 @@ async function sameSet() {
 let step
 try {
   await page.allowDownloads(page.profile)
-  for (step of [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, keepLateWork, openOldSong,
-    secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound, importSet, launchSet, changeSet, recordOver, sameSet]) {
+  const steps = {
+    first: [writeParts, melody, recordTake, arrange, mix, play, saveAndOpen, exportMix, reload, backUp, keepLateWork, openOldSong],
+    second: [secondSong, drumSteps, follow, writePan, captureCells, freeze, sameSound],
+    third: [importSet, launchSet, changeSet, recordOver, sameSet],
+  }
+  for (step of song ? steps[song] : SONGS.flatMap((name) => steps[name])) {
     await step()
     console.log('Passed:', step.name)
   }
 } catch (error) {
   await mkdir(output, { recursive: true })
   console.error(`${step?.name}: ${error.message}. See ${output}`)
+  if (song) console.error(`Repeat it with: node tools/song_check.mjs --song ${song}`)
   console.error(page.log.slice(-15).join('\n'))
   process.exitCode = 1
   await writeFile(join(output, 'failure.log'), page.log.join('\n'))

@@ -1,7 +1,7 @@
 /// Draws the note editor.
 namespace app;
 
-priv const MENU_ITEM_H: f64 = 20.0
+priv const MENU_ITEM_H: f64 = ITEM_H
 
 priv fn ask(move msg: RollMsg) -> Msg { Msg.Roll { msg } }
 
@@ -105,9 +105,36 @@ priv fn draw_values(mut v: ui.View<Msg>, r: Roll) {
     }
 }
 
+priv const MORE_W: f64 = 54.0
+priv const TOOL_GAP: f64 = 4.0
+priv const PARTS_GROUP_W: f64 = 101.0
+
+// How many optional tool controls fit beside Select, Draw and Step; the rest move behind More.
+// Order: key(112), scale(57), fold(50), quantise(60), hear(48), zoom(48), parts(101), change(84).
+priv fn roll_tools_fit(r: Roll) -> u64 {
+    let room = r.w - FILES_W
+    let base = 221.0
+    let widths: [f64; 8] = [112.0, 57.0, FOLD_W, 60.0, 48.0, 48.0, PARTS_GROUP_W, 84.0]
+    let total = base
+    for w in widths { total += TOOL_GAP + w }
+    if total <= room { return widths.len() }
+    let used = base + TOOL_GAP + MORE_W
+    let fit = 0u64
+    for w in widths {
+        if used + TOOL_GAP + w <= room {
+            used += TOOL_GAP + w
+            fit += 1
+        } else {
+            break
+        }
+    }
+    fit
+}
+
 priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, BASE)
-    v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+    let fit = roll_tools_fit(r)
+    v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: TOOL_GAP.to_f32(), pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
         button(mut v, "select", "Select", if r.drawing { .Plain } else { .On }, 60.0, 23.0, false, ask(.Tool { drawing: false }))
         button(mut v, "draw", "Draw", if r.drawing { .On } else { .Plain }, 57.0, 23.0, false, ask(.Tool { drawing: true }))
         button(mut v, "step", ROLL_STEPS[r.step].0, .Plain, 78.0, 23.0, false, ask(.Open { menu: .Grid }))
@@ -122,15 +149,19 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale }))
-        button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
-        draw_fold_button(mut v, r)
-        button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise))
-        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
-        value_button(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false }))
-        value_button(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true }))
-        draw_parts_tools(mut v, r, r.parts_on)
-        draw_change_button(mut v, r)
+        if fit >= 1 { button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
+        if fit >= 2 { button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock)) }
+        if fit >= 3 { draw_fold_button(mut v, r) }
+        if fit >= 4 { button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise)) }
+        if fit >= 5 { value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear)) }
+        if fit >= 6 {
+            value_button(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false }))
+            value_button(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true }))
+        }
+        if fit >= 7 { draw_parts_tools(mut v, r, r.parts_on) }
+        if fit >= 8 { draw_change_button(mut v, r) } else {
+            button(mut v, "more", "More", if r.menu is .More { .On } else { .Plain }, MORE_W, 23.0, false, ask(.Open { menu: .More }))
+        }
     }
 }
 
@@ -286,9 +317,12 @@ priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
 priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
     for (step, ink) in [(ROLL_STEPS[r.step].1, LINE_STEP), (1.0, LINE_BEAT)] {
         if step * r.zoom < 8.0 { continue }
-        lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }
+        if r.meter.in_quarters() { lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }; continue }
+        for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let each = if ink == LINE_BEAT { n.note() } else { step }; (each, each) }) {
+            block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink))
+        }
     }
-    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.to_f64(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
+    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.long(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
         block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(RULE))
     }
     // What lies outside the clips of the track is not heard. Those beside the edited one are a little darker than it.
@@ -327,8 +361,19 @@ priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
         }
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
+    paint_chords(mut v, r)
     paint_lines(mut v, r, h)
     paint_other_parts(mut v, r)
+}
+
+// The rows of the notes of each chord, for as long as it lasts.
+priv fn paint_chords(mut v: ui.View<Msg>, r: Roll) {
+    for c in r.chords {
+        let (x0, x1) = (std.f64.max(0.0, std.f64.floor(r.x_of(c.beat))), std.f64.min(r.grid_w(), std.f64.floor(r.x_of(c.end()))))
+        if x1 <= x0 { continue }
+        for p in r.in_view() { if c.has(p) { block(mut v, x0, r.y_of(p), x1 - x0, PITCH_H - 1.0, rgb(ON).with_alpha(if p % 12 == c.root.to_i32() { 0.26 } else { 0.15 })) } }
+        block(mut v, x0, 0.0, 1.0, r.grid_h(), rgb(ON).with_alpha(0.5))
+    }
 }
 
 priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
@@ -458,6 +503,55 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                     roll_choice(mut v, 1, "Key of the song…", 120.0, false, Msg.SongKey { msg: .Open })
                 }
             }
+        }
+        .More => draw_more_menu(mut v, r)
+    }
+}
+
+priv fn draw_more_menu(mut v: ui.View<Msg>, r: Roll) {
+    let fit = roll_tools_fit(r)
+    if fit >= 8 { return }
+    let w = 168.0
+    let rows: u64 = 1 + (if fit < 7 { 2 } else { 0 }) + (if fit < 6 { 2 } else { 0 }) + (if fit < 5 { 1 } else { 0 }) + (if fit < 4 { 1 } else { 0 }) + (if fit < 3 { 1 } else { 0 }) + (if fit < 2 { 1 } else { 0 }) + (if fit < 1 { 1 } else { 0 })
+    let x = std.f64.max(4.0, r.w - FILES_W - w - 8.0)
+    roll_menu(mut v, x, ROLL_TOOLS_H - 4.0, w, rows) { mut v =>
+        v.col("more", ui.Box { w: px(w) }) { mut v =>
+            let i: u64 = 0
+            if fit < 1 {
+                roll_choice(mut v, i, "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}…", w, false, ask(.Open { menu: .Scale }))
+                i += 1
+            }
+            if fit < 2 {
+                roll_choice(mut v, i, "Scale", w, r.lock, ask(.ToggleLock))
+                i += 1
+            }
+            if fit < 3 {
+                let to: Fold = if r.fold is .Scale || (r.fold is .Used && r.lock) { .Scale } else { .Used }
+                let text = if r.fold is .Scale { "In scale" } else { "Fold" }
+                roll_choice(mut v, i, text, w, !(r.fold is .Off), ask(.Fold { to }))
+                i += 1
+            }
+            if fit < 4 {
+                roll_choice(mut v, i, "Quantise", w, false, ask(.Quantise))
+                i += 1
+            }
+            if fit < 5 {
+                roll_choice(mut v, i, "Hear", w, r.hear, ask(.ToggleHear))
+                i += 1
+            }
+            if fit < 6 {
+                roll_choice(mut v, i, "Zoom \u{2212}", w, false, ask(.Zoom { closer: false }))
+                i += 1
+                roll_choice(mut v, i, "Zoom +", w, false, ask(.Zoom { closer: true }))
+                i += 1
+            }
+            if fit < 7 {
+                roll_choice(mut v, i, "Other parts", w, r.parts_on, Msg.Parts { msg: .Toggle })
+                i += 1
+                roll_choice(mut v, i, "Choose other parts…", w, false, ask(.Open { menu: .Parts }))
+                i += 1
+            }
+            roll_choice(mut v, i, "Change notes…", w, r.changing.is_some(), ask(.Open { menu: .Change }))
         }
     }
 }

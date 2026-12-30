@@ -77,3 +77,19 @@ test "watching allocates nothing while it renders" {
     e.stop()
     assert render_without_heap(mut e, 40) == 5120
 }
+
+test "every effect that turns down says how much, and nothing after a stop" {
+    let e = watched_song()
+    assert e.play(0.0)
+    let _ = render(mut e, 32_000, 128)
+    let small = [9.0f64]
+    // Only the compressor is of that kind. A slice too short changes nothing.
+    assert e.read_cuts(mut small) == 2 && small[0] == 9.0
+    let out: [f64; 2] = [0.0, 0.0]
+    assert e.read_cuts(mut out) == 2 && out[0] == 5.0 && out[1] > 8.0
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    let _ = e.read_cuts(mut out)
+    assert render_without_heap(mut e, 40) == 5120
+    assert e.read_cuts(mut out) == 2 && out[1] == 0.0
+}

@@ -47,11 +47,8 @@ function recordings(next) {
 async function template(wasm) {
   const ui = await openWindow(wasm, 1440, 900, false)
   const { exports: x, handle } = ui
-  let now = 0
-  const step = (...input) => ui.step(now += 20, ...input)
-  step()
-  const { rect: [left, top, w, h] } = step().controls.find((c) => c.name === 'Song')
-  for (const kind of [3, 4, 5]) step(kind, 0, Math.round((left + w / 2) * 16), Math.round((top + h / 2) * 16))
+  ui.step(20)
+  assert(x.app_template(handle, 2))
   const save = () => decode(pull(x, Uint8Array, (p, n) => x.app_save(handle, p, n)))
   return { x, handle, save, close: () => ui.close() }
 }
@@ -368,6 +365,18 @@ async function measure(dist, file, only) {
       assert(fader, 'No fader to drag')
       await smooth('Dragging a fader', 80, `(i) => point('pointermove', ${fader[0]}, ${fader[1]} + i)`,
         `point('pointermove', ${fader}); point('pointerdown', ${fader})`, `point('pointerup', ${fader[0]}, ${fader[1]} + 79)`)
+      await page.press('m')
+    }
+    if (wanted('mixer')) {
+      const press = (name) => page.run(`[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.textContent) === '${name}')?.click()`)
+      await page.press('m')
+      await page.press(' ')
+      await delay(2000)
+      await smooth('Playing with the mixer open', 120, '() => {}')
+      await smooth('Scrolling through the mixer while playing', 80, `(i) => point('wheel', 900, 500, { deltaY: i < 40 ? 60 : -60 })`)
+      await press('Narrow')
+      await smooth('Playing with narrow strips in the mixer', 120, '() => {}')
+      await page.press(' ')
       await page.press('m')
     }
     const memory = await page.run('app.x.memory.buffer.byteLength')

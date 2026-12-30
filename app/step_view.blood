@@ -1,0 +1,824 @@
+/// Steps: the notes of an open drum clip as a grid with a row for each pad and a square for each step. It is only another
+/// view of the clip's notes. A note keeps its exact place until its own step is changed.
+namespace app;
+
+priv const STEP_ROW_H: f64 = 24.0
+priv const STEP_NAMES_W: f64 = 132.0
+priv const LEAST_STEP_W: f64 = 20.0
+priv const MOST_STEP_W: f64 = 44.0
+priv const STEP_SET: f64 = 0.8
+priv const STEP_SOFTEST: f64 = 0.05
+/// The numbers of hits a step can have, the finest roll first.
+priv const ROLLS: [u64; 4] = [6, 4, 3, 2]
+/// How far a roll may be off and still counts as one, in steps.
+priv const ROLL_SLACK: f64 = 0.01
+/// Moving a step early or late, in steps: how far at a time, and at most.
+priv const TIMING: f64 = 0.05
+priv const EARLIEST: f64 = -0.45
+priv const LATEST: f64 = 0.5
+priv const LOOPS_KEPT: u64 = 200
+
+/// What the steps are asked for.
+@derive(Copy)
+pub enum StepGridMsg {
+    /// Shows the steps or the notes, or the other of the two.
+    Show { on: bool }
+    Flip
+    Press { x: f64, y: f64 }
+    Drag { y: f64 }
+    Lift
+    Cancel
+    /// Clears the step under the pointer.
+    Wipe { x: f64, y: f64 }
+    /// Goes to another step or pad with the arrow keys.
+    Go { steps: i64, rows: i64 }
+    Bar { later: bool }
+    /// Sets the chosen step, or clears it.
+    Toggle
+    Clear
+    Louder { up: bool }
+    Hits { n: u64 }
+    Chance { up: bool }
+    Shift { later: bool }
+    /// Gives the chosen row a length of its own, or that of the clip again.
+    Length { longer: bool }
+    Whole
+    Another
+    Fill
+    Size { ix: u64 }
+    Hear
+}
+
+/// The part of a list that a clip plays, from `from` to `to`, in steps of `w` beats.
+@derive(Copy)
+pub struct StepRule { pub from: f64, pub to: f64, pub w: f64 }
+
+/// The hits of one step: their places in the list, how late the first is in steps, and whether they are one hit or an even roll.
+@derive(Eq)
+pub struct StepCell { pub at: u64, pub hits: Vec<u64>, pub off: f64, pub even: bool }
+
+/// A change of one step.
+@derive(Copy)
+pub enum StepEdit { Level { to: f64 }, Clear, Hits { n: u64 }, Chance { to: f64 }, Shift { to: f64 } }
+
+// A row with a length of its own: the notes it is made from, and those that were written. It holds only while the clip has these.
+priv struct RowLoop { key: i32, len: u64, whole: Vec<notes.Note>, wrote: Vec<notes.Note> }
+
+@derive(Copy)
+priv struct StepDrag { key: i32, at: u64, y: f64, from: f64, to: f64, changed: bool }
+
+/// The state of the view. Nothing of it is saved or undone.
+pub struct StepGrid {
+    pub on: bool = false
+    /// Index into `ROLL_STEPS`.
+    pub size: u64 = 3
+    /// The chosen step and pad.
+    pub at: u64 = 0
+    pub key: i32 = -1
+    priv clip: u32 = 0
+    priv bar: u64 = 0
+    priv top: u64 = 0
+    priv drag: Option<StepDrag> = .None
+    priv loops: Vec<RowLoop> = []
+    priv seed: u64 = 0
+    priv rev: u64 = 0
+}
+
+// Where everything lies. `bar` is the steps in a bar.
+pub struct StepLay { rule: StepRule, rows: Vec<i32>, top: u64, shown: u64, bar: u64, first: u64, cols: u64, cell: f64 }
+
+// Notes as steps
+
+pub fn StepRule.count(g: StepRule) -> u64 { std.f64.max(1.0, std.f64.ceil((g.to - g.from) / g.w - 0.001)).to_u64() }
+
+priv fn StepRule.start(g: StepRule, at: u64) -> f64 { g.from + at.to_f64() * g.w }
+
+// The nearest step and how late the note is there. Half a step late, the most that swing makes, still belongs to the step before.
+priv fn StepRule.place(g: StepRule, start: f64) -> (u64, f64) {
+    let x = (start - g.from) / g.w
+    let k = std.f64.clamp(std.f64.ceil(x - LATEST - 0.000001), 0.0, (g.count() - 1).to_f64())
+    (k.to_u64(), x - k)
+}
+
+priv fn StepRule.plays(g: StepRule, n: notes.Note) -> bool { n.start >= g.from - 0.000001 && n.start < g.to - 0.000001 }
+
+// The notes of one pad that the clip plays.
+priv fn row_notes(xs: [notes.Note], g: StepRule, key: i32) -> Vec<notes.Note> { [n for n in xs if n.pitch == key && g.plays(n)] }
+
+/// The steps of a pad that have hits, in order.
+pub fn step_cells(xs: [notes.Note], g: StepRule, key: i32) -> Vec<StepCell> {
+    let ix = [i for i in 0..xs.len if xs[i].pitch == key && g.plays(xs[i])]
+    ix.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    let out: Vec<StepCell> = []
+    let i: u64 = 0
+    while i < ix.len() {
+        let (at, off) = g.place(xs[ix[i]].start)
+        let count: u64 = 1
+        for n in ROLLS {
+            let part = 1.0 / n.to_f64()
+            if count > 1 || i + n > ix.len() || std.f64.abs(off) >= part - ROLL_SLACK { continue }
+            let even = true
+            for j in 1..n { if std.f64.abs((xs[ix[i + j]].start - xs[ix[i]].start) / g.w - j.to_f64() * part) > ROLL_SLACK { even = false } }
+            if even { count = n }
+        }
+        let last = out.len()
+        let hits = [ix[i + j] for j in 0..count]
+        if last > 0 && out[last - 1].at == at {
+            for h in hits { out[last - 1].hits.push(h) }
+            out[last - 1].even = false
+        } else { out.push(StepCell { at, hits, off, even: true }) }
+        i += count
+    }
+    out
+}
+
+// How late the second step of each pair usually is, so that a new hit there swings along.
+priv fn step_feel(xs: [notes.Note], g: StepRule) -> f64 {
+    let late: Vec<f64> = []
+    for n in xs {
+        if !g.plays(n) { continue }
+        let (at, off) = g.place(n.start)
+        if at % 2 == 1 { late.push(off) }
+    }
+    if late.len() < 3 { return 0.0 }
+    late.sort_by { a, b => a.cmp(b) }
+    let mid = late[late.len() / 2]
+    if mid < 0.04 { 0.0 } else { mid }
+}
+
+/// The list after a change of one step of a pad, with all other notes exactly as they were. `.None` where there is nothing to change or
+/// the hits would run into another step.
+pub fn change_step(xs: [notes.Note], g: StepRule, key: i32, at: u64, edit: StepEdit, feel: f64) -> Option<Vec<notes.Note>> {
+    if at >= g.count() { return .None }
+    let cells = step_cells(xs, g, key)
+    let found = cells.find_index({ c => c.at == at })
+    let hits: Vec<u64> = if found is .Some(i) { cells[i].hits.clone() } else { [] }
+    let mine = [xs[i] for i in hits]
+    let off = if found is .Some(i) { cells[i].off } else if at % 2 == 1 { feel } else { 0.0 }
+    let start = g.start(at)
+    if mine.is_empty() {
+        let velocity = if edit is .Level { to } { to } else { STEP_SET }
+        let from = start + off * g.w
+        if edit is .Clear | .Chance { .. } | .Shift { .. } || from >= g.to { return .None }
+        mine.push(notes.Note { start: from, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(g.w, g.to - from)), pitch: key, velocity })
+    }
+    let made: Vec<notes.Note> = match edit {
+        .Clear => []
+        .Level { to } => {
+            // The accents inside a roll stay.
+            let by = to - mine[0].velocity
+            [notes.Note { velocity: std.f64.clamp(n.velocity + by, STEP_SOFTEST, 1.0), ..n } for n in mine]
+        }
+        .Chance { to } => [notes.Note { chance: std.f64.clamp(to, 0.0, 1.0), ..n } for n in mine]
+        .Hits { n } => {
+            if n == 0 { return .None }
+            let part = 1.0 / n.to_f64()
+            let most = if n == 1 { LATEST } else { part - TIMING }
+            let first = start + std.f64.clamp(off, if at == 0 { 0.0 } else { -most }, most) * g.w
+            let length = if n == 1 && mine.len() == 1 { mine[0].length } else { std.f64.max(notes.MIN_LENGTH, g.w * part) }
+            // As one of a group, only one hit of the roll would ever play.
+            [notes.Note { start: first + j.to_f64() * part * g.w, length, group: if n == 1 { mine[0].group } else { 0 }, ..mine[0] } for j in 0..n
+                if first + j.to_f64() * part * g.w < g.to - 0.000001]
+        }
+        .Shift { to } => {
+            let by = (to - off) * g.w
+            [notes.Note { start: n.start + by, ..n } for n in mine]
+        }
+    }
+    if made.any({ n => !g.plays(n) }) { return .None }
+    let out = [xs[i] for i in 0..xs.len if !hits.contains(i)]
+    for n in made { out.push(notes.Note { start: std.f64.max(0.0, n.start), ..n }) }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    if edit is .Hits { .. } | .Shift { .. } {
+        let after = step_cells(out, g, key)
+        let others = [(c.at, c.hits.len()) for c in cells if c.at != at]
+        if [(c.at, c.hits.len()) for c in after if c.at != at] != others { return .None }
+    }
+    .Some(out)
+}
+
+// The first `len` steps of a row over and over to the end of the clip. `others` are the notes of the other pads.
+priv fn repeat_row(row: [notes.Note], g: StepRule, key: i32, len: u64, others: [notes.Note]) -> Vec<notes.Note> {
+    let pattern: Vec<notes.Note> = []
+    for c in step_cells(row, g, key) { if c.at < len { for i in c.hits { pattern.push(row[i]) } } }
+    let all = others.to_vec()
+    let out: Vec<notes.Note> = []
+    let from: u64 = 0
+    while from < g.count() {
+        let by = from.to_f64() * g.w
+        // At the end of the clip a part of the row may be left.
+        let next = [notes.Note { start: n.start + by, ..n } for n in pattern if g.plays(notes.Note { start: n.start + by, ..n })]
+        for n in if from == 0 { next } else { notes.regroup(next, all) } { out.push(n); if n.group != 0 { all.push(n) } }
+        from += len
+    }
+    out
+}
+
+// Patterns
+
+// A style with bars of this many beats, chosen by the seed.
+priv fn style_for(beats: u32, seed: u64) -> Option<u32> {
+    let fits: Vec<u32> = []
+    for i in 0..patterns.STYLE_COUNT { if patterns.style(i) is .Some(s) && s.numerator * 4 == beats * s.denominator { fits.push(i) } }
+    if fits.is_empty() { .None } else { .Some(fits[seed % fits.len()]) }
+}
+
+// The drums of a style on straight sixteenths, with `feel` beats of delay on every second one.
+priv fn drums_of(style: u32, bars: u32, density: u32, complexity: u32, seed: u64, feel: f64) -> Vec<notes.Note> {
+    let .Some(p) = patterns.generate(patterns.Settings { style, bars, density, complexity, humanise: 0 }, seed) else { return [] }
+    let out: Vec<notes.Note> = []
+    for n in p.drums {
+        let sixteenth = std.f64.floor(n.start * 4.0 + 0.001)
+        out.push(notes.Note { start: sixteenth / 4.0 + if sixteenth.to_u64() % 2 == 1 { feel } else { 0.0 }, length: 0.25, pitch: n.pitch, velocity: n.velocity })
+    }
+    out
+}
+
+// Another rhythm for a pad: that of a kick, snare or hat in one of the styles, or else about as many hits as before spread evenly.
+priv fn vary_row(row: [notes.Note], g: StepRule, key: i32, beats: u32, seed: u64, feel: f64) -> Vec<notes.Note> {
+    let lane: i32 = match key { 35 | 36 => 36, 37 => 37, 38 | 39 | 40 => 38, 42 | 44 => 42, _ => 0 }
+    let bar = beats.to_f64()
+    let bars = std.f64.max(1.0, std.f64.ceil((g.to - g.from) / bar - 0.001))
+    let source: Vec<notes.Note> = []
+    let long: f64 = 4.0
+    if lane != 0 && style_for(beats, seed) is .Some(style) {
+        source = [n for n in drums_of(style, 4, 65, 50, seed, feel) if n.pitch == lane]
+    } else {
+        long = 1.0
+        let steps = beats * 4
+        let usual = std.f64.round(row.len.to_f64() / bars).to_u32() + (seed % 3).to_u32()
+        let hits = patterns.euclidean(steps, std.num.clamp(usual, 2, steps / 2 + 1) - 1, (seed % steps.to_u64()).to_i32()) ?? []
+        for i in 0..hits.len() {
+            if hits[i] { source.push(notes.Note { start: i.to_f64() / 4.0 + if i % 2 == 1 { feel } else { 0.0 }, length: 0.25, pitch: key, velocity: if i % 4 == 0 { 0.8 } else { 0.6 } }) }
+        }
+    }
+    let out: Vec<notes.Note> = []
+    let from: f64 = 0.0
+    while from < bars {
+        for n in source {
+            let moved = notes.Note { start: g.from + from * bar + n.start, pitch: key, ..n }
+            if g.plays(moved) { out.push(moved) }
+        }
+        from += long
+    }
+    out
+}
+
+// The pad that plays a hit of a fill, or -1.
+priv fn tom_pad(pitch: i32, pads: [i32]) -> i32 {
+    if pads.any({ x => x == pitch }) { return pitch }
+    let near: [i32; 8] = if pitch >= 41 { [50, 48, 47, 45, 43, 41, 38, 40] } else { [38, 40, 39, 37, 45, 47, 43, 41] }
+    for p in near { if pads.any({ x => x == p }) { return p } }
+    -1
+}
+
+/// Snare and toms over the last two beats of the clip, in place of all but the kick. `.None` if no pad fits.
+pub fn fill_end(xs: [notes.Note], g: StepRule, pads: [i32], seed: u64, feel: f64) -> Option<Vec<notes.Note>> {
+    let from = std.f64.max(g.from, g.to - 2.0)
+    let style = style_for(4, seed) ?? 0
+    let made: Vec<notes.Note> = []
+    for n in drums_of(style, 1, 100, 90, seed, feel) {
+        let pad = if n.pitch == 36 || n.pitch == 42 { -1 } else { tom_pad(n.pitch, pads) }
+        let moved = notes.Note { start: g.to - 4.0 + n.start, pitch: pad, ..n }
+        if pad >= 0 && moved.start >= from - 0.000001 && !made.any({ x => x.pitch == pad && std.f64.abs(x.start - moved.start) < 0.01 }) { made.push(moved) }
+    }
+    if made.is_empty() { return .None }
+    let out = [n for n in xs if n.start < from - 0.000001 || n.start >= g.to || n.pitch == 35 || n.pitch == 36]
+    for n in made { out.push(n) }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    .Some(out)
+}
+
+// The view on the open clip
+
+// The pads with a sound or a note.
+priv fn step_rows(r: Roll) -> Vec<i32> {
+    let used = Vec.filled(PITCHES.to_u64(), false)
+    for n in r.list { used[n.pitch.to_u64()] = true }
+    [p for p in 0..PITCHES if used[p.to_u64()] || !(r.key_name(p).is_empty() || r.key_name(p) == "Empty")]
+}
+
+priv fn lay_steps(s: StepGrid, r: Roll) -> StepLay {
+    let w = ROLL_STEPS[s.size].1
+    let rule = StepRule { from: r.from - r.origin, to: r.to - r.origin, w }
+    let bar = std.num.max(1, std.f64.round(r.meter.at(r.from) / w).to_u64())
+    let room = std.f64.max(1.0, r.w - FILES_W - STEP_NAMES_W - 8.0)
+    let bars = (rule.count() + bar - 1) / bar
+    let fit = std.num.clamp((room / (bar.to_f64() * LEAST_STEP_W)).to_u64(), 1, bars)
+    let rows = step_rows(r)
+    let shown = std.num.clamp(((r.h - ROLL_TOOLS_H - ROLL_RULER_H) / STEP_ROW_H).to_u64(), 1, std.num.max(1, rows.len()))
+    let cell = std.f64.clamp(std.f64.floor(room / (fit * bar).to_f64()), 4.0, MOST_STEP_W)
+    let top = std.num.min(s.top, rows.len() - std.num.min(rows.len(), shown))
+    let first = std.num.min(s.bar, bars - fit) * bar
+    StepLay { rule, rows, top, shown, bar, first, cols: std.num.min(fit * bar, rule.count() - first), cell }
+}
+
+/// Whether the open clip shows as steps: only that of a drum machine or a sampled kit can.
+pub fn Model.shows_steps(m: Model) -> bool { m.step_grid.on && m.notes is .Some(n) && !n.roll.drums.is_empty() }
+
+/// Begins at the front in another clip.
+pub fn Model.sync_steps(mut m: Model) {
+    let .Some(n) = m.notes else { return }
+    let rows = step_rows(n.roll)
+    if m.step_grid.clip != n.clip {
+        m.step_grid = StepGrid { on: m.step_grid.on, size: m.step_grid.size, seed: m.step_grid.seed, clip: n.clip, rev: m.step_grid.rev + 1 }
+    }
+    if !rows.is_empty() && !rows.contains(m.step_grid.key) { m.step_grid.key = rows[0] }
+}
+
+priv fn Model.step_notes_now(m: Model) -> Vec<notes.Note> { if m.song.clip_notes(m.step_grid.clip) is .Some(xs) { xs.to_vec() } else { [] } }
+
+// The length of a row while the clip still has what was written for it.
+priv fn StepGrid.loop_of(s: StepGrid, xs: [notes.Note], g: StepRule, key: i32) -> Option<u64> {
+    if !s.loops.any({ x => x.key == key }) { return .None }
+    let row = row_notes(xs, g, key)
+    let found: Option<u64> = .None
+    for i in 0..s.loops.len() { if s.loops[i].key == key && s.loops[i].wrote == row { found = .Some(i) } }
+    if found is .Some(i) && s.loops[i].len < g.count() { found } else { .None }
+}
+
+// The clip's notes after a change of one step, and the row they are made from if it has a length of its own.
+priv fn Model.step_after(m: Model, g: StepRule, key: i32, at: u64, edit: StepEdit) -> Option<(Vec<notes.Note>, Option<(Vec<notes.Note>, u64)>)> {
+    let xs = m.step_notes_now()
+    let feel = step_feel(xs, g)
+    let .Some(i) = m.step_grid.loop_of(xs, g, key) else {
+        let .Some(out) = change_step(xs, g, key, at, edit, feel) else { return .None }
+        return .Some((out, .None))
+    }
+    let len = m.step_grid.loops[i].len
+    let .Some(row) = change_step(m.step_grid.loops[i].whole, g, key, at % len, edit, feel) else { return .None }
+    .Some((with_row(xs, g, key, row, len), .Some((row, len))))
+}
+
+priv fn with_row(xs: [notes.Note], g: StepRule, key: i32, row: [notes.Note], len: u64) -> Vec<notes.Note> {
+    let out = [n for n in xs if n.pitch != key || !g.plays(n)]
+    for n in if len >= g.count() { row.to_vec() } else { repeat_row(row, g, key, len, out) } { out.push(n) }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+// Stores new notes as one undo step.
+priv fn Model.put_steps(mut m: Model, xs: [notes.Note]) -> bool {
+    if m.song.set_clip_notes(m.step_grid.clip, xs) { return true }
+    m.notice = "A project holds up to ${session.MAX_NOTES} notes."
+    false
+}
+
+// Stores a row made from `row` and keeps what it was made from.
+priv fn Model.put_row(mut m: Model, g: StepRule, key: i32, row: Vec<notes.Note>, len: u64) {
+    if !m.put_steps(with_row(m.step_notes_now(), g, key, row, len)) { return }
+    let wrote = row_notes(m.step_notes_now(), g, key)
+    if m.step_grid.loops.len() >= LOOPS_KEPT { m.step_grid.loops = [x.clone() for x in m.step_grid.loops[1..m.step_grid.loops.len()]] }
+    m.step_grid.loops.push(RowLoop { key, len, whole: row.clone(), wrote })
+}
+
+priv fn Model.edit_step(mut m: Model, g: StepRule, key: i32, at: u64, edit: StepEdit) -> bool {
+    let .Some((xs, looped)) = m.step_after(g, key, at, edit) else { return false }
+    if looped is .Some((row, len)) { m.put_row(g, key, row, len) } else { let _ = m.put_steps(xs) }
+    true
+}
+
+// The notes to draw, with what a drag makes of them.
+priv fn Model.steps_shown(m: Model, g: StepRule) -> Vec<notes.Note> {
+    if m.step_grid.drag is .Some(d) && d.changed && m.step_after(g, d.key, d.at, .Level { to: d.to }) is .Some((xs, _)) { xs } else { m.step_notes_now() }
+}
+
+// The chosen step in a list.
+priv fn chosen_cell(xs: [notes.Note], g: StepRule, s: StepGrid) -> Option<StepCell> {
+    let cells = step_cells(xs, g, s.key)
+    if cells.find_index({ c => c.at == s.at }) is .Some(i) { .Some(cells[i].clone()) } else { .None }
+}
+
+priv fn Model.next_seed_of_steps(mut m: Model) -> u64 {
+    if m.step_grid.seed == 0 { m.step_grid.seed = 1 + m.clock.now / 1000000 % 1000000000 }
+    m.step_grid.seed += 1
+    m.step_grid.seed
+}
+
+// The place of the pointer: a pad, and a step unless it is over the names.
+pub fn StepLay.under(l: StepLay, x: f64, y: f64) -> Option<(i32, Option<u64>)> {
+    if y < 0.0 { return .None }
+    let row = l.top + (y / STEP_ROW_H).to_u64()
+    if row >= l.rows.len() || row >= l.top + l.shown { return .None }
+    if x < STEP_NAMES_W { return .Some((l.rows[row], .None)) }
+    let col = ((x - STEP_NAMES_W) / l.cell).to_u64()
+    if col < l.cols { .Some((l.rows[row], .Some(l.first + col))) } else { .None }
+}
+
+// Brings the chosen step into view.
+priv fn Model.reveal_step(mut m: Model, l: StepLay) {
+    let row = l.rows.find_index({ p => p == m.step_grid.key }) ?? 0
+    m.step_grid.top = if row < l.top { row } else if row >= l.top + l.shown { row + 1 - l.shown } else { l.top }
+    let at = m.step_grid.at
+    m.step_grid.bar = if at < l.first { at / l.bar } else if at >= l.first + l.cols { at / l.bar + 1 - std.num.max(1, l.cols / l.bar) } else { l.first / l.bar }
+}
+
+/// Handles a message of the steps.
+pub fn Model.on_step_grid(mut m: Model, msg: StepGridMsg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .Show { .. } | .Flip {
+        m.show_steps(if msg is .Show { on } { on } else { !m.shows_steps() }, mut cmds)
+        return
+    }
+    let .Some(n) = m.notes else { return }
+    if m.drag.is_some() { return }
+    if !m.shows_steps() {
+        m.show_steps(true, mut cmds)
+        if !m.shows_steps() { return }
+    }
+    m.sync_steps()
+    let l = lay_steps(m.step_grid, n.roll)
+    if l.rows.is_empty() { return }
+    // A drag ends before anything else happens.
+    if m.step_grid.drag.is_some() && !(msg is .Drag { .. } | .Lift | .Cancel) { return }
+    let moves = msg is .Drag { .. } | .Lift | .Cancel
+    if !moves { m.finish_edit(); m.notice = "" }
+    let g = l.rule
+    m.step_grid.at = std.num.min(m.step_grid.at, g.count() - 1)
+    let (key, at) = (m.step_grid.key, m.step_grid.at)
+    let hears = n.roll.hear
+    let now = m.step_notes_now()
+    let cell = chosen_cell(now, g, m.step_grid)
+    let first: Option<notes.Note> = if cell is .Some(c) { .Some(now[c.hits[0]]) } else { .None }
+    match msg {
+        .Press { x, y } => {
+            cmds.focus(n.roll.home.child("steps").child("work").child("grid").child("press"))
+            let .Some((pad, over)) = l.under(x, y) else { return }
+            m.step_grid.key = pad
+            if hears { m.with_notes { mut n => n.roll.key = .Some(pad) } }
+            if over is .Some(col) {
+                m.step_grid.at = col
+                let was = chosen_cell(now, g, m.step_grid)
+                let from = if was is .Some(c) { now[c.hits[0]].velocity } else { STEP_SET }
+                m.step_grid.drag = .Some(StepDrag { key: pad, at: col, y, from, to: from, changed: was.is_none() })
+            }
+        }
+        .Drag { y } => {
+            let held = std.mem.replace(mut m.step_grid.drag, .None)
+            if move held is .Some(d) {
+                if d.changed || std.f64.abs(y - d.y) >= CLICK_PX {
+                    d.to = std.f64.clamp(d.from + (d.y - y) / 100.0, STEP_SOFTEST, 1.0)
+                    d.changed = true
+                }
+                m.step_grid.drag = .Some(move d)
+            }
+        }
+        .Lift | .Cancel => {
+            m.with_notes { mut n => n.roll.key = .None }
+            let held = std.mem.replace(mut m.step_grid.drag, .None)
+            if move held is .Some(d) && d.changed && msg is .Lift { let _ = m.edit_step(g, d.key, d.at, .Level { to: d.to }) }
+        }
+        .Wipe { x, y } => if l.under(x, y) is .Some((pad, .Some(col))) {
+            m.step_grid.key = pad
+            m.step_grid.at = col
+            let _ = m.edit_step(g, pad, col, .Clear)
+        }
+        .Go { steps, rows } => {
+            let row = (l.rows.find_index({ p => p == key }) ?? 0).to_i64()
+            m.step_grid.key = l.rows[std.num.clamp(row + rows, 0, l.rows.len().to_i64() - 1).to_u64()]
+            m.step_grid.at = std.num.clamp(at.to_i64() + steps, 0, g.count().to_i64() - 1).to_u64()
+            m.reveal_step(l)
+        }
+        .Bar { later } => {
+            m.step_grid.at = if later { std.num.min(g.count() - 1, at + l.bar) } else { std.u64.saturating_sub(at, l.bar) }
+            m.reveal_step(l)
+        }
+        .Toggle => { let _ = m.edit_step(g, key, at, if first.is_some() { .Clear } else { .Level { to: STEP_SET } }) }
+        .Clear => { let _ = m.edit_step(g, key, at, .Clear) }
+        .Louder { up } => if first is .Some(x) { let _ = m.edit_step(g, key, at, .Level { to: std.f64.clamp(x.velocity + if up { 0.05 } else { -0.05 }, STEP_SOFTEST, 1.0) }) }
+        .Hits { n: count } => if !m.edit_step(g, key, at, .Hits { n: count }) { m.notice = "The next hit is too close for this roll." }
+        .Chance { up } => if first is .Some(x) { let _ = m.edit_step(g, key, at, .Chance { to: x.chance + if up { 0.1 } else { -0.1 } }) }
+        .Shift { later } => if cell is .Some(c) {
+            let to = std.f64.round(c.off / TIMING) * TIMING + if later { TIMING } else { -TIMING }
+            let most = if c.even && c.hits.len() > 1 { 1.0 / c.hits.len().to_f64() - TIMING / 2.0 } else { 1.0 }
+            let fits = to >= std.f64.max(EARLIEST, -most) - 0.001 && to <= std.f64.min(LATEST, most) + 0.001
+            if !fits || !m.edit_step(g, key, at, .Shift { to }) { m.notice = "This step can't move further ${if later { "back" } else { "forward" }}." }
+        }
+        .Length { longer } => {
+            let looped = m.step_grid.loop_of(now, g, key)
+            let old = if looped is .Some(i) { m.step_grid.loops[i].len } else { g.count() }
+            // From the whole clip on, one bar is a better start than one step less.
+            let len = if longer { old + 1 } else if looped.is_none() && old > l.bar { l.bar } else { std.num.max(1, old - 1) }
+            m.set_row_length(g, key, std.num.min(len, g.count()))
+        }
+        .Whole => m.set_row_length(g, key, g.count())
+        .Another => m.vary_steps(l, key)
+        .Fill => {
+            let made = fill_end(now, g, l.rows, m.next_seed_of_steps(), step_feel_beats(now, g))
+            if made is .Some(xs) { let _ = m.put_steps(xs); m.step_grid.bar = g.count() / l.bar } else { m.notice = "A fill needs a pad with a snare or a tom." }
+        }
+        .Size { ix } => if ix < ROLL_STEPS.len() && ROLL_STEPS[ix].1 > 0.0 && ix != m.step_grid.size {
+            m.step_grid.at = ((g.start(at) - g.from) / ROLL_STEPS[ix].1 + 0.001).to_u64()
+            m.step_grid.size = ix
+            m.step_grid.bar = 0
+            // Their lengths were in steps of the other size.
+            m.step_grid.loops.clear()
+            m.reveal_step(lay_steps(m.step_grid, n.roll))
+        }
+        .Hear => {
+            m.with_notes { mut n => n.roll.hear = !n.roll.hear }
+            m.hear_written = !hears
+        }
+        _ => ()
+    }
+    m.step_grid.rev += 1
+    m.stale = true
+    if !moves && !(msg is .Press { .. }) { m.say(if m.notice.is_empty() { m.spoken_step() } else { m.notice }) }
+}
+
+priv fn Model.show_steps(mut m: Model, on: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(n) = m.notes else { return }
+    if on && n.roll.drums.is_empty() {
+        m.notice = "Steps are for tracks with a drum machine or a sampled drum kit."
+        return
+    }
+    if on { m.stop_step_notes() }
+    m.step_grid.on = on
+    m.step_grid.drag = .None
+    m.sync_steps()
+    cmds.focus(if on { n.roll.home.child("steps").child("work").child("grid").child("press") } else { n.roll.grid_id() })
+    m.stale = true
+}
+
+priv fn Model.set_row_length(mut m: Model, g: StepRule, key: i32, len: u64) {
+    let now = m.step_notes_now()
+    let looped = m.step_grid.loop_of(now, g, key)
+    if looped.is_none() && len == g.count() { return }
+    let row = if looped is .Some(i) { m.step_grid.loops[i].whole.clone() } else { row_notes(now, g, key) }
+    m.put_row(g, key, row, len)
+}
+
+// The swing of a clip in beats, for patterns in sixteenths; 0 when the steps have another size.
+priv fn step_feel_beats(xs: [notes.Note], g: StepRule) -> f64 { if g.w == 0.25 { step_feel(xs, g) * g.w } else { 0.0 } }
+
+priv fn Model.vary_steps(mut m: Model, l: StepLay, key: i32) {
+    let g = l.rule
+    let now = m.step_notes_now()
+    let old = row_notes(now, g, key)
+    let looped = m.step_grid.loop_of(now, g, key)
+    let len = if looped is .Some(i) { m.step_grid.loops[i].len } else { g.count() }
+    let beats = std.num.max(1, std.f64.round(l.bar.to_f64() * g.w).to_u32())
+    // A short row can come out as it was, or empty.
+    for _ in 0..24 {
+        let row = vary_row(old, g, key, beats, m.next_seed_of_steps(), step_feel_beats(now, g))
+        let made = [(n.start, n.velocity) for n in row_notes(with_row(now, g, key, row, len), g, key)]
+        if made.is_empty() || made == [(n.start, n.velocity) for n in old] { continue }
+        if looped.is_some() { m.put_row(g, key, row, len) } else { let _ = m.put_steps(with_row(now, g, key, row, len)) }
+        return
+    }
+}
+
+// The chosen step in words.
+priv fn Model.spoken_step(m: Model) -> str {
+    let .Some(n) = m.notes else { return "" }
+    let l = lay_steps(m.step_grid, n.roll)
+    let xs = m.steps_shown(l.rule)
+    let s = m.step_grid
+    let where_ = "${step_pad_name(n.roll, s.key)}, bar ${s.at / l.bar + 1}, step ${s.at % l.bar + 1}"
+    let .Some(c) = chosen_cell(xs, l.rule, s) else { return "$where_, empty" }
+    let x = xs[c.hits[0]]
+    let hits = if c.hits.len() > 1 { ", ${c.hits.len()} hits" } else { "" }
+    let chance = if x.chance < 1.0 { ", chance ${percent(x.chance)}" } else { "" }
+    let timing = if timing_text(c.off) == "On time" { "" } else { ", ${timing_text(c.off)}" }
+    "$where_, strength ${percent(x.velocity)}$hits$chance$timing"
+}
+
+priv fn percent(x: f64) -> str { "${std.f64.round(x * 100.0).to_u32()}%" }
+
+priv fn timing_text(off: f64) -> str {
+    let x = std.f64.round(std.f64.abs(off) * 100.0).to_u32()
+    if x == 0 { "On time" } else { "$x% ${if off > 0.0 { "late" } else { "early" }}" }
+}
+
+priv fn step_pad_name(r: Roll, key: i32) -> str { if r.key_name(key).is_empty() || r.key_name(key) == "Empty" { pitch_text(key) } else { r.key_name(key) } }
+
+/// What the status bar says about the steps.
+pub const STEPS_HINT: str = "Click to set a step, drag up or down for its strength, right-click to clear it. Or use the arrow keys and Enter."
+
+/// The wheel over the steps: other pads, or sideways and with Shift other bars.
+pub fn Model.wheel_steps(mut m: Model, dx: f64, dy: f64, mods: u32) {
+    if !dx.is_finite() || !dy.is_finite() || m.step_grid.drag.is_some() { return }
+    let .Some(n) = m.notes else { return }
+    let l = lay_steps(m.step_grid, n.roll)
+    let (bar, sideways) = (l.first / l.bar, if mods & 2 != 0 && dx == 0.0 { dy } else { dx })
+    if sideways != 0.0 { m.step_grid.bar = if sideways > 0.0 { bar + 1 } else { std.u64.saturating_sub(bar, 1) } }
+    else if dy != 0.0 { m.step_grid.top = if dy > 0.0 { l.top + 1 } else { std.u64.saturating_sub(l.top, 1) } }
+    m.step_grid.bar = lay_steps(m.step_grid, n.roll).first / l.bar
+    m.step_grid.top = lay_steps(m.step_grid, n.roll).top
+}
+
+// Drawing
+
+priv fn step_msg(msg: StepGridMsg) -> Msg { Msg.StepGrid { msg } }
+
+/// The button that shows a drum clip as steps, beside the one for its notes.
+pub fn draw_steps_tab(mut v: ui.View<Msg>, m: Model) {
+    let on = m.shows_steps()
+    button(mut v, "steps", "Steps", if on { .On } else { .Plain }, 60.0, 21.0, true, step_msg(.Show { on: true }))
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Show the drums as steps")
+}
+
+/// Draws the steps in the place of the piano grid.
+pub fn draw_step_grid(mut v: ui.View<Msg>, m: Model, r: Roll) {
+    let l = lay_steps(m.step_grid, r)
+    let xs = m.steps_shown(l.rule)
+    let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
+    v.row("steps", ui.Box { w: px(r.w), h: px(r.h), style: bg }) { mut v =>
+        draw_step_side(mut v, m, r, l, xs)
+        v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_step_bar(mut v, m, r, l)
+            draw_step_ruler(mut v, r, l)
+            v.stack("grid", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                paint_steps(mut v, m, r, l, xs)
+                v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    if r.playhead is .Some(at) {
+                        let x = (at - r.from) / l.rule.w - l.first.to_f64()
+                        if x >= 0.0 && x < l.cols.to_f64() { block(mut v, STEP_NAMES_W + std.f64.round(x * l.cell), 0.0, 2.0, l.shown.to_f64() * STEP_ROW_H, rgb(SIGNAL)) }
+                    }
+                }
+                press_steps(mut v, m)
+            }
+            v.space()
+        }
+    }
+}
+
+priv fn draw_step_bar(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay) {
+    let bg = fill(mut v, BASE)
+    v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+        group(mut v, "sizes") { mut v =>
+            for i in 0..ROLL_STEPS.len() {
+                if ROLL_STEPS[i].1 == 0.0 { continue }
+                let on = m.step_grid.size == i
+                v.stack_ix(i, ui.Box { w: px(if ROLL_STEPS[i].0.len() > 5 { 78.0 } else { 44.0 }), h: px(23.0) }) { mut v =>
+                    value_button(mut v, "size", "Steps of ${ROLL_STEPS[i].0}", ROLL_STEPS[i].0, if on { .On } else { .Plain }, if ROLL_STEPS[i].0.len() > 5 { 78.0 } else { 44.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center), step_msg(.Size { ix: i }))
+                }
+            }
+        }
+        let bars = (l.rule.count() + l.bar - 1) / l.bar
+        if l.cols < l.rule.count() {
+            let from = l.first / l.bar + 1
+            let to = (l.first + l.cols + l.bar - 1) / l.bar
+            letter_button(mut v, "earlier", "Previous bar", "\u{2039}", .Plain, 22.0, 23.0, step_msg(.Bar { later: false }))
+            let style = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(TEXT)) })
+            v.text_box("bars", if from == to { "Bar $from of $bars" } else { "Bars $from to $to of $bars" }, px(110.0), px(15.0), style)
+            letter_button(mut v, "later", "Next bar", "\u{203A}", .Plain, 22.0, 23.0, step_msg(.Bar { later: true }))
+        }
+        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), step_msg(.Hear))
+        button(mut v, "fill", "Fill the last bar", .Plain, 96.0, 23.0, false, step_msg(.Fill))
+    }
+}
+
+priv fn draw_step_ruler(mut v: ui.View<Msg>, r: Roll, l: StepLay) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
+    v.stack("ruler", ui.Box { h: px(ROLL_RULER_H), style: bg }) { mut v =>
+        let beat = l.beat()
+        for i in 0..l.cols { if i % beat == 0 { block(mut v, l.x(i), if (l.first + i) % l.bar == 0 { 4.0 } else { 12.0 }, 1.0, ROLL_RULER_H, rgb(RULE)) } }
+        for i in 0..l.cols {
+            if i % beat != 0 { continue }
+            let at = l.first + i
+            let whole = at % l.bar == 0
+            // Beats of the clip, whose first bar is 1.
+            let text = if whole { "${at / l.bar + 1}" } else { "${at / l.bar + 1}.${at % l.bar / beat + 1}" }
+            write(mut v, text, l.x(i) + 4.0, 4.0, 40.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+        }
+    }
+}
+
+// The steps in a beat, and the left edge of a step in view.
+pub fn StepLay.beat(l: StepLay) -> u64 { std.num.max(1, std.f64.round(1.0 / l.rule.w).to_u64()) }
+pub fn StepLay.x(l: StepLay, col: u64) -> f64 { STEP_NAMES_W + col.to_f64() * l.cell }
+
+priv fn paint_steps(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay, xs: [notes.Note]) {
+    let g = l.rule
+    let s = m.step_grid
+    let beat = l.beat()
+    for i in 0..l.shown {
+        if l.top + i >= l.rows.len() { break }
+        let key = l.rows[l.top + i]
+        let y = i.to_f64() * STEP_ROW_H
+        if key == s.key { block(mut v, 0.0, y, STEP_NAMES_W - 4.0, STEP_ROW_H - 1.0, rgb(ROW_PICKED)) }
+        let len = if s.loop_of(xs, g, key) is .Some(k) { s.loops[k].len } else { 0 }
+        for col in 0..l.cols {
+            let shade = if (l.first + col) / beat % 2 == 0 { BUTTON } else { BASE }
+            block(mut v, l.x(col) + 1.0, y + 1.0, l.cell - 2.0, STEP_ROW_H - 3.0, rgb(shade))
+        }
+        for c in step_cells(xs, g, key) {
+            if c.at < l.first || c.at >= l.first + l.cols { continue }
+            for h in c.hits { paint_hit(mut v, xs[h], (xs[h].start - g.from) / g.w - l.first.to_f64(), c, l, y, len != 0 && c.at >= len) }
+        }
+        // Where a row with a length of its own begins again.
+        if len > 0 { for col in 0..l.cols { if (l.first + col) % len == 0 && l.first + col > 0 { block(mut v, l.x(col) - 1.0, y, 2.0, STEP_ROW_H - 1.0, rgb(DARK)) } } }
+        if key == s.key && s.at >= l.first && s.at < l.first + l.cols {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(l.x(s.at - l.first).to_f32(), y.to_f32(), l.cell.to_f32(), (STEP_ROW_H - 1.0).to_f32()), fill: ui.Color.clear(), border_w: 2.0, border_color: rgb(OUTLINE) })
+        }
+    }
+    for i in 0..l.shown {
+        if l.top + i >= l.rows.len() { break }
+        let key = l.rows[l.top + i]
+        let y = i.to_f64() * STEP_ROW_H + 5.0
+        let looped = s.loop_of(xs, g, key)
+        write(mut v, step_pad_name(r, key), 8.0, y, STEP_NAMES_W - if looped.is_some() { 44.0 } else { 14.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        if looped is .Some(k) { write(mut v, "${s.loops[k].len}", STEP_NAMES_W - 34.0, y, 26.0, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, .Right)) }
+    }
+}
+
+// Takes the pointer and the keys.
+priv fn press_steps(mut v: ui.View<Msg>, m: Model) {
+    let clear = invisible(mut v)
+    v.button_box("press", "Steps of the drum clip", .Fill, .Fill, clear, step_msg(.Toggle))
+    v.describe(0, m.spoken_step())
+    step_keys(mut v)
+    let held = m.step_grid.drag.is_some()
+    v.on_input(|move e| {
+        let (x, y) = (e.x.to_f64(), e.y.to_f64())
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(step_msg(.Press { x, y }))
+            .Down { button: .Right, .. } => .Send(step_msg(.Wipe { x, y }))
+            .Move => if held { .Send(step_msg(.Drag { y })) } else { .Pass }
+            .Up { .. } => .Send(step_msg(.Lift))
+            .Cancel => .Send(step_msg(.Cancel))
+            _ => .Pass
+        }
+    })
+}
+
+// A hit as high as its strength. One on the line fills its step; any other lies where it sounds.
+priv fn paint_hit(mut v: ui.View<Msg>, n: notes.Note, x: f64, c: StepCell, l: StepLay, y: f64, again: bool) {
+    let alone = c.hits.len() == 1
+    let w = if alone && std.f64.abs(c.off) < 0.02 { l.cell - 2.0 } else if alone { std.f64.floor(l.cell * 0.55) } else { std.f64.max(2.0, std.f64.floor(l.cell / std.num.max(2, c.hits.len()).to_f64()) - 1.0) }
+    let left = std.f64.clamp(l.x(0) + std.f64.round(x * l.cell) + 1.0, l.x(0), l.x(l.cols) - w)
+    let room = STEP_ROW_H - 3.0
+    let high = std.f64.max(2.0, std.f64.round(room * n.velocity))
+    let ink = if n.mute { rgb(OFF_TEXT) } else { rgb(ON) }
+    let strong: f32 = if again { 0.6 } else { 1.0 }
+    block(mut v, left, y + 1.0, w, room, ink.with_alpha(0.3 * strong))
+    // One that plays by chance is filled only as wide as it is likely.
+    block(mut v, left, y + 1.0 + room - high, std.f64.max(1.0, std.f64.round(w * n.chance)), high, ink.with_alpha(strong))
+}
+
+priv fn step_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    let ctrl = ui.Mods { cmd: true }
+    v.on_key(.Left, plain, step_msg(.Go { steps: -1, rows: 0 }))
+    v.on_key(.Right, plain, step_msg(.Go { steps: 1, rows: 0 }))
+    v.on_key(.Up, plain, step_msg(.Go { steps: 0, rows: -1 }))
+    v.on_key(.Down, plain, step_msg(.Go { steps: 0, rows: 1 }))
+    v.on_key(.Left, ctrl, step_msg(.Bar { later: false }))
+    v.on_key(.Right, ctrl, step_msg(.Bar { later: true }))
+    v.on_key(.Up, ctrl, step_msg(.Louder { up: true }))
+    v.on_key(.Down, ctrl, step_msg(.Louder { up: false }))
+    v.on_key(.Left, shift, step_msg(.Shift { later: false }))
+    v.on_key(.Right, shift, step_msg(.Shift { later: true }))
+    v.on_key(.Up, shift, step_msg(.Chance { up: true }))
+    v.on_key(.Down, shift, step_msg(.Chance { up: false }))
+    v.on_key(.Enter, plain, step_msg(.Toggle))
+    v.on_key(.Delete, plain, step_msg(.Clear))
+    v.on_key(.Backspace, plain, step_msg(.Clear))
+    let rolls: [(u32, u64); 5] = [('1', 1), ('2', 2), ('3', 3), ('4', 4), ('6', 6)]
+    for (ch, n) in rolls { v.on_key(.Char { ch }, plain, step_msg(.Hits { n })) }
+}
+
+// The values of the chosen step and of its row.
+priv fn draw_step_side(mut v: ui.View<Msg>, m: Model, r: Roll, l: StepLay, xs: [notes.Note]) {
+    let bg = fill(mut v, FIELD)
+    let s = m.step_grid
+    let cell = chosen_cell(xs, l.rule, s)
+    let first: Option<notes.Note> = if cell is .Some(c) { .Some(xs[c.hits[0]]) } else { .None }
+    v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, gap: 3.0, pad: ui.Insets { left: 10.0, top: 50.0, right: 10.0, bottom: 8.0 } }) { mut v =>
+        block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
+        write(mut v, step_pad_name(r, s.key), 10.0, 8.0, FILES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, "Bar ${s.at / l.bar + 1}, step ${s.at % l.bar + 1}", 10.0, 28.0, FILES_W - 20.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let (strength, chance, timing) = if first is .Some(x) && cell is .Some(c) { (percent(x.velocity), percent(x.chance), timing_text(c.off)) } else { ("Empty", "\u{2013}", "\u{2013}") }
+        step_field(mut v, "strength", "Strength", strength, "Softer", "Louder", .Louder { up: false }, .Louder { up: true })
+        step_field(mut v, "chance", "Chance", chance, "Less often", "More often", .Chance { up: false }, .Chance { up: true })
+        step_field(mut v, "timing", "Timing", timing, "Earlier", "Later", .Shift { later: false }, .Shift { later: true })
+        v.row("hits", ui.Box { h: px(24.0), align: .Center, gap: 2.0 }) { mut v =>
+            write(mut v, "Hits", 0.0, 5.0, 56.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            v.space()
+            let count = if cell is .Some(c) { c.hits.len() } else { 0 }
+            for (key, n) in [("one", 1u64), ("two", 2), ("three", 3), ("four", 4), ("six", 6)] {
+                letter_button(mut v, key, if n == 1 { "One hit" } else { "Roll of $n hits" }, "$n", if count == n { .On } else { .Plain }, 24.0, 21.0, step_msg(.Hits { n }))
+            }
+        }
+        v.row("gap", ui.Box { h: px(20.0) }) { mut v => write(mut v, "Row", 0.0, 4.0, 100.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+        let looped = s.loop_of(xs, l.rule, s.key)
+        step_field(mut v, "length", "Length", if looped is .Some(k) { "${s.loops[k].len} steps" } else { "Clip" }, "Shorter row", "Longer row", .Length { longer: false }, .Length { longer: true })
+        if looped.is_some() { button(mut v, "whole", "As long as the clip", .Plain, FILES_W - 21.0, 23.0, false, step_msg(.Whole)) }
+        button(mut v, "another", "Another version", .Plain, FILES_W - 21.0, 23.0, false, step_msg(.Another))
+        v.space()
+    }
+}
+
+// A value with a button on each side.
+priv fn step_field(mut v: ui.View<Msg>, key: str, name: str, text: str, less: str, more: str, down: StepGridMsg, up: StepGridMsg) {
+    v.row(key, ui.Box { h: px(24.0), align: .Center, gap: 2.0 }) { mut v =>
+        write(mut v, name, 0.0, 5.0, 56.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        letter_button(mut v, "less", less, "\u{2212}", .Plain, 24.0, 21.0, step_msg(down))
+        let style = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(TEXT)) })
+        v.text_box("value", text, px(76.0), px(15.0), style)
+        letter_button(mut v, "more", more, "+", .Plain, 24.0, 21.0, step_msg(up))
+    }
+}
