@@ -1,0 +1,51 @@
+/// Tests for songs in other tunings.
+namespace synth
+
+/// A table that moves one key to a place of its own and leaves out all others.
+priv fn only(key: u64, place: f64) -> Option<[f64; 128]> {
+    let table: [f64; 128] = [-1.0; 128]
+    table[key] = place
+    .Some(table)
+}
+
+// How far a key is from `place`, in cents, after its start.
+priv fn off(kind: u32, key: u32, place: f64, tuning: Option<[f64; 128]>) -> f64 {
+    let i = pure(kind)
+    i.tune_keys(tuning)
+    // One grain, longer than what is measured.
+    if kind == GRANULAR { set_all(mut i, [(6, 500.0), (7, 1.0)]) }
+    assert i.note_on(key, 0.8)
+    let (left, _) = play_stereo(mut i, tape(), 22_000)
+    // The recording of the grains has its 110 Hz on key 60.
+    let hz = if kind == GRANULAR { 110.0 * std.f64.exp2((place - 60.0) / 12.0) } else { hertz(place) }
+    cents_off(left[6000..], hz, 48_000.0)
+}
+
+test "every pitched instrument plays the pitch that the tuning gives a key" {
+    // E and G in quarter tones up from C, in just intonation, and in quarter-comma meantone, from their ratios.
+    let just_third = 60.0 + 12.0 * std.f64.log2(5.0 / 4.0)
+    let soft_fifth = 60.0 + 3.0 * std.f64.log2(5.0)
+    for kind in [SYNTH, SAMPLER, FM, WAVETABLE, SAMPLED, ORGAN, PIANO, STRINGS, GRANULAR] {
+        for (key, place) in [(64u32, 62.0f64), (64, just_third), (67, soft_fifth)] {
+            let was = off(kind, key, key.to_f64(), .None)
+            let now = off(kind, key, place, only(key.to_u64(), place))
+            assert was.abs() < 2.0 && (now - was).abs() < 0.5
+        }
+    }
+}
+
+test "a key without a pitch is silent, and drums keep their sounds" {
+    for kind in [SYNTH, SAMPLER, FM, WAVETABLE, SAMPLED, ORGAN, PIANO, STRINGS, GRANULAR] {
+        let i = pure(kind)
+        i.tune_keys(only(60, 60.0))
+        assert i.note_on(61, 0.8) && i.live_note(62, 0.8) && !i.active()
+        assert i.note_on(60, 0.8) && i.active()
+        // Bad notes are refused as before.
+        assert !i.note_on(61, 2.0)
+    }
+    let (plain, tuned) = (pure(DRUMS), pure(DRUMS))
+    tuned.tune_keys(only(60, 60.0))
+    assert plain.note_on(catalog.DRUM_FIRST, 0.8) && tuned.note_on(catalog.DRUM_FIRST, 0.8)
+    let (a, b) = (play_stereo(mut plain, tape(), 4800), play_stereo(mut tuned, tape(), 4800))
+    assert a == b && peak(a.0) > 0.01
+}

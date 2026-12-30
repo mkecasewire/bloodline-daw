@@ -166,6 +166,8 @@ priv struct Plan {
     /// Tempos and time signatures, at least one of each and the first on beat 0.
     paces: Vec<Pace> = [Pace { beat: 0.0, second: 0.0, bpm: 120.0 }]
     bars: Vec<Bars> = [Bars { beat: 0, beats: 4 }]
+    /// Where each key sounds, for `tune_keys`; none in equal temperament.
+    tuning: Option<[f64; 128]> = .None
 }
 
 /// After taking the material of another plan: a song without changes keeps them in the head, which every plan has.
@@ -198,10 +200,25 @@ priv fn stereo_levels(gain: f32, pan: f32, audible: bool) -> (f32, f32) {
     (gain * l, gain * r)
 }
 
-/// Reads either form of plan, or says which error code refuses it.
+/// Takes the table of a tuned plan off its end. Such a plan has version 3 and is whole.
+priv fn split_tuning(words: [f64]) -> Result<([f64], Option<[f64; 128]>), u32> {
+    if words.len() < HEADER_WORDS || words[0] != 3.0 { return .Ok((words, .None)) }
+    if words[14] == 0.0 { return .Err(PLAN_HEADER) }
+    if words.len() < HEADER_WORDS + 128 { return .Err(PLAN_LENGTH) }
+    let from = words.len() - 128
+    let table: [f64; 128] = [-1.0; 128]
+    for k in 0..128u64 {
+        let place = words[from + k]
+        if place != -1.0 && !in_range(place, 0.0, 128.0) { return .Err(PLAN_HEADER) }
+        table[k] = place
+    }
+    .Ok((words[..from], .Some(table)))
+}
+
+/// Reads either form of plan without its tuning, or says which error code refuses it.
 priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
-    if words[0] != 2.0 { return .Err(PLAN_VERSION) }
+    if words[0] != 2.0 && words[0] != 3.0 { return .Err(PLAN_VERSION) }
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
     let .Some(device_count) = whole(words[9], MAX_DEVICES) else { return .Err(PLAN_DEVICE) }
     // No kind comes near these per device; the exact numbers are checked below.
