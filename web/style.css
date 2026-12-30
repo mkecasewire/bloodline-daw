@@ -37,6 +37,20 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #drop { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none;
   box-shadow: inset 0 0 0 3px var(--on-ink) }
 
+/* A click goes through, because the open song can be used meanwhile. */
+#loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); zoom: var(--size, 1); z-index: 1; box-sizing: border-box;
+  width: 340px; max-width: calc(100vw / var(--size, 1) - 32px); padding: 18px 20px; display: flex; align-items: center; gap: 16px;
+  pointer-events: none; background: var(--field); border: 1px solid var(--detail-rule) }
+#loading p { margin: 0; min-width: 0; flex: 1 }
+#loading strong { font-size: 14px }
+#loading-detail { display: block; min-height: 1.45em; color: var(--dim-text-ink); overflow-wrap: anywhere }
+/* Only `transform` and `opacity` keep moving while the page itself is busy. */
+#loading-wheel { flex: none; box-sizing: border-box; width: 32px; height: 32px; border: 4px solid var(--soft-rule); border-top-color: var(--on-ink);
+  border-radius: 50%; will-change: transform, opacity; animation: loading-turn 1s linear infinite }
+@keyframes loading-turn { to { transform: rotate(360deg) } }
+@keyframes loading-fade { 50% { opacity: .3 } }
+@media (prefers-reduced-motion: reduce) { #loading-wheel { animation: loading-fade 2s ease-in-out infinite } }
+
 /* Below the ruler, where only clips are: the faders, the panels and the status bar stay free. */
 #notice { position: fixed; left: 50%; top: 106px; transform: translateX(-50%); zoom: var(--size, 1); z-index: 2; width: max-content; display: flex; align-items: flex-start; gap: 12px;
   max-width: min(480px, calc(100vw / var(--size, 1) - 60px)); padding: 10px 14px; background: var(--field); border: 1px solid var(--rule) }
@@ -47,6 +61,8 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 
 /* Between the base painting and Blood's overlay, which carries the playhead and fade handles. */
 #clip-spectrum, #spectrum-reading { position: absolute; pointer-events: none; background: var(--field) }
+/* In the panel "Remove a sound…", over all that Blood draws. */
+#paint-spectrum, #paint-shapes { position: absolute; pointer-events: none }
 #spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
   background: var(--base); color: var(--dark-ink); font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }
 

@@ -1,0 +1,597 @@
+/// "Make a song from this…": lays a few bars, or a row of the launcher, out as a whole song after a plan of `patterns`.
+/// Everything it writes are ordinary clips, parts and automation, in one undo step and only where nothing is yet.
+namespace app
+
+@derive(Copy)
+pub enum LoopSongMsg {
+    Open
+    /// From the row of the launcher that the cursor is on.
+    OpenRow
+    Ignore
+    Plan { index: u32 }
+    /// Lets a track play in a part, or not.
+    Square { track: u64, part: u64 }
+    /// Goes on to the next role of a track.
+    Role { track: u64 }
+    Extra { extra: LoopExtra }
+    /// At the start marker instead of behind the song.
+    Here { on: bool }
+    Scroll { by: i64 }
+    Make
+}
+
+/// What comes between the parts.
+@derive(Copy, Eq)
+pub enum LoopExtra { Fills, Riser, Crash, Filter }
+
+@derive(Copy)
+priv enum LoopSource { Range { from: f64, to: f64 }, Row { id: u32, beats: f64 } }
+
+priv struct LoopTrack {
+    id: u32
+    role: patterns.Role
+    /// The drum that a fill plays, and whether it is a snare or a clap. `.None` for audio.
+    drum: Option<(i32, bool)>
+    kick: bool
+    plays: Vec<bool>
+}
+
+priv struct LoopPart { name: str, bars: u32, build: bool, hit: bool }
+
+/// The state of the panel. The switches stay for the next song.
+pub struct LoopSong {
+    source: LoopSource = .Range { from: 0.0, to: 0.0 }
+    /// The bars of the loop, and the beats of each and the tempo there.
+    long: u32 = 0
+    bar: f64 = 4.0
+    sign: session.Signature = session.Signature { bar: 0, beats: 4 }
+    bpm: f64 = 120.0
+    plan: u32 = 0
+    tracks: Vec<LoopTrack> = []
+    parts: Vec<LoopPart> = []
+    top: u64 = 0
+    extras: [bool; 4] = [true, true, true, true]
+    here: bool = false
+    /// The sounds that the host still makes, and those it has made, as extra and sample.
+    wishes: Vec<(u32, LoopExtra)> = []
+    sounds: Vec<(LoopExtra, u32)> = []
+}
+
+priv const EXTRAS: [(LoopExtra, str); 4] = [(.Fills, "Drum fills"), (.Riser, "Riser"), (.Crash, "Crash"), (.Filter, "Opening filter")]
+priv const RISE_TRACK: str = "Risers and crashes"
+priv const RISE_GAIN: f64 = 0.5
+priv const LOOP_SONG_W: f64 = 960.0
+// Everything but the rows of the tracks.
+priv const LOOP_SONG_REST: f64 = 258.0
+priv const LOOP_ROW: f64 = 22.0
+priv const LOOP_HEADS: f64 = 216.0
+priv const LEAST_PART_W: f64 = 44.0
+// Where the opening filter begins and ends, in Hz.
+priv const FILTER_LOW: f64 = 300.0
+priv const FILTER_HIGH: f64 = 18000.0
+
+priv fn role_name(r: patterns.Role) -> str {
+    match r { .Drums => "Drums", .Bass => "Bass", .Chords => "Chords", .Lead => "Lead", .Voice => "Voice", .Other => "Other" }
+}
+
+priv fn extra_at(x: LoopExtra) -> u64 { match x { .Fills => 0, .Riser => 1, .Crash => 2, .Filter => 3 } }
+
+/// Handles a message of the panel.
+pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
+    if msg is .Open | .OpenRow {
+        if m.taking() { m.notice = stop_first("make a song"); return }
+        let why = if msg is .Open { open_range(mut m) } else { open_row(mut m) }
+        if why.is_empty() {
+            m.menu = .LoopSong
+            plan_loop(mut m)
+        } else { m.notice = why }
+        return
+    }
+    if m.loop_song.tracks.is_empty() { return }
+    m.menu = .LoopSong
+    // What is being made must stay what was chosen.
+    if !m.loop_song.wishes.is_empty() { return }
+    match msg {
+        .Plan { index } => { m.loop_song.plan = index % patterns.SONG_PLAN_COUNT; plan_loop(mut m) }
+        .Square { track, part } => if track < m.loop_song.tracks.len() && part < m.loop_song.parts.len() {
+            m.loop_song.tracks[track].plays[part] = !m.loop_song.tracks[track].plays[part]
+        }
+        .Role { track } => if track < m.loop_song.tracks.len() {
+            let old = m.loop_song.tracks[track].role
+            let at = patterns.ROLES.find_index({ r => r == old }) ?? 0
+            let new = patterns.ROLES[(at + 1) % patterns.ROLES.len()]
+            m.loop_song.tracks[track].role = new
+            plan_roles(mut m, [old, new])
+        }
+        .Extra { extra } => m.loop_song.extras[extra_at(extra)] = !m.loop_song.extras[extra_at(extra)]
+        .Here { on } => m.loop_song.here = on
+        .Scroll { by } => {
+            let last = std.u64.saturating_sub(m.loop_song.tracks.len(), loop_rows(m))
+            m.loop_song.top = std.num.clamp(m.loop_song.top.to_i64() + by, 0, last.to_i64()).to_u64()
+        }
+        .Make => start_song(mut m)
+        .Open | .OpenRow | .Ignore => ()
+    }
+}
+
+// What to do first, or "" with the source and its tracks set.
+priv fn open_range(mut m: Model) -> str {
+    let (from, to) = (session.MAX_BEATS, 0.0f64)
+    let ids: Vec<u32> = []
+    if m.range is .Some(r) {
+        from = r.from
+        to = r.to
+        ids = r.tracks.clone()
+    } else { for id in m.picked { if m.song.clip(id) is .Some(c) {
+        from = std.f64.min(from, c.start)
+        to = std.f64.max(to, c.end(m.bpm()))
+        ids.push(c.track)
+    } } }
+    if from >= to { return "Select 4 to 32 bars first." }
+    let bars = m.bars()
+    let first = std.f64.floor(bars.bars(from) + 0.001)
+    let last = std.f64.ceil(bars.bars(to) - 0.001)
+    from = bars.beat_of(first)
+    to = bars.beat_of(last)
+    let sign = bars.change(from)
+    let bar = sign.long()
+    let long = (to - from) / bar
+    if long < 3.999 || long > 32.001 { return "Select 4 to 32 bars. This is ${short_number(last - first, 0)}." }
+    if std.f64.abs(long - std.f64.round(long)) > 0.001 { return "The time signature changes inside the selection. Select bars of one length." }
+    let bpm = m.bpm()
+    let found: Vec<(u32, Vec<u32>)> = []
+    for t in m.song.project().tracks {
+        if t.kind != session.TRACK || !ids.contains(t.id) { continue }
+        let clips = [c.id for c in m.song.project().clips if c.track == t.id && c.start < to - 0.001 && c.end(bpm) > from + 0.001]
+        if !clips.is_empty() { found.push((t.id, clips)) }
+    }
+    let tempo = bpm.at(from)
+    take_loop(mut m, .Range { from, to }, std.f64.round(long).to_u32(), sign, tempo, found)
+}
+
+priv fn open_row(mut m: Model) -> str {
+    let .Some(p) = m.cursor_place() else { return "Add a row and a track first." }
+    let own = [r.tempo for r in m.song.project().rows if r.id == p.row]
+    let bpm = if !own.is_empty() && own[0] > 0.0 { own[0] } else { m.bpm().start() }
+    let sign = m.bars().change(0.0)
+    let bar = sign.long()
+    let found: Vec<(u32, Vec<u32>)> = []
+    let bars: u32 = 1
+    for t in m.song.project().tracks {
+        let .Some(cell) = m.song.cell(p.row, t.id) else { continue }
+        let .Some(x) = cell.clip else { continue }
+        let beats = x.beats(session.Tempo.steady(bpm))
+        if beats > 32.001 * bar { return "“${x.name}” is longer than 32 bars." }
+        bars = std.num.max(bars, std.f64.ceil(beats / bar - 0.001).to_u32())
+        found.push((t.id, [x.id]))
+    }
+    // Short loops play several times until there are four bars.
+    let long = bars * ((3 + bars) / bars)
+    take_loop(mut m, .Row { id: p.row, beats: long.to_f64() * bar }, long, sign, bpm, found)
+}
+
+priv fn take_loop(mut m: Model, source: LoopSource, long: u32, sign: session.Signature, bpm: f64, found: Vec<(u32, Vec<u32>)>) -> str {
+    if found.is_empty() { return "There are no clips to make a song from." }
+    let tracks: Vec<LoopTrack> = []
+    for (id, clips) in found {
+        let .Some(t) = m.song.track(id) else { continue }
+        if t.frozen.is_some() { return "Unfreeze “${t.name}” first. The clips of a frozen track are locked." }
+        tracks.push(know_track(m, t, clips))
+    }
+    let old = m.loop_song.sounds.clone()
+    m.loop_song = LoopSong { source, long, bar: sign.long(), sign, bpm, tracks, plan: m.loop_song.plan, extras: m.loop_song.extras, here: m.loop_song.here }
+    forget_song_sounds(mut m, old)
+    ""
+}
+
+priv fn know_track(m: Model, t: session.Track, clips: Vec<u32>) -> LoopTrack {
+    let heard: Vec<(f64, i32)> = []
+    let names = ""
+    for id in clips {
+        if m.song.clip_notes(id) is .Some(xs) { for n in xs { if !n.mute && heard.len() < 5000 { heard.push((n.start, n.pitch)) } } }
+        if m.song.clip(id) is .Some(c) { names.push(" ${c.name}") }
+        else if m.song.cell_of(id) is .Some(cell) && cell.clip is .Some(x) { names.push(" ${x.name}") }
+    }
+    heard.sort_by { a, b => a.0.cmp(b.0) }
+    let kit = t.instrument is .Some(d) && catalog.is_drums(d.kind)
+    let name = if patterns.named_role(t.name).is_some() { t.name.clone() } else { names }
+    let counts: Vec<u32> = [0u32 for _ in 0..128]
+    for (_, pitch) in heard { if pitch >= 0 && pitch < 128 { counts[pitch.to_u64()] += 1 } }
+    let drum: Option<(i32, bool)> = .None
+    let most: u32 = 0
+    for i in 0..128u64 { if counts[i] > most { most = counts[i]; drum = .Some((i.to_i32(), false)) } }
+    // General MIDI: snare, second snare, clap and side stick.
+    for i in [38u64, 40, 39, 37] { if counts[i] > 0 { drum = .Some((i.to_i32(), true)); break } }
+    LoopTrack { id: t.id, role: patterns.likely_role(name, kit, heard), drum, kick: counts[36] > 0, plays: [] }
+}
+
+// Lays the chosen plan out for the loop, and forgets what was clicked in the last one.
+priv fn plan_loop(mut m: Model) {
+    let .Some(p) = patterns.song_plan(m.loop_song.plan) else { return }
+    let lengths = p.lengths(m.loop_song.bar * 60.0 / m.loop_song.bpm)
+    m.loop_song.parts = [LoopPart { name: p.parts[i].name.clone(), bars: lengths[i], build: p.parts[i].build, hit: p.parts[i].hit } for i in 0..lengths.len()]
+    for t in mut m.loop_song.tracks { t.plays = [false for _ in lengths] }
+    plan_roles(mut m, patterns.ROLES[0..])
+}
+
+// Says for the tracks with these roles where they play. No part stays silent: with few tracks, the one that carries most plays.
+priv fn plan_roles(mut m: Model, roles: [patterns.Role]) {
+    let .Some(p) = patterns.song_plan(m.loop_song.plan) else { return }
+    for role in roles {
+        let mine = [i for i in 0..m.loop_song.tracks.len() if m.loop_song.tracks[i].role == role]
+        for k in 0..mine.len() { for i in 0..p.parts.len() { m.loop_song.tracks[mine[k]].plays[i] = p.parts[i].has(role, k, mine.len()) } }
+    }
+    let order: [patterns.Role; 6] = [.Chords, .Lead, .Other, .Bass, .Drums, .Voice]
+    for i in 0..p.parts.len() {
+        if m.loop_song.tracks.view_of().any({ t => t.plays[i] }) { continue }
+        for role in order {
+            let .Some(k) = m.loop_song.tracks.find_index({ t => t.role == role }) else { continue }
+            m.loop_song.tracks[k].plays[i] = true
+            break
+        }
+    }
+}
+
+priv fn song_bars(x: LoopSong) -> u32 {
+    let n: u32 = 0
+    for p in x.parts { n += p.bars }
+    n
+}
+
+priv fn song_beats(x: LoopSong) -> f64 { song_bars(x).to_f64() * x.bar }
+
+// The first bar line at or after a beat.
+priv fn bar_from(m: Model, beat: f64) -> f64 { m.bars().beat_of(std.f64.ceil(m.bars().bars(beat) - 0.000001)) }
+
+/// Where the song will begin.
+priv fn song_place(m: Model) -> f64 {
+    if m.loop_song.here { return bar_from(m, m.marker) }
+    let at = bar_from(m, m.song.project().length())
+    // The parts that are named already keep their names.
+    for x in m.song.project().markers { if x.beat >= at - 0.001 { at = bar_from(m, x.beat + 0.01) } }
+    at
+}
+
+// Why the song cannot be written there, or "".
+priv fn song_blocked(m: Model) -> str {
+    let at = song_place(m)
+    let to = at + song_beats(m.loop_song)
+    if to > session.MAX_BEATS { return "There is no room for it at the end of the timeline." }
+    if !m.loop_song.tracks.view_of().any({ t => t.plays.view_of().any({ on => on }) }) { return "Click a square to let a track play." }
+    let p = m.song.project()
+    if p.clips.view_of().any({ c => c.start < to - 0.001 && c.end(p.bpm) > at + 0.001 }) || p.markers.view_of().any({ x => x.beat >= at - 0.001 && x.beat < to - 0.001 }) {
+        return "Something is there already. Choose “Behind the song” or move the start marker."
+    }
+    ""
+}
+
+priv fn wants(x: LoopSong, extra: LoopExtra) -> bool {
+    if !x.extras[extra_at(extra)] { return false }
+    for i in 0..x.parts.len() {
+        if extra == .Riser && x.parts[i].build && i + 1 < x.parts.len() { return true }
+        if extra == .Crash && x.parts[i].hit { return true }
+    }
+    false
+}
+
+// Has the host make the sounds first, so that all of the song is one undo step.
+priv fn start_song(mut m: Model) {
+    if !song_blocked(m).is_empty() { return }
+    for (extra, id) in [(LoopExtra.Riser, "riser-noise"), (.Crash, "impact-crash")] {
+        if !wants(m.loop_song, extra) || m.loop_song.sounds.view_of().any({ x => x.0 == extra && m.song.sample(x.1).is_some() }) { continue }
+        for i in 0..sounds.SOUNDS.len() { if sounds.SOUNDS[i].id == id { m.loop_song.wishes.push((m.wish_song_sound(i), extra)) } }
+    }
+    if m.loop_song.wishes.is_empty() { make_song(mut m, false) }
+}
+
+/// Takes a sound that the host has made for the song, or 0 if it could not. The song is written with the last one.
+pub fn Model.song_sound(mut m: Model, wish: u32, sample: u32) {
+    let at = m.loop_song.wishes.find_index({ x => x.0 == wish })
+    if !(m.menu is .LoopSong) || at.is_none() {
+        if sample != 0 { m.forget_unused(sample) }
+        return
+    }
+    let extra = m.loop_song.wishes[at ?? 0].1
+    m.loop_song.wishes.retain { x => x.0 != wish }
+    m.loop_song.sounds.push((extra, sample))
+    m.stale = true
+    if m.loop_song.wishes.is_empty() { make_song(mut m, m.loop_song.sounds.view_of().any({ x => x.1 == 0 })) }
+}
+
+/// Gives up the sounds that are on their way, because the panel closes.
+pub fn Model.leave_loop_song(mut m: Model) {
+    let ids = [x.0 for x in m.loop_song.wishes]
+    m.builtin.wishes.retain { w => !ids.contains(w.id) }
+    m.loop_song.wishes.clear()
+    let old = std.mem.replace(mut m.loop_song.sounds, [])
+    forget_song_sounds(mut m, old)
+}
+
+priv fn forget_song_sounds(mut m: Model, old: [(LoopExtra, u32)]) { for (_, sample) in old { if sample != 0 { m.forget_unused(sample) } } }
+
+priv fn make_song(mut m: Model, silent: bool) {
+    let at = song_place(m)
+    let from_bar = std.f64.round(m.bars().bars(at)).to_u64() + 1
+    let bars = song_bars(m.loop_song)
+    m.song.begin()
+    let done = song_blocked(m).is_empty() && write_song(mut m, at)
+    if !done {
+        m.song.cancel()
+        m.leave_loop_song()
+        m.menu = .None
+        m.notice = "There is no room for this song. A project holds up to ${session.MAX_CLIPS} clips and ${session.MAX_TRACKS} tracks."
+        return
+    }
+    m.song.commit()
+    m.loop_song.sounds.clear()
+    m.menu = .None
+    m.mixer = false
+    if m.launch.open { m.show_launcher(false) }
+    m.picked = []
+    m.range = .None
+    m.marker = at
+    m.fit()
+    m.stale = true
+    let time = clock_text(m.bpm().between(at, at + song_beats(m.loop_song)), 0)
+    m.notice = "A song of $bars bars, $time, begins at bar $from_bar. Undo takes all of it back.${if silent { " A riser or crash could not be made." } else { "" }}"
+}
+
+// Writes everything into the open gesture. False if the clips do not fit.
+priv fn write_song(mut m: Model, at: f64) -> bool {
+    let end = at + song_beats(m.loop_song)
+    let last = m.song.project().length()
+    // Behind the last clip, tempo and bars may become those of the loop. Before others the loop follows what is there.
+    if last <= at + 0.001 {
+        if std.f64.abs(m.bpm().at(at) - m.loop_song.bpm) > 0.000001 { m.song.set_tempo(at, m.loop_song.bpm, false) }
+        let sign = m.loop_song.sign
+        if !m.bars().change(at).same(sign) { m.song.put_signature(session.Signature { bar: std.f64.round(m.bars().bars(at)).to_u32(), ..sign }) }
+    }
+    // A loop that still ran would keep the song from being heard.
+    m.song.set_loop_on(false)
+    let spans = song_spans(m.loop_song, at)
+    let made = match m.loop_song.source {
+        .Range { from, to } => m.song.lay_out(from, to, spans)
+        .Row { id, beats } => m.song.lay_out_row(id, beats, spans)
+    }
+    if made.is_none() { return false }
+    let starts = part_starts(m.loop_song, at)
+    for i in 0..starts.len() { if m.song.add_marker(starts[i], m.loop_song.parts[i].name).is_none() { return false } }
+    if m.loop_song.extras[extra_at(.Fills)] { write_fills(mut m, starts) }
+    if m.loop_song.extras[extra_at(.Filter)] { write_filters(mut m, starts) }
+    write_sounds(mut m, starts, at, end)
+}
+
+priv fn part_starts(x: LoopSong, at: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let bars: u32 = 0
+    for p in x.parts { out.push(at + bars.to_f64() * x.bar); bars += p.bars }
+    out
+}
+
+// Where each track plays the loop. Parts in which it plays on without a seam are one span.
+priv fn song_spans(x: LoopSong, at: f64) -> Vec<session.LoopSpan> {
+    let starts = part_starts(x, at)
+    let places = patterns.loop_places([p.bars for p in x.parts], x.long)
+    let out: Vec<session.LoopSpan> = []
+    for t in x.tracks {
+        let next: Option<u32> = .None
+        for i in 0..x.parts.len() {
+            if !t.plays[i] { next = .None; continue }
+            let to = starts[i] + x.parts[i].bars.to_f64() * x.bar
+            if next == .Some(places[i]) {
+                let k = out.len() - 1
+                out[k].to = to
+            } else { out.push(session.LoopSpan { track: t.id, at: starts[i], to, into: places[i].to_f64() * x.bar }) }
+            next = .Some((places[i] + x.parts[i].bars) % x.long)
+        }
+    }
+    out
+}
+
+// The last beats of each part but the last: a roll on the snare, or the first hit of the bar again and again where the drums are audio.
+priv fn write_fills(mut m: Model, starts: [f64]) {
+    let bar = m.loop_song.bar
+    let beats = if bar >= 4.0 { 2.0 } else { 1.0 }
+    let drums = [LoopTrack { plays: t.plays.clone(), ..t } for t in m.loop_song.tracks if t.role == .Drums]
+    let snares = drums.view_of().any({ t => t.drum is .Some((_, snare)) && snare })
+    for i in 1..starts.len() {
+        let from = starts[i] - beats
+        let audio: Vec<u32> = []
+        for t in drums {
+            if !t.plays[i - 1] { continue }
+            let .Some((pitch, snare)) = t.drum else { audio.push(t.id); continue }
+            // Where the drums have tracks of their own, only the snare rolls.
+            if snares && !snare { continue }
+            let list = [notes.Note { start, length: 0.2, pitch, velocity } for (start, velocity) in patterns.fill_hits(beats)]
+            if t.kick { for k in 0..beats.to_u64() { list.push(notes.Note { start: k.to_f64(), length: 0.2, pitch: 36, velocity: 0.9 }) } }
+            list.sort_by { a, b => a.start.cmp(b.start) }
+            m.song.add_note_clip(t.id, "Fill", from, beats, list)
+        }
+        if audio.is_empty() { continue }
+        let .Some(hit) = m.song.copy_range(audio, starts[i] - bar, starts[i] - bar + 0.5) else { continue }
+        let (ids, _) = m.song.paste(hit, .Some(audio[0]), from)
+        for id in ids { m.song.set_fade_out(id, 0.005) }
+        let .Some(again) = m.song.copy_range(audio, from, from + 0.5) else { continue }
+        for k in 1..(beats * 2.0).to_u64() { m.song.paste(again, .Some(audio[0]), from + 0.5 * k.to_f64()) }
+    }
+}
+
+// A high cut on the tracks with harmony or melody that opens through each part that leads up to the next one. It is off elsewhere.
+priv fn write_filters(mut m: Model, starts: [f64]) {
+    let builds = [i for i in 0..m.loop_song.parts.len() if m.loop_song.parts[i].build]
+    let band = 3 * catalog.BAND_PARAMS
+    let tuned = m.loop_song.tracks.view_of().any({ t => t.role is .Chords | .Lead | .Other && builds.view_of().any({ i => t.plays[i] }) })
+    for k in 0..m.loop_song.tracks.len() {
+        if tuned && !(m.loop_song.tracks[k].role is .Chords | .Lead | .Other) { continue }
+        let mine = [i for i in builds if m.loop_song.tracks[k].plays[i]]
+        if mine.is_empty() { continue }
+        let id = m.loop_song.tracks[k].id
+        let count = if m.song.track(id) is .Some(t) { t.effects.len() } else { continue }
+        // A full chain goes without.
+        let .Some(device) = m.song.add_effect(id, catalog.EQUALISER, count) else { continue }
+        m.song.set_device_param(device, (band + catalog.BAND_SHAPE).to_u32(), catalog.HIGH_CUT.to_f64())
+        m.song.set_device_param(device, (band + catalog.BAND_FREQ).to_u32(), FILTER_HIGH)
+        m.song.set_device_param(device, (band + catalog.BAND_ON).to_u32(), 0.0)
+        let (on, freq): (Vec<session.Point>, Vec<session.Point>) = ([], [])
+        for i in mine {
+            let long = m.loop_song.parts[i].bars.to_f64() * m.loop_song.bar
+            for (beat, value) in [(starts[i], 0.0f64), (starts[i], 1.0), (starts[i] + long, 1.0), (starts[i] + long, 0.0)] { on.push(session.Point { beat, value }) }
+            // Steps of the same ratio sound even.
+            for n in 0..9u64 {
+                let part = n.to_f64() / 8.0
+                freq.push(session.Point { beat: starts[i] + long * part, value: FILTER_LOW * std.f64.pow(FILTER_HIGH / FILTER_LOW, part) })
+            }
+        }
+        m.song.set_lane_points(session.Control { track: id, target: device, param: (band + catalog.BAND_ON).to_u32() }, on)
+        m.song.set_lane_points(session.Control { track: id, target: device, param: (band + catalog.BAND_FREQ).to_u32() }, freq)
+    }
+}
+
+// Risers end and crashes begin where a part does, on a track of their own. False if there is no room for them.
+priv fn write_sounds(mut m: Model, starts: [f64], at: f64, end: f64) -> bool {
+    let sounds = [x for x in m.loop_song.sounds if x.1 != 0 && wants(m.loop_song, x.0)]
+    if sounds.is_empty() { return true }
+    let .Some(track) = m.song.add_track(RISE_TRACK) else { return false }
+    m.heights.remove(track)
+    m.song.set_track_gain(track, RISE_GAIN)
+    for i in 0..starts.len() { for (extra, sample) in sounds {
+        if extra == .Riser && m.loop_song.parts[i].build && i + 1 < starts.len() {
+            let long = if m.song.sample(sample) is .Some(s) { s.seconds() } else { continue }
+            let tempo = m.bpm()
+            let from = tempo.after(starts[i + 1], -long)
+            // One that is longer than its part begins inside.
+            let .Some(id) = m.song.add_clip(track, sample, std.f64.max(from, 0.0)) else { return false }
+            if from < starts[i] { m.song.trim_start(id, starts[i]) }
+            m.song.trim_end(id, starts[i + 1])
+        }
+        if extra == .Crash && m.loop_song.parts[i].hit {
+            let .Some(id) = m.song.add_clip(track, sample, starts[i]) else { return false }
+            if m.song.clip(id) is .Some(c) && c.end(m.bpm()) > end { m.song.trim_end(id, end) }
+        }
+    } }
+    true
+}
+
+// The panel
+
+priv fn loop_song_w(m: Model) -> f64 { std.f64.min(LOOP_SONG_W, std.f64.floor(m.w) - 20.0) }
+
+// How many tracks have a row at once.
+priv fn loop_rows(m: Model) -> u64 {
+    let fit = std.f64.max(2.0, std.f64.floor((m.h - 20.0 - LOOP_SONG_REST) / LOOP_ROW)).to_u64()
+    std.num.min(m.loop_song.tracks.len(), fit)
+}
+
+priv fn loop_choice(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: LoopSongMsg) {
+    button(mut v, label, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.LoopSong { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn loop_song_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view LoopSong = m.loop_song
+    let w = loop_song_w(m)
+    let rows = loop_rows(m)
+    let h = LOOP_SONG_REST + rows.to_f64() * LOOP_ROW
+    let at = song_place(m)
+    let why = song_blocked(m)
+    let making = !x.wishes.is_empty()
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.LoopSong { msg: .Ignore })
+            v.decorative()
+            v.col("song", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                whole_line(mut v, "title", "Make a song from ${x.long} bars", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                v.row("plans", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                    for i in 0..patterns.SONG_PLAN_COUNT {
+                        let name = if patterns.song_plan(i) is .Some(p) { p.name } else { "" }
+                        loop_choice(mut v, name, 112.0, x.plan == i, .Plan { index: i })
+                    }
+                }
+                whole_line(mut v, "how", "Click a square to let a track play in a part, or to silence it. Click what a track does to correct it.", 11.0, 0, DIM_TEXT)
+                draw_song_picture(mut v, m, w - 32.0, rows)
+                v.row("extras", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    line(mut v, "between", "Between the parts", 11.0, 0, TEXT)
+                    for (extra, name) in EXTRAS { loop_choice(mut v, name, 92.0, x.extras[extra_at(extra)], .Extra { extra }) }
+                    v.space()
+                    if rows < x.tracks.len() {
+                        button(mut v, "up", "Tracks above", if x.top == 0 { .Off } else { .Plain }, 90.0, 24.0, false, Msg.LoopSong { msg: .Scroll { by: -(rows.to_i64()) } })
+                        button(mut v, "down", "Tracks below", if x.top + rows >= x.tracks.len() { .Off } else { .Plain }, 90.0, 24.0, false, Msg.LoopSong { msg: .Scroll { by: rows.to_i64() } })
+                    }
+                }
+                v.row("where", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    line(mut v, "place", "Write it", 11.0, 0, TEXT)
+                    loop_choice(mut v, "Behind the song", 112.0, !x.here, .Here { on: false })
+                    loop_choice(mut v, "At the start marker", 122.0, x.here, .Here { on: true })
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    let bars = song_bars(x)
+                    let first = std.f64.round(m.bars().bars(at)).to_u64() + 1
+                    let time = clock_text(song_beats(x) * 60.0 / x.bpm, 0)
+                    let text = if making { "Making the riser and the crash…" } else if why.is_empty() { "$bars bars, $time, from bar $first. Nothing in the song is replaced." } else { why.clone() }
+                    line(mut v, "text", text, 11.0, 0, if why.is_empty() { TEXT } else { DIM_TEXT })
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    let ready = why.is_empty() && !making
+                    button(mut v, "make", "Make the song", if ready { .On } else { .Off }, 110.0, 26.0, false, Msg.LoopSong { msg: .Make })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+// Tracks from top to bottom and parts from left to right, longer ones wider.
+priv fn draw_song_picture(mut v: ui.View<Msg>, m: Model, w: f64, rows: u64) {
+    let x: view LoopSong = m.loop_song
+    let rest = w - LOOP_HEADS - LEAST_PART_W * x.parts.len().to_f64()
+    let bars = song_bars(x).to_f64()
+    let edges: Vec<f64> = [LOOP_HEADS]
+    let done: u32 = 0
+    for i in 0..x.parts.len() {
+        done += x.parts[i].bars
+        edges.push(std.f64.floor(LOOP_HEADS + LEAST_PART_W * (i + 1).to_f64() + rest * done.to_f64() / bars))
+    }
+    v.stack("picture", ui.Box { w: px(w), h: px(34.0 + rows.to_f64() * LOOP_ROW) }) { mut v =>
+        for i in 0..x.parts.len() { block(mut v, edges[i], 0.0, 1.0, 34.0 + rows.to_f64() * LOOP_ROW, rgb(SOFT_RULE)) }
+        for i in 0..x.parts.len() {
+            let wide = edges[i + 1] - edges[i] - 5.0
+            write(mut v, x.parts[i].name, edges[i] + 5.0, 1.0, wide, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+            write(mut v, if x.parts[i].bars == 1 { "1 bar" } else { "${x.parts[i].bars} bars" }, edges[i] + 5.0, 16.0, wide, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+        }
+        for r in 0..rows {
+            let k = std.num.min(x.top, x.tracks.len() - rows) + r
+            let .Some(t) = m.song.track(x.tracks[k].id) else { continue }
+            let y = 34.0 + r.to_f64() * LOOP_ROW
+            placed_at(mut v, "name", k, 0.0, y) { mut v =>
+                v.stack("text", ui.Box { w: px(136.0), h: px(LOOP_ROW) }) { mut v =>
+                    block(mut v, 0.0, 4.0, 4.0, LOOP_ROW - 8.0, track_colour(t.colour))
+                    write(mut v, t.name, 10.0, 4.0, 124.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+            placed_at(mut v, "role", k, 140.0, y + 1.0) { mut v =>
+                value_button(mut v, "pick", "What “${t.name}” does", role_name(x.tracks[k].role), .Plain, 66.0, LOOP_ROW - 2.0, ui.Font.aligned(11.0, 0, .Center), Msg.LoopSong { msg: .Role { track: k } })
+            }
+            for i in 0..x.parts.len() {
+                let on = x.tracks[k].plays[i]
+                placed_at(mut v, "square", k * 64 + i, edges[i] + 2.0, y + 1.0) { mut v =>
+                    let wide = edges[i + 1] - edges[i] - 3.0
+                    v.stack("box", ui.Box { w: px(wide), h: px(LOOP_ROW - 2.0) }) { mut v =>
+                        let style = v.style(ui.Style {
+                            bg: .Some(if on { track_colour(t.colour) } else { rgb(FIELD) }), hover_bg: .Some(if on { track_colour(t.colour) } else { rgb(ROW_PICKED) })
+                            pressed_bg: .Some(rgb(PANEL)), border_w: 1.0, border: .Some(rgb(if on { TEXT } else { SOFT_RULE })), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+                        })
+                        v.button_box("press", "${t.name} in part ${i + 1}, ${x.parts[i].name}", .Fill, .Fill, style, Msg.LoopSong { msg: .Square { track: k, part: i } })
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn placed_at(mut v: ui.View<Msg>, key: str, index: u64, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack_at(key, index, ui.Box { w: .Hug, h: .Hug, pad }, body)
+}

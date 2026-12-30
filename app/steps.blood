@@ -3,11 +3,11 @@ namespace app
 
 priv const OPEN_STEPS: u32 = 121
 
-// The selected track, if it is a drum machine without a clip in the way of `dur` beats at the start marker.
+// The selected track, if it has drums and is without a clip in the way of `dur` beats at the start marker.
 priv fn drums_with_room(m: Model, dur: f64) -> Option<u32> {
     let .Some(t) = m.song.track(m.track ?? 0) else { return .None }
     let .Some(kit) = t.instrument else { return .None }
-    if kit.kind != catalog.DRUMS || t.frozen.is_some() { return .None }
+    if !catalog.is_drums(kit.kind) || t.frozen.is_some() { return .None }
     if m.song.project().clips.view_of().any({ c => c.track == t.id && c.start < m.marker + dur && c.end(m.bpm()) > m.marker }) { return .None }
     .Some(t.id)
 }
@@ -21,7 +21,7 @@ priv fn steps_track(mut m: Model) -> Option<u32> {
     .Some(track)
 }
 
-priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool {
+priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> bool {
     // The panel shows the signature the song begins with.
     if m.drag.is_some() || m.taking() || meter != m.bars().at(0.0) { return false }
     let .Some(hits) = patterns.step_notes(steps, bars, meter, swing, grid) else { return false }
@@ -30,7 +30,7 @@ priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: u32, swing: f64, g
     for n in hits { xs.push(notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity }) }
     let first = m.song.project().clips.is_empty()
     m.song.begin()
-    let dur = (bars * meter).to_f64()
+    let dur = bars.to_f64() * meter
     let made = if drums_with_room(m, dur) is .Some(id) { Option.Some(id) } else { steps_track(mut m) }
     let .Some(track) = made else { m.song.cancel(); return false }
     let .Some(clip) = m.song.add_note_clip(track, "Drum steps", m.marker, dur, xs) else { m.song.cancel(); return false }
@@ -49,7 +49,7 @@ priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: u32, swing: f64, g
 /// Adds the grid as one note clip at the start marker: on the selected track if it is a drum machine with room there, or
 /// on a new one.
 @export("app_steps_add")
-pub fn app_steps_add(handle: u64, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool {
+pub fn app_steps_add(handle: u64, steps: u32, bars: u32, meter: f64, swing: f64, grid: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     add_steps(mut s.model, steps, bars, meter, swing, grid)

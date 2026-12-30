@@ -91,6 +91,9 @@ priv fn maker(d: Doc, info: u32, context: u32) -> str {
 // The general reader indexes tags. Decode from the source up to the closing tag
 // without copying the hex text or growing beyond the remaining budget.
 priv fn decode_chunk(mut bytes: Vec<u8>, data: [u8], limit: u64) -> bool {
+    // Two digits make a byte. A list that grows would be copied again and again.
+    let digits = std.bytes.find_byte(data, 0, data.len(), '<')
+    bytes.reserve(std.num.min(digits / 2, limit))
     let high: u8 = 0
     let odd = false
     for i in 0..data.len() {
@@ -154,8 +157,8 @@ priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
     if r.doc.next(info) != 0 || (!saved.is_empty() && saved != p.id) {
         p.damaged = true
     } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text, mut p.large) is .Some(state) {
-        p.state = state.clone()
         r.plugin_text += state.len()
+        p.state = move state
     } else {
         p.damaged = true
     }
