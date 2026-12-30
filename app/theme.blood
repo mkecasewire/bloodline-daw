@@ -65,6 +65,7 @@ pub fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
 pub fn track_colour(ix: u32) -> ui.Color { rgb(TRACK_COLOURS[(ix % 12).to_u64()]) }
 
 /// The colours of a clip. A track that is not heard is mixed towards the lane.
+@derive(Copy)
 pub struct ClipInks {
     pub head: ui.Color
     pub body: ui.Color

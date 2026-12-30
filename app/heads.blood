@@ -48,7 +48,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: u64) {
                 v.row("top", ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
                     icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 18.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
-                        edit_field(mut v, e, "Track name", 126.0, 22.0)
+                        edit_field(mut v, e, "Track name", 132.0, 22.0)
                     } else {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
