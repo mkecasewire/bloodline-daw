@@ -1,0 +1,40 @@
+/// Drives settings that move by themselves with real events.
+namespace app;
+
+test "a right-click makes a setting move, the panel changes how, and it still can be dragged" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let id = edited(r)
+    let mix = catalog.DELAY_MIX.to_u32()
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move by itself")
+    assert r.m.song.motion(id, mix) == .Some(session.Motion { param: mix, shape: 0, beats: 4.0, depth: 0.25 })
+    r.press_button("Falling")
+    r.press_button("2 bars")
+    r.press_button("± 50%")
+    assert r.m.menu is .Motion { .. } && r.m.song.motion(id, mix) == .Some(session.Motion { param: mix, shape: 3, beats: 8.0, depth: 0.5 })
+    r.key(0, 27.0)
+    assert r.m.menu is .None
+    r.m.set_setting_text(id, mix, "70")
+    assert r.m.song.device(id) is .Some(d) && d.params[mix.to_u64()] == 70.0
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Stop moving")
+    assert r.m.song.motion(id, mix).is_none()
+    r.key(CTRL, 122.0)
+    assert r.m.song.motion(id, mix).is_some()
+    // Volume has a lane but no motion.
+    let track = r.m.song.project().tracks[0].id
+    r.m.menu = .Control { of: session.Control { track, target: 0, param: session.VOLUME }, x: 200.0, y: 200.0 }
+    r.redraw()
+    assert r.controls("Move by itself").is_empty()
+}
+
+test "the mark on a slider is where the engine has the setting" {
+    let r = effects_rig()
+    let .Some(p) = catalog.param(catalog.DELAY, catalog.DELAY_MIX.to_u32()) else { assert false; return }
+    let x = session.Motion { param: catalog.DELAY_MIX.to_u32(), shape: 2, beats: 4.0, depth: 0.25 }
+    for (beat, want) in [(0.0f64, 0.25f64), (2.0, 0.5), (3.0, 0.625), (4.0, 0.25)] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
+        assert std.f64.abs(r.m.swung(x, p, 50.0) - want) < 1e-9
+    }
+}

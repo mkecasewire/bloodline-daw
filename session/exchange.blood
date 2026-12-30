@@ -172,5 +172,11 @@ priv fn count_notes(s: Session) -> (u64, u64) {
         let (from, to) = window(s.lists[k].notes, c)
         placed += to - from
     }
+    for c in s.p.cells {
+        let .Some(x) = c.clip else { continue }
+        let .Some(k) = list_index(s.lists, x.sample) else { continue }
+        let (from, to) = part(s.lists[k].notes, x.offset, x.dur)
+        placed += to - from
+    }
     (stored, placed)
 }

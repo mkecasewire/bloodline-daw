@@ -143,3 +143,87 @@ test "the ducker keeps to the beat it is heard with, after a late effect and aro
     }
     for block in [7u64, 64, 4096] { assert ducked_loop(block) == l }
 }
+
+/// A synth of noise on track 1 with a vocoder, and a tone from frame 1000 to 4000 on track 0 that cannot be heard. A limiter
+/// on the voice or before the vocoder makes either of them late.
+priv fn voice_plan(role: f64, synth_late: bool, voice_late: bool) -> Vec<f64> {
+    let words = plan([1.0, 2.0], [clip(1.0, 2.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
+    words[23] = 0.0
+    let devices: Vec<(f64, f64, u32)> = []
+    if voice_late { devices.push((11.0, 0.0, catalog.LIMITER)) }
+    if synth_late { devices.push((12.0, 1.0, catalog.LIMITER)) }
+    devices.push((13.0, 1.0, catalog.VOCODER))
+    let out = with_devices(words, devices)
+    out[32 + 6 * (devices.len() - 1) + 2] = role
+    out
+}
+
+priv fn voice_engine(words: [f64]) -> Engine {
+    let e = open()
+    let tone: Vec<f32> = [(0.4 * std.f64.sin(0.6 * (i + 1).to_f64())).to_f32() for i in 0..3000]
+    let seed = 5u64
+    let noise: Vec<f32> = []
+    for _ in 0..8000 {
+        seed = (seed * 48271) % 2147483647
+        noise.push(seed.to_f32() / 2147483647.0 - 0.5)
+    }
+    assert e.begin_sample(1, 1, 3000) && e.write_sample(1, 0, 0, tone)
+    assert e.begin_sample(2, 1, 8000) && e.write_sample(2, 0, 0, noise)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+test "a muted voice shapes a synth in time, however late either of them is, at every block size" {
+    for role in [2.0f64, 3.0] { for synth_late in [false, true] { for voice_late in [false, true] {
+        let words = voice_plan(role, synth_late, voice_late)
+        let e = voice_engine(words)
+        let (l, r) = render(mut e, 8000, 128)
+        let late = if synth_late || voice_late { limiter_delay() } else { 0 }
+        assert e.latency() == late && l == r
+        // Nothing before the first word, and nothing once it has faded.
+        assert silent(l[0..1000 + late]) && loudest(l[1000 + late..1020 + late]) > 0.0
+        assert loudest(l[2000..4000]) > 0.05 && loudest(l[7900..]) < 0.001
+        for block in [7u64, 4096] { assert render(mut voice_engine(words), 8000, block).0 == l }
+        // After a second stop it starts like new.
+        e.stop()
+        let _ = render(mut e, 1000, 128)
+        e.stop()
+        let _ = render(mut e, 1000, 128)
+        assert e.play(0.0) && render(mut e, 8000, 128).0 == l
+        let before = std.perf.heap_allocs()
+        let _ = render_without_heap(mut e, 4)
+        assert std.perf.heap_allocs() == before
+    } } }
+}
+
+test "a vocoder without a voice lets the sound through, and its built-in synth needs only the voice" {
+    let words = voice_plan(0.0, false, false)
+    let bare = plan([1.0, 2.0], [clip(1.0, 2.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
+    bare[23] = 0.0
+    assert render(mut voice_engine(words), 4000, 128).0 == render(mut voice_engine(bare), 4000, 128).0
+    // The built-in synth, on a track that is silent and rests.
+    let alone = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 1000.0, 0.0, 3000.0)]), [(13.0, 1.0, catalog.VOCODER)])
+    alone[23] = 0.0
+    alone[34] = 3.0
+    alone[38 + catalog.VOC_BUILT_IN.to_u64()] = 1.0
+    let (l, _) = render(mut voice_engine(alone), 4000, 128)
+    assert silent(l[0..1000]) && loudest(l[2000..]) > 0.05
+}
+
+test "a held vowel goes on while the song plays, fades after a stop and stays held at the next start" {
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 1000.0, 0.0, 3000.0)]), [(13.0, 1.0, catalog.VOCODER)])
+    words[23] = 0.0
+    words[34] = 3.0
+    words[38 + catalog.VOC_BUILT_IN.to_u64()] = 1.0
+    let e = voice_engine(words)
+    let _ = render(mut e, 3000, 128)
+    words[38 + catalog.VOC_HOLD.to_u64()] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    let (l, _) = render(mut e, 10_000, 128)
+    assert loudest(l[9000..]) > 0.05
+    e.stop()
+    assert loudest(render(mut e, 8000, 128).0[7000..]) < 0.001
+    e.stop()
+    let _ = render(mut e, 1000, 128)
+    assert e.play(0.0) && silent(render(mut e, 4000, 128).0)
+}

@@ -89,7 +89,7 @@ export function createClipJobs({ read, importSample, replace, progress, report }
     try {
       const { rate, channels, offset, dur } = result
       const sample = { rate, channels }
-      imported = await importSample(job.tool, sample)
+      imported = await importSample(result.settings?.name ?? job.tool, sample)
       if (job !== current || !imported?.id || !replace(job.clip, imported.id, offset, dur, sample)) {
         throw Error('The clip could not be replaced')
       }

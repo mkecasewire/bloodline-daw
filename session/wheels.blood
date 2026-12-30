@@ -113,6 +113,7 @@ priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
         let w: view Wheels = lists[k].wheels
         placed += 4 + turns_in(w.bend, c) + turns_in(w.modulation, c)
     }
+    for c in p.cells { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } }
     let stored: u64 = 0
     for k in 0..lists.len() { if used[k] { stored += lists[k].wheels.size() } }
     placed <= MAX_TURNS && stored <= MAX_TURNS
