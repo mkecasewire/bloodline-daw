@@ -137,6 +137,14 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
       await expect(named(page, 'Mute Drums')).toHaveAttribute('aria-pressed', 'true')
     })
 
+    test('a quick tap on the button beside the last one presses that one', async ({ page }) => {
+      const [mute, solo] = [await named(page, 'Mute Bass').boundingBox(), await named(page, 'Solo Bass').boundingBox()]
+      await page.touchscreen.tap(mute.x + mute.width / 2, mute.y + 10)
+      await page.touchscreen.tap(solo.x + 5, solo.y + 10)
+      await expect(named(page, 'Solo Bass')).toHaveAttribute('aria-pressed', 'true')
+      await expect(named(page, 'Mute Bass')).toHaveAttribute('aria-pressed', 'true')
+    })
+
     test('holding still opens the menu, and buttons stand in for keys', async ({ page }) => {
       const clip = await named(page, 'Lead, audio clip on Lead, bar 9 beat 1 to bar 13 beat 1').boundingBox()
       const at = { id: 0, x: clip.x + 40, y: clip.y + 7 }

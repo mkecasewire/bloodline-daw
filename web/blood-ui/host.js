@@ -1268,7 +1268,11 @@ export async function start(opts = {}) {
       }
     }
     // Bloodline: fingers and pens. The app says what is where, touch.js what the fingers mean.
-    const gesture = gestures()
+    const controlsAt = ({ x, y }) => lastFrame?.controls.filter(({ rect: [left, top, w, h] }) => x >= left && x < left + w && y >= top && y < top + h) ?? []
+    const gesture = gestures((a, b) => {
+      const ids = controlsAt(a).map(c => c.id)
+      return controlsAt(b).some(c => !ids.includes(c.id))
+    })
     let using = 'mouse', holding = 0
     // Whether a finger or a pen holds something. Until it lets go, nothing else moves the pointer of the app.
     let held = false
@@ -1283,7 +1287,7 @@ export async function start(opts = {}) {
     const zoneAt = (x, y) => {
       const zone = tell('touch', x, y)
       if (zone === ZONE.press) return zone
-      const slider = lastFrame?.controls.find(c => c.value?.startsWith('\u0001slider') && x >= c.rect[0] && x < c.rect[0] + c.rect[2] && y >= c.rect[1] && y < c.rect[1] + c.rect[3])
+      const slider = controlsAt({ x, y }).find(c => c.value?.startsWith('\u0001slider'))
       return !slider ? zone : slider.rect[2] >= slider.rect[3] ? ZONE.sideways : ZONE.upright
     }
     // As the wheel of a mouse, which the page and the app know already. A factor zooms.
