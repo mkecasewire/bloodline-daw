@@ -1,0 +1,86 @@
+/// A room keeps playing while the next response is prepared outside the renderer.
+namespace fx
+
+priv struct Room {
+    device: convolve.Device
+    source: u32 = 0
+    // A waiting response, or the storage it replaced. Keep that storage until the next delivery.
+    pending: Option<convolve.Prepared> = .None
+    waiting: bool = false
+}
+
+/// The selected room and settings that require preparation. Dry and wet change live.
+pub fn Device.room_request(d: Device) -> Option<(u32, convolve.Settings)> {
+    if d.unit is .Room(r) { .Some((r.source, r.device.settings())) } else { .None }
+}
+
+priv fn room_set(mut r: Room, index: u32, value: f64) {
+    if index == catalog.ROOM_SOURCE {
+        if r.source != value.to_u32() { r.waiting = false }
+        r.source = value.to_u32()
+    } else {
+        let before = r.device.settings()
+        let _ = r.device.set(index, value)
+        if r.device.settings() != before { r.waiting = false }
+    }
+}
+
+/// Deliver outside render. During a crossfade keep only the latest matching response.
+pub fn Device.install_room(mut d: Device, move response: convolve.Prepared) -> bool {
+    match move d.unit {
+        .Room(r) => {
+            let ok = r.device.can_install(response) && response.settings() == r.device.settings()
+            if ok {
+                r.waiting = r.device.fade_left() > 0
+                if r.waiting { r.pending = .Some(move response) }
+                else {
+                    r.pending = .None
+                    ok = r.device.install(mut response)
+                }
+            }
+            d.unit = .Room(move r)
+            ok
+        }
+        other => { d.unit = move other; false }
+    }
+}
+
+/// Forget a missing recording outside render. Pass the input through until a new response arrives.
+pub fn Device.clear_room(mut d: Device) { discard_room(mut d, true) }
+
+// The sample can change even if the source selector and settings stay put.
+priv fn discard_waiting_room(mut d: Device) { discard_room(mut d, false) }
+
+priv fn discard_room(mut d: Device, active: bool) {
+    match move d.unit {
+        .Room(r) => {
+            r.waiting = false
+            r.pending = .None
+            if active { r.device.clear() }
+            d.unit = .Room(move r)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+priv fn use_waiting_room(mut r: Room) {
+    match move r.pending {
+        .Some(response) => {
+            let _ = r.device.install(mut response)
+            r.pending = .Some(move response)
+        }
+        .None => { r.pending = .None }
+    }
+    r.waiting = false
+}
+
+// Change at exactly the end of the previous fade, even in a long host block.
+priv fn room_process(mut r: Room, mut left: [f32], mut right: [f32]) {
+    let at = 0u64
+    if r.waiting {
+        at = std.num.min(r.device.fade_left(), left.len())
+        r.device.process(mut left[..at], mut right[..at])
+        if r.device.fade_left() == 0 { use_waiting_room(mut r) }
+    }
+    r.device.process(mut left[at..], mut right[at..])
+}
