@@ -6,7 +6,7 @@ if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
 endif()
 set(system_sources main.mm window.mm platform.mm plugin_window.mm files.mm)
-set(system_kit public.sdk/source/vst/hosting/module_mac.mm public.sdk/source/common/threadchecker_mac.mm)
+set(system_kit public.sdk/source/vst/hosting/module_mac.mm)
 set_source_files_properties(${SDK}/public.sdk/source/vst/hosting/module_mac.mm src/mac/main.mm src/mac/window.mm src/mac/platform.mm
   src/mac/plugin_window.mm src/mac/files.mm test/files_mac.mm test/answer_mac.mm test/rude.cpp
   PROPERTIES COMPILE_OPTIONS -fobjc-arc)
