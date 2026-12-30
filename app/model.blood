@@ -158,6 +158,8 @@ pub enum Msg {
     SelectAll
     MoveSelection { direction: ui.KeyIn, fine: bool }
     Join
+    /// Blends the two selected clips, or takes their crossfade away.
+    Crossfade
     Rename
     Context { area: Area, x: f64, y: f64 }
     MenuKey
@@ -232,7 +234,7 @@ pub enum Msg {
     CountIn { bars: u32 }
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
-    Hear
+    HearInput
     LeaveLate
     /// Opens or closes the loudness panel.
     ToggleLoudness

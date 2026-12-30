@@ -256,6 +256,34 @@ test "edges trim and corners fade" {
     assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "1"
 }
 
+test "a fade handle dragged over the edge makes a crossfade, and the menu makes one or takes it away" {
+    let r = Rig.new()
+    // Halves of the clip at 8, which meet at 10 and have sound beyond it.
+    r.m.marker = 10.0
+    r.click(0, at(9.0), strip(0.0))
+    r.key(CTRL, 101.0)
+    let corner = LANES_Y + CLIP_HEAD_H + 4.0
+    r.drag(0, (at(10.0) - 3.0, corner), (at(10.5) - 3.0, corner))
+    let made = r.m.song.crossfades()
+    assert made.len() == 1 && short_number(made[0].before, 2) == "0.25" && short_number(made[0].after, 2) == "0.25"
+    assert clips(r) == "0:0+4 0:8+2 0:10+2 1:4+4"
+    // Its handle is where it ends. Dragged back to the edge, it takes the crossfade with it.
+    r.drag(0, (at(10.5) + 3.0, corner), (at(9.8) + 3.0, corner))
+    assert r.m.song.crossfades().is_empty()
+    r.m.picked = [made[0].left, made[0].right]
+    r.send(6, 0, at(9.0), strip(0.0))
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.song.crossfades().len() == 1 && r.m.blends_picked()
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.song.crossfades().is_empty() && r.m.notice.is_empty()
+    // Two whole recordings have nothing to blend with, and it says so.
+    let other = r.m.song.add_clip(1, 1, 4.0) ?? 0
+    let first = r.m.song.neighbour(other, false) ?? 0
+    r.m.picked = [first, other]
+    command(mut r.m, Msg.Crossfade)
+    assert r.m.notice.starts_with("There is no crossfade")
+}
+
 test "Escape takes a drag back" {
     let r = Rig.new()
     r.press(0, at(1.0), strip(0.0))

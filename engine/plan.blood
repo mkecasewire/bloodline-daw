@@ -108,6 +108,9 @@ priv struct Clip {
     offset: u64
     fade_in: u64
     fade_out: u64
+    /// Fades along a sine, so that two different sounds keep their level in a crossfade.
+    curved_in: bool = false
+    curved_out: bool = false
     /// Continues the clip before or after it without a gap, as the halves of a split clip do.
     joined_in: bool = false
     joined_out: bool = false
@@ -301,8 +304,11 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
         if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
-        for k in [2u64, 3, 4, 6, 7] {
+        for k in [2u64, 3, 4] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
+        }
+        for k in [6u64, 7] {
+            if !in_range(c[k], -MAX_SECONDS, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }
         let start = to_frame(c[2], rate)
         // Rounding the end rather than the length lets neighbouring clips meet exactly.
@@ -314,8 +320,10 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             end
             offset: to_frame(c[3], rate)
             gain: c[5].to_f32()
-            fade_in: std.num.min(to_frame(c[6], rate), end - start)
-            fade_out: std.num.min(to_frame(c[7], rate), end - start)
+            fade_in: std.num.min(to_frame(c[6].abs(), rate), end - start)
+            fade_out: std.num.min(to_frame(c[7].abs(), rate), end - start)
+            curved_in: c[6] < 0.0
+            curved_out: c[7] < 0.0
             speed: c[8].to_f32()
         })
     }

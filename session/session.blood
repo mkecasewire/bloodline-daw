@@ -96,6 +96,11 @@ pub struct Clip {
     pub tempo: f64 = 0.0
     /// How many semitones higher than its source audio sounds.
     pub pitch: f64 = 0.0
+    /// Length of the crossfade with the audio clip that touches it before its start, in seconds of the song. That clip has
+    /// the same `cross_out`. 0 without one.
+    pub cross_in: f64 = 0.0
+    /// The same after its end.
+    pub cross_out: f64 = 0.0
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -318,6 +323,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_lanes(mut s.p)
+    fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
@@ -497,10 +503,10 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the clips and cells of the tracks being recorded, and the loop if one of them records audio.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
-    write_plan(s.p, s.lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
+    write_plan(s.p, s.samples, s.lists, s.stretches, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.take ?? Take {}, mut out)
 }
 
-priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
+priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stretches: Vec<Stretch>, ready: Vec<Render>, material: f64, whole: bool, take: Take, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if take.covers(t.id) { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let main = render_of(p.main_effects, ready)
@@ -559,16 +565,21 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, stretches: Vec<Stretch>, re
         }
     }
     if !whole { return need }
-    for c in p.clips {
+    let heard = heard_clips(samples, p)
+    for i in 0..p.clips.len() {
+        let c: view Clip = p.clips[i]
         if take.covers(c.track) || list_index(lists, c.sample).is_some() { continue }
         let track = track_index(p, c.track) ?? 0
         if renders[track].is_some() { continue }
         let (sample, offset, speed) = source_of(stretches, c, p.bpm)
         // The length and the fades count in seconds of the song.
         let pace = c.speed(p.bpm)
+        let x = if heard.is_empty() { Heard {} } else { heard[i] }
         put(mut out, mut at, [
-            track.to_f64(), sample.to_f64(), beats_to_seconds(c.start, p.bpm), offset, c.dur / pace,
-            c.gain, c.fade_in / pace, c.fade_out / pace, speed,
+            track.to_f64(), sample.to_f64(), std.f64.max(0.0, beats_to_seconds(c.start, p.bpm) - x.before)
+            std.f64.max(0.0, offset - x.before * speed), c.dur / pace + x.before + x.after, c.gain
+            if x.fade_in != 0.0 { x.fade_in } else { c.fade_in / pace }
+            if x.fade_out != 0.0 { x.fade_out } else { c.fade_out / pace }, speed,
         ])
     }
     renders.push(main)

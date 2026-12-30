@@ -119,7 +119,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
     let clips = part_clips(s.p, part)
     if t.kind != TRACK || clips.is_empty() || t.plays_frozen(s.p.bpm) { return 0 }
     let renders = if s.is_whole(part) { s.renders.clone() } else { [] }
-    write_plan(alone(s.p, t, move clips, t.effects.clone()), s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
+    write_plan(alone(s.p, t, move clips, t.effects.clone()), s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, mut out)
 }
 
 // Automation of volume, pan and sends is not among them. It stays live.
