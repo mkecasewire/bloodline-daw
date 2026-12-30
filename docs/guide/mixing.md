@@ -30,3 +30,32 @@ Make the window taller if the panel is missing.
 **Main** at the bottom right sets the level of the combined tracks. The two vertical
 meters beside it show the left and right channels. A red line marks a peak over the
 limit. Play the loudest passage and lower **Main** until the red lines disappear.
+
+## Shape a track with Glitch or Dynamic EQ
+
+Open the track’s **Effects** panel and click **+ Add**. Both effects start with the sound unchanged.
+
+- **Glitch** follows the song tempo. Choose **Gate** to play a rhythm with the volume.
+  The default pattern, `21845`, opens every other sixteenth. A pattern is a number from
+  0 to 65535. The first step adds 1, the second adds 2, the third adds 4 and so on.
+  For a pulse on each quarter note, try `4369`. Raise **Swing** to delay the offbeats.
+- For a repeating slice, let some audio play in **Bypass**, choose a **Division** and
+  switch to **Repeat**. **Reverse** captures a beat. A seek, loop wrap or stop clears
+  the captured sound. **Tape** slows to a halt with **Stop** on and starts up with it off.
+  The two sweeps move the cutoff between the chosen frequencies and back over the sweep period.
+- **Dynamic EQ** changes the tone when a band crosses its threshold. For a boomy voice,
+  turn on band 1, choose **Bell** and try 145 Hz. Lower **Threshold** until the louder
+  syllables lose some bass. A gain limit of `-6` caps the cut at 6 dB. A positive limit
+  boosts the band instead, so leave room on the main meter. **Attack** sets how quickly
+  the change arrives and **Release** sets how long it takes to fade away.
+
+## Two keyboard sounds
+
+**Organ** combines nine drawbars. Start with the 8-foot drawbar and raise the shorter
+stops for brightness. **Rotor depth** blends in the rotating speaker. **Spin time**
+controls the transition between slow and fast. Try **Soft reed** for a quiet part or
+**Spinning brass** for a stronger one.
+
+**Electric piano** responds to how hard a note is played. Raise **Hammer hardness**
+for a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
+a pulse. **Felt hammers** and **Bell attack** give two different starting points.

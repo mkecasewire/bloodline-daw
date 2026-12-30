@@ -43,7 +43,13 @@ pub fn Model.chain(m: Model, track: u32) -> Vec<session.Device> {
 }
 
 /// The height of the open effects panel.
-pub fn Model.dock_h(m: Model) -> f64 { if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H } }
+pub fn Model.dock_h(m: Model) -> f64 {
+    // Give each Dynamic EQ band one column so the names fit beside the choices.
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
+        return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
+    }
+    if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H }
+}
 
 priv fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
 
@@ -259,6 +265,9 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
     let names: Vec<str> = if kind == catalog.EQUALISER { ["Low shelf", "Bell", "High shelf", "Low cut", "High cut"] }
+        else if kind == catalog.DYNAMIC_EQ && index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_SHAPE { ["Low shelf", "Bell", "High shelf"] }
+        else if kind == catalog.GLITCH && index == catalog.GLITCH_MODE { ["Bypass", "Repeat", "Reverse", "Tape", "Gate", "Low-pass sweep", "High-pass sweep"] }
+        else if kind == catalog.GLITCH && index == catalog.GLITCH_DIVISION { ["1/4", "1/8", "1/16", "1/32", "1/64"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else { [] }
@@ -516,6 +525,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
 
 // The settings the editor shows: all of them, but the equaliser's one band at a time.
 priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
+    if x.kind == catalog.DYNAMIC_EQ {
+        let bands = catalog.DYNEQ_BANDS
+        return [((i % bands) * catalog.DYNEQ_BAND_PARAMS + i / bands).to_u32() for i in 0..x.params.len()]
+    }
     if x.kind != catalog.EQUALISER { return [i.to_u32() for i in 0..x.params.len()] }
     let first = (d.band * catalog.BAND_PARAMS).to_u32()
     [first + i for i in 1..catalog.BAND_PARAMS.to_u32()]
@@ -547,13 +560,21 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let value = x.params[index.to_u64()]
     let (columns, w) = m.columns(x)
     // A band is named in the title, so its settings need no "Band 2" in front.
-    let name = if x.kind == catalog.EQUALISER { ["", "Shape", "Frequency", "Gain", "Q"][index.to_u64() % catalog.BAND_PARAMS] } else { p.name }
+    let name = if x.kind == catalog.EQUALISER {
+        ["", "Shape", "Frequency", "Gain", "Q"][index.to_u64() % catalog.BAND_PARAMS]
+    } else if x.kind == catalog.DYNAMIC_EQ {
+        let band = index.to_u64() / catalog.DYNEQ_BAND_PARAMS + 1
+        if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_ON { "Band $band" }
+        else { p.name.replace("Band $band ", "") }
+    } else { p.name.clone() }
     // Cuts have no gain.
     let idle = x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
     v.stack_at("cell", place, ui.Box { w: px(w), h: px(CELL_H) }) { mut v =>
-        if p.whole {
-            write(mut v, name, 0.0, 8.0, w - 110.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        // Use the numeric field for the 16-bit pattern. A menu would need 65,536 rows.
+        if p.whole && !(x.kind == catalog.GLITCH && index == catalog.GLITCH_PATTERN) {
+            let choice_w = std.f64.min(w, if p.max == 1.0 { 44.0 } else { 102.0 })
+            write(mut v, name, 0.0, 8.0, w - choice_w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if p.max == 1.0 {
                     let on = value != 0.0
@@ -562,10 +583,10 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                 } else {
                     let row = place / columns
                     let fields = if x.kind == catalog.EQUALISER { m.w - BAND_W - 10.0 } else { FILES_W + 12.0 }
-                    let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - 104.0
+                    let left = fields + (place % columns).to_f64() * (w + CELL_GAP) + w - choice_w - 2.0
                     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + row.to_f64() * CELL_H + 27.0
                     group(mut v, "box") { mut v =>
-                        value_button(mut v, "value", p.name, choice_text(x.kind, index, value), .Field, 102.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
+                        value_button(mut v, "value", p.name, choice_text(x.kind, index, value), .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } })
                     }
                 }
             }
