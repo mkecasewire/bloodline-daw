@@ -131,7 +131,7 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
   needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are written too. What you hold when the recording ends is written up to there.
 
-### Touch, Stay or Trim
+## Touch, Stay or Trim
 
 Click the small arrow beside **Write** to choose how moves are written. The choice counts until you change it. For **Stay** and
 **Trim** the button shows that word instead of **Write**.

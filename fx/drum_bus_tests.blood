@@ -1,0 +1,277 @@
+/// Tests for the drum bus on made-up drums.
+namespace fx
+
+priv const DB_DRY: [(u64, f64); 4] = [(1, 0.0), (2, 0.0), (3, 0.0), (8, 0.0)]
+
+/// Everything at rest but for these settings.
+priv fn drum_bus(rate: f32, settings: [(u64, f64)]) -> Device {
+    let d = device(DRUM_BUS, rate, DB_DRY)
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+/// A kick that falls from 180 Hz to 52 Hz, with a click.
+priv fn db_kick(rate: f64, seconds: f64) -> Vec<f32> {
+    let xs: Vec<f32> = []
+    let phase = 0.0f64
+    let seed = 7u64
+    for i in 0..frames_in(seconds, rate) {
+        let t = i.to_f64() / rate
+        phase += (52.0 + 128.0 * std.f64.exp(-t / 0.018)) / rate
+        let click = 0.15 * audio.rng_bipolar(mut seed).to_f64() * std.f64.exp(-t / 0.002)
+        xs.push((0.8 * std.f64.exp(-t / 0.09) * std.f64.sin(TAU * phase) + click).to_f32())
+    }
+    xs
+}
+
+priv fn db_snare(rate: f64, seconds: f64) -> Vec<f32> {
+    let xs: Vec<f32> = []
+    let seed = 11u64
+    for i in 0..frames_in(seconds, rate) {
+        let t = i.to_f64() / rate
+        let body = 0.4 * std.f64.sin(TAU * 190.0 * t) * std.f64.exp(-t / 0.05)
+        xs.push((body + 0.3 * audio.rng_bipolar(mut seed).to_f64() * std.f64.exp(-t / 0.07)).to_f32())
+    }
+    xs
+}
+
+/// Two bars at 120 bpm: kick on 1 and 3 and an eighth later, snare on 2 and 4, hats in eighths.
+priv fn db_loop(rate: f64) -> Vec<f32> {
+    let xs = silence(frames_in(4.0, rate))
+    let kick = db_kick(rate, 0.4)
+    let snare = db_snare(rate, 0.3)
+    let hat = noise(frames_in(0.05, rate), 0.15, 5)
+    for i in 1..hat.len() { hat[i] *= std.f32.exp(-(i.to_f32()) / (0.012 * rate.to_f32())) }
+    for bar in 0..2u64 {
+        let from = 2.0 * bar.to_f64()
+        for (at, hit) in [(0.0f64, 0u64), (0.5, 1), (1.0, 0), (1.25, 0), (1.5, 1)] { db_add(mut xs, if hit == 0 { kick } else { snare }, frames_in(from + at, rate)) }
+        for k in 0..8u64 { db_add(mut xs, hat, frames_in(from + 0.25 * k.to_f64(), rate)) }
+    }
+    xs
+}
+
+priv fn db_add(mut xs: [f32], hit: [f32], at: u64) {
+    for i in 0..std.num.min(hit.len(), xs.len() - at) { xs[at + i] += hit[i] }
+}
+
+priv fn db_rms(xs: [f32]) -> f64 { db(std.f64.sqrt(power(xs) / xs.len().to_f64())) }
+
+/// What the ring adds to a sound that passes unchanged otherwise.
+priv fn db_ring(rate: f64, input: [f32], settings: [(u64, f64)]) -> Vec<f32> {
+    let d = drum_bus(rate.to_f32(), settings)
+    assert d.set(catalog.DB_BOOM, 100.0)
+    let (l, r) = both(mut d, input)
+    assert l == r
+    Vec.from_fn(input.len()) { i => l[i] - input[i] }
+}
+
+/// Where the size of the transform is largest near `near`, to a tenth of a cent.
+priv fn db_pitch(xs: [f32], near: f64, rate: f64) -> f64 {
+    let shaped: Vec<f32> = []
+    for i in 0..xs.len() { shaped.push(xs[i] * (0.5 - 0.5 * std.f64.cos(TAU * i.to_f64() / xs.len().to_f64())).to_f32()) }
+    let best = near
+    for step in [20.0f64, 2.0, 0.2] {
+        let middle = best
+        let most = 0.0f64
+        for k in 0..21u64 {
+            let hz = middle * std.f64.pow(2.0, (k.to_f64() - 10.0) * step / 1200.0)
+            let size = spectrum_at(shaped, hz, rate)
+            if size > most { most = size; best = hz }
+        }
+    }
+    best
+}
+
+test "with everything at rest the drum bus changes nothing" {
+    let input = noise(5000, 0.9, 21)
+    input[100] = std.f32.MAX / 1.0e34
+    let d = drum_bus(RATE, [])
+    let (l, r) = both(mut d, input)
+    assert l == input && r == input && d.latency() == 0 && d.reduction() == 0.0
+}
+
+test "boom rings within 5 cents of its note at every rate and falls by 60 dB in its decay" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for note in [24.0f64, 33.0, 42.0, 60.0] {
+            let input = db_kick(rate, 2.0)
+            let ring = db_ring(rate, input, [(5, note), (6, 2.0)])
+            let hz = 440.0 * std.f64.pow(2.0, (note - 69.0) / 12.0)
+            let late = ring[frames_in(0.1, rate)..frames_in(1.1, rate)]
+            let cents = 1200.0 * std.f64.log2(db_pitch(late, hz, rate) / hz)
+            assert std.f64.abs(cents) < 1.0
+            // Half a second is a quarter of the decay.
+            let fall = db_rms(ring[frames_in(0.2, rate)..frames_in(0.7, rate)]) - db_rms(ring[frames_in(0.7, rate)..frames_in(1.2, rate)])
+            assert std.f64.abs(fall - 15.0) < 0.5
+            assert peak(ring) > 0.5 && peak(ring) < 1.2
+        }
+    }
+}
+
+test "boom stays silent without a kick" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let snares = silence(frames_in(1.0, rate))
+        for k in 0..4u64 { db_add(mut snares, db_snare(rate, 0.25), frames_in(0.25 * k.to_f64(), rate)) }
+        for input in [snares, noise(frames_in(2.0, rate), 1.0, 3), silence(4000)] { assert peak(db_ring(rate, input, [])) == 0.0 }
+    }
+}
+
+test "every kick starts its own ring, as loud as the kick" {
+    let rate = 48_000.0f64
+    let input = silence(48_000 * 2)
+    // Four kicks, the last two 6 and 12 dB quieter, then one every 100 ms.
+    for (at, gain) in [(0.0f64, 1.0f32), (0.4, 1.0), (0.8, 0.5), (1.2, 0.25)] {
+        db_add(mut input, [x * gain for x in db_kick(rate, 0.35)], frames_in(at, rate))
+    }
+    let ring = db_ring(rate, input, [(6, 0.3), (5, 36.0)])
+    let loud = [peak(ring[frames_in(at, rate)..frames_in(at + 0.1, rate)]) for at in [0.0f64, 0.4, 0.8, 1.2]]
+    assert std.f32.abs(loud[1] / loud[0] - 1.0) < 0.02
+    assert std.f32.abs(loud[2] / loud[0] - 0.5) < 0.02 && std.f32.abs(loud[3] / loud[0] - 0.25) < 0.02
+    // A new ring takes over without a jump, also while the note moves.
+    let fast = silence(48_000)
+    for k in 0..9u64 { db_add(mut fast, db_kick(rate, 0.09), k * 4800) }
+    let d = drum_bus(RATE, [(4, 100.0), (6, 3.0)])
+    let l = fast.clone()
+    let r = fast.clone()
+    play(mut d, mut l[0..20_000], mut r[0..20_000], 128)
+    assert d.set(catalog.DB_NOTE, 45.0)
+    play(mut d, mut l[20_000..], mut r[20_000..], 128)
+    let rings: Vec<f32> = Vec.from_fn(fast.len()) { i => l[i] - fast[i] }
+    assert sharpest(rings) < 0.006
+}
+
+test "hit raises beginnings against what follows, or lowers them, at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let x = db_snare(rate, 0.3)
+        let (start, tail) = (frames_in(0.012, rate), frames_in(0.08, rate))
+        let contrast = db_rms(x[0..start]) - db_rms(x[tail..])
+        for (hit, low, high) in [(100.0f64, 4.0f64, 9.0f64), (-100.0, -9.0, -4.0)] {
+            let d = drum_bus(rate.to_f32(), [(3, hit)])
+            let (l, _) = both(mut d, x)
+            let change = db_rms(l[0..start]) - db_rms(l[tail..]) - contrast
+            assert change > low && change < high
+        }
+    }
+}
+
+test "drive, crunch, hit and squeeze keep a loop about as loud" {
+    for rate in [44_100.0f64, 96_000.0] {
+        // About 4 dB below full level, as a track usually is.
+        let x = [0.6 * y for y in db_loop(rate)]
+        let was = db_rms(x)
+        for c in 0..3u64 { for v in [10.0f64, 50.0, 100.0] {
+            let d = drum_bus(rate.to_f32(), [(0, c.to_f64()), (1, v)])
+            assert std.f64.abs(db_rms(both(mut d, x).0) - was) < 3.0
+        } }
+        for s in [(2u64, 50.0f64), (2, 100.0), (3, 50.0), (3, 100.0), (3, -100.0), (8, 50.0), (8, 100.0)] {
+            let d = drum_bus(rate.to_f32(), [s])
+            assert std.f64.abs(db_rms(both(mut d, x).0) - was) < 3.0
+        }
+        // More drive makes it denser: the peak comes down to the loudness.
+        let hard = drum_bus(rate.to_f32(), [(0, 2.0), (1, 100.0)])
+        let (l, _) = both(mut hard, x)
+        assert db(peak(l).to_f64()) - db_rms(l) < db(peak(x).to_f64()) - was - 4.0
+    }
+}
+
+/// The third harmonic of a tone against the tone itself, in dB.
+priv fn db_third(settings: [(u64, f64)], tone: [f32], hz: f64) -> f64 {
+    let d = drum_bus(RATE, settings)
+    let (l, _) = both(mut d, tone)
+    db(spectrum_at(l[24_000..], 3.0 * hz, 48_000.0) / spectrum_at(l[24_000..], hz, 48_000.0))
+}
+
+test "drive bends lows, crunch leaves them alone and damp takes off the highs" {
+    let rate = 48_000.0f64
+    let low = sine(48_000, 60.0, 0.5, rate)
+    let high = sine(48_000, 2000.0, 0.3, rate)
+    assert db_third([(1, 60.0)], low, 60.0) > -20.0
+    assert db_third([(2, 80.0)], low, 60.0) < -30.0
+    assert db_third([(2, 80.0)], high, 2000.0) > -20.0
+    // Only the warm character adds the octave.
+    let octave = [{
+        let d = drum_bus(RATE, [(0, c.to_f64()), (1, 40.0)])
+        let (l, _) = both(mut d, low)
+        db(spectrum_at(l[24_000..], 120.0, rate) / spectrum_at(l[24_000..], 60.0, rate))
+    } for c in 0..3u64]
+    assert octave[0] < -80.0 && octave[1] > -30.0 && octave[2] < -80.0
+    let bright = sine(48_000, 8000.0, 0.5, rate)
+    let d = drum_bus(RATE, [(7, 2000.0)])
+    let (l, _) = both(mut d, bright)
+    assert db_rms(l[24_000..]) < db_rms(bright) - 20.0
+}
+
+test "the drive folds nothing back that could be heard" {
+    let rate = 48_000.0f64
+    let x = sine(96_000, 4999.0, 0.5, rate)
+    for c in 0..3u64 {
+        let d = drum_bus(RATE, [(0, c.to_f64()), (1, 100.0)])
+        let (l, _) = both(mut d, x)
+        let last = l[48_000..]
+        let harmonics = 0.0f64
+        for k in 1..5u64 {
+            let size = spectrum_at(last, k.to_f64() * 4999.0, rate)
+            harmonics += 2.0 * size * size / rate
+        }
+        // Without the higher rate this is -11 to -12 dB.
+        assert 10.0 * std.f64.log10((power(last) - harmonics) / power(last)) < -50.0
+    }
+}
+
+test "half a mix has no holes in the highs" {
+    let x = impulse(4096)
+    for i in 0..4096u64 { x[i] *= 0.001 }
+    let d = drum_bus(RATE, [(1, 5.0), (9, 50.0)])
+    let (l, _) = both(mut d, x)
+    for hz in [100.0f64, 1000.0, 5000.0, 9000.0, 14_000.0, 18_000.0] {
+        assert std.f64.abs(db(spectrum_at(l, hz, 48_000.0) / spectrum_at(l, 100.0, 48_000.0))) < 0.3
+    }
+}
+
+test "no setting of the drum bus clicks when it jumps while a tone plays" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    let list = params(DRUM_BUS)
+    for i in 0..list.len() {
+        let ends: Vec<f32> = []
+        for value in [list[i].min, list[i].max] {
+            let d = device(DRUM_BUS, RATE, lively(DRUM_BUS))
+            assert d.set(i.to_u32(), value)
+            let (l, _) = both(mut d, tone)
+            ends.push(sharpest(l[23_000..30_000]))
+        }
+        for up in [true, false] {
+            let d = device(DRUM_BUS, RATE, lively(DRUM_BUS))
+            assert d.set(i.to_u32(), if up { list[i].min } else { list[i].max })
+            let l = tone.clone()
+            let r = tone.clone()
+            play(mut d, mut l[0..24_000], mut r[0..24_000], 128)
+            assert d.set(i.to_u32(), if up { list[i].max } else { list[i].min })
+            play(mut d, mut l[24_000..], mut r[24_000..], 128)
+            assert sharpest(l[23_000..30_000]) <= std.num.max(ends[0], ends[1]) + 0.006
+        }
+    }
+}
+
+priv fn db_ends(i: u64) {
+    let p = params(DRUM_BUS)[i]
+    for value in [p.min, p.max] {
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let d = device(DRUM_BUS, rate, lively(DRUM_BUS))
+            assert d.set(i.to_u32(), value)
+            let most = 0.0f32
+            // One second at a time, each with its own block. Ten at the usual rate, two at the others.
+            for second in 0..if rate == 48_000.0 { 10u64 } else { 2 } {
+                let l = noise(rate.to_u64(), 1.0, 100 + second)
+                let r = noise(rate.to_u64(), 1.0, 200 + second)
+                play(mut d, mut l, mut r, [1u64, 4096, 128, 1000, 64][second % 5])
+                most = std.num.max(most, std.num.max(peak(l), peak(r)))
+            }
+            assert most > 0.1 && most < 30.0
+        }
+    }
+}
+
+test "ten seconds of full noise stay finite with each setting at its ends" (seed: u64) {
+    db_ends(seed)
+    // Eleven settings for eight seeds.
+    db_ends(std.num.min(seed + 8, 10))
+}

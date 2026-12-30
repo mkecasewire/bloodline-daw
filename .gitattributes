@@ -2,3 +2,5 @@
 *.wasm binary
 *.png binary
 *.bloodline binary
+# Everybody adds an entry at the top, so a merge keeps them all.
+docs/guide/new.md merge=union
