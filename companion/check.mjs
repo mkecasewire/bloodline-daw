@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 import { clockIn, clockOf } from '../web/plugin-clock.js'
 
@@ -454,4 +454,18 @@ await assert.rejects(guesser.enterCode(right), /not right/)
 await assert.rejects(guesser.showCode(), /minute/)
 guesser.end()
 step('five wrong codes end pairing for a while')
+
+// ---- Started by its address, as the page does it, with words behind it that must not matter
+const windows = (...words) => new Promise((resolve) => spawn(...run(...words), { stdio: 'ignore' }).on('exit', resolve))
+const quit = () => windows('taskkill', '/f', '/im', basename(exe))
+await quit()
+await until(async () => !(await connectCompanion({ Socket: page })))
+// Wine does not look at addresses that are registered for one user.
+const address = 'Software\\Classes\\bloodline-companion'
+if (WINE) await windows('reg', 'copy', `HKCU\\${address}`, `HKLM\\${address}`, '/s', '/f')
+await windows('cmd', '/c', 'start', 'bloodline-companion:--helper')
+const again = await until(() => connectCompanion({ Socket: page }))
+again.end()
+await quit()
+step('the address that it registers starts it')
 process.exit()
