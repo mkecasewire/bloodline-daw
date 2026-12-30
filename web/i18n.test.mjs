@@ -28,7 +28,7 @@ function memoryStorage(initial = null) {
   }
 }
 
-test('German and Spanish message tables cover every English key and are marked unreviewed', () => {
+test('German, Spanish and Dutch message tables cover every English key and are marked unreviewed', () => {
   const englishKeys = Object.keys(MESSAGES.en)
   assert.ok(englishKeys.length > 0)
   for (const lang of LANGUAGES) {
@@ -39,11 +39,20 @@ test('German and Spanish message tables cover every English key and are marked u
   assert.equal(isReviewed('en'), true)
   assert.equal(isReviewed('de'), false)
   assert.equal(isReviewed('es'), false)
+  assert.equal(isReviewed('nl'), false)
+})
+
+test('Dutch has the same placeholders as English', () => {
+  const placeholders = (text) => (text.match(/\{\d+\}/g) ?? []).sort()
+  for (const key of Object.keys(MESSAGES.en)) {
+    assert.deepEqual(placeholders(MESSAGES.nl[key]), placeholders(MESSAGES.en[key]), key)
+  }
 })
 
 test('missing keys fall back to English and placeholders can reorder', () => {
   assert.equal(t('de', 'status.saved'), 'Gespeichert')
   assert.equal(t('es', 'status.saved'), 'Guardado')
+  assert.equal(t('nl', 'status.saved'), 'Bewaard')
   assert.equal(t('de', 'missing.key'), 'missing.key')
   assert.equal(t('en', 'fmt.orderPair', 2, 5), '2 of 5')
   assert.equal(t('de', 'fmt.orderPair', 2, 5), '5: 2')
@@ -54,18 +63,22 @@ test('missing keys fall back to English and placeholders can reorder', () => {
   assert.equal(tCount('de', 4, 'plugins.foundOne', 'plugins.foundOther'), '4 Plugins gefunden.')
   assert.equal(tCount('es', 1, 'plugins.foundOne', 'plugins.foundOther'), '1 plugin encontrado.')
   assert.equal(tCount('es', 4, 'plugins.foundOne', 'plugins.foundOther'), '4 plugins encontrados.')
+  assert.equal(tCount('nl', 0, 'plugins.foundOne', 'plugins.foundOther'), '0 plugins gevonden.')
+  assert.equal(tCount('nl', 1, 'plugins.foundOne', 'plugins.foundOther'), '1 plugin gevonden.')
 })
 
 test('locale decimal/date formatting and bidirectional number parsing accept dot and comma', () => {
   assert.equal(formatDecimal('en', 120.5, 2), '120.50')
   assert.equal(formatDecimal('de', 120.5, 2), '120,50')
   assert.equal(formatDecimal('es', 120.5, 2), '120,50')
+  assert.equal(formatDecimal('nl', 120.5, 2), '120,50')
   assert.equal(formatDecimal('de', Number.NaN, 2), '0')
 
   const date = new Date(Date.UTC(2026, 3, 9))
   assert.equal(formatDate('en', date), '2026-04-09')
   assert.equal(formatDate('de', date), '09.04.2026')
   assert.equal(formatDate('es', date), '09/04/2026')
+  assert.equal(formatDate('nl', date), '09-04-2026')
 
   assert.equal(parseLocaleNumber('120.5'), 120.5)
   assert.equal(parseLocaleNumber('120,5'), 120.5)
@@ -91,6 +104,8 @@ test('openLanguage persists through settings and defaults to English on bad data
   const reloaded = openLanguage(openSettings(() => store))
   assert.equal(reloaded.code(), 1)
   assert.equal(reloaded.tag(), 'de')
+  assert.equal(reloaded.set(6), true)
+  assert.equal(reloaded.tag(), 'nl')
   assert.equal(languageFromCode(99).tag, 'en')
 
   const damaged = openLanguage(openSettings(() => memoryStorage('{"language": 42}')))
@@ -107,6 +122,7 @@ test('app_language switches live without trapping and handles bad handles', () =
   assert.equal(x.app_language(h, 1), 1)
   assert.equal(x.app_language(h, 99), 1)
   assert.equal(x.app_language(h, 2), 2)
+  assert.equal(x.app_language(h, 6), 6)
   assert.equal(x.app_language(h, 0), 0)
   assert.equal(x.app_language(0n, 1), 0)
 })

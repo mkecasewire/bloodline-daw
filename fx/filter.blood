@@ -1,0 +1,555 @@
+/// Moving stereo filter using cascaded double-precision TPT/ZDF state-variable stages.
+///
+/// Supports low-pass, high-pass, band-pass, notch and continuous morph responses at 12 or 24 dB/oct,
+/// smooth input drive, bounded self-oscillation, a 5-shape LFO (free in Hz or deterministically synced
+/// to song tempo with stereo phase spread and reproducible random steps), and a bipolar envelope follower.
+namespace fx
+
+priv const FLT_SQRT2: f64 = 1.4142135623730951
+priv const FLT_MIN_FC: f64 = 20.0
+priv const FLT_MAX_FC: f64 = 20_000.0
+priv const FLT_HASH_SCALE: f64 = 1.0 / 9007199254740992.0
+
+@derive(Copy)
+priv struct FilterStage {
+    s1: f64 = 0.0
+    s2: f64 = 0.0
+}
+
+@derive(Copy)
+priv struct FilterCoeffs {
+    fc: f64 = -1.0
+    k: f64 = FLT_SQRT2
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+    a3: f64 = 0.0
+}
+
+priv struct Filter {
+    rate: f64
+    frame: u64 = 0
+    /// Discrete choices.
+    kind: u32 = 0
+    steep: bool = false
+    lfo_shape: u32 = 0
+    lfo_sync: bool = false
+    div_beats: f64 = 1.0
+    /// Smoothed continuous parameters.
+    cutoff: Glide
+    resonance: Glide
+    morph: Glide
+    drive: Glide
+    lfo_amount: Glide
+    lfo_rate: Glide
+    stereo: Glide
+    env_amount: Glide
+    mix: Glide
+    /// Envelope follower decay coefficients (computed from attack/release ms).
+    env_c_att: f64
+    env_c_rel: f64
+    env: f64 = 0.0
+    /// Free-running LFO cycle accumulator, song frame cursor (for `Device.process`), and cached tempo.
+    free_cycles: f64 = 0.0
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+    /// Two cascaded 2-pole stages per channel (stage 2 used only for 24 dB/oct).
+    st_l1: FilterStage
+    st_l2: FilterStage
+    st_r1: FilterStage
+    st_r2: FilterStage
+    /// Cached TPT coefficients to avoid redundant `tan()` calls when cutoff and resonance are steady.
+    coeff_l: FilterCoeffs
+    coeff_r: FilterCoeffs
+    /// Cached drive gain and `1.0 / tanh(g)` to avoid recomputing `tanh(g)` per sample.
+    drive_cached: f64 = 0.0
+    drive_g: f64 = 1.0
+    drive_inv_norm: f64 = 1.0
+}
+
+priv fn new_filter(rate: f64) -> Filter {
+    let f = Filter {
+        rate
+        cutoff: Glide { now: 1000.0, target: 1000.0, step: 1.0, left: 0 }
+        resonance: Glide {}
+        morph: Glide {}
+        drive: Glide {}
+        lfo_amount: Glide {}
+        lfo_rate: Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
+        stereo: Glide {}
+        env_amount: Glide {}
+        mix: Glide { now: 1.0, target: 1.0, step: 0.0, left: 0 }
+        env_c_att: decay_of(10.0, rate)
+        env_c_rel: decay_of(150.0, rate)
+        st_l1: FilterStage {}
+        st_l2: FilterStage {}
+        st_r1: FilterStage {}
+        st_r2: FilterStage {}
+        coeff_l: FilterCoeffs {}
+        coeff_r: FilterCoeffs {}
+    }
+    f
+}
+
+@budget(max_heap_allocs: 0)
+priv fn filter_set(mut u: Filter, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.FLT_TYPE => { u.kind = value.to_u32() }
+        catalog.FLT_SLOPE => { u.steep = value >= 0.5 }
+        catalog.FLT_CUTOFF => exp_glide_to(mut u.cutoff, value, n)
+        catalog.FLT_RESONANCE => glide_to(mut u.resonance, value / 100.0, n)
+        catalog.FLT_MORPH => glide_to(mut u.morph, value / 100.0, n)
+        catalog.FLT_DRIVE => glide_to(mut u.drive, value / 100.0, n)
+        catalog.FLT_LFO_AMOUNT => glide_to(mut u.lfo_amount, value, n)
+        catalog.FLT_LFO_SHAPE => { u.lfo_shape = value.to_u32() }
+        catalog.FLT_LFO_SYNC => { u.lfo_sync = value >= 0.5 }
+        catalog.FLT_MIX => glide_to(mut u.mix, value / 100.0, n)
+        catalog.FLT_LFO_RATE => exp_glide_to(mut u.lfo_rate, value, n)
+        catalog.FLT_LFO_DIV => {
+            let idx = value.to_u64()
+            if idx < catalog.FLT_DIV_BEATS.len() { u.div_beats = catalog.FLT_DIV_BEATS[idx] }
+        }
+        catalog.FLT_STEREO => glide_to(mut u.stereo, value / 360.0, n)
+        catalog.FLT_ENV_AMOUNT => glide_to(mut u.env_amount, value, n)
+        catalog.FLT_ENV_ATTACK => { u.env_c_att = decay_of(std.num.clamp(value, 1.0, 200.0), u.rate) }
+        catalog.FLT_ENV_RELEASE => { u.env_c_rel = decay_of(std.num.clamp(value, 10.0, 1000.0), u.rate) }
+        _ => ()
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn filter_set_tempo(mut u: Filter, bpm: f64) {
+    if u.bpm > 0.0 && bpm > 0.0 { u.next = std.f64.round(u.next * u.bpm / bpm) }
+    u.bpm = bpm
+}
+
+/// The beat of the next frame, and the tempo, for `Device.process`.
+priv fn filter_place(u: Filter) -> (f64, f64) {
+    (u.next * u.bpm / (60.0 * u.rate), u.bpm)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn filter_reset(mut u: Filter) {
+    exp_glide_to(mut u.cutoff, u.cutoff.target, 0)
+    glide_to(mut u.resonance, u.resonance.target, 0)
+    glide_to(mut u.morph, u.morph.target, 0)
+    glide_to(mut u.drive, u.drive.target, 0)
+    glide_to(mut u.lfo_amount, u.lfo_amount.target, 0)
+    exp_glide_to(mut u.lfo_rate, u.lfo_rate.target, 0)
+    glide_to(mut u.stereo, u.stereo.target, 0)
+    glide_to(mut u.env_amount, u.env_amount.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.env = 0.0
+    u.free_cycles = 0.0
+    u.next = 0.0
+    u.st_l1 = FilterStage {}
+    u.st_l2 = FilterStage {}
+    u.st_r1 = FilterStage {}
+    u.st_r2 = FilterStage {}
+    u.frame = 0
+}
+
+/// Exact identity for `|x| <= 1.0`, C1-smooth `tanh` ceiling approaching +/-2.0 beyond 1.0.
+@inline
+priv fn filter_soft_limit(x: f64) -> f64 {
+    let ax = std.f64.abs(x)
+    if ax <= 1.0 { return x }
+    let t = std.f64.tanh(ax - 1.0)
+    if x > 0.0 { 1.0 + t } else { -(1.0 + t) }
+}
+
+/// Updates cached drive gain and `1.0 / tanh(g)` only when `drive` changes.
+@inline
+priv fn filter_update_drive(mut u: Filter, drive: f64) {
+    if u.drive_cached == drive { return }
+    u.drive_cached = drive
+    if drive <= 0.0 {
+        u.drive_g = 1.0
+        u.drive_inv_norm = 1.0
+    } else {
+        let g = 1.0 + drive * 5.0
+        let norm = std.f64.tanh(g)
+        u.drive_g = g
+        u.drive_inv_norm = if norm > 0.0 { 1.0 / norm } else { 0.0 }
+    }
+}
+
+/// Applies precomputed smooth drive saturation; exact identity when `inv_norm == 0.0`.
+@inline
+priv fn filter_drive_apply(x: f64, g: f64, inv_norm: f64) -> f64 {
+    if inv_norm == 0.0 { return x }
+    std.f64.tanh(x * g) * inv_norm
+}
+
+/// Stateless splitmix64-style hash mapping an integer step index to [-1.0, 1.0].
+@inline
+priv fn filter_step_hash(step: i64) -> f64 {
+    let z: u64 = if step >= 0 {
+        step.to_u64()
+    } else {
+        (0i64 - (step + 1)).to_u64() ^ 0xffff_ffff_ffff_ffffu64
+    }
+    let x = z ^ 0x9e37_79b9_7f4a_7c15u64
+    x = std.u64.wrapping_mul(x ^ (x >> 30), 0xbf58_476d_1ce4_e5b9u64)
+    x = std.u64.wrapping_mul(x ^ (x >> 27), 0x94d0_49bb_1331_11ebu64)
+    x = x ^ (x >> 31)
+    ((x >> 11).to_f64() * FLT_HASH_SCALE) * 2.0 - 1.0
+}
+
+/// Evaluates one of the five LFO shapes at `cycle` (unwrapped cycle count).
+@inline
+priv fn filter_lfo(shape: u32, cycle: f64) -> f64 {
+    let step_f = std.f64.floor(cycle)
+    let p = cycle - step_f
+    match shape {
+        0 => std.f64.sin(TAU_F64 * p)
+        1 => {
+            if p < 0.25 { 4.0 * p }
+            else if p < 0.75 { 2.0 - 4.0 * p }
+            else { 4.0 * p - 4.0 }
+        }
+        2 => 2.0 * p - 1.0
+        3 => if p < 0.5 { 1.0 } else { -1.0 }
+        _ => {
+            let safe_step = std.num.clamp(step_f, -1.0e15, 1.0e15).to_i64()
+            filter_step_hash(safe_step)
+        }
+    }
+}
+
+/// Modulated cutoff clamped to `[FLT_MIN_FC, max_fc]`, skipping `exp2` when unmodulated or clipped.
+@inline
+priv fn filter_mod_fc(base_fc: f64, mod_oct: f64, min_mod: f64, max_mod: f64, max_fc: f64) -> f64 {
+    if mod_oct == 0.0 { return std.num.clamp(base_fc, FLT_MIN_FC, max_fc) }
+    if mod_oct >= max_mod { return max_fc }
+    if mod_oct <= min_mod { return FLT_MIN_FC }
+    std.num.clamp(base_fc * std.f64.exp2(mod_oct), FLT_MIN_FC, max_fc)
+}
+
+/// Updates cached TPT coefficients if `fc` or `k` changed.
+@inline
+priv fn filter_tune(mut c: FilterCoeffs, pi_over_sr: f64, fc: f64, k: f64) {
+    if c.fc == fc && c.k == k { return }
+    let g = std.f64.tan(pi_over_sr * fc)
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    c.fc = fc
+    c.k = k
+    c.a1 = a1
+    c.a2 = a2
+    c.a3 = g * a2
+}
+
+/// Steps one 2-pole TPT SVF stage and selects the requested response (or morph blend with `morph_m3` in `[0, 3]`).
+/// Applies soft limiting on integrator states when energy exceeds +/-1.0 so self-oscillation stays bounded.
+@inline
+priv fn filter_stage_step(mut st: FilterStage, c: FilterCoeffs, x: f64, kind: u32, morph_m3: f64, limit_states: bool) -> f64 {
+    let v3 = x - st.s2
+    let v1 = c.a1 * st.s1 + c.a2 * v3
+    let v2 = st.s2 + c.a2 * st.s1 + c.a3 * v3
+    let ns1 = 2.0 * v1 - st.s1
+    let ns2 = 2.0 * v2 - st.s2
+    if limit_states {
+        st.s1 = filter_soft_limit(ns1)
+        st.s2 = filter_soft_limit(ns2)
+    } else {
+        st.s1 = ns1
+        st.s2 = ns2
+    }
+    let lp = v2
+    let bp = c.k * v1
+    let hp = x - bp - lp
+    match kind {
+        0 => lp
+        1 => hp
+        2 => bp
+        3 => lp + hp
+        _ => {
+            // Smooth linear morph: 0 = LP -> 1/3 = BP -> 2/3 = HP -> 1 = Notch.
+            if morph_m3 <= 1.0 {
+                lp + (bp - lp) * morph_m3
+            } else if morph_m3 <= 2.0 {
+                let t = morph_m3 - 1.0
+                bp + (hp - bp) * t
+            } else {
+                let t = morph_m3 - 2.0
+                let notch = lp + hp
+                hp + (notch - hp) * t
+            }
+        }
+    }
+}
+
+@inline
+priv fn filter_states_zero(u: Filter) -> bool {
+    if u.env != 0.0 || u.st_l1.s1 != 0.0 || u.st_l1.s2 != 0.0 || u.st_r1.s1 != 0.0 || u.st_r1.s2 != 0.0 {
+        return false
+    }
+    if u.steep {
+        return u.st_l2.s1 == 0.0 && u.st_l2.s2 == 0.0 && u.st_r2.s1 == 0.0 && u.st_r2.s2 == 0.0
+    }
+    true
+}
+
+@inline
+priv fn filter_block_silent(left: [f32], right: [f32]) -> bool {
+    for i in 0..left.len() {
+        if left[i] != 0.0 || right[i] != 0.0 { return false }
+    }
+    true
+}
+
+@inline
+priv fn filter_advance_free_cycles(mut u: Filter, delta: f64) {
+    let next_c = u.free_cycles + delta
+    u.free_cycles = if next_c >= 1.0e12 { std.f64.rem_euclid(next_c, 1.0e12) } else { next_c }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn filter_process(mut u: Filter, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) {
+    let n = left.len()
+    let sr = u.rate
+    let pi_over_sr = PI_F64 / sr
+    let max_fc = std.num.min(FLT_MAX_FC, 0.45 * sr)
+    let safe_bpm = if bpm > 0.0 && std.f64.is_finite(bpm) {
+        std.num.clamp(bpm, MIN_BPM, MAX_BPM)
+    } else {
+        u.bpm
+    }
+    u.bpm = safe_bpm
+    let safe_beat = if std.f64.is_finite(beat) && std.f64.abs(beat) < 1.0e12 { beat } else { 0.0 }
+    let div_beats = if u.div_beats > 0.0 && std.f64.is_finite(u.div_beats) { u.div_beats } else { 1.0 }
+    let first = std.f64.round(safe_beat * 60.0 * sr / safe_bpm)
+    let sync_beats_per_frame = safe_bpm / (60.0 * sr)
+    let sync_step = sync_beats_per_frame / div_beats
+    let sync_cycle = first * sync_step
+    let limit = LOUDEST.to_f64()
+
+    let all_steady = u.cutoff.left == 0
+        && u.resonance.left == 0
+        && u.morph.left == 0
+        && u.drive.left == 0
+        && u.lfo_amount.left == 0
+        && u.lfo_rate.left == 0
+        && u.stereo.left == 0
+        && u.env_amount.left == 0
+        && u.mix.left == 0
+
+    if all_steady {
+        let base_fc = u.cutoff.now
+        let res = std.num.clamp(u.resonance.now, 0.0, 1.0)
+        let morph_m3 = std.num.clamp(u.morph.now, 0.0, 1.0) * 3.0
+        let drive = std.num.clamp(u.drive.now, 0.0, 1.0)
+        let lfo_amt = u.lfo_amount.now
+        let lfo_hz = u.lfo_rate.now
+        let stereo_off = u.stereo.now
+        let env_amt = u.env_amount.now
+        let mix = std.num.clamp(u.mix.now, 0.0, 1.0)
+        let free_step = lfo_hz / sr
+
+        // With mix resting at 0, or with zero state and silent input, leave samples unchanged.
+        if mix == 0.0 || (filter_states_zero(u) && filter_block_silent(left, right)) {
+            if !u.lfo_sync {
+                filter_advance_free_cycles(mut u, free_step * n.to_f64())
+            }
+            u.frame += n
+            u.next = first + n.to_f64()
+            return
+        }
+
+        let inv_mix = 1.0 - mix
+        let one_minus_res = 1.0 - res
+        let k = FLT_SQRT2 * one_minus_res * one_minus_res
+        let limit_states = res > 0.5 || drive > 0.0
+        let has_drive = drive > 0.0
+        if has_drive { filter_update_drive(mut u, drive) }
+        let drive_g = u.drive_g
+        let drive_inv_norm = u.drive_inv_norm
+        let has_lfo = lfo_amt != 0.0
+        let has_stereo = has_lfo && stereo_off != 0.0
+        let min_mod = if base_fc > 0.0 { std.f64.log2(FLT_MIN_FC / base_fc) } else { -100.0 }
+        let max_mod = if base_fc > 0.0 { std.f64.log2(max_fc / base_fc) } else { 100.0 }
+
+        for i in 0..n {
+            let cycle_l = if u.lfo_sync {
+                sync_cycle + i.to_f64() * sync_step
+            } else {
+                let c = u.free_cycles
+                u.free_cycles += free_step
+                if u.free_cycles >= 1.0e12 { u.free_cycles -= 1.0e12 }
+                c
+            }
+
+            let in_l = within(left[i], LOUDEST).to_f64()
+            let in_r = within(right[i], LOUDEST).to_f64()
+
+            // Stereo-linked peak envelope follower.
+            let peak = std.num.max(std.f64.abs(in_l), std.f64.abs(in_r))
+            let c_env = if peak > u.env { u.env_c_att } else { u.env_c_rel }
+            u.env = peak + c_env * (u.env - peak)
+            let env_mod = env_amt * std.num.clamp(u.env, 0.0, 1.0)
+
+            let lfo_l = if has_lfo { filter_lfo(u.lfo_shape, cycle_l) } else { 0.0 }
+            let lfo_r = if has_stereo {
+                filter_lfo(u.lfo_shape, cycle_l + stereo_off)
+            } else {
+                lfo_l
+            }
+
+            let mod_l = lfo_amt * lfo_l + env_mod
+            let mod_r = lfo_amt * lfo_r + env_mod
+            let fc_l = filter_mod_fc(base_fc, mod_l, min_mod, max_mod, max_fc)
+            let fc_r = if mod_r == mod_l {
+                fc_l
+            } else {
+                filter_mod_fc(base_fc, mod_r, min_mod, max_mod, max_fc)
+            }
+
+            filter_tune(mut u.coeff_l, pi_over_sr, fc_l, k)
+            if fc_r == fc_l {
+                u.coeff_r = u.coeff_l
+            } else {
+                filter_tune(mut u.coeff_r, pi_over_sr, fc_r, k)
+            }
+
+            let x_l = if has_drive { filter_drive_apply(in_l, drive_g, drive_inv_norm) } else { in_l }
+            let x_r = if has_drive { filter_drive_apply(in_r, drive_g, drive_inv_norm) } else { in_r }
+
+            let y_l = filter_stage_step(mut u.st_l1, u.coeff_l, x_l, u.kind, morph_m3, limit_states)
+            let y_r = filter_stage_step(mut u.st_r1, u.coeff_r, x_r, u.kind, morph_m3, limit_states)
+            if u.steep {
+                y_l = filter_stage_step(mut u.st_l2, u.coeff_l, y_l, u.kind, morph_m3, limit_states)
+                y_r = filter_stage_step(mut u.st_r2, u.coeff_r, y_r, u.kind, morph_m3, limit_states)
+            }
+
+            let out_l = in_l * inv_mix + y_l * mix
+            let out_r = in_r * inv_mix + y_r * mix
+            left[i] = finite(std.num.clamp(out_l, -limit, limit).to_f32())
+            right[i] = finite(std.num.clamp(out_r, -limit, limit).to_f32())
+
+            u.frame += 1
+            if u.frame & 63 == 0 {
+                u.env = settle_f64(u.env)
+                u.st_l1.s1 = settle_f64(u.st_l1.s1)
+                u.st_l1.s2 = settle_f64(u.st_l1.s2)
+                u.st_l2.s1 = settle_f64(u.st_l2.s1)
+                u.st_l2.s2 = settle_f64(u.st_l2.s2)
+                u.st_r1.s1 = settle_f64(u.st_r1.s1)
+                u.st_r1.s2 = settle_f64(u.st_r1.s2)
+                u.st_r2.s1 = settle_f64(u.st_r2.s1)
+                u.st_r2.s2 = settle_f64(u.st_r2.s2)
+            }
+        }
+        u.next = first + n.to_f64()
+        return
+    }
+
+    for i in 0..n {
+        let base_fc = exp_glide_next(mut u.cutoff)
+        let res = std.num.clamp(glide_next(mut u.resonance), 0.0, 1.0)
+        let morph = glide_next(mut u.morph)
+        let drive = std.num.clamp(glide_next(mut u.drive), 0.0, 1.0)
+        let lfo_amt = glide_next(mut u.lfo_amount)
+        let lfo_hz = exp_glide_next(mut u.lfo_rate)
+        let stereo_off = glide_next(mut u.stereo)
+        let env_amt = glide_next(mut u.env_amount)
+        let mix = std.num.clamp(glide_next(mut u.mix), 0.0, 1.0)
+
+        let cycle_l = if u.lfo_sync {
+            sync_cycle + i.to_f64() * sync_step
+        } else {
+            let c = u.free_cycles
+            u.free_cycles += lfo_hz / sr
+            if u.free_cycles >= 1.0e12 { u.free_cycles -= 1.0e12 }
+            c
+        }
+
+        // With mix resting at 0, leave the input samples completely unchanged.
+        if mix == 0.0 && u.mix.left == 0 {
+            u.frame += 1
+            continue
+        }
+
+        let in_l = within(left[i], LOUDEST).to_f64()
+        let in_r = within(right[i], LOUDEST).to_f64()
+
+        // Stereo-linked peak envelope follower.
+        let peak = std.num.max(std.f64.abs(in_l), std.f64.abs(in_r))
+        let c_env = if peak > u.env { u.env_c_att } else { u.env_c_rel }
+        u.env = peak + c_env * (u.env - peak)
+        let env_mod = env_amt * std.num.clamp(u.env, 0.0, 1.0)
+
+        let lfo_l = if lfo_amt != 0.0 { filter_lfo(u.lfo_shape, cycle_l) } else { 0.0 }
+        let lfo_r = if lfo_amt != 0.0 && stereo_off != 0.0 {
+            filter_lfo(u.lfo_shape, cycle_l + stereo_off)
+        } else {
+            lfo_l
+        }
+
+        let mod_l = lfo_amt * lfo_l + env_mod
+        let mod_r = lfo_amt * lfo_r + env_mod
+        let fc_l = if mod_l == 0.0 {
+            std.num.clamp(base_fc, FLT_MIN_FC, max_fc)
+        } else {
+            std.num.clamp(base_fc * std.f64.exp2(mod_l), FLT_MIN_FC, max_fc)
+        }
+        let fc_r = if mod_r == mod_l {
+            fc_l
+        } else if mod_r == 0.0 {
+            std.num.clamp(base_fc, FLT_MIN_FC, max_fc)
+        } else {
+            std.num.clamp(base_fc * std.f64.exp2(mod_r), FLT_MIN_FC, max_fc)
+        }
+
+        // Resonance 0% -> k = sqrt(2) (Butterworth Q = 0.7071). 100% -> k = 0 (self-oscillation).
+        let one_minus_res = 1.0 - res
+        let k = FLT_SQRT2 * one_minus_res * one_minus_res
+        let limit_states = res > 0.5 || drive > 0.0
+        let morph_m3 = std.num.clamp(morph, 0.0, 1.0) * 3.0
+
+        filter_tune(mut u.coeff_l, pi_over_sr, fc_l, k)
+        if fc_r == fc_l {
+            u.coeff_r = u.coeff_l
+        } else {
+            filter_tune(mut u.coeff_r, pi_over_sr, fc_r, k)
+        }
+
+        let x_l = if drive > 0.0 {
+            filter_update_drive(mut u, drive)
+            filter_drive_apply(in_l, u.drive_g, u.drive_inv_norm)
+        } else {
+            in_l
+        }
+        let x_r = if drive > 0.0 {
+            filter_drive_apply(in_r, u.drive_g, u.drive_inv_norm)
+        } else {
+            in_r
+        }
+
+        let y_l = filter_stage_step(mut u.st_l1, u.coeff_l, x_l, u.kind, morph_m3, limit_states)
+        let y_r = filter_stage_step(mut u.st_r1, u.coeff_r, x_r, u.kind, morph_m3, limit_states)
+        if u.steep {
+            y_l = filter_stage_step(mut u.st_l2, u.coeff_l, y_l, u.kind, morph_m3, limit_states)
+            y_r = filter_stage_step(mut u.st_r2, u.coeff_r, y_r, u.kind, morph_m3, limit_states)
+        }
+
+        let out_l = in_l * (1.0 - mix) + y_l * mix
+        let out_r = in_r * (1.0 - mix) + y_r * mix
+        left[i] = finite(std.num.clamp(out_l, -limit, limit).to_f32())
+        right[i] = finite(std.num.clamp(out_r, -limit, limit).to_f32())
+
+        u.frame += 1
+        if u.frame & 63 == 0 {
+            u.env = settle_f64(u.env)
+            u.st_l1.s1 = settle_f64(u.st_l1.s1)
+            u.st_l1.s2 = settle_f64(u.st_l1.s2)
+            u.st_l2.s1 = settle_f64(u.st_l2.s1)
+            u.st_l2.s2 = settle_f64(u.st_l2.s2)
+            u.st_r1.s1 = settle_f64(u.st_r1.s1)
+            u.st_r1.s2 = settle_f64(u.st_r1.s2)
+            u.st_r2.s1 = settle_f64(u.st_r2.s1)
+            u.st_r2.s2 = settle_f64(u.st_r2.s2)
+        }
+    }
+    u.next = first + n.to_f64()
+}

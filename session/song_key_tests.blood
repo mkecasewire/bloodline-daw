@@ -78,7 +78,9 @@ test "drums tell nothing of a key, and neither do two pitches" {
     s.set_instrument(machine, catalog.DRUMS)
     let hats = s.add_track("Closed Hats 2") ?? 0
     s.set_instrument(hats, catalog.SAMPLER)
-    for t in [machine, hats] { assert s.add_note_clip(t, "Beat", 0.0, 16.0, melody_of("C4 D4 E4 F4 G4 A4 B4 C4")).is_some() }
+    let synth = s.add_track("Beat 2") ?? 0
+    s.set_instrument(synth, catalog.DRUM_SYNTH)
+    for t in [machine, hats, synth] { assert s.add_note_clip(t, "Beat", 0.0, 16.0, melody_of("C4 D4 E4 F4 G4 A4 B4 C4")).is_some() }
     assert s.likely_keys().is_empty() && s.notes_to_move(SongKey { tonic: 0, scale: 0 }, SongKey { tonic: 2, scale: 0 }) == (3, 1)
     // That is a name like others.
     assert s.rename_track(hats, "What if") && !s.likely_keys().is_empty()

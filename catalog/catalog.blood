@@ -44,12 +44,47 @@ pub const ROOM: u32 = 19
 pub const DUCKER: u32 = 20
 /// Gives the sound the shape of a voice on another track.
 pub const VOCODER: u32 = 21
+/// New overtones for the bass and at the top.
+pub const WARMTH: u32 = 31
+/// Moving filter with LFO, envelope follower, drive and morphing response.
+pub const FILTER: u32 = 22
+/// Strings, tubes, plates and bars that ring with the sound.
+pub const RESONATORS: u32 = 27
+/// Reverb for huge, shimmering and frozen places.
+pub const SPACE: u32 = 24
+/// Two voices at other pitches beside the sound.
+pub const PITCHER: u32 = 25
+/// Moves all frequencies by the same number of Hz, or multiplies the sound with a wave.
+pub const SHIFTER: u32 = 26
+/// Modulates level, stereo pan or both, free or in time with the song.
+pub const TREMOLO: u32 = 28
+/// Rotating speaker cabinet with horn, drum and tube drive.
+pub const ROTARY: u32 = 36
+/// Compressor, drive, sharper beginnings and a tuned low ring for drums.
+pub const DRUM_BUS: u32 = 32
+/// Plays a cloud of short grains from the last seconds of the sound.
+pub const GRAINS: u32 = 33
+/// Bends the sound in up to three bands, from warm to destroyed.
+pub const DISTORTION: u32 = 34
+/// Shapes the sound like the vowels of a voice.
+pub const VOWEL: u32 = 43
+/// Oversampled hard and soft peak clipper with true-peak option.
+pub const CLIPPER: u32 = 44
+/// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
+pub const WORN: u32 = 29
+/// Steps in time with the song that turn the sound down and move its filter, place, pitch or echo.
+pub const STEP_FX: u32 = 30
+/// Freezes, blurs, thins out and moves the spectrum.
+pub const SPECTRAL: u32 = 37
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 21] = [
+pub const EFFECTS: [u32; 37] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, ROOM, DUCKER, VOCODER,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
+    PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
+    GRAINS, DISTORTION, ROTARY, SPECTRAL,
+    VOWEL, CLIPPER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -74,8 +109,19 @@ pub const GRANULAR: u32 = 109
 pub const SAMPLED: u32 = 110
 /// A synth or drum machine outside the computer, played over MIDI. It is not in `INSTRUMENTS`, because the engine never runs it.
 pub const HARDWARE: u32 = 111
+/// Sings vowels by formant synthesis, one to eight singers for each note.
+pub const CHOIR: u32 = 113
+/// Flutes, reeds and brass made by calculation.
+pub const WINDS: u32 = 115
+/// One voice with a steep filter, accents and slides.
+pub const ACID: u32 = 112
+/// Sixteen pads of electronic drums made from scratch.
+pub const DRUM_SYNTH: u32 = 114
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 10] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED]
+pub const INSTRUMENTS: [u32; 14] = [
+    SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO,
+    STRINGS, GRANULAR, SAMPLED, ACID, CHOIR, DRUM_SYNTH, WINDS,
+]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -121,6 +167,22 @@ pub fn kind_name(kind: u32) -> Option<str> {
         ROOM => .Some("Room")
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
+        FILTER => .Some("Filter")
+        RESONATORS => .Some("Resonators")
+        SPACE => .Some("Space")
+        PITCHER => .Some("Pitch and harmony")
+        SHIFTER => .Some("Shifter")
+        TREMOLO => .Some("Tremolo and pan")
+        ROTARY => .Some("Rotating speaker")
+        DRUM_BUS => .Some("Drum bus")
+        GRAINS => .Some("Grain cloud")
+        DISTORTION => .Some("Distortion")
+        VOWEL => .Some("Vowels")
+        CLIPPER => .Some("Clipper")
+        WORN => .Some("Worn tape and vinyl")
+        STEP_FX => .Some("Step effect")
+        WARMTH => .Some("Bass and air")
+        SPECTRAL => .Some("Freeze and blur")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -129,6 +191,9 @@ pub fn kind_name(kind: u32) -> Option<str> {
         NOTE_LENGTH => .Some("Note length")
         NOTE_PITCH => .Some("Pitch")
         NOTE_RANDOM => .Some("Random")
+        NOTE_PASS => .Some("Which notes")
+        NOTE_HUMAN => .Some("Human touch")
+        NOTE_PATTERN => .Some("Step pattern")
         ORGAN => .Some("Organ")
         PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
@@ -140,6 +205,10 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRANULAR => .Some("Granular")
         SAMPLED => .Some("SF2 / SFZ")
         HARDWARE => .Some("Hardware synth")
+        CHOIR => .Some("Voices")
+        WINDS => .Some("Winds and brass")
+        ACID => .Some("Bass line")
+        DRUM_SYNTH => .Some("Drum synth")
         _ => .None
     }
 }
@@ -168,7 +237,23 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         ROOM => room_param(index)
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
-        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
+        FILTER => filter_param(index)
+        RESONATORS => resonators_param(index)
+        SPACE => space_param(index)
+        PITCHER => pitcher_param(index)
+        SHIFTER => shifter_param(index)
+        TREMOLO => tremolo_param(index)
+        ROTARY => rotary_param(index)
+        DRUM_BUS => drum_bus_param(index)
+        GRAINS => grains_param(index)
+        DISTORTION => distortion_param(index)
+        VOWEL => vowel_param(index)
+        CLIPPER => clipper_param(index)
+        WORN => worn_param(index)
+        STEP_FX => step_param(index)
+        WARMTH => warmth_param(index)
+        SPECTRAL => spectral_param(index)
+        NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
@@ -177,8 +262,12 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
         HARDWARE => hardware_param(index)
+        ACID => if index.to_u64() < ACID_PARAMS.len() { .Some(ACID_PARAMS[index.to_u64()].clone()) } else { .None }
         STRINGS => if index.to_u64() < STRINGS_PARAMS.len() { .Some(STRINGS_PARAMS[index.to_u64()].clone()) } else { .None }
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
+        CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
+        WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRUM_SYNTH => drum_synth_param(index)
         _ => .None
     }
 }
@@ -201,8 +290,13 @@ pub fn is_effect(kind: u32) -> bool {
     false
 }
 
+/// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
+pub fn turns_down(kind: u32) -> bool {
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER || kind == DRUM_BUS
+}
+
 /// Whether an effect hears a moment ahead, which makes everything that much later.
-pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
+pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR || kind == DISTORTION || kind == CLIPPER || kind == SPECTRAL || kind == PITCHER }
 
 /// Whether another track can control this effect.
 pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR || kind == VOCODER }

@@ -23,6 +23,26 @@ built for Windows only.
 4. Wait for the scan. The panel lists any files it couldn’t open. After installing
    another plugin, click **Look for new plugins**. Click **Close** to return to the song.
 
+## On a Mac
+
+There is no download for the Mac yet. If you built the companion or got `Bloodline Companion.app` from somebody you trust:
+
+1. Drag it into your **Applications** folder and open it. If it came through a browser, macOS blocks it the first time, because Apple
+   has not checked it. Close the message with **Done**.
+2. Open **System Settings**, **Privacy & Security**, and scroll down to **Security**. Click **Open Anyway** and enter your
+   password. macOS offers this for about an hour after you tried to open the app, and asks only once for each copy.
+3. In Bloodline, open **Preferences**, **Plugins** and click **Look again**. Then go on with **Show a code** above.
+
+macOS may ask whether the companion may read your desktop, documents, downloads or another drive. That happens only after you let Bloodline look for
+Ableton sets or chose a folder there. If you say no, it leaves that folder out. You can change your answer in
+**System Settings**, **Privacy & Security**, **Files and Folders**.
+
+Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, or in the same folder inside your own **Library**. These do not run:
+
+- VST2 plugins and Audio Units.
+- Plugins made only for Intel processors, on a Mac with an Apple processor. Look for a newer version.
+- A few plugins that macOS does not let the companion load. The Plugins page lists them with the reason.
+
 ## Put an effect on a track
 
 1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
@@ -31,14 +51,15 @@ built for Windows only.
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
-   the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
+   the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
+   the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
 
-## Let a plugin listen to another track
+## Let a plugin listen to another track (sidechain)
 
 A compressor that ducks the bass under the kick needs to hear the kick. If a plugin has a second input, often called sidechain, its
-panel shows **Listens to**.
+panel shows **Sidechain** at the top right, as our own **Compressor** does.
 
-1. Select the plugin in the chain and click the field beside **Listens to**. Choose the track.
+1. Select the plugin in the chain and click the field beside **Sidechain**. Choose the track.
 2. Choose whether it hears that track **Before its effects** or **After its effects**.
 3. Switch the plugin itself to its external sidechain, in its own window. Each maker calls that something else.
 

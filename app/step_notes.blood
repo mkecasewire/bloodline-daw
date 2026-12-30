@@ -120,7 +120,7 @@ priv fn Model.ensure_step_room(mut m: Model, t: StepTarget, need_end: f64) -> bo
         m.notice = "Step by step reached the end of the song."
         return false
     }
-    let bar = m.bars().at(t.end).to_f64()
+    let bar = m.bars().at(t.end)
     let goal = std.f64.min(session.MAX_BEATS, t.end + bar)
     let .Some(clip_info) = m.song.clip(t.clip) else { return false }
     let track = clip_info.track
