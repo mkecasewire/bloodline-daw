@@ -1,0 +1,597 @@
+/// Two voices at other pitches beside the sound, each with two more copies that wander for `PITCHER_DOUBLE`.
+///
+/// Each copy reads the last moments of the sound faster or slower. When it comes too near to the present, or falls too far
+/// behind, it jumps to a place where the wave looks the same, found by correlation, and blends over. A hit in the
+/// sound pulls every copy to its place in time, so that drums are heard once. The original waits as long as the copies
+/// are late on average, which is what `pitcher_latency` tells.
+///
+/// "Keep natural" cuts one sung or played note into its periods and lays them closer together or further apart
+/// (pitch-synchronous overlap and add), so the formants stay. Without a clear note the copies above are heard.
+/// The note is found with the YIN method (de Cheveigné and Kawahara, 2002).
+namespace fx
+
+priv const PV_VOICES: u64 = 2
+priv const PV_COPIES: u64 = 6
+priv const PV_GRAINS: u64 = 10
+priv const PV_HITS: u64 = 8
+/// The nearest that a copy comes to the present, in seconds.
+priv const PV_NEAR_S: f64 = 0.001
+/// How far a copy may stray from its place in time, in seconds, the quick way and the smooth one.
+priv const PV_STRAY_S: [f64; 2] = [0.010, 0.030]
+/// The longest and shortest jump. The longest holds a period of 55 Hz.
+priv const PV_JUMP_S: [f64; 2] = [0.0185, 0.040]
+priv const PV_LEAST_S: f64 = 0.004
+/// The longest blend after a jump, and the length of the sound compared to find it.
+priv const PV_BLEND_S: [f64; 2] = [0.005, 0.014]
+priv const PV_LOOK_S: [f64; 2] = [0.009, 0.018]
+/// A jump to a hit begins this long before it, and blends this long.
+priv const PV_HIT_S: f64 = 0.0015
+/// Two hits are at least this far apart.
+priv const PV_APART_S: f64 = 0.04
+priv const PV_RING_S: f64 = 0.3
+/// About the rate at which the wave is compared and the note is found.
+priv const PV_SLOW_HZ: f64 = 12_000.0
+priv const PV_LOW_RING: u64 = 4096
+/// The notes that are found, in Hz.
+priv const PV_LOWEST: f64 = 55.0
+priv const PV_HIGHEST: f64 = 1100.0
+priv const PV_WINDOW: u64 = 256
+/// Values at the slow rate from one search for the note to the next.
+priv const PV_HOP: u64 = 64
+/// Frames between two updates of the pitch of a copy.
+priv const PV_TICK: u64 = 16
+
+/// One or two periods of the sound, on their way out.
+@derive(Copy)
+priv struct PitchGrain {
+    delay: f64 = 0.0
+    /// From 0 to 1 while it sounds.
+    phase: f64 = 1.0
+    step: f64 = 0.0
+    gain: f32 = 0.0
+}
+
+priv struct PitchCopy {
+    /// How many frames ago it reads, and the same for the place it leaves while `fade` runs.
+    late: f64 = 0.0
+    from: f64 = 0.0
+    fade: u64 = 0
+    fade_len: u64 = 1
+    /// Where it is on its way to the pitch it should have, in semitones, and the speed of reading.
+    semitones: f64 = 0.0
+    ratio: f64 = 1.0
+    /// The delay setting as used, in frames.
+    behind: f64 = 0.0
+    /// How many hits it has passed.
+    hits: u64 = 0
+    /// The share of the periods, from 0 to 1.
+    natural: f32 = 0.0
+    grains: [PitchGrain; 10]
+    /// Frames until the next period, and the frame that the last one was taken from; 0 for none.
+    due: f64 = 0.0
+    source: f64 = 0.0
+}
+
+priv struct Pitcher {
+    rate: f64
+    set: [f64; 19]
+    way: u64 = 0
+    left: Vec<f32>
+    right: Vec<f32>
+    both: Vec<f32>
+    /// The sum of both sides, slower and without its highest part.
+    low: Vec<f32>
+    each: u64
+    sum: f64 = 0.0
+    soft: f64 = 0.0
+    time: u64 = 0
+    /// Peak of the present piece, and the level before it.
+    loud: f32 = 0.0
+    level: f32 = 0.0
+    piece: u64
+    hits: [u64; 8]
+    hit_count: u64 = 0
+    /// The period in frames while there is a clear note, otherwise 0.
+    period: f64 = 0.0
+    note: i64 = 60
+    noted: bool = false
+    differ: Vec<f64>
+    copies: Vec<PitchCopy>
+    /// The delay that each copy should have, in frames.
+    behind: [f64; 6]
+    /// The original, waiting for the copies.
+    dry_l: Vec<f32>
+    dry_r: Vec<f32>
+    /// Coefficient of the filter before `low`.
+    soften: f64
+    gains: [Glide; 12]
+    mix: Glide
+}
+
+priv fn new_pitcher(rate: f64) -> Pitcher {
+    let size = pow2_ring_cap(frames_in(PV_RING_S, rate))
+    let each = std.num.max(1, std.f64.round(rate / PV_SLOW_HZ).to_u64())
+    let copies: Vec<PitchCopy> = []
+    for _ in 0..PV_COPIES { copies.push(PitchCopy { grains: [PitchGrain {}; 10] }) }
+    let u = Pitcher {
+        rate
+        set: [0.0; 19]
+        left: Vec.filled(size, 0.0)
+        right: Vec.filled(size, 0.0)
+        both: Vec.filled(size, 0.0)
+        low: Vec.filled(PV_LOW_RING, 0.0)
+        each
+        piece: std.num.max(1, frames_in(0.0005, rate))
+        hits: [0u64; 8]
+        differ: Vec.filled(400, 0.0)
+        copies: move copies
+        behind: [0.0f64; 6]
+        dry_l: Vec.filled(pow2_ring_cap(frames_in(0.04, rate)), 0.0)
+        dry_r: Vec.filled(pow2_ring_cap(frames_in(0.04, rate)), 0.0)
+        soften: 1.0 - std.f64.exp(-TAU_F64 * 2500.0 / rate)
+        gains: [Glide {}; 12]
+        mix: Glide {}
+    }
+    u.time = pitcher_start(u)
+    pitcher_place(mut u)
+    u
+}
+
+/// Frames are counted from here, a whole number of every step, so that there always is a time before the sound.
+priv fn pitcher_start(u: Pitcher) -> u64 { PV_LOW_RING * PV_TICK * u.each * u.piece }
+
+priv fn pitcher_latency(u: Pitcher) -> u32 { frames_in(PV_NEAR_S + PV_STRAY_S[u.way], u.rate).to_u32() }
+
+priv fn copy_behind(u: Pitcher, k: u64) -> f64 {
+    let extra: f64 = match k / PV_VOICES { 0 => 0.0, 1 => 0.011, _ => 0.019 }
+    std.f64.round((u.set[catalog.PITCHER_DELAY_1 + k % PV_VOICES] / 1000.0 + extra) * u.rate)
+}
+
+/// Puts every copy where it belongs, at once.
+priv fn pitcher_place(mut u: Pitcher) {
+    let centre = pitcher_latency(u).to_f64()
+    for k in 0..PV_COPIES {
+        let behind = copy_behind(u, k)
+        u.behind[k] = behind
+        let to = pitcher_target(u, k)
+        u.copies[k] = PitchCopy { late: centre + behind, behind, semitones: to, ratio: std.f64.exp2(to / 12.0), hits: u.hit_count, grains: [PitchGrain {}; 10] }
+    }
+}
+
+priv fn pitcher_set(mut u: Pitcher, index: u64, value: f64, snap: bool) {
+    u.set[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    if index == catalog.PITCHER_WAY { u.way = value.to_u64() }
+    if index == catalog.PITCHER_MIX { glide_to(mut u.mix, value / 100.0, n) }
+    for k in 0..PV_COPIES {
+        let voice = k % PV_VOICES
+        let level = u.set[if voice == 0 { catalog.PITCHER_LEVEL_1 } else { catalog.PITCHER_LEVEL_2 }] / 100.0
+        let pan = u.set[catalog.PITCHER_PAN_1 + voice] / 100.0
+        if k >= PV_VOICES {
+            let double = u.set[catalog.PITCHER_DOUBLE] / 100.0
+            level *= 0.8 * double
+            pan = std.f64.clamp(pan + if (k / PV_VOICES + voice) % 2 == 0 { 0.7 } else { -0.7 }, -1.0, 1.0)
+        }
+        u.behind[k] = copy_behind(u, k)
+        glide_to(mut u.gains[2 * k], level * std.f64.min(1.0, 1.0 - pan), n)
+        glide_to(mut u.gains[2 * k + 1], level * std.f64.min(1.0, 1.0 + pan), n)
+    }
+    if snap || index == catalog.PITCHER_WAY { pitcher_place(mut u) }
+}
+
+priv fn pitcher_reset(mut u: Pitcher) {
+    std.slice.fill(mut u.left, 0.0)
+    std.slice.fill(mut u.right, 0.0)
+    std.slice.fill(mut u.both, 0.0)
+    std.slice.fill(mut u.dry_l, 0.0)
+    std.slice.fill(mut u.dry_r, 0.0)
+    std.slice.fill(mut u.low, 0.0)
+    u.sum = 0.0
+    u.soft = 0.0
+    u.time = pitcher_start(u)
+    u.loud = 0.0
+    u.level = 0.0
+    u.hit_count = 0
+    u.period = 0.0
+    u.note = 60
+    u.noted = false
+    for i in 0..12u64 { glide_to(mut u.gains[i], u.gains[i].target, 0) }
+    glide_to(mut u.mix, u.mix.target, 0)
+    pitcher_place(mut u)
+}
+
+/// The pitch that a copy should have now, in semitones from the original.
+priv fn pitcher_target(u: Pitcher, k: u64) -> f64 {
+    let voice = k % PV_VOICES
+    let whole = if u.set[catalog.PITCHER_IN_KEY] != 0.0 {
+        let steps = u.set[if voice == 0 { catalog.PITCHER_STEPS_1 } else { catalog.PITCHER_STEPS_2 }].to_i64()
+        catalog.scale_steps(u.set[catalog.PITCHER_SCALE].to_u32(), u.set[catalog.PITCHER_KEY].to_u32(), u.note, steps).to_f64()
+    } else { u.set[if voice == 0 { catalog.PITCHER_VOICE_1 } else { catalog.PITCHER_VOICE_2 }] }
+    let cents = u.set[catalog.PITCHER_FINE_1 + voice]
+    if k >= PV_VOICES {
+        // Two slow waves that never meet make a wandering that sounds unplanned and is the same in every export.
+        let t = u.time.to_f64() / u.rate * TAU_F64
+        let n = k.to_f64()
+        cents += (if k / PV_VOICES == 1 { 6.0 } else { -6.0 }) + 5.0 * std.f64.sin(t * (0.31 + 0.07 * n) + n) + 3.0 * std.f64.sin(t * (0.83 - 0.05 * n) + 2.0 * n)
+    }
+    whole + cents / 100.0
+}
+
+/// The value `late` frames ago, between the frames as a smooth curve. `late` is at least 2.
+@inline
+priv fn read_late(ring: [f32], time: u64, late: f64) -> f32 {
+    let whole = std.f64.floor(late)
+    let part = (late - whole).to_f32()
+    let mask = ring.len() - 1
+    let at = time.wrapping_sub(whole.to_u64())
+    let y0 = ring[at & mask]
+    if part == 0.0 { return y0 }
+    audio.hermite4(ring[at.wrapping_add(1) & mask], y0, ring[at.wrapping_sub(1) & mask], ring[at.wrapping_sub(2) & mask], part)
+}
+
+/// How alike the sound just before two places is, up to 1.
+priv fn alike(ring: [f32], a: u64, b: u64, count: u64, step: u64) -> f64 {
+    let mask = ring.len() - 1
+    let xy: f32 = 0.0
+    let xx: f32 = 0.0
+    let yy: f32 = 0.0
+    for i in 0..count {
+        let x = ring[a.wrapping_sub(i * step) & mask]
+        let y = ring[b.wrapping_sub(i * step) & mask]
+        xy += x * y
+        xx += x * x
+        yy += y * y
+    }
+    let size = std.f64.sqrt(xx.to_f64() * yy.to_f64())
+    if size < 1.0e-12 { 0.0 } else { xy.to_f64() / size }
+}
+
+/// The jump, in frames between `least` and `most`, after which the wave goes on best. It is back in time if `back`.
+priv fn best_jump(u: Pitcher, late: f64, back: bool, least: f64, most: f64) -> f64 {
+    let each = u.each.to_f64()
+    let here = u.time.wrapping_sub(late.to_u64())
+    let slow = here / u.each
+    let first = std.f64.ceil(least / each).to_u64()
+    let last = std.num.max(first, std.f64.floor(most / each).to_u64())
+    let count = std.f64.round(PV_LOOK_S[u.way] * u.rate / each / 2.0).to_u64()
+    let best = last
+    let most_alike = -2.0f64
+    for n in first..=last {
+        let there = if back { slow.wrapping_sub(n) } else { slow + n }
+        // Among equals the longer jump, because fewer jumps are heard less.
+        let x = alike(u.low, slow, there, count, 2) + 0.05 * n.to_f64() / last.to_f64()
+        if x > most_alike { most_alike = x; best = n }
+    }
+    // Then to the frame, and between two frames.
+    let step = std.num.max(1, frames_in(0.00004, u.rate))
+    let points = frames_in(PV_LOOK_S[0], u.rate) / step
+    let middle = best * u.each
+    let from = std.num.max(1, std.u64.saturating_sub(middle, u.each))
+    let peak = middle
+    most_alike = -2.0
+    for n in from..=middle + u.each {
+        let x = alike(u.both, here, if back { here.wrapping_sub(n) } else { here + n }, points, step)
+        if x > most_alike { most_alike = x; peak = n }
+    }
+    let (a, c) = (alike(u.both, here, if back { here.wrapping_sub(peak - 1) } else { here + peak - 1 }, points, step),
+        alike(u.both, here, if back { here.wrapping_sub(peak + 1) } else { here + peak + 1 }, points, step))
+    let bend = a - 2.0 * most_alike + c
+    let part = if bend < -1.0e-9 { std.f64.clamp(0.5 * (a - c) / bend, -0.5, 0.5) } else { 0.0 }
+    std.f64.clamp(peak.to_f64() + part, least, std.f64.max(least, most))
+}
+
+/// Finds the note that sounds now, or that there is none.
+priv fn find_note(mut u: Pitcher) {
+    let hz = u.rate / u.each.to_f64()
+    let end = u.time / u.each
+    let first = std.f64.floor(hz / PV_HIGHEST).to_u64()
+    let last = std.num.min(u.differ.len() - 1, std.f64.ceil(hz / PV_LOWEST).to_u64())
+    let mask = PV_LOW_RING - 1
+    let total: f64 = 0.0
+    let power: f32 = 0.0
+    for i in 0..PV_WINDOW { let x = u.low[end.wrapping_sub(i) & mask]; power += x * x }
+    let clear = if u.period > 0.0 { 0.25 } else { 0.15 }
+    let found: u64 = 0
+    if power > 1.0e-6 {
+        u.differ[0] = 1.0
+        for lag in 1..=last {
+            let sum: f32 = 0.0
+            for i in 0..PV_WINDOW / 2 {
+                let d = u.low[end.wrapping_sub(2 * i) & mask] - u.low[end.wrapping_sub(2 * i + lag) & mask]
+                sum += d * d
+            }
+            total += sum.to_f64()
+            u.differ[lag] = if total > 0.0 { sum.to_f64() * lag.to_f64() / total } else { 1.0 }
+        }
+        let lag = std.num.max(2, first)
+        while lag < last {
+            if u.differ[lag] < clear {
+                while lag + 1 < last && u.differ[lag + 1] < u.differ[lag] { lag += 1 }
+                found = lag
+                break
+            }
+            lag += 1
+        }
+    }
+    if found == 0 { u.period = 0.0; return }
+    // Then to a part of a frame, over several periods, so that high notes are exact too.
+    let rough = parabola(u.differ[found - 1], u.differ[found], u.differ[found + 1], found.to_f64()) * u.each.to_f64()
+    let step = std.num.max(1, frames_in(0.00004, u.rate))
+    let points = frames_in(0.012, u.rate) / step
+    let periods = std.f64.max(1.0, std.f64.floor(0.008 * u.rate / rough))
+    let middle = std.f64.round(rough * periods).to_u64()
+    let reach = std.num.max(2, std.f64.ceil(std.f64.min(rough / 3.0, 0.8 * u.each.to_f64() * periods)).to_u64())
+    let best = middle
+    let most = -2.0f64
+    for n in std.num.max(1, std.u64.saturating_sub(middle, reach))..=middle + reach {
+        let x = alike(u.both, u.time, u.time.wrapping_sub(n), points, step)
+        if x > most { most = x; best = n }
+    }
+    let exact = parabola(alike(u.both, u.time, u.time.wrapping_sub(best - 1), points, step), most, alike(u.both, u.time, u.time.wrapping_sub(best + 1), points, step), best.to_f64())
+    u.period = exact / periods
+    let pitch = 69.0 + 12.0 * std.f64.log2(u.rate / u.period / 440.0)
+    let near = catalog.scale_note_near(u.set[catalog.PITCHER_SCALE].to_u32(), u.set[catalog.PITCHER_KEY].to_u32(), pitch)
+    // A note between two others must not flutter.
+    if !u.noted || std.f64.abs(pitch - near.to_f64()) + 0.2 < std.f64.abs(pitch - u.note.to_f64()) { u.note = near }
+    u.noted = true
+}
+
+/// Where the peak or dip of a curve through three neighbours lies.
+priv fn parabola(a: f64, b: f64, c: f64, at: f64) -> f64 {
+    let bend = a - 2.0 * b + c
+    if std.f64.abs(bend) < 1.0e-12 { at } else { at + std.f64.clamp(0.5 * (a - c) / bend, -0.5, 0.5) }
+}
+
+priv fn jump_to(mut c: PitchCopy, late: f64, blend: f64) {
+    // Of two places that blend already, the louder one goes on.
+    c.from = if c.fade * 2 > c.fade_len { c.from } else { c.late }
+    c.late = late
+    c.fade_len = std.num.max(8, blend.to_u64())
+    c.fade = c.fade_len
+}
+
+/// Ends a blend within `frames`, from where it is.
+priv fn hurry(mut c: PitchCopy, frames: f64) {
+    let most = std.num.max(1, std.f64.max(frames, 1.0).to_u64())
+    if c.fade <= most { return }
+    let len = std.num.max(most, c.fade_len * most / c.fade)
+    c.fade_len = len
+    c.fade = most
+}
+
+/// Decides whether a copy jumps before it reads this frame.
+priv fn steer(u: Pitcher, mut c: PitchCopy, want_behind: f64) {
+    let now = u.time.to_f64()
+    let centre = pitcher_latency(u).to_f64() + c.behind
+    let drift = 1.0 - c.ratio
+    let near = PV_NEAR_S * u.rate + c.behind
+    let long = PV_JUMP_S[u.way] * u.rate
+    let least = PV_LEAST_S * u.rate
+    let blend = std.f64.min(PV_BLEND_S[u.way] * u.rate, if drift == 0.0 { 1.0e9 } else { 0.25 * long / std.f64.abs(drift) })
+    if c.hits < u.hit_count {
+        if u.hit_count - c.hits > PV_HITS { c.hits = u.hit_count - PV_HITS }
+        let hit = u.hits[c.hits % PV_HITS].to_f64()
+        let early = PV_HIT_S * u.rate
+        if now >= hit + centre - early {
+            c.hits += 1
+            // At its own speed it reaches the hit just in time.
+            let to = centre - early * drift
+            if std.f64.abs(c.late - to) >= 1.0 { jump_to(mut c, to, early) }
+            return
+        }
+        // It must not reach the hit before its time, neither here nor at the place it leaves.
+        let long_way = c.ratio * (hit + centre - now) - 1.0
+        let ahead = hit - (now - c.late)
+        if c.fade == 0 {
+            if ahead <= (blend + 1.0) * c.ratio && ahead < long_way {
+                jump_to(mut c, c.late + best_jump(u, c.late, true, least, long), std.f64.min(blend, ahead / c.ratio - 1.0))
+                return
+            }
+        } else {
+            let left = hit - (now - c.from)
+            // The further one goes on, and the other is gone before it gets there.
+            if std.f64.min(ahead, left) < long_way {
+                if ahead < left {
+                    std.mem.swap(mut c.late, mut c.from)
+                    c.fade = c.fade_len - c.fade
+                }
+                hurry(mut c, std.f64.min(ahead, left) / c.ratio - 1.0)
+            }
+        }
+    }
+    if c.fade > 0 { return }
+    if std.f64.abs(want_behind - c.behind) >= 1.0 {
+        let to = c.late + want_behind - c.behind
+        c.behind = want_behind
+        jump_to(mut c, std.f64.max(to, PV_NEAR_S * u.rate + want_behind), 0.01 * u.rate)
+        return
+    }
+    if std.f64.abs(drift) < 1.0e-9 {
+        if std.f64.abs(c.late - centre) > 1.0e-6 { jump_to(mut c, centre, PV_BLEND_S[1] * u.rate) }
+        return
+    }
+    if drift < 0.0 && c.late + drift * (blend + 1.0) <= near {
+        // A jump back over the last hit would play it twice, so it stays behind it if there is room.
+        let most = long
+        if c.hits > 0 {
+            let since = now - c.late - u.hits[(c.hits - 1) % PV_HITS].to_f64()
+            if since > 1.5 * least && since < long { most = since }
+        }
+        jump_to(mut c, c.late + best_jump(u, c.late, true, least, most), blend)
+    } else if drift > 0.0 && c.late > centre + PV_STRAY_S[u.way] * u.rate {
+        let most = std.f64.min(long, c.late - near - 2.0 * u.each.to_f64())
+        jump_to(mut c, c.late - best_jump(u, c.late, false, least, most), blend)
+    }
+}
+
+/// Starts the next period of a copy when it is due.
+priv fn lay_period(u: Pitcher, mut c: PitchCopy) {
+    let centre = pitcher_latency(u).to_f64() + c.behind
+    let t = u.period
+    let now = u.time.to_f64()
+    let each = u.each.to_f64()
+    let want = now + t - centre
+    let newest = now - 2.0 * each
+    if want < 2.0 * t { return }
+    let fresh = c.source == 0.0
+    let at = if fresh { want } else { c.source + t * std.f64.round((want - c.source) / t) }
+    // The strongest place of the period, so that a pulse of the voice lies in the middle of its piece.
+    let from = std.f64.max(0.0, (at - t / 2.0) / each).to_u64()
+    let to = (std.f64.min(newest, at + t / 2.0) / each).to_u64()
+    let peak = at
+    let most: f32 = -1.0e30
+    for i in from..to + 1 {
+        let x = u.low[i & (PV_LOW_RING - 1)]
+        if x > most { most = x; peak = (i.to_f64() + 0.5) * each }
+    }
+    let pull = if fresh { t / 2.0 } else { 0.02 * t }
+    c.source = at + std.f64.clamp(peak - at, -pull, pull)
+    let late = now + c.due + t - c.source
+    if late < 3.0 { return }
+    for i in 0..PV_GRAINS {
+        if c.grains[i].phase >= 1.0 {
+            let step = 0.5 / t
+            c.grains[i] = PitchGrain { delay: late, phase: std.f64.max(0.0, -c.due * step), step, gain: (1.0 / std.f64.sqrt(c.ratio)).to_f32() }
+            return
+        }
+    }
+}
+
+/// Counts a frame in: the slow sum, the hits and the note.
+priv fn pitcher_take(mut u: Pitcher, l: f32, r: f32, listens: bool) {
+    let at = u.time & (u.left.len() - 1)
+    u.left[at] = l
+    u.right[at] = r
+    let x = 0.5 * (l + r)
+    u.both[at] = x
+    // About 2.5 kHz, enough for the shape of any note that is looked for.
+    u.soft = settle_f64(u.soft + u.soften * (x.to_f64() - u.soft))
+    u.sum += u.soft
+    if (u.time + 1) % u.each == 0 {
+        let slow = u.time / u.each
+        u.low[slow & (PV_LOW_RING - 1)] = audio.denorm_guard((u.sum / u.each.to_f64()).to_f32())
+        u.sum = 0.0
+        if listens && (slow + 1) % PV_HOP == 0 { find_note(mut u) }
+    }
+    if !listens { u.period = 0.0 }
+    u.loud = std.num.max(u.loud, std.num.max(l.abs(), r.abs()))
+    if (u.time + 1) % u.piece == 0 {
+        let start = u.time + 1 - u.piece
+        let apart = u.hit_count == 0 || start - u.hits[(u.hit_count - 1) % PV_HITS] > frames_in(PV_APART_S, u.rate)
+        if u.loud > 2.0 * u.level && u.loud > 0.003 && apart {
+            u.hits[u.hit_count % PV_HITS] = start
+            u.hit_count += 1
+        }
+        u.level = std.num.max(u.loud, audio.denorm_guard(u.level * std.f64.exp(-(u.piece.to_f64() / u.rate) / 0.03).to_f32()))
+        u.loud = 0.0
+    }
+}
+
+// Leaves a silent copy where it can begin again.
+priv fn rest_copy(mut c: PitchCopy, centre: f64, behind: f64, hits: u64) {
+    c.behind = behind
+    c.late = centre + behind
+    c.fade = 0
+    c.hits = hits
+    c.natural = 0.0
+    c.source = 0.0
+    c.due = 0.0
+    for i in 0..PV_GRAINS { c.grains[i].phase = 1.0 }
+}
+
+/// One frame of a copy at its place in time.
+priv fn read_copy(u: Pitcher, mut c: PitchCopy, behind: f64, natural: bool, turn: f32) -> (f32, f32) {
+    let pieces = natural && u.period > 0.0 && std.f64.abs(c.semitones) > 0.01
+    c.natural = if pieces { std.num.min(1.0, c.natural + turn) } else { std.num.max(0.0, c.natural - turn) }
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    if c.natural < 1.0 {
+        steer(u, mut c, behind)
+        l = read_late(u.left, u.time, c.late)
+        r = read_late(u.right, u.time, c.late)
+        if c.fade > 0 {
+            let old = c.fade.to_f32() / c.fade_len.to_f32()
+            l = mixed(l, read_late(u.left, u.time, std.f64.max(2.0, c.from)), old)
+            r = mixed(r, read_late(u.right, u.time, std.f64.max(2.0, c.from)), old)
+            c.fade -= 1
+            c.from += 1.0 - c.ratio
+        }
+        c.late = std.f64.clamp(c.late + 1.0 - c.ratio, 2.0, u.left.len().to_f64() - 8.0)
+    } else {
+        // Ready to take over from the right place.
+        c.behind = behind
+        c.late = pitcher_latency(u).to_f64() + behind
+        c.fade = 0
+        c.hits = u.hit_count
+    }
+    if c.natural == 0.0 {
+        if c.source != 0.0 {
+            c.source = 0.0
+            c.due = 0.0
+            for i in 0..PV_GRAINS { c.grains[i].phase = 1.0 }
+        }
+        return (l, r)
+    }
+    if pieces {
+        if c.due <= 0.0 {
+            lay_period(u, mut c)
+            c.due += std.f64.max(1.0, u.period / c.ratio)
+        }
+        c.due -= 1.0
+    }
+    let sum_l: f32 = 0.0
+    let sum_r: f32 = 0.0
+    for i in 0..PV_GRAINS {
+        let g = c.grains[i]
+        if g.phase >= 1.0 { continue }
+        let edge = std.f32.sin(std.f32.PI * g.phase.to_f32())
+        let gain = g.gain * edge * edge
+        sum_l += gain * read_late(u.left, u.time, g.delay)
+        sum_r += gain * read_late(u.right, u.time, g.delay)
+        c.grains[i].phase += g.step
+    }
+    (mixed(l, sum_l, c.natural), mixed(r, sum_r, c.natural))
+}
+
+priv fn pitcher_process(mut u: Pitcher, mut left: [f32], mut right: [f32]) {
+    let natural = u.set[catalog.PITCHER_NATURAL] != 0.0
+    let listens = natural || u.set[catalog.PITCHER_IN_KEY] != 0.0
+    let dry = pitcher_latency(u).to_u64()
+    let mask = u.dry_l.len() - 1
+    let soften = 1.0 - std.f64.exp(-PV_TICK.to_f64() / (0.006 * u.rate))
+    let turn = (1.0 / (0.008 * u.rate)).to_f32()
+    // Out of the way while the copies read the rest. Nothing is allocated.
+    let copies = std.mem.take(mut u.copies)
+    for i in 0..left.len() {
+        // The original keeps its exact values, however large. The copies read a bounded one.
+        u.dry_l[u.time & mask] = left[i]
+        u.dry_r[u.time & mask] = right[i]
+        pitcher_take(mut u, audio.denorm_guard(within(left[i], LOUDEST)), audio.denorm_guard(within(right[i], LOUDEST)), listens)
+        let still = u.mix.now == 0.0 && u.mix.left == 0
+        let mix = glide_next(mut u.mix).to_f32()
+        let wet_l: f32 = 0.0
+        let wet_r: f32 = 0.0
+        for k in 0..PV_COPIES {
+            let gain_l = glide_next(mut u.gains[2 * k]).to_f32()
+            let gain_r = glide_next(mut u.gains[2 * k + 1]).to_f32()
+            if u.time % PV_TICK == 0 {
+                let to = pitcher_target(u, k)
+                let gone = copies[k].semitones + soften * (to - copies[k].semitones)
+                copies[k].semitones = if std.f64.abs(gone - to) < 1.0e-4 { to } else { gone }
+                copies[k].ratio = if copies[k].semitones == 0.0 { 1.0 } else { std.f64.exp2(copies[k].semitones / 12.0) }
+            }
+            if still || (gain_l == 0.0 && gain_r == 0.0) {
+                rest_copy(mut copies[k], dry.to_f64(), u.behind[k], u.hit_count)
+                continue
+            }
+            let (l, r) = read_copy(u, mut copies[k], u.behind[k], natural, turn)
+            wet_l += gain_l * l
+            wet_r += gain_r * r
+        }
+        let from = u.time.wrapping_sub(dry) & mask
+        left[i] = mixed(u.dry_l[from], wet_l, mix)
+        right[i] = mixed(u.dry_r[from], wet_r, mix)
+        u.time += 1
+    }
+    u.copies = move copies
+}
