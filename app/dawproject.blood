@@ -13,13 +13,15 @@ pub struct DawprojectImport {
     /// Unique safe archive paths requested by audio clips, in order.
     pub files: Vec<str>
     pub found: Vec<bool>
+    pub parts: Vec<renoise.Part> = []
+    pub instruments: Vec<Vec<renoise.Zone>> = []
     pub page: u64 = 0
     pub importing: bool = false
 }
 
 /// Actions of the DAWproject picker and preview dialog.
 @derive(Copy, Eq)
-pub enum DawprojectMsg { Choose, Page { page: u64 }, Build }
+pub enum DawprojectMsg { Choose, Renoise, Page { page: u64 }, Build }
 
 /// One audio item the host should pack when saving a `.dawproject` archive.
 @derive(std.Json)
@@ -57,6 +59,7 @@ priv struct DawprojectExportPlan {
 }
 
 priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
+    if msg is .Renoise { m.ask(EFF_DAWPROJECT_OPEN, 1.0); return }
     if msg is .Choose { m.ask(EFF_DAWPROJECT_OPEN, 0.0); return }
     let .Some(x) = std.mem.replace(mut m.dawproject, .None) else { return }
     if !x.importing {
@@ -79,6 +82,7 @@ priv fn dawproject_command(mut m: Model, msg: DawprojectMsg) {
 pub fn Model.open_dawproject(mut m: Model, name: str, data: [u8]) -> bool {
     m.stale = true
     if m.taking() { m.notice = stop_first("import a project"); return false }
+    if name.ends_with(".xrns") { return m.open_renoise(name, data) }
     let project = dawproject.read_project(data) catch { dawproject.Refused { reason } => {
         m.notice = "Cannot import $name. $reason."
         return false
@@ -452,6 +456,7 @@ priv fn place_dawproject(mut m: Model, x: DawprojectImport, ids: [u32]) -> bool 
             else { m.song.add_track(label) }
         let .Some(id) = created else { m.song.cancel(); return false }
         mapped[i] = id
+        if !x.parts.is_empty() { place_renoise(mut m, x, i, id, ids) }
         m.song.set_track_colour(id, dawproject_colour(t.colour, i))
         let g = clamp_gain(t.gain)
         if g != 1.0 { m.song.set_track_gain(id, g) }

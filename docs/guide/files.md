@@ -166,3 +166,17 @@ choose the project and then its audio folder.
 Choose **Import DAWproject…** in the project menu, or drop a `.dawproject` file (or a folder containing one) on the window. Bloodline opens a preview showing the tracks, clips, length, markers, audio status, and anything left out. Choose **Import** to open it as a new song.
 
 Audio is read one file at a time so large projects stay within memory. Damaged files are refused without changing the open song.
+
+## Open a Renoise song
+
+Drop an **.xrns** file on the page or choose [Import Renoise song…](app) in the project menu.
+The preview lists the sample slots it found, missing recordings and devices left out. Click **Import** to
+make a new song. The current song stays in **Songs**.
+
+Patterns become editable notes in playing order. Tempo and lines per beat set their positions.
+When one track uses several instruments or sample offsets, Bloodline gives each its own track.
+A single sample plays in Sampler. Several samples use their key and velocity zones.
+WAV and FLAC playback depends on the browser.
+
+Check the mix after importing. Volume and pan curves are approximate. Cuts and retriggers
+on note lines come across, but slides, plugin sounds, effects and sample loops do not.

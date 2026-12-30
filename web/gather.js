@@ -14,6 +14,7 @@ const NAMES = [
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
   ['live', /\.als$/i],
+  ['renoise', /\.xrns$/i],
   ['dawproject', /\.dawproject$/i],
   ['project', /\.bloodline$/i],
 ]
