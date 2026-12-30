@@ -1,0 +1,390 @@
+// Web MIDI for learnable controls and Mackie Control surfaces. No project state lives here.
+const clamp = (value) => Math.max(0, Math.min(1, value))
+const realtime = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (id) => clearTimeout(id),
+}
+
+/**
+ * Call from a user gesture. Pair Mackie ports explicitly by Web MIDI id in
+ * surfaces: [{ input, output }]. Other inputs are available to learn(parameter, mode).
+ * Modes are absolute (default), absolute14 (CC 0..31 followed by CC 32..63),
+ * button (toggle, automatic for notes), twos-complement, binary-offset, signed-bit
+ * and signed-bit-inverted. The first move binds without editing. learn(null) cancels.
+ * Save assignments() as JSON and pass it back as assignments. Call close() on teardown.
+ * Request SysEx only for surfaces (display and meter setup). Errors reject the promise
+ * so the caller can report them and continue without controllers.
+ *
+ * program.get(key) reads a normalized number (pan centre 0.5), boolean, or undefined
+ * for a missing parameter. begin(key), set(key, value), commit(key) group edits for
+ * undo. subscribe(fn) calls fn after changes, including meters, and returns unsubscribe.
+ * For Mackie, also supply 'tracks' (count), 'master.gain' and 'track.0.name', etc.
+ * Track indices start at zero. Keep edits bound to the track chosen at begin().
+ * Track fields gain, pan and meter are 0..1. press(key) handles mute, solo,
+ * arm, select and transport commands. get(key) reads their lamps.
+ * press('jog', signedSteps) moves the playhead.
+ */
+export async function connectControllers(program, {
+  navigator = globalThis.navigator, surfaces = [], assignments, clock = realtime,
+} = {}) {
+  const pairs = new Map(surfaces.map(({ input, output }) => [input, output]))
+  if (pairs.size !== surfaces.length || new Set(pairs.values()).size !== pairs.size) {
+    throw Error('Each surface needs its own MIDI input and output')
+  }
+  if (!navigator?.requestMIDIAccess) throw Error('Web MIDI is unavailable in this browser or context')
+  let access
+  try {
+    access = await navigator.requestMIDIAccess({ sysex: pairs.size > 0 })
+  } catch (cause) {
+    throw Error('Could not access MIDI devices. Check MIDI permission for this site.', { cause })
+  }
+
+  const controls = mappings(program, assignments)
+  const ports = new Map()
+  function detach(id) {
+    const port = ports.get(id)
+    ports.delete(id)
+    port.input.onmidimessage = null
+    release(port.input)
+    port.feedback?.connect(null)
+    port.surface?.disconnect()
+    controls.disconnect(id)
+  }
+
+  function updatePorts() {
+    for (const [id, { input }] of ports) {
+      if (access.inputs.get(id) !== input || input.state === 'disconnected') detach(id)
+    }
+    for (const [id, input] of access.inputs) {
+      if (input.state === 'disconnected') continue
+      if (!ports.has(id)) {
+        const feedback = pairs.has(id) ? midiOutput(clock, access.sysexEnabled !== false) : null
+        const surface = feedback && mackie(program, feedback)
+        ports.set(id, { input, feedback, surface })
+        input.onmidimessage = ({ data }) => {
+          if (data.length !== 3 || data[0] < 0x80 || data[0] >= 0xf0 || data[1] > 127 || data[2] > 127) return
+          if (surface) surface.receive(data)
+          else controls.receive(id, data)
+        }
+      }
+      // Keep listening for finger releases even if only the output disappears.
+      const { feedback, surface } = ports.get(id)
+      if (surface) {
+        const output = access.outputs.get(pairs.get(id))
+        if (feedback.connect(output?.state === 'disconnected' ? null : output)) surface.refresh()
+      }
+    }
+  }
+
+  const unsubscribe = program.subscribe(() => {
+    for (const { surface } of ports.values()) if (surface) surface.refresh()
+  })
+  access.onstatechange = updatePorts
+  updatePorts()
+  return {
+    learn: controls.learn,
+    assignments: controls.assignments,
+    close() {
+      access.onstatechange = null
+      unsubscribe()
+      for (const id of ports.keys()) detach(id)
+    },
+  }
+}
+
+function release(port) {
+  // A port can be exclusive. Closing it rejects if it was just unplugged.
+  if (port?.connection === 'open') port.close().catch(() => {})
+}
+
+// DIN MIDI carries 31,250 bits/s, ten bits per byte. Keep one pending message
+// per control. Never schedule ahead on the device: touch must cancel a motor move.
+function midiOutput(clock, sysex) {
+  const known = new Map()
+  const pending = new Map()
+  let output, timer
+  let ready = 0
+
+  function schedule() {
+    if (timer == null && pending.size) timer = clock.setTimeout(write, Math.max(0, Math.ceil(ready - clock.now())))
+  }
+
+  function write() {
+    timer = null
+    if (!pending.size) return
+    if (clock.now() < ready) return schedule()
+    const [key, bytes] = pending.entries().next().value
+    pending.delete(key)
+    try {
+      output.send(bytes)
+    } catch (error) {
+      // The port can disappear before its statechange reaches us.
+      if (error.name !== 'InvalidStateError') throw error
+      pending.clear()
+      return
+    }
+    ready = clock.now() + bytes.length * 0.32
+    known.set(key, bytes)
+    schedule()
+  }
+
+  return {
+    connect(port) {
+      if (port === output) return false
+      release(output)
+      if (timer != null) clock.clearTimeout(timer)
+      timer = null
+      pending.clear()
+      known.clear()
+      output = port
+      return !!output
+    },
+    set(key, bytes) {
+      if (!output || (!sysex && bytes[0] === 0xf0)) return
+      const last = known.get(key)
+      if (last && last.length === bytes.length && last.every((byte, i) => byte === bytes[i])) pending.delete(key)
+      else pending.set(key, bytes)
+      schedule()
+    },
+    cancel(key, position) {
+      pending.delete(key)
+      if (position) known.set(key, position)
+    },
+  }
+}
+
+// Relative encoders disagree on direction and on the value for a single tick.
+// Choose the mode explicitly: the same byte can be a position or a step.
+function relativeStep(mode, value) {
+  switch (mode) {
+    case 'twos-complement': return value < 64 ? value : value - 128
+    case 'binary-offset': return value - 64
+    case 'signed-bit': return value < 64 ? value : 64 - value
+    case 'signed-bit-inverted': return value < 64 ? -value : value - 64
+  }
+}
+
+function mappings(program, saved = []) {
+  let bindings = []
+  let pending
+
+  // Each assignment owns one physical control, including both halves of a pair.
+  function bind({ input, channel, type, number, parameter, mode }) {
+    const numbers = mode === 'absolute14' ? [number, number + 32] : [number]
+    bindings = bindings.filter(b => !numbers.some(n => b.matches(input, channel, type, n)))
+    const binding = {
+      assignment: { input, channel, type, number, parameter, mode },
+      matches: (id, ch, kind, n) => id === input && ch === channel && kind === type && numbers.includes(n),
+      state: {},
+    }
+    bindings.push(binding)
+    return binding
+  }
+
+  for (const assignment of saved) bind(assignment)
+
+  function learn(parameter, mode = 'absolute') {
+    pending = parameter == null ? null : { parameter, mode }
+  }
+
+  function receive(input, [status, number, value]) {
+    const channel = status & 15
+    const command = status >> 4
+    if (command !== 11 && command !== 9 && command !== 8) return
+    const type = command === 11 ? 'cc' : 'note'
+    const down = type === 'cc' ? value >= 64 : command === 9 && value > 0
+    let binding = bindings.find(b => b.matches(input, channel, type, number))
+    if (!down && binding?.assignment.mode === 'button' && binding.state.down) {
+      binding.state.down = false
+      return
+    }
+    const learning = !!pending
+    if (learning) {
+      let { mode, parameter } = pending
+      if (type === 'note' && mode === 'absolute') mode = 'button'
+      if (type === 'note' && mode !== 'button') return
+      if (mode === 'button' && !down) return
+      if (mode === 'absolute14' && number >= 64) return
+      const base = mode === 'absolute14' ? number % 32 : number
+      binding = bind({ input, channel, type, number: base, mode, parameter })
+      pending = null
+    }
+    if (!binding) return
+
+    const { assignment: { mode, parameter }, state } = binding
+    const current = program.get(parameter)
+    if (!Number.isFinite(current) && !(mode === 'button' && typeof current === 'boolean')) {
+      binding.state = {}
+      return
+    }
+    let next
+    if (mode === 'button') {
+      if (state.down || !down) return
+      state.down = true
+      next = typeof current === 'boolean' ? !current : current >= 0.5 ? 0 : 1
+    } else if (mode === 'absolute' || mode === 'absolute14') {
+      const max = mode === 'absolute' ? 127 : 16383
+      if (mode === 'absolute14') {
+        // Wait for the fine byte to avoid a false crossing on the coarse byte.
+        if (number < 32) {
+          state.learning = learning
+          state.msb = value
+          return
+        }
+        if (state.msb === undefined) return
+        value += state.msb * 128
+        if (state.learning) {
+          state.learning = false
+          state.last = value
+          return
+        }
+      }
+      // Pickup preserves the full range without changing the knob's sensitivity.
+      // Compare with the live value every time, so moving a slider in the app
+      // automatically requires the knob to cross it again.
+      const target = Math.round(current * max)
+      const last = state.last ?? value
+      state.last = value
+      if ((value - target) * (last - target) > 0) return
+      next = value / max
+    } else {
+      const step = relativeStep(mode, value)
+      if (!step) return
+      next = clamp(current + step / 127)
+    }
+
+    if (learning || next === current) return
+    edit(program, parameter, next)
+  }
+
+  function disconnect(input) {
+    for (const b of bindings) if (b.assignment.input === input) b.state = {}
+  }
+
+  return { learn, receive, disconnect, assignments: () => bindings.map(b => ({ ...b.assignment })) }
+}
+
+function edit(program, key, value) {
+  program.begin(key)
+  program.set(key, value)
+  program.commit(key)
+}
+
+// Mackie Control MIDI Map (buttons), and TouchMCU's Mackie Control Protocol (display and feedback).
+// https://htlab.net/computer/protocol/mackie-control/Mackie_Control_MIDI_Map.pdf
+// https://github.com/NicoG60/TouchMCU/blob/main/doc/mackie_control_protocol.md
+const stripButtons = ['arm', 'solo', 'mute', 'select']
+const transport = new Map([
+  [0x56, 'loop'], [0x5b, 'rewind'], [0x5c, 'forward'], [0x5d, 'stop'], [0x5e, 'play'], [0x5f, 'record'],
+])
+
+function stripName(name) {
+  // Six printable cells and a gap. Keep the numbers that distinguish e.g. Track 11 and Track 12.
+  let text = name.replace(/[^ -~]/gu, '?')
+  if (text.length > 6) text = text.replaceAll(' ', '')
+  const digits = text.match(/\d+$/)?.[0].slice(-6) ?? ''
+  if (text.length > 6) text = text.slice(0, 6 - digits.length) + digits
+  return text.padEnd(7)
+}
+
+function mackie(program, feedback) {
+  let bank = 0
+  let requested = 0
+  const held = new Map()
+  const track = (i) => bank + i < program.get('tracks') ? `track.${bank + i}.` : null
+  function gain(i) {
+    const prefix = i === 8 ? 'master.' : track(i)
+    const key = prefix && prefix + 'gain'
+    return key && Number.isFinite(program.get(key)) ? key : null
+  }
+  const lastBank = () => Math.max(0, Math.floor((program.get('tracks') - 1) / 8) * 8)
+
+  function touch(i, down) {
+    if (down === held.has(i)) return
+    if (down) {
+      const key = gain(i)
+      held.set(i, key)
+      feedback.cancel(i)
+      if (key) program.begin(key)
+    } else {
+      const key = held.get(i)
+      held.delete(i)
+      if (key) program.commit(key)
+      refresh()
+    }
+  }
+
+  function receive([status, a, b]) {
+    if (status >= 0xe0 && status <= 0xe8) {
+      const i = status - 0xe0
+      // Only trust touch gestures. A motor can echo an earlier program value.
+      if (!held.has(i)) return
+      const key = gain(i)
+      feedback.cancel(i, [status, a, b])
+      if (key && held.get(i) === key) program.set(key, (a + b * 128) / 16383)
+    } else if (status === 0xb0) {
+      const delta = (b & 63) * (b & 64 ? -1 : 1)
+      if (!delta) return
+      if (a === 0x3c) program.press('jog', delta)
+      if (a >= 0x10 && a <= 0x17 && track(a - 0x10)) {
+        const key = track(a - 0x10) + 'pan'
+        const current = program.get(key)
+        if (!Number.isFinite(current)) return
+        const next = clamp(current + delta / 127)
+        if (next !== current) edit(program, key, next)
+      }
+    } else if (status === 0x90 || status === 0x80) {
+      const down = status === 0x90 && b > 0
+      if (a >= 0x68 && a <= 0x70) touch(a - 0x68, down)
+      if (!down) return
+      if (a < 32 && track(a % 8)) program.press(track(a % 8) + stripButtons[a >> 3])
+      if (transport.has(a)) program.press(transport.get(a))
+      if (a === 0x2e || a === 0x2f) {
+        requested = Math.max(0, Math.min(lastBank(), requested + (a === 0x2e ? -8 : 8)))
+        refresh()
+      }
+    }
+  }
+
+  function lamp(note, on) {
+    feedback.set(`lamp${note}`, [0x90, note, on ? 127 : 0])
+  }
+
+  function display(key, ...bytes) {
+    feedback.set(key, [0xf0, 0, 0, 0x66, 0x14, ...bytes, 0xf7])
+  }
+
+  function refresh() {
+    // Don't remap a gesture in progress, even if tracks disappear.
+    requested = Math.min(requested, lastBank())
+    if (!held.size) bank = requested
+    for (const [note, command] of transport) lamp(note, program.get(command))
+    for (let i = 0; i <= 8; i++) {
+      if (held.has(i)) continue
+      const key = gain(i)
+      const position = key ? Math.round(clamp(program.get(key) ?? 0) * 16383) : 0
+      feedback.set(i, [0xe0 + i, position & 127, position >> 7])
+    }
+
+    display('horizontal', 0x21, 0)
+    for (let i = 0; i < 8; i++) {
+      const prefix = track(i)
+      const read = (field) => prefix && program.get(prefix + field)
+      stripButtons.forEach((button, row) => lamp(row * 8 + i, read(button)))
+      const ring = prefix ? 0x11 + Math.round(clamp(read('pan') ?? 0.5) * 10) : 0
+      feedback.set(`pan${i}`, [0xb0, 0x30 + i, ring])
+      display(`mode${i}`, 0x20, i, 5) // Signal LED and LCD meter on the lower line.
+      feedback.set(`meter${i}`, [0xd0, i * 16 + Math.round(clamp(read('meter') ?? 0) * 12)])
+      const name = stripName(read('name') ?? '')
+      display(`name${i}`, 0x12, i * 7, ...Array.from(name, (c) => c.charCodeAt(0)))
+    }
+  }
+
+  function disconnect() {
+    for (const key of held.values()) if (key) program.commit(key)
+    held.clear()
+  }
+
+  return { receive, refresh, disconnect }
+}

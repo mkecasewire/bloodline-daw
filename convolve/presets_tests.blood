@@ -1,0 +1,35 @@
+namespace convolve
+
+test "calculated responses have stable names and distinct playable channels" {
+    let counts = [1u64, 2, 4]
+    assert PRESET_COUNT.to_u64() == counts.len()
+    for i in 0..PRESET_COUNT {
+        let .Some(name) = preset_name(i) else { assert false; return }
+        assert !name.is_empty()
+        for rate in [8000.0f32, 44_100.0, 192_000.0] {
+            let .Some(ir) = preset(i, rate) else { assert false; return }
+            assert ir.len() == counts[i.to_u64()]
+            assert prepare(rate, ir, Settings {}).is_some()
+            assert ir[0].len() > 0 && ir[0].len() <= 10 * rate.to_u64()
+            for j in 0..ir.len() {
+                assert ir[j].len() == ir[0].len()
+                let energy: f64 = 0.0
+                for sample in ir[j] {
+                    assert sample.abs() <= 1.0
+                    energy += sample.to_f64() * sample.to_f64()
+                }
+                assert energy > 0.001
+                for k in 0..j { assert ir[k] != ir[j] }
+            }
+        }
+        assert preset(i, 8000.0) == preset(i, 8000.0)
+    }
+}
+
+test "unknown response and invalid rates are refused" {
+    assert preset_name(PRESET_COUNT).is_none()
+    assert preset(PRESET_COUNT, 48_000.0).is_none()
+    for rate in [0.0f32, 7999.0, 192_001.0, std.f32.INFINITY, std.f32.NAN] {
+        assert preset(0, rate).is_none()
+    }
+}

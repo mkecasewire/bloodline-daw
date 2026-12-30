@@ -1,0 +1,64 @@
+/// Offline measurement. Play once for each input and recover each microphone channel separately.
+namespace convolve
+
+/// A half-amplitude linear sine sweep from DC to Nyquist, 1 ms to 10 seconds.
+pub fn sweep(rate: f32, seconds: f64) -> Option<Vec<f32>> {
+    if !valid_rate(rate) || !(seconds >= 0.001 && seconds <= 10.0) { return .None }
+    // End on a zero crossing. Phase in cycles is i²/(4n), so its slope rises from 0 to 1/2.
+    let n = (rate.to_f64() * seconds).to_u64() / 2 * 2
+    let out: Vec<f32> = Vec.with_capacity(n)
+    let step = std.f64.TAU / (4 * n).to_f64()
+    for i in 0..n {
+        let phase = (i * i % (4 * n)).to_f64() * step
+        out.push((0.5 * std.f64.sin(phase)).to_f32())
+    }
+    .Some(move out)
+}
+
+/// Deconvolve a recording aligned with the first played frame, including the whole tail.
+/// Record played.len() + response_frames - 1 frames. Any latency stays in the response.
+pub fn recover(rate: f32, played: [f32], recorded: [f32]) -> Option<Vec<f32>> {
+    if !valid_rate(rate) || played.is_empty() || recorded.len() < played.len() { return .None }
+    let limit = (10.0 * rate.to_f64()).to_u64()
+    if played.len() > limit || recorded.len() - played.len() >= limit { return .None }
+    let frames = recorded.len() - played.len() + 1
+    let n: u64 = 1
+    while n < recorded.len() { n *= 2 }
+
+    // Zero pad to the full linear convolution length before dividing spectra.
+    let xr: Vec<f32> = Vec.filled(n, 0.0)
+    let xi: Vec<f32> = Vec.filled(n, 0.0)
+    let yr: Vec<f32> = Vec.filled(n, 0.0)
+    let yi: Vec<f32> = Vec.filled(n, 0.0)
+    let energy: f64 = 0.0
+    for i in 0..played.len() {
+        if !(played[i].abs() <= LIMIT) { return .None }
+        xr[i] = played[i]
+        energy += played[i].to_f64() * played[i].to_f64()
+    }
+    if energy == 0.0 { return .None }
+    for i in 0..recorded.len() {
+        if !(recorded[i].abs() <= LIMIT) { return .None }
+        yr[i] = recorded[i]
+    }
+    audio.fft_radix2_inplace(mut xr, mut xi, n)
+    audio.fft_radix2_inplace(mut yr, mut yi, n)
+    // No spectrum component of a playable response exceeds the sum of its absolute taps.
+    let ceiling = LIMIT.to_f64() * frames.to_f64()
+    for i in 0..n {
+        // Y * conjugate(X) / |X|². A small floor prevents amplification at spectral nulls.
+        let a = xr[i].to_f64()
+        let b = xi[i].to_f64()
+        let c = yr[i].to_f64()
+        let d = yi[i].to_f64()
+        let power = std.num.max(a * a + b * b, energy * 1.0e-8)
+        let real = (c * a + d * b) / power
+        let imag = (d * a - c * b) / power
+        if !(real.abs() <= ceiling && imag.abs() <= ceiling) { return .None }
+        yr[i] = real.to_f32()
+        yi[i] = imag.to_f32()
+    }
+    audio.ifft_radix2_inplace(mut yr, mut yi, n)
+    if yr[0..frames].any({ x => !(x.abs() <= LIMIT) }) { return .None }
+    .Some(yr.slice(0, frames))
+}
