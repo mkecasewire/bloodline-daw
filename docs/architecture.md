@@ -46,7 +46,8 @@ clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, 
 
 ## `engine.wasm`
 
-Slices cross as pointer and length; the host allocates with the built-in `blood_alloc` / `blood_free`. Handles are `u64`
+Slices cross as pointer and length; the host allocates with the built-in `blood_alloc(bytes, 16)` and frees with
+`blood_free(ptr, bytes)`. Handles are `u64`
 (BigInt in JavaScript); 0 is never valid.
 
 ```
@@ -68,6 +69,9 @@ bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut righ
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
 the frames needed and writes only if both slices are long enough. It needs no handle and runs on the main thread.
+
+`bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip. Limits: 512 tracks, 16,384 clips, gain
+0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
 Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block.
@@ -91,8 +95,12 @@ app_import_cancel(h, id: u32) -> bool
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
+app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
+app_notice(h, text: [u8])                        a message from the host for the status bar
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
 ```
+
+`app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed.
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples).

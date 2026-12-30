@@ -1,0 +1,284 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bloodline - Neutral workbench</title><script src="./support.js"></script></head><body><x-dc><helmet><style>body{margin:0} a{color:#1F4C94} a:hover{color:#163768} button,input{font:inherit;color:inherit;margin:0;border-radius:0} button{cursor:pointer;padding:0} button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid #2457A6;outline-offset:1px} input::placeholder{color:#3A3B3C;opacity:1}</style></helmet>
+<div style="width:1440px;height:900px;overflow:hidden;box-sizing:border-box;display:flex;flex-direction:column;background:#C8C9CA;color:#161616;font:11px/14px system-ui,sans-serif;font-variant-numeric:tabular-nums">
+
+<!-- transport 40 -->
+<div style="height:40px;flex:none;box-sizing:border-box;border-bottom:1px solid #7E8082;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 12px">
+  <div style="display:flex;align-items:center;gap:10px">
+    <span style="font-size:13px;font-weight:700;letter-spacing:-0.2px">Bloodline</span>
+    <button style="height:24px;padding:0 8px;border:1px solid #8E9092;background:#DCDDDE;display:flex;align-items:center;gap:8px">Night Ferry<svg width="8" height="6" viewBox="0 0 8 6" aria-hidden="true"><path d="M1 1h6L4 5z" fill="#161616"></path></svg></button>
+    <span style="display:flex;align-items:center;gap:4px;color:#3A3B3C"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#3A3B3C" stroke-width="1.5" aria-hidden="true"><path d="M2 6.5l2.6 2.6L10 3.4"></path></svg>Saved</span>
+    <div style="display:flex">
+      <button aria-label="Undo" title="Undo (Ctrl+Z)" style="width:26px;height:24px;border:1px solid #8E9092;background:#DCDDDE;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#161616" stroke-width="1.4" aria-hidden="true"><path d="M5 2L2 5l3 3M2 5h6.5a3.5 3.5 0 0 1 0 7H5"></path></svg></button>
+      <button aria-label="Redo" title="Redo (Ctrl+Shift+Z)" style="width:26px;height:24px;border:1px solid #8E9092;border-left:0;background:#DCDDDE;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#161616" stroke-width="1.4" aria-hidden="true"><path d="M9 2l3 3-3 3M12 5H5.500a3.5 3.5 0 0 0 0 7H9"></path></svg></button>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <div style="display:flex">
+      <button aria-label="Tempo, beats per minute" style="width:64px;height:26px;border:1px solid #8E9092;background:#EDEEEE;font:13px/24px ui-monospace,monospace">122.00</button>
+      <button aria-label="Time signature" style="width:44px;height:26px;border:1px solid #8E9092;border-left:0;background:#EDEEEE;font:13px/24px ui-monospace,monospace">4/4</button>
+      <button aria-label="Metronome off" aria-pressed="false" title="Metronome" style="width:28px;height:26px;border:1px solid #8E9092;border-left:0;background:#DCDDDE;display:flex;align-items:center;justify-content:center"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#161616" stroke-width="1.4" aria-hidden="true"><path d="M5 1.500h4l2.5 11h-9zM7 9l4.5-6"></path></svg></button>
+    </div>
+    <div style="display:flex">
+      <button aria-label="Pause" aria-pressed="true" title="Play or pause (Space)" style="width:36px;height:26px;border:1px solid #6E101B;background:#A3152A;display:flex;align-items:center;justify-content:center"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 1h3v10H2zM7 1h3v10H7z" fill="#FFFFFF"></path></svg></button>
+      <button aria-label="Stop and return to start marker" title="Stop" style="width:30px;height:26px;border:1px solid #8E9092;border-left:0;background:#DCDDDE;display:flex;align-items:center;justify-content:center"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0h10v10H0z" fill="#161616"></path></svg></button>
+      <button aria-label="Loop on" aria-pressed="true" title="Loop (Ctrl+L)" style="width:30px;height:26px;border:1px solid #173B73;border-left:0;background:#2457A6;display:flex;align-items:center;justify-content:center"><svg width="16" height="14" viewBox="0 0 16 14" fill="none" stroke="#FFFFFF" stroke-width="1.5" aria-hidden="true"><path d="M10 1l3 2.500L10 6M13 3.500H4.500a3 3 0 0 0-3 3V7M6 13l-3-2.500L6 8M3 10.500h8.500a3 3 0 0 0 3-3V7"></path></svg></button>
+    </div>
+    <div style="display:flex;height:26px;box-sizing:border-box;border:1px solid #8E9092;background:#EDEEEE;font-family:ui-monospace,monospace;align-items:center">
+      <span style="width:84px;text-align:center;font-size:15px;font-weight:600">23.4.3</span>
+      <span style="width:1px;height:16px;background:#A4A6A8"></span>
+      <span style="width:68px;text-align:center;font-size:12px;color:#3A3B3C">0:45.0</span>
+    </div>
+    <button aria-label="Follow playhead on" aria-pressed="true" title="Follow playhead" style="width:30px;height:26px;border:1px solid #173B73;background:#2457A6;display:flex;align-items:center;justify-content:center"><svg width="16" height="12" viewBox="0 0 16 12" fill="none" stroke="#FFFFFF" stroke-width="1.5" aria-hidden="true"><path d="M3 0v12M6 6h8M11 3l3 3-3 3"></path></svg></button>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <div style="display:flex">
+      <button style="height:24px;padding:0 8px;border:1px solid #8E9092;background:#DCDDDE;display:flex;align-items:center;gap:6px"><span style="color:#3A3B3C">Grid</span>Adaptive<svg width="8" height="6" viewBox="0 0 8 6" aria-hidden="true"><path d="M1 1h6L4 5z" fill="#161616"></path></svg></button>
+      <button aria-pressed="true" style="height:24px;padding:0 10px;border:1px solid #173B73;border-left:0;background:#2457A6;color:#FFFFFF">Snap</button>
+    </div>
+    <button style="height:24px;padding:0 10px;border:1px solid #8E9092;background:#DCDDDE">Import audio</button>
+    <button style="height:24px;padding:0 10px;border:1px solid #8E9092;background:#DCDDDE">Export WAV</button>
+    <button aria-label="Keyboard shortcuts" title="Shortcuts" style="width:24px;height:24px;border:1px solid #8E9092;background:#DCDDDE;font-weight:600">?</button>
+  </div>
+</div>
+
+<!-- song map 28 -->
+<div aria-label="Song map" style="height:28px;flex:none;box-sizing:border-box;border-bottom:1px solid #7E8082;background:#9FA1A3;position:relative">
+  <div style="position:absolute;left:0;top:0;width:1230px;height:27px;box-sizing:border-box;background:#C4C6C7;border:1px solid #2B2C2D"></div>
+  <sc-for list="{{mini}}" as="m" hint-placeholder-count="30"><div style="position:absolute;left:{{m.x}}px;top:{{m.y}}px;width:{{m.w}}px;height:2px;background:{{m.c}}"></div></sc-for>
+  <div style="position:absolute;left:685px;top:0;width:2px;height:27px;background:#A3152A"></div>
+</div>
+
+<!-- middle 654 -->
+<div style="height:654px;flex:none;display:flex">
+
+  <!-- browser 208 -->
+  <div style="width:208px;flex:none;box-sizing:border-box;border-right:1px solid #7E8082;background:#D3D4D5;display:flex;flex-direction:column">
+    <div style="height:30px;flex:none;box-sizing:border-box;border-bottom:1px solid #A4A6A8;padding:0 2px 0 10px;display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600;font-size:12px">Project audio</span><button aria-label="Import audio files" title="Import audio" style="width:26px;height:24px;border:0;background:transparent;display:flex;align-items:center;justify-content:center"><svg width="12" height="12" viewBox="0 0 12 12" stroke="#161616" stroke-width="1.5" aria-hidden="true"><path d="M6 1v10M1 6h10"></path></svg></button></div>
+    <div style="height:34px;flex:none;box-sizing:border-box;padding:5px 8px"><input type="text" aria-label="Filter files by name" placeholder="Filter by name" style="width:100%;height:24px;box-sizing:border-box;border:1px solid #8E9092;background:#EDEEEE;padding:0 6px"></div>
+    <div style="flex:1;min-height:0;display:flex;flex-direction:column">
+      <sc-for list="{{files}}" as="f" hint-placeholder-count="17"><div style="height:24px;flex:none;box-sizing:border-box;padding:0 10px;display:flex;align-items:center;gap:8px;background:{{f.bg}};color:{{f.fg}}"><svg width="12" height="10" viewBox="0 0 12 10" fill="none" stroke="{{f.fg}}" stroke-width="1.2" aria-hidden="true"><path d="M1 4v2M3.5 2v6M6 0v10M8.5 3v4M11 4v2"></path></svg><span style="flex:1;white-space:nowrap">{{f.name}}</span><span style="font:10.5px ui-monospace,monospace">{{f.len}}</span></div></sc-for>
+    </div>
+    <div style="height:96px;flex:none;box-sizing:border-box;border-top:1px solid #A4A6A8;padding:7px 10px 0;display:flex;flex-direction:column;gap:5px">
+      <div style="display:flex;align-items:center;gap:8px"><button aria-label="Preview file" title="Preview" style="width:24px;height:24px;flex:none;box-sizing:border-box;border:1px solid #8E9092;background:#DCDDDE;display:flex;align-items:center;justify-content:center"><svg width="9" height="10" viewBox="0 0 9 10" aria-hidden="true"><path d="M0 0l9 5-9 5z" fill="#161616"></path></svg></button><svg width="155" height="28" viewBox="0 0 155 28" aria-hidden="true"><path d="{{previewWave}}" fill="#3A3B3C"></path></svg></div>
+      <span style="color:#3A3B3C;font-size:10.5px">WAV, 48 kHz, stereo</span>
+      <span style="color:#3A3B3C;font-size:10.5px">19 files, 115 MB in this browser</span>
+    </div>
+  </div>
+
+  <!-- timeline 984 -->
+  <div style="width:984px;flex:none;display:flex;flex-direction:column">
+    <div style="height:30px;flex:none;box-sizing:border-box;border-bottom:1px solid #7E8082;position:relative;background:#D3D4D5;overflow:hidden">
+      <div style="position:absolute;left:384px;top:0;width:192px;height:13px;box-sizing:border-box;background:#2B2C2D;color:#FFFFFF;font-size:10.5px;line-height:13px;text-align:center">Loop 8 bars</div>
+      <svg width="984" height="29" viewBox="0 0 984 29" style="position:absolute;left:0;top:0" aria-hidden="true">
+        <path d="M384 0h4v18h-4zM572 0h4v18h-4z" fill="#2B2C2D"></path>
+        <path d="{{ticks}}" stroke="#7E8082" stroke-width="1" fill="none"></path>
+        <path d="M0 13.500H384M576 13.500H984" stroke="#A4A6A8" stroke-width="1"></path>
+        <path d="M288 1l9 5.5-9 5.500z" fill="#161616"></path>
+        <path d="M543.5 19h11L549 28z" fill="#A3152A"></path>
+      </svg>
+      <sc-for list="{{bars}}" as="b" hint-placeholder-count="20"><span style="position:absolute;left:{{b.x}}px;top:15px;font:10.5px/13px ui-monospace,monospace;color:#2B2C2D">{{b.n}}</span></sc-for>
+    </div>
+    <div style="height:580px;flex:none;position:relative;overflow:hidden;background:#B3B5B7">
+      <div style="position:absolute;left:384px;top:0;width:192px;height:580px;background:#C0C2C4"></div>
+      <svg width="984" height="580" viewBox="0 0 984 580" style="position:absolute;left:0;top:0" fill="none" aria-hidden="true">
+        <path d="{{gridMinor}}" stroke="#A7A9AB" stroke-width="1"></path>
+        <path d="{{gridMajor}}" stroke="#94969A" stroke-width="1"></path>
+        <path d="{{rowLines}}" stroke="#8A8C8E" stroke-width="1"></path>
+      </svg>
+      <sc-for list="{{clips}}" as="c" hint-placeholder-count="30"><div style="position:absolute;left:{{c.x}}px;top:{{c.y}}px;width:{{c.w}}px;height:65px;box-sizing:border-box;background:{{c.body}};box-shadow:inset 0 0 0 1px {{c.edge}};outline:{{c.outline}};z-index:{{c.z}}"><div data-fit="1" style="height:15px;box-sizing:border-box;background:{{c.head}};border:1px solid {{c.edge}};padding:0 4px;font-size:10.5px;line-height:13px;color:{{c.text}};font-weight:{{c.weight}};white-space:nowrap;cursor:grab">{{c.name}}</div><svg width="{{c.w}}" height="50" viewBox="0 0 {{c.w}} 50" style="display:block;cursor:text" aria-hidden="true"><path d="{{c.wave}}" fill="{{c.ink}}"></path><path d="{{c.fade}}" fill="none" stroke="{{c.text}}" stroke-width="1"></path><path d="{{c.handles}}" fill="#FFFFFF" stroke="#111111" stroke-width="1"></path></svg></div></sc-for>
+      <svg width="984" height="580" viewBox="0 0 984 580" style="position:absolute;left:0;top:0;z-index:5;pointer-events:none" fill="none" aria-hidden="true">
+        <path d="M288.5 0V580" stroke="#161616" stroke-width="1" stroke-dasharray="3 3"></path>
+        <path d="M549 0V580" stroke="#A3152A" stroke-width="2"></path>
+      </svg>
+      <span style="position:absolute;left:12px;top:547px;color:#2B2C2D">Drop audio here to make a new track</span>
+    </div>
+    <div style="height:44px;flex:none;box-sizing:border-box;border-top:1px solid #7E8082;position:relative;background:#BFC1C2;overflow:hidden">
+      <svg width="984" height="43" viewBox="0 0 984 43" style="position:absolute;left:0;top:0" aria-hidden="true"><path d="{{secTicks}}" stroke="#7E8082" stroke-width="1" fill="none"></path><path d="M549 0V43" stroke="#A3152A" stroke-width="2"></path></svg>
+      <sc-for list="{{secs}}" as="s" hint-placeholder-count="8"><span style="position:absolute;left:{{s.x}}px;top:26px;font:10.5px/14px ui-monospace,monospace;color:#2B2C2D">{{s.t}}</span></sc-for>
+    </div>
+  </div>
+
+  <!-- headers 248 -->
+  <div style="width:248px;flex:none;box-sizing:border-box;border-left:1px solid #7E8082;display:flex;flex-direction:column">
+    <div style="height:30px;flex:none;box-sizing:border-box;border-bottom:1px solid #7E8082;padding:0 10px;display:flex;align-items:center;justify-content:space-between;background:#D3D4D5"><span style="font-weight:600;font-size:12px">Tracks</span><button style="height:24px;padding:0 6px;border:0;background:transparent;color:#1F4C94">Clear solo</button></div>
+    <sc-for list="{{tracks}}" as="t" hint-placeholder-count="8"><div style="height:66px;flex:none;box-sizing:border-box;border-bottom:1px solid #8A8C8E;background:{{t.bg}};display:flex">
+      <div style="width:6px;flex:none;background:{{t.color}}"></div>
+      <div style="flex:1;min-width:0;padding:6px 8px 0 4px;display:flex;flex-direction:column;gap:5px">
+        <div style="height:24px;display:flex;align-items:center;gap:4px">
+          <button aria-label="Fold track" title="Fold track" style="width:18px;height:24px;border:0;background:transparent;display:flex;align-items:center;justify-content:center"><svg width="8" height="6" viewBox="0 0 8 6" aria-hidden="true"><path d="M0 0h8L4 6z" fill="#3A3B3C"></path></svg></button>
+          <span data-fit="1" style="flex:1;font-size:12px;font-weight:{{t.weight}};white-space:nowrap">{{t.name}}</span>
+          <span style="font-size:10.5px;color:#3A3B3C;white-space:nowrap">{{t.status}}</span>
+          <button aria-label="{{t.muteLabel}}" aria-pressed="{{t.muted}}" title="Mute" style="width:24px;height:24px;box-sizing:border-box;border:1px solid {{t.mb}};background:{{t.mbg}};font-weight:{{t.mw}}">M</button>
+          <button aria-label="{{t.soloLabel}}" aria-pressed="{{t.soloed}}" title="Solo" style="width:24px;height:24px;box-sizing:border-box;border:1px solid {{t.sb}};background:{{t.sbg}};color:{{t.sfg}};font-weight:{{t.sw}}">S</button>
+        </div>
+        <div style="height:24px;display:flex;align-items:center;gap:6px;padding-left:22px">
+          <div role="slider" tabindex="0" aria-label="{{t.volLabel}}" aria-valuemin="-60" aria-valuemax="6" aria-valuenow="{{t.db}}" style="flex:1;height:24px;position:relative"><span style="position:absolute;left:0;top:0;font:10.5px/14px ui-monospace,monospace">{{t.dbText}}</span><div style="position:absolute;left:0;right:0;top:16px;height:6px;box-sizing:border-box;border:1px solid #7E8082;background:#E4E5E6"></div><div style="position:absolute;left:0;top:16px;height:6px;width:{{t.vol}}%;background:#55585B"></div><div style="position:absolute;left:{{t.vol}}%;top:14px;height:10px;width:3px;background:#161616"></div></div>
+          <div role="slider" tabindex="0" aria-label="{{t.panLabel}}" aria-valuemin="-50" aria-valuemax="50" aria-valuenow="{{t.pan}}" style="width:52px;height:24px;position:relative"><span style="position:absolute;left:0;right:0;top:0;text-align:center;font:10.5px/14px ui-monospace,monospace">{{t.panText}}</span><div style="position:absolute;left:0;right:0;top:16px;height:6px;box-sizing:border-box;border:1px solid #7E8082;background:#E4E5E6"></div><div style="position:absolute;left:{{t.panL}}px;top:16px;height:6px;width:{{t.panW}}px;background:#55585B"></div><div style="position:absolute;left:{{t.panX}}px;top:14px;height:10px;width:3px;background:#161616"></div></div>
+        </div>
+      </div>
+      <svg width="20" height="65" viewBox="0 0 20 65" style="flex:none" role="img" aria-label="{{t.meterLabel}}"><path d="M0 4h7v57H0zM8 4h7v57H8z" fill="#3B3D3F"></path><path d="{{t.meter}}" fill="#6CC07A"></path><path d="{{t.peak}}" fill="#F2F2F2"></path></svg>
+    </div></sc-for>
+    <div style="height:52px;flex:none;box-sizing:border-box;padding:11px 10px 0;background:#C8C9CA"><button title="Add track (Alt+T)" style="width:100%;height:28px;box-sizing:border-box;border:1px solid #8E9092;background:#DCDDDE;display:flex;align-items:center;justify-content:center;gap:8px"><svg width="10" height="10" viewBox="0 0 10 10" stroke="#161616" stroke-width="1.5" aria-hidden="true"><path d="M5 0v10M0 5h10"></path></svg>Add track</button></div>
+    <div style="height:44px;flex:none;box-sizing:border-box;border-top:1px solid #7E8082;background:#D3D4D5;display:flex">
+      <div style="width:6px;flex:none;background:#3A3B3C"></div>
+      <div style="flex:1;padding:0 8px 0 26px;display:flex;align-items:center;gap:12px"><span style="font-size:12px;font-weight:600">Main</span><div role="slider" tabindex="0" aria-label="Main volume" aria-valuemin="-60" aria-valuemax="6" aria-valuenow="0" style="flex:1;height:24px;position:relative"><span style="position:absolute;left:0;top:0;font:10.5px/14px ui-monospace,monospace">0.0 dB</span><div style="position:absolute;left:0;right:0;top:16px;height:6px;box-sizing:border-box;border:1px solid #7E8082;background:#E4E5E6"></div><div style="position:absolute;left:0;top:16px;height:6px;width:71%;background:#55585B"></div><div style="position:absolute;left:71%;top:14px;height:10px;width:3px;background:#161616"></div></div></div>
+      <svg width="20" height="43" viewBox="0 0 20 43" style="flex:none" role="img" aria-label="Main level, peak minus 3.2 dB"><path d="M0 4h7v35H0zM8 4h7v35H8z" fill="#3B3D3F"></path><path d="M0 12h7v27H0zM8 14h7v25H8z" fill="#6CC07A"></path><path d="M0 8h7v1.500H0zM8 9h7v1.500H8z" fill="#F2F2F2"></path></svg>
+    </div>
+  </div>
+</div>
+
+<!-- clip detail 156 -->
+<div style="height:156px;flex:none;box-sizing:border-box;border-top:1px solid #55575A;display:flex;background:#D3D4D5">
+  <div style="width:208px;flex:none;box-sizing:border-box;border-right:1px solid #A4A6A8;display:flex;flex-direction:column">
+    <div style="height:26px;flex:none;background:#A08BDD;display:flex;align-items:center;padding:0 10px;font-size:12px;font-weight:600">Vox chorus 1</div>
+    <div style="padding:9px 10px 0;display:flex;flex-direction:column;gap:5px">
+      <span>Lead vocal</span>
+      <span style="color:#3A3B3C">vox_chorus_1.wav</span>
+      <span style="color:#3A3B3C">Starts 0:00.4 into the file</span>
+    </div>
+    <div style="margin-top:auto;padding:0 10px 10px;display:flex;gap:6px"><button title="Split at playhead (Ctrl+E)" style="flex:1;height:26px;border:1px solid #8E9092;background:#DCDDDE">Split</button><button title="Duplicate (Ctrl+D)" style="flex:1;height:26px;border:1px solid #8E9092;background:#DCDDDE">Duplicate</button><button title="Delete (Del)" style="flex:1;height:26px;border:1px solid #8E9092;background:#DCDDDE">Delete</button></div>
+  </div>
+  <div style="width:232px;flex:none;box-sizing:border-box;border-right:1px solid #7E8082;padding:9px 12px 0;display:grid;grid-template-columns:98px 98px;gap:7px 11px;align-content:start">
+    <sc-for list="{{fields}}" as="f" hint-placeholder-count="6"><label style="display:flex;flex-direction:column;gap:2px;color:#3A3B3C">{{f.label}}<input type="text" value="{{f.value}}" style="width:98px;height:22px;box-sizing:border-box;border:1px solid #8E9092;background:#EDEEEE;color:#161616;padding:0 6px;font:12px ui-monospace,monospace"></label></sc-for>
+  </div>
+  <div style="width:1000px;flex:none;position:relative;overflow:hidden;background:#DAD1F4">
+    <svg width="1000" height="155" viewBox="0 0 1000 155" style="position:absolute;left:0;top:0" fill="none" aria-hidden="true">
+      <path d="M0 0h1000v18H0z" fill="#C8C9CA"></path>
+      <path d="{{dBeats}}" stroke="#C5BAE6" stroke-width="1"></path>
+      <path d="{{dBars}}" stroke="#A597D0" stroke-width="1"></path>
+      <path d="M0 86.500H1000" stroke="#A597D0" stroke-width="1"></path>
+      <path d="M0 18.500H1000" stroke="#7E8082" stroke-width="1"></path>
+      <path d="{{dWave}}" fill="#3D2A75"></path>
+      <path d="{{dFade}}" stroke="#111111" stroke-width="1.5"></path>
+      <path d="{{dHandles}}" fill="#FFFFFF" stroke="#111111" stroke-width="1"></path>
+      <path d="M921.9 18V155" stroke="#A3152A" stroke-width="2"></path>
+      <path d="M916.4 9h11l-5.5 9z" fill="#A3152A"></path>
+    </svg>
+    <sc-for list="{{dNums}}" as="b" hint-placeholder-count="8"><span style="position:absolute;left:{{b.x}}px;top:2px;font:10.5px/14px ui-monospace,monospace;color:#2B2C2D">{{b.n}}</span></sc-for>
+  </div>
+</div>
+
+<!-- status 22 -->
+<div style="height:22px;flex:none;box-sizing:border-box;border-top:1px solid #7E8082;display:flex;align-items:center;justify-content:space-between;padding:0 12px;color:#2B2C2D">
+  <span>Drag a clip by its name strip to move it. Drag across the waveform to select time.</span>
+  <span>Sound on, 48 kHz</span>
+</div>
+</div></x-dc><script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>class Component extends DCLogic { renderVals() {
+  const BAR = 24, ROW = 66, LANE = '#B3B5B7', SPAN = 984;
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const mix = (a, b, k) => { const p = rgb(a), q = rgb(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * k).toString(16).padStart(2, '0')).join(''); };
+  const rnd = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const frac = x => x - Math.floor(x);
+  const hit = (t, rate) => t < 0 ? 0 : Math.min(1, t * 60) * Math.exp(-t * rate);
+
+  // Loudness of each kind of part at beat b, 0..1. seed varies one clip from the next.
+  const env = {
+    drums(b, s) {
+      const q = Math.floor(b), f = b - q, inBar = q % 4;
+      const kick = (inBar === 0 || inBar === 2) ? hit(f, 5) : 0;
+      const snare = (inBar === 1 || inBar === 3) ? 0.82 * hit(f, 7) : 0;
+      const ghost = inBar === 2 ? 0.7 * hit(f - 0.5, 7) : 0;
+      return Math.max(kick, snare, ghost, 0.24 * hit(frac(b * 2) / 2, 14));
+    },
+    hats(b) { return (Math.floor(b * 2) % 2 ? 0.55 : 0.32) * hit(frac(b * 2) / 2, 9); },
+    shaker(b) { return (Math.floor(b * 2) % 2 ? 0.62 : 0.3) * hit(frac(b * 2) / 2, 5); },
+    bass(b, s) {
+      const steps = [0, 1.5, 2, 3.5, 4, 5.5, 6, 7], x = b % 8; let i = 7; while (steps[i] > x) i--;
+      const t = x - steps[i], end = (steps[i + 1] || 8) - steps[i];
+      return Math.min(1, t * 14) * (0.8 - 0.16 * t) * (0.86 + 0.14 * rnd(i + s)) * Math.min(1, (end - t) * 12);
+    },
+    keys(b, s) { const n = Math.floor(b / 2); return 0.68 * (0.75 + 0.25 * rnd(n + s)) * hit(b - n * 2, 0.75) + 0.2 * hit(frac(b), 2); },
+    guitar(b, s) { const n = Math.floor(b * 2); return (0.3 + 0.45 * rnd(n % 8 + s)) * hit(frac(b * 2) / 2, 3.2); },
+    pad(b, s) { return 0.42 + 0.14 * Math.sin(b * 0.39 + s) + 0.07 * Math.sin(b * 1.3); },
+    vocal(b, s) {
+      const line = Math.floor(b / 4), x = b - line * 4, from = 0.15 + 0.35 * rnd(line + s), to = 2.7 + 0.75 * rnd(line * 3 + s);
+      if (x < from || x > to) return 0.012;
+      const n = Math.floor((x - from) / 0.5), f = (x - from) / 0.5 - n, last = x > to - 0.8;
+      const lift = Math.min(1, (to - x) * 4);
+      return lift * (0.3 + 0.62 * rnd(n + line * 9 + s)) * (last ? 0.82 : 0.22 + 0.78 * Math.pow(Math.sin(Math.PI * Math.min(1, f * 0.92 + 0.08)), 0.6));
+    }
+  };
+  // One closed outline: peaks left to right along the top, then back along the bottom.
+  const wave = (kind, seed, beats, w, h, y0, step, gain) => {
+    const mid = y0 + h / 2, amp = h / 2 - 2, top = [], bot = [];
+    for (let x = 1; x <= w - 1; x += step) {
+      const b = x / w * beats, a = env[kind](b, seed) * gain;
+      const i = Math.round(x / step) + seed * 1000;
+      top.push(x.toFixed(1) + ' ' + (mid - Math.max(0.4, a * amp * (0.72 + 0.28 * rnd(i)))).toFixed(1));
+      bot.push(x.toFixed(1) + ' ' + (mid + Math.max(0.4, a * amp * (0.66 + 0.3 * rnd(i + 0.5)))).toFixed(1));
+    }
+    return 'M' + top.join('L') + 'L' + bot.reverse().join('L') + 'Z';
+  };
+  // Shrinks the wave inside the fades so the drawing agrees with the curve.
+  const faded = (kind, inB, outB, beats) => { env.tmp = (b, s) => env[kind](b, s) * Math.min(1, inB ? b / inB : 1) * Math.min(1, outB ? (beats - b) / outB : 1); return 'tmp'; };
+  const fadeLine = (w, h, y0, a, z) => (a ? 'M0.5 ' + (y0 + h) + 'L' + a + ' ' + (y0 + 1) : '') + (z ? 'M' + (w - z) + ' ' + (y0 + 1) + 'L' + (w - 0.5) + ' ' + (y0 + h) : '');
+  const box = (x, y, s) => 'M' + x + ' ' + y + 'h' + s + 'v' + s + 'h-' + s + 'z';
+
+  const T = [
+    ['Drums', '#E0785C', 'S', -4.5, 0, 0.78, 0.74],
+    ['Percussion', '#DD9F48', '', -11, 18, 0, 0],
+    ['Bass', '#C6B63F', 'S', -6, 0, 0.62, 0.61],
+    ['Rhodes', '#82B35C', 'S', -9.5, -12, 0.48, 0.4],
+    ['Guitar', '#4FAE95', 'M', -12, 30, 0, 0],
+    ['Pad', '#62A5CF', 'S', -16, 0, 0.3, 0.33],
+    ['Lead vocal', '#A08BDD', 'S', -3, 0, 0.7, 0.71],
+    ['Backing vox', '#D285B4', '', -10, -20, 0, 0]
+  ];
+  // track, name, start bar (0-based), length in bars, kind, seed, fade in and out in bars
+  const C = [
+    [0, 'Hats intro', 4, 4, 'hats', 1], [0, 'Drums verse', 8, 8, 'drums', 2], [0, 'Drums chorus', 16, 8, 'drums', 3], [0, 'Drums verse', 24, 8, 'drums', 4], [0, 'Drums chorus', 32, 12, 'drums', 5],
+    [1, 'Shaker', 12, 4, 'shaker', 7], [1, 'Tambourine', 16, 8, 'hats', 8], [1, 'Shaker', 28, 4, 'shaker', 9], [1, 'Tambourine', 32, 8, 'hats', 10],
+    [2, 'Bass verse', 8, 8, 'bass', 11], [2, 'Bass chorus', 16, 8, 'bass', 12], [2, 'Bass verse', 24, 8, 'bass', 13], [2, 'Bass chorus', 32, 14, 'bass', 14],
+    [3, 'Rhodes intro', 0, 8, 'keys', 15], [3, 'Rhodes verse', 8, 8, 'keys', 16], [3, 'Rhodes chorus', 16, 8, 'keys', 17], [3, 'Rhodes break', 26, 6, 'keys', 18], [3, 'Rhodes chorus', 32, 12, 'keys', 19],
+    [4, 'Guitar pickup', 12, 4, 'guitar', 20], [4, 'Guitar chorus', 16, 8, 'guitar', 21], [4, 'Guitar chorus', 30, 10, 'guitar', 22],
+    [5, 'Pad swell', 0, 12, 'pad', 23, 3, 1.5], [5, 'Pad chorus', 16, 9, 'pad', 24, 0, 1], [5, 'Pad outro', 31, 17, 'pad', 25, 2, 4],
+    [6, 'Vox verse 1', 8.75, 6.75, 'vocal', 26], [6, 'Vox chorus 1', 15.5, 8, 'vocal', 27, 0.25, 0.75], [6, 'Vox verse 2', 24.5, 7, 'vocal', 28], [6, 'Vox chorus 2', 32, 8, 'vocal', 29],
+    [7, 'Oohs low', 16, 3, 'vocal', 30], [7, 'Oohs high', 20, 3, 'vocal', 31], [7, 'Oohs low', 32, 3, 'vocal', 32], [7, 'Harmony', 36, 4, 'vocal', 33]
+  ];
+  const clips = C.map(([t, name, at, len, kind, seed, fi = 0, fo = 0]) => {
+    const hue = T[t][1], quiet = T[t][2] === 'S' ? 0 : 0.6, sel = name === 'Vox chorus 1', w = len * BAR, a = fi * BAR, z = fo * BAR;
+    return {
+      name, x: at * BAR, y: t * ROW, w, z: sel ? 3 : 1, weight: sel ? 700 : 400, text: quiet ? '#2B2C2D' : '#161616',
+      head: mix(hue, LANE, quiet), body: mix(mix(hue, '#FFFFFF', 0.62), LANE, quiet), edge: mix(mix(hue, '#000000', 0.55), LANE, quiet), ink: mix(mix(hue, '#000000', 0.62), LANE, quiet),
+      outline: sel ? '2px solid #111111' : 'none',
+      wave: wave(faded(kind, fi * 4, fo * 4, len * 4), seed, len * 4, w, 50, 0, 0.5, 1),
+      fade: fadeLine(w, 49, 0, a, z), handles: sel ? box(a - 2, 1.5, 6) + box(w - z - 4, 1.5, 6) : ''
+    };
+  });
+  const tracks = T.map(([name, color, mode, db, pan, l, r]) => {
+    const vol = Math.round(Math.pow(10, db / 40) * 71), on = mode === 'S', muted = mode === 'M', px = Math.round(25 + pan / 50 * 24);
+    const bar = (x, v) => 'M' + x + ' ' + (61 - v * 57).toFixed(1) + 'h7V61h-7z', pk = (x, v) => 'M' + x + ' ' + (61 - Math.min(0.97, v + 0.1) * 57).toFixed(1) + 'h7v1.5h-7z';
+    return {
+      name, color: mix(color, LANE, on ? 0 : 0.6), bg: name === 'Lead vocal' ? '#E2E3E4' : '#C8C9CA', weight: name === 'Lead vocal' ? 700 : 500, status: muted ? 'Muted' : on ? '' : 'Silent',
+      muted: String(muted), soloed: String(on), muteLabel: 'Mute ' + name, soloLabel: 'Solo ' + name, volLabel: name + ' volume', panLabel: name + ' pan', meterLabel: name + ' level',
+      mb: muted ? '#161616' : '#8E9092', mbg: muted ? '#E9A820' : '#DCDDDE', mw: muted ? 700 : 400,
+      sb: on ? '#173B73' : '#8E9092', sbg: on ? '#2457A6' : '#DCDDDE', sfg: on ? '#FFFFFF' : '#161616', sw: on ? 700 : 400,
+      db, vol, dbText: (db < 0 ? '\u2212' : '') + Math.abs(db).toFixed(1) + ' dB',
+      pan, panX: px - 1, panL: Math.min(25, px), panW: Math.abs(px - 25), panText: pan === 0 ? 'C' : Math.abs(pan) + (pan < 0 ? 'L' : 'R'),
+      meter: on ? bar(0, l) + bar(8, r) : '', peak: on ? pk(0, l) + pk(8, r) : ''
+    };
+  });
+  const mini = C.map(([t, , at, len]) => ({ x: at * 30, y: 2 + t * 3, w: len * 30 - 1, c: mix(T[t][1], '#000000', 0.5) }));
+
+  const lines = (n, step, h, skip) => { let d = ''; for (let i = 1; i <= n; i++) if (!skip || i % skip) d += 'M' + (i * step + 0.5) + ' 0V' + h; return d; };
+  let rowLines = ''; for (let i = 1; i <= 8; i++) rowLines += 'M0 ' + (i * ROW - 0.5) + 'H' + SPAN;
+  let ticks = ''; for (let i = 0; i <= 41; i++) ticks += 'M' + (i * BAR + 0.5) + ' ' + (i % 2 ? 24 : 14) + 'V29';
+  const bars = []; for (let i = 0; i < 41; i += 2) bars.push({ x: i * BAR + 3, n: i + 1 });
+  const secs = []; let secTicks = ''; for (let s = 0; s <= 80; s += 10) { const x = s * 12.2; secTicks += 'M' + (Math.floor(x) + 0.5) + ' 28V43'; if (s < 80) secs.push({ x: x + 4, t: Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') }); }
+
+  const len = [['bass_chorus', '0:27.5'], ['bass_verse', '0:15.7'], ['drums_chorus', '0:23.6'], ['drums_verse', '0:15.7'], ['guitar_chorus', '0:19.7'], ['guitar_pickup', '0:07.9'], ['harmony', '0:07.9'], ['hats_intro', '0:07.9'], ['oohs_high', '0:05.9'], ['oohs_low', '0:05.9'], ['pad_long', '0:35.4'], ['rhodes_chorus', '0:23.6'], ['rhodes_intro', '0:15.7'], ['shaker', '0:07.9'], ['tambourine', '0:15.7'], ['vox_chorus_1', '0:17.2'], ['vox_chorus_2', '0:16.8'], ['vox_verse_1', '0:14.1'], ['vox_verse_2', '0:14.6']];
+  const files = len.map(([name, l]) => ({ name, len: l, bg: name === 'vox_chorus_1' ? '#3A3B3C' : '#D3D4D5', fg: name === 'vox_chorus_1' ? '#FFFFFF' : '#161616' }));
+
+  // Clip detail: 8 bars across 1000 px, starting at 16.3.1, so the first bar line is half a bar in.
+  let dBeats = '', dBars = ''; const dNums = [];
+  for (let i = 1; i < 32; i++) { const x = i * 31.25; if ((i - 2) % 4) dBeats += 'M' + x + ' 18V155'; else { dBars += 'M' + x + ' 4V155'; dNums.push({ x: x + 4, n: 17 + (i - 2) / 4 }); } }
+  const fields = [['Start', '16.3.1'], ['End', '24.3.1'], ['Length', '8.0.0'], ['Gain', '\u22121.5 dB'], ['Fade in', '0.49 s'], ['Fade out', '1.48 s']].map(([label, value]) => ({ label, value }));
+
+  return {
+    clips, tracks, mini, bars, secs, secTicks, ticks, rowLines, files, fields, dBeats, dBars, dNums,
+    gridMinor: lines(40, BAR, 580, 4), gridMajor: lines(10, BAR * 4, 580),
+    previewWave: wave('vocal', 27, 34, 155, 28, 0, 0.5, 1),
+    dWave: wave(faded('vocal', 1, 3, 32), 27, 32, 1000, 136, 19, 0.5, 1),
+    dFade: fadeLine(1000, 135, 19, 31.25, 93.75), dHandles: box(27.25, 20.5, 8) + box(902.25, 20.5, 8)
+  };
+} }</script></body></html>
