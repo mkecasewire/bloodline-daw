@@ -133,3 +133,25 @@ test "Live group, return and Main plugins run on their own strips" {
     copy.load(std.bytes.of_str(m.song.save()))?
     assert copy.project() == project
 }
+
+test "automation of a VST3 plugin is kept by the plugin's own numbers, also without the plugin" {
+    let setting: fn(str, str, str) -> str = { name, number, id => "<PluginFloatParameter><ParameterName Value=\"$name\"/><ParameterId Value=\"$number\"/><ParameterValue><Manual Value=\"0.5\"/><AutomationTarget Id=\"$id\"/></ParameterValue></PluginFloatParameter>" }
+    let list = "<ParameterList>${setting("Mix", "5", "61")}${setting("Tone", "-2", "62")}${setting("", "-1", "63")}${setting("Size", "7", "64")}</ParameterList>"
+    let curves = "${curve("61", [("0", "0"), ("4", "0.5"), ("4", "2")])}${curve("62", [("0", "0"), ("4", "1")])}${curve("63", [("0", "0"), ("4", "1")])}${curve("64", [("0", "0.5")])}"
+    for (device, missing) in [(rude_device(true, 2), false), (rude_device(true, 2), true), (old_rude(), false)] {
+        let m = if missing { Model.new(1440.0, 900.0) } else { with_companion() }
+        let xml = "<Ableton><LiveSet><Tracks>${live_strip("MidiTrack", 3, -1, "Keys", [], curves, "", device.replace("<PluginDesc>", "$list<PluginDesc>"))}</Tracks></LiveSet></Ableton>"
+        assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
+        let t = m.song.project().tracks[0].clone()
+        let .Some(info) = m.live else { assert false; return }
+        if device.contains("VstPluginInfo") {
+            assert t.lanes.is_empty() && says(info.report.left_out, "Automation of 2 settings of Rude (VST2)")
+            continue
+        }
+        assert [(l.target, l.param, l.name.clone()) for l in t.lanes] == [(t.effects[0].id, 5, "Mix"), (t.effects[0].id, 4294967294, "Tone")]
+        assert steps(t.lanes[0].points) == "0.0:0.0 4.0:0.5 4.0:1.0"
+        let copy = session.Session.new()
+        copy.load(std.bytes.of_str(m.song.save()))?
+        assert copy.project() == m.song.project()
+    }
+}

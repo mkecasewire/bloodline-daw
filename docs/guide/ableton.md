@@ -28,11 +28,16 @@ project first, so that one folder is enough.
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | The MIDI effect Scale | The same, in front of the instrument |
-| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
-| The sidechain of Compressor | The same, listening to the same track |
+| Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
+| The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
+| Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
+| Automation of VST3 plugins | The same, also while the plugin is not there |
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
-| Envelopes inside audio clips for gain, and for a pitch that stays the same | Part of the clip, or of the automation of the track |
+| Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
+| Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
+| Pitch bend and modulation inside note clips | The same, under the notes |
+| The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
 
@@ -75,7 +80,8 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
-- Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
-  moving gain on a track with effects.
+- Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
+- Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
+- Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
 - Sends from one return to another.
 - Notes and clips that are switched off.

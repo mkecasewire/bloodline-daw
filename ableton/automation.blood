@@ -15,8 +15,9 @@ pub struct Point { pub time: f64, pub value: f64 }
 /// A curve inside a clip. `target` is `volume`, `pan`, `send 1` and so on for the track's mixer; `clip volume`,
 /// `clip transposition`, `clip grain size`, `clip flux` and `clip offset` for the clip; `controller 0` and so on for MIDI,
 /// in Live's own numbering; and empty for anything else, or if it is not clear when or how the envelope works. A `relative` curve changes the setting instead of replacing it.
+/// `own` is where it runs if it is not linked to the clip: at the place of the clip, but with a start and a loop of its own.
 @derive(Eq)
-pub struct Envelope { pub target: str, pub relative: bool, pub points: Vec<Point> }
+pub struct Envelope { pub target: str, pub relative: bool, pub points: Vec<Point>, pub own: Option<Place> = .None }
 
 /// Whether its value ever changes.
 pub fn Envelope.moves(e: Envelope) -> bool { e.points.view_of().any({ p => p.value != e.points[0].value }) }
@@ -207,21 +208,34 @@ pub fn Reader.target(r: Reader, mut found: Vec<Target>, node: u32, name: str) {
     }
 }
 
+// The loop of an envelope that is not linked to its clip, written like the loop of a clip.
+pub fn Reader.own_place(r: Reader, slot: u32, clip: Place) -> Option<Place> {
+    let node = r.doc.child(slot, "Loop")
+    if node == 0 { return .None }
+    let from = std.f64.clamp(r.doc.num(node, "LoopStart")?, -FAR, FAR)
+    let to = std.f64.clamp(r.doc.num(node, "LoopEnd")?, -FAR, FAR)
+    let ahead = std.f64.clamp(r.doc.num(node, "StartRelative") ?? 0.0, -FAR, FAR)
+    .Some(Place { offset: from + ahead, loop_on: r.doc.on(node, "LoopOn") && to > from, loop_start: from, loop_end: to, ..clip })
+}
+
 // The envelopes of a clip that hold any point.
 pub fn Reader.envelopes(mut r: Reader, clip: u32, place: Place, targets: Vec<Target>) -> Vec<Envelope> {
     let made: Vec<Envelope> = []
     for e in r.doc.all(r.doc.find(clip, "Envelopes/Envelopes"), "ClipEnvelope") {
-        let points = r.points(e, std.f64.min(place.offset, place.loop_start))
+        // Unlinked from the clip, it runs in a loop of its own.
+        let slot = r.doc.find(e, "LoopSlot/Value")
+        let unlinked = slot != 0 && r.doc.first(slot) != 0
+        let own: Option<Place> = if unlinked { r.own_place(slot, place) } else { .None }
+        let runs = own ?? place
+        let points = r.points(e, std.f64.min(runs.offset, runs.loop_start))
         if points.is_empty() { continue }
         let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
-        let envelope = Envelope { target: "", relative: false, points }
+        let envelope = Envelope { target: "", relative: false, points, own }
         if targets.find_index({ t => t.id == id }) is .Some(i) {
             envelope.target = targets[i].name.clone()
             envelope.relative = targets[i].relative
         }
-        // Unlinked from the clip, it runs in a loop of its own.
-        let own = r.doc.find(e, "LoopSlot/Value")
-        if own != 0 && r.doc.first(own) != 0 { envelope.target = "" }
+        if unlinked && own.is_none() { envelope.target = "" }
         made.push(move envelope)
     }
     made
