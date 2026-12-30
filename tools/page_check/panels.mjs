@@ -56,6 +56,7 @@ export const PANELS = [
   { name: 'notes from', open: [notes, 'Add a layer', { press: 'Escape' }, 'Notes from…'], after: [undo] },
   panel('missing plugins', 'Missing plugins…'),
   panel('finish for release', 'Finish for release…'),
+  panel('find clashes', 'Find clashes…'),
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),

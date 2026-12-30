@@ -1,0 +1,307 @@
+/// "Find clashes…": shows pairs of tracks competing in the same frequency band, lets you listen to just the two,
+/// and offers one-undo-step fixes with before/after re-measurement.
+namespace app
+
+/// Commands handled by the Find clashes dialog.
+@derive(Copy)
+pub enum ClashAction {
+    Open
+    Again
+    Stop
+    Listen { index: u64 }
+    EqCut { index: u64 }
+    DuckerOrDyn { index: u64 }
+    PanOrOctave { index: u64 }
+}
+
+/// Raw JSON row emitted by `advice_clashes`.
+@derive(std.Json)
+pub struct ClashRow {
+    pub a: u32
+    pub b: u32
+    pub low: u32
+    pub high: u32
+    pub at: f64
+    pub len: f64
+    pub score: f32
+    pub pan: f32
+}
+
+/// One filtered clash item displayed to the user.
+pub struct ClashItem {
+    pub a: u32
+    pub b: u32
+    pub low_hz: u32
+    pub high_hz: u32
+    pub at_s: f64
+    pub len_s: f64
+    pub score: f32
+    pub pan_gap: f32
+    pub text: str
+}
+
+/// State of the Find clashes dialog.
+pub struct Clashes {
+    pub open: bool = false
+    pub running: bool = false
+    pub status: str = ""
+    pub items: Vec<ClashItem> = []
+    /// Previous `(a, b, score)` recorded when a fix button is pressed, for before/after feedback.
+    pub before_scores: Vec<(u32, u32, f32)> = []
+    pub feedback: str = ""
+}
+
+priv const MAX_CLASH_ITEMS: u64 = 5
+
+/// Formats a clash in plain English: "Bass and Kick, 50 to 90 Hz, in the chorus".
+pub fn format_clash(p: session.Project, bpm: session.Tempo, a: u32, b: u32, low_hz: u32, high_hz: u32, at_s: f64) -> str {
+    let na = if p.tracks.find({ t => t.id == a }) is .Some(t) { t.name.clone() } else { "Track $a" }
+    let nb = if p.tracks.find({ t => t.id == b }) is .Some(t) { t.name.clone() } else { "Track $b" }
+    let beat = session.seconds_to_beats(std.f64.max(0.0, at_s), bpm)
+    let where_text = section_at_beat(p, beat)
+    let place = if !where_text.is_empty() { "in $where_text" } else { "at ${clock_text(std.f64.max(0.0, at_s), 0)}" }
+    "$na and $nb, $low_hz to $high_hz Hz, $place"
+}
+
+priv fn section_at_beat(p: session.Project, beat: f64) -> str {
+    let best = ""
+    let best_beat = -1.0
+    for m in p.markers {
+        if m.beat <= beat && m.beat > best_beat && !m.name.is_empty() {
+            best = m.name.clone()
+            best_beat = m.beat
+        }
+    }
+    best
+}
+
+/// True when two tracks are intentional layers/backing voices (same parent group with shared notes,
+/// or at least 70% matching note pitches at the same beat positions).
+pub fn same_notes_pair(s: session.Session, a: u32, b: u32) -> bool {
+    let p = s.project()
+    let na: Vec<(i64, i32)> = []
+    let nb: Vec<(i64, i32)> = []
+    for c in p.clips {
+        if !s.holds_notes(c) { continue }
+        if c.track == a {
+            for n in s.placed_notes(c) {
+                if !n.mute { na.push((std.f64.round(n.start * 16.0).to_i64(), n.pitch)) }
+            }
+        } else if c.track == b {
+            for n in s.placed_notes(c) {
+                if !n.mute { nb.push((std.f64.round(n.start * 16.0).to_i64(), n.pitch)) }
+            }
+        }
+    }
+    if na.is_empty() || nb.is_empty() { return false }
+    let smaller = std.num.min(na.len(), nb.len())
+    let matches: u64 = 0
+    for x in na {
+        if nb.contains(x) { matches += 1 }
+    }
+    matches * 10 >= smaller * 7
+}
+
+priv fn pair_has_notes(s: session.Session, track: u32) -> bool {
+    for c in s.project().clips {
+        if c.track == track && s.holds_notes(c) { return true }
+    }
+    false
+}
+
+/// Dispatches a Find clashes panel action.
+pub fn on_clashes(mut m: Model, action: ClashAction) {
+    m.menu = .Clashes
+    m.clashes.open = true
+    match action {
+        .Open if !m.clashes.items.is_empty() || m.clashes.running => ()
+        .Open | .Again => {
+            m.clashes.running = true
+            m.clashes.status = "Listening to tracks in the background…"
+            m.check.running = true
+            m.check.revision = m.song.revision()
+            m.ask(130, 0.0)
+        }
+        .Stop => {
+            if m.clashes.running { m.ask(131, 0.0) }
+            m.clashes.running = false
+            m.check.running = false
+            m.clashes.status = "Stopped."
+        }
+        .Listen { index } => listen_clash_pair(mut m, index)
+        .EqCut { index } => apply_eq_cut(mut m, index)
+        .DuckerOrDyn { index } => apply_ducker_or_dyn(mut m, index)
+        .PanOrOctave { index } => apply_pan_or_octave(mut m, index)
+    }
+    m.stale = true
+}
+
+priv fn listen_clash_pair(mut m: Model, index: u64) {
+    if index >= m.clashes.items.len() { return }
+    let item = m.clashes.items[index]
+    let rows = [(t.id, t.solo) for t in m.song.project().tracks if t.kind == session.TRACK]
+    m.song.begin()
+    for (tid, solo) in rows {
+        let want = tid == item.a || tid == item.b
+        if solo != want { let _ = m.song.set_track_solo(tid, want) }
+    }
+    m.song.commit()
+    m.clashes.status = "Soloing both tracks to listen."
+}
+
+priv fn remember_and_recheck(mut m: Model, item: ClashItem, label: str) {
+    let found = false
+    for i in 0..m.clashes.before_scores.len() {
+        if m.clashes.before_scores[i].0 == item.a && m.clashes.before_scores[i].1 == item.b {
+            m.clashes.before_scores[i] = (item.a, item.b, item.score)
+            found = true
+        }
+    }
+    if !found { m.clashes.before_scores.push((item.a, item.b, item.score)) }
+    m.clashes.feedback = "Applied $label. Measuring again…"
+    m.clashes.running = true
+    m.check.running = true
+    m.check.revision = m.song.revision()
+    m.ask(130, 0.0)
+}
+
+priv fn apply_eq_cut(mut m: Model, index: u64) {
+    if index >= m.clashes.items.len() { return }
+    let item = m.clashes.items[index].clone()
+    let target = item.b
+    let at = if m.song.track(target) is .Some(t) { t.effects.len() } else { 0 }
+    let mid = std.f64.clamp((item.low_hz.to_f64() + item.high_hz.to_f64()) * 0.5, 20.0, 20000.0)
+    m.song.begin()
+    if m.song.add_effect(target, catalog.EQUALISER, at) is .Some(dev) {
+        let base = catalog.BAND_PARAMS
+        let _ = m.song.set_device_param(dev, (base + catalog.BAND_ON).to_u32(), 1.0)
+        let _ = m.song.set_device_param(dev, (base + catalog.BAND_SHAPE).to_u32(), 1.0)
+        let _ = m.song.set_device_param(dev, (base + catalog.BAND_FREQ).to_u32(), mid)
+        let _ = m.song.set_device_param(dev, (base + catalog.BAND_GAIN).to_u32(), -3.5)
+        let _ = m.song.set_device_param(dev, (base + catalog.BAND_Q).to_u32(), 1.4)
+    }
+    m.song.commit()
+    remember_and_recheck(mut m, item, "EQ cut")
+}
+
+priv fn apply_ducker_or_dyn(mut m: Model, index: u64) {
+    if index >= m.clashes.items.len() { return }
+    let item = m.clashes.items[index].clone()
+    let target = item.b
+    let at = if m.song.track(target) is .Some(t) { t.effects.len() } else { 0 }
+    let is_low = item.low_hz < 150
+    let kind = if is_low { catalog.DUCKER } else { catalog.DYNAMIC_EQ }
+    m.song.begin()
+    let _ = m.song.add_effect(target, kind, at)
+    m.song.commit()
+    remember_and_recheck(mut m, item, if is_low { "Ducker" } else { "Dynamic EQ" })
+}
+
+priv fn apply_pan_or_octave(mut m: Model, index: u64) {
+    if index >= m.clashes.items.len() { return }
+    let item = m.clashes.items[index].clone()
+    let is_low = item.low_hz < 150
+    m.song.begin()
+    if !is_low && pair_has_notes(m.song, item.b) {
+        let clips = [c.id for c in m.song.project().clips if c.track == item.b && m.song.holds_notes(c)]
+        for cid in clips {
+            if m.song.clip_notes(cid) is .Some(xs) {
+                let shifted: Vec<notes.Note> = [notes.Note { pitch: std.num.min(127, n.pitch + 12), ..n } for n in xs]
+                let _ = m.song.set_clip_notes(cid, shifted)
+            }
+        }
+        m.song.commit()
+        remember_and_recheck(mut m, item, "octave lift")
+        return
+    }
+    let pa = if m.song.track(item.a) is .Some(t) { t.pan } else { 0.0 }
+    let pb = if m.song.track(item.b) is .Some(t) { t.pan } else { 0.0 }
+    let _ = m.song.set_track_pan(item.a, std.f64.clamp(pa - 0.35, -1.0, 1.0))
+    let _ = m.song.set_track_pan(item.b, std.f64.clamp(pb + 0.35, -1.0, 1.0))
+    m.song.commit()
+    remember_and_recheck(mut m, item, "stereo separation")
+}
+
+/// Parses clash JSON from `advice_clashes`, filters out same-note layers, and compares against previous scores.
+pub fn Clashes.receive(mut state: Clashes, s: session.Session, bpm: session.Tempo, data: [u8]) -> bool {
+    if data.len() > 4 * 1024 * 1024 { return false }
+    let rows = std.json.decode_bytes<Vec<ClashRow>>(data) catch { std.json.Bad { .. } => return false }
+    let items: Vec<ClashItem> = []
+    let p = s.project()
+    for r in rows {
+        if !r.at.is_finite() || !r.len.is_finite() || !r.score.is_finite() || !r.pan.is_finite() { return false }
+        if r.a == r.b || r.high < r.low || r.at < 0.0 || r.len < 0.0 { continue }
+        if same_notes_pair(s, r.a, r.b) { continue }
+        let text = format_clash(p, bpm, r.a, r.b, r.low, r.high, r.at)
+        items.push(ClashItem { a: r.a, b: r.b, low_hz: r.low, high_hz: r.high, at_s: r.at, len_s: r.len, score: r.score, pan_gap: r.pan, text })
+        if items.len() >= MAX_CLASH_ITEMS { break }
+    }
+    if !state.before_scores.is_empty() {
+        let msgs: Vec<str> = []
+        for (a, b, old_score) in state.before_scores {
+            let new_score: f32 = 0.0
+            for it in items {
+                if it.a == a && it.b == b { new_score = it.score }
+            }
+            let drop = old_score - new_score
+            if drop > 0.5 { msgs.push("Improved: clash dropped by ${short_number(drop.to_f64(), 1)}.") }
+            else { msgs.push("Little change — try another option.") }
+        }
+        state.feedback = std.text.join(msgs, " ")
+        state.before_scores = []
+    }
+    state.items = move items
+    state.running = false
+    state.status = if state.items.is_empty() { "No track clashes found." } else { "Showing the worst ${state.items.len()} ${if state.items.len() == 1 { "clash" } else { "clashes" }}." }
+    true
+}
+
+/// Receives clash JSON from `web/advice-worker.js` without trapping.
+@export("app_clashes")
+pub fn app_clashes(handle: u64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let bpm = s.model.bpm().to_owned()
+    if !s.model.clashes.receive(s.model.song, bpm, data) { return false }
+    s.model.stale = true
+    true
+}
+
+/// Draws the Find clashes dialog.
+pub fn clashes_panel(mut v: ui.View<Msg>, m: Model) {
+    let st = m.clashes
+    let count = st.items.len()
+    let w = std.f64.clamp(m.w - 24.0, 480.0, 680.0)
+    let h = 132.0 + count.to_f64() * 64.0
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("clashes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "heading", "Find clashes", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let msg = if !st.feedback.is_empty() { st.feedback.clone() }
+                else if !st.status.is_empty() { st.status.clone() }
+                else { "Click Check again to listen for tracks competing in the same band." }
+            whole_line(mut v, "status", msg, 11.0, 0, DIM_TEXT)
+            for i in 0..count { v.col_ix(i, ui.Box { h: px(58.0) }) { mut v =>
+                let item = st.items[i]
+                let third = if item.low_hz >= 150 && pair_has_notes(m.song, item.b) { "Up an octave" } else { "Pan apart" }
+                let second = if item.low_hz < 150 { "Ducker" } else { "Dynamic EQ" }
+                v.col("item", ui.Box { h: px(58.0), gap: 4.0 }) { mut v =>
+                    block(mut v, 0.0, 0.0, w - 28.0, 1.0, rgb(SOFT_RULE))
+                    whole_line(mut v, "desc", item.text, 12.0, ui.FACE_SEMIBOLD, TEXT)
+                    v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                        button(mut v, "listen", "Listen", .Plain, 68.0, 24.0, false, Msg.Clashes { action: .Listen { index: i } })
+                        button(mut v, "eq", "EQ cut", .Plain, 76.0, 24.0, false, Msg.Clashes { action: .EqCut { index: i } })
+                        button(mut v, "dyn", second, .Plain, 92.0, 24.0, false, Msg.Clashes { action: .DuckerOrDyn { index: i } })
+                        button(mut v, "sep", third, .Plain, 96.0, 24.0, false, Msg.Clashes { action: .PanOrOctave { index: i } })
+                    }
+                }
+            } }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if st.running { button(mut v, "stop", "Stop", .On, 80.0, 26.0, false, Msg.Clashes { action: .Stop }) }
+                else { button(mut v, "again", "Check again", .On, 100.0, 26.0, false, Msg.Clashes { action: .Again }) }
+                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

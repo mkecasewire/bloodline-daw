@@ -587,6 +587,14 @@ red bar marks where both are loud, and the text names the frequencies. Turn one 
 gets lost in mono. A red sign at the bottom stays until you click it. Exports and recordings always have the whole mix,
 and another song starts in stereo.
 
+## Find clashes
+
+Choose **Finish and share › Find clashes…** in the project menu. Bloodline listens to all tracks in the background and
+lists up to five pairs competing in the same frequency band (ignoring layers and backing voices with the same notes).
+
+For each clash, press **Listen** to solo just the two tracks, or try one-undo-step fixes: **EQ cut**, **Ducker** /
+**Dynamic EQ**, and **Pan apart** / **Up an octave**. After each change, Bloodline measures again and reports whether it helped.
+
 ## Check the mix
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
