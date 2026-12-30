@@ -24,6 +24,7 @@ project first, so that one folder is enough.
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same, with straight lines instead of curves |
 
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is

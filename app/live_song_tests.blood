@@ -136,3 +136,16 @@ test "instruments, effects and their automation land on their tracks" {
     assert t[0].lanes.len() == 1 && t[0].lanes[0].target == t[0].effects[0].id && t[0].lanes[0].points.len() == 2
     assert says(report.left_out, "The plugin Pro-Q 3, on Hats.")
 }
+
+priv fn listens(to: str) -> str {
+    "<Compressor2><SideChain><OnOff>${val("Manual", "true")}</OnOff><RoutedInput><Routable>${val("Target", "AudioIn/Track.$to/PreFxOut")}</Routable></RoutedInput></SideChain></Compressor2>"
+}
+
+test "a compressor listens to the track it names" {
+    let bass = live_strip("MidiTrack", 3, -1, "Bass", [], "", "", "${listens("4")}${listens("99")}")
+    let (s, report) = imported(set_from("$bass${live_strip("MidiTrack", 4, -1, "Kick", [], "", "", "")}"))?
+    let t = s.project().tracks.clone()
+    let heard = [d.clone() for d in t[0].effects if d.key != 0]
+    assert heard.len() == 1 && heard[0].key == t[1].id && heard[0].key_before
+    assert says(report.left_out, "The track that 1 compressor should listen to.")
+}

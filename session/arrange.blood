@@ -2,7 +2,7 @@
 namespace session
 
 /// A song made elsewhere. Ids only say what belongs together: clips name their track, tracks their group, sends their
-/// return, and lanes their device or send. The song gives everything new ids.
+/// return, lanes their device or send, and compressors the track they follow. The song gives everything new ids.
 pub struct Arrangement {
     pub name: str = ""
     pub bpm: f64 = DEFAULT_BPM
@@ -29,7 +29,7 @@ pub fn new_device(id: u32, kind: u32) -> Device {
 /// Replaces the song as one edit, with everything in it and the rows of the clip launcher; the samples stay.
 /// Values out of range are clamped and clips are cut to their sample. Left out are clips without a complete sample or
 /// a known track, and what a later clip on the same track covers; groups that are not above their members, sends to
-/// anything but a return, and lanes without a control. False, changing nothing, beyond the project's limits, for an
+/// anything but a return, lanes without a control, and what an effect follows if that is unknown or goes in a circle. False, changing nothing, beyond the project's limits, for an
 /// invalid device, note, tempo or pitch of a clip, and during a take.
 pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS { return false }
@@ -49,6 +49,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
     keep_known(mut main)
     renew_parts(mut s.p, mut main)
     s.p.main_effects = main.effects.clone()
+    place_keys(mut s.p, old)
     s.p.main_lanes = fitted_lanes(s.p, 0, main.lanes)
 
     let kept: Vec<Clip> = []
@@ -117,10 +118,41 @@ priv fn place_tracks(mut p: Project, tracks: Vec<Track>) {
             gain: finite(t.gain, 0.0, MAX_GAIN), pan: finite(t.pan, -1.0, 1.0), kind
             group: if inside { renamed(rows, t.group) } else { 0 }, solo: t.solo && kind != RETURN, sends, ..t
         }
+        made.frozen = .None
         keep_known(mut made)
         renew_parts(mut p, mut made)
         p.tracks.push(move made)
         p.tracks[i].lanes = fitted_lanes(p, p.tracks[i].id, p.tracks[i].lanes)
+    }
+}
+
+// Gives the effects the new ids of the tracks they follow, one by one, so that only those that close a circle are lost.
+priv fn place_keys(mut p: Project, old: [u32]) {
+    let wanted: Vec<(u64, u64, u32, bool)> = []
+    for i in 0..p.tracks.len() + 1 {
+        let main = i == p.tracks.len()
+        let n = if main { p.main_effects.len() } else { p.tracks[i].effects.len() }
+        for k in 0..n {
+            let d = if main { p.main_effects[k].clone() } else { p.tracks[i].effects[k].clone() }
+            if d.key == 0 { continue }
+            if old.find_index({ id => id == d.key }) is .Some(row) { wanted.push((i, k, p.tracks[row].id, d.key_before)) }
+            set_key(mut p, i, k, 0, false)
+        }
+    }
+    for (i, k, key, before) in wanted {
+        set_key(mut p, i, k, key, before)
+        if !keys_fit(p) { set_key(mut p, i, k, 0, false) }
+    }
+}
+
+// `row` is that of a track, or the number of tracks for the main track.
+priv fn set_key(mut p: Project, row: u64, at: u64, key: u32, before: bool) {
+    if row == p.tracks.len() {
+        p.main_effects[at].key = key
+        p.main_effects[at].key_before = before
+    } else {
+        p.tracks[row].effects[at].key = key
+        p.tracks[row].effects[at].key_before = before
     }
 }
 

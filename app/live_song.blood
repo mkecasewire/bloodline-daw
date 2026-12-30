@@ -35,7 +35,7 @@ priv struct Builder {
     silent_sends: u64 = 0
     full_devices: u64 = 0
     devices: u64 = 0
-    // Compressors that listen to another track.
+    // Compressors whose track to listen to is not there.
     sides: u64 = 0
     // Sentences about devices, and plugins, each with the names of its tracks.
     device_changes: Vec<(str, Vec<str>)> = []
@@ -144,7 +144,14 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     let named: Vec<u32> = []
     for d in made.effects {
         named.push(b.place_device())
-        if named[named.len() - 1] != 0 { effects.push(session.Device { id: named[named.len() - 1], ..d.clone() }) }
+        if named[named.len() - 1] == 0 { continue }
+        let placed = session.Device { id: named[named.len() - 1], ..d.clone() }
+        let k = named.len() - 1
+        if made.sides.find_index({ x => x.effect == k }) is .Some(i) {
+            let key = strip_named(set, made.sides[i].track)
+            if key == 0 { b.sides += 1 } else { placed.key = key; placed.key_before = made.sides[i].before }
+        }
+        effects.push(move placed)
     }
     let player: u32 = if made.instrument.is_some() { b.place_device() } else { 0 }
     for l in made.lanes {
@@ -163,8 +170,16 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     for text in made.changed { tell_of(mut b.device_changes, text, on) }
     for text in made.left_out { tell_of(mut b.device_losses, text, on) }
     for x in made.plugins { if x.on { tell_of(mut b.plugins, x.name, on) } }
-    b.sides += made.sides.len()
     made
+}
+
+// The id of the track, group or return with this number in the file, or 0.
+priv fn strip_named(set: ableton.Set, id: str) -> u32 {
+    if id.is_empty() { return 0 }
+    if set.tracks.find_index({ t => t.strip.id == id }) is .Some(i) { return strip_id(set.tracks[i].strip) }
+    if set.groups.find_index({ s => s.id == id }) is .Some(i) { return strip_id(set.groups[i]) }
+    if set.returns.find_index({ s => s.id == id }) is .Some(i) { return strip_id(set.returns[i]) }
+    0
 }
 
 // The id of one more device, or 0 if the project is full.

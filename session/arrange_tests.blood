@@ -115,3 +115,18 @@ test "starting over forgets the past and what nothing uses" {
     s.start_over([spare])
     assert !s.can_undo() && s.sample(id).is_some() && s.sample(spare).is_some() && s.sample(loose).is_none()
 }
+
+priv fn follower(key: u32) -> Device { Device { key, key_before: true, ..new_device(0, catalog.COMPRESSOR) } }
+
+test "effects follow the new tracks, except in a circle" {
+    let s = Session.new()
+    let made = Arrangement { tracks: [Track { effects: [follower(8), follower(99)], ..track(9) }, Track { effects: [follower(9)], ..track(8) }], main_effects: [follower(8)] }
+    assert s.arrange(move made)
+    let p = s.project()
+    let to = p.tracks[1].id
+    assert [(d.key, d.key_before) for d in p.tracks[0].effects] == [(to, true), (0u32, false)]
+    assert p.tracks[1].effects[0].key == 0 && p.main_effects[0].key == to
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project().tracks == p.tracks
+}
