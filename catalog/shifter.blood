@@ -51,11 +51,11 @@ priv fn shifter_param(index: u32) -> Option<Param> {
         SHIFT_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 0.0))
         SHIFT_DELAY => .Some(knob("Delay", "ms", 1.0, 250.0, 20.0))
         SHIFT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
-        SHIFT_MOVE => .Some(choice("Moves with", 2.0, 0.0))
+        SHIFT_MOVE => .Some(choice("Follow", 2.0, 0.0))
         SHIFT_AMOUNT => .Some(knob("Amount", "%", -100.0, 100.0, 50.0))
         SHIFT_RATE => .Some(knob("LFO rate", "Hz", 0.01, 20.0, 0.5))
-        SHIFT_TIME => .Some(choice("LFO in time", 9.0, 0.0))
-        SHIFT_FEEL => .Some(choice("LFO rhythm", 2.0, 0.0))
+        SHIFT_TIME => .Some(choice("Sync", 9.0, 0.0))
+        SHIFT_FEEL => .Some(choice("Rhythm", 2.0, 0.0))
         _ => .None
     }
 }
