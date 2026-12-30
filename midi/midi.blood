@@ -1,2 +1,105 @@
-/// Reads and writes Standard MIDI Files.
+/// Reads and writes Standard MIDI Files. All times are quarter-note beats.
 namespace midi
+
+priv const MAX_TRACKS: u64 = 512
+priv const MAX_EVENTS: u64 = 200_000
+priv const MAX_BYTES: u64 = 32_000_000
+priv const MAX_TEXT: u64 = 1_000_000
+priv const PPQ: u64 = 960
+
+/// A key press. Sustain is stored separately in controller 64.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub start: f64
+    pub length: f64
+    pub pitch: u8
+    pub velocity: u8
+    pub release: u8 = 0
+}
+
+/// A program number from 0 to 127, including the time of the first selection.
+@derive(Copy, Eq, Show)
+pub struct Program { pub beat: f64, pub number: u8 }
+
+/// A controller message. Number 64 is the sustain pedal, down at values 64 and above.
+@derive(Copy, Eq, Show)
+pub struct Control { pub beat: f64, pub number: u8, pub value: u8 }
+
+/// The full 14-bit pitch wheel value, centred at 8192.
+@derive(Copy, Eq, Show)
+pub struct Bend { pub beat: f64, pub value: u16 }
+
+/// Channel aftertouch from 0 to 127.
+@derive(Copy, Eq, Show)
+pub struct Pressure { pub beat: f64, pub value: u8 }
+
+/// One channel of one source track. Channels are numbered 0 to 15.
+@derive(Eq)
+pub struct Track {
+    pub name: str = ""
+    pub channel: u8
+    pub program: Option<Program> = .None
+    pub changes: Vec<Program> = []
+    pub notes: Vec<Note> = []
+    pub controls: Vec<Control> = []
+    pub bends: Vec<Bend> = []
+    pub pressures: Vec<Pressure> = []
+}
+
+/// Quarter notes per minute from this beat onward.
+@derive(Copy, Eq, Show)
+pub struct Tempo { pub beat: f64, pub bpm: f64 }
+
+/// The written fraction and the two MIDI metronome fields.
+@derive(Copy, Eq, Show)
+pub struct Signature { pub beat: f64, pub numerator: u8, pub denominator: u32, pub clocks: u8 = 24, pub thirty_seconds: u8 = 8 }
+
+/// Negative sharps count flats.
+@derive(Copy, Eq, Show)
+pub struct Key { pub beat: f64, pub sharps: i8, pub minor: bool }
+
+/// A marker or lyric in UTF-8.
+@derive(Eq)
+pub struct Text { pub beat: f64, pub text: str }
+
+/// Tracks and the shared timeline.
+@derive(Eq)
+pub struct Song {
+    pub tracks: Vec<Track> = []
+    pub tempos: Vec<Tempo> = []
+    pub signatures: Vec<Signature> = []
+    pub keys: Vec<Key> = []
+    pub markers: Vec<Text> = []
+    pub lyrics: Vec<Text> = []
+}
+
+/// A file or song that cannot be converted.
+@derive(Copy, Eq, Show)
+pub enum Error { Format2, UnknownFormat, Smpte, InvalidHeader, Truncated, InvalidEvent, Limit, InvalidSong }
+
+/// Explains an import or export failure without needing access to the input.
+pub fn Error.reason(error: Error) -> str {
+    match error {
+        .Format2 => "MIDI format 2 uses independent sequences. This reader requires one shared timeline."
+        .UnknownFormat => "Only MIDI formats 0 and 1 are supported."
+        .Smpte => "SMPTE timing uses frames per second. This reader needs ticks per quarter note."
+        .InvalidHeader => "The MIDI header or tick division is invalid."
+        .Truncated => "The MIDI file ends inside a chunk or message, or has no tracks."
+        .InvalidEvent => "A MIDI message or variable-length number is invalid."
+        .Limit => "The MIDI data exceeds the size, track, event or text limit."
+        .InvalidSong => "A song value is outside the range that MIDI can store."
+    }
+}
+
+/// Recoverable changes to report to the caller.
+@derive(Copy, Eq, Show)
+pub enum Repair {
+    WrongTrackCount, UnknownChunk, TrailingData, MissingEnd, InvalidText,
+    UnmatchedOff, UnfinishedNote, Overlap, ShortNote, InvalidMeta
+}
+
+/// A decoded file with any repairs made on import.
+pub struct Decoded { pub song: Song, pub repairs: Vec<Repair> }
+
+/// A format 1 file with any repairs made on export.
+pub struct Encoded { pub bytes: Vec<u8>, pub repairs: Vec<Repair> }
