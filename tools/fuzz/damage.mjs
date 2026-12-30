@@ -118,7 +118,7 @@ export function damageXml(r, text) {
     const value = r.pick([...HOSTILE_FLOATS, '', 'true', 'false', '-1', '1e999', 'x'.repeat(300), '&#0;', '&#xd800;', '&amp', '../..'])
     const damage = [
       () => (pieces[at] = pieces[at].replace(/"[^"]*"/, () => `"${value}"`)),
-      () => (pieces[at] = pieces[at].replace(/"[^"]*"/, () => `"${value}"`)),
+      () => (pieces[at] = pieces[at][0] === '<' ? pieces[at].replace(/"[^"]*"/, () => `"${value}"`) : `${value}`),
       () => (pieces[at] = pieces[at].replace(/"(-?[\d.]+)"/, (_, x) => `"${x * r.pick([-1, 0.5, 2, 1000]) + r.pick([0, 1, -1])}"`)),
       () => pieces.splice(at, 1 + r.below(3)),
       () => pieces.splice(at, 0, ...pieces.slice(at, at + 1 + r.below(12))),

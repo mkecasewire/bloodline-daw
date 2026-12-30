@@ -202,3 +202,22 @@ pub fn read_dawproject(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Reads sheet music and checks the notes and marks as they are played. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_score")
+pub fn read_score(data: [u8]) -> u32 {
+    let m = scoreread.read(data) catch { scoreread.Refused { .. } => return 2 }
+    if m.played > scoreread.MAX_BARS || m.parts.len() != m.song.tracks.len() || !time(m.bpm) || m.bpm == 0.0 { return BAD_OUTPUT }
+    let total: u64 = 0
+    for t in m.song.tracks {
+        total += t.notes.len()
+        if t.channel > 15 || t.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 }) {
+            return BAD_OUTPUT
+        }
+        if t.controls.any({ c => !time(c.beat) || c.value > 127 }) || t.changes.any({ p => !time(p.beat) || p.number > 127 }) { return BAD_OUTPUT }
+    }
+    if total == 0 || total > scoreread.MAX_NOTES { return BAD_OUTPUT }
+    if m.song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) || m.song.markers.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
+    if m.song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) || m.song.keys.any({ k => k.sharps < -7 || k.sharps > 7 }) { return BAD_OUTPUT }
+    0
+}

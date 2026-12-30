@@ -55,6 +55,7 @@ import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { createAppearance, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
+import { readScore } from './score.js'
 import { openSettings } from './settings.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
@@ -239,6 +240,7 @@ const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks,.bloodbackup' })
 const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
+const scorePicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.musicxml,.mxl,.xml' })
 
 let ui = null
 let revision = 0n
@@ -1292,7 +1294,7 @@ function perform(effect, argument) {
       return enqueue(() => openProjectFile(file))
     }
     case EFFECT.chooseMidi:
-      return midiPicker.click()
+      return (argument ? scorePicker : midiPicker).click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.saveSheet:
@@ -1854,7 +1856,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importScore, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2248,6 +2250,16 @@ async function importMidi(file, x, y) {
   const bytes = new Uint8Array(await file.arrayBuffer())
   status('')
   lend(exports, [name, bytes], (...slices) => exports.app_midi_import(handle, ...slices, x, y))
+  ui.wake()
+}
+
+/** Hands sheet music to the app, which shows what is in it, or says in the status bar why it cannot. */
+async function importScore(file, x, y) {
+  const { exports, handle } = ui
+  const bytes = await readScore(file)
+  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
+  status('')
+  lend(exports, [name, bytes], (...slices) => exports.app_score_open(handle, ...slices, x, y))
   ui.wake()
 }
 
@@ -3330,7 +3342,7 @@ async function measureFile(plan) {
   }
 }
 
-for (const input of [picker, midiPicker]) {
+for (const input of [picker, midiPicker, scorePicker]) {
   input.addEventListener('change', () => {
     const files = [...input.files]
     input.value = ''

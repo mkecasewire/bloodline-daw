@@ -6,8 +6,10 @@ namespace scoreread
 pub const MAX_BARS: u64 = 20_000
 pub const MAX_NOTES: u64 = 1_000_000
 priv const MAX_PARTS: u64 = 500
+// The sounds of one part: more than there are drums.
+priv const MAX_SOUNDS: u64 = 256
 // Bars of all parts together, as written.
-priv const MAX_CELLS: u64 = 1_000_000
+priv const MAX_CELLS: u64 = 200_000
 // Tempos, pedals and markers, with all repeats played.
 priv const MAX_MARKS: u64 = 100_000
 // The longest bar, in beats.
@@ -120,6 +122,7 @@ priv fn players_of(d: Doc, root: u32, by_time: bool) -> Vec<Player> fails { Refu
         let p = Player { name: d.text(n, "part-name") }
         let sound = d.text(n, "score-instrument/instrument-sound")
         for m in d.all(n, "midi-instrument") {
+            if p.instruments.len() == MAX_SOUNDS { break }
             let i = Instrument {
                 id: d.attr(m, "id"), program: whole(d.num(m, "midi-program"), 1.0, 128.0)
                 key: whole(d.num(m, "midi-unpitched"), 1.0, 128.0), drums: d.num(m, "midi-channel") == .Some(10.0)

@@ -60,7 +60,8 @@ priv fn play_order(bars: [Bar], mut lost: Lost) -> Vec<u64> fails { Refused } {
         if jumped && b.to_coda && !at_coda {
             let to = i + 1
             while to < bars.len() && !bars[to].coda { to += 1 }
-            if to < bars.len() { at_coda = true; i = to; continue }
+            at_coda = true
+            if to < bars.len() { i = to; continue }
             lost.jumps += 1
         }
         if b.times > 0 && !jumped && round[start] < rounds[start] {
