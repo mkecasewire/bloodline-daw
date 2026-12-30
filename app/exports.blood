@@ -218,6 +218,19 @@ pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
     s.model.build_live(ids)
 }
 
+/// Writes what became of the last Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_report")
+pub fn app_live_report(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_report()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
 /// Reports the state of the recording input: 0 closed, 1 open, 2 refused.
 @export("app_input")
 pub fn app_input(handle: u64, state: u32) {

@@ -66,6 +66,14 @@ damaged files and hostile numbers to the built code, so run `node tools/build.mj
 - A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
   A run without a target ends with the exports that nothing calls yet.
 
+## Check the import from Ableton Live
+
+After a change to `ableton/` or `app/live_*.blood`, build and run `node tools/live_sets.mjs`. It imports made-up sets in the
+forms of Live 9 to 12, checks that every clip lies where the set has it, and lists what was lost, by how often. With a
+folder it does the same for the `.als` files in there. The report has no names but those of devices. Use `--save before.json`
+and then `--compare before.json` to see what a change does. A form that broke the import goes into `tools/live_sets/sets.mjs`.
+Never put anybody's set, or a part of one, in the repository.
+
 ## Measure performance
 
 After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.

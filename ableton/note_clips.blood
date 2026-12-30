@@ -73,8 +73,10 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
     })
 }
 
+// Up to Live 10 the number has another name, and the palette of 70 colours begins at 140 there.
 pub fn Reader.colour(r: Reader, node: u32) -> u32 {
-    std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+    let ix = std.f64.clamp(r.doc.num(node, "Color") ?? r.doc.num(node, "ColorIndex") ?? 0.0, 0.0, 1000.0).to_u32()
+    if ix >= 140 && ix < 210 { ix - 140 } else { ix }
 }
 
 /// The note clips of the arrangement and of the Session View.
