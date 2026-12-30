@@ -25,9 +25,10 @@ test "the audio of a frozen track counts as used" {
     r.click_on(0, "Freeze")
     assert make_audio(mut r) == 1
     let .Some(f) = r.m.song.project().tracks[0].frozen else { assert false; return }
-    assert in_song(r.m, f.sample)
+    let sample = f.sample
+    assert in_song(r.m, sample)
     r.m.remove_unused()
-    assert r.m.song.sample(f.sample).is_some() && !r.m.notice.contains("Kept 1")
+    assert r.m.song.sample(sample).is_some() && !r.m.notice.contains("Kept 1")
 }
 
 test "opening effects keeps their track in view while a clip far below is selected" {
