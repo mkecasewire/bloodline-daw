@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { ACCEPTED, LEFT_OUT, PANELS } from './panels.mjs'
+import { ACCEPTED, LEFT_OUT, PANELS, controlFaults } from './panels.mjs'
 import { contrast, textFaults } from './text.mjs'
 
 const picture = (grey) => ({ width: 100, height: 100, rgba: Buffer.alloc(40000, grey) })
@@ -37,4 +37,103 @@ test('every command that opens a panel has a line, or a reason why not', async (
   assert.deepEqual(missing, [], 'Add each to PANELS or LEFT_OUT in tools/page_check/panels.mjs')
   assert.equal(new Set(PANELS.map(({ name }) => name)).size, PANELS.length)
   for (const reason of [...Object.values(LEFT_OUT), ...ACCEPTED.map(([, why]) => why)]) assert(reason)
+})
+
+test('two buttons over each other are caught as an overlap fault', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Other parts', rect: [600, 100, 700, 124] },
+    { id: 2, label: 'Change notes…', rect: [680, 104, 780, 128] },
+  ]
+  const faults = controlFaults(controls, viewport, 'note editor')
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /^Controls overlap: "Other parts"/)
+  assert.match(faults[0], /"Change notes…"/)
+  assert.match(faults[0], /overlap 20x20 px/)
+})
+
+test('a control partly outside its panel or outside the window is caught', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Cut edge', rect: [280, 50, 320, 74], panel: { label: 'Tool row', rect: [0, 0, 300, 100] } },
+    { id: 2, label: 'Off right', rect: [1010, 50, 1050, 74] },
+  ]
+  const faults = controlFaults(controls, viewport, 'note editor')
+  assert.equal(faults.length, 2)
+  assert.ok(faults.some((f) => f.startsWith('Control outside panel: "Cut edge"')))
+  assert.ok(faults.some((f) => f.startsWith('Control outside window: "Off right"')))
+})
+
+test('a control smaller than 18x18 px is caught', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Tiny box', rect: [10, 10, 26, 26] },
+    { id: 2, label: 'Too short', rect: [40, 10, 60, 24] },
+    { id: 3, label: 'Just enough', rect: [80, 10, 98, 28] },
+  ]
+  const faults = controlFaults(controls, viewport, 'mixer')
+  assert.equal(faults.length, 2)
+  assert.ok(faults.some((f) => f.startsWith('Control too small: "Tiny box" (16x16 px')))
+  assert.ok(faults.some((f) => f.startsWith('Control too small: "Too short" (20x14 px')))
+})
+
+test('touching controls, nested controls, and hidden controls are not false positives', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Left', rect: [10, 10, 60, 34] },
+    { id: 2, label: 'Right', rect: [60, 10, 110, 34] },
+    { id: 3, label: 'Edge touch 1px', rect: [109, 10, 160, 34] },
+    { id: 4, label: 'Parent', rect: [10, 60, 200, 120] },
+    { id: 5, label: 'Child', rect: [20, 70, 80, 100], ancestorIds: [4] },
+    { id: 6, label: 'Hidden', rect: [10, 10, 15, 15], hidden: true },
+    { id: 7, label: 'Zero', rect: [10, 10, 10, 30] },
+  ]
+  assert.deepEqual(controlFaults(controls, viewport, 'arrangement'), [])
+})
+
+test('a control inside a strip or card container is ignored against it, but overlapping siblings inside are caught', () => {
+  const viewport = { w: 1024, h: 768 }
+  const controls = [
+    { id: 1, label: 'Chords', rect: [130, 100, 260, 600], container: true },
+    { id: 2, label: 'Chords pan', rect: [140, 200, 250, 224] },
+    { id: 3, label: 'Chords mute', rect: [230, 204, 258, 228] },
+    { id: 4, label: 'Amp', rect: [300, 500, 500, 528], container: true },
+    { id: 5, label: 'On', rect: [450, 503, 494, 525] },
+  ]
+  const faults = controlFaults(controls, viewport, 'mixer')
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /^Controls overlap: "Chords pan"/)
+  assert.match(faults[0], /"Chords mute"/)
+})
+
+test('wrapped multi-line links are compared by their separate line rects', () => {
+  const viewport = { w: 1024, h: 768 }
+  const noOverlap = [
+    {
+      id: 1,
+      label: 'First song',
+      rect: [100, 100, 220, 118],
+      rects: [[100, 100, 220, 118]],
+    },
+    {
+      id: 2,
+      label: 'Keyboard and mouse shortcuts',
+      rect: [100, 100, 320, 138],
+      rects: [[230, 100, 320, 118], [100, 120, 260, 138]],
+    },
+  ]
+  assert.deepEqual(controlFaults(noOverlap, viewport, 'what is new'), [])
+
+  const realOverlap = [
+    noOverlap[0],
+    {
+      id: 2,
+      label: 'Keyboard and mouse shortcuts',
+      rect: [100, 100, 320, 138],
+      rects: [[180, 100, 320, 118], [100, 120, 260, 138]],
+    },
+  ]
+  const faults = controlFaults(realOverlap, viewport, 'what is new')
+  assert.equal(faults.length, 1)
+  assert.match(faults[0], /overlap 40x18 px/)
 })

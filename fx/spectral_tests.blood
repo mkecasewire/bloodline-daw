@@ -149,9 +149,9 @@ priv fn ends(from: u64, to: u64) {
     }
 }
 
-test "ten seconds of noise stay bounded at both ends of freeze, fade and blur" { ends(0, 3) }
+test "ten seconds of noise stay bounded at both ends of freeze and fade" { ends(0, 2) }
+test "ten seconds of noise stay bounded at both ends of blur" { ends(2, 3) }
 test "ten seconds of noise stay bounded at both ends of smear and tones" { ends(3, 5) }
 test "ten seconds of noise stay bounded at both ends of strongest tones and gate" { ends(5, 7) }
-test "ten seconds of noise stay bounded at both ends of shift, stretch, window and mix" { ends(7, catalog.SPEC_PARAMS) }
-
-test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRAL, seed) }
+test "ten seconds of noise stay bounded at both ends of shift and stretch" { ends(7, 9) }
+test "ten seconds of noise stay bounded at both ends of window and mix" { ends(9, catalog.SPEC_PARAMS) }
