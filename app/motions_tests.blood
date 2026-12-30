@@ -124,3 +124,19 @@ test "a drawn shape gets points, which are dragged, moved by keys and removed" {
     r.key(CTRL, 122.0)
     assert motion_at(r.m, of) == bent
 }
+
+test "a setting of an instrument can start its motion with each note, and others do not offer it" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let synth = r.m.song.set_instrument(track, catalog.SYNTH) ?? 0
+    let of = session.Control { track, target: synth, param: catalog.SYNTH_CUTOFF }
+    r.m.open_motion(of, 300.0, 300.0)
+    r.redraw()
+    r.press_button("Start with each note")
+    assert motion_at(r.m, of) is .Some(x) && x.notes && r.m.swing(of, 1000.0) is .Some(way) && way.now.is_none()
+    r.press_button("Drawn")
+    assert motion_at(r.m, of) is .Some(x) && x.notes && x.shape == catalog.DRAWN
+    r.m.open_motion(session.Control { param: catalog.SYNTH_NOISE, ..of }, 300.0, 300.0)
+    r.redraw()
+    assert r.controls("Start with each note").is_empty() && !r.controls("Drawn").is_empty()
+}

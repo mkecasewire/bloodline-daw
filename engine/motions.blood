@@ -55,11 +55,16 @@ priv fn fills_motions(words: [f64]) -> bool {
 // Reads the table of motions, which `fills_motions`, into the plan, or says what is wrong with it.
 priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
     let taken = std.Set.new<u64>()
+    // Those that go with each note.
+    let moving = 0u64
+    p.note_moves = [[] for _ in p.devices]
     let at: u64 = 0
     while at < words.len() {
         let row = words[at..at + MOTION_WORDS]
         at += MOTION_WORDS
-        let .Some(what) = whole(row[0], 2) else { return PLAN_AUTOMATION }
+        let .Some(way) = whole(row[0], 3) else { return PLAN_AUTOMATION }
+        // With 3 a device moves from the start of each note.
+        let what = if way == 3 { 1 } else { way }
         let .Some(index) = whole(row[1], if what == 0 { p.tracks.len() } else { MAX_SENDS }) else { return PLAN_AUTOMATION }
         let .Some(param) = whole(row[2], 4_294_967_295) else { return PLAN_AUTOMATION }
         let .Some(shape) = whole(row[3], 4_294_967_295) else { return PLAN_AUTOMATION }
@@ -68,13 +73,19 @@ priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
         let steps = words[at..at + count]
         at += count
         if !catalog.is_motion(shape.to_u32(), row[4], row[5], steps) { return PLAN_AUTOMATION }
-        if p.motions.len() == MAX_MOTIONS || !taken.insert((what * 1024 + index) * 4_294_967_296 + param) { return PLAN_AUTOMATION }
+        if p.motions.len() + moving == MAX_MOTIONS || !taken.insert((what * 1024 + index) * 4_294_967_296 + param) { return PLAN_AUTOMATION }
         let slider = catalog.LEVEL_SLIDER
         let base = 0.0f64
         if what == 1 {
             if index >= p.devices.len() || param >= p.devices[index].count { return PLAN_AUTOMATION }
             let .Some(x) = catalog.param(p.devices[index].kind, param.to_u32()) else { return PLAN_AUTOMATION }
             slider = x.slider()
+            if way == 3 {
+                let .Some(made) = synth.NoteMove.new(p.devices[index].kind, param.to_u32(), shape.to_u32(), row[4], row[5], seed.to_u32(), steps) else { return PLAN_AUTOMATION }
+                p.note_moves[index].push(move made)
+                moving += 1
+                continue
+            }
             base = p.params[p.devices[index].first + param]
         } else if what == 2 {
             let .Some(place) = p.sends.find_index({ s => s.row == index }) else { return PLAN_AUTOMATION }

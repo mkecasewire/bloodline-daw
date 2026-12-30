@@ -377,7 +377,7 @@ priv fn Engine.activate(mut e: Engine) {
         keep_levels(mut e.current, e.next.plan)
         read_controls(mut e.current.plan, e.pos, clock, e.rate)
         apply_settings(e.current, mut e.units)
-        apply_players(e.current, mut e.players, e.samples)
+        apply_players(mut e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
             let t = e.current.plan.tracks[i]
             if live {
@@ -406,7 +406,7 @@ priv fn Engine.activate(mut e: Engine) {
     read_controls(mut e.current.plan, e.pos, clock, e.rate)
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
-    apply_players(e.current, mut e.players, e.samples)
+    apply_players(mut e.current, mut e.players, e.samples)
     e.moved = true
     e.install_grid()
     if e.level > 0 { e.choose_effects() }

@@ -455,6 +455,15 @@ test('what a motion follows plays in every file that needs it, unheard', async (
   assert.ok(difference(stems, mix(still, 0, 1.6 * RATE)) > 0.01, 'the motions are heard')
 })
 
+test('a setting that starts with each note is in the file of its track', async () => {
+  const plan = planOf([track(1), track(2)], [clip(1, 2, 0, 1)], {
+    devices: [[0, ...SYNTH]], notes: [[0, 0.1, 0.8, 60], [0, 0.35, 1.2, 64]], motions: [[3, 0, 22, 4, 0.5, 0.3, 0]],
+  })
+  const { stems } = await run({ plan, saved: savedOf('Two', ['One', 'Two']), bits: 32, range: [0, 1.4] })
+  assert.ok(difference(stems, mix(plan, 0, 1.4 * RATE)) < 1e-6)
+  assert.ok(difference(stems, mix(plan.slice(0, plan.length - 8), 0, 1.4 * RATE)) > 0.01, 'the motion is heard')
+})
+
 test('without effects the tracks are plain, and returns stay out', async () => {
   const { stems, names, note, uneven } = await run({ plan: band([EFFECT.compressor]), saved: BAND, bits: 32, effects: false, range: [0, 1.7] })
   assert.deepEqual(names, ['02 Drums.wav', '03 Bass.wav', '04 Keys.wav'])

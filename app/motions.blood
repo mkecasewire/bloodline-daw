@@ -43,7 +43,7 @@ pub fn Model.set_motion(mut m: Model, of: session.Control, to: session.Motion) -
 }
 
 /// The values between which a control swings, and the one it has at the playhead. Only the engine knows that of one that
-/// follows a sound.
+/// follows a sound or starts with each note.
 @derive(Copy, Eq)
 pub struct Swing {
     pub low: f64
@@ -62,7 +62,7 @@ pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
         return .Some(Swing { low: std.f64.min(value, to), now: .None, high: std.f64.max(value, to) })
     }
     let now = catalog.swing(x.shape, x.beats, x.seed, x.values(), m.playhead(), 0.0)
-    .Some(Swing { low: s.moved(value, -x.depth), now: .Some(s.moved(value, x.depth * now)), high: s.moved(value, x.depth) })
+    .Some(Swing { low: s.moved(value, -x.depth), now: if x.notes { .None } else { .Some(s.moved(value, x.depth * now)) }, high: s.moved(value, x.depth) })
 }
 
 /// The swing of a slider or fader.
@@ -92,7 +92,8 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
     let .Some(now) = m.song.motion(of) else { return }
     let follows = now.shape == catalog.FOLLOW
     let w = if follows { 4.0 } else { 3.0 } * COLUMN_W
-    let h = 11.0 * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
+    let notes = !follows && m.song.has_notes(of)
+    let h = if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
     let (left, top) = if m.song.device(of.target).is_some() { (x - w / 2.0, m.dock_top() - h - 6.0) }
         else { (if x + w + 90.0 < m.w { x + 80.0 } else { x - w - 120.0 }, y - h / 2.0) }
     panel(mut v, m, left, top, w, h) { mut v =>
@@ -130,6 +131,9 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
                 } }
             }
         }
+        if notes {
+            item(mut v, "notes", "Start with each note", w, now.notes, Msg.SetMotion { of, to: session.Motion { notes: !now.notes, ..now.to_owned() } })
+        }
         if follows {
             let name = if m.song.track(now.track) is .Some(t) { t.name.clone() } else { "" }
             item(mut v, "track", "Follows: $name", w, false, Msg.OpenFollowed { of, x, y })
@@ -165,7 +169,7 @@ priv fn Model.with_shape(m: Model, of: session.Control, x: session.Motion, shape
     let choices = m.song.follow_choices(of)
     if choices.is_empty() { return x.clone() }
     let track = choices[choices.find_index({ id => id != of.track }) ?? 0]
-    session.Motion { shape, track, ..x.clone() }
+    session.Motion { shape, track, notes: false, ..x.clone() }
 }
 
 /// The menu of tracks that a control can follow, in as many columns as they need.
@@ -208,7 +212,7 @@ priv fn draw_steps(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
             let top = std.f64.min(y, STEPS_H / 2.0)
             let left = std.f64.round(wide * i.to_f64())
             let size = std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
-            block(mut v, left, top, size, std.f64.max(2.0, std.f64.abs(y - STEPS_H / 2.0)), rgb(if part == i.to_f64() { RED } else { ON }))
+            block(mut v, left, top, size, std.f64.max(2.0, std.f64.abs(y - STEPS_H / 2.0)), rgb(if !now.notes && part == i.to_f64() { RED } else { ON }))
         }
         block(mut v, 0.0, STEPS_H / 2.0, w, 1.0, rgb(DIM_TEXT))
         v.row("press", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -249,7 +253,7 @@ priv fn draw_points(mut v: ui.View<Msg>, m: Model, of: session.Control, now: ses
         block(mut v, 0.0, 0.0, w, DRAW_H, rgb(TROUGH))
         for i in 1..4 { block(mut v, std.f64.round(w * i.to_f64() / 4.0), 0.0, 1.0, DRAW_H, rgb(RULE)) }
         block(mut v, 0.0, DRAW_H / 2.0, w, 1.0, rgb(DIM_TEXT))
-        block(mut v, std.f64.floor(w * (place - std.f64.floor(place))), 0.0, 2.0, DRAW_H, rgb(RED))
+        if !now.notes { block(mut v, std.f64.floor(w * (place - std.f64.floor(place))), 0.0, 2.0, DRAW_H, rgb(RED)) }
         v.canvas_static("line", ui.Size { w: w.to_f32(), h: DRAW_H.to_f32() }, |mut c| {
             let last = (0.0f64, spots[0].1)
             for i in 0..n + 1 {

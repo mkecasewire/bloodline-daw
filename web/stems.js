@@ -269,7 +269,8 @@ function readSong(plan, named) {
   const motions = []
   while (at < words.length) {
     const row = take(8)
-    const target = [tracks, devices, sends][row[0]][row[1]]
+    // With 3 a device moves from the start of each note.
+    const target = [tracks, devices, sends, devices][row[0]][row[1]]
     const steps = take(row[7])
     // The track whose sound moves it.
     const key = row[3] === FOLLOW ? tracks[Math.floor(row[6] / 2)] : null
@@ -292,7 +293,7 @@ function writeSong({ head, tracks: listed, lanes, motions }, playing, open = nul
   // Everything else stays in place without a sound, so that delays and automation are the same in every stem.
   const devices = tracks.flatMap((track) => track.devices)
   const sends = tracks.flatMap((track) => track.sends)
-  const places = [tracks, devices, sends].map((list) => new Map(list.map((x, i) => [x, i])))
+  const places = [tracks, devices, sends, devices].map((list) => new Map(list.map((x, i) => [x, i])))
   const [place] = places
   const outOf = (track) => {
     const { row, group } = track

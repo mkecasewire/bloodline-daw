@@ -165,3 +165,17 @@ pub fn chance(seed: u32, index: u64) -> f64 {
     z = z ^ (z >> 31)
     (z >> 11).to_f64() / 4503599627370496.0 - 1.0
 }
+
+/// Whether every voice of an instrument can have its own value of a setting, so that a motion can start with each note.
+pub fn moves_with_notes(kind: u32, param: u32) -> bool {
+    match kind {
+        SYNTH => param == SYNTH_DETUNE || param == SYNTH_CUTOFF || param == SYNTH_RESONANCE || param == SYNTH_FILTER_AMOUNT
+            || param == SYNTH_LFO_RATE || param == SYNTH_LFO_PITCH || param == SYNTH_LFO_FILTER || param == SYNTH_LEVEL
+        SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL
+        SAMPLED => param == SAMPLED_TUNE
+        // The ratio and the level of each operator.
+        FM => param == FM_LEVEL || (param >= FM_OP && param < param_count(FM) && (param - FM_OP) % 6 < 2)
+        WAVETABLE => param <= WT_LEVEL && param != WT_TABLE_A && param != WT_TABLE_B && param != WT_UNISON && param != WT_VELOCITY
+        _ => false
+    }
+}

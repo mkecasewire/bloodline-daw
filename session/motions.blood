@@ -23,6 +23,8 @@ pub struct Motion {
     /// The points of a drawn shape: a place in the round from 0 to 1, a value from -1 to 1, and so on, with straight lines
     /// between them.
     pub points: Vec<f64> = []
+    /// Every note of the instrument starts a round of its own, for settings that `catalog.moves_with_notes`.
+    pub notes: bool = false
     /// The track it follows, otherwise 0. A device on that very track hears it before its effects, anything else after.
     pub track: u32 = 0
     /// How fast it goes after a louder and a quieter sound, in seconds.
@@ -39,7 +41,7 @@ pub fn Motion.values(m: Motion) -> Vec<f64> {
 fn Motion.is_whole(m: Motion) -> bool {
     catalog.is_motion(m.shape, m.beats, m.depth, m.values()) && (m.steps.is_empty() || catalog.is_motion(catalog.STEPS, m.beats, 0.0, m.steps))
         && (m.points.is_empty() || catalog.is_motion(catalog.DRAWN, m.beats, 0.0, m.points))
-        && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0)
+        && catalog.is_motion(catalog.FOLLOW, m.beats, 0.0, [m.attack, m.release]) && (m.shape == catalog.FOLLOW) == (m.track != 0) && !(m.notes && m.shape == catalog.FOLLOW)
 }
 
 /// The motion of a control. `.None` if it has none.
@@ -62,6 +64,7 @@ pub fn Session.set_motion(mut s: Session, id: Control, motion: Motion) -> bool {
     if limits_of(s.p, id).is_none() || ![motion.beats, motion.depth, motion.attack, motion.release].all({ x => x.is_finite() }) { return false }
     if !motion.steps.all({ x => x.is_finite() }) || !motion.points.all({ x => x.is_finite() }) { return false }
     let follows = motion.shape == catalog.FOLLOW
+    if motion.notes && !with_notes(s.p, id) { return false }
     if follows && !has(s.follow_choices(id), motion.track) { return false }
     let x = Motion {
         param: id.param, beats: std.f64.clamp(motion.beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.clamp(motion.depth, if follows { -1.0 } else { 0.0 }, 1.0)
@@ -120,6 +123,13 @@ priv fn rename_followed(mut t: Track, ids: [(u32, u32)]) {
     edit_motions(mut t) { mut all => for x in mut all { x.track = renamed(ids, x.track) } }
 }
 
+/// Whether a motion of this control can start with each note.
+pub fn Session.has_notes(s: Session, id: Control) -> bool { with_notes(s.p, id) }
+
+priv fn with_notes(p: Project, id: Control) -> bool {
+    if track_index(p, id.track) is .Some(i) && p.tracks[i].instrument is .Some(d) { d.id == id.target && catalog.moves_with_notes(d.kind, id.param) } else { false }
+}
+
 // Whether what a motion follows is there, and is not the instrument it moves.
 priv fn hears(p: Project, of: Control, x: Motion) -> bool {
     x.track == 0 || (track_index(p, x.track).is_some() && !(x.track == of.track && is_player(p, of.track, of.target)))
@@ -137,7 +147,7 @@ priv fn check_motions(p: Project) fails { LoadError } {
     each_motions(p) { of, all =>
         for i in 0..all.len() {
             let x: view Motion = all[i]
-            if limits_of(p, Control { param: x.param, ..of }).is_none() || !x.is_whole() || !hears(p, of, x) { known = false }
+            if limits_of(p, Control { param: x.param, ..of }).is_none() || !x.is_whole() || !hears(p, of, x) || (x.notes && !with_notes(p, Control { param: x.param, ..of })) { known = false }
             if i > 0 && x.param <= all[i - 1].param { single = false }
         }
     }
@@ -175,7 +185,8 @@ priv fn put_motions(mut words: Vec<f64>, p: Project, what: f64, index: u64, own:
             let .Some(row) = track_index(p, x.track) else { continue }
             seed = 2.0 * row.to_f64() + if x.track == own { 0.0 } else { 1.0 }
         }
-        words.append_copy([what, index.to_f64(), x.param.to_f64(), x.shape.to_f64(), x.beats, x.depth, seed, values.len().to_f64()])
+        let way = if x.notes { 3.0 } else { what }
+        words.append_copy([way, index.to_f64(), x.param.to_f64(), x.shape.to_f64(), x.beats, x.depth, seed, values.len().to_f64()])
         for y in values { words.push(y) }
     }
 }

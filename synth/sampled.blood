@@ -49,6 +49,8 @@ priv struct Voice {
     key: u32 = 0
     /// Counts key presses, so the zones of one press share it.
     press: u64 = 0
+    /// Ticks since it started.
+    age: u64 = 0
     zone: u64 = 0
     pos: f64 = 0.0
     looped: bool = false
@@ -151,7 +153,7 @@ priv fn chance_of(key: u32, turn: u64) -> f64 {
     x.to_f64() / 2_147_483_647.0
 }
 
-fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, values: Values) {
+fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, mut values: Values) {
     if velocity <= 0.0 || s.zones.is_empty() { return }
     s.lift(key, values)
     let turn = s.turns[key.to_u64()]
@@ -175,7 +177,9 @@ fn Sampled.press(mut s: Sampled, key: u32, velocity: f64, live: bool, values: Va
             amp: Contour { wait: z.amp.delay * s.rate }
         }
         if z.filter is .Some(f) { v.sweep.wait = f.envelope.delay * s.rate }
+        values.enter(SAMPLED, key, 0)
         s.aim(mut v, values)
+        values.leave()
         s.voices[slot] = v
     }
 }
@@ -252,14 +256,17 @@ priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     v.filter.a = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
 }
 
-fn Sampled.tick(mut s: Sampled, values: Values) {
+fn Sampled.tick(mut s: Sampled, mut values: Values) {
     s.level += s.level_step * TICK.to_f64()
     s.level_step = (values.now(SAMPLED_LEVEL) - s.level) / TICK.to_f64()
     for i in 0..s.voices.len() {
         if !s.voices[i].used { continue }
         let v = s.voices[i]
         if !s.zones[v.zone].open && s.zones[v.zone].zone.filter is .Some(f) { sweep(mut v.sweep, f.envelope, s.rate) }
+        v.age += 1
+        values.enter(SAMPLED, v.key, v.age)
         s.aim(mut v, values)
+        values.leave()
         s.voices[i] = v
     }
 }

@@ -145,6 +145,8 @@ priv struct Plan {
     /// The values of the motions.
     steps: Vec<f64> = []
     followers: Vec<Follower> = []
+    /// What moves with each note on each device. Once the plan plays, the instruments have it.
+    note_moves: Vec<Vec<synth.NoteMove>> = []
     device_samples: Vec<u32> = []
     /// The zones of each device, empty for all but sampled instruments and in a short plan.
     zones: Vec<Vec<f64>> = []
