@@ -1,0 +1,139 @@
+/// Tests for Which notes. One beat lasts 24,000 frames.
+namespace notefx
+
+priv fn hit(frame: u64, pitch: u32, velocity: f64) -> Event { Event { frame, pitch, velocity, on: true } }
+
+// What comes out of a playing song in four seconds, the same in blocks of any size, and with every start ended by the stop.
+priv fn passed(settings: [(u32, f64)], input: [Event]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for size in [4096u64, 128, 1000] {
+        let e = make(.Pass, settings)
+        let got = play(mut e, input, 192_000, size, true, 0, 0)
+        assert e.process([], Time {}, 64)
+        let all = got.clone()
+        for x in e.events() { all.push(Event { frame: 192_000 + x.frame, ..x }) }
+        assert out.is_empty() || got == out
+        assert well_formed(all) || input.any({ x => x.on && !(input.any { y => !y.on && y.pitch == x.pitch && y.frame > x.frame }) })
+        out = move got
+    }
+    out
+}
+
+test "by itself everything passes" {
+    let keys = [on(0, 60), on(0, 64), off(100, 60), on(200, 0), hit(300, 127, 1.0), hit(300, 10, 0.0), off(400, 64), off(500, 0), off(600, 127), off(600, 10)]
+    let got = passed([], keys)
+    assert got.len() == keys.len && [x.pitch for x in got if x.on] == [60, 64, 0, 10, 127]
+}
+
+test "keys and strengths outside the range stay out, or play softly" {
+    let keys = [hit(0, 59, 0.5), hit(0, 60, 0.5), hit(0, 72, 0.5), hit(0, 73, 0.5), hit(0, 65, 0.1), hit(0, 66, 0.9), off(50, 59), off(50, 60), off(60, 65), off(60, 66), off(70, 72), off(70, 73)]
+    let range: Vec<(u32, f64)> = [(catalog.PASS_LOW, 60.0), (catalog.PASS_HIGH, 72.0), (catalog.PASS_SOFTEST, 0.2), (catalog.PASS_LOUDEST, 0.8)]
+    assert passed(range, keys) == [on(0, 60), on(0, 72), off(50, 60), off(70, 72)]
+    range.push((catalog.PASS_OTHERS, 50.0))
+    let soft = passed(range, keys)
+    assert soft.len() == 12 && [(x.pitch, x.velocity) for x in soft if x.on] == [(59, 0.25), (60, 0.5), (65, 0.05), (66, 0.45), (72, 0.5), (73, 0.25)]
+}
+
+test "only the highest, the lowest or the newest note sounds" {
+    // A chord in any order, then a lower and a higher note over it.
+    let keys = [on(0, 64), on(0, 67), on(0, 60), on(100, 50), on(200, 70), off(300, 70), off(400, 50), off(400, 60), off(400, 64), off(400, 67)]
+    assert passed([(catalog.PASS_ONLY, 1.0)], keys) == [on(0, 67), off(200, 67), on(200, 70), off(300, 70)]
+    assert passed([(catalog.PASS_ONLY, 2.0)], keys) == [on(0, 60), off(100, 60), on(100, 50), off(400, 50)]
+    assert passed([(catalog.PASS_ONLY, 3.0)], keys) == [on(0, 67), off(100, 67), on(100, 50), off(200, 50), on(200, 70), off(300, 70)]
+    // The others of the chord are soft from the start and end with their keys.
+    let soft = passed([(catalog.PASS_ONLY, 1.0), (catalog.PASS_OTHERS, 50.0)], keys)
+    assert [(x.pitch, x.velocity) for x in soft if x.on] == [(60, 0.25), (64, 0.25), (67, 0.5), (50, 0.25), (70, 0.5)]
+}
+
+test "every third note passes, a chord from its lowest up, and overlaps end" {
+    let keys = [on(0, 67), on(0, 60), on(0, 64), on(10, 70), on(20, 71), on(30, 72), off(35, 60), on(40, 73), off(50, 64), off(50, 67), off(60, 70), off(60, 71), off(60, 72), off(60, 73)]
+    assert passed([(catalog.PASS_EVERY, 3.0)], keys) == [on(0, 60), on(10, 70), off(35, 60), on(40, 73), off(60, 70), off(60, 73)]
+    // Notes out of range do not count.
+    assert starts(passed([(catalog.PASS_EVERY, 2.0), (catalog.PASS_LOW, 65.0)], keys)) == [67u32, 71, 73]
+}
+
+test "no more notes at once than asked" {
+    let keys = [on(0, 60), on(0, 67), on(0, 64), on(10, 70), off(20, 60), on(30, 71), off(40, 64), off(40, 67), off(40, 70), off(40, 71)]
+    assert passed([(catalog.PASS_MOST, 2.0)], keys) == [on(0, 60), on(0, 64), off(20, 60), on(30, 71), off(40, 64), off(40, 71)]
+}
+
+test "hold keeps a chord until the next one" {
+    // C and E a little apart, then F and A while E is still down.
+    let keys = [on(0, 60), on(1000, 64), off(3000, 60), on(48_000, 65), on(48_500, 69), off(50_000, 64), off(60_000, 65), off(60_000, 69)]
+    assert passed([(catalog.PASS_HOLD, 1.0)], keys) == [on(0, 60), on(1000, 64), off(48_000, 60), on(48_000, 65), on(48_500, 69), off(50_000, 64)]
+    // A melody that does not pass leaves the chord alone, and is not held when it is soft.
+    let hands = [on(0, 60), off(100, 60), on(48_000, 90), off(60_000, 90)]
+    assert passed([(catalog.PASS_HOLD, 1.0), (catalog.PASS_HIGH, 72.0)], hands) == [on(0, 60)]
+    assert passed([(catalog.PASS_HOLD, 1.0), (catalog.PASS_HIGH, 72.0), (catalog.PASS_OTHERS, 50.0)], hands) == [on(0, 60), hit(48_000, 90, 0.25), off(60_000, 90)]
+    // The same key again.
+    assert passed([(catalog.PASS_HOLD, 1.0)], [on(0, 60), off(100, 60), on(48_000, 60), off(48_100, 60)]) == [on(0, 60), off(48_000, 60), on(48_000, 60)]
+}
+
+test "hold keeps adding notes until all keys were let go" {
+    let keys = [on(0, 60), on(24_000, 64), off(25_000, 60), on(48_000, 67), off(50_000, 64), off(50_000, 67), on(72_000, 50), off(80_000, 50)]
+    assert passed([(catalog.PASS_HOLD, 2.0)], keys) == [on(0, 60), on(24_000, 64), on(48_000, 67), off(72_000, 60), off(72_000, 64), off(72_000, 67), on(72_000, 50)]
+    // Held notes count as notes at once.
+    assert starts(passed([(catalog.PASS_HOLD, 2.0), (catalog.PASS_MOST, 2.0)], keys)) == [60u32, 64, 50]
+}
+
+test "a stop ends what is held and leaves the keys that are down" {
+    for hold in [1.0f64, 2.0] {
+        let e = make(.Pass, [(catalog.PASS_HOLD, hold)])
+        assert e.process([on(0, 60), on(0, 64), off(9, 60)], Time { playing: true }, 64) && e.events() == [on(0, 60), on(0, 64)]
+        // The song stops.
+        assert e.process([], Time {}, 64) && e.events() == [off(0, 60)]
+        assert e.process([off(0, 64)], Time {}, 64) && e.events().len == 0
+        // Another stop, which only the page knows of.
+        e.let_go()
+        assert e.process([], Time {}, 64) && e.events() == [off(0, 64)] && e.sounding == 0
+        e.let_go()
+        assert e.process([], Time {}, 64) && e.events().len == 0
+    }
+}
+
+test "a jump and other tempos leave held notes to the next chord" {
+    for hold in [1.0f64, 2.0] {
+        let e = make(.Pass, [(catalog.PASS_HOLD, hold)])
+        // The tempo changes every 8192 frames, and the song goes back to its start every 40,960.
+        let got = play(mut e, [on(0, 60), off(100, 60), on(90_000, 62), off(90_100, 62)], 122_880, 4096, true, 8192, 40_960)
+        assert got == [on(0, 60), off(90_000, 60), on(90_000, 62)]
+        assert e.process([], Time {}, 64) && e.events() == [off(0, 62)]
+    }
+}
+
+test "every round of a loop begins the count again" {
+    // Four notes in each round of two beats: the first and the fourth pass, not the third of the next round.
+    let keys: Vec<Event> = []
+    for i in 0..12u64 { keys.push(on(i * 12_288, 60 + (i % 4).to_u32())); keys.push(off(i * 12_288 + 14_000, 60 + (i % 4).to_u32())) }
+    keys.sort_by { a, b => a.frame.cmp(b.frame) }
+    let e = make(.Pass, [(catalog.PASS_EVERY, 3.0)])
+    let got = play(mut e, keys, 172_032, 4096, true, 0, 49_152)
+    // The last note of a round goes on over its end, and the last one of all ends too.
+    assert starts(got) == [60u32, 63, 60, 63, 60, 63] && well_formed(got)
+    // Notes that go straight on are counted on.
+    let f = make(.Pass, [(catalog.PASS_EVERY, 3.0)])
+    assert starts(play(mut f, keys, 172_032, 4096, true, 0, 0)) == [60u32, 63, 62, 61]
+}
+
+test "hold that is switched off ends what it held, at the point of its lane" {
+    let e = make(.Pass, [(catalog.PASS_HOLD, 1.0)])
+    assert e.process([on(0, 60), off(9, 60)], Time {}, 64) && e.set(catalog.PASS_HOLD, 0.0)
+    assert e.process([], Time {}, 64) && e.events() == [off(0, 60)]
+    // A step at beat 1, and a line from 1 to 0 between beats 2 and 3 that is off from the middle on.
+    for (points, end) in [([(0.0f64, 1.0f64), (1.0, 1.0), (1.0, 0.0), (3.0, 0.0)], 24_000u64), ([(0.0, 1.0), (2.0, 1.0), (3.0, 0.0), (4.0, 1.0)], 60_000)] {
+        for size in [4096u64, 128, 1000] {
+            let f = make(.Pass, [])
+            assert f.follow([(catalog.PASS_HOLD, points.to_vec())])
+            assert play(mut f, [on(0, 60), off(100, 60)], 96_000, size, true, 0, 0) == [on(0, 60), off(end, 60)]
+        }
+    }
+    // A key pressed while hold is off ends as usual.
+    let g = make(.Pass, [])
+    assert g.follow([(catalog.PASS_HOLD, [(1.0, 0.0), (1.0, 1.0)])])
+    assert play(mut g, [on(0, 60), off(100, 60)], 48_000, 128, true, 0, 0) == [on(0, 60), off(100, 60)]
+}
+
+test "a key that goes down and up within one frame is not lost" {
+    assert passed([], [on(5, 60), off(5, 60)]) == [on(5, 60), off(5, 60)]
+    assert passed([(catalog.PASS_ONLY, 1.0)], [on(5, 60), on(5, 64), off(5, 64), off(9, 60)]) == [on(5, 64), off(5, 64)]
+}
