@@ -130,7 +130,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     })
     m.song.begin()
     match grab {
-        .Header { clip } => pick_clip(mut m, clip, t.shift, was_picked)
+        .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } | .Strip { id } => {
@@ -429,7 +429,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
         .File { sample } => m.select_file(sample, true)
         .Header { clip } => {
-            if d.was_picked && d.shift {
+            if d.was_picked && (d.shift || d.copy) {
                 m.picked.retain { x => x != clip }
             } else if d.was_picked {
                 m.picked = [clip]

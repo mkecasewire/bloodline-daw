@@ -141,6 +141,25 @@ test "a click on a name selects, Shift adds and takes away" {
     assert clips(r) == START && !r.m.song.in_gesture()
 }
 
+test "Ctrl+click picks clips in any order, and Ctrl+D copies them together" {
+    let r = Rig.new()
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(1.0), strip(0.0))
+    assert r.m.picked.len() == 3 && clips(r) == START
+    r.key(CTRL, 100.0)
+    assert r.m.picked.len() == 3 && clips(r) == "0:0+4 0:8+4 0:12+4 0:20+4 1:4+4 1:16+4"
+    r.key(CTRL, 122.0)
+    assert clips(r) == START
+    // A second click takes a clip away. A drag of a clip that was not selected copies only that one.
+    r.click(0, at(9.0), strip(0.0))
+    r.click(CTRL, at(5.0), strip(1.0))
+    r.click(CTRL, at(9.0), strip(0.0))
+    assert r.m.picked.len() == 1 && !r.m.is_picked(r.m.song.project().clips[1].id)
+    r.drag(CTRL, (at(1.0), strip(0.0)), (at(17.0), strip(0.0)))
+    assert r.m.picked.len() == 1 && clips(r) == "0:0+4 0:8+4 0:16+4 1:4+4"
+}
+
 test "dragging clips" {
     // Modifier, from and to as (beat, row), and the clips afterwards.
     for (mods, from, to, want) in [
