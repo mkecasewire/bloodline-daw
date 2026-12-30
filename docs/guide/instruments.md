@@ -162,7 +162,7 @@ and keys you play live skip the effects on notes.
 A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a VST3 plugin or a
 synth on your desk.
 
-1. Click the instrument of the track and choose **Make a sampled copy…**, or press Ctrl+K and type "sampled copy".
+1. Click the instrument of the track and choose **Sampled copy…**, or press Ctrl+K and type "sampled copy".
 2. Set the lowest and the highest key. They start at the keys that your notes use. Choose how many keys share a recording: 1
    sounds closest to the original, 6 is the smallest.
 3. Choose how many velocities to record, how long each note is held and how long its tail may ring. **Effects of the track**

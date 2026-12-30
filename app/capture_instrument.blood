@@ -474,7 +474,8 @@ priv fn ask_copy(msg: CopySoundMsg) -> Msg { Msg.CopySound { msg } }
 /// The button in the instrument panel.
 pub fn copy_sound_button(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if m.song.device(d.device).is_none() { return }
-    button(mut v, "sampled-copy", "Make a sampled copy…", .Plain, 150.0, 23.0, false, ask_copy(.Open { track: d.track }))
+    // Short, so that all buttons of the row fit in a small window.
+    value_button(mut v, "sampled-copy", "Make a sampled copy…", "Sampled copy…", .Plain, 100.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask_copy(.Open { track: d.track }))
     v.describe(0, "Records the instrument note by note")
 }
 
