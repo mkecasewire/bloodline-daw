@@ -20,8 +20,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   hand. Read more in [Mixing](mixing.md).
 - **Use a tablet, a pen or a phone.** One finger moves clips by their name strip and scrolls elsewhere, two fingers zoom, and holding
   still opens the menu. Phones get a smaller view to listen and mix. Read more in [Tablets, pens and phones](touch.md).
-- **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
-  another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
+- **Make a whole song from eight bars.** Select 4 to 32 bars, choose a plan such as a club track of five minutes, and change in a picture
+  which track plays when. Fills, risers and an opening filter join the parts. [Make a song from this…](app) Read more in
   [The arrangement](arrangement.md).
 - **Change a drum clip as steps.** Open the notes of any drum clip and click **Steps**: set hits, add rolls, let some play by chance, or give
   a row a length of its own. It works for launcher clips while they play. [Notes or steps of a drum clip](app) Read more in
@@ -33,12 +33,24 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Build an instrument from your own recordings.** Drop them all at once and Bloodline puts each on its keys, by its name or its
   pitch. A map then shows every zone to drag, and finds loops for held notes. It also opens for SF2 and SFZ instruments.
   [New instrument from recordings…](app) Read more in [SF2 and SFZ instruments](soundfonts.md).
+- **Add backing voices to a sung melody.** Up to four voices sing along a third, a fifth, a sixth or an octave away, in the key of the
+  song or following its chords. Listen in the song before you keep them. [Add backing voices…](app) Read more in
+  [The arrangement](arrangement.md).
+- **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
+  from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
+  minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
+  Read more in [Mixing](mixing.md).
+- **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
+  another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
+  [The arrangement](arrangement.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
   one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
 - **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
   [Back up all songs…](app) Read more in [Saving and backups](storage.md).
+- **Rotating speaker.** Add **Rotating speaker** under **Movement** for a spinning horn and drum with **Slow**, **Fast** and **Stop** speeds, drive and stereo microphones. Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

@@ -70,6 +70,7 @@ priv fn some(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } els
 
 // The first kind of difference that is found names the step: what is above often brings what is below with it.
 priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
+    if is_new_song(a, b) { return step("Make a song from a loop") }
     if compare_track_list(a, b) is .Some(x) { return move x }
     if a.last_mix != b.last_mix && b.last_mix is .Some(x) && b.mixes.find_index({ y => y.id == x.id }) is .Some(i) { return step("Use mix “${b.mixes[i].name}”") }
     if compare_clips(lists, a, b) is .Some(x) { return move x }
@@ -83,6 +84,9 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if a.main_macros != b.main_macros { return step(macro_change(a.main_macros.len(), b.main_macros.len(), "Main")) }
     compare_settings(a, b)
 }
+
+// Several new parts at once, with clips behind them, come from nothing else.
+priv fn is_new_song(a: Project, b: Project) -> bool { b.markers.len() >= a.markers.len() + 3 && !a.clips.is_empty() && b.clips.len() > a.clips.len() && b.tracks.len() >= a.tracks.len() }
 
 priv fn compare_settings(a: Project, b: Project) -> Step {
     if a.markers != b.markers { return compare_markers(a.markers, b.markers) }

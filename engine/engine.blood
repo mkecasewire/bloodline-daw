@@ -261,6 +261,8 @@ pub struct Engine {
     priv inputs: Vec<Input>
     /// Sound that is handed out beside the mix.
     priv outlets: Vec<Outlet> = []
+    /// What the Meters panel shows, from the outlets after those.
+    priv views: Vec<Viewed> = []
     /// The sound of an instrument outside the engine that is played by hand.
     priv played: Input
     /// Effects between keys played by hand and the instrument.
@@ -755,6 +757,7 @@ priv fn Engine.settle(mut e: Engine) {
 // Playing from the beginning measures the song anew. A loop or a seek elsewhere does not.
 priv fn Engine.restart_measuring(mut e: Engine) {
     for m in mut e.measured { m.reset() }
+    for x in mut e.views { x.meter.reset() }
 }
 
 /// Whether any effect or released note still sounds.
@@ -834,6 +837,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     for o in mut e.current.outsides { o.left_at = .None }
     drain_one(mut e.players)
     e.begin_outlets(n)
+    let sounding = e.live()
     let done = 0u64
     while done < n && (e.live() || e.count_left > 0) {
         let take = if e.live() { STEP } else { n - done }
@@ -926,6 +930,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     if !e.watch.is_empty() && !e.live() { rest_watch(mut e.watch[0]) }
     for x in mut e.inputs { x.frames = 0 }
     e.played.frames = 0
+    if sounding || e.live() { e.feed_views(n) }
     if !e.live() { e.rest_outlets() }
     for o in mut e.current.outsides { o.frames = 0 }
     n

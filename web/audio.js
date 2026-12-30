@@ -163,6 +163,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  // What the Meters panel shows, and how the person listens.
+  let views = []
+  let ears = 0
   // The recorder's node, and what of the song it gets.
   let songTo = null
   let outlets = null
@@ -287,6 +290,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (views.length) port.postMessage({ type: 'view', sources: views })
+    if (ears) port.postMessage({ type: 'ears', way: ears })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -677,6 +682,18 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     watch(device) {
       watching = device
       port?.postMessage({ type: 'watch', device })
+    },
+
+    /** Measures these tracks, 0 for the main track, `anew` from nothing. The reports then have `views`. See `bl_view`. */
+    view(sources, anew) {
+      views = sources
+      port?.postMessage({ type: 'view', sources, anew })
+    },
+
+    /** What the ears get, by its place in web/ears.js. Exports and recordings stay as they are. */
+    listenAs(way) {
+      ears = way
+      port?.postMessage({ type: 'ears', way })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */

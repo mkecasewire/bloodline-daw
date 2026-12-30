@@ -500,6 +500,44 @@ test('reports carry what the watched effect does, and nothing once none is watch
   assert.equal(posted.at(-1).effect, undefined)
 })
 
+test('reports carry what the Meters panel looks at, and nothing once it is closed', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: PLAN })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.send({ type: 'view', sources: [0, 1] })
+  p.render(100)
+  const { views } = posted.at(-1)
+  assert.deepEqual(views.map((values) => [values[0], values.length]), [[0, 645], [1, 645]])
+  assert.ok(Math.abs(views[0][8] + 6.02) < 0.1, `${views[0][8]} dB for a sound of 0.5`)
+  p.send({ type: 'view', sources: [0], anew: true })
+  assert.equal(posted.at(-1).views[0][1], 0)
+  p.send({ type: 'view', sources: [] })
+  assert.equal(posted.at(-1).views, undefined)
+})
+
+test('listening to one side changes the speakers and not what is recorded or exported', () => {
+  const p = loaded()
+  // The track panned to the left.
+  const words = PLAN.slice()
+  words[22] = -1
+  p.send({ type: 'plan', words })
+  p.send({ type: 'outlets', sources: [{ track: 0, after: true }], later: 0 })
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const block = () => {
+    const [out, song] = [0, 1].map(() => [new Float32Array(BLOCK), new Float32Array(BLOCK)])
+    p.made.process([[]], [out, song])
+    return [...out, ...song].map((side) => side[BLOCK - 1])
+  }
+  for (let i = 0; i < 20; i++) block()
+  const [left, right] = block()
+  assert.ok(left > 0.4 && Math.abs(right) < 1e-6, `${left} and ${right}`)
+  p.send({ type: 'ears', way: 1 })
+  assert.deepEqual(block(), [left / 2 + right / 2, left / 2 + right / 2, left, right].map(Math.fround))
+  p.send({ type: 'ears', way: 0 })
+  block()
+  assert.deepEqual(block(), [left, right, left, right])
+})
+
 test('the input is heard through its track only when asked, and silence follows when it goes', () => {
   const p = loaded()
   const voice = () => [new Float32Array(BLOCK).fill(0.25)]
