@@ -96,7 +96,7 @@ fn Reader.held_audio(mut r: Reader, clip: u32, place: Place, targets: Vec<Target
     r.clips += 1
     if early { r.early += 1 }
     .Audio {
-        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch }
+        clip: Clip { source: k, name: r.doc.text(clip, "Name"), start: 0.0, offset, dur, gain: r.doc.num(clip, "SampleVolume") ?? 1.0, fade_in: 0.0, fade_out: 0.0, tempo: h.tempo, pitch: h.pitch, colour: r.clip_colour(clip) }
         once: !place.loop_on, moves: r.envelopes(clip, place, targets)
     }
 }

@@ -95,6 +95,8 @@ pub struct Clip {
     pub fade_out: f64
     pub tempo: f64 = 0.0
     pub pitch: f64 = 0.0
+    /// Live's palette index, if the file has one.
+    pub colour: Option<u32> = .None
     /// Where on the timeline Live begins and stops a clip that keeps its speed in a song whose tempo changes. `start` and `dur`
     /// are then right only for the first tempo.
     pub window: Option<(f64, f64)> = .None
@@ -273,7 +275,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         }
         let track = Track {
             name: name.clone()
-            colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
+            colour: r.colour(node)
             gain, mute
             pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
             solo: r.doc.on(mixer, "SoloSink")
@@ -489,7 +491,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
             source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
             fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
             fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
-            tempo: h.tempo, pitch: h.pitch, window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
+            tempo: h.tempo, pitch: h.pitch, colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
         }, h.length)
     }
 }

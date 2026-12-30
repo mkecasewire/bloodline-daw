@@ -44,7 +44,7 @@ test "note clips keep every note and where they loop" {
     let t = set_of(midi(note_clip(notes, ""), "", "")).tracks[0].clone()
     assert t.note_clips.len() == 1 && t.clips.is_empty()
     let c = t.note_clips[0].clone()
-    assert c.name == "Riff" && c.colour == 12 && !c.off
+    assert c.name == "Riff" && c.colour == .Some(12) && !c.off
     assert c.place == Place { start: 8.0, length: 16.0, offset: 1.0, loop_on: true, loop_start: 0.0, loop_end: 4.0 }
     // In order of time; a missing release strength is Live's own 64; a note without a length is dropped.
     assert c.notes.len() == 2

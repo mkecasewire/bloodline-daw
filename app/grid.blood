@@ -44,6 +44,8 @@ pub struct GridCell {
     pub state: GridState = .Song
     pub target: str = ""
     pub progress: f64 = 0.0
+    /// Its own colour, if not that of the track.
+    pub colour: Option<u32> = .None
     /// It holds notes and not audio.
     pub notes: bool = false
     /// The plugins of its track are not in its sound yet.
@@ -601,7 +603,7 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
             let focus = g.focused && g.cursor.row == row && g.cursor.col == col
             let index = row * g.tracks.len() + col
             if index < g.cells.len() {
-                grid_content(mut v, g.cells[index], x, y, h, track_colour(g.tracks[col].colour), g.touch && selected)
+                grid_content(mut v, g.cells[index], x, y, h, track_colour(g.cells[index].colour ?? g.tracks[col].colour), g.touch && selected)
             }
             if selected { grid_border(mut v, x, y, GRID_TRACK - 1.0, h - 1.0, ui.Color.clear(), OUTLINE) }
             if focus { grid_border(mut v, x + 2.0, y + 2.0, GRID_TRACK - 5.0, h - 5.0, ui.Color.clear(), ON_EDGE) }

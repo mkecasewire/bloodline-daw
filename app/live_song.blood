@@ -313,7 +313,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, stea
         }
         let made = session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
-            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch
+            gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch, colour: own_colour(t.strip, c.colour)
         }
         let pieces = if b.tempo is .Some(tempo) { through_changes(made, c.window, tempo, mut b.fast) } else {
             let one: Vec<session.Clip> = [made.clone()]
@@ -321,7 +321,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, stea
         }
         for i in 0..pieces.len() { if i == 0 || b.fits(pieces[i].start) { b.song.clips.push(pieces[i].clone()) } }
     }
-    for c in t.note_clips { b.note_clip(track, c, devices) }
+    for c in t.note_clips { b.note_clip(track, own_colour(t.strip, c.colour), c, devices) }
 }
 
 // Whether there is room for one more clip that starts on this beat.
@@ -331,7 +331,7 @@ fn Builder.fits(mut b: Builder, start: f64) -> bool {
     false
 }
 
-fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: LiveDevices) {
+fn Builder.note_clip(mut b: Builder, track: u32, colour: Option<u32>, c: ableton.NoteClip, devices: LiveDevices) {
     if c.off {
         b.muted_clips += 1
         return
@@ -361,7 +361,7 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
             placed = true
             b.song.note_clips.push(session.Clip {
                 id: 0, track, sample, name: c.name.clone(), start, offset, dur: std.f64.min(dur, session.MAX_BEATS - offset)
-                gain: 1.0, fade_in: 0.0, fade_out: 0.0
+                gain: 1.0, fade_in: 0.0, fade_out: 0.0, colour
             })
         }
         if p.loop_on && p.loop_end - p.loop_start < session.MIN_CLIP_S && at == p.loop_start { break }
@@ -418,7 +418,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
         let track = strip_id(t.strip)
         let filled: Vec<u64> = []
         for k in kept {
-            if k < t.slots.len() && b.cell(t.slots[k].held, devices, ids) is .Some(clip) {
+            if k < t.slots.len() && b.cell(t.strip, t.slots[k].held, devices, ids) is .Some(clip) {
                 filled.push(k)
                 b.cells += 1
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
@@ -435,7 +435,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
     }
 }
 
-fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
+fn Builder.cell(mut b: Builder, strip: ableton.Strip, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
     match held {
         .Nothing => .None
         .Audio { clip, once, moves } => {
@@ -443,7 +443,7 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
             if moves_any(moves) { b.envelopes += 1 }
             .Some(session.CellClip {
                 id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
-                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch
+                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch, colour: own_colour(strip, clip.colour)
             })
         }
         .Notes { clip, once } => {
@@ -463,7 +463,7 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
             let sample = b.song.notes.len().to_u32()
             b.song.notes.push(list)
             .Some(session.CellClip {
-                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO
+                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO, colour: own_colour(strip, clip.colour)
             })
         }
     }
@@ -497,6 +497,12 @@ pub fn live_colour(ix: u32) -> u32 {
     let hues: [u32; 14] = [7, 1, 8, 2, 3, 3, 4, 4, 5, 10, 6, 6, 11, 9]
     // The first column is pink in the first row and red in the others.
     if ix % 14 == 0 && ix > 0 { 0 } else { hues[(ix % 14).to_u64()] }
+}
+
+// The colour of a clip that does not look like its track.
+priv fn own_colour(strip: ableton.Strip, clip: Option<u32>) -> Option<u32> {
+    let .Some(ix) = clip else { return .None }
+    if ix == strip.colour || live_colour(ix) == live_colour(strip.colour) { .None } else { .Some(live_colour(ix)) }
 }
 
 priv fn short_name(name: str) -> str {
