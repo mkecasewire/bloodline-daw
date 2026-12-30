@@ -52,6 +52,9 @@ pub struct CellClip {
     /// As in `Clip`: one of the track colours, if it has its own.
     @std.Json(omit_empty)
     pub colour: Option<u32> = .None
+    /// As in `Clip`.
+    @std.Json(omit_empty)
+    pub link: Option<u32> = .None
 }
 
 /// The length of a cycle in beats, at the tempo that the song begins with.
@@ -268,7 +271,7 @@ pub fn Session.copy_cell(mut s: Session, row: u32, track: u32, to_row: u32, to_t
 
 // Gives a copied cell an id of its own.
 priv fn renew_cell(mut p: Project, mut c: Cell) {
-    if c.clip is .Some(x) { c.clip = .Some(CellClip { id: new_id(mut p), ..x.clone() }) }
+    if c.clip is .Some(x) { c.clip = .Some(CellClip { id: new_id(mut p), link: .None, ..x.clone() }) }
 }
 
 // Copies the columns of tracks to the tracks at the same places in `new`.
