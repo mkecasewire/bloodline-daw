@@ -138,7 +138,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   track. The plan then leaves out the loop and that track's clips.
 - `begin_takes(audio, keys, beat)` starts a take of sound, notes or both, and `end_takes(sample, offset, played)` places
   both as one undo step. A take of notes alone keeps the loop.
-- Saved files have version 14, and versions 1 to 11 still open (12 and 13 belong to other work).
+- Saved files have version 16, and versions 1 to 11 still open (12 to 15 belong to other work).
   The number must rise with every new stored field, because unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
