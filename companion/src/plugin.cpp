@@ -14,6 +14,7 @@
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
@@ -43,7 +44,9 @@ struct Host : HostApplication {
 /** The course of one setting through an audio message. */
 struct Line {
 	const Move* points;
-	uint32_t count, next {0};
+	uint32_t count;
+	ParamID setting;
+	uint32_t next {0};
 	double at (uint32_t frame);
 };
 
@@ -87,8 +90,11 @@ private:
 	// The audio thread uses these while it holds `audio`: the settings that a lane may move, and where lanes have them.
 	std::set<ParamID> movable;
 	std::map<ParamID, ParamValue> led;
+	// Which setting each MIDI controller moves, for plugins that have keys. The audio thread uses this too while it holds `audio`.
+	std::map<uint32_t, ParamID> wheels;
 
 	void process (Bytes& message);
+	void find_wheels ();
 	void lead (Line& line, uint32_t first, uint32_t last);
 	bool switch_on (bool on);
 	void request (const std::string& text);
@@ -192,6 +198,7 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 		ParameterInfo control {};
 		if (controller->getParameterInfo (i, control) == kResultOk && control.flags & ParameterInfo::kCanAutomate && !(control.flags & ParameterInfo::kIsReadOnly)) movable.insert (control.id);
 	}
+	if (keys) find_wheels ();
 	data.inputParameterChanges = &in;
 	data.outputParameterChanges = &out;
 	data.inputEvents = &events_in;
@@ -200,6 +207,16 @@ std::string Plugin::open (const std::wstring& path, const std::string& id, doubl
 	context.sampleRate = rate;
 	latency = processor->getLatencySamples ();
 	return "";
+}
+
+/** VST3 has no messages for controllers: a plugin names the setting that each one moves. */
+void Plugin::find_wheels () {
+	wheels.clear ();
+	auto map = U::cast<IMidiMapping> (controller);
+	for (uint32_t number = 0; map && number < kCountCtrlNumber; number++) {
+		ParamID id = kNoParamId;
+		if (map->getMidiControllerAssignment (0, 0, static_cast<CtrlNumber> (number), id) == kResultTrue && id != kNoParamId) wheels[number] = id;
+	}
 }
 
 bool Plugin::switch_on (bool on) {
@@ -250,6 +267,7 @@ void Plugin::restart () {
 		switch_on (false);
 		switch_on (true);
 		led.clear ();
+		if (component->getBusCount (kEvent, kInput) > 0) find_wheels ();
 	}
 	uint32_t now = processor->getLatencySamples ();
 	if (now != latency) send_event ("changed", ",\"latency\":" + std::to_string (now));
@@ -270,7 +288,7 @@ double Line::at (uint32_t frame) {
 
 /** Gives the plugin the course of one setting from frame `first` to `last` of the message. */
 void Plugin::lead (Line& line, uint32_t first, uint32_t last) {
-	auto id = line.points->setting;
+	auto id = line.setting;
 	double begin = line.at (first);
 	auto from = line.next, inner = from;
 	bool still = true;
@@ -310,7 +328,7 @@ void Plugin::process (Bytes& message) {
 	for (auto& m : moves) {
 		bool more = !lines.empty () && lines.back ().points->setting == m.setting;
 		if (m.at >= head.frames || !(m.value >= 0 && m.value <= 1) || (more && m.at <= (&m - 1)->at)) return refuse ("The moves are not right");
-		if (more) lines.back ().count++; else lines.push_back ({&m, 1});
+		if (more) lines.back ().count++; else lines.push_back ({&m, 1, m.setting});
 	}
 	// The answer holds only the audio.
 	message.resize (sizeof head + head.frames * 2 * sizeof (float));
@@ -320,7 +338,14 @@ void Plugin::process (Bytes& message) {
 	{
 		std::lock_guard<std::mutex> guard (audio);
 		// A setting that the plugin no longer has does nothing.
-		lines.erase (std::remove_if (lines.begin (), lines.end (), [&] (Line& l) { return !movable.count (l.points->setting); }), lines.end ());
+		lines.erase (std::remove_if (lines.begin (), lines.end (), [&] (Line& l) {
+			if (l.setting < CONTROLLER) return !movable.count (l.setting);
+			auto wheel = wheels.find (l.setting - CONTROLLER);
+			if (wheel == wheels.end ()) return true;
+			l.setting = wheel->second;
+			// A lane for the same setting has the say.
+			return std::any_of (moves.begin (), moves.end (), [&] (Move& m) { return m.setting == l.setting; });
+		}), lines.end ());
 		events_in.setMaxSize (std::max<int32> (1, static_cast<int32> (notes.size ())));
 		for (uint32_t from = 0; from < head.frames; from += BLOCK) {
 			auto count = static_cast<int32> (std::min<uint32_t> (BLOCK, head.frames - from));
@@ -332,7 +357,7 @@ void Plugin::process (Bytes& message) {
 				int32 index;
 				for (auto& e : edits) {
 					// The lane has the say over its knob.
-					if (std::any_of (lines.begin (), lines.end (), [&] (Line& l) { return l.points->setting == e.first; })) led.erase (e.first);
+					if (std::any_of (lines.begin (), lines.end (), [&] (Line& l) { return l.setting == e.first; })) led.erase (e.first);
 					else if (auto* queue = in.addParameterData (e.first, index)) queue->addPoint (0, e.second, index);
 				}
 				edits.clear ();

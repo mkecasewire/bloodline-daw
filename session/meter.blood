@@ -107,10 +107,14 @@ pub struct Lines {
     pub meter: Meter
     /// For `Grid.Adaptive`.
     pub px_per_beat: f64 = 1.0
+    /// Beats between the lines where `grid` has no such step, as with triplets; 0 for `grid`.
+    pub every: f64 = 0.0
 }
 
 /// Beats between the lines at a beat; 0 when the grid is off.
-pub fn Lines.step(l: Lines, beat: f64) -> f64 { l.grid.step(l.meter.at(beat), l.px_per_beat) }
+pub fn Lines.step(l: Lines, beat: f64) -> f64 { l.step_in(l.meter.at(beat)) }
+
+priv fn Lines.step_in(l: Lines, beats: u32) -> f64 { if l.every > 0.0 { l.every } else { l.grid.step(beats, l.px_per_beat) } }
 
 /// The nearest line to a beat, never below 0; the beat itself when the grid is off.
 pub fn Lines.near(l: Lines, beat: f64) -> f64 {
@@ -135,7 +139,7 @@ pub fn Lines.after(l: Lines, beat: f64) -> f64 {
 priv fn Lines.part(l: Lines, beat: f64) -> (f64, f64, f64) {
     let i = l.meter.index(beat)
     let end = if i + 1 < l.meter.list.len() { l.meter.starts[i + 1] } else { std.f64.INFINITY }
-    (l.meter.starts[i], end, l.grid.step(l.meter.list[i].beats, l.px_per_beat))
+    (l.meter.starts[i], end, l.step_in(l.meter.list[i].beats))
 }
 
 // The next signature begins with a line, which may cut the last step short.

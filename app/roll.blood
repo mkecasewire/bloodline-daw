@@ -41,10 +41,10 @@ pub enum RollPart { Grid, Velocity }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 } }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change }
+pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -81,6 +81,8 @@ pub enum RollMsg {
     Paste
     /// Puts the start marker at a place in the ruler, in pixels from the left edge of the grid.
     Mark { x: f64, free: bool }
+    /// Shows something else under the notes.
+    Lane { lane: RollLane }
     /// Lists the next clips when not all fit beside the grid.
     MoreClips
     Edit { field: NoteField }
@@ -179,6 +181,10 @@ pub struct Roll {
     /// A change of notes that shows but is not applied yet. Never together with quantising.
     pub changing: Option<Changing> = .None
     priv typing: Option<Typing> = .None
+    /// What shows under the notes, the wheels of the clip and the curve of the one that shows.
+    pub lane: RollLane = .Velocity
+    priv wheels: session.Wheels = session.Wheels {}
+    pub curve: AutoLane
     // Changes with everything painted in the grid.
     priv revision: u64 = 0
     // Changes with the clips and parts shown.
@@ -186,11 +192,11 @@ pub struct Roll {
 }
 
 /// An editor inside the element `home`.
-pub fn Roll.new(home: ui.Id, w: f64, h: f64) -> Roll { Roll { home, w, h, name: "", colour: 0, meter: session.Meter.steady(4) } }
+pub fn Roll.new(home: ui.Id, w: f64, h: f64) -> Roll { Roll { home, w, h, name: "", colour: 0, meter: session.Meter.steady(4), curve: new_curve(home) } }
 
 pub fn Roll.grid_w(r: Roll) -> f64 { std.f64.max(1.0, r.w - FILES_W - KEYS_W) }
 
-pub fn Roll.grid_h(r: Roll) -> f64 { std.f64.max(1.0, r.h - ROLL_TOOLS_H - ROLL_RULER_H - VELOCITY_H) }
+pub fn Roll.grid_h(r: Roll) -> f64 { std.f64.max(1.0, r.h - ROLL_TOOLS_H - ROLL_RULER_H - r.lane_h()) }
 
 /// Shows the list of a clip that starts at beat `start`, is a window of `dur` beats on it from `offset` on.
 /// False, changing nothing, for an invalid note or window. The first list is shown whole. After that the zoom stays and
@@ -292,17 +298,21 @@ pub fn Roll.busy(r: Roll) -> bool {
 pub fn Roll.hint(r: Roll) -> str {
     if !r.notice.is_empty() { return r.notice.clone() }
     if r.changing.is_some() { return "Enter or Apply keeps the new notes. Escape brings back the old ones." }
+    if r.on_curve() && (r.curve.touched() || !r.curve.notice.is_empty()) { return r.curve.hint() }
     match if r.drag is .Some(d) { d.grab } else { r.hover } {
         .Note { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more notes. Alt ignores the grid."
         .End { .. } => "Drag to change the length. Alt ignores the grid."
         .Velocity { .. } => "Drag up or down to change the velocity."
+        .Ramp => if r.drawing { "Drag across the columns to draw them. With several notes selected, only those change. Press V to select." }
+            else { "Drag to put the velocities on a line. With several notes selected, only those change. Press D to draw them." }
         _ => if r.drawing { "Click to add a note, or drag to draw its length. Press V to select." } else { "Drag to select notes, double-click to add one. Press D to draw." }
     }
 }
 
 /// The mouse cursor, as `app_cursor` numbers them.
 pub fn Roll.cursor(r: Roll) -> u32 {
-    match if r.drag is .Some(d) { d.grab } else { r.hover } { .Note { .. } => 1, .End { .. } => 2, .Velocity { .. } => 7, _ => 0 }
+    if r.on_curve() && r.curve.touched() { return r.curve.cursor() }
+    match if r.drag is .Some(d) { d.grab } else { r.hover } { .Note { .. } => 1, .End { .. } => 2, .Velocity { .. } | .Ramp => 7, _ => 0 }
 }
 
 /// Where a beat is, from the grid's left edge.
@@ -444,6 +454,7 @@ priv fn roll_under(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
 
 priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
     if part is .Velocity {
+        if r.drawing { return .Ramp }
         let best: Option<u64> = .None
         let gap: f64 = 6.0
         for i in 0..r.list.len() {
@@ -454,7 +465,7 @@ priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
                 best = .Some(i)
             }
         }
-        return if best is .Some(ix) { .Velocity { ix } } else { .Empty }
+        return if best is .Some(ix) { .Velocity { ix } } else { .Ramp }
     }
     r.hit_note(r.list, r.origin, x, y)
 }
@@ -543,7 +554,7 @@ priv fn reach(xs: [notes.Note]) -> (i32, i32) {
 
 // Time
 
-priv fn Roll.unit(r: Roll, free: bool) -> f64 { if free { 0.0 } else { ROLL_STEPS[r.step].1 } }
+fn Roll.unit(r: Roll, free: bool) -> f64 { if free { 0.0 } else { ROLL_STEPS[r.step].1 } }
 
 // The unit of a key press or a click also when the grid is off.
 priv fn Roll.some_unit(r: Roll) -> f64 { if r.unit(false) > 0.0 { r.unit(false) } else { 0.25 } }
@@ -643,7 +654,7 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
     let was_picked = if held is .Some(ix) { r.picked[ix] } else { false }
     r.drag = .Some(RollDrag {
         grab, from: t, at: t, beat, pitch: r.pitch_at(t.y), list: r.list.clone(), picked: r.picked.clone()
-        was_picked, drawing, moved: drawing, clash: false
+        was_picked, drawing, moved: drawing || (r.drawing && grab is .Ramp), clash: false
     })
     r.held = if part is .Grid && held is .Some(ix) { .Some((r.list[ix].pitch, r.list[ix].velocity)) } else { .None }
     if held is .Some(ix) {
@@ -651,10 +662,10 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
             if !t.shift { r.pick_none() }
             r.picked[ix] = true
         }
-    } else if !t.shift {
+    } else if !t.shift && !(grab is .Ramp) {
         r.pick_none()
     }
-    if drawing { drag_roll(mut r, t) }
+    if drawing || (r.drawing && grab is .Ramp) { drag_roll(mut r, t) }
 }
 
 priv fn Roll.pick_none(mut r: Roll) { for x in mut r.picked { x = false } }
@@ -662,13 +673,19 @@ priv fn Roll.pick_none(mut r: Roll) { for x in mut r.picked { x = false } }
 priv fn drag_roll(mut r: Roll, t: Touch) {
     let held = std.mem.replace(mut r.drag, .None)
     let .Some(d) = move held else { return }
+    let last = d.at
     d.at = t
     d.moved = d.moved || std.f64.abs(t.x - d.from.x) >= CLICK_PX || std.f64.abs(t.y - d.from.y) >= CLICK_PX
     // What is held stops at the edge of the grid, which scrolls instead.
-    let seen = if d.grab is .Velocity { .. } { t } else {
+    let seen = if d.grab is .Velocity { .. } | .Ramp { t } else {
         Touch { x: std.f64.clamp(t.x, 0.0, r.grid_w()), y: std.f64.clamp(t.y, 0.0, r.grid_h() - 1.0), ..t }
     }
-    if d.moved { d.clash = !follow(mut r, d, seen) }
+    if d.grab is .Ramp {
+        // Drawn by hand it follows the pointer, and otherwise it is one line from the press on.
+        if !r.drawing { r.list = d.list.clone() }
+        let from = if r.drawing { (last.x, last.y) } else { (r.x_of(d.beat), d.from.y) }
+        if d.moved { draw_velocities(mut r, d.picked, from, (t.x, t.y)) }
+    } else if d.moved { d.clash = !follow(mut r, d, seen) }
     r.drag = .Some(move d)
 }
 
@@ -726,7 +743,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.list = [if owns(d, i, ix) { louder(d.list[i], up) } else { d.list[i] } for i in 0..d.list.len()]
             true
         }
-        .None => true
+        .Ramp | .None => true
     }
 }
 
@@ -762,6 +779,7 @@ priv fn release_roll(mut r: Roll) {
         }
         return
     }
+    if d.grab is .Ramp && !d.from.shift { r.pick_none() }
     if d.was_picked {
         let ix: u64 = match d.grab { .Note { ix } => ix, .End { ix } => ix, _ => return }
         if d.from.shift { r.picked[ix] = false } else { r.pick_none(); r.picked[ix] = true }
@@ -991,6 +1009,7 @@ priv fn command_roll(mut r: Roll, move msg: RollMsg) {
     let mine = r.chosen()
     match msg {
         .Tool { drawing } => r.drawing = drawing
+        .Lane { lane } => r.show_lane(lane)
         .Tonic { tonic } => if tonic >= 0 && tonic < 12 { r.tonic = tonic; r.lock = true }
         .Scale { ix } => if ix < ROLL_SCALES.len() { r.scale = ix; r.lock = true }
         .ToggleLock => r.lock = !r.lock
@@ -1075,7 +1094,7 @@ priv fn paste_notes(mut r: Roll) {
 }
 
 /// How many clips there is room for beside the grid.
-pub fn Roll.rows(r: Roll) -> u64 { std.f64.clamp((r.h - 226.0) / CLIP_ROW_H, 1.0, 100.0).to_u64() }
+pub fn Roll.rows(r: Roll) -> u64 { std.f64.clamp((r.h - if r.on_curve() { 252.0 } else { 226.0 }) / CLIP_ROW_H, 1.0, 100.0).to_u64() }
 
 // The middle of the selection if it is in view, or of the grid.
 priv fn Roll.middle(r: Roll) -> f64 {
