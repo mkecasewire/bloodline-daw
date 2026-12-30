@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 113]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 113, 115]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
@@ -49,6 +49,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
     assert STEP_FX == 30 && param_count(STEP_FX) == STEP_PARAMS && preset_count(STEP_FX) == 12
     assert PITCHER == 25 && preset_count(PITCHER) == 6 && looks_ahead(PITCHER) && sets_delay(PITCHER, 11) && !sets_delay(VOCODER, 11)
     assert VOCODER == 21 && takes_key(VOCODER) && preset_count(VOCODER) == 6
+    assert WINDS == 115 && param_count(WINDS) == 17 && preset_count(WINDS) == 18 && sample_count(WINDS) == 0 && kind_name(WINDS) == .Some("Winds and brass")
     assert FILTER == 22 && is_effect(FILTER) && preset_count(FILTER) == 6
     assert SPACE == 24 && !takes_key(SPACE) && preset_count(SPACE) == 6
     assert preset_count(TREMOLO) == 6 && kind_name(TREMOLO) == .Some("Tremolo and pan")

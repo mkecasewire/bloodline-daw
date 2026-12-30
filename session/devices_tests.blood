@@ -299,6 +299,25 @@ test "a choir has no sample slots, keeps its settings when saved, and one undo t
     assert s.undo() && s.device(id) is .Some(x) && x.params[35] == 4.0 && x.params[0] == 2.5
 }
 
+test "the winds and brass keep their settings in a saved song and while they are frozen" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.WINDS) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 115 && d.params.len() == 17 && d.samples.is_empty() && !s.set_device_sample(id, 0, 1)
+    assert s.set_device_param(id, catalog.WINDS_MODEL, 2.0) && s.set_device_param(id, catalog.WINDS_VOICES, 1.0) && s.set_device_param(id, catalog.WINDS_SLUR, 0.25)
+    // Numbers out of range stay inside, so that no saved song leaves where the models work.
+    assert s.set_device_param(id, catalog.WINDS_BREATH, 0.5) && s.set_device_param(id, catalog.WINDS_BORE, 1.0)
+    assert s.add_note_clip(1, "Line", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let before = s.project().to_owned()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(c) && c.kind == 115 && c.params[0] == 2.0 && c.params[12] == 0.25
+    let render = add_sample(mut s, 64_000)
+    assert s.can_freeze(1) == [1] && s.freeze([(1, render)])
+    assert plan_kinds(planned(s)).is_empty() && !s.set_device_param(id, catalog.WINDS_BREATH, 0.1)
+    assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [115.0]
+}
+
 test "only the levels of a room can move, because its other settings make it anew" {
     let s = Session.new()
     let track = s.add_track("Source") ?? 0

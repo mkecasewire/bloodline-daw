@@ -78,6 +78,15 @@ const songs = [
       { target: 50, param: 9, points: [{ beat: 0, value: 100 }, { beat: 1.5, value: 0 }] },
       { target: 50, param: 17, points: [{ beat: 0, value: 0 }, { beat: 1, value: 48 }] },
     ] }] },
+  // A flute that slurs, and a chord each of reeds and brass. The silent recording lasts until the last notes are over.
+  { name: 'Winds and brass', seconds: 2, notes: [
+    { id: 900, notes: [0, 1.1, 69, 0.8, 0, 1, 1.1, 74, 0.8, 0, 2, 1, 81, 0.8, 0] },
+    { id: 901, notes: [57, 60, 64, 69].flatMap((key) => [0, 3, key, 0.8, 0]) },
+  ], project: { next_id: 1000 }, tracks: [
+    [900, [0, 0.65, 0.6, 0.1, 0.5, 0.25, 16, 0.35, 1]], [901, [1, 0.5, 0.5, 0.35, 0.42, 0.15, 8, 0.4, 8]], [901, [2, 0.75, 0.5, 0.35, 0.58, 0.1, 7, 0.5, 8]],
+  ].map(([sample, params], i) => ({
+    instrument: { id: 910 + i, kind: 115, on: true, params: [...params, 0.4, 0.03, 0.15, 0.04, 0.7, 0, 5.2, 0] }, clips: [{ sample, dur: 4, tempo: 60 }],
+  })).concat({ gain: 0 }) },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
@@ -177,6 +186,7 @@ function prepare({ app, engine, wasm }, song) {
     const bytes = wasm.pull(x, Uint8Array, (p, n) => x.app_save(h, p, n))
     const saved = JSON.parse(new TextDecoder().decode(bytes))
     arrange(saved.project, song)
+    if (song.notes) saved.notes = song.notes
     const plan = load(saved)
     let edit
     if (song.edit) {
