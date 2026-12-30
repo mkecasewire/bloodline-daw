@@ -24,6 +24,18 @@ even if the download succeeded. **Stop** ends an export without a file.
 
 For more control over loudness, choose [Finish for release…](finish.md).
 
+## Podcasts and audiobooks
+
+Start with [New from Conversation template](app). Record the host and guest on their own tracks. Each has
+an equaliser, compressor and de-esser. Drop a recording on **Music**. The voices turn the music down as they speak.
+
+Press **Shift+M** at the start of each chapter and name it. Export the **Whole mix** of the whole song.
+Open **Title, artist, picture…** to enter the author as **Artist**, set the episode number and add a picture.
+**Copy chapter times** puts the list on the clipboard or downloads **Chapters.txt** if copying is blocked.
+
+The chapters travel with WAV, FLAC, Ogg Opus and M4A files. M4A holds the first 255. Some players ignore chapters.
+Bloodline has no MP3 encoder. For speech loudness, see [Finish a mix](finish.md).
+
 ## Each part of the song
 
 [Name the parts of the song](arrangement.md) first, then choose **Each part** as the range. You get one ZIP with a file for each

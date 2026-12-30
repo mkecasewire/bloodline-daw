@@ -1,0 +1,32 @@
+namespace app
+
+test "spoken export sends chapter times for the whole song and the selected goal" {
+    let r = dialog()
+    assert r.m.song.add_marker(4.0, "Guest").is_some()
+    r.m.open_export()
+    r.m.on_export(.Details { on: true })
+    r.redraw()
+    r.click_on(0, "Mono −19")
+    fill_in(mut r, .Episode, "23")
+    r.click_on(0, "Copy chapter times")
+    assert asked(mut r) == "5:1"
+    let json = r.m.export_settings_json()
+    assert json.contains("\"goal\":\"mono\"") && json.contains("\"episode\":23")
+    assert json.contains("\"name\":\"Guest\",\"start_s\":2.0")
+    assert r.m.export_expected_bytes().0 == 44 + 6 * 48000 * 3
+    r.m.on_export(.Range { range: .Parts })
+    assert r.m.spoken_goal() is .Off
+}
+
+test "spoken conversation has two processed voices, both ducking the music" {
+    let r = laptop()
+    r.click_on(0, "Conversation")
+    answer(mut r)
+    assert track_names(r) == "Voices Host Guest Music"
+    let tracks = r.m.song.project().tracks.view_of()
+    for i in 1..3u64 {
+        assert tracks[i].group == tracks[0].id
+        assert [d.kind for d in tracks[i].effects] == [catalog.EQUALISER, catalog.COMPRESSOR, catalog.DE_ESSER]
+    }
+    assert tracks[3].effects[0].kind == catalog.COMPRESSOR && tracks[3].effects[0].key == tracks[0].id
+}

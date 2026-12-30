@@ -5,6 +5,17 @@
 Finish a mix to even out its tone and adjust its loudness. You get a separate
 24-bit stereo WAV. The tracks in your project stay as they were.
 
+## Speech goals
+
+In [Export](export.md), choose the whole song and open **Title, artist, picture…**. The speech goal sets the
+level of the exported mix. It leaves the project alone. **Podcast** aims for −16 LUFS in stereo and **Mono**
+combines the two sides and aims for −19 LUFS. Within half a LU counts as a match.
+
+**Audiobook** aims for −20.5 dB RMS. The average must be between −23 and −18 dB RMS, sample peaks below
+−3 dBFS and noise below −60 dB. The quietest 0.4 seconds with sound is an estimate of the noise.
+Leave a pause with room tone. Bloodline checks the mix before encoding and reports whether it met the goal.
+If peaks prevent enough gain, turn down the loudest words or try a compressor.
+
 ## Choose a goal
 
 Stop recording first. Click the project name at the top left and choose

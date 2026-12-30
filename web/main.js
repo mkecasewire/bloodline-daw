@@ -12,6 +12,7 @@ import { connectClipJobs } from './clip-job.js'
 import { resolveImportTempo } from './decode.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
+import { copyChapters } from './chapters.js'
 import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
@@ -1263,8 +1264,9 @@ function perform(effect, argument) {
     case EFFECT.exportAudio: {
       const raw = readExportSettings()
       if (!raw.length) return
-      saveExportPrefs(raw)
       const settings = JSON.parse(new TextDecoder().decode(raw))
+      if (argument === 1) return copyChapters(settings.parts, download, inform)
+      saveExportPrefs(raw)
       return startExport(settings)
     }
     case EFFECT.exportFilm:
@@ -3396,7 +3398,7 @@ async function startExport(settings) {
 
     controller.signal.throwIfAborted()
     download(blob, name)
-    const note = [files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
+    const note = [answer.speech, files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
