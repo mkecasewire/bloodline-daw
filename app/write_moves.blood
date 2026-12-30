@@ -124,7 +124,7 @@ pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool 
 }
 
 /// What a hand does to a knob in the window of a plugin.
-@derive(std.Eq)
+@derive(Copy, std.Eq)
 pub enum HandTurn { Touch, Move, Release }
 
 /// Follows a hand on a knob in the window of a plugin, which the plugin already hears. True while the hand writes the lane,
