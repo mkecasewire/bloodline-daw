@@ -172,3 +172,16 @@ test "the host keeps whether controls are explained" {
     assert !app_explain(0, 1)
     let _ = close_surface(h)
 }
+
+test "a header of which only a thin strip shows has no control" {
+    let r = taught(1440.0, 900.0)
+    // As much room for the lanes as cuts the last track to ten pixels.
+    let last = r.m.song.project().tracks.len() - 1
+    while r.m.h > 300.0 && r.m.lanes_h() > r.m.row_y(last) + 10.0 { r.m.h -= 1.0 }
+    assert r.m.lanes_h() > r.m.row_y(last)
+    r.redraw()
+    assert r.controls(r.m.song.project().tracks[last].name).is_empty()
+    r.m.h += 20.0
+    r.redraw()
+    assert !r.controls(r.m.song.project().tracks[last].name).is_empty()
+}
