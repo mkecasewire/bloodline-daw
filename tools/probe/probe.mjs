@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { open } from '../firefox.mjs'
 const page = `<!doctype html><title>x</title><body>hello<script>
 const log = globalThis.log = [], t0 = performance.now()
-const say = (...a) => log.push(((performance.now() - t0) / 1000).toFixed(1) + ' ' + a.join(' '))
+const say = globalThis.say = (...a) => log.push(((performance.now() - t0) / 1000).toFixed(1) + ' ' + a.join(' '))
 navigator.mediaDevices.addEventListener('devicechange', () => say('devicechange'))
 globalThis.list = async () => say('devices', JSON.stringify((await navigator.mediaDevices.enumerateDevices()).map(d => [d.kind, d.label, d.deviceId.slice(0, 5)])))
 globalThis.make = (name) => { const c = globalThis[name] = new AudioContext(); say(name, 'made', c.state, c.sampleRate, 'maxch', c.destination.maxChannelCount, 'onerror' in c)
