@@ -34,7 +34,7 @@ address and the browser in which you made them, so always open the same one. A p
 
 ### Run it on your own computer
 
-You need this to change the code, and for now also to use [VST3 plugins](#vst3-plugins): their companion does not accept the website yet.
+You need this only to change the code, or to work without the website.
 
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
