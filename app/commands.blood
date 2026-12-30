@@ -16,7 +16,7 @@ pub struct Command {
 
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane, Groove }
 
 /// What the search finds.
 @derive(Eq)
@@ -190,7 +190,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
-        Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Selected, lanes: true },
+        Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Groove, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
         Command { name: "Show or hide takes", msg: .Takes { msg: .Show { track: 0 } }, lanes: true },
@@ -305,6 +305,7 @@ priv fn missing(m: Model, needs: Need) -> str {
         .Launcher => (m.launch.open, "Open the clip launcher first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
+        .Groove => (some || m.launch.open || m.notes.is_some(), "Select note clips, notes or a cell of notes first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
         .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")

@@ -169,3 +169,143 @@ test "the pieces of a loop swing together, and a whole recording asks for cuts" 
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
 }
+
+// Hats on every sixteenth over a kick on the beats, as start and length, in a clip on a drum machine.
+priv fn put_drums(mut r: Rig, at: f64) -> u32 {
+    let track = r.m.song.project().tracks[1].id
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    let xs: Vec<notes.Note> = []
+    for i in 0..8 {
+        xs.push(notes.Note { start: i.to_f64() * 0.25, length: 0.25, pitch: 42, velocity: 0.5 })
+        xs.push(notes.Note { start: i.to_f64() * 0.25 + 0.013, length: 0.1, pitch: 36, velocity: 0.7 })
+    }
+    r.m.song.add_note_clip(track, "Beat", at, 4.0, xs) ?? 0
+}
+
+priv fn of_pitch(m: Model, id: u32, pitch: i32) -> Vec<notes.Note> { [n for n in m.song.clip_notes(id) ?? [] if n.pitch == pitch] }
+
+test "only the notes chosen in the editor change, and stay chosen" {
+    let r = Rig.new()
+    let id = put_drums(mut r, 8.0)
+    r.m.open_notes(id)
+    r.redraw()
+    let before = r.m.song.save()
+    // The second to the fourth hat.
+    let old = of_pitch(r.m, id, 42)
+    let choose = |mut m: Model, from: u64, to: u64| m.with_notes { mut n => n.roll.picked = [x.pitch == 42 && old[from..to].any({ o => o.start == x.start }) for x in n.roll.list] }
+    choose(mut r.m, 1, 4)
+    let kicks = of_pitch(r.m, id, 36)
+    r.pick("Change notes…")
+    r.pick("Groove…")
+    assert r.m.trying_groove() && r.controls("Groove: 3 notes").len() <= 1 && r.m.groove.count() == 3
+    let now = of_pitch(r.m, id, 42)
+    // The others are the same to the last bit, also where a chosen note comes later than before.
+    assert now[1].start > 0.33 && now[2].start == 0.5 && now[3].start > 0.83
+    assert now[0] == old[0] && now[4..] == old[4..] && of_pitch(r.m, id, 36) == kicks
+    assert r.m.notes is .Some(n) && n.roll.chosen().len() == 3
+    // The pointer over the notes does not take it back.
+    let _ = on(mut r.m, .Roll { msg: .Hover { grab: .Empty } }, ui.Cmds.new())
+    assert r.m.trying_groove()
+    r.press_button("Cancel")
+    assert r.m.song.save() == before && r.m.notes is .Some(n) && n.roll.chosen() == old[1..4].to_vec()
+    // Kept, then again for the same notes: one takes the place of the other.
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Use groove")
+    assert r.m.notice.starts_with("3 notes have")
+    let once = r.m.song.save()
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    assert r.m.song.save() == once && r.m.groove.count() == 3
+    r.redraw()
+    r.press_button("Straight")
+    assert r.m.song.clip_notes(id) is .Some(xs) && xs.count({ n => n.pitch == 42 && (n.start * 4.0) % 1.0 == 0.0 }) == 8
+    r.press_button("Cancel")
+    // Other notes next. The first ones keep their groove.
+    let first = of_pitch(r.m, id, 42)[1]
+    r.m.with_notes { mut n => n.roll.picked = [x.start > 1.2 && x.pitch == 42 for x in n.roll.list] }
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Use groove")
+    assert of_pitch(r.m, id, 42)[1] == first
+    // The whole clip goes back to straight from there.
+    r.m.with_notes { mut n => n.roll.picked = [false for _ in n.roll.list] }
+    open_on(mut r, [id])
+    r.press_button("Straight")
+    assert std.text.join([short_number(n.start, 3) for n in of_pitch(r.m, id, 42)], " ") == "0 0.25 0.5 0.75 1 1.25 1.5 1.75"
+    r.press_button("Cancel")
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a chosen note goes neither into nor over its neighbour that stays" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[1].id
+    // The note at 0.25 would come 0.083 later, but the next one is closer.
+    let xs = [notes.Note { start: 0.0, length: 0.25, pitch: 60, velocity: 0.5 }, notes.Note { start: 0.25, length: 0.05, pitch: 60, velocity: 0.5 }, notes.Note { start: 0.31, length: 0.2, pitch: 60, velocity: 0.5 }]
+    let id = r.m.song.add_note_clip(track, "Close", 8.0, 4.0, xs) ?? 0
+    r.m.open_notes(id)
+    r.redraw()
+    r.m.groove.amounts = [100.0, 0.0, 0.0]
+    r.m.with_notes { mut n => n.roll.picked = [false, true, false] }
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    let now = r.m.song.clip_notes(id) ?? []
+    assert now.len() == 3 && now[0] == xs[0] && now[2] == xs[2] && now[1].start > 0.25 && now[1].start < 0.31
+}
+
+test "one pad of a drum machine swings and the others stay" {
+    let r = Rig.new()
+    let id = put_drums(mut r, 8.0)
+    let (hats, kicks) = (of_pitch(r.m, id, 42), of_pitch(r.m, id, 36))
+    open_on(mut r, [id])
+    assert of_pitch(r.m, id, 36) != kicks
+    r.press_button("Only this pad")
+    assert r.m.groove.pad == .Some(36) && of_pitch(r.m, id, 42) == hats && of_pitch(r.m, id, 36) != kicks
+    r.press_button("Pad after")
+    assert r.m.groove.pad == .Some(42) && of_pitch(r.m, id, 36) == kicks && of_pitch(r.m, id, 42)[1].start > 0.33 && r.m.groove.count() == 8
+    r.press_button("All pads")
+    assert of_pitch(r.m, id, 36) != kicks && of_pitch(r.m, id, 42) != hats
+    r.press_button("Cancel")
+    // A synth has no pads.
+    assert r.m.song.set_instrument(r.m.song.project().tracks[1].id, catalog.SYNTH).is_some()
+    open_on(mut r, [id])
+    assert r.controls("All pads").is_empty()
+}
+
+test "a cell of notes takes a groove while it plays, and the feel of another cell" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[1].id
+    let row = r.m.song.add_row("One") ?? 0
+    let other = r.m.song.add_row("Two") ?? 0
+    let id = r.m.song.set_cell_notes(row, track, "Loop", 4.0, beats_of([0.0, 0.25, 0.5, 0.75])) ?? 0
+    let late = r.m.song.set_cell_notes(other, track, "Late", 4.0, beats_of([0.0, 0.3, 0.5, 0.8])) ?? 0
+    r.m.show_launcher(true)
+    r.m.list_grid()
+    let col = r.m.launch.grid.tracks.find_index({ t => t.id == track }) ?? 0
+    r.m.launch.grid.cursor = GridPos { row: 0, col }
+    assert r.m.set_playing([track.to_f64(), id.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.m.menu = .Cell
+    r.redraw()
+    let before = r.m.song.save()
+    r.press_button("Groove…")
+    assert r.m.trying_groove() && starts_of(r.m, id) == "0 0.333 0.5 0.833" && r.m.saved() == before
+    assert r.m.playing(track).now == id.to_f64() && r.m.launch.requests.is_empty()
+    // Launching goes on under the panel.
+    r.m.launch.grid.emit(.Launch, GridPos { row: 0, col })
+    let _ = on(mut r.m, .Grid { msg: .Focus { active: true } }, ui.Cmds.new())
+    assert r.m.trying_groove() && r.m.launch.requests.len() == 1
+    r.m.groove.amounts = [100.0, 0.0, 0.0]
+    r.m.launch.grid.emit(.Select, GridPos { row: 1, col })
+    r.m.launch.grid.cursor = GridPos { row: 1, col }
+    let _ = on(mut r.m, .Grid { msg: .Focus { active: true } }, ui.Cmds.new())
+    assert r.m.groove.source == .Some(("Late", 4.0)) && starts_of(r.m, id) == "0 0.3 0.5 0.8" && starts_of(r.m, late) == "0 0.3 0.5 0.8"
+    r.redraw()
+    r.press_button("Use groove")
+    assert r.m.notice.starts_with("The cell has the feel of") && !r.m.song.in_gesture()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    // A cell without notes says what to do.
+    assert r.m.song.clear_cell(other, track)
+    let _ = on(mut r.m, .Groove { msg: .Open }, ui.Cmds.new())
+    assert !r.m.trying_groove() && r.m.notice.contains("cell with notes")
+}
