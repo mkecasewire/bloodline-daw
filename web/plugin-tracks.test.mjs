@@ -171,6 +171,45 @@ test('a track is processed whole, in time despite the delay of its plugins', asy
   assert.deepEqual([tracks.unheard(), log.reports], [[], []])
 })
 
+test('plugins of several tracks open at the same time, but not all at once', async () => {
+  const rows = [1, 2, 3, 4, 5, 6].map((track) => ({ device: track + 10, track }))
+  const { tracks, log } = rig({ rows })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let [now, most] = [0, 0]
+  companion.open = async (id) => {
+    most = Math.max(most, ++now)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    now--
+    return open(id)
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.equal(most, 4)
+  assert.equal(companion.open_.size, 6)
+  for (const { device } of rows) assert.equal(log.status.get(device), STATUS.ready)
+})
+
+test('a track is heard as soon as its own plugin is done, even if another takes long', async () => {
+  const { tracks, log } = rig({ rows: [{ device: 5 }, { device: 6, track: 2, plugin: 'B' }] })
+  const companion = fakeCompanion()
+  const { open } = companion
+  let slow
+  companion.open = async (id) => {
+    if (id === 'A') await new Promise((resolve) => (slow = resolve))
+    return open(id)
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  while (!log.sounds.has(6)) await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(log.sounds.has(5), false)
+  assert.equal(log.status.get(6), STATUS.ready)
+  slow()
+  await tracks.settled()
+  assert.equal(log.sounds.has(5), true)
+})
+
 test('effects that look ahead before a plugin do not make the track late', async () => {
   const words = [...input(7, 2)]
   // A limiter on the track, at its default settings.

@@ -223,10 +223,16 @@ void close_socket (Socket socket) { closesocket (plug (socket)); }
 /** Receives the work for the main thread. It is never seen. */
 static HWND messages;
 HWND own_window;
-static const UINT WORK = WM_APP + 1, WORK_AND_WAIT = WM_APP + 2;
+static const UINT WORK = WM_APP + 1, WORK_AND_WAIT = WM_APP + 2, WORK_LATER = WM_APP + 3;
 
 static LRESULT CALLBACK on_work (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
-	if (kind == WORK) {
+	// Only the thread of a window may start its timers. A timer comes after all other messages, and after drawing.
+	if (kind == WORK_LATER && SetTimer (hwnd, static_cast<UINT_PTR> (second), static_cast<UINT> (first), nullptr)) return 0;
+	if (kind == WM_TIMER) {
+		KillTimer (hwnd, first);
+		second = static_cast<LPARAM> (first);
+	}
+	if (kind == WORK || kind == WORK_LATER || kind == WM_TIMER) {
 		std::unique_ptr<std::function<void ()>> work (reinterpret_cast<std::function<void ()>*> (second));
 		(*work) ();
 		return 0;
@@ -250,6 +256,10 @@ void start_main () {
 void post_to_main (std::function<void ()> work) {
 	auto* moved = new std::function<void ()> (std::move (work));
 	if (!PostMessageW (messages, WORK, 0, reinterpret_cast<LPARAM> (moved))) delete moved;
+}
+void post_to_main_after_drawing (int milliseconds, std::function<void ()> work) {
+	auto* moved = new std::function<void ()> (std::move (work));
+	if (!PostMessageW (messages, WORK_LATER, static_cast<WPARAM> (milliseconds), reinterpret_cast<LPARAM> (moved))) delete moved;
 }
 void do_on_main (const std::function<void ()>& work) { SendMessageW (messages, WORK_AND_WAIT, 0, reinterpret_cast<LPARAM> (&work)); }
 void run_main () {

@@ -54,6 +54,8 @@ const SPARE_BLOCKS = 3
 const MORE_LEAD = 2
 const MOST_BLOCKS = 24
 const BLOCK_FRAMES = 128
+// Plugins that open at the same time. Each has its own process, and some take seconds.
+const OPENERS = 4
 
 export { movesIn }
 
@@ -109,6 +111,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   let following = false
   // Under way while sound runs past an open window for its meters.
   let watching = null
+  // How many plugins open now, and what goes on once one of them has.
+  let openers = 0
+  const queue = []
   // Track id, 0 for the main track, to `{ stages, level, bus, end, sound, fits, dirty, turned }`; device id to its stage. `sound`
   // is the newest finished result, and `fits` says that it came from storage and nothing has changed since. A track goes
   // only into those of a higher level. `side` of a stage is the same for the track that its plugin listens to.
@@ -354,12 +359,28 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     return [...moves, ...resting.map((setting) => ({ setting, points: [0, setting === BEND ? 0.5 : 0] }))]
   }
 
-  /** Opens the plugins of some tracks and processes what no stored result fits. */
+  /** Opens the plugins of some tracks and processes them. New sounds do not wait for each other: the first one done is heard. */
   async function process(list) {
+    const groups = list.every(needsNew) ? list.map((track) => [track]) : [list]
+    await allOf(groups.map(async (group) => {
+      await processTogether(group)
+      // One that was cut short still needs its sound.
+      batch = batch.filter((track) => !group.includes(track) || needsNew(track))
+    }))
+  }
+
+  /** Waits for all of them, because none may go on by itself after an error. */
+  async function allOf(promises) {
+    const failed = (await Promise.allSettled(promises)).find(({ status }) => status === 'rejected')
+    if (failed) throw failed.reason
+  }
+
+  /** Processes what no stored result fits. */
+  async function processTogether(list) {
     const open = []
+    await allOf(list.flatMap((track) => track.stages.map((stage) => blame(track, () => inTurn(() => prepare(stage))))))
     for (const track of list) {
       await blame(track, async () => {
-        for (const stage of track.stages) await prepare(stage)
         // A stored result that still fits saves the work.
         if (track.fits || (!track.sound && (await recall(track)))) {
           for (const stage of track.stages) if (stage.status !== STATUS.missing) setStatus(stage, usable(stage) ? STATUS.ready : STATUS.stored)
@@ -370,6 +391,19 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       })
     }
     if (open.length) await render(open.filter((track) => !track.gone))
+  }
+
+  /** Runs at most `OPENERS` at a time. The others wait in the order in which they came. */
+  async function inTurn(run) {
+    if (openers < OPENERS) openers++
+    else await new Promise((resolve) => queue.push(resolve))
+    try {
+      return await run()
+    } finally {
+      // Its place goes to the next one.
+      if (queue.length) queue.shift()()
+      else openers--
+    }
   }
 
   /** Says in an error which track it is about. */
@@ -931,9 +965,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
         const first = before(part.track).map((track) => running.get(track))
         running.set(part.track, Promise.all(first).then(() => blame(part.track, () => advance(part, goal + part.ahead))))
       }
-      // None may go on by itself after an error.
-      const failed = (await Promise.allSettled(running.values())).find(({ status }) => status === 'rejected')
-      if (failed) throw failed.reason
+      await allOf([...running.values()])
       if (parts.some(({ track }) => track.live)) return
       step = Math.min(LAST_STEP, step * 2)
       if (follow) settled = Math.max(...parts.map((part) => part.done))

@@ -28,8 +28,12 @@ The companion itself never loads a plugin. A plugin that crashes or hangs takes 
 is told. A file that crashes or takes over 30 s while scanning is remembered as failed, and is tried again only when
 the file changes or the user asks.
 
+Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
+every piece of audio, so these are collected and shown 30 times a second. A plugin is switched off and on again only for changes that
+need it, such as another delay, not each time that one of its values or names has changed.
+
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
-Those for Linux and macOS are still empty shells.
+That for macOS finds plugins and plays through them, with their windows, and does not read files yet. That for Linux is still an empty shell.
 
 ## Starting it
 
