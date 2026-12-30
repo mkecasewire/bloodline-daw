@@ -252,15 +252,16 @@ test('500 sounds of a file are stored, or none of them if storage is full', asyn
   const to = page()
   await to.sounds.start()
   to.sounds.open(file)
-  await settled()
+  while (!to.offer) await settled()
   assert.equal(to.offer.length, 500)
   disk.full = true
   await to.add(2000)
   assert.match(to.messages.pop(), /no storage space left.*taken back/)
   assert.deepEqual([to.list().sounds, disk.list.size, disk.audio.size], [[], 0, 0])
   disk.full = false
+  to.offer = undefined
   to.sounds.open(file)
-  await settled()
+  while (!to.offer) await settled()
   await to.add(4000)
   assert.deepEqual([to.messages, parse(disk.list.get('list')).sounds.length, disk.audio.size], [[], 500, 50])
 })
