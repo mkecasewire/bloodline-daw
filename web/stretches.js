@@ -431,7 +431,15 @@ export function createStretches({
       job.sides = info.channels
       job.partStart = start
       job.sourceFrames = count
-      if (job.change.dur > 0) {
+      if (info.format === 'flac') {
+        // Unpack FLAC once for the lifetime of this job rather than per step.
+        const sample = await store.sample(job.source)
+        if (!sample) throw Error('its recording is missing from storage')
+        job.partChannels = job.change.dur > 0
+          ? sample.channels.map((data) => data.slice(start, start + count))
+          : sample.channels
+        job.partStart = 0
+      } else if (job.change.dur > 0) {
         const part = await store.sampleRange(job.source, start, count)
         if (!part) throw Error('its recording is missing from storage')
         job.partChannels = part.channels.map((data) => data.slice(0, count))
@@ -443,13 +451,12 @@ export function createStretches({
       const { start, count } = partFrames(job.change, sample)
       job.rate = sample.rate
       job.sides = sample.channels.length
-      job.partStart = start
       job.sourceFrames = count
-      if (job.change.dur > 0) {
-        // Copy only the needed slice so the full source recording can be garbage collected.
-        job.partChannels = sample.channels.map((data) => data.slice(start, start + count))
-        job.partStart = 0
-      }
+      job.partStart = 0
+      // Keep the sample (or just the requested part) once per job instead of re-reading per step.
+      job.partChannels = job.change.dur > 0
+        ? sample.channels.map((data) => data.slice(start, start + count))
+        : sample.channels
     }
     job.opened = true
     if (job.change.loop) return
@@ -658,6 +665,7 @@ export function createStretches({
   async function finish(job) {
     const { id, rate, sides, frames } = job
     job.finished = true
+    job.partChannels = null
     // If the store supports chunked writes, avoid ever assembling the full recording in RAM.
     if (store.putSampleChunks && !job.started) {
       await store.putSampleChunks(id, {
@@ -702,6 +710,7 @@ export function createStretches({
 
   function discard(job) {
     endRun(job)
+    job.partChannels = null
     jobs.delete(job.id)
     jobByKey.delete(job.key)
     dropJobLru(job)
