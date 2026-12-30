@@ -5,7 +5,7 @@ export const CHUNK = 16384
 
 const TRACK_WORDS = 6
 const CLIP_WORDS = 9
-const HEADER_WORDS = 12
+const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {
   const ptr = x.blood_alloc(bytes, 16) >>> 0
@@ -64,6 +64,11 @@ export function* chunks(channels) {
   }
 }
 
+/** Header fields used by the page and the audio thread. */
+export const planBpm = (plan) => plan[1]
+export const planMaterial = (plan) => plan[13]
+export const wholePlan = (plan) => plan[14] === 1
+
 function clipsAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS
 }
@@ -71,14 +76,14 @@ function clipsAt(plan) {
 /** The ids of the samples a plan uses, each once. */
 export function planSamples(plan) {
   const ids = new Set()
-  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) ids.add(plan[i + 1])
+  for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
   return [...ids]
 }
 
 /** Seconds from 0 to the end of the last clip. */
 export function planSeconds(plan) {
   let end = 0
-  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
+  for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
   return end
 }
 
@@ -99,6 +104,24 @@ export function breathe() {
       resolve()
     }
     port2.postMessage(0)
+  })
+}
+
+/** Plays a sample along a source's map of time and at its pitch, as two channels. See `bl_warp`. */
+export function warp(x, { map, semitones }, { rate, channels }) {
+  const inputs = [Float64Array.from(map), channels[0], channels[1] ?? channels[0]]
+  return lend(x, inputs, (mapPtr, mapLength, left, frames, right) => {
+    const run = (outL, outR, length) =>
+      x.bl_warp(mapPtr, mapLength, semitones, rate, left, frames, right, frames, outL, length, outR, length) >>> 0
+    const need = run(0, 0, 0)
+    if (!need) throw Error('its warping or pitch is beyond what Bloodline can do')
+    const ptrs = [alloc(x, need * 4), alloc(x, need * 4)]
+    run(...ptrs, need)
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
   })
 }
 

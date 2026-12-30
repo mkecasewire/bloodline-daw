@@ -15,6 +15,8 @@ pub enum Area {
     Detail
     File { sample: u32 }
     Head { id: u32 }
+    /// The triangle that folds a track.
+    Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
 }
@@ -41,6 +43,9 @@ pub enum Grab {
     LoopBar
     LoopEnd { right: bool }
     Head { id: u32 }
+    /// The lower edge of a track's header.
+    HeadEdge { id: u32 }
+    Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
 }
@@ -79,13 +84,18 @@ pub struct Drag {
     pub moved: bool = false
     /// The clip was already selected.
     pub was_picked: bool = false
-    /// All clips and the selection when it began.
+    /// The latest pointer event, and whether the pointer has been over the lanes.
+    pub at: Touch
+    pub entered: bool
+    /// All clips, the selection, the row heights and the song's end when it began.
     pub clips: Vec<session.Clip>
     pub picked: Vec<u32>
+    pub heights: Map<u32, Height>
+    pub end: f64
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool } }
+pub enum Menu { None, Project, Signature, Grid, Keys, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -130,6 +140,7 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    Fold { id: u32 }
     AddFile { sample: u32 }
     DuplicateTrack { id: u32 }
     DeleteTrack { id: u32 }
@@ -143,6 +154,9 @@ pub enum Msg {
     Export
     NewProject
     Demo
+    OpenLiveSet
+    FindAudio
+    BuildLiveSet
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
 }
@@ -170,9 +184,11 @@ pub struct Model {
     pub zoom: f64
     /// The beat at the left edge of the timeline.
     pub left: f64
-    /// The first track shown.
-    pub top: u64
-    /// Wheel movement not yet amounting to a whole row.
+    /// Pixels the tracks are scrolled down by.
+    pub top: f64
+    /// The rows whose height was changed, by track. Those of deleted tracks stay, for undo.
+    pub heights: Map<u32, Height>
+    /// Wheel movement over the audio list not yet amounting to a whole row.
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
     pub files: Vec<u32>
@@ -201,6 +217,8 @@ pub struct Model {
     pub edit: Option<Edit>
     pub host: Host
     pub notice: str
+    /// The Live set being imported, or imported last.
+    pub live: Option<LiveImport>
     pub dropped: Option<Dropped>
     /// Something outside a UI message changed the picture.
     pub stale: bool
@@ -210,11 +228,11 @@ pub struct Model {
 /// An empty project on a surface of this size.
 pub fn Model.new(w: f64, h: f64) -> Model {
     Model {
-        song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0, wheel_y: 0.0
+        song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, notice: "", dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
     }
 }
 
@@ -236,7 +254,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.dropped = .None
     m.marker = 0.0
     m.clock = Clock {}
-    m.top = 0
+    m.top = 0.0
+    m.heights = Map.new()
     m.left = 0.0
     m.zoom = START_ZOOM
     m.stale = true

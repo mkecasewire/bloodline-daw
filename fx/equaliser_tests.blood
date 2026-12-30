@@ -17,16 +17,16 @@ priv fn cookbook(shape: u32, freq: f64, gain: f64, q: f64, rate: f64) -> [f64; 6
     let up = a + 1.0
     let down = a - 1.0
     match shape {
-        LOW_SHELF => [
+        catalog.LOW_SHELF => [
             a * (up - down * cos + root), 2.0 * a * (down - up * cos), a * (up - down * cos - root),
             up + down * cos + root, -2.0 * (down + up * cos), up + down * cos - root,
         ]
-        BELL => [1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]
-        HIGH_SHELF => [
+        catalog.BELL => [1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]
+        catalog.HIGH_SHELF => [
             a * (up + down * cos + root), -2.0 * a * (down + up * cos), a * (up + down * cos - root),
             up - down * cos + root, 2.0 * (down - up * cos), up - down * cos - root,
         ]
-        LOW_CUT => [0.5 * (1.0 + cos), -1.0 - cos, 0.5 * (1.0 + cos), 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
+        catalog.LOW_CUT => [0.5 * (1.0 + cos), -1.0 - cos, 0.5 * (1.0 + cos), 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
         _ => [0.5 * (1.0 - cos), 1.0 - cos, 0.5 * (1.0 - cos), 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
     }
 }
