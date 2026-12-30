@@ -55,7 +55,7 @@ function loaded() {
   for (let at = 0; at < RATE; at += 16000) {
     p.send({ type: 'write', id: 5, at, parts: [new Float32Array(16000).fill(0.5)] })
   }
-  assert.deepEqual(posted, Array(4).fill({ type: 'answer', ok: true }))
+  assert.deepEqual(posted, [{ type: 'answer', ok: true }, ...Array(3).fill({ type: 'answer', ok: true, position: 0 })])
   posted = []
   return p
 }
@@ -124,7 +124,7 @@ test('bad messages are answered, not fatal', () => {
   assert.deepEqual(posted, [
     { type: 'refused', code: 2 },
     { type: 'answer', ok: false },
-    { type: 'answer', ok: false },
+    { type: 'answer', ok: false, position: 0 },
   ])
   posted = []
   p.send({ type: 'play', at: 0, seq: 1 })
