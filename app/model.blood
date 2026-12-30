@@ -79,6 +79,7 @@ pub struct Drag {
     pub zoom: f64
     pub bpm: f64
     pub copy: bool
+    pub repeat: bool = false
     pub shift: bool
     /// Set once the pointer has moved far enough not to be a click.
     pub moved: bool = false
@@ -95,7 +96,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page } }
+pub enum Menu { None, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -142,6 +143,9 @@ pub enum Msg {
     Context { area: Area, x: f64, y: f64 }
     MenuKey
     Duplicate
+    OpenRepeat
+    RepeatCount { change: ui.FieldChange }
+    Repeat { how: session.Repeat }
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
     /// Corrects the tempo recognised in an audio file.
@@ -235,6 +239,7 @@ pub struct Model {
     pub drag: Option<Drag>
     pub hover: Grab
     pub menu: Menu
+    pub repeat_count: ui.TextField = ui.TextField {}
     pub edit: Option<Edit>
     pub host: Host
     pub prefs: Prefs
