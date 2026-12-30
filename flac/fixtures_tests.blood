@@ -3,7 +3,7 @@
 /// Unless a line says "by hand", they come from the reference `flac` 1.4.3 with the options shown and
 /// `--no-padding --no-seektable`. Its input was the raw audio of `sample_at`. The two made by hand use features the
 /// tool cannot write; they were put together bit by bit from RFC 9639, and `flac -d` gives back the same audio.
-namespace flac
+namespace flac_stream
 
 @derive(Copy)
 priv enum Signal { Song, Noise, Silence, Extremes, LeftSide, SideRight, MidSide, Padded, Cubic, Step }
@@ -30,7 +30,7 @@ priv fn song_at(c: i64, n: i64, down: i64) -> i64 {
 /// Sample `n` of channel `c`: whole-number formulas, so every tool gets the same audio.
 priv fn sample_at(signal: Signal, c: i64, n: i64, bits: u32) -> i32 {
     let full = 1i64 << (bits.to_i64() - 1)
-    let down = 24 - bits.to_i64()
+    let down = std.num.max(24 - bits.to_i64(), 0)
     let slow = (tone_at(n, 700) * 160) >> down
     let v: i64 = match signal {
         .Song => song_at(c, n, down)
@@ -293,6 +293,14 @@ b2050ae2212621b597a20b2710e789cf7c104998bb8b0930be809c81
 0000c40000007ffffec1e07fffff200000188000000fffffd83c0fffffe400000310000001fffffb0781fffffc800000620000003fffff60f03f
 ffff90000000890bfff863ac011f2a00ffffff127fffffa997fffff60f03fffff9000000c40000007ffffec1e07fffff200000188000000fffff
 d83c0fffffe400000310000001fffffb0781fffffc800000620000003fffff60f03fffff9000000c40000007ffffec26d2
+""" }
+        // flac -5 -b 40
+        Fixture { name: "extremes_32", signal: .Extremes, channels: 2, bits: 32, rate: 48000, frames: 40, hex: """
+664c614300000022002800280000b40000b40bb803f0000000281ea2615265cd8e71161cab743939450b84000028200000007265666572656e63
+65206c6962464c414320312e342e3320323032333036323300000000fff86aae0027e712ffffffff003fffffffffa23fffffffdfffffffefffff
+fffc60227f270f94384a7ffff60bffffadcffffe92a000008300000374000004a7ffff60bffffadcffffe92a000008300000374000004a7ffff6
+0bffffadcffffe92a000008300000374000004a7ffff60bffffadcffffe92a000008300000374000004a7ffff60bffffadcffffe92a000008300
+000374000004a7ffff60bffffadcffffe92a000008300000374000004a7ffff4c293
 """ }
         // flac -5 -b 40 --disable-verbatim-subframes
         Fixture { name: "wide_rice", signal: .Noise, channels: 1, bits: 24, rate: 48000, frames: 40, hex: """

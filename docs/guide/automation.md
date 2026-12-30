@@ -1,0 +1,94 @@
+# Automation
+
+An automation lane changes a control while the song plays: a volume that fades out, a pan
+that wanders or an effect that comes in for the chorus. You hear it when you play the song,
+and it is in the WAV you export.
+
+## Draw a volume fade
+
+1. Click the track you want to fade, then click **Automation** at the top right. A lane opens
+   below the track.
+2. Click in the lane where the fade should start.
+3. Click further right and lower down, where the fade should end.
+
+The level is steady before the first point and after the last one. In between it moves
+evenly from point to point.
+
+## Change the points
+
+| I want to… | Do this |
+| --- | --- |
+| Move a point | Drag it. |
+| Type its place or value | Click the point, then click a value beside the lane. |
+| Ignore the grid | Hold **Alt** while you drag. |
+| Select a stretch of time | Hold **Shift** and drag. |
+| Draw freehand | Press **D** or click **Draw**, then drag. |
+| Remove the selected points | Press **Delete**. |
+
+Each drag, drawing or typed value is one step for **Undo**.
+
+## Record your moves
+
+Move a control while you listen, and Bloodline writes the lane for you.
+
+1. Click **Write** beside **Automation**, or at the top of the mixer. It turns red.
+2. Play the song.
+3. Drag a volume, a pan, a send or a setting of an effect or instrument. You hear it at once,
+   and the control is red while you hold it.
+4. Let go. The control returns to what its lane had, within a fifth of a second. A control that had no lane
+   stays where you left it.
+
+Only the stretch in which you hold the control is written, even if you hold it still. An arrow key holds it for
+half a second. Press **Escape** before you let go to forget a move.
+
+Everything from play to stop is one step for **Undo**, unless you change something else in between.
+
+- **In a loop** you can hold on past the end. The next round writes over the one before.
+- **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **While you record** sound or notes, moves are not written.
+
+## Choose what to change
+
+Click the name beside the lane, such as **Track / Volume**, to choose another control of the track:
+its pan, its sends, or a setting of its instrument or effects. **+ Lane** opens one more lane below.
+
+You can also start from the control. Right-click a slider, a mixer fader or an effect
+setting and choose **Show automation lane**. The Main track has a lane for its volume and
+for its effects. To open the lanes of another track, right-click its name and choose
+**Show automation**.
+
+**Hide** closes a lane, and its automation still plays. **Delete** beside a lane removes its automation.
+The **Automation** button hides all lanes and shows them again.
+
+## Move clips with their automation
+
+What the lanes of a track do below a clip goes along when you move, copy, paste, repeat or delete the clip.
+The rest of the lane stays as it was. To leave automation in place, click the button with a clip and a
+curve, beside **Automation**, so that it is no longer blue. This browser remembers your choice.
+
+On another track, volume, pan and sends go along. So do the settings of an effect or instrument if that track has one
+of the same kind. What finds no match stays behind, and the status bar says so.
+
+## Why won't this slider move?
+
+A blue control follows its lane. Change the lane, or right-click the control and choose
+**Delete automation** to set it by hand again. To change it by ear, use **Write**.
+
+## Make a setting move by itself
+
+Right-click a setting of an effect or instrument and choose **Move by itself**. It swings up and
+down in time with the song, without a lane. In the panel you choose:
+
+- **Shape:** how it moves, for example smoothly (**Sine**) or in jumps (**Square**).
+- **Length:** how long one round takes, from a sixteenth note to eight bars.
+- **Amount:** how far it goes to either side.
+
+The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the
+slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
+and choose **Stop moving** to end it.
+
+## Good to know
+
+- Deleting an effect removes its lanes too. **Undo** brings both back.
+- Plugins on your computer have no lanes yet.
+- A switch, such as the ping-pong of a delay, changes halfway between two points.

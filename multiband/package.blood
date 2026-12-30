@@ -1,4 +1,11 @@
 /// A compressor that works on several frequency bands on their own.
 Package {
     name: "multiband"
+    // audio 0.0.24 declares .Fs. No device code touches files.
+    caps: [.Fs]
+    deps: [
+        Dep { name: "catalog", caps: [] },
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
+    ]
+    test_deps: [Dep { name: "fx", caps: [.Fs] }]
 }

@@ -1,0 +1,193 @@
+// Drives a built companion from the outside. Needs Node 22, and plugins that are installed where Windows looks for them.
+// Usage: node companion/check.mjs BloodlineCompanion.exe [plugin name]
+// Elsewhere than on Windows, WINE names the program that runs it. It pairs a page of its own and leaves that pairing behind.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { connect } from 'node:net'
+import { connectCompanion } from '../web/companion.js'
+
+const [exe, wanted = 'Rude'] = process.argv.slice(2)
+const app = spawn(...(process.env.WINE ? [process.env.WINE, [exe, '--log']] : [exe, ['--log']]), { stdio: ['ignore', 'pipe', 'ignore'] })
+process.on('exit', () => app.kill())
+let codes = []
+app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const until = async (what, limit = 40_000) => {
+  for (const end = Date.now() + limit; Date.now() < end; await pause(50)) {
+    const found = await what()
+    if (found) return found
+  }
+  throw new Error(`Waited too long: ${what}`)
+}
+const step = (text) => console.log(`ok  ${text}`)
+
+const from = (origin) =>
+  class extends WebSocket {
+    constructor(url) {
+      super(url, { headers: { origin } })
+    }
+  }
+const page = from('http://localhost:4173')
+const events = []
+const onEvent = (event) => events.push(event)
+
+const raw = (head) =>
+  new Promise((resolve) => {
+    let text = ''
+    const socket = connect(47813, '127.0.0.1', () => socket.write(head))
+    socket.on('data', (part) => (text += part)).on('close', () => resolve(text)).on('error', () => resolve(text))
+    setTimeout(() => socket.destroy(), 1500)
+  })
+const upgrade = (more) => `GET / HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n${more}\r\n\r\n`
+
+// ---- Who may connect
+await until(() => connectCompanion({ Socket: page }).then((c) => c && (c.end(), true)))
+for (const origin of ['http://evil.test', 'https://localhost', 'http://localhost.evil.test', 'http://localhost:80.evil.test', 'null'])
+  assert.equal(await connectCompanion({ Socket: from(origin) }), null, origin)
+const host = 'Host: 127.0.0.1:47813'
+const origin = 'Origin: http://localhost:4173'
+const [good, noOrigin, wrongHost, twoOrigins] = await Promise.all(
+  [`${host}\r\n${origin}`, host, `Host: evil.test:47813\r\n${origin}`, `${host}\r\n${origin}\r\nOrigin: http://evil.test`].map((h) => raw(upgrade(h))),
+)
+assert.match(good, /^HTTP\/1.1 101[^]*s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/)
+for (const answer of [noOrigin, wrongHost, twoOrigins]) assert.match(answer, /^HTTP\/1.1 403/)
+step('only pages of Bloodline are answered')
+
+// ---- Pairing
+let companion = await connectCompanion({ Socket: page, onEvent })
+assert.equal(companion.paired, false)
+for (const refused of [companion.list(), companion.scan(), companion.open('x', 48000), companion.state(1)]) await assert.rejects(refused, /not paired/)
+await assert.rejects(companion.enterCode('000000'), /not right/)
+await companion.showCode()
+const code = (await until(() => codes.at(-1)))[1]
+await assert.rejects(companion.enterCode(code === '123456' ? '654321' : '123456'), /not right/)
+const other = await connectCompanion({ Socket: page })
+await assert.rejects(other.enterCode(code), /not right/, 'a code belongs to one page')
+other.end()
+const key = await companion.enterCode(code)
+await assert.rejects(companion.enterCode(code), /not right/, 'a code works once')
+companion.end()
+companion = await connectCompanion({ Socket: page, key, onEvent })
+assert.equal(companion.paired, true)
+const elsewhere = await connectCompanion({ Socket: from('http://localhost:9999'), key })
+assert.equal(elsewhere.paired, false)
+elsewhere.end()
+step('pairing gives a key that works for one address only')
+
+// ---- Plugins
+const list = await until(async () => {
+  const now = await companion.list()
+  return !now.scanning && now
+})
+console.log(`    ${list.plugins.length} plugins, failed: ${JSON.stringify(list.failed)}`)
+// Files that are not plugins, or crash when opened, may lie next to the program.
+for (const { file, why } of list.failed) assert.ok(file.endsWith('.vst3') && why.length > 5)
+const found = list.plugins.find((p) => p.name === wanted)
+assert.ok(found, `${wanted} is not among ${list.plugins.map((p) => p.name).join(', ')}`)
+await assert.rejects(companion.open('C:\\Windows\\evil.vst3', 48000), /not on this computer/)
+await assert.rejects(companion.open(found.id, 1), /sample rate/)
+const plugin = await companion.open(found.id, 48000)
+console.log(`    ${JSON.stringify(plugin)}`)
+const N = 65536
+const noise = Float32Array.from({ length: N }, () => Math.random() - 0.5)
+const place = { bpm: 120, beatsPerBar: 4 }
+const play = (number, at = 0, left = noise) => companion.process(number, { left, right: left, at, ...place })
+const out = await play(plugin.plugin)
+assert.equal(out.left.length, N)
+assert.ok(out.left.every(Number.isFinite) && out.left.some((x) => x !== 0))
+await assert.rejects(play(plugin.plugin, NaN), /not right/)
+await assert.rejects(play(plugin.plugin, 0, new Float32Array(N + 1)), /not right/)
+await assert.rejects(play(99999), /not open/)
+step('a plugin opens and processes audio, and wrong audio is refused')
+
+const state = await companion.state(plugin.plugin)
+const second = await companion.open(found.id, 48000)
+await companion.setState(second.plugin, state)
+assert.deepEqual(await companion.state(second.plugin), state)
+await companion.reset(plugin.plugin)
+await companion.reset(second.plugin)
+const [one, two] = [await play(plugin.plugin), await play(second.plugin)]
+assert.deepEqual(one.left, two.left)
+step(`settings (${state.length} bytes) give a second copy the same sound`)
+
+if (plugin.window) {
+  await companion.show(plugin.plugin)
+  await companion.hide(plugin.plugin)
+  await companion.show(plugin.plugin)
+  step('its window opens')
+}
+
+const began = performance.now()
+const total = Math.ceil((300 * 48000) / N)
+for (let sent = 0; sent < total; sent += 8) await Promise.all(Array.from({ length: 8 }, (_, i) => play(plugin.plugin, (sent + i) * N)))
+step(`five minutes of stereo in ${Math.round(performance.now() - began)} ms`)
+const trips = []
+for (let i = 0; i < 200; i++) {
+  const t = performance.now()
+  await play(plugin.plugin, i * 512, noise.subarray(0, 512))
+  trips.push(performance.now() - t)
+}
+step(`a block of 512 frames there and back in ${trips.sort((a, b) => a - b)[100].toFixed(2)} ms, at worst ${trips.at(-1).toFixed(2)} ms`)
+
+const crowd = await Promise.allSettled(Array.from({ length: 200 }, () => play(plugin.plugin)))
+assert.ok(crowd.some((r) => r.status === 'fulfilled'))
+assert.ok(crowd.every((r) => r.status === 'fulfilled' || /busy/.test(r.reason.message)))
+await play(plugin.plugin)
+step('too much audio at once is refused, and the plugin goes on')
+
+// The plugin made for tests crashes, hangs or turns its own knob when its settings say so.
+const rude = list.plugins.find((p) => p.name === 'Rude')
+if (rude) {
+  const say = async (word) => {
+    const { plugin: number } = await companion.open(rude.id, 48000)
+    await companion.setState(number, new TextEncoder().encode(word))
+    return number
+  }
+  const edits = await say('edit')
+  await until(() => events.some((e) => e.event === 'edit' && e.plugin === edits && e.count === 1))
+  assert.equal((await play(edits)).count, 1)
+  const crash = await say('crash')
+  await assert.rejects(play(crash), /crashed/)
+  await until(() => events.some((e) => e.event === 'gone' && e.plugin === crash))
+  const hang = await say('hang')
+  const never = assert.rejects(play(hang), /closed/)
+  await play(plugin.plugin)
+  await companion.close(hang)
+  await never
+  await play(plugin.plugin)
+  step('a plugin that crashes or hangs does not disturb the others')
+}
+
+// The instrument next to it says exactly when its keys are down.
+const keys = list.plugins.find((p) => p.name === 'Keys')
+if (keys) {
+  assert.ok(companion.notes && keys.instrument)
+  const { plugin: number } = await companion.open(keys.id, 48000)
+  const silence = new Float32Array(2000)
+  const press = (notes) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes })
+  const { left } = await press([{ at: 100, key: 64, velocity: 0.5 }, { at: 700, key: 32, velocity: 1 }, { at: 1500, key: 64, velocity: 0 }])
+  assert.deepEqual([99, 100, 699, 700, 1499, 1500, 1999].map((i) => left[i]), [0, 0.25, 0.25, 0.5, 0.5, 0.25, 0.25])
+  assert.equal((await press([])).left[0], 0.25)
+  await companion.reset(number)
+  assert.equal((await press([])).left[0], 0)
+  for (const wrong of [[{ at: 2000, key: 1, velocity: 1 }], [{ at: 0, key: 128, velocity: 1 }], [{ at: 5, key: 1, velocity: 1 }, { at: 4, key: 1, velocity: 0 }], [{ at: 0, key: 1, velocity: NaN }]])
+    await assert.rejects(press(wrong), /not right/)
+  await companion.close(number)
+  step('an instrument plays notes on their exact frames')
+}
+
+await companion.close(second.plugin)
+await assert.rejects(play(second.plugin), /not open/)
+companion.end()
+
+// ---- Guessing
+const guesser = await connectCompanion({ Socket: page })
+await guesser.showCode()
+const right = await until(() => codes.length > 1 && codes.at(-1)[1])
+const wrong = right === '111111' ? '222222' : '111111'
+for (let i = 0; i < 5; i++) await assert.rejects(guesser.enterCode(wrong), /not right/)
+await assert.rejects(guesser.enterCode(right), /not right/)
+await assert.rejects(guesser.showCode(), /minute/)
+guesser.end()
+step('five wrong codes end pairing for a while')
+process.exit()

@@ -9,16 +9,22 @@ pub const MAIN_H: f64 = 44.0
 pub const DETAIL_H: f64 = 156.0
 pub const STATUS_H: f64 = 22.0
 /// Lowest window that still has room for the clip detail.
-pub const DETAIL_MIN_H: f64 = 760.0
+pub const DETAIL_MIN_H: f64 = 600.0
+/// In a window lower than this the notes and the effects take less.
+pub const LOW_H: f64 = 760.0
 // Columns. The timeline takes what is left.
 pub const FILES_W: f64 = 208.0
 pub const HEADS_W: f64 = 248.0
-pub const DETAIL_FIELDS_W: f64 = 232.0
+pub const DETAIL_FIELDS_W: f64 = 341.0
 
+/// A track's row, unless its height was changed. The last pixel is the line under it.
 pub const ROW_H: f64 = 66.0
+/// A folded row, as high as the name and its buttons.
+pub const FOLD_H: f64 = 27.0
+/// Lowest row that is not folded.
+pub const OPEN_H: f64 = 40.0
+pub const MAX_ROW_H: f64 = 4.0 * ROW_H
 pub const ADD_H: f64 = 52.0
-/// A clip leaves one pixel for the line under its row.
-pub const CLIP_H: f64 = 65.0
 pub const CLIP_HEAD_H: f64 = 15.0
 pub const LOOP_H: f64 = 14.0
 pub const HANDLE: f64 = 6.0

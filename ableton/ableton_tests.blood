@@ -1,0 +1,200 @@
+/// Tests for reading Live sets. The XML is written by hand after what Live 11 saves.
+namespace ableton
+
+priv fn v(name: str, value: str) -> str { "<$name Value=\"$value\" />" }
+
+priv fn mixer(volume: str, on: str, more: str) -> str {
+    "<Mixer><Volume>${v("Manual", volume)}</Volume><Pan>${v("Manual", "-0.5")}</Pan><Speaker>${v("Manual", on)}</Speaker>${v("SoloSink", "false")}$more</Mixer>"
+}
+
+priv fn live(tracks: str, main: str, more: str) -> str {
+    let tempo = "<Tempo>${v("Manual", "120")}<AutomationTarget Id=\"8\" /></Tempo><TimeSignature>${v("Manual", "201")}</TimeSignature>"
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<Ableton MajorVersion=\"5\"><LiveSet><Tracks>$tracks</Tracks><MasterTrack>$main<DeviceChain>${mixer("0.5", "true", tempo)}</DeviceChain></MasterTrack><Transport>${v("LoopOn", "true")}${v("LoopStart", "16")}${v("LoopLength", "32")}</Transport>$more</LiveSet></Ableton>"
+}
+
+priv fn sample(path: str, frames: str) -> str {
+    "<SampleRef><FileRef>${v("Path", path)}${v("OriginalFileSize", "777")}</FileRef>${v("DefaultDuration", frames)}${v("DefaultSampleRate", "44100")}</SampleRef>"
+}
+
+// `place` is start and end; `content` is start, end and start marker of the loop.
+priv fn clip(place: (str, str), content: (str, str, str), looped: str, warped: str, more: str) -> str {
+    let loop_ = "<Loop>${v("LoopStart", content.0)}${v("LoopEnd", content.1)}${v("StartRelative", content.2)}${v("LoopOn", looped)}</Loop>"
+    "<AudioClip Id=\"1\" Time=\"0\">${v("CurrentStart", place.0)}${v("CurrentEnd", place.1)}$loop_${v("Name", "Kick &amp; &lt;snare&gt;")}${v("IsWarped", warped)}${v("SampleVolume", "0.5")}$more</AudioClip>"
+}
+
+priv fn audio_track(clips: str, more: str) -> str {
+    "<AudioTrack Id=\"9\"><Name>${v("EffectiveName", "3-Drums")}${v("UserName", "")}</Name>${v("Color", "17")}${v("TrackGroupId", "-1")}$more<DeviceChain>${mixer("0.25", "false", "")}<MainSequencer><Sample><ArrangerAutomation><Events>$clips</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
+}
+
+priv fn markers(points: [(str, str)]) -> str {
+    let all = ""
+    for (sec, beat) in points { all.push("<WarpMarker Id=\"0\" SecTime=\"$sec\" BeatTime=\"$beat\" />") }
+    "<WarpMarkers>$all</WarpMarkers>"
+}
+
+priv fn set_of(tracks: str) -> Set { read(std.bytes.of_str(live(tracks, "", ""))) catch { Refused { .. } => Set {} } }
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.000001 }
+
+priv fn says(s: Set, text: str) -> bool {
+    s.left_out.view_of().any({ x => x.contains(text) }) || s.changed.view_of().any({ x => x.contains(text) })
+}
+
+test "the song and its tracks" {
+    let s = set_of(audio_track("", ""))
+    assert s.bpm == 120.0 && s.beats_per_bar == 4 && s.master_gain == 0.5
+    assert s.loop_on && s.loop_start == 16.0 && s.loop_end == 48.0
+    assert s.tracks.len() == 1 && s.tracks[0].name == "Drums" && s.tracks[0].colour == 17
+    assert s.tracks[0].gain == 0.25 && s.tracks[0].pan == -0.5 && s.tracks[0].mute && !s.tracks[0].solo
+    assert s.left_out.is_empty()
+}
+
+test "an unwarped clip counts its content in seconds" {
+    let c = clip(("17", "17.5"), ("0.1", "0.35", "0"), "false", "false", sample("D:/A/clap.wav", "44100"))
+    let s = set_of(audio_track(c, ""))
+    assert s.files.len() == 1 && s.files[0] == File { path: "D:/A/clap.wav", size: 777, seconds: 1.0 }
+    assert s.sources.len() == 1 && s.sources[0] == Source { file: 0, map: [], semitones: 0.0 }
+    let made = s.tracks[0].clips[0].clone()
+    assert made.name == "Kick & <snare>" && made.start == 17.0 && made.gain == 0.5
+    assert near(made.offset, 0.1) && near(made.dur, 0.25)
+}
+
+test "a transposed clip without warping plays faster" {
+    let c = clip(("0", "4"), ("0.5", "1.0", "0"), "false", "false", "${v("PitchCoarse", "12")}${sample("a.wav", "44100")}")
+    let s = set_of(audio_track(c, ""))
+    assert s.sources[0].semitones == 12.0 && near(s.sources[0].map[3], 0.5)
+    assert near(s.tracks[0].clips[0].offset, 0.25) && near(s.tracks[0].clips[0].dur, 0.25)
+}
+
+test "a warped clip follows the tempo of the song" {
+    // 95 beats a minute, with beat 0 at 10 seconds; the clip starts 8 beats earlier.
+    let m = markers([("10", "0"), ("10.631578947368421", "1")])
+    let c = clip(("4", "24"), ("-8", "12", "0"), "false", "true", "${v("PitchCoarse", "4")}$m${sample("stem.wav", "1323000")}")
+    let s = set_of(audio_track(c, ""))
+    // It plays the recording itself, so its place counts in seconds of that.
+    assert s.sources[0] == Source { file: 0, map: [], semitones: 0.0 }
+    let made = s.tracks[0].clips[0].clone()
+    assert made.tempo == 95.0 && made.pitch == 4.0 && made.start == 4.0
+    assert near(made.offset, 10.0 - 8.0 * 60.0 / 95.0) && near(made.dur, 20.0 * 60.0 / 95.0)
+    assert says(s, "Beats (1)")
+}
+
+test "a warped clip that cannot follow the tempo by itself is straightened first" {
+    // The first beats run at 60 and the rest at 120.
+    let uneven = markers([("0", "0"), ("1", "1"), ("2", "3")])
+    let c = clip(("0", "4"), ("0", "4", "0"), "false", "true", "$uneven${v("PitchCoarse", "4")}${sample("a.wav", "264600")}")
+    let s = set_of(audio_track(c, ""))
+    let made = s.tracks[0].clips[0].clone()
+    assert s.sources[0].map.len() == 6 && s.sources[0].semitones == 4.0
+    assert made.tempo == 120.0 && made.pitch == 0.0 && near(made.dur, 2.0)
+    // Five times slower than the file, and far too high.
+    for (far, pitch) in [(markers([("0", "0"), ("0.1", "1")]), "0"), (markers([("0", "0"), ("1", "1")]), "30")] {
+        let s = set_of(audio_track(clip(("0", "4"), ("0", "4", "0"), "false", "true", "$far${v("PitchCoarse", pitch)}${sample("a.wav", "264600")}"), ""))
+        assert s.sources[0].map.len() == 4 && s.tracks[0].clips[0].tempo == 120.0 && s.tracks[0].clips[0].pitch == 0.0
+    }
+}
+
+test "Re-Pitch keeps the pitch it has at the tempo of the set" {
+    let m = markers([("0", "0"), ("1", "1")])
+    let s = set_of(audio_track(clip(("0", "4"), ("0", "4", "0"), "false", "true", "$m${v("WarpMode", "3")}${sample("a.wav", "264600")}"), ""))
+    assert s.tracks[0].clips[0].tempo == 60.0 && near(s.tracks[0].clips[0].pitch, -12.0 * std.f64.log2(0.5)) && says(s, "1 clip in Re-Pitch")
+}
+
+test "every change of speed between warp markers is kept" {
+    let m = markers([("0", "0"), ("1", "2"), ("3", "4"), ("4", "5"), ("4.5", "5.5")])
+    let c = clip(("0", "4"), ("0", "4", "0"), "false", "true", "$m${sample("a.wav", "264600")}")
+    let map = set_of(audio_track(c, "")).sources[0].map.clone()
+    // The last three markers lie on one line.
+    let want: [f64; 6] = [0.0, 0.0, 1.0, 1.0, 6.0, 3.5]
+    assert map.len() == 6
+    for i in 0..6 { assert near(map[i], want[i]) }
+}
+
+test "a file already at the song's tempo is not converted" {
+    let m = markers([("0.5", "0"), ("1", "1")])
+    let c = clip(("0", "4"), ("0", "4", "0"), "false", "true", "$m${sample("a.wav", "441000")}")
+    let s = set_of(audio_track(c, ""))
+    assert s.sources[0].map.is_empty() && near(s.tracks[0].clips[0].offset, 0.5)
+}
+
+test "a looped clip becomes one clip for each time round" {
+    let m = markers([("0", "0"), ("2", "4")])
+    let fades = "<Fades>${v("FadeInLength", "0.5")}${v("FadeOutLength", "1")}</Fades>"
+    let c = clip(("8", "17"), ("0", "4", "3"), "true", "true", "$m$fades${sample("a.wav", "88200")}")
+    let clips = set_of(audio_track(c, "")).tracks[0].clips
+    let want: [(f64, f64, f64); 3] = [(8.0, 1.5, 0.5), (9.0, 0.0, 2.0), (13.0, 0.0, 2.0)]
+    assert clips.len() == 3
+    for i in 0..3 { assert near(clips[i].start, want[i].0) && near(clips[i].offset, want[i].1) && near(clips[i].dur, want[i].2) }
+    assert near(clips[0].fade_in, 0.25) && clips[1].fade_in == 0.0 && clips[1].fade_out == 0.0 && near(clips[2].fade_out, 0.5)
+}
+
+test "a clip that begins before its audio starts later" {
+    let m = markers([("0", "0"), ("2", "4")])
+    let c = clip(("0", "4"), ("-2", "2", "0"), "false", "true", "$m${sample("a.wav", "88200")}")
+    let made = set_of(audio_track(c, "")).tracks[0].clips[0].clone()
+    assert near(made.start, 2.0) && made.offset == 0.0 && near(made.dur, 1.0)
+}
+
+test "groups pass on their volume and mute" {
+    let group = "<GroupTrack Id=\"5\"><Name>${v("EffectiveName", "1-Bus")}</Name>${v("TrackGroupId", "-1")}<DeviceChain>${mixer("0.5", "false", "")}</DeviceChain></GroupTrack>"
+    let track = audio_track("", "").replace("<TrackGroupId Value=\"-1\" />", "<TrackGroupId Value=\"5\" />")
+        .replace("<Speaker><Manual Value=\"false\" />", "<Speaker><Manual Value=\"true\" />")
+    let s = set_of("$group$track")
+    assert s.tracks.len() == 1 && s.tracks[0].gain == 0.125 && s.tracks[0].mute
+}
+
+priv fn note(at: str, velocity: str) -> str {
+    "<MidiNoteEvent Time=\"$at\" Duration=\"0.25\" Velocity=\"$velocity\" IsEnabled=\"true\" />"
+}
+
+priv fn note_track(device: str) -> str {
+    let keys = "<KeyTrack><Notes>${note("0.5", "127")}${note("9", "127")}</Notes>${v("MidiKey", "60")}</KeyTrack><KeyTrack><Notes>${note("1", "0")}</Notes>${v("MidiKey", "72")}</KeyTrack>"
+    let c = "<MidiClip>${v("CurrentStart", "4")}${v("CurrentEnd", "8")}<Loop>${v("LoopStart", "0")}${v("LoopEnd", "4")}${v("StartRelative", "0")}${v("LoopOn", "false")}</Loop><Notes><KeyTracks>$keys</KeyTracks></Notes></MidiClip>"
+    "<MidiTrack Id=\"2\"><Name>${v("UserName", "Hats")}</Name><DeviceChain>${mixer("1", "true", "")}<MainSequencer><ClipTimeable><ArrangerAutomation><Events>$c</Events></ArrangerAutomation></ClipTimeable></MainSequencer><DeviceChain><Devices>$device</Devices></DeviceChain></DeviceChain></MidiTrack>"
+}
+
+// An envelope of two points for the target with this id.
+priv fn moves(id: str) -> str {
+    let events = "<FloatEvent Time=\"0\" Value=\"1\" /><FloatEvent Time=\"4\" Value=\"0\" />"
+    "<AutomationEnvelopes><Envelopes><AutomationEnvelope><EnvelopeTarget>${v("PointeeId", id)}</EnvelopeTarget><Automation><Events>$events</Events></Automation></AutomationEnvelope></Envelopes></AutomationEnvelopes>"
+}
+
+test "what cannot come across is listed" {
+    let plugin = "<PluginDevice><On>${v("Manual", "true")}</On><PluginDesc><Vst3PluginInfo>${v("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice><Eq8><On>${v("Manual", "false")}</On></Eq8>"
+    let slot = "<ClipSlotList><ClipSlot><ClipSlot><Value><AudioClip /></Value></ClipSlot></ClipSlot><ClipSlot><ClipSlot><Value /></ClipSlot></ClipSlot></ClipSlotList>"
+    let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
+    let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
+    let s = read(std.bytes.of_str(xml))?
+    for text in ["The tempo changes", "1 marker ", "2 clips whose"] {
+        assert says(s, text)
+    }
+    assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3
+    assert s.tracks[0].strip.devices[0].name == "Pro-Q 3 (plugin)" && !s.tracks[0].strip.devices[1].on
+}
+
+test "files that are not sets are refused" {
+    let good = live(audio_track("", ""), "", "")
+    let bad = ["", "RIFF", "<a>", "<a></b>", "<a b=\"", "<Ableton></Ableton>", "<!DOCTYPE x>", "<!--", "</a>", "<", "< >"]
+    for text in bad { assert (try read(std.bytes.of_str(text))).is_err() }
+    // Cut anywhere, a set is refused or read, and never stops the program.
+    let bytes = std.bytes.of_str(good)
+    for n in 0..bytes.len() { assert (try read(bytes[0..n])).is_err() }
+    let deep = ""
+    for _ in 0..2000 { deep.push("<a>") }
+    assert (try read(std.bytes.of_str(deep))).is_err()
+}
+
+test "damaged numbers never stop the program" {
+    let m = markers([("0", "0"), ("2", "4")])
+    let c = clip(("8", "17"), ("0", "4", "3"), "true", "true", "$m${sample("a.wav", "88200")}")
+    let good = live(audio_track(c, ""), "", "")
+    for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "x"] {
+        for old in ["\"120\"", "\"201\"", "\"16\"", "\"32\"", "\"8\"", "\"17\"", "\"4\"", "\"3\"", "\"2\"", "\"88200\"", "\"44100\"", "\"0.5\"", "\"777\"", "\"0.25\""] {
+            let s = read(std.bytes.of_str(good.replace(old, "\"$value\""))) catch { Refused { .. } => continue }
+            for t in s.tracks {
+                assert t.clips.len() <= 10000
+                for x in t.clips { assert x.start.is_finite() && x.offset >= 0.0 && x.dur > 0.0 && x.source < s.sources.len() }
+            }
+        }
+    }
+}

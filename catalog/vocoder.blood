@@ -1,0 +1,57 @@
+/// Vocoder settings and factory presets in saved order. The voice is the track that the effect follows.
+namespace catalog
+
+/// How many bands copy the shape of the voice.
+pub const VOC_BANDS: u32 = 0
+/// Moves the shape of the voice up or down.
+pub const VOC_SHIFT: u32 = 3
+/// Noise for the consonants of the voice.
+pub const VOC_SIBILANCE: u32 = 4
+/// Shapes a built-in chord in place of the track's own sound.
+pub const VOC_BUILT_IN: u32 = 5
+/// Lowest note of the built-in chord.
+pub const VOC_ROOT: u32 = 6
+/// Which built-in chord, a place in `VOC_CHORDS`.
+pub const VOC_CHORD: u32 = 7
+/// Keeps the present shape of the voice.
+pub const VOC_HOLD: u32 = 8
+/// How much of the sound is shaped.
+pub const VOC_MIX: u32 = 9
+/// Number of parameters.
+pub const VOC_PARAMS: u32 = 11
+/// The built-in chords by number.
+pub const VOC_CHORDS: [str; 4] = ["Major", "Minor", "Suspended", "Fifth, octave"]
+
+/// One vocoder setting in saved order.
+pub fn vocoder_param(index: u32) -> Option<Param> {
+    match index {
+        VOC_BANDS => .Some(Param { name: "Bands", unit: "", min: 8.0, max: 32.0, default: 16.0, whole: true })
+        1 => .Some(knob("Attack", "ms", 0.1, 200.0, 4.0))
+        2 => .Some(knob("Release", "ms", 5.0, 1000.0, 80.0))
+        VOC_SHIFT => .Some(knob("Shift", "semitones", -12.0, 12.0, 0.0))
+        VOC_SIBILANCE => .Some(knob("Sibilance", "%", 0.0, 100.0, 35.0))
+        VOC_BUILT_IN => .Some(choice("Built-in synth", 1.0, 0.0))
+        VOC_ROOT => .Some(Param { name: "Root", unit: "key", min: 24.0, max: 72.0, default: 45.0, whole: true })
+        VOC_CHORD => .Some(choice("Chord", 3.0, 1.0))
+        VOC_HOLD => .Some(choice("Hold", 1.0, 0.0))
+        VOC_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        10 => .Some(knob("Output", "dB", -24.0, 18.0, 0.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct VocoderSound {
+    pub name: str
+    pub values: [f64; 11]
+}
+
+/// Six starting points. The first three shape the track's own sound and the last three a built-in chord.
+pub const VOCODER_SOUNDS: [VocoderSound; 6] = [
+    VocoderSound { name: "Clear speech", values: [32.0, 1.0, 55.0, 0.0, 60.0, 0.0, 48.0, 0.0, 0.0, 100.0, 0.0] }
+    VocoderSound { name: "Glass choir", values: [24.0, 12.0, 200.0, 3.0, 25.0, 0.0, 48.0, 0.0, 0.0, 90.0, 0.0] }
+    VocoderSound { name: "Low machine", values: [10.0, 4.0, 90.0, -5.0, 40.0, 0.0, 36.0, 3.0, 0.0, 100.0, 2.0] }
+    VocoderSound { name: "Bright wire", values: [28.0, 2.0, 60.0, 1.0, 60.0, 1.0, 48.0, 0.0, 0.0, 100.0, 4.0] }
+    VocoderSound { name: "Long vowels", values: [16.0, 20.0, 450.0, -2.0, 12.0, 1.0, 41.0, 2.0, 0.0, 100.0, 3.0] }
+    VocoderSound { name: "Small robot", values: [12.0, 1.0, 45.0, 6.0, 45.0, 1.0, 55.0, 3.0, 0.0, 100.0, 4.0] }
+]

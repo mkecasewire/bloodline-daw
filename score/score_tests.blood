@@ -1,0 +1,426 @@
+namespace score
+
+// "60 1, r 1/2, 60+64 4/3 / 48 4" is two lines from the first beat, each a row of pitches and lengths in beats.
+priv fn number(s: str) -> f64 fails { std.Malformed } {
+    let halves = s.trim().split("/")
+    let n = std.num.parse_f64(halves[0])?
+    if halves.len() > 1 { n / std.num.parse_f64(halves[1])? } else { n }
+}
+
+priv fn notes_from(text: str) -> Vec<midi.Note> fails { std.Malformed, std.Overflow } {
+    let out: Vec<midi.Note> = []
+    for line in text.split(" / ") {
+        let at = 0.0
+        for item in line.split(",") {
+            let words = item.trim().split(" ")
+            let length = number(words[1])?
+            if words[0] != "r" {
+                for p in words[0].split("+") {
+                    out.push(midi.Note { start: at, length, pitch: std.num.parse_u64(p)?.to_u8(), velocity: 90 })
+                }
+            }
+            at += length
+        }
+    }
+    out
+}
+
+priv struct Case { numerator: u8 = 4, denominator: u32 = 4, sharps: i8 = 0, program: u8 = 73, channel: u8 = 0, swing: bool = false, notes: str, want: str }
+
+priv fn song_of(c: Case) -> midi.Song fails { std.Malformed, std.Overflow } {
+    midi.Song {
+        tracks: [midi.Track { channel: c.channel, program: .Some(midi.Program { beat: 0.0, number: c.program }), notes: notes_from(c.notes)? }]
+        signatures: [midi.Signature { beat: 0.0, numerator: c.numerator, denominator: c.denominator }]
+        keys: [midi.Key { beat: 0.0, sharps: c.sharps, minor: false }]
+    }
+}
+
+// A bar reads "C#4:q. r:8 | ...". "!" is a written accidental, "~" ties to the next note, "t" is a triplet and
+// brackets are its ends. " / " divides voices, " || " staves, and "{1}" is an 8va sign.
+priv fn show_event(e: Event, drums: bool) -> str {
+    let out = if e.tuplet_start { "[" } else { "" }
+    let tied = false
+    if e.heads.is_empty() { out.push("r") }
+    for i in 0..e.heads.len() {
+        let h = e.heads[i]
+        if i > 0 { out.push("+") }
+        out.push("CDEFGAB"[h.step.to_u64()..h.step.to_u64() + 1])
+        out.push(match h.alter { -2 => "bb", -1 => "b", 0 => "", 1 => "#", _ => "##" })
+        out.push("${h.octave}")
+        if h.accidental { out.push("!") }
+        if drums && h.shape != .Normal { out.push("x") }
+        tied = tied || h.tied_to
+    }
+    out.push(":")
+    out.push(if e.full_bar { "bar" } else {
+        match e.value { .Breve => "b", .Whole => "w", .Half => "h", .Quarter => "q", .Eighth => "8", .Sixteenth => "16", .ThirtySecond => "32" }
+    })
+    if e.dots > 0 { out.push(".") }
+    if e.triplet { out.push("t") }
+    if tied { out.push("~") }
+    if e.tuplet_stop { out.push("]") }
+    out
+}
+
+priv fn show_bar(s: Score, part: u64, b: u64) -> str {
+    let staves: Vec<str> = []
+    for st in s.parts[part].staves {
+        let voices: Vec<str> = []
+        for v in st.measures[b].voices {
+            let row: Vec<str> = []
+            for e in v { row.push(show_event(e, s.parts[part].drums)) }
+            voices.push(std.text.join(row, " "))
+        }
+        let text = std.text.join(voices, " / ")
+        let o = st.measures[b].octaves
+        staves.push(if o == 0 { move text } else { "{$o}$text" })
+    }
+    std.text.join(staves, " || ")
+}
+
+priv fn show_part(s: Score, part: u64) -> str {
+    let bars: Vec<str> = []
+    for b in 0..s.bars.len() { bars.push(show_bar(s, part, b)) }
+    std.text.join(bars, " | ")
+}
+
+priv fn cases() -> Vec<Case> {
+    [
+        // Rhythm
+        Case { notes: "60 1, 62 1, 64 1, 65 1",
+            want: "C4:q D4:q E4:q F4:q" }
+        Case { notes: "60 2, 62 1, 64 1/2, 65 1/2",
+            want: "C4:h D4:q E4:8 F4:8" }
+        Case { notes: "60 1/4, 62 1/4, 64 1/4, 65 1/4, 67 1/2, 65 1/4, 64 1/4, 62 3/4, 60 1/4, 60 1",
+            want: "C4:16 D4:16 E4:16 F4:16 G4:8 F4:16 E4:16 D4:8. C4:16 C4:q" }
+        Case { notes: "60 1/8, 62 1/8, 60 1/8, 62 1/8, 60 1/2, 60 3",
+            want: "C4:32 D4:32 C4:32 D4:32 C4:8 C4:q~ C4:h" }
+        Case { notes: "60 3/2, 62 1/2, 64 3/2, 65 1/2",
+            want: "C4:q. D4:8 E4:q. F4:8" }
+        Case { notes: "60 1/2, 62 1, 64 1, 65 1, 67 1/2",
+            want: "C4:8 D4:8~ D4:8 E4:8~ E4:8 F4:8~ F4:8 G4:8" }
+        Case { notes: "60 1/4, 62 1/2, 64 1/4, 65 3",
+            want: "C4:16 D4:8 E4:16 F4:q~ F4:h" }
+        Case { notes: "r 1, 60 1, r 1/2, 62 1/2, r 1",
+            want: "r:q C4:q r:8 D4:8 r:q" }
+        Case { notes: "r 3, 60 1",
+            want: "r:h r:q C4:q" }
+        Case { notes: "60 4, r 4, 62 4",
+            want: "C4:w | r:bar | D4:w" }
+        // Short gaps
+        Case { notes: "60 4/5, r 1/5, 62 4/5, r 1/5, 64 9/5, r 1/5",
+            want: "C4:q D4:q E4:h" }
+        // Ties
+        Case { notes: "60 3, 62 2, 64 3",
+            want: "C4:h. D4:q~ | D4:q E4:q~ E4:h" }
+        Case { notes: "60 9",
+            want: "C4:w~ | C4:w~ | C4:q r:q r:h" }
+        Case { notes: "60 5/2, 62 3/2",
+            want: "C4:h~ C4:8 D4:8~ D4:q" }
+        Case { notes: "r 7/2, 66 1, 66 7/2",
+            want: "r:h r:q r:8 F#4!:8~ | F#4:8 F#4!:8~ F#4:q~ F#4:h" }
+        // Triplets
+        Case { notes: "60 1/3, 62 1/3, 64 1/3, 65 1/3, 64 1/3, 62 1/3, 60 2",
+            want: "[C4:8t D4:8t E4:8t] [F4:8t E4:8t D4:8t] C4:h" }
+        Case { notes: "60 2/3, 62 1/3, 64 1/3, 65 2/3, 60 1, 62 1",
+            want: "[C4:qt D4:8t] [E4:8t F4:qt] C4:q D4:q" }
+        Case { notes: "60 1/2, 62 1/6, 64 1/6, 65 1/6, 67 3",
+            want: "C4:8 [D4:16t E4:16t F4:16t] G4:q~ G4:h" }
+        Case { notes: "60 1/3, r 1/3, 62 1/3, 64 1/3, 62 1/3, 60 1/3, 60 2",
+            want: "[C4:8t r:8t D4:8t] [E4:8t D4:8t C4:8t] C4:h" }
+        // Swing
+        Case { swing: true, notes: "60 2/3, 62 1/3, 64 2/3, 65 1/3, 67 2/3, 65 1/3, 64 2/3, 62 1/3",
+            want: "C4:8 D4:8 E4:8 F4:8 G4:8 F4:8 E4:8 D4:8" }
+        // Time signatures
+        Case { numerator: 3, notes: "60 2, 62 1, 64 3, 65 1/2, 67 5/2",
+            want: "C4:h D4:q | E4:h. | F4:8 G4:8~ G4:h" }
+        Case { numerator: 6, denominator: 8, notes: "60 1/2, 62 1/2, 64 1/2, 65 1, 67 1/2, 60 3",
+            want: "C4:8 D4:8 E4:8 F4:q G4:8 | C4:h." }
+        Case { numerator: 6, denominator: 8, notes: "60 1/2, 62 1, 64 1/2, 62 1, 64 5/2, 65 1/2",
+            want: "C4:8 D4:q E4:8 D4:q | E4:q.~ E4:q F4:8" }
+        Case { numerator: 5, notes: "60 5, 62 3, 64 2, 65 2, 67 2, 69 1",
+            want: "C4:h.~ C4:h | D4:h. E4:h | F4:h G4:q~ G4:q A4:q" }
+        Case { numerator: 7, denominator: 8, notes: "60 1/2, 62 1/2, 64 1/2, 65 1/2, 67 1/2, 65 1/2, 64 1/2, 60 7/2",
+            want: "C4:8 D4:8 E4:8 F4:8 G4:8 F4:8 E4:8 | C4:h~ C4:q." }
+        Case { numerator: 2, denominator: 2, notes: "60 2, 62 2, 64 4",
+            want: "C4:h D4:h | E4:w" }
+        Case { numerator: 12, denominator: 8, notes: "60 6, 62 3/2, 64 3/2, 65 3",
+            want: "C4:w. | D4:q. E4:q. F4:h." }
+        Case { numerator: 3, denominator: 16, notes: "60 1/4, 62 1/2, 64 3/4",
+            want: "C4:16 D4:8 | E4:8." }
+        // Two voices
+        Case { notes: "72 1, 74 1, 76 1, 77 1 / 60 4",
+            want: "C5:q D5:q E5:q F5:q / C4:w" }
+        Case { notes: "72 1, 74 1, 72 2, 76 4 / 60 2, 59 2, 60 4",
+            want: "C5:q D5:q B3+C5:h / C4:h r:h | C4+E5:w" }
+        Case { notes: "60 4 / r 1, 67 3 / r 2, 72 2",
+            want: "r:q G4:q C5:h / C4:w" }
+        // Pitch names
+        Case { notes: "66 1, 66 1, 65 1, 66 1, 66 1, 70 1, 68 1, 61 1",
+            want: "F#4!:q F#4:q F4!:q F#4!:q | F#4!:q Bb4!:q G#4!:q C#4!:q" }
+        Case { sharps: 3, notes: "66 1, 65 1, 67 1, 68 1",
+            want: "F#4:q E#4!:q G4!:q G#4!:q" }
+        Case { sharps: -5, notes: "66 1, 65 1, 71 1, 64 1",
+            want: "Gb4:q F4:q Cb5!:q Fb4!:q" }
+        Case { sharps: 7, notes: "60 1, 62 1, 67 1, 71 1",
+            want: "B#3:q C##4!:q F##4!:q B4!:q" }
+        Case { sharps: -7, notes: "59 1, 60 1, 64 1, 62 1",
+            want: "Cb4:q C4!:q Fb4:q Ebb4!:q" }
+        // Octave signs, instruments and staves
+        Case { notes: "98 1, 100 1, 103 1, 98 1",
+            want: "{1}D7:q E7:q G7:q D7:q" }
+        Case { program: 56, sharps: 0, notes: "60 1, 62 1, 64 1, 65 1",
+            want: "D4:q E4:q F#4:q G4:q" }
+        Case { program: 65, sharps: -2, notes: "58 2, 60 2",
+            want: "G4:h A4:h" }
+        Case { program: 33, notes: "28 1, 31 1, 33 2",
+            want: "E2:q G2:q A2:h" }
+        Case { program: 0, notes: "72 1, 74 1, 76 2 / 48+55 2, 43+59 2",
+            want: "C5:q D5:q E5:h || C3+G3:h G2+B3:h" }
+        // Drums
+        Case { channel: 9, notes: "42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 42 1/2, 46 1/2 / 36 1, 38 1, 36 1, 38 1",
+            want: "G5x:8 G5x:8 C5+G5x:8 G5x:8 G5x:8 G5x:8 C5+G5x:8 G5x:8 / F4:q r:q F4:q r:q" }
+    ]
+}
+
+test "short parts have the expected notation" {
+    let wrong = ""
+    for c in cases() {
+        let .Ok(s) = move build(song_of(c)?, Options {}) else { assert false; return }
+        assert s.swing == c.swing
+        let got = show_part(s, 0)
+        if got != c.want { wrong.push("${c.notes}\n   got  $got\n   want ${c.want}\n") }
+    }
+    assert wrong == ""
+}
+
+// Every voice fills its bar with symbols whose lengths add up, and each head names the pitch that sounds.
+priv fn assert_full(s: Score) {
+    for p in s.parts {
+        for st in p.staves {
+            assert st.measures.len() == s.bars.len()
+            for b in 0..s.bars.len() {
+                assert st.measures[b].voices.len() >= 1 && st.measures[b].voices.len() <= 2
+                for v in st.measures[b].voices {
+                    let at: u64 = 0
+                    let open = false
+                    for e in v {
+                        assert e.at == at && e.length > 0
+                        at += e.length
+                        assert !e.tuplet_start || !open
+                        if e.tuplet_start { open = true }
+                        assert e.triplet == open
+                        if e.tuplet_stop { open = false }
+                        if e.full_bar {
+                            assert e.length == s.bars[b].length && e.heads.is_empty()
+                            continue
+                        }
+                        let ticks: u64 = match e.value { .Breve => 192, .Whole => 96, .Half => 48, .Quarter => 24, .Eighth => 12, .Sixteenth => 6, .ThirtySecond => 3 }
+                        let long = if e.dots == 1 { ticks * 3 } else { ticks * 2 }
+                        assert e.length * 2 == if e.triplet { long * 2 / 3 } else { long }
+                        if p.drums { continue }
+                        for h in e.heads {
+                            let name = [0i64, 2, 4, 5, 7, 9, 11][h.step.to_u64()] + h.alter.to_i64() + 12 * (h.octave.to_i64() + 1)
+                            assert name + p.transpose.chromatic.to_i64() == h.pitch.to_i64()
+                            assert h.octave >= 0 && h.octave <= 9
+                        }
+                    }
+                    assert at == s.bars[b].length && !open
+                }
+            }
+        }
+    }
+}
+
+// The notes of a part, in beats, with tied symbols joined.
+priv fn played(s: Score, p: u64) -> Vec<midi.Note> {
+    let out: Vec<midi.Note> = []
+    for st in s.parts[p].staves {
+        for v in 0..2u64 {
+            let open: Vec<u64> = Vec.filled(128, 0u64)
+            for b in 0..s.bars.len() {
+                if st.measures[b].voices.len() <= v { continue }
+                for e in st.measures[b].voices[v] {
+                    for h in e.heads {
+                        let length = e.length.to_f64() / 24.0
+                        if h.tied_from {
+                            out[open[h.pitch.to_u64()]].length += length
+                        } else {
+                            open[h.pitch.to_u64()] = out.len()
+                            out.push(midi.Note { start: (s.bars[b].start + e.at).to_f64() / 24.0, length, pitch: h.pitch, velocity: 1 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+// In a swung score a written half beat may sound at two thirds.
+priv fn starts_near(s: Score, written: f64, heard: f64) -> bool {
+    std.f64.abs(written - heard) <= TOLERANCE + 1.0e-6 || (s.swing && std.f64.abs(written + 1.0 / 6.0 - heard) <= TOLERANCE + 1.0e-6)
+}
+
+priv fn random_song(mut t: std.Tape) -> midi.Song {
+    let meters: [(u8, u32); 9] = [(4, 4), (3, 4), (6, 8), (5, 4), (7, 8), (2, 2), (9, 16), (5, 32), (4, 4)]
+    let song = midi.Song {}
+    for i in 0..1 + t.pick(2) {
+        let (numerator, denominator) = meters[t.pick(9)]
+        song.signatures.push(midi.Signature { beat: i.to_f64() * 8.0, numerator, denominator })
+        song.keys.push(midi.Key { beat: i.to_f64() * 8.0, sharps: t.pick(15).to_i8() - 7, minor: t.bool() })
+        let track = midi.Track { channel: if t.pick(5) == 0 { 9 } else { 0 } }
+        if t.pick(3) > 0 { track.program = .Some(midi.Program { beat: 0.0, number: t.pick(128).to_u8() }) }
+        let steps: [f64; 6] = [1.0, 0.5, 0.25, 1.0 / 3.0, 0.125, 1.0 / 6.0]
+        let step = steps[t.pick(6)]
+        let loose = t.pick(3)
+        for _ in 0..1 + t.pick(30) {
+            let start = t.pick(40).to_f64() * step + (loose * t.pick(1000)).to_f64() / 20000.0
+            let length = (1 + t.pick(6)).to_f64() * step * (60 + t.pick(45)).to_f64() / 100.0
+            track.notes.push(midi.Note { start, length, pitch: 21 + t.pick(88).to_u8(), velocity: 1 + t.pick(127).to_u8() })
+        }
+        song.tracks.push(move track)
+    }
+    song
+}
+
+test "random songs come back with their pitches and times" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..625u64 {
+        let song = random_song(mut t)
+        let .Ok(s) = move build(song, Options { sounding: t.bool() }) else { assert false; return }
+        assert_full(s)
+        let written: u64 = 0
+        let changed: u64 = 0
+        for p in 0..s.parts.len() {
+            let got = played(s, p)
+            written += got.len()
+            let notes = song.tracks[p].notes
+            for g in got {
+                let start = false
+                let end = false
+                for n in notes {
+                    if n.pitch != g.pitch || !starts_near(s, g.start, n.start) { continue }
+                    start = true
+                    let late = std.f64.abs(g.start + g.length - n.start - n.length)
+                    end = end || late <= END_TOLERANCE + 1.0e-6
+                }
+                assert start
+                if !end && !s.parts[p].drums { changed += 1 }
+            }
+            for n in notes {
+                let found = false
+                for g in got { found = found || (g.pitch == n.pitch && starts_near(s, g.start, n.start)) }
+                assert found
+            }
+        }
+        assert written + s.report.merged == s.report.notes
+        assert s.swing || changed <= s.report.shortened
+    }
+}
+
+test "notes up to 30 ms early or late still give clean bars" {
+    let t = std.tape.fresh(1)
+    let bars: u64 = 0
+    let right: u64 = 0
+    for _ in 0..20u64 {
+        for c in cases() {
+            let song = song_of(c)?
+            for n in mut song.tracks[0].notes {
+                let end = n.start + n.length + (t.pick(121).to_f64() - 60.0) / 1000.0
+                n.start = std.num.max(0.0, n.start + (t.pick(121).to_f64() - 60.0) / 1000.0)
+                n.length = std.num.max(0.01, end - n.start)
+            }
+            let .Ok(s) = move build(song, Options {}) else { assert false; return }
+            let want = c.want.split(" | ")
+            for b in 0..want.len() {
+                bars += 1
+                if b < s.bars.len() && show_bar(s, 0, b) == want[b] { right += 1 }
+            }
+        }
+    }
+    // 1174 of 1200 when this was written.
+    assert right * 100 >= bars * 95
+}
+
+priv fn note(start: f64, length: f64, pitch: u8, velocity: u8) -> midi.Note { midi.Note { start, length, pitch, velocity } }
+
+priv fn full_song() -> midi.Song {
+    let song = midi.Song {
+        tracks: [
+            midi.Track {
+                name: "Voice <&\"1\u{1}>", channel: 0, program: .Some(midi.Program { beat: 0.0, number: 56 })
+                bends: [midi.Bend { beat: 1.0, value: 9000 }]
+            }
+            midi.Track { name: "", channel: 1, program: .Some(midi.Program { beat: 0.0, number: 0 }) }
+            midi.Track { name: "Kit", channel: 9 }
+            midi.Track { name: "Silent", channel: 3 }
+        ]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 120.0 }, midi.Tempo { beat: 2.0, bpm: 90.5 }, midi.Tempo { beat: 2.01, bpm: 90.5 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 9.0, numerator: 6, denominator: 8 }]
+        markers: [midi.Text { beat: 4.0, text: "Verse <2>" }, midi.Text { beat: 900.0, text: "Far" }]
+        lyrics: [midi.Text { beat: 0.0, text: "Hel-" }, midi.Text { beat: 1.02, text: "lo" }, midi.Text { beat: 2.5, text: "lost" }, midi.Text { beat: 4.0, text: "R&B" }]
+    }
+    for i in 0..15u64 {
+        let at = i.to_f64()
+        let v: u8 = if i < 8 { 50 } else { 110 }
+        if i != 7 { song.tracks[0].notes.push(note(at, 1.0, 62 + (i % 5).to_u8(), v)) }
+        song.tracks[1].notes.push(note(at, 1.0, 60, v))
+        song.tracks[1].notes.push(note(at, 1.0, 36, v))
+        song.tracks[1].notes.push(note(at, 0.5, 100, v))
+        song.tracks[2].notes.push(note(at, 0.1, 42, v))
+        song.tracks[2].notes.push(note(at, 0.1, 36, v))
+    }
+    song
+}
+
+test "words, marks, tempo and loudness stand on their notes" {
+    let .Ok(s) = move build(full_song(), Options { title: "Song" }) else { assert false; return }
+    assert s.parts.len() == 3
+    assert s.parts[1].name == "Part 2" && s.parts[1].staves.len() == 2
+    let first = s.parts[0].staves[0].measures[0].voices[0]
+    assert first[0].lyric == .Some(Lyric { text: "Hel", syllable: .Begin })
+    assert first[1].lyric == .Some(Lyric { text: "lo", syllable: .End })
+    assert s.report.lyrics == 1 && s.report.markers == 1 && s.report.bends == 1
+    assert s.rehearsals == [Rehearsal { bar: 1, at: 0, text: "Verse <2>" }]
+    assert s.tempos[0] == Tempo { bar: 0, at: 0, value: .Quarter, dots: 0, bpm: 120.0 }
+    assert s.tempos.len() == 2 && s.tempos[1].bpm == 90.5
+    // The meter changes in the middle of the third bar, so it waits for the fourth.
+    assert s.bars[2].numerator == 4 && s.bars[3].numerator == 6 && s.report.late_signatures == 1
+    assert s.parts[0].dynamics[0].level == .MezzoPiano && s.parts[0].dynamics.len() == 2
+    assert s.report.key_guessed && s.parts[0].sharps(s.bars[0]) == s.bars[0].sharps + 2
+    assert s.report.lines().contains("1 pitch bends were left out.")
+}
+
+test "MusicXML escapes every name and leaves out control characters" {
+    let .Ok(s) = move build(full_song(), Options { title: "A </work-title> & B" }) else { assert false; return }
+    let xml = musicxml(s)
+    assert xml.contains("<work-title>A &lt;/work-title&gt; &amp; B</work-title>")
+    assert xml.contains("<part-name>Voice &lt;&amp;&quot;1&gt;</part-name>")
+    assert xml.contains("<rehearsal>Verse &lt;2&gt;</rehearsal>")
+    assert xml.contains("<text>R&amp;B</text>")
+    assert xml.contains("<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>")
+    assert xml.contains("<midi-unpitched>43</midi-unpitched>")
+}
+
+test "songs beyond the limits give an error" {
+    let song = midi.Song { tracks: [midi.Track { channel: 0 }] }
+    assert build(song, Options {}) is .Err(.Empty)
+    song.tracks[0].notes = [note(1.0e12, 1.0, 60, 90)]
+    assert build(song, Options {}) is .Err(.TooLong)
+    song.tracks[0].notes = [note(1.0e6, 1.0, 60, 90)]
+    assert build(song, Options {}) is .Err(.TooLong)
+    song.tracks[0].notes = [note(std.f64.NAN, 1.0, 60, 90)]
+    assert build(song, Options {}) is .Err(.InvalidSong)
+    song.tracks[0].notes = [note(0.0, 1.0, 60, 90)]
+    song.signatures = [midi.Signature { beat: 0.0, numerator: 4, denominator: 64 }]
+    assert build(song, Options {}) is .Err(.Meter)
+    song.signatures = []
+    song.tracks = Vec.from_fn(300) { _ => midi.Track { channel: 0, notes: [note(0.0, 8000.0, 60, 90)] } }
+    assert build(song, Options {}) is .Err(.TooMany)
+    song.tracks.truncate(1)
+    // The lowest and highest pitches together: MusicXML has no octave for the lowest.
+    song.tracks[0].notes = [note(0.0, 1.0, 0, 90), note(1.0, 1.0, 127, 90)]
+    let .Ok(s) = move build(song, Options {}) else { assert false; return }
+    assert s.report.out_of_range == 1
+}

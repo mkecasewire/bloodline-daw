@@ -1,0 +1,73 @@
+/// The clip detail's display switch and the region for its worker-drawn layer.
+namespace app
+
+// Leave the ruler and the two rules in the detail.
+priv const SPECTRUM_H: f64 = DETAIL_H - DETAIL_RULER_H - 2.0
+
+priv fn Model.audio_detail(m: Model) -> Option<u32> {
+    if m.mixer || m.w <= DETAIL_X { return .None }
+    let .Some(id) = m.detail_clip() else { return .None }
+    let .Some(c) = m.song.clip(id) else { return .None }
+    if m.song.sample(c.sample).is_some() { .Some(id) } else { .None }
+}
+
+/// Reports the exact source interval in seconds and detail body in surface pixels.
+pub fn Model.spectrum_view(m: Model, mut out: [f64]) -> u32 {
+    if !m.spectrum { return 0 }
+    let .Some(id) = m.audio_detail() else { return 0 }
+    let .Some(c) = m.song.clip(id) else { return 0 }
+    if out.len() >= 8 {
+        out[0] = id.to_f64()
+        out[1] = c.sample.to_f64()
+        out[2] = c.offset
+        out[3] = c.dur
+        out[4] = DETAIL_X
+        out[5] = m.h - STATUS_H - SPECTRUM_H
+        out[6] = m.w - DETAIL_X
+        out[7] = SPECTRUM_H
+    }
+    8
+}
+
+/// Number of words needed for the visible spectrogram, zero if hidden.
+@export("app_spectrum")
+pub fn app_spectrum(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.spectrum_view(mut out[0..len])
+}
+
+/// Draws the switch below the value fields and keeps the fades above the image.
+pub fn draw_spectrum_view(mut v: ui.View<Msg>, m: Model) {
+    let .Some(id) = m.audio_detail() else { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let bottom = m.h - STATUS_H
+    let pad = ui.Insets { left: (FILES_W + 12.0).to_f32(), top: (bottom - 18.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.row("detail-view", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        button(mut v, "waveform", "Waveform", if m.spectrum { .Plain } else { .On }, 103.0, 17.0, true, Msg.Spectrum { on: false })
+        button(mut v, "frequency", "Frequencies", if m.spectrum { .On } else { .Plain }, 103.0, 17.0, true, Msg.Spectrum { on: true })
+    }
+    if !m.spectrum { return }
+    let .Some(c) = m.song.clip(id) else { return }
+    let w = m.w - DETAIL_X
+    let place = ui.Insets { left: DETAIL_X.to_f32(), top: (bottom - SPECTRUM_H).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("frequency-lines", ui.Box { w: .Fill, h: .Fill, style: over, pad: place }) { mut v =>
+        v.decorative()
+        v.stack("body", ui.Box { w: px(w), h: px(SPECTRUM_H) }) { mut v =>
+            paint_dashes(mut v, (m.marker - c.start) * m.detail_zoom(c), w, 0.0, SPECTRUM_H)
+            let a = c.fade_in / c.dur * w
+            let b = (1.0 - c.fade_out / c.dur) * w
+            v.canvas_static("fades", ui.Size { w: w.to_f32(), h: SPECTRUM_H.to_f32() }, |mut ctx| {
+                let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(OUTLINE) }
+                if a > 0.0 { ctx.line(ui.canvas.Pt.new(0.5, SPECTRUM_H.to_f32()), ui.canvas.Pt.new(a.to_f32(), 1.0), pen) }
+                if b < w { ctx.line(ui.canvas.Pt.new(b.to_f32(), 1.0), ui.canvas.Pt.new(w.to_f32() - 0.5, SPECTRUM_H.to_f32()), pen) }
+            })
+            v.stack("grips", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                let (left, right) = detail_handles(m, c)
+                for x in [left, right] { grip(mut v, std.f64.round(x - GRIP / 2.0), 1.0, GRIP + 1.0) }
+            }
+        }
+    }
+}

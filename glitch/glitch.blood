@@ -1,0 +1,212 @@
+/// Performance effects on a stereo stream, timed in quarter-note beats.
+namespace glitch
+
+/// Maximum frames in a call to process.
+pub const MAX_BLOCK: u64 = 4096
+
+/// 0 bypass, 1 repeat, 2 reverse, 3 tape, 4 gate, 5 low-pass sweep, 6 high-pass sweep.
+pub const MODE: u32 = catalog.GLITCH_MODE
+/// 0 quarter note, 1 eighth, 2 sixteenth, 3 thirty-second, 4 sixty-fourth.
+pub const DIVISION: u32 = catalog.GLITCH_DIVISION
+/// 1 slows the tape to a stop, 0 starts it again.
+pub const STOP: u32 = catalog.GLITCH_STOP
+/// Beats to stop or start.
+pub const TAPE_BEATS: u32 = catalog.GLITCH_TAPE_BEATS
+/// Bit zero opens the first sixteenth, bit fifteen the last.
+pub const PATTERN: u32 = catalog.GLITCH_PATTERN
+/// Delay the odd sixteenths by up to half a step.
+pub const SWING: u32 = catalog.GLITCH_SWING
+/// Beats for a full sweep up and back down.
+pub const PERIOD: u32 = catalog.GLITCH_PERIOD
+/// Cutoff at the beginning of the sweep, in Hz.
+pub const START_HZ: u32 = catalog.GLITCH_START_HZ
+/// Cutoff halfway through the sweep, in Hz.
+pub const END_HZ: u32 = catalog.GLITCH_END_HZ
+/// Wet fraction, zero to one.
+pub const MIX: u32 = catalog.GLITCH_MIX
+
+/// Controls accepted by Device.set.
+pub const PARAMS: [catalog.Param; 10] = catalog.GLITCH_PARAMS
+
+/// One device. All delay and playback storage belongs to it from construction.
+pub struct Device {
+    priv rate: f64
+    priv settings: [f64; 10] = [0.0; 10]
+    priv history: History
+    priv slice: Loop
+    priv tape: Tape = Tape {}
+    priv sweep: Sweep = Sweep {}
+    priv mode: u32 = 0
+    priv division: u32 = 0
+    priv gate: f64 = 1.0
+    priv mix: f64 = 1.0
+    priv slope: (f32, f32)
+    priv catching: bool = false
+    priv last: (f32, f32)
+    priv from: (f32, f32)
+    priv fade: f64 = 0.0
+    priv origin: f64 = 0.0
+    priv frame: u64 = 0
+    priv delta: f64 = 0.0
+}
+
+/// Silent history, bypassed. Supports sample rates from 8 to 192 kHz.
+pub fn Device.new(rate: f32) -> Option<Device> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let hz = rate.to_f64()
+    let n = std.f64.ceil(3.0 * hz).to_u64() + 1
+    let d = Device {
+        rate: hz
+        slope: (0.0, 0.0)
+        last: (0.0, 0.0)
+        from: (0.0, 0.0)
+        history: new_history(hz)
+        slice: Loop { lead: (0.0, 0.0), samples: Vec.filled(n, (0.0, 0.0)) }
+    }
+    for k in 0..PARAMS.len() { d.settings[k] = PARAMS[k].default }
+    .Some(move d)
+}
+
+/// Clear the clock, history and tails while keeping the selected settings.
+pub fn Device.reset(mut d: Device) {
+    d.history.next = 0
+    d.history.valid = 0
+    d.mode = 0
+    d.delta = 0.0
+    d.frame = 0
+    d.origin = 0.0
+    d.fade = 0.0
+    d.last = (0.0, 0.0)
+    d.slope = (0.0, 0.0)
+    d.catching = false
+    d.gate = 1.0
+    d.mix = d.settings[MIX.to_u64()]
+}
+
+/// Apply a control at the first frame of the next nonempty block. Invalid changes do nothing.
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    let k = index.to_u64()
+    if k >= PARAMS.len() { return false }
+    if !PARAMS[k].accepts(value) { return false }
+    d.settings[k] = value
+    true
+}
+
+priv fn move_gain(x: f64, target: f64, step: f64) -> f64 {
+    x + std.f64.clamp(target - x, -step, step)
+}
+
+priv fn clean(x: f32) -> f32 {
+    if std.f32.is_finite(x) { std.f32.clamp(x, -1.0e5, 1.0e5) } else { 0.0 }
+}
+
+/// Beat of the next frame if the song continues at the same tempo.
+pub fn Device.next_beat(d: Device) -> f64 { d.origin + d.frame.to_f64() * d.delta }
+
+priv fn Device.begin(mut d: Device, beat: f64, delta: f64) {
+    // Re-anchor on a seek or a tempo change. Otherwise use an integer frame counter
+    // so a host dividing the same passage into different blocks gets identical audio.
+    let fresh = d.delta == 0.0
+    let seek = (beat - d.next_beat()).abs() > delta * 0.25
+    if fresh || seek || d.delta != delta {
+        d.origin = beat
+        d.frame = 0
+        d.delta = delta
+    }
+    if fresh { d.mix = d.settings[MIX.to_u64()] }
+    let mode = d.settings[MODE.to_u64()].to_u32()
+    let division = d.settings[DIVISION.to_u64()].to_u32()
+    if mode != d.mode || (mode == 1 && division != d.division) {
+        if mode == 1 || mode == 2 {
+            let beats = if mode == 2 { 1.0 } else { 1.0 / (1u32 << division).to_f64() }
+            capture(mut d.slice, d.history, beats, delta)
+        }
+        if mode == 3 { d.tape = Tape {} }
+        if mode == 4 {
+            let open = gate_open(beat, d.settings[PATTERN.to_u64()].to_u32(), d.settings[SWING.to_u64()])
+            d.gate = if open { 1.0 } else { 0.0 }
+        }
+        if mode >= 5 && d.mode < 5 { d.sweep = Sweep {} }
+        if !fresh && !(d.mode >= 5 && mode >= 5) {
+            d.from = d.last
+            d.fade = 1.0
+        }
+        d.mode = mode
+        d.division = division
+    }
+}
+
+priv fn Device.effect(mut d: Device, dry: (f32, f32), beat: f64) -> (f32, f32) {
+    match d.mode {
+        1 | 2 => loop_sample(mut d.slice, d.history, d.mode == 2, d.delta)
+        3 => tape_step(mut d.tape, d.history, d.settings[STOP.to_u64()] == 1.0, d.settings[TAPE_BEATS.to_u64()], d.delta)
+        4 => {
+            let open = gate_open(beat, d.settings[PATTERN.to_u64()].to_u32(), d.settings[SWING.to_u64()])
+            d.gate = move_gain(d.gate, if open { 1.0 } else { 0.0 }, 500.0 / d.rate)
+            (dry.0 * d.gate.to_f32(), dry.1 * d.gate.to_f32())
+        }
+        5 | 6 => sweep_step(mut d.sweep, dry.0, dry.1, beat, d.rate, d.mode == 6,
+            d.settings[PERIOD.to_u64()], d.settings[START_HZ.to_u64()], d.settings[END_HZ.to_u64()])
+        _ => dry
+    }
+}
+
+// A crossfade between opposite phases can move faster than either waveform.
+// During the transition limit its slope to the recent input. Allow a steady
+// level to reach silence even if the input has no measurable slope.
+priv fn join_sample(last: f32, next: f32, slope: f32, rate: f64) -> f32 {
+    if slope == 0.0 { return next }
+    let step = std.num.max(slope, (100.0 / rate).to_f32() * std.num.max(last.abs(), next.abs()))
+    if (next - last).abs() <= step || (next - last).abs() < 1.0e-8 { return next }
+    last + std.f32.clamp(next - last, -step, step)
+}
+
+/// Process a stereo block at its first frame's beat and tempo (20–400 BPM).
+/// Split blocks at tempo changes, seeks and control events. Invalid calls leave both channels untouched.
+@budget(max_heap_allocs: 0)
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64) -> bool {
+    if left.len() != right.len() || left.len() > MAX_BLOCK { return false }
+    if !(beat.abs() <= 1.0e9 && bpm >= 20.0 && bpm <= 400.0) { return false }
+    if left.len() == 0 { return true }
+    d.begin(beat, bpm / (60.0 * d.rate))
+    for k in 0..left.len() {
+        let dry = (clean(left[k]), clean(right[k]))
+        // A held loop keeps the slope of the source even if the live input goes silent.
+        if d.history.valid > 0 && d.mode != 1 && d.mode != 2 {
+            let prev = past(d.history, 0)
+            let decay = (1.0 - 4.0 / d.rate).to_f32()
+            d.slope = (std.num.max((dry.0 - prev.0).abs(), d.slope.0 * decay),
+                       std.num.max((dry.1 - prev.1).abs(), d.slope.1 * decay))
+        }
+        remember(mut d.history, dry.0, dry.1)
+        let before = d.slice.phase
+        let gate = d.gate
+        let wet = d.effect(dry, d.next_beat())
+        d.mix = move_gain(d.mix, d.settings[MIX.to_u64()], 500.0 / d.rate)
+
+        // Keep attacks on the first frame if the splice already reproduces
+        // the original transition into the slice.
+        if d.fade == 1.0 && d.mode == 1 && before < 1.0e-9 && d.from == d.slice.lead { d.fade = 0.0 }
+        // Start a two-millisecond transition on the exact mode or loop boundary.
+        let joining = d.fade > 0.0 || gate != d.gate || d.catching
+        if d.fade > 0.0 {
+            wet = blend(wet, d.from, d.fade * d.fade * (3.0 - 2.0 * d.fade))
+            d.fade = std.num.max(0.0, d.fade - 500.0 / d.rate)
+        }
+        if joining {
+            let next = (join_sample(d.last.0, wet.0, d.slope.0, d.rate), join_sample(d.last.1, wet.1, d.slope.1, d.rate))
+            d.catching = next != wet
+            wet = next
+        }
+        if (d.mode == 1 || d.mode == 2) && d.slice.phase < before {
+            d.from = wet
+            d.fade = 1.0
+        }
+        let out = blend(dry, wet, d.mix)
+        left[k] = out.0
+        right[k] = out.1
+        d.last = wet
+        d.frame += 1
+    }
+    true
+}

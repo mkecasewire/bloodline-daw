@@ -9,49 +9,95 @@ priv const CLICK_PX: f64 = 4.0
 /// How close to an edge a press takes hold of it.
 pub const EDGE_PX: f64 = 5.0
 priv const CORNER_PX: f64 = 9.0
-priv const MAGNET_PX: f64 = 8.0
+pub const MAGNET_PX: f64 = 8.0
 /// Slider position of 0 dB. The scale is the square root of the gain, which ends at +6 dB.
 pub const UNITY: f64 = 0.71
 
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     let .Some(track) = m.track_at(y) else { return .Lane }
+    // The automation lanes below the clips have gestures of their own.
+    if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
     for c in m.song.project().clips {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
-        return grab_clip(m, c, x - TIMELINE_X, y - LANES_Y - m.row_y(m.row_at(y).to_u64()))
+        return grab_clip(m, c, x - TIMELINE_X, y - LANES_Y - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
     }
     .Lane
 }
 
-// `x` counts from the timeline's left edge, `y` from the clip's top.
-priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64) -> Grab {
+/// What is under a point of a track's header.
+pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
+    let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
+    if y >= LANES_Y + m.row_y(row) + m.height(id) - EDGE_PX { .HeadEdge { id } } else { .Head { id } }
+}
+
+// `x` counts from the timeline's left edge, `y` from the clip's top. All of a folded clip is its name strip.
+priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Grab {
     let from = m.x_of(c.start)
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
-    if wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
-        let (a, b) = fade_ends(m, c)
+    if !folded && !m.has_notes(c) && wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
+        let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
+        let (a, b) = fade_ends(m, c, blends)
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
     }
     let edge = std.f64.min(EDGE_PX, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
-    if y < CLIP_HEAD_H { .Header { clip: c.id } } else { .Body { clip: c.id } }
+    if folded || y < CLIP_HEAD_H { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
 
-/// The x where a clip's fade in ends and where its fade out begins.
-pub fn fade_ends(m: Model, c: session.Clip) -> (f64, f64) {
+/// The x where a clip's fade in ends and where its fade out begins, with the song's crossfades.
+pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64, f64) {
     let bpm = m.bpm()
-    let a = m.x_of(c.start + session.seconds_to_beats(c.fade_in, bpm))
-    (a, m.x_of(c.end(bpm) - session.seconds_to_beats(c.fade_out, bpm)))
+    let into = c.beat_at(c.fade_in, bpm)
+    let out = c.beat_at(c.dur - c.fade_out, bpm)
+    // Fades count in the recording, crossfades in the song.
+    if c.cross_in > 0.0 { for x in blends { if x.right == c.id { into = c.start + session.seconds_to_beats(x.after, bpm) } } }
+    if c.cross_out > 0.0 { for x in blends { if x.left == c.id { out = c.end(bpm) - session.seconds_to_beats(x.before, bpm) } } }
+    (m.x_of(into), m.x_of(out))
+}
+
+// A fade handle dragged over the edge into the clip next to it makes a crossfade that ends under the pointer. The handles
+// of a crossfade are at its ends, so there the way outwards shortens it. False if it is an ordinary fade.
+priv fn drag_blend(mut m: Model, c: session.Clip, right: bool, seconds: f64) -> bool {
+    let outwards = if right { seconds } else { -seconds }
+    let had = if right { c.cross_out } else { c.cross_in }
+    let length = if had > 0.0 { std.f64.max(0.0, had - 2.0 * outwards) } else { 2.0 * (outwards - (if right { c.fade_out } else { c.fade_in }) / c.speed(m.bpm())) }
+    if had == 0.0 && length <= 0.0 { return false }
+    let .Some(other) = m.song.neighbour(c.id, right) else { return false }
+    m.notice = blend_notice(m.song.crossfade(c.id, other, length))
+    true
+}
+
+/// What to tell about a crossfade that could not be made.
+pub fn blend_notice(done: session.Blend) -> str {
+    match done {
+        // A frozen track says so itself.
+        .Done | .Locked => ""
+        .Apart => "Select two audio clips that touch on the same track."
+        .NoSound => "There is no crossfade: neither recording has sound beyond this edge. Trim one of the clips first."
+    }
+}
+
+/// Whether exactly two clips are selected, and they are audio and touch.
+pub fn Model.touch_picked(m: Model) -> bool {
+    if m.picked.len() != 2 { return false }
+    m.song.neighbour(m.picked[0], true) == .Some(m.picked[1]) || m.song.neighbour(m.picked[1], true) == .Some(m.picked[0])
+}
+
+/// Whether the two selected clips blend into each other.
+pub fn Model.blends_picked(m: Model) -> bool {
+    m.touch_picked() && m.song.crossfades().view_of().any({ x => m.is_picked(x.left) && m.is_picked(x.right) })
 }
 
 /// What is under a point of the ruler.
 pub fn Model.grab_ruler(m: Model, x: f64, y: f64) -> Grab {
     let p = m.song.project()
-    if y - RULER_Y >= LOOP_H { return .Ruler }
+    if y - RULER_Y >= LOOP_H { return if m.part_under(x) is .Some(id) { .Part { id } } else { .Ruler } }
     let from = m.x_of(p.loop_start) + TIMELINE_X
     let to = m.x_of(p.loop_end) + TIMELINE_X
     if x < from - EDGE_PX || x > to + EDGE_PX { return .Ruler }
@@ -77,7 +123,7 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
     match t.phase {
         .Down => press(mut m, area, t)
         .Move => drag_to(mut m, t)
-        .Up => release(mut m, t)
+        .Up => { release(mut m, t); m.let_go() }
         .Cancel => m.cancel_drag()
     }
 }
@@ -90,35 +136,64 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Ruler => m.grab_ruler(t.x, t.y)
         .Detail => m.grab_detail(t.x, t.y)
         .File { sample } => .File { sample }
-        .Head { id } => .Head { id }
+        .Builtin { index } => .Builtin { index }
+        .Head { id } => m.grab_head(id, t.y)
+        .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
+        .Strip { id } => .Strip { id }
+        .Fader { knob } => .Fader { knob }
+        .Device { id } => .Device { id }
+        .Setting { id, index, strip } => .Setting { id, index, strip }
+        .Curve => m.grab_band(t.x, t.y)
     }
     if t.clicks == 2 {
-        if grab is .Head { id } { m.start_edit(.Track { id }); return }
+        if grab is .Head { id } {
+            // Unlike the FX button, a second double click leaves the panel open.
+            if m.dock is .Some(d) && d.track == id { return }
+            m.show_effects(id)
+            return
+        }
+        if grab is .Strip { id } { m.start_edit(.Track { id }); return }
+        if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
+        if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
+        if grab is .Part { id } { m.start_edit(.Part { id }); return }
+        if grab is .Ruler && m.loop_part(m.beat_at(t.x)) { return }
         if area is .Map { m.fit(); return }
+        if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
+        if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .File { sample } { m.add_file(sample); return }
-        if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
+        if grab is .Builtin { index } { m.add_builtin(index); return }
+        if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
+    }
+    if m.taking() && grab is .Tempo | .LoopBar | .LoopEnd { .. } {
+        m.notice = stop_first(if grab is .Tempo { "change the tempo" } else { "change the loop" })
+        return
     }
     if grab is .MapBox { m.jump_map(t.x) }
+    if grab.clip().is_some() { m.preview.clip = 0 }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
-        clips: m.song.project().clips.clone(), picked: m.picked.clone()
+        repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
+        at: t, entered: !(grab is .File { .. } | .Builtin { .. })
+        clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
     })
     m.song.begin()
+    m.grasp(grab)
     match grab {
-        .Header { clip } => pick_clip(mut m, clip, t.shift, was_picked)
+        .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Head { id } => {
+        .Head { id } | .Strip { id } => {
             m.picked.clear()
             m.range = .None
             m.track = .Some(id)
             m.on_track = true
         }
-        .Knob { .. } => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } => drag_to(mut m, t)
+        .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
 }
@@ -136,15 +211,19 @@ priv fn pick_clip(mut m: Model, clip: u32, add: bool, was_picked: bool) {
 priv fn drag_to(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
+    d.at = t
+    d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. }) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. }) {
         m.drag = .Some(move d)
         return
     }
     d.moved = true
+    if reached && d.grab is .Header { .. } | .Cell { .. } { m.carry_over() }
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
-    m.follow_paused = true
+    if !m.is_writing() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
 }
@@ -153,21 +232,29 @@ priv fn drag_to(mut m: Model, t: Touch) {
 priv fn apply(mut m: Model, d: Drag, t: Touch) {
     let by = m.beat_at(t.x) - d.beat
     match d.grab {
-        .Header { clip } => move_clips(mut m, d, clip, t)
+        .Header { clip } => if m.launch.open { m.picked = d.picked.clone() } else { move_clips(mut m, d, clip, t) }
+        .Cell { row, track } => m.drag_cell(d, row, track, t)
         .Edge { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
             let edge = if right { c.end(d.bpm) } else { c.start }
-            let to = magnet(m, d, [clip], edge + by, 0.0, edge, t.alt)
-            let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
+            // Alt is part of the repeat shortcut, so the edge still snaps.
+            let to = magnet(m, d, [clip], edge + by, 0.0, edge, t.alt && !d.repeat)
+            if d.repeat {
+                let made = m.song.repeat_clips([clip], .Until { beat: to })
+                m.picked = if made.is_empty() { [clip] } else { made }
+            } else {
+                let _ = if right { m.song.trim_end(clip, to) } else { m.song.trim_start(clip, to) }
+            }
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds(by, d.bpm)
+            if drag_blend(mut m, c, right, session.beats_to_seconds(by, d.bpm)) { return }
+            let s = c.inside(c.start + by, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .DetailFade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds((t.x - d.x) / m.detail_zoom(c), d.bpm)
+            let s = c.inside(c.start + (t.x - d.x) / m.detail_zoom(c), d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .File { sample } => {
@@ -205,9 +292,17 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 m.song.set_loop(std.f64.min(b - session.MIN_LOOP, m.snapped(a + by, t.alt)), b)
             }
         }
+        .Part { id } => if m.song.marker(id) is .Some(x) {
+            let to = magnet(m, d, [], x.beat + by, 0.0, x.beat, t.alt)
+            let _ = m.song.move_marker(id, std.f64.min(to, session.MAX_BEATS))
+        }
         .Head { id } => {
-            let row = std.num.clamp(m.row_at(t.y), 0, m.song.project().tracks.len().to_i64() - 1)
-            if m.row_at(d.y) != row { let _ = m.song.reorder_track(id, row.to_u64()) }
+            let to = drop_row(m, id, d.row, t.y)
+            if to != d.row { let _ = m.song.reorder_track(id, to.to_u64()) }
+        }
+        .HeadEdge { id } => {
+            m.heights = d.heights.clone()
+            m.set_height(id, m.height(id) + std.f64.round(t.y - d.y))
         }
         .Knob { knob } => {
             let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
@@ -216,17 +311,98 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             })
         }
+        .Fader { knob } => {
+            let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
+            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
+            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
+            // The handle keeps its place under the pointer; a press on the rail brings it there.
+            let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
+            if held && t.y == d.y { return }
+            let to = if held { y + t.y - d.y } else { t.y }
+            let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
+            m.set_knob(knob, if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain })
+        }
+        .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
+        .Band { id, band } => m.drag_band(id, band, d, t)
+        .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
-        .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
+        .Tempo => if m.change_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
         _ => ()
+    }
+}
+
+// The row a dragged track goes to: past every track that the pointer has reached, once the dragged one would then lie
+// under the pointer.
+priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
+    let tracks = m.song.project().tracks.view_of()
+    let own = m.height(id)
+    let row = std.num.clamp(m.row_at(y), 0, tracks.len().to_i64() - 1)
+    let at = y - LANES_Y
+    while row != from {
+        let top = m.row_y(row.to_u64())
+        let bottom = top + m.height(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
+        if row > from {
+            if at >= bottom - own { break }
+            row -= 1
+        } else {
+            if at < top + own { break }
+            row += 1
+        }
+    }
+    row
+}
+
+// Pixels a second at which a drag scrolls, from how far it has left the lanes. Negative is left or up.
+priv fn pace(at: f64, from: f64, to: f64) -> f64 {
+    let out = if at < from { at - from } else { std.f64.max(0.0, at - to) }
+    if out == 0.0 { 0.0 } else { std.f64.copysign(std.f64.min(60.0 + 12.0 * std.f64.abs(out), 3000.0), out) }
+}
+
+// The left and top of the view after a drag past the edge has scrolled it for `s` seconds.
+priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
+    let .Some(d) = m.drag else { return (m.left, m.top) }
+    if !d.moved || !d.entered || m.launch.open { return (m.left, m.top) }
+    let (sideways, updown) = match d.grab {
+        .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .Cell { .. } => (true, true)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } => (true, false)
+        .Head { .. } => (false, true)
+        _ => (false, false)
+    }
+    let (left, top) = (m.left, m.top)
+    if sideways {
+        let by = pace(d.at.x, TIMELINE_X, m.w - HEADS_W) * s / m.zoom
+        // Only repeating can keep extending a short song as the pointer scrolls.
+        let end = if d.repeat { m.end() } else { d.end }
+        left = std.f64.clamp(left + by, 0.0, std.f64.max(left, end))
+    }
+    if updown {
+        let by = pace(d.at.y, LANES_Y, LANES_Y + m.lanes_h()) * s
+        top = std.f64.clamp(top + by, 0.0, std.f64.max(top, m.lowest()))
+    }
+    (left, top)
+}
+
+/// Whether a drag past the edge of the lanes is scrolling them.
+pub fn Model.drag_scrolls(m: Model) -> bool { m.drag_scrolled(0.01) != (m.left, m.top) }
+
+/// Scrolls for `s` seconds if a drag has left the lanes, and takes what is dragged along.
+pub fn Model.scroll_drag(mut m: Model, s: f64) {
+    let to = m.drag_scrolled(s)
+    if to == (m.left, m.top) { return }
+    m.left = to.0
+    m.top = to.1
+    m.stale = true
+    if m.drag is .Some(d) {
+        let at = d.at
+        drag_to(mut m, at)
     }
 }
 
 // From the press to the pointer, over every row between them.
 priv fn select_range(mut m: Model, d: Drag, t: Touch) {
-    let a = m.snapped(d.beat, t.alt)
-    let b = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(t.x), t.alt))
+    let a = m.snapped_to_part(d.beat, t.alt)
+    let b = std.f64.min(session.MAX_BEATS, m.snapped_to_part(m.beat_at(t.x), t.alt))
     let row = m.row_at(t.y)
     let tracks = m.song.project().tracks.view_of()
     let from = std.num.max(0, std.num.min(d.row, row)).to_u64()
@@ -272,7 +448,7 @@ pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
     session.snap(beat, if free || !m.snapping { 0.0 } else { m.step() })
 }
 
-// Where a dragged edge or clip of `length` lands: on the nearest grid line, or on a clip edge, the start marker or
+// Where a dragged edge or clip of `length` lands: on the nearest grid line, or on a clip edge, a part's beginning, the start marker or
 // its own old place (`home`) if one of those is closer or within reach.
 priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, free: bool) -> f64 {
     if free || !m.snapping { return std.f64.max(0.0, raw) }
@@ -281,6 +457,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     let gap = if m.step() > 0.0 { std.f64.abs(grid - raw) } else { std.f64.INFINITY }
     let reach = MAGNET_PX / m.zoom
     let places: Vec<f64> = [home, m.marker, m.marker - length]
+    if !(d.grab is .Part { .. }) { for x in m.song.project().markers { places.push(x.beat); places.push(x.beat - length) } }
     for c in d.clips {
         if ids.any({ x => x == c.id }) { continue }
         let end = c.end(d.bpm)
@@ -300,10 +477,14 @@ priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.moved {
+        if d.grab is .Device { id } { m.drop_device(id) }
         m.song.commit()
         m.prune()
         m.clamp_view()
-        if d.grab is .File { .. } { m.reveal_picked() }
+        if d.grab is .Header { clip } && m.launch.open { m.drop_clip_in_grid(clip, t.x, t.y) }
+        if d.grab is .Cell { .. } { m.reveal_picked() }
+        if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
+        if d.grab is .Builtin { index } { m.drop_builtin(d, index) }
         return
     }
     m.song.cancel()
@@ -312,8 +493,10 @@ priv fn release(mut m: Model, t: Touch) {
 
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
+        .File { sample } => m.select_file(sample, true)
+        .Builtin { index } => m.select_builtin(index)
         .Header { clip } => {
-            if d.was_picked && d.shift {
+            if d.was_picked && (d.shift || d.copy) {
                 m.picked.retain { x => x != clip }
             } else if d.was_picked {
                 m.picked = [clip]
@@ -322,8 +505,13 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Body { clip: _ } => place_marker(mut m, d, t)
         .Lane => place_marker(mut m, d, t)
         .Ruler => seek(mut m, d, t)
+        .Part { id } => m.go_to_part(id)
         .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
+        .Fold { id } => m.fold(id, t.alt)
+        // An open panel follows the track that is clicked.
+        .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+        .Device { id } => m.pick_device(id)
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -337,10 +525,15 @@ priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
     if m.track_at(d.y) is .Some(id) { m.track = .Some(id) }
 }
 
-priv fn seek(mut m: Model, d: Drag, t: Touch) {
-    m.marker = std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))
+priv fn seek(mut m: Model, d: Drag, t: Touch) { m.mark(std.f64.min(session.MAX_BEATS, m.snapped(d.beat, t.alt))) }
+
+/// Puts the start marker at a beat, and during playback the playhead too.
+pub fn Model.mark(mut m: Model, beat: f64) {
+    if m.taking() { m.notice = stop_first("move the playhead"); return }
+    m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
+        m.end_capture()
         m.place(at, true)
         m.ask(3, at)
     }
@@ -351,17 +544,33 @@ pub fn Model.cancel_drag(mut m: Model) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     m.song.cancel()
+    m.drop_moves()
     m.picked = d.picked
+    m.heights = d.heights
+    if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
     if d.grab is .Lane | .Body { .. } { m.range = .None }
     m.prune()
+    m.clamp_view()
 }
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
+    if m.control_of(knob) is .Some(of) && (m.write_value(of, value) || m.refuse_led(of)) { return }
     let _ = match knob {
+        .Preview => {
+            m.preview.gain = value
+            m.ask(22, value)
+            true
+        }
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
+        .Send { track, to } => {
+            let sent = m.song.set_send(track, to, value)
+            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            sent
+        }
+        .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }
 
@@ -369,10 +578,14 @@ priv fn reset_value(knob: Knob) -> f64 { if knob is .Pan { .. } { 0.0 } else { 1
 
 /// A slider's value.
 pub fn Model.knob(m: Model, knob: Knob) -> f64 {
+    if m.control_of(knob) is .Some(of) && m.led(of) is .Some(value) { return value }
     match knob {
+        .Preview => m.preview.gain
         .Master => m.song.project().master_gain
         .Volume { id } => if m.song.track(id) is .Some(t) { t.gain } else { 1.0 }
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
+        .Send { track, to } => m.send(track, to) ?? 0.0
+        .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
     }
 }
 

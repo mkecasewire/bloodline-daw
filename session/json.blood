@@ -1,10 +1,13 @@
 /// Saving and loading.
 namespace session
 
-priv const VERSION: u64 = 1
+// Rises with every new stored field, because decoding skips unknown ones without a word.
+priv const VERSION: u64 = 15
+/// Largest project file, in bytes.
+pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
 priv const SLACK_S: f64 = 0.000001
-// Saved track, clip and sample ids stay below this; a saved `next_id` above it is reset on load.
+// Saved track, clip, send, device and sample ids stay below this; a saved `next_id` above it is reset on load.
 priv const ID_CAP: u32 = 1073741824
 
 /// Why a project could not be loaded, in words for the user.
@@ -29,6 +32,18 @@ priv struct SavedSample {
 @derive(std.Json)
 priv struct Saved {
     version: u64
+    // Early, so that `read_notes` finds them without reading the rest.
+    notes: Vec<SavedList>
+    // The same goes for `read_stretches`.
+    renders: Vec<Stretch>
+    project: Project
+    samples: Vec<SavedSample>
+}
+
+// `Saved` without the notes and renders, which are read on their own: with them, Blood 0.0.24 decodes every clip a quarter slower.
+@derive(std.Json)
+priv struct Opened {
+    version: u64
     project: Project
     samples: Vec<SavedSample>
 }
@@ -39,35 +54,81 @@ pub fn Session.save(s: Session) -> str {
         id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
-    std.json.encode(Saved { version: VERSION, project: s.p.clone(), samples })
+    let renders = [x for x in s.stretches if x.frames > 0]
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: s.p.clone(), samples })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
+/// Refused during a take.
 pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
+    check(s.take.is_none(), "stop recording first")?
+    // Before decoding, which allocates everything the file asks for.
+    check(json.len() <= MAX_FILE, "the project file is too large")?
     // The version comes first, so a newer file gets that answer rather than a complaint about its fields.
     let version = read_version(json) catch { std.json.Bad { .. } => fail LoadError { reason: "not a Bloodline project" } }
-    check(version == VERSION, "made by a different version of Bloodline")?
-    let f = std.json.decode_bytes<Saved>(json) catch {
+    check(version >= 1 && version <= VERSION, "made by a different version of Bloodline")?
+    let f = std.json.decode_bytes<Opened>(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
+    if version < 9 { add_key_settings(mut f.project) }
     let samples = load_samples(f.samples)?
-    check_project(f.project, samples)?
+    let lists = load_lists(read_notes(json) catch {
+        std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
+    })?
+    let stretches = read_stretches(json) catch {
+        std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
+    }
+    check_stretches(stretches, samples)?
+    let ids = [x.id for x in samples]
+    for x in lists { ids.push(x.id) }
+    for x in stretches { ids.push(x.id) }
+    check(unique(move ids), "two samples or lists of notes share an id")?
+    check_project(f.project, samples, lists)?
     let next = s.next_sample
     for x in samples { next = std.num.max(next, x.id + 1) }
+    for x in lists { next = std.num.max(next, x.id + 1) }
+    for x in stretches { next = std.num.max(next, x.id + 1) }
     let project = f.project.clone()
+    fit_crossfades(samples, mut project)
     if project.next_id > ID_CAP {
         let next_id: u32 = 1
-        for t in project.tracks { next_id = std.num.max(next_id, t.id + 1) }
+        for t in project.tracks {
+            next_id = std.num.max(next_id, t.id + 1)
+            for x in t.sends { next_id = std.num.max(next_id, x.id + 1) }
+        }
+        for d in all_devices(project) { next_id = std.num.max(next_id, d.id + 1) }
         for c in project.clips { next_id = std.num.max(next_id, c.id + 1) }
+        for r in project.rows { next_id = std.num.max(next_id, r.id + 1) }
+        for x in project.markers { next_id = std.num.max(next_id, x.id + 1) }
+        for c in project.cells { if c.clip is .Some(x) { next_id = std.num.max(next_id, x.id + 1) } }
         project.next_id = next_id
     }
     s.samples = samples
+    s.lists = lists
     s.next_sample = next
     replace_project(mut s, move project)
+    s.stretches = stretches
+    sweep_stretches(mut s)
+}
+
+// Compressors had seven settings before they could follow a key.
+priv fn add_key_settings(mut p: Project) {
+    for t in mut p.tracks { for d in mut t.effects { extend_compressor(mut d) } }
+    for d in mut p.main_effects { extend_compressor(mut d) }
+}
+
+priv fn extend_compressor(mut d: Device) {
+    if d.kind != catalog.COMPRESSOR || d.params.len() != 7 { return }
+    for x in catalog.params(d.kind)[7..] { d.params.push(x.default) }
 }
 
 priv fn read_version(json: [u8]) -> u64 fails { std.json.Bad } {
     std.json.Cursor.new(json).field("version")?.as_u64()?
+}
+
+// None in projects saved before there were note clips.
+priv fn read_notes(json: [u8]) -> Vec<SavedList> fails { std.json.Bad } {
+    if std.json.Cursor.new(json).opt_field("notes")? is .Some(c) { c.decode<Vec<SavedList>>()? } else { [] }
 }
 
 priv fn check(ok: bool, reason: str) fails { LoadError } {
@@ -76,12 +137,15 @@ priv fn check(ok: bool, reason: str) fails { LoadError } {
 
 priv fn valid_name(name: str) -> bool { !name.is_empty() && name.len() <= MAX_NAME }
 
-// `next_id` stays in the lower half of `u32`; saved track, clip and sample ids stay below `ID_CAP`.
+// `next_id` stays in the lower half of `u32`; saved track, clip, send, device and sample ids stay below `ID_CAP`.
 priv fn valid_id(id: u32) -> bool { id >= 1 && id <= 2147483647 }
 
 priv fn valid_item_id(id: u32) -> bool { id >= 1 && id < ID_CAP }
 
 priv fn unique(move ids: Vec<u32>) -> bool {
+    // Mostly they are in order already, and sorting thousands takes a good part of the time to load.
+    let rising = for i in 1..ids.len() { if ids[i] <= ids[i - 1] { break false } } else { true }
+    if rising { return true }
     ids.sort()
     for i in 1..ids.len() {
         if ids[i] == ids[i - 1] { return false }
@@ -91,7 +155,6 @@ priv fn unique(move ids: Vec<u32>) -> bool {
 
 priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError } {
     check(saved.len() <= MAX_SAMPLES, "too many samples")?
-    check(unique([x.id for x in saved]), "two samples share an id")?
     let samples: Vec<Sample> = []
     for x in saved {
         check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
@@ -116,7 +179,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
 }
 
 // NaN fails every `within`.
-priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
+priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails { LoadError } {
     check(valid_name(p.name), "invalid project name")?
     check(within(p.bpm, MIN_BPM, MAX_BPM), "invalid tempo")?
     check(p.beats_per_bar >= 1 && p.beats_per_bar <= MAX_BEATS_PER_BAR, "invalid beats per bar")?
@@ -125,22 +188,65 @@ priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
     check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
     check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
     check(p.clips.len() <= MAX_CLIPS, "too many clips")?
+    check(send_count(p) <= MAX_SENDS, "too many sends")?
+    check(device_count(p) <= MAX_DEVICES, "too many effects and instruments")?
+    check(motion_count(p) <= MAX_MOTIONS, "too many moving settings")?
     let ids = [t.id for t in p.tracks]
     for c in p.clips { ids.push(c.id) }
+    for t in p.tracks { for x in t.sends { ids.push(x.id) } }
+    for d in all_devices(p) { ids.push(d.id) }
+    for r in p.rows { ids.push(r.id) }
+    for x in p.markers { ids.push(x.id) }
+    for c in p.cells { if c.clip is .Some(x) { ids.push(x.id) } }
     for id in ids { check(valid_item_id(id) && id < p.next_id, "invalid id")? }
     check(valid_id(p.next_id), "invalid id")?
-    check(unique(move ids), "two tracks or clips share an id")?
-    for t in p.tracks {
+    check(unique(move ids), "two tracks, clips, sends or devices share an id")?
+    for i in 0..p.tracks.len() {
+        let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
         check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid track")?
+        check(t.kind <= RETURN, "invalid track")?
+        check(t.kind != RETURN || (t.group == 0 && t.sends.is_empty() && !t.solo), "invalid return")?
+        if t.group != 0 {
+            let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }
+            check(g < i && p.tracks[g].kind == GROUP, "invalid group")?
+        }
+        for x in t.sends { check(kind_of(p, x.to) == .Some(RETURN) && within(x.gain, 0.0, MAX_GAIN), "invalid send")? }
+        check(unique([x.to for x in t.sends]), "invalid send")?
+        if t.instrument is .Some(d) {
+            check(t.kind == TRACK, "an instrument is on a group or return")?
+            check_kind(d, catalog.is_instrument(d.kind), "unknown instrument")?
+            check_device(d, samples)?
+        }
+        check_effects(t.effects, samples)?
+        if t.frozen is .Some(f) {
+            check(t.kind == TRACK && within(f.bpm, MIN_BPM, MAX_BPM) && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
+            let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
+            check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
+        }
     }
+    check_effects(p.main_effects, samples)?
+    for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    check(keys_fit(p), "a track follows itself")?
+    check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
-        check(track_index(p, c.track).is_some(), "a clip is on a missing track")?
-        let .Some(k) = sample_index(samples, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
-        let length = samples[k].seconds() + SLACK_S
+        let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
+        check(kind == TRACK, "a clip is on a group or return")?
+        let .Some(most) = source_length(samples, lists, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
+        let length = most + SLACK_S
+        if sample_index(samples, c.sample).is_some() {
+            check(c.tempo == 0.0 || (within(c.tempo, MIN_BPM, MAX_BPM) && within(c.speed(p.bpm), MIN_SPEED, MAX_SPEED)), "invalid clip tempo")?
+            check(within(c.pitch, -MAX_PITCH, MAX_PITCH), "invalid clip pitch")?
+        } else { check(c.tempo == NOTE_TEMPO && c.pitch == 0.0, "invalid clip tempo")? }
         check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
         check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S - SLACK_S, length - c.offset), "invalid clip length")?
+        check(takes_fit(c, most), "invalid takes")?
         check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
+        check(within(c.cross_in, 0.0, MAX_BEATS) && within(c.cross_out, 0.0, MAX_BEATS), "invalid crossfade")?
         check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
     }
+    check(notes_fit(lists, p), "too many notes")?
+    check_automation(p)?
+    check_grid(p, samples, lists)?
+    check_markers(p)?
 }

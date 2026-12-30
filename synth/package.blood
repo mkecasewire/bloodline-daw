@@ -3,5 +3,9 @@ Package {
     name: "synth"
     // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
     caps: [.Fs]
-    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    deps: [
+        Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] },
+        Dep { name: "organ", caps: [.Fs] },
+        Dep { name: "audio", source: .Blood, caps: [.Fs] },
+    ]
 }
