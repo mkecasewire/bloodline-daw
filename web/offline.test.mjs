@@ -20,6 +20,76 @@ function site(t) {
   return root
 }
 
+/** Runs a worker's source against stand-in browser storage. `send` settles as the browser's event would. */
+async function run(t, source, caches) {
+  const handlers = {}
+  const calls = []
+  const worker = {
+    registration: { scope },
+    addEventListener: (type, handler) => { handlers[type] = handler },
+    skipWaiting: async () => { calls.push('skipWaiting') },
+    clients: { claim: async () => { calls.push('claim') } },
+  }
+  for (const [key, value] of Object.entries({ self: worker, caches })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key])
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  }
+  await import('data:text/javascript,' + encodeURIComponent(source))
+  function send(type, event = {}) {
+    let result
+    const keep = (promise) => { result = promise }
+    handlers[type]({ ...event, waitUntil: keep, respondWith: keep })
+    return result
+  }
+  return { handlers, calls, send }
+}
+
+const published = (files) => `const build = ${JSON.stringify({ version: 'a'.repeat(64), files })}
+${readFileSync(new URL('./sw.js', import.meta.url), 'utf8')}`
+
+test('a host that redirects index.html still gets a page the browser accepts, cached or not', async (t) => {
+  const redirected = () => Object.defineProperty(
+    new Response('page', { headers: { 'content-type': 'text/html' } }), 'redirected', { value: true })
+  let cached
+  const { send } = await run(t, published({ 'index.html': '' }), { match: async () => cached })
+  t.mock.method(globalThis, 'fetch', async () => redirected())
+  for (cached of [redirected(), undefined]) {
+    const response = await send('fetch', { request: { url: scope, method: 'GET', mode: 'navigate' } })
+    assert.equal(response.redirected, false)
+    assert.equal(response.headers.get('content-type'), 'text/html')
+    assert.equal(await response.text(), 'page')
+  }
+})
+
+test('an interrupted download removes its own cache but never one that was already in use', async (t) => {
+  const name = cachePrefix(scope) + 'a'.repeat(64)
+  const names = new Set()
+  const { send } = await run(t, published({ 'engine.wasm': '' }), {
+    has: async (key) => names.has(key),
+    open: async (key) => {
+      names.add(key)
+      return { addAll: async () => { throw Error('Interrupted') } }
+    },
+    delete: async (key) => names.delete(key),
+  })
+  await assert.rejects(send('install'), /Interrupted/)
+  assert.deepEqual([...names], [])
+  names.add(name)
+  await assert.rejects(send('install'), /Interrupted/)
+  assert.deepEqual([...names], [name])
+})
+
+test('copies in different folders are different installed apps', () => {
+  const manifest = JSON.parse(readFileSync(new URL('./manifest.webmanifest', import.meta.url), 'utf8'))
+  // Browsers resolve `id` against the origin, and use the start URL when it is absent.
+  const identity = (folder) => {
+    const start = new URL(manifest.start_url, folder)
+    return manifest.id === undefined ? start.href : new URL(manifest.id, start.origin).href
+  }
+  assert.notEqual(identity('https://example.org/'), identity(scope))
+})
+
 test('the worker covers only shipped files and changes when any of their contents change', (t) => {
   const root = site(t)
   const files = ['index.html', 'main.js', 'icons/one #.png', 'engine.wasm', 'app.wasm']
@@ -104,7 +174,7 @@ test('service workers are optional even when the browser denies access', async (
   }
 })
 
-test('the development server serves the manifest and icon but no caching code', async (t) => {
+test('the development server serves the manifest and icon, and a worker that removes the real one', async (t) => {
   const root = site(t)
   const dist = join(root, 'dist')
   for (const name of ['sw.js', 'manifest.webmanifest', 'icon.png']) writeFileSync(join(dist, name), name)
@@ -112,7 +182,18 @@ test('the development server serves the manifest and icon but no caching code', 
   t.after(() => server.close())
   await once(server, 'listening')
   const get = (name) => fetch('http://127.0.0.1:' + server.address().port + '/' + name)
-  assert.equal(await (await get('sw.js')).text(), '')
+  const own = cachePrefix(scope) + 'a'.repeat(64)
+  const names = new Set([own, cachePrefix(scope + 'nested/') + 'a'.repeat(64), 'another-app'])
+  const { handlers, calls, send } = await run(t, await (await get('sw.js')).text(), {
+    keys: async () => [...names],
+    delete: async (key) => names.delete(key),
+  })
+  assert.deepEqual(Object.keys(handlers).sort(), ['activate', 'install'])
+  await send('install')
+  await send('activate')
+  assert.deepEqual(calls, ['skipWaiting', 'claim'])
+  assert.equal(names.has(own), false)
+  assert.equal(names.size, 2)
   assert.equal((await get('manifest.webmanifest')).headers.get('Content-Type'), 'application/manifest+json')
   assert.equal((await get('icon.png')).headers.get('Content-Type'), 'image/png')
 })

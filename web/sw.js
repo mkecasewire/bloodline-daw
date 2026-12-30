@@ -30,12 +30,14 @@ function start({ version, files }) {
   const name = cachePrefix(scope) + version
   // addAll commits as one operation. The integrity check also rejects a server mid-deployment.
   async function install() {
+    // Rolling back installs the active version again. Its cache is in use, so a failure must not delete it.
+    const inUse = await caches.has(name)
     const cache = await caches.open(name)
     try {
       await cache.addAll(Object.entries(files).map(([file, integrity]) =>
         new Request(scope + file, { integrity, cache: 'no-store' })))
     } catch (error) {
-      await caches.delete(name)
+      if (!inUse) await caches.delete(name)
       throw error
     }
   }
@@ -62,7 +64,9 @@ function start({ version, files }) {
     const url = scope + file
     const cached = await caches.match(url, { cacheName: name }).catch(() => null)
     // Even if storage disappears, accept only bytes from this version.
-    return cached ?? fetch(url, { integrity: files[file], cache: 'no-store' })
+    const response = cached ?? await fetch(url, { integrity: files[file], cache: 'no-store' })
+    // Some hosts redirect index.html to the folder, and browsers refuse a redirected answer to a navigation.
+    return response.redirected ? new Response(response.body, response) : response
   }
 
   self.addEventListener('install', (event) => event.waitUntil(install()))

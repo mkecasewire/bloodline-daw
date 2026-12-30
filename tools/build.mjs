@@ -2,8 +2,8 @@
 // Usage: node tools/build.mjs [engine|app]
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, join, relative, sep } from 'node:path'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const PACKAGES = ['engine', 'app']
@@ -33,15 +33,13 @@ export function collectSite(folder) {
   const web = join(folder, 'web')
   const dist = join(folder, 'dist')
   const paths = PACKAGES.map((name) => name + '.wasm')
-  cpSync(web, dist, {
-    recursive: true,
-    filter(path) {
-      const file = relative(web, path).split(sep).join('/')
-      if (file === 'sw.js' || file.endsWith('.test.mjs') || file === 'package.json') return false
-      if (statSync(path).isFile()) paths.push(file)
-      return true
-    },
-  })
+  for (const path of readdirSync(web, { recursive: true })) {
+    const file = path.split(sep).join('/')
+    if (file === 'sw.js' || file.endsWith('.test.mjs') || file === 'package.json') continue
+    if (!statSync(join(web, path)).isFile()) continue
+    cpSync(join(web, path), join(dist, path))
+    paths.push(file)
+  }
 
   // A clean, single-package build cannot be installed as a complete app.
   if (!paths.every((file) => existsSync(join(dist, file)))) return

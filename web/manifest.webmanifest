@@ -2,7 +2,6 @@
   "name": "Bloodline",
   "short_name": "Bloodline",
   "description": "Record, arrange and mix music in your browser.",
-  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
