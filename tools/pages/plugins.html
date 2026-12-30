@@ -167,7 +167,7 @@ async function list() {
     return option
   }))
   $('plugins').value = chosen
-  $('failed').textContent = failed.length ? `Could not be opened: ${failed.join(', ')}` : ''
+  $('failed').textContent = failed.length ? `Could not be opened: ${failed.map(({ file, why }) => `${file} (${why})`).join(', ')}` : ''
   say(scanning ? 'Connected. Still looking for plugins…' : `Connected. ${plugins.length} plugins found.`)
 }
 

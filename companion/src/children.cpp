@@ -183,24 +183,30 @@ static std::string write_plugins (const std::vector<Found>& plugins) {
 	return text;
 }
 
-/** Opens a file in its own process. False if that fails, crashes or takes too long. */
-static bool look_inside (const std::wstring& path, std::vector<Found>& plugins) {
+/** Opens a file in its own process. Returns why that failed, or nothing. */
+static std::string look_inside (const std::wstring& path, std::vector<Found>& plugins) {
 	Pipe pipe;
 	HANDLE process = start_child (L"scan \"" + path + L"\"", pipe);
-	if (!process) return false;
-	std::string text;
-	bool answered = false;
+	if (!process) return "Windows could not start a process for it";
+	std::string text, why = "It crashed";
 	std::thread reader ([&] {
 		Pipe::Type type;
 		Bytes data;
-		if (pipe.receive (type, data) && type == Pipe::TEXT) { text.assign (data.begin (), data.end ()); answered = true; }
+		if (!pipe.receive (type, data)) return;
+		text.assign (data.begin (), data.end ());
+		why = type == Pipe::TEXT ? "" : text;
 	});
-	if (WaitForSingleObject (process, 30000) != WAIT_OBJECT_0) TerminateProcess (process, 1);
+	bool late = WaitForSingleObject (process, 30000) != WAIT_OBJECT_0;
+	if (late) TerminateProcess (process, 1);
 	reader.join ();
+	DWORD code = 0;
+	GetExitCodeProcess (process, &code);
 	CloseHandle (process);
 	pipe.close ();
-	if (answered) plugins = read_plugins (text, path);
-	return answered;
+	if (why.empty ()) plugins = read_plugins (text, path);
+	else if (late) why = "It did not answer within 30 seconds";
+	else if (text.empty ()) why += " (code " + std::to_string (code) + ")";
+	return why;
 }
 
 void Scanner::start (std::wstring folder, std::function<void ()> on_done) {
@@ -223,9 +229,9 @@ void Scanner::run (bool failed) {
 		std::replace (path.begin (), path.end (), L'/', L'\\');
 		auto changed = changed_at (path);
 		auto known = std::find_if (before.begin (), before.end (), [&] (const File& f) { return f.path == path && f.changed == changed; });
-		if (known != before.end () && !(failed && known->failed)) { now.push_back (*known); continue; }
-		File file {path, changed, false, {}};
-		file.failed = !look_inside (path, file.plugins);
+		if (known != before.end () && !(failed && !known->why.empty ())) { now.push_back (*known); continue; }
+		File file {path, changed, "", {}};
+		file.why = look_inside (path, file.plugins);
 		now.push_back (std::move (file));
 		// Pages can use what is known so far, and a restart does not begin again.
 		std::lock_guard<std::mutex> guard (lock);
@@ -239,7 +245,7 @@ void Scanner::run (bool failed) {
 	save ();
 }
 
-// A block for each file: its path, when it changed and whether it failed, then its plugins, then an empty line.
+// A block for each file: its path, when it changed, and "ok" or why it failed. Then its plugins, then an empty line.
 void Scanner::load () {
 	FILE* from = _wfopen (cache.c_str (), L"rb");
 	if (!from) return;
@@ -253,7 +259,7 @@ void Scanner::load () {
 		auto first = block.find ('\n');
 		auto head = split (block.substr (0, first), '\t');
 		if (head.size () != 3) continue;
-		File file {widen (head[0]), strtoull (head[1].c_str (), nullptr, 10), head[2] == "1", {}};
+		File file {widen (head[0]), strtoull (head[1].c_str (), nullptr, 10), head[2] == "ok" ? "" : head[2], {}};
 		file.plugins = read_plugins (block.substr (first + 1), file.path);
 		files.push_back (std::move (file));
 	}
@@ -262,7 +268,7 @@ void Scanner::save () {
 	FILE* to = _wfopen (cache.c_str (), L"wb");
 	if (!to) return;
 	for (auto& f : files) {
-		auto text = narrow (f.path) + "\t" + std::to_string (f.changed) + "\t" + (f.failed ? "1" : "0") + "\n" + write_plugins (f.plugins) + "\n";
+		auto text = narrow (f.path) + "\t" + std::to_string (f.changed) + "\t" + (f.why.empty () ? "ok" : f.why) + "\n" + write_plugins (f.plugins) + "\n";
 		fwrite (text.data (), 1, text.size (), to);
 	}
 	fclose (to);
@@ -272,7 +278,8 @@ std::string Scanner::list () {
 	std::string plugins, failed;
 	std::lock_guard<std::mutex> guard (lock);
 	for (auto& file : files) {
-		if (file.failed) failed += (failed.empty () ? "" : ",") + quoted (narrow (file.path.substr (file.path.find_last_of (L'\\') + 1)));
+		if (!file.why.empty ())
+			failed += (failed.empty () ? "" : ",") + ("{\"file\":" + quoted (narrow (file.path.substr (file.path.find_last_of (L'\\') + 1)))) + ",\"why\":" + quoted (file.why) + "}";
 		for (auto& p : file.plugins)
 			plugins += (plugins.empty () ? "" : ",") + ("{\"id\":" + quoted (p.id)) + ",\"name\":" + quoted (p.name) + ",\"vendor\":" + quoted (p.vendor) +
 				",\"version\":" + quoted (p.version) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");

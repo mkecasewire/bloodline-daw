@@ -493,14 +493,19 @@ int run_scan (Pipe& pipe, const std::wstring& path) {
 	OleInitialize (nullptr);
 	std::string why, text;
 	auto module = VST3::Hosting::Module::create (narrow (path), why);
-	if (!module) return 1;
-	static Host host;
-	auto factory = module->getFactory ();
-	factory.setHostContext (&host);
 	auto clean = [] (std::string part) {
 		for (auto& c : part) if (static_cast<unsigned char> (c) < 32) c = ' ';
 		return part.empty () ? std::string (" ") : part;
 	};
+	if (!module) {
+		// Pages never learn where files are.
+		text = clean (why.substr (0, why.find (" for path ")));
+		pipe.send (Pipe::REFUSED, text.data (), text.size ());
+		return 1;
+	}
+	static Host host;
+	auto factory = module->getFactory ();
+	factory.setHostContext (&host);
 	for (auto& c : factory.classInfos ()) {
 		if (c.category () != kVstAudioEffectClass) continue;
 		bool instrument = false;

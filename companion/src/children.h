@@ -51,7 +51,8 @@ public:
 	bool busy () const { return scanning; }
 
 private:
-	struct File { std::wstring path; uint64_t changed; bool failed; std::vector<Found> plugins; };
+	/** `why` is empty if the file could be opened. */
+	struct File { std::wstring path; uint64_t changed; std::string why; std::vector<Found> plugins; };
 	std::mutex lock;
 	std::vector<File> files;
 	std::wstring cache;

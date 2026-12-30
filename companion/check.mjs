@@ -79,7 +79,9 @@ const list = await until(async () => {
   const now = await companion.list()
   return !now.scanning && now
 })
-console.log(`    ${list.plugins.length} plugins, failed: ${list.failed.join(', ') || 'none'}`)
+console.log(`    ${list.plugins.length} plugins, failed: ${JSON.stringify(list.failed)}`)
+// Files that are not plugins, or crash when opened, may lie next to the program.
+for (const { file, why } of list.failed) assert.ok(file.endsWith('.vst3') && why.length > 5)
 const found = list.plugins.find((p) => p.name === wanted)
 assert.ok(found, `${wanted} is not among ${list.plugins.map((p) => p.name).join(', ')}`)
 await assert.rejects(companion.open('C:\\Windows\\evil.vst3', 48000), /not on this computer/)
