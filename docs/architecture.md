@@ -563,6 +563,9 @@ the last key that was let go.
   instrument ends them.
 - Exports use an engine of their own, so they never hold a live note.
 
+When the speakers play a sound is asked only from `web/output-time.js`, never from `outputLatency` or
+`getOutputTimestamp` of the AudioContext: Firefox on Linux can freeze the page for good on that question while sound plays.
+
 `web/live-play.js` joins `web/note-input.js` to that. It is made before the UI host, so a key that is a note never becomes a
 shortcut. The app names the track after each step (`app_live_track`), and a change ends the notes that are held. Every note
 passes `onNote` once, with its track and its time on the audio clock. The sustain pedal holds notes there.
@@ -1039,8 +1042,9 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
 
 `app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.
 
-- Blood puts an invisible button on the page for each control. `name_clips` adds one for every clip in view, at most 200,
-  whose name says what and where it is. Tab stops only at the selected one, and the arrow keys go to the others.
+- Blood puts an invisible button on the page for each control. `name_clips` adds one for each clip in view, at most
+  64 beside the selected ones, because each costs time in every frame. Its name says what and where it is. Tab stops only at the
+  selected one, and the arrow keys go to the others.
 - Use `describe_slider` for anything with a value and `letter_button` where the text is a single letter. Its value starts
   with U+0001, which the host turns into the role.
 - `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
