@@ -290,6 +290,7 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
+bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
 bl_hear(h, track: u32) -> bool                   sends the input through a track, 0 for nowhere, as at first
@@ -372,6 +373,19 @@ either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Exis
 sample positions continue. Written attacks ignore the offset. When the hand and the song hold one pitched key,
 the latest attack sets the origin until either holder lets go. The remaining holder then controls that voice.
 Drum hits keep their origin for their lifetime. Wheel state is transient and does not enter the plan or project.
+
+A VST3 instrument plays through the companion instead, together with the plugins behind it on its track:
+
+- `web/companion-worker.js` holds the connection to the companion, so a busy page never delays a note. The first key
+  gives the worklet a port to that worker (`audio.play`), and later keys go straight to the worklet.
+- `web/played-stream.js` asks for one block in each block and plays it a few blocks later. A late answer leaves a short
+  gap and makes the delay one block longer; the next silence takes that back.
+- `bl_played` adds that sound to the track where the instrument would be, before the effects of the engine, level, pan and
+  sends. A plugin on a group, a return or Main is not heard with it: its stand-in would hide what is played, so all is mixed live until
+  playback starts again.
+- After a second of silence, ten seconds after the last key at most, the stream ends and the plugin goes back to
+  processing ahead of playback.
+- The wheels do not reach VST3 instruments yet.
 
 ### Hearing the input
 
@@ -1048,7 +1062,7 @@ app](design/companion.md) and gives the engine the result as a sample.
 The plan of an instrument holds the notes of its track, which the engine ignores for want of an instrument, and its audio
 clips. The page sends the notes along as key presses with silence for audio, and adds the clips to what comes back. After a
 jump the instrument lets go of its keys and presses those that are down there. Any change of notes starts processing again
-from the playhead. Playing by hand needs an instrument of the engine: one in the companion would answer too late.
+from the playhead. Keys played by hand take the way under "Playing by hand".
 
 The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
 comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in
