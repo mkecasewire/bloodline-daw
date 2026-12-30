@@ -162,6 +162,7 @@ priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     let (song, report) = live_song(x.name, x.set, ids, m.vst, x.conversions)
+    for t in mut song.tracks { if t.instrument is .Some(d) { t.instrument = .Some(even_zones(d, [id for id in ids if m.song.sample(id) is .Some(s) && s.channels == 1])) } }
     if !m.song.arrange(move song) { return false }
     x.report = report
     m.song.start_over(ids)

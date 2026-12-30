@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
   muted, and what to do. Plug in headphones and the sound starts. Read more in [Sound](sound.md).
 - **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.
