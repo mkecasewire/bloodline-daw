@@ -135,6 +135,25 @@ pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
     s.model.stale = true
 }
 
+/// Lists the output devices for the preferences: state 0 cannot be chosen, 1 names hidden, 2 listed; `chosen` counts
+/// from 1; one name on each line. False changes nothing.
+@export("app_outputs")
+pub fn app_outputs(handle: u64, state: u32, chosen: u32, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    s.model.set_outputs(state, chosen, text)
+}
+
+/// Tells the preferences about storage in bytes, negative if unknown. `kept`: 0 may be cleared, 1 kept, 2 the browser
+/// refused to keep it, 3 unknown. False changes nothing.
+@export("app_storage")
+pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_storage(used, room, kept)
+}
+
 /// Shows a message in the status bar until the next action; an empty one clears it.
 @export("app_notice")
 pub fn app_notice(handle: u64, text: [u8]) {

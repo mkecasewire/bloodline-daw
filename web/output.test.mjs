@@ -75,6 +75,13 @@ test('an unplugged device falls back once with a message, and comes back by itse
   assert.equal(r.last().chosen, 2)
 })
 
+test('a device with a new id is found by its name', async () => {
+  const r = rig({ saved: { id: 'old', name: 'Headphones' } })
+  await r.output.refresh()
+  assert.equal(r.context.sinkId, 'h')
+  assert.equal(r.reports.length, 0)
+})
+
 test('a device that refuses keeps the old choice', async () => {
   const r = rig()
   await r.output.refresh()

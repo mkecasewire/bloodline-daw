@@ -12,6 +12,9 @@ If you see **Not saved** or an audio file warning, keep the tab open and
 export the mix while you can. Work in just one tab. If a second tab warns that
 changes won't be saved there, return to the first one.
 
+Click the project name and choose **Preferences**, then **Files**, to see how much space
+is used and to ask the browser not to clear it.
+
 ## Keep a copy outside the browser
 
 There's no download for the editable project yet. Keep the original recordings in a

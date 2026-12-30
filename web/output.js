@@ -1,4 +1,4 @@
-// Which device the sound goes to. The choice is a setting of this browser, kept by device id.
+// Which device the sound goes to. The choice is a setting of this browser.
 
 // The numbers of `app_outputs`.
 export const OUTPUTS = { fixed: 0, hidden: 1, listed: 2 }
@@ -28,8 +28,10 @@ export function createOutput({ media, context, settings, onChange, report }) {
     devices = all.filter((device) => device.label && !ALIASES.includes(device.deviceId)).slice(0, MOST)
     const wanted = settings.get('output')
     let at = devices.findIndex((device) => device.deviceId === wanted?.id)
+    // Browsers give a device a new id when the site's data was cleared, or always in private windows.
+    if (at < 0) at = devices.findIndex((device) => device.label === wanted?.name)
     try {
-      await send(at < 0 ? '' : wanted.id)
+      await send(devices[at]?.deviceId ?? '')
     } catch (error) {
       console.warn('The output was not changed.', error)
       at = -1

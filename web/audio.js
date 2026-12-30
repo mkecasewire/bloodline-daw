@@ -212,6 +212,8 @@ export function createAudio({ store, onState, onSound, report }) {
 
     running: () => context?.state === 'running' && !failed,
 
+    context: ensureContext,
+
     sampleRate: () => ensureContext().sampleRate,
 
     /** Decodes an audio file to the output's sample rate and at most two channels. */
