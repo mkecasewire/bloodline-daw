@@ -53,8 +53,10 @@ pub const VOCODER: u32 = catalog.VOCODER
 pub const FILTER: u32 = catalog.FILTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
+pub const CLIPPER: u32 = catalog.CLIPPER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 23] = catalog.EFFECTS
+pub const KINDS: [u32; 24] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -95,6 +97,7 @@ priv enum Unit {
     Vocoder(vocoder.Device)
     Filter(Filter)
     Tremolo(Tremolo)
+    Clipper(Clipper)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -151,6 +154,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         }
         catalog.FILTER => .Filter(new_filter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.CLIPPER => .Clipper(new_clipper(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -277,6 +281,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
+        }
+        .Clipper(u) => {
+            clipper_set(mut u, i, value, snap)
+            d.unit = .Clipper(move u)
         }
     }
     true
@@ -432,6 +440,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
         }
+        .Clipper(u) => {
+            clipper_process(mut u, mut left, mut right)
+            d.unit = .Clipper(move u)
+        }
     }
 }
 
@@ -558,6 +570,10 @@ pub fn Device.reset(mut d: Device) {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
         }
+        .Clipper(u) => {
+            clipper_reset(mut u)
+            d.unit = .Clipper(move u)
+        }
     }
 }
 
@@ -568,6 +584,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Saturator(u) => saturator_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .Clipper(u) => clipper_latency(u)
         _ => 0
     }
 }
@@ -587,6 +604,7 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .Clipper(u) => clipper_reduction(u)
         _ => 0.0
     }
 }
