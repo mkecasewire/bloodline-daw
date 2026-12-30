@@ -13,11 +13,9 @@ processing from 10 ms ahead of the playhead gave no gaps.
 
 The page knows what comes next in the song, so it sends audio **ahead of the playhead** and keeps the result as a sample.
 Playback and export read that sample and never wait for the companion. A turned knob processes again from about 10 ms after
-the playhead. Without the companion a song plays its stored results; the plugin is marked and cannot be changed.
+the playhead. Results are stored in the browser, so a song sounds the same without the companion.
 
-This part is not built yet. It needs effect chains ([#65](https://github.com/mkecasewire/bloodline/pull/65),
-[#66](https://github.com/mkecasewire/bloodline/pull/66)) and shares its rendering with freezing
-([#90](https://github.com/mkecasewire/bloodline/pull/90)).
+How the page does this is in [Plugins on tracks](../architecture.md#plugins-on-tracks).
 
 ## Processes
 
