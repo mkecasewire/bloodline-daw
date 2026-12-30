@@ -19,8 +19,23 @@ priv const BAR_NAME: f64 = 1465.0
 /// The width of the button that opens the launcher.
 pub const LAUNCH_W: f64 = 50.0
 
+// From these widths on the bar has the button for the companion, first with a short name.
+priv const BAR_COMPANION: f64 = 1000.0
+priv const BAR_COMPANION_NAME: f64 = 1400.0
+
+/// The width that the bar has for all but the button for the companion, which matters more than what else fits.
+pub fn Model.bar_w(m: Model) -> f64 { m.w - companion_w(m) }
+
+// Export stays, so on a middling window the button for the companion takes this place instead.
+priv fn Model.shows_extras(m: Model) -> bool { m.bar_w() >= BAR_EXTRAS && (m.bar_w() >= BAR_EXPORT || m.w < BAR_EXPORT) }
+
+// The button for the companion and the gap beside it.
+priv fn companion_w(m: Model) -> f64 {
+    if m.w < BAR_COMPANION { 0.0 } else if m.companion_here() || m.w < BAR_COMPANION_NAME { 100.0 } else { 200.0 }
+}
+
 /// Where that button begins. `.None` while the bar leaves it out.
-pub fn launch_x(m: Model) -> Option<f64> { if m.w >= BAR_LAUNCH { .Some(m.w - 221.0) } else { .None } }
+pub fn launch_x(m: Model) -> Option<f64> { if m.bar_w() >= BAR_LAUNCH { .Some(m.w - 221.0) } else { .None } }
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -42,7 +57,7 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
     v.row("project", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
         let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(rgb(TEXT)) })
-        if m.w >= BAR_FULL { v.text_box("title", "Bloodline", px(58.0), px(18.0), title) }
+        if m.bar_w() >= BAR_FULL { v.text_box("title", "Bloodline", px(58.0), px(18.0), title) }
         let w = name_w(mut v, m)
         if m.edit is .Some(e) && e.what is .Name {
             edit_field(mut v, e, "Project name", w, 24.0)
@@ -116,7 +131,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             write(mut v, session.position_text(m.playhead(), p.beats_per_bar), 1.0, 5.0, 84.0, 16.0, TEXT, mono(15.0, FACE_DIGITS))
             write(mut v, clock_text(m.position(), 1), 86.0, 5.0, 68.0, 16.0, DIM_TEXT, mono(12.0, ui.FACE_MONO))
         }
-        if m.w >= BAR_EXTRAS {
+        if m.shows_extras() {
             icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.Open { menu: .Follow })
             v.describe(if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { "Off" } else if m.centre_playhead { "Centred" } else { "By pages" })
         }
@@ -125,6 +140,13 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
 
 priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+        if m.w >= BAR_COMPANION {
+            let (w, here) = (companion_w(m) - 10.0, m.companion_here())
+            let text = if here { "Companion on" } else if w < 100.0 { "Companion" } else { "Launch Bloodline Companion App" }
+            let msg = if here { Msg.Preferences { page: .Plugins } } else { Msg.StartCompanion }
+            button(mut v, "companion", text, if here { .Plain } else { .On }, w, 24.0, false, msg)
+            v.describe(0, if here { "The Bloodline Companion App is connected." } else { "Runs your VST3 plugins. If you don't have it yet, this shows where to get it." })
+        }
         if m.launch.open { draw_start(mut v, m) } else { group(mut v, "grid") { mut v =>
             v.stack("size", ui.Box { w: px(98.0), h: px(22.0) }) { mut v =>
                 menu_button(mut v, "menu", "Grid", grid_name(m.grid), 98.0, .Grid, m.menu)
@@ -132,45 +154,45 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         } }
-        if m.w >= BAR_IMPORT { button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import) }
+        if m.bar_w() >= BAR_IMPORT { button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import) }
         if m.w >= BAR_EXPORT { button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export) }
-        if m.w >= BAR_LAUNCH {
+        if m.bar_w() >= BAR_LAUNCH {
             button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
             v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
-        if m.w >= BAR_PREFERENCES {
+        if m.bar_w() >= BAR_PREFERENCES {
             icon_button(mut v, "live", "Keyboard: play an instrument", .Keyboard, if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, false, Msg.Live { msg: .Toggle })
         }
-        if m.w >= BAR_MIXER {
+        if m.bar_w() >= BAR_MIXER {
             button(mut v, "mixer", "Mixer", if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
             v.describe(if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
-        if m.w >= BAR_PREFERENCES {
+        if m.bar_w() >= BAR_PREFERENCES {
             icon_button(mut v, "preferences", "Open preferences", .Gear, .Plain, 24.0, 24.0, false, Msg.Preferences { page: .Audio })
         }
     }
 }
 
 // "Not saved" always shows.
-priv fn shows_saved(m: Model) -> bool { m.w >= BAR_EXTRAS || m.host.save > 1 }
+priv fn shows_saved(m: Model) -> bool { m.shows_extras() || m.host.save > 1 }
 
 priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let most = if m.w >= BAR_NAME { 180.0 } else if m.w >= BAR_EXTRAS { 120.0 } else { 90.0 }
+    let most = if m.bar_w() >= BAR_NAME { 180.0 } else if m.shows_extras() { 120.0 } else { 90.0 }
     std.f64.clamp(v.measure_text(m.song.project().name, ui.Font.sized(11.0, 0)).to_f64() * 0.9 + 32.0, 80.0, most)
 }
 
 /// The width of the group on the right.
 pub fn tools_w(m: Model) -> f64 {
-    181.0 + if m.w >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+    181.0 + if m.bar_w() >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.bar_w() >= BAR_MIXER { 55.0 } else { 0.0 } + if m.bar_w() >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.bar_w() >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
-    let transport = if m.w >= BAR_EXTRAS { 512.0 } else { 472.0 }
+    let project = name_w(mut v, m) + 63.0 + if m.bar_w() >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
+    let transport = if m.shows_extras() { 512.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
-    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m)) / 2.0 + 98.0
+    12.0 + project + (m.w - 20.0 - project - transport - tools_w(m) - companion_w(m)) / 2.0 + 98.0
 }
 
 // A button with a small arrow that opens a menu, or closes it when it is open.

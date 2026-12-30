@@ -30,8 +30,8 @@ the file changes or the user asks.
 
 ## Starting it
 
-At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Start the companion** in
-the preferences can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
+At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
+Companion App** in the bar can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
 companion ignores what stands after the colon: it only starts, or shows the window of the one that runs.
 
 ## Who may connect
