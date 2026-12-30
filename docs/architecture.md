@@ -891,13 +891,13 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 ## Importing an Ableton Live set
 
-1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement and
-   the mixer into plain data, and says in words what it changes and leaves out.
+1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
+   the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
    those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
 3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
    file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
-   straightened once by `bl_warp` in `web/warp-worker.js`; the result has the tempo of the set, so it follows later changes
+   straightened once in `web/warp-worker.js`, by `bl_warp` or, at one speed, by `bl_stretch`; the result has the tempo of the set, so it follows later changes
    too. Clips that are not warped keep their speed.
 4. `app_live_build` calls `live_song` (`app/live_song.blood`), which makes a `session.Arrangement` within the limits of a
    project, and a report. `Session.arrange` takes all of it as one edit or refuses it and changes nothing. Then
@@ -907,6 +907,12 @@ Groups, returns, sends, notes, and the automation of volume, pan and sends come 
 `Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
 lengths are read as beats, a send's level as linear, and automation as straight lines; these are guesses, because the format
 is not documented. `Builder.devices` places what `live_devices` makes of a strip, as below.
+
+Scenes become the rows of the launcher, and the clips in `Track.slots` its cells (`ableton/scenes.blood`, `Builder.launcher`).
+A cell plays its recording as it is, so a warped one gets a source at the tempo of the set, with silence after the recording
+where the loop goes on. An empty slot becomes a Stop, only on tracks that have a clip in some scene and in scenes that hold
+one. A song without clips in the arrangement opens with the launcher. That clips in slots have the form of those in the
+arrangement is a guess.
 
 ### Instruments and effects of a set
 

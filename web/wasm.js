@@ -171,6 +171,19 @@ export function warp(x, { map, semitones }, { rate, channels }) {
   })
 }
 
+/** A source of an imported song as audio. At one steady speed it is stretched, which keeps its hits closer to their places. */
+export function straighten(x, source, sample) {
+  const [, , from, to] = source.map
+  const speed = from / to
+  if (source.map.length !== 4 || Math.abs(source.semitones) > 24 || !(speed >= 0.25 && speed <= 4) || (speed === 1 && !source.semitones)) return warp(x, source, sample)
+  // The map may go on after the recording ends, with silence.
+  return stretch(x, { speed, semitones: source.semitones }, sample).map((made) => {
+    const data = new Float32Array(Math.round(to * sample.rate))
+    data.set(made.subarray(0, data.length))
+    return data
+  })
+}
+
 /** Plays a whole sample `speed` times as fast and `semitones` higher, with as many channels. See `bl_stretch`. */
 export function stretch(x, { speed, semitones }, { rate, channels }) {
   const mono = channels.length === 1
