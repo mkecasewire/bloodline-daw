@@ -1,0 +1,289 @@
+/// Offline sample edits. A plan borrows its sources and renders into any size of output block.
+namespace edits
+
+/// Mono uses an empty right channel. Stereo channels have the same number of frames.
+@derive(Eq)
+pub struct Recording {
+    pub rate: f32
+    pub left: Vec<f32>
+    pub right: Vec<f32> = []
+}
+
+/// A half-open range of sample frames.
+@derive(Copy, Eq, Show)
+pub struct Span { pub start: u64, pub end: u64 }
+
+/// Why an edit was refused.
+@derive(Copy, Eq, Show)
+pub enum Invalid { Empty, Rate, Channels, Sample, Range, Level, NoLoudness, TooLong }
+
+/// Gain over a fade. Smooth has horizontal tangents at both ends.
+@derive(Copy, Eq)
+pub enum Curve { Linear, Smooth, Sine }
+
+/// Complementary gains for correlated material or complementary powers for unrelated sounds.
+@derive(Copy)
+pub enum Blend { Level, Power }
+
+/// A single-recording edit. All durations and positions are in frames.
+@derive(Copy)
+pub enum Edit {
+    Reverse
+    Gain { db: f64 }
+    Peak { dbfs: f64 }
+    Loudness { lufs: f64 }
+    Fade { enter: u64, leave: u64, curve: Curve }
+    RemoveOffset
+    Swap
+    Mono
+    Invert
+    Keep { span: Span }
+    Insert { at: u64, frames: u64 }
+    Delete { span: Span }
+    Repeat { span: Span, extra: u64 }
+}
+
+@derive(Copy)
+priv enum Operation { Single { edit: Edit }, Join, Crossfade { frames: u64, blend: Blend } }
+
+/// A checked edit, ready to read in pieces. The source samples stay in their original storage.
+pub struct Plan {
+    priv a: view Recording
+    priv b: view Recording
+    priv operation: Operation
+    priv size: u64
+    priv two: bool
+    priv factor: f64 = 1.0
+    priv dc_l: f64 = 0.0
+    priv dc_r: f64 = 0.0
+}
+
+/// Length of the edited recording.
+pub fn Plan.frames(p: Plan) -> u64 { p.size }
+
+/// Whether render expects two output buffers.
+pub fn Plan.stereo(p: Plan) -> bool { p.two }
+
+priv fn validate(a: Recording) fails { Invalid } {
+    if !(a.rate >= meter.MIN_RATE && a.rate <= meter.MAX_RATE) { fail .Rate }
+    if a.left.is_empty() { fail .Empty }
+    if !a.right.is_empty() && a.left.len() != a.right.len() { fail .Channels }
+    if a.left.any({ x => !x.is_finite() }) || a.right.any({ x => !x.is_finite() }) { fail .Sample }
+}
+
+/// Combine two mono recordings of the same length and rate, left then right.
+pub fn join_channels(a: Recording, b: Recording) -> Plan from { a, b } fails { Invalid } {
+    validate(a)?
+    validate(b)?
+    if a.rate != b.rate { fail .Rate }
+    if !a.right.is_empty() || !b.right.is_empty() || a.left.len() != b.left.len() { fail .Channels }
+    Plan { a, b, operation: .Join, size: a.left.len(), two: true }
+}
+
+priv fn check_span(span: Span, n: u64) fails { Invalid } {
+    if span.start >= span.end || span.end > n { fail .Range }
+}
+
+priv fn ratio(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+priv fn peak(a: Recording) -> f64 {
+    let high: f32 = 0.0
+    for x in a.left { high = std.f32.max(high, x.abs()) }
+    for x in a.right { high = std.f32.max(high, x.abs()) }
+    high.to_f64()
+}
+
+priv fn offset(xs: [f32]) -> f64 fails { Invalid } {
+    if xs.is_empty() { return 0.0 }
+    let sum = 0.0f64
+    for x in xs { sum += x.to_f64() }
+    let mean = sum / xs.len().to_f64()
+    if xs.any({ x => (x.to_f64() - mean).abs() > std.f32.MAX.to_f64() }) { fail .Level }
+    mean
+}
+
+// Meter uses BS.1770 gated integrated loudness. Mono contributes once.
+priv fn loudness_gain(a: Recording, target: f64) -> f64 fails { Invalid } {
+    if !(target >= -70.0 && target <= 0.0) { fail .Level }
+    let .Some(m) = move meter.Meter.new(a.rate) else { fail .Rate }
+    let zero: [f32; 4096] = [0.0; 4096]
+    let i: u64 = 0
+    while i < a.left.len() {
+        let end = std.num.min(i + meter.MAX_BLOCK, a.left.len())
+        let right = if a.right.is_empty() { zero[0..end - i] } else { a.right[i..end] }
+        let _ = m.feed(a.left[i..end], right)
+        i = end
+    }
+    let measured = m.read().integrated_lufs
+    if measured == meter.FLOOR_DB { fail .NoLoudness }
+    // Flush the last 12-tap interpolation window after measuring loudness.
+    let _ = m.feed(zero[0..12], zero[0..12])
+    let headroom = -1.001 - m.read().true_peak_dbtp.to_f64()
+    std.f64.min(ratio(target - measured.to_f64()), ratio(headroom))
+}
+
+/// Prepare an edit without copying the audio. Normalisation links both channels and limits
+/// sample peaks to 0 dBFS. Loudness normalisation also leaves at least 1 dB of true-peak headroom.
+pub fn prepare(a: Recording, edit: Edit) -> Plan from { a } fails { Invalid } {
+    validate(a)?
+    let n = a.left.len()
+    let p = Plan { a, b: a, operation: .Single { edit }, size: n, two: !a.right.is_empty() }
+    match edit {
+        .Reverse | .Invert => ()
+        .Mono => p.two = false
+        .Swap => if !p.two { fail .Channels }
+        .Gain { db } => {
+            if !(db >= -120.0 && db <= 120.0) { fail .Level }
+            p.factor = ratio(db)
+            if db > 0.0 && peak(a) * p.factor > std.f32.MAX.to_f64() { fail .Level }
+        }
+        .Peak { dbfs } => {
+            if !(dbfs >= -120.0 && dbfs <= 0.0) { fail .Level }
+            let high = peak(a)
+            if high > 0.0 { p.factor = ratio(dbfs) / high }
+        }
+        .Loudness { lufs } => p.factor = loudness_gain(a, lufs)?
+        .RemoveOffset => {
+            p.dc_l = offset(a.left)?
+            p.dc_r = offset(a.right)?
+        }
+        .Fade { enter, leave, .. } => if enter > n || leave > n { fail .Range }
+        .Keep { span } => {
+            check_span(span, n)?
+            p.size = span.end - span.start
+        }
+        .Insert { at, frames } => {
+            if at > n || frames == 0 { fail .Range }
+            if frames > std.u64.MAX - n { fail .TooLong }
+            p.size = n + frames
+        }
+        .Delete { span } => {
+            check_span(span, n)?
+            p.size = n - (span.end - span.start)
+        }
+        .Repeat { span, extra } => {
+            check_span(span, n)?
+            if extra == 0 { fail .Range }
+            let width = span.end - span.start
+            if extra > (std.u64.MAX - n) / width { fail .TooLong }
+            p.size = n + extra * width
+        }
+    }
+    p
+}
+
+/// Overlap the end of a with the beginning of b. Both must have the same layout and sample rate.
+pub fn crossfade(a: Recording, b: Recording, frames: u64, blend: Blend) -> Plan from { a, b } fails { Invalid } {
+    validate(a)?
+    validate(b)?
+    if a.rate != b.rate { fail .Rate }
+    if a.right.is_empty() != b.right.is_empty() { fail .Channels }
+    if frames == 0 || frames > a.left.len() || frames > b.left.len() { fail .Range }
+    if blend is .Power && peak(a) + peak(b) > std.f32.MAX.to_f64() { fail .Level }
+    Plan {
+        a, b, operation: .Crossfade { frames, blend }
+        size: a.left.len() - frames + b.left.len(), two: !a.right.is_empty()
+    }
+}
+
+priv fn fade(i: u64, length: u64, curve: Curve) -> f64 {
+    if i >= length { return 1.0 }
+    if length == 1 { return 0.0 }
+    let t = i.to_f64() / (length - 1).to_f64()
+    match curve {
+        .Linear => t
+        .Smooth => t * t * (3.0 - 2.0 * t)
+        .Sine => std.f64.sin(std.f64.PI * 0.5 * t)
+    }
+}
+
+priv fn cross(a: [f32], b: [f32], i: u64, frames: u64, blend: Blend) -> f32 {
+    let start = a.len() - frames
+    if i < start { return a[i] }
+    let j = i - start
+    if i >= a.len() { return b[j] }
+    if frames > 1 && j == 0 { return a[i] }
+    if frames > 1 && j == frames - 1 { return b[j] }
+    let t = if frames == 1 { 0.5 } else { j.to_f64() / (frames - 1).to_f64() }
+    let x = a[i].to_f64()
+    let y = b[j].to_f64()
+    match blend {
+        .Level => (x + t * (y - x)).to_f32()
+        .Power => {
+            let (s, c) = std.f64.sin_cos(std.f64.PI * 0.5 * t)
+            (x * c + y * s).to_f32()
+        }
+    }
+}
+
+// A splice never changes the requested frame count. The samples touching a new
+// seam reach zero and each side ramps back to unity over one millisecond.
+priv fn seam(x: f32, distance: u64, ramp: u64) -> f32 {
+    if distance >= ramp { x } else { x * (distance.to_f32() / ramp.to_f32()) }
+}
+
+priv fn single(xs: [f32], i: u64, edit: Edit, factor: f64, dc: f64, ramp: u64) -> f32 {
+    let n = xs.len()
+    match edit {
+        .Reverse => xs[n - 1 - i]
+        .Invert => -xs[i]
+        .Swap | .Mono => xs[i] // Channel routing happens in render.
+        .Gain { .. } | .Peak { .. } | .Loudness { .. } => (xs[i].to_f64() * factor).to_f32()
+        .RemoveOffset => (xs[i].to_f64() - dc).to_f32()
+        .Fade { enter, leave, curve } => (xs[i].to_f64() * fade(i, enter, curve) * fade(n - 1 - i, leave, curve)).to_f32()
+        .Keep { span } => xs[span.start + i]
+        .Insert { at, frames } => {
+            if i < at { return seam(xs[i], at - 1 - i, ramp) }
+            if i - at < frames { return 0.0 }
+            seam(xs[i - frames], i - at - frames, ramp)
+        }
+        .Delete { span } => {
+            if span.start == 0 { return xs[span.end + i] }
+            if span.end == n { return xs[i] }
+            if i < span.start { return seam(xs[i], span.start - 1 - i, ramp) }
+            seam(xs[span.end + (i - span.start)], i - span.start, ramp)
+        }
+        .Repeat { span, extra } => {
+            if i < span.end { return seam(xs[i], span.end - 1 - i, ramp) }
+            let width = span.end - span.start
+            let last = span.end + width * (extra - 1)
+            if i >= last { return seam(xs[span.start + (i - last)], i - last, ramp) }
+            let pos = (i - span.end) % width
+            seam(xs[span.start + pos], std.num.min(pos, width - 1 - pos), ramp)
+        }
+    }
+}
+
+/// Render an arbitrary output slice, with no allocation. Supply an empty right buffer
+/// for mono. A bad length, channel count or position returns false without writing.
+@budget(max_heap_allocs: 0)
+pub fn Plan.render(p: Plan, from: u64, mut left: [f32], mut right: [f32]) -> bool {
+    if from > p.size || left.len() > p.size - from { return false }
+    if right.len() != (if p.two { left.len() } else { 0 }) { return false }
+    let ramp = std.f64.round(p.a.rate.to_f64() / 1000.0).to_u64()
+    for j in 0..left.len() {
+        let i = from + j
+        match p.operation {
+            .Join => {
+                left[j] = p.a.left[i]
+                right[j] = p.b.left[i]
+            }
+            .Crossfade { frames, blend } => {
+                left[j] = cross(p.a.left, p.b.left, i, frames, blend)
+                if p.two { right[j] = cross(p.a.right, p.b.right, i, frames, blend) }
+            }
+            .Single { edit } => {
+                if edit is .Swap {
+                    left[j] = p.a.right[i]
+                    right[j] = p.a.left[i]
+                } else if edit is .Mono && !p.a.right.is_empty() {
+                    left[j] = ((p.a.left[i].to_f64() + p.a.right[i].to_f64()) * 0.5).to_f32()
+                } else {
+                    left[j] = single(p.a.left, i, edit, p.factor, p.dc_l, ramp)
+                    if p.two { right[j] = single(p.a.right, i, edit, p.factor, p.dc_r, ramp) }
+                }
+            }
+        }
+    }
+    true
+}

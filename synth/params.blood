@@ -1,128 +1,83 @@
-/// Parameter lists, and the smoothing that keeps a moving parameter from clicking.
-namespace synth;
-
-/// One parameter of an instrument. Its index never changes.
-pub struct Param {
-    pub name: str
-    /// `Hz`, `s`, `cents`, `octaves`, `key` (a note number), `on/off`, or empty for a plain number.
-    pub unit: str
-    pub min: f64
-    pub max: f64
-    pub default: f64
-    /// Only whole numbers are accepted.
-    pub whole: bool = false
-}
+/// Named indices for instrument settings and the smoothing that keeps moving parameters from clicking.
+namespace synth
 
 /// 0 saw, 1 pulse, 2 triangle, 3 sine.
-pub const SYNTH_WAVE_1: u32 = 0
-pub const SYNTH_WAVE_2: u32 = 1
+pub const SYNTH_WAVE_1: u32 = catalog.SYNTH_WAVE_1
+/// Synth 2 waveform parameter.
+pub const SYNTH_WAVE_2: u32 = catalog.SYNTH_WAVE_2
 /// Of oscillator 2 against oscillator 1, which stays in tune.
-pub const SYNTH_DETUNE: u32 = 2
+pub const SYNTH_DETUNE: u32 = catalog.SYNTH_DETUNE
 /// 0 is oscillator 1 alone, 1 is oscillator 2 alone.
-pub const SYNTH_MIX: u32 = 3
-pub const SYNTH_WIDTH: u32 = 4
-pub const SYNTH_NOISE: u32 = 5
-pub const SYNTH_CUTOFF: u32 = 6
-pub const SYNTH_RESONANCE: u32 = 7
+pub const SYNTH_MIX: u32 = catalog.SYNTH_MIX
+/// Synth width parameter.
+pub const SYNTH_WIDTH: u32 = catalog.SYNTH_WIDTH
+/// Synth noise parameter.
+pub const SYNTH_NOISE: u32 = catalog.SYNTH_NOISE
+/// Synth cutoff parameter.
+pub const SYNTH_CUTOFF: u32 = catalog.SYNTH_CUTOFF
+/// Synth resonance parameter.
+pub const SYNTH_RESONANCE: u32 = catalog.SYNTH_RESONANCE
 /// How far the filter envelope moves the cutoff at its peak.
-pub const SYNTH_FILTER_AMOUNT: u32 = 8
-pub const SYNTH_FILTER_ATTACK: u32 = 9
-pub const SYNTH_FILTER_DECAY: u32 = 10
-pub const SYNTH_FILTER_SUSTAIN: u32 = 11
-pub const SYNTH_FILTER_RELEASE: u32 = 12
-pub const SYNTH_ATTACK: u32 = 13
-pub const SYNTH_DECAY: u32 = 14
-pub const SYNTH_SUSTAIN: u32 = 15
-pub const SYNTH_RELEASE: u32 = 16
+pub const SYNTH_FILTER_AMOUNT: u32 = catalog.SYNTH_FILTER_AMOUNT
+/// Synth filter attack parameter.
+pub const SYNTH_FILTER_ATTACK: u32 = catalog.SYNTH_FILTER_ATTACK
+/// Synth filter decay parameter.
+pub const SYNTH_FILTER_DECAY: u32 = catalog.SYNTH_FILTER_DECAY
+/// Synth filter sustain parameter.
+pub const SYNTH_FILTER_SUSTAIN: u32 = catalog.SYNTH_FILTER_SUSTAIN
+/// Synth filter release parameter.
+pub const SYNTH_FILTER_RELEASE: u32 = catalog.SYNTH_FILTER_RELEASE
+/// Synth attack parameter.
+pub const SYNTH_ATTACK: u32 = catalog.SYNTH_ATTACK
+/// Synth decay parameter.
+pub const SYNTH_DECAY: u32 = catalog.SYNTH_DECAY
+/// Synth sustain parameter.
+pub const SYNTH_SUSTAIN: u32 = catalog.SYNTH_SUSTAIN
+/// Synth release parameter.
+pub const SYNTH_RELEASE: u32 = catalog.SYNTH_RELEASE
 /// Each note has its own sine LFO, which starts at zero with the note.
-pub const SYNTH_LFO_RATE: u32 = 17
-pub const SYNTH_LFO_PITCH: u32 = 18
-pub const SYNTH_LFO_FILTER: u32 = 19
+pub const SYNTH_LFO_RATE: u32 = catalog.SYNTH_LFO_RATE
+/// Synth LFO pitch parameter.
+pub const SYNTH_LFO_PITCH: u32 = catalog.SYNTH_LFO_PITCH
+/// Synth LFO filter parameter.
+pub const SYNTH_LFO_FILTER: u32 = catalog.SYNTH_LFO_FILTER
 /// Time to slide from the previous note's pitch, whatever the distance.
-pub const SYNTH_GLIDE: u32 = 20
+pub const SYNTH_GLIDE: u32 = catalog.SYNTH_GLIDE
 /// 0 plays every note at full level, 1 makes the level follow velocity.
-pub const SYNTH_VELOCITY: u32 = 21
+pub const SYNTH_VELOCITY: u32 = catalog.SYNTH_VELOCITY
 /// Linear gain.
-pub const SYNTH_LEVEL: u32 = 22
+pub const SYNTH_LEVEL: u32 = catalog.SYNTH_LEVEL
 
 /// The key that plays the sample at its own pitch. Read when a note starts.
-pub const SAMPLER_ROOT: u32 = 0
-pub const SAMPLER_TUNE: u32 = 1
+pub const SAMPLER_ROOT: u32 = catalog.SAMPLER_ROOT
+/// Sampler tune parameter.
+pub const SAMPLER_TUNE: u32 = catalog.SAMPLER_TUNE
 /// Start, end and loop start are fractions of the sample. All loop settings are read when a note starts.
-pub const SAMPLER_START: u32 = 2
-pub const SAMPLER_END: u32 = 3
+pub const SAMPLER_START: u32 = catalog.SAMPLER_START
+/// Sampler end parameter.
+pub const SAMPLER_END: u32 = catalog.SAMPLER_END
 /// 1 repeats from the loop start to the end for as long as the note sounds, release included.
-pub const SAMPLER_LOOP: u32 = 4
-pub const SAMPLER_LOOP_START: u32 = 5
+pub const SAMPLER_LOOP: u32 = catalog.SAMPLER_LOOP
+/// Sampler loop start parameter.
+pub const SAMPLER_LOOP_START: u32 = catalog.SAMPLER_LOOP_START
 /// Length of the crossfade over the loop's seam, in seconds of the sample. 0 suits a loop that already
 /// joins exactly, such as a single cycle.
-pub const SAMPLER_CROSSFADE: u32 = 6
-pub const SAMPLER_ATTACK: u32 = 7
-pub const SAMPLER_DECAY: u32 = 8
-pub const SAMPLER_SUSTAIN: u32 = 9
-pub const SAMPLER_RELEASE: u32 = 10
-pub const SAMPLER_VELOCITY: u32 = 11
-pub const SAMPLER_LEVEL: u32 = 12
-
-/// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
-priv const SYNTH_PARAMS: [Param; 23] = [
-    Param { name: "Osc 1 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
-    Param { name: "Osc 2 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
-    Param { name: "Detune", unit: "cents", min: -2400.0, max: 2400.0, default: 8.0 },
-    Param { name: "Mix", unit: "", min: 0.0, max: 1.0, default: 0.5 },
-    Param { name: "Pulse width", unit: "", min: 0.05, max: 0.95, default: 0.5 },
-    Param { name: "Noise", unit: "", min: 0.0, max: 1.0, default: 0.0 },
-    Param { name: "Cutoff", unit: "Hz", min: 20.0, max: 20_000.0, default: 4000.0 },
-    Param { name: "Resonance", unit: "", min: 0.0, max: 1.0, default: 0.1 },
-    Param { name: "Filter envelope", unit: "octaves", min: -8.0, max: 8.0, default: 0.0 },
-    Param { name: "Filter attack", unit: "s", min: 0.001, max: 10.0, default: 0.005 },
-    Param { name: "Filter decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
-    Param { name: "Filter sustain", unit: "", min: 0.0, max: 1.0, default: 0.5 },
-    Param { name: "Filter release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
-    Param { name: "Attack", unit: "s", min: 0.001, max: 10.0, default: 0.005 },
-    Param { name: "Decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
-    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 0.8 },
-    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.3 },
-    Param { name: "LFO rate", unit: "Hz", min: 0.05, max: 20.0, default: 5.0 },
-    Param { name: "LFO to pitch", unit: "cents", min: 0.0, max: 1200.0, default: 0.0 },
-    Param { name: "LFO to filter", unit: "octaves", min: 0.0, max: 4.0, default: 0.0 },
-    Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
-    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
-    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.2 },
-]
-
-priv const SAMPLER_PARAMS: [Param; 13] = [
-    Param { name: "Root", unit: "key", min: 0.0, max: 127.0, default: 60.0, whole: true },
-    Param { name: "Tune", unit: "cents", min: -2400.0, max: 2400.0, default: 0.0 },
-    Param { name: "Start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
-    Param { name: "End", unit: "", min: 0.0, max: 1.0, default: 1.0 },
-    Param { name: "Loop", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
-    Param { name: "Loop start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
-    Param { name: "Crossfade", unit: "s", min: 0.0, max: 0.5, default: 0.01 },
-    Param { name: "Attack", unit: "s", min: 0.0, max: 10.0, default: 0.0 },
-    Param { name: "Decay", unit: "s", min: 0.005, max: 20.0, default: 0.5 },
-    Param { name: "Sustain", unit: "", min: 0.0, max: 1.0, default: 1.0 },
-    Param { name: "Release", unit: "s", min: 0.005, max: 20.0, default: 0.05 },
-    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
-    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
-]
-
-/// Every parameter of a kind, in index order; empty for an unknown kind. Allocates, so it is not for the
-/// audio thread.
-pub fn params(kind: u32) -> Vec<Param> {
-    let all: Vec<Param> = []
-    for i in 0..param_count(kind) { if param(kind, i) is .Some(p) { all.push(p.clone()) } }
-    all
-}
+pub const SAMPLER_CROSSFADE: u32 = catalog.SAMPLER_CROSSFADE
+/// Sampler attack parameter.
+pub const SAMPLER_ATTACK: u32 = catalog.SAMPLER_ATTACK
+/// Sampler decay parameter.
+pub const SAMPLER_DECAY: u32 = catalog.SAMPLER_DECAY
+/// Sampler sustain parameter.
+pub const SAMPLER_SUSTAIN: u32 = catalog.SAMPLER_SUSTAIN
+/// Sampler release parameter.
+pub const SAMPLER_RELEASE: u32 = catalog.SAMPLER_RELEASE
+/// Sampler velocity parameter.
+pub const SAMPLER_VELOCITY: u32 = catalog.SAMPLER_VELOCITY
+/// Sampler level parameter.
+pub const SAMPLER_LEVEL: u32 = catalog.SAMPLER_LEVEL
 
 priv fn param_count(kind: u32) -> u32 {
-    if kind == SYNTH { SYNTH_PARAMS.len().to_u32() } else if kind == SAMPLER { SAMPLER_PARAMS.len().to_u32() } else { 0 }
-}
-
-/// Describes one parameter, or `.None` if the kind or the index is unknown.
-pub fn param(kind: u32, index: u32) -> Option<Param> {
-    if index >= param_count(kind) { return .None }
-    .Some(if kind == SYNTH { SYNTH_PARAMS[index.to_u64()].clone() } else { SAMPLER_PARAMS[index.to_u64()].clone() })
+    if catalog.is_instrument(kind) { catalog.param_count(kind) } else { 0 }
 }
 
 /// Time for a parameter to arrive at its new value, in seconds.
@@ -146,13 +101,14 @@ priv fn Smooth.tick(mut s: Smooth) {
 
 /// Current values of all parameters.
 struct Values {
-    all: [Smooth; 23]
+    all: Vec<Smooth>
     ticks: u32
 }
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {
-    let v = Values { all: [Smooth {}; 23], ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
-    for i in 0..param_count(kind) {
+    let count = param_count(kind)
+    let v = Values { all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
+    for i in 0..count {
         if param(kind, i) is .Some(p) { v.all[i.to_u64()] = Smooth { now: p.default, target: p.default } }
     }
     v
