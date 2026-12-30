@@ -1914,6 +1914,9 @@ test "REAPER shows the selected take and missing recording before replacing the 
     assert c.name == "New take" && c.sample == id && c.track == lead.id
     assert c.start == 3.0 && c.dur == 1.0 && c.offset == 0.5
     assert c.gain == 0.375 && c.fade_in == 0.125 && c.fade_out == 0.25
+    // What was missing and left out can be read again later.
+    let text = r.m.import_text()
+    assert text.contains("- The recording room.wav, which was missing.") && text.contains("Unselected takes")
 }
 
 test "cancelling a REAPER import while the host decodes ignores the late result" {

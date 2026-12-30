@@ -212,6 +212,8 @@ pub struct Session {
     priv left_behind: bool = false
     // Plain-text song notepad; saved with the project, not part of song undo.
     priv notepad: str = ""
+    // See `keep_import`. Saved, but not undone.
+    priv imported: Option<ImportList> = .None
 }
 
 priv fn empty_project() -> Project {
@@ -262,6 +264,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.held.clear()
     s.wrote = 0
     s.notepad = ""
+    s.imported = .None
     sweep(mut s)
 }
 

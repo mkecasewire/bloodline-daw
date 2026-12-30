@@ -128,6 +128,7 @@ const EFFECT = {
   stopHearing: 164,
   clipPitch: 192,
   keepKeys: 230,
+  copyImport: 228,
   findHits: 133,
   stopHits: 134,
   hearIdea: 55,
@@ -1200,6 +1201,13 @@ function perform(effect, argument) {
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
+    case EFFECT.copyImport: {
+      const list = new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_import_text(ui.handle, ptr, length)))
+      return navigator.clipboard.writeText(list).then(
+        () => status('The list is copied. Paste it into a message.'),
+        () => { download(new Blob([list], { type: 'text/plain' }), 'Import.txt'); status('The browser did not allow copying, so the list is in your downloads.') },
+      )
+    }
     case EFFECT.saveFile:
       return saveCopy()
     case EFFECT.chooseFile:

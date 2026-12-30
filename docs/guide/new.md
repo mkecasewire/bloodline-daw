@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click a line to go to
+  its track, or copy the list as text. It is there for songs imported from now on. [What the import changed…](app) Read more in
+  [From Ableton Live](ableton.md).
 - **Freeze tracks that have launcher clips.** The clips in the song become audio, and those in the launcher still play and can be
   changed. Good for songs from Ableton's Session View. Right-click a track and choose **Freeze and flatten**. Read more in
   [Mixing](mixing.md).

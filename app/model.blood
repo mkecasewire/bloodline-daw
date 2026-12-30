@@ -407,6 +407,7 @@ pub enum Msg {
     Capture { act: CaptureAct }
     KeepPlayed { act: KeepAct }
     UndoSteps { msg: StepMsg }
+    Imported { msg: ImportedMsg }
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
     /// Opens the panel on a track to choose an effect for it.

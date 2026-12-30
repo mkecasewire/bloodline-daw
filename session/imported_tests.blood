@@ -1,0 +1,46 @@
+/// Tests for the list of an import that a song keeps.
+namespace session
+
+priv fn said(text: str, tracks: [u32]) -> ImportLine { ImportLine { part: .LeftOut, text: text.clone(), tracks: tracks.to_vec() } }
+
+test "a song keeps the list of its import, and one without it does not grow" {
+    let s = Session.new()
+    assert !s.save().contains("imported")
+    let rev = s.revision()
+    s.keep_import("Room", [ImportLine { part: .Came, text: "2 tracks." }, said("Keys: “Fold”.", [1, 2, 3, 4])])
+    assert s.revision() > rev && !s.can_undo()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    let .Some(x) = copy.imported() else { assert false; return }
+    assert copy.imported() == s.imported() && x.name == "Room" && x.cut == 0 && x.lines[1].tracks == [1, 2, 3]
+    assert copy.save() == s.save()
+
+    // A song from before there was a list takes the place of one with it.
+    copy.load(std.bytes.of_str(Session.new().save().replace("\"version\":$VERSION", "\"version\":55")))?
+    assert !copy.is_imported()
+}
+
+test "a long list is kept up to its limit and the rest is counted" {
+    let s = Session.new()
+    s.keep_import("Room", [said("Line $i", []) for i in 0..500u32])
+    assert s.imported() is .Some(x) && x.lines.len() == 500 && x.cut == 0
+    let long = "é".repeat(500)
+    s.keep_import("Room", [said(long, []) for _ in 0..500])
+    assert s.imported() is .Some(x) && x.lines.len() == 65 && x.cut == 435
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.imported() == s.imported()
+}
+
+test "a damaged or much too long list is refused and changes nothing" {
+    let s = Session.new()
+    s.keep_import("Room", [said("Keys: gone.", [1])])
+    let good = s.save()
+    for (from, to) in [
+        ("Keys: gone.", "a".repeat(MAX_IMPORT_TEXT + 1)), ("Keys: gone.", ""), ("[1]", "[1,2,3,4]"), ("[1]", "[-1]"), ("\"LeftOut\"", "\"Lost\""), ("\"Room\"", "\"\"")
+    ] {
+        assert good.contains(from)
+        let bad = good.replace(from, to)
+        assert (try s.load(std.bytes.of_str(bad))).is_err() && s.save() == good
+    }
+}
