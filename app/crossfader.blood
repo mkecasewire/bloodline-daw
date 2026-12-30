@@ -24,6 +24,7 @@ pub enum FadeMsg {
 }
 
 /// The time that the buttons take, and the way that one is on.
+@derive(Copy)
 pub struct FadeBar {
     pub beats: f64 = 0.0
     priv ride: Option<Ride> = .None
