@@ -54,7 +54,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
-returns, sends, devices, notes and automation.
+returns, sends, devices, notes, automation and launcher cells.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
@@ -83,9 +83,10 @@ Such a plan can reuse the newest accepted material, including material waiting f
 only when its number, tempo, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
 
-Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter. For `what = 0`,
-`index` names a track (0 volume, 1 pan) or the main track at `track_count` (0 volume only). For 1 it names
-a device row and its catalog parameter. For 2 it names a send row (0 level) in the original send order.
+Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
+For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
+For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
+row in the original send order and `param` is 0 for level. Lane edits require a whole plan with a new material number.
 Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 

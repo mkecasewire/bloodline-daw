@@ -256,3 +256,53 @@ test "automation and a pending plan with new controls allocate nothing in render
     assert e.units[e.current.slots[1]].values[catalog.ST_BALANCE] == 100.0
     assert e.players[e.current.players[0]].values[catalog.SYNTH_LEVEL.to_u64()] == 0.375
 }
+
+test "a launch between timeline boundaries keeps the cell table and the volume lane in time" {
+    let curve = volume_curve([(0.0, 0.25), (8000.0, 0.75)])
+    let words = with_cells(curve, [cell(0.0, 10.0, 20.0, 3.0, 6000.0)])
+    let reference: Vec<f32> = []
+    for block in [4096u64, 64, 7, 1] {
+        let e = stage_engine(words)
+        assert e.play(0.0)
+        let _ = render(mut e, 103, block)
+        assert send(mut e, 1, GO, 20, 1)[0] == 3897.0
+        let (l, r) = render(mut e, 4813, block)
+        assert l == r
+        if block == 4096 { reference = l.clone() } else { assert l == reference }
+        // First the positive clip, then the negative cell after the 3 ms swap.
+        for k in 0..l.len() {
+            if k >= 3897 && k < 3921 { continue }
+            let level = 0.25 + 0.5 * (k + 104).to_f64() / 8000.0
+            let source = if k < 3897 { 0.5 } else { -0.5 }
+            assert near(l[k], (source * level).to_f32())
+        }
+    }
+}
+
+test "the count does not move automation ahead of a start inside a ramp" {
+    let words = volume_curve([(0.0, 0.25), (8000.0, 0.75)])
+    let direct = play_automated(words)
+    let counted = play_automated(words)
+    direct.stop()
+    let _ = render(mut direct, 40, 7)
+    let at = 523.0 / RATE
+    assert direct.play(at)
+    assert counted.count_in(at, 1) == 4000
+    let _ = render(mut counted, 4000, 37)
+    let (l, r) = render(mut direct, 1300, 4096)
+    let (a, b) = render(mut counted, 1300, 7)
+    assert a == l && b == r && !silent(a)
+}
+
+test "refusing an automation edit leaves the active ramp unchanged" {
+    let words = volume_curve([(100.0, 0.25), (1900.0, 0.75)])
+    let e = play_automated(words)
+    let reference = play_automated(words)
+    let _ = render(mut e, 247, 37)
+    let _ = render(mut reference, 247, 37)
+    words[words.len() - 1] = std.f64.NAN
+    assert e.set_plan(words) == PLAN_AUTOMATION
+    let (l, r) = render(mut e, 2000, 7)
+    let (a, b) = render(mut reference, 2000, 128)
+    assert l == a && r == b
+}
