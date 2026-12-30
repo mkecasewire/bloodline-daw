@@ -91,7 +91,8 @@ priv fn repeats(hits: [f32]) -> Vec<f32> {
     out
 }
 
-priv fn follow(ear: Ear, set: [SetBeat], end: f64) -> Found {
+priv fn follow(ear: Ear, hints: Hints, end: f64) -> Found {
+    let set = hints.set
     let n = ear.rise.len()
     let none = Found { times: [], frames: [], stretches: [] }
     if n < 2 * LONG { return none }
@@ -117,6 +118,12 @@ priv fn follow(ear: Ear, set: [SetBeat], end: f64) -> Found {
     let swap = pairs > 0.0 && off > on
     let at_beat = if swap { HALFWAY } else { 1.0f32 }
     let at_half = if swap { 1.0f32 } else { HALFWAY }
+
+    let asked = hints.step * FPS
+    if asked >= SHORT.to_f64() && asked <= LONG.to_f64() {
+        steps = std.f64.ln(asked)
+        pairs = 1.0
+    }
 
     // How much each step is worth by itself: a wide preference for usual tempos, or a narrow one for the set tempo.
     let taste: Vec<f64> = []

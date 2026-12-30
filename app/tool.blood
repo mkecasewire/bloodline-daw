@@ -56,6 +56,7 @@ priv fn job_progress(mut m: Model, progress: f64) {
 
 priv fn close_tool(mut m: Model) {
     if m.tool.at_once { m.notice = "" }
+    if m.tool.menu is .Beats { m.ask(ADAPT_BEATS, -1.0) }
     if m.menu == m.tool.menu { m.menu = .None }
     m.tool = ToolPanel {}
     m.stale = true
