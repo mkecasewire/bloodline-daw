@@ -206,6 +206,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Name => row.child("project")
         .Point { .. } => page.child("middle").child("timeline").child("lanes-box").child("point")
         .Tempo => row.child("transport").child("tempo")
+        .Position => row.child("transport")
         .Row { .. } => page.child("middle").child("launcher").child("title")
         .RowTempo { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("following").child("settings").child("tempo").child("field")
         .Track { .. } if m.launch.open => page.child("middle").child("launcher").child("title")

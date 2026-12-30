@@ -139,6 +139,9 @@ using the letter keys. See [Writing notes](notes.md).
 | Ctrl+drag a note | Copy the selected notes. |
 | Alt+drag | Ignore the time grid. |
 | Double-click | Add a note on empty space in Select mode. On a note, edit its pitch. |
+| 0 | Leave a rest and move forward one step (when Step by step is on). |
+| I | Tie the previous step's notes forward by one step (when Step by step is on). |
+| B | Go back one step and remove the notes there (when Step by step is on). |
 
 ## Play an instrument
 
@@ -165,6 +168,7 @@ Click in an [automation lane](automation.md) first, or press **A**. All but D, V
 | N | Add a point at the start marker, or at the playhead during playback. |
 | Left or Right | Move the selected points one grid step. Hold Ctrl+Shift for a tenth of it. |
 | Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
+| Ctrl+Up or Ctrl+Down | Bend the line after the selected point up or down. Only in automation lanes. |
 | P or T | Type the place or the value of the point. |
 | J | Add a jump: a second point on the same beat. |
 | Ctrl+A | Select all points of the lane. |
