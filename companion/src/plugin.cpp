@@ -41,6 +41,12 @@ struct Host : HostApplication {
 	}
 };
 
+std::string one_setting (const std::pair<const ParamID, ParamValue>& of) {
+	char value[32];
+	snprintf (value, sizeof value, "%.9g", of.second >= 0 && of.second <= 1 ? of.second : 0.0);
+	return ",\"setting\":" + std::to_string (of.first) + ",\"value\":" + value;
+}
+
 /** The course of one setting through an audio message. */
 struct Line {
 	const Move* points;
@@ -87,6 +93,12 @@ private:
 	std::mutex edits_lock;
 	std::map<ParamID, ParamValue> edits, meters;
 	uint32_t edit_count {0};
+	// The knobs that the user holds in the window.
+	std::set<ParamID> held;
+	// The knobs that have moved in the window since the last audio. In some plugins that is heard, so their lanes speak again.
+	std::set<ParamID> shown;
+	// The main thread is showing a value in the window, which some plugins report as an edit.
+	std::atomic<bool> showing {false};
 	// The audio thread uses these while it holds `audio`: the settings that a lane may move, and where lanes have them.
 	std::set<ParamID> movable;
 	std::map<ParamID, ParamValue> led;
@@ -101,6 +113,8 @@ private:
 	std::string load (const Head& head, Bytes& bytes);
 	bool show ();
 	void edited (const std::map<ParamID, ParamValue>& values);
+	void hold (ParamID id, bool on);
+	void follow (std::stringstream& words);
 	std::string settings ();
 	std::string texts (std::stringstream& words);
 	void restart ();
@@ -111,9 +125,9 @@ private:
 	static LRESULT CALLBACK message (HWND, UINT, WPARAM, LPARAM);
 
 	// The plugin tells the host. These may arrive on any thread if a plugin is careless.
-	tresult PLUGIN_API beginEdit (ParamID) override { return kResultOk; }
-	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override { edited ({{id, value}}); return kResultOk; }
-	tresult PLUGIN_API endEdit (ParamID) override { return kResultOk; }
+	tresult PLUGIN_API beginEdit (ParamID id) override { hold (id, true); return kResultOk; }
+	tresult PLUGIN_API performEdit (ParamID id, ParamValue value) override { if (!showing) edited ({{id, value}}); return kResultOk; }
+	tresult PLUGIN_API endEdit (ParamID id) override { hold (id, false); return kResultOk; }
 	tresult PLUGIN_API restartComponent (int32 flags) override {
 		PostMessageW (messages, RESTART, 0, 0);
 		if (flags & kParamValuesChanged) edited ({});
@@ -258,7 +272,24 @@ void Plugin::edited (const std::map<ParamID, ParamValue>& values) {
 		for (auto& v : values) edits[v.first] = v.second;
 		count = ++edit_count;
 	}
-	send_event ("edit", ",\"count\":" + std::to_string (count) + (values.size () == 1 ? ",\"setting\":" + std::to_string (values.begin ()->first) : ""));
+	send_event ("edit", ",\"count\":" + std::to_string (count) + (values.size () == 1 ? one_setting (*values.begin ()) : ""));
+}
+
+void Plugin::hold (ParamID id, bool on) {
+	if (on && showing) return;
+	{
+		std::lock_guard<std::mutex> guard (edits_lock);
+		if (on ? !held.insert (id).second : !held.erase (id)) return;
+	}
+	send_event (on ? "touch" : "release", one_setting ({id, controller->getParamNormalized (id)}));
+}
+
+/** Shows where lanes have their settings, soon and without holding up the audio. */
+void Plugin::follow (std::stringstream& words) {
+	std::lock_guard<std::mutex> guard (edits_lock);
+	ParamID id;
+	for (double value; words >> id >> value;) if (value >= 0 && value <= 1) meters[id] = value;
+	PostMessageW (messages, METERS, 0, 0);
 }
 
 void Plugin::restart () {
@@ -356,11 +387,14 @@ void Plugin::process (Bytes& message) {
 				std::lock_guard<std::mutex> edits_guard (edits_lock);
 				int32 index;
 				for (auto& e : edits) {
-					// The lane has the say over its knob.
-					if (std::any_of (lines.begin (), lines.end (), [&] (Line& l) { return l.setting == e.first; })) led.erase (e.first);
-					else if (auto* queue = in.addParameterData (e.first, index)) queue->addPoint (0, e.second, index);
+					// The lane has the say over its knob, and has to say it again.
+					led.erase (e.first);
+					if (std::any_of (lines.begin (), lines.end (), [&] (Line& l) { return l.setting == e.first; })) continue;
+					if (auto* queue = in.addParameterData (e.first, index)) queue->addPoint (0, e.second, index);
 				}
 				edits.clear ();
+				for (auto id : shown) led.erase (id);
+				shown.clear ();
 				if (!from) head.count = edit_count;
 			}
 			for (auto& l : lines) lead (l, from, from + count - 1);
@@ -420,6 +454,13 @@ void Plugin::serve () {
 		if (type == Pipe::TEXT) {
 			std::string text (message.begin (), message.end ());
 			if (text == "0 close") break;
+			std::stringstream words (text);
+			std::string re, word;
+			if (words >> re >> word && word == "follow") {
+				follow (words);
+				pipe.send ("{\"re\":" + re + "}");
+				continue;
+			}
 			on_main ([&] { request (text); });
 			continue;
 		}
@@ -585,8 +626,16 @@ LRESULT CALLBACK Plugin::message (HWND hwnd, UINT kind, WPARAM first, LPARAM sec
 		case RESTART: self->restart (); return 0;
 		case METERS: {
 			std::map<ParamID, ParamValue> now;
-			{ std::lock_guard<std::mutex> guard (self->edits_lock); now.swap (self->meters); }
+			{
+				std::lock_guard<std::mutex> guard (self->edits_lock);
+				now.swap (self->meters);
+				for (auto id : self->held) now.erase (id);
+			}
+			self->showing = true;
 			for (auto& m : now) self->controller->setParamNormalized (m.first, m.second);
+			self->showing = false;
+			std::lock_guard<std::mutex> guard (self->edits_lock);
+			for (auto& m : now) self->shown.insert (m.first);
 			return 0;
 		}
 		case WM_CLOSE:

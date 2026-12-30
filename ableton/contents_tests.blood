@@ -40,16 +40,16 @@ priv fn pad(received: str, choke: str) -> str {
 priv fn rack(tag: str, chains: str) -> str { "<$tag>${set_to("On", "true")}<Branches>$chains</Branches></$tag>" }
 
 test "note clips keep every note and where they loop" {
-    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" IsEnabled=\"false\" /><MidiNoteEvent Time=\"1\" Duration=\"0.25\" Velocity=\"400\" /><MidiNoteEvent Time=\"3\" Duration=\"nan\" />"
+    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" VelocityDeviation=\"-30\" IsEnabled=\"false\" /><MidiNoteEvent Time=\"1\" Duration=\"0.25\" Velocity=\"400\" /><MidiNoteEvent Time=\"3\" Duration=\"nan\" />"
     let t = set_of(midi(note_clip(notes, ""), "", "")).tracks[0].clone()
     assert t.note_clips.len() == 1 && t.clips.is_empty()
     let c = t.note_clips[0].clone()
-    assert c.name == "Riff" && c.colour == 12 && !c.off
+    assert c.name == "Riff" && c.colour == .Some(12) && !c.off
     assert c.place == Place { start: 8.0, length: 16.0, offset: 1.0, loop_on: true, loop_start: 0.0, loop_end: 4.0 }
     // In order of time; a missing release strength is Live's own 64; a note without a length is dropped.
     assert c.notes.len() == 2
     assert c.notes[0] == NoteEvent { start: 1.0, length: 0.25, key: 64.0, velocity: 127.0, release: 64.0, chance: 1.0, off: false }
-    assert c.notes[1] == NoteEvent { start: 2.0, length: 0.5, key: 64.0, velocity: 90.0, release: 30.0, chance: 0.75, off: true }
+    assert c.notes[1] == NoteEvent { start: 2.0, length: 0.5, key: 64.0, velocity: 90.0, release: 30.0, chance: 0.75, range: -30.0, off: true }
 }
 
 test "track automation starts with the song" {
@@ -278,4 +278,13 @@ test "loops, filters and the Drum Sampler of Live 12" {
     let c = set_of(midi("", "", rack("DrumGroupDevice", chain("DrumBranch", "Kick", "1", pad("92", "0"), cell)))).tracks[0].strip.clone()
     assert c.zones.len() == 1 && c.zones[0].low_key == 36 && c.zones[0].semitones == 5.0 && near(c.zones[0].gain, 0.5)
     assert near(c.zones[0].from, 0.25) && near(c.zones[0].to, 0.75) && c.zones[0].playback == .OneShot && c.devices[0].chains[0].key == .Some(36)
+}
+
+test "a clip names its colour in the numbers of its track, or has none" {
+    let riff = note_clip("", "")
+    let own = riff.replace(v("Color", "12"), "")
+    assert own != riff
+    // Up to Live 10 the number has another name, and the first colour is 140.
+    let xs: Vec<str> = [riff, own.replace("</MidiClip>", "${v("ColorIndex", "152")}</MidiClip>"), own.replace("</MidiClip>", "${v("Color", "-1")}</MidiClip>"), own]
+    assert [c.colour for c in set_of(midi(std.text.join(xs, ""), "", "")).tracks[0].note_clips] == [.Some(12), .Some(12), .None, .None]
 }

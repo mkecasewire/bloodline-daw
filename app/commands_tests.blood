@@ -4,7 +4,7 @@ namespace app;
 priv const DOWN_KEY: f64 = 63233.0
 priv const UP_KEY: f64 = 63232.0
 
-priv fn Rig.find(mut r: Rig, text: str) {
+fn Rig.find(mut r: Rig, text: str) {
     if !(r.m.menu is .Find) { r.key(CTRL, 107.0) }
     assert r.m.menu is .Find
     r.m.find.field.set(text)
@@ -12,7 +12,7 @@ priv fn Rig.find(mut r: Rig, text: str) {
     r.redraw()
 }
 
-priv fn Rig.run(mut r: Rig, text: str) {
+fn Rig.run(mut r: Rig, text: str) {
     r.find(text)
     r.key(0, 13.0)
     assert !(r.m.menu is .Find)
@@ -79,8 +79,8 @@ test "a command does the same from the search as by its shortcut" {
     for ix in 0..commands(Rig.new().m).len() {
         let rigs = [shortcut_rig(), shortcut_rig()]
         let all = commands(rigs[0].m)
-        // The page itself handles these two.
-        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+O" || all[ix].keys == "Ctrl+S" { continue }
+        // Ctrl+K opens the search itself.
+        if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+K" { continue }
         if all[ix].keys == "Enter" { for i in 0..2 {
             rigs[i].m.marker = 40.0
             rigs[i].m.new_notes(rigs[i].m.song.project().tracks[0].id)
@@ -93,7 +93,7 @@ test "a command does the same from the search as by its shortcut" {
         assert "${all[ix].name}: ${outcome(rigs[0])}" == "${all[ix].name}: ${outcome(rigs[1])}"
         checked += 1
     }
-    assert checked > 25
+    assert checked > 55
 }
 
 // With something to undo and redo, a view to go back to, copied clips and one clip selected.
@@ -113,17 +113,9 @@ priv fn shortcut_rig() -> Rig {
 }
 
 priv fn chord(keys: str) -> (u32, f64) {
-    let mods: u32 = 0
-    let rest = keys.clone()
-    for (name, bit) in [("Ctrl+", 1u32), ("Alt+", 4), ("Shift+", 2)] {
-        if rest.starts_with(name) { mods |= bit; rest = rest.replace(name, "") }
-    }
-    let code = match rest {
-        "Space" => 32.0, "Enter" => 13.0, "Home" => 63273.0, "Delete" => DELETE, "F2" => 63237.0, "F10" => 63245.0
-        "Page Up" => 63276.0, "Page Down" => 63277.0, "Up" => UP_KEY, "Down" => DOWN_KEY, "Left" => 63234.0, "Right" => 63235.0
-        _ => std.text.lower(rest).byte(0).to_f64()
-    }
-    (mods, code)
+    let .Some((key, mods)) = parse_keys(keys) else { assert false; return (0, 0.0) }
+    let held: u32 = (if mods.cmd { CTRL } else { 0 }) + (if mods.shift { 2 } else { 0 }) + (if mods.opt { 4 } else { 0 })
+    (held, key_code(key).to_f64())
 }
 
 test "parts of words find commands, and what was used last comes first" {

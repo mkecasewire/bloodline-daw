@@ -47,14 +47,47 @@ mute and effects to change them together.
    **Reverb**. Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
    **Send to…** in the track menu. Start low. The send follows the track fader,
-   so turning down the track also reduces what reaches the reverb.
+   so turning down the track also reduces what reaches the reverb. Click the
+   send's level and choose **Before the fader** to keep it as it is, even with
+   the fader all the way down. **Mute** still silences it.
 3. Adjust the return fader to change how much reverb reaches Main.
-   Returns have **Mute** in the mixer and go straight to Main.
+   Returns have **Mute** in the mixer and go straight to Main. A return can
+   also send to another return, such as an echo into a reverb. One that would
+   come back to itself is refused, and the line at the bottom says why.
 
 Click **Off** to enable a send at 0 dB. In the full mixer, click its level
 for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
 its sends. In a short window, open the sends with the button showing their count.
+
+## Move a track a little earlier or later
+
+Choose **Track delay…** in the menu of a track, group or return. Type
+milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
+all other tracks wait for it. Exports, single tracks and frozen tracks have
+the same timing. The mixer shows a delay beside where the track goes.
+
+Your microphone does not wait for these delays. An instrument that you play
+by hand does wait when another track is earlier, so set delays after recording.
+
+## Put a track in a room
+
+Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
+for a filtered sound, **Wide Slaps** for spaced echoes or **Velvet Tail** for a longer stereo decay.
+**Dry** is the level of the original sound and **Wet** the level of the room.
+On a return, Room starts with the room alone.
+
+**Choose recording** picks a file from the project and switches Response to **Recording**.
+Use a recording of a short, sharp sound and its echoes, up to ten seconds long.
+The name stays in the panel. Without the recording, the original sound passes through.
+
+**Pre-delay** sets the gap before the first reflection. Shorten **Length** and raise **Fade-out**
+to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a cut off.
+**Match level** keeps a loud recording at the level of your sound. It turns on when you choose one.
+
+While you play, the old room continues until the next one is ready. Longer recordings take
+more time. If you see a warning about several rooms, try putting one on a return and sending
+the tracks to it.
 
 ## Let the kick duck the bass
 
@@ -95,6 +128,7 @@ Use **FX** in the arrangement to reach it.
 | **Compressor** | Turn down loud moments. Lower **Threshold** to catch more of them. Raise **Ratio** for a stronger change. **Makeup** restores level. |
 | **Delay** | Add echoes. **Time** sets the gap. **Feedback** adds repeats. **Ping-pong** bounces them between speakers. |
 | **Reverb** | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
+| **Room** | Play the sound in a room, or in a recording of a real one. |
 | **Limiter** | Catch peaks above the **Ceiling**. Check the Main meters again after any later changes. |
 | **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
 | **Chorus** | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |

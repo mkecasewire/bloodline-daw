@@ -67,6 +67,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.tick_moves()
     m.sound_written()
     m.sync_autos()
+    m.check_takes()
     m.check_tracks()
     if !m.clock.playing { return }
     m.stale = true
