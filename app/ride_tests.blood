@@ -29,7 +29,7 @@ test "phrases come together in one undo step, and the line shows before it is ap
     let (r, id) = singer()
     let before = r.m.song.project().to_owned()
     ride_ask(mut r, .Open { track: 0 })
-    assert asked(mut r) == "237:0" && r.m.menu is .Ride
+    assert asked(mut r) == "276:0" && r.m.menu is .Ride
     // Nothing to apply yet.
     ride_ask(mut r, .Apply)
     assert r.m.song.project() == before && !take_levels(mut r.m, id + 9, voice())
@@ -74,7 +74,7 @@ test "the settings change the line at once, and stay for the next time" {
     // Closed while it listens, the host stops, and a late answer goes nowhere.
     let _ = asked(mut r)
     let _ = on(mut r.m, .Escape, ui.Cmds.new())
-    assert asked(mut r) == "238:0" && !take_levels(mut r.m, id, voice())
+    assert asked(mut r) == "277:0" && !take_levels(mut r.m, id, voice())
 }
 
 test "an own line is replaced or kept" {
@@ -99,7 +99,7 @@ test "the voice is held above the other tracks, and follows them" {
     let _ = asked(mut r)
     r.redraw()
     r.press_button("Above the other tracks")
-    assert asked(mut r) == "237:1" && r.m.riding.listens
+    assert asked(mut r) == "276:1" && r.m.riding.listens
     // The clip starts at second 2. The band is as uneven as the voice, so there is nothing to do.
     let heard: Vec<f32> = [-120.0f32 for _ in 0..100u64]
     heard.append_move(voice())
@@ -154,7 +154,7 @@ test "the menu of a track with audio offers it, and that of any other track says
     r.m.menu = .Track { id: track }
     r.redraw()
     r.press_button("Even out…")
-    assert r.m.menu is .Ride && r.m.picked[..] == [id] && asked(mut r) == "237:0"
+    assert r.m.menu is .Ride && r.m.picked[..] == [id] && asked(mut r) == "276:0"
 }
 
 test "a long take is cut in pauses, so that every line keeps within its points" {

@@ -3,8 +3,8 @@
 namespace app
 
 // Requests to the host; see docs/architecture.md.
-priv const RIDE_LISTEN: u32 = 237
-priv const RIDE_STOP: u32 = 238
+priv const RIDE_LISTEN: u32 = 276
+priv const RIDE_STOP: u32 = 277
 
 priv const RIDE_W: f64 = 430.0
 priv const RIDE_SLIDE_W: f64 = 230.0

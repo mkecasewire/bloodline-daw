@@ -1241,8 +1241,8 @@ Line up: `109` starts aligning the selected audio clips to the first one in `web
 or fits in several places); `110` cancels the running worker;
 `111` notes completion.
 
-Even out: `237` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
-`238` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
+Even out: `276` measures the clips of the panel "Even out…" (0), or its track and the rest of the song (1), in `web/ride-worker.js`;
+`277` stops that. `app_ride_clips` gives `[track, clip...]`. For each clip the worker answers with a level in dB for every 20 ms of
 what it plays, in the same order (`app_ride_levels`). For the song it renders the plan twice, without the devices of the main track:
 the track alone after its fader, and everything else (`app_ride_song`, from the start of the song). `app_ride_progress` reports
 0..1, or −1 for a failure. The phrases and lines are made in the app by `ride.even_out`, again after every change of a setting, and
