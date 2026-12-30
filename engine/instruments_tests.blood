@@ -68,10 +68,11 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         let words = with_devices(dry, [(9.0, 0.0, kind)])
         words[23] = 1.0
         words[27] = 1.0
-        let slots = catalog.sample_count(kind).to_u64()
-        let first = 20 + 12 + 6 + catalog.param_count(kind).to_u64()
+        let slots = slots_for(kind)
+        let first = 20 + 12 + 6 + words[10].to_u64()
         for i in 0..slots { words[first + i] = 7.0 }
         let .Some(i) = synth.Instrument.new(kind, 8000.0) else { return }
+        if kind == catalog.SAMPLED { assert i.set_zones(words[42..first]) }
         if kind == catalog.DRUMS {
             // The source of the second pad.
             words[38 + catalog.PAD_PARAMS.to_u64()] = catalog.PAD_SAMPLE.to_f64()

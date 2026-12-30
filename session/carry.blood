@@ -1,0 +1,233 @@
+/// Automation that goes along when clips are moved, copied, repeated or deleted.
+///
+/// What a lane does within a clip belongs to the clip. It is taken from the project before the edit and put over what is
+/// at the clip's new place. Everywhere else the lanes keep their course; where a clip was, they run straight across.
+namespace session
+
+// What a lane moves, in words that also mean something on another track.
+@derive(Copy, Eq)
+enum Role {
+    Track { param: u32 }
+    Send { to: u32 }
+    // The `nth` device of its kind on the track.
+    Setting { kind: u32, nth: u64, param: u32 }
+}
+
+// Part of a curve for the beats between two others, with a point at both.
+struct Laid { from: f64, to: f64, points: Vec<Point> }
+
+// Neighbouring clips that go to the same track by the same distance.
+@derive(Copy)
+struct Span { track: u32, from: f64, to: f64, onto: u32, by: f64 }
+
+// What a clipboard keeps of a lane: the row counted from its top row and beats from its start.
+struct CopiedCurve { row: u64, role: Role, from: f64, to: f64, points: Vec<Point> }
+
+/// Whether automation goes along with clips. It does at first. This is a setting of the person, so neither loading nor
+/// undo changes it.
+pub fn Session.carries(s: Session) -> bool { !s.lanes_stay }
+
+/// Lets automation go along with clips, or keeps it in place.
+pub fn Session.set_carries(mut s: Session, on: bool) { s.lanes_stay = !on }
+
+/// Says once whether the last edit of clips left automation behind, because the other track has nothing it could move.
+pub fn Session.take_left_behind(mut s: Session) -> bool { std.mem.replace(mut s.left_behind, false) }
+
+priv fn lane_role(t: Track, l: Lane) -> Option<Role> {
+    if l.target == 0 { return .Some(.Track { param: l.param }) }
+    for x in t.sends { if x.id == l.target { return .Some(.Send { to: x.to }) } }
+    let all = track_devices(t)
+    let i = all.find_index({ d => d.id == l.target }) ?? return .None
+    .Some(.Setting { kind: all[i].kind, nth: [d.id for d in all[0..i] if d.kind == all[i].kind].len(), param: l.param })
+}
+
+// The control with a role on a track.
+priv fn control_as(t: Track, role: Role) -> Option<Control> {
+    match role {
+        .Track { param } => .Some(Control { track: t.id, target: 0, param })
+        .Send { to } => .Some(Control { track: t.id, target: t.sends[t.sends.find_index({ x => x.to == to }) ?? return .None].id, param: VOLUME })
+        .Setting { kind, nth, param } => {
+            let same = [d.id for d in track_devices(t) if d.kind == kind]
+            if nth < same.len() { .Some(Control { track: t.id, target: same[nth], param }) } else { .None }
+        }
+    }
+}
+
+// The spans of clips and where they go. `pairs` holds each clip as it was and as it is now.
+priv fn spans_of(pairs: [(Clip, Clip)], bpm: f64) -> Vec<Span> {
+    let all = [Span { track: a.track, from: a.start, to: a.start + b.end(bpm) - b.start, onto: b.track, by: b.start - a.start } for (a, b) in pairs]
+    all.sort_by { x, y =>
+        if x.track != y.track { x.track.cmp(y.track) } else if x.onto != y.onto { x.onto.cmp(y.onto) } else { (x.from + x.by).cmp(y.from + y.by) }
+    }
+    let out: Vec<Span> = []
+    for x in all {
+        if !out.is_empty() {
+            let last = out[out.len() - 1]
+            if last.track == x.track && last.onto == x.onto && std.f64.abs(last.by - x.by) <= TOUCH && x.from <= last.to + TOUCH {
+                out[out.len() - 1] = Span { to: std.f64.max(last.to, x.to), ..last }
+                continue
+            }
+        }
+        out.push(x)
+    }
+    out
+}
+
+// After an edit that has put clips in their new places: takes their automation along.
+priv fn carry_along(mut s: Session, before: Project, pairs: [(Clip, Clip)], cut: bool) {
+    s.left_behind = s.carries() && carry(mut s.p, before, pairs, cut)
+}
+
+// Takes the automation of clips along, from `old` to `p`. With `cut` it leaves its old place. True if some stayed behind.
+priv fn carry(mut p: Project, old: Project, pairs: [(Clip, Clip)], cut: bool) -> bool {
+    if old.tracks.view_of().all({ t => t.lanes.is_empty() }) { return false }
+    let spans = spans_of(pairs, old.bpm)
+    let left = false
+    let puts: Vec<(Control, Vec<Laid>)> = []
+    let i: u64 = 0
+    while i < spans.len() {
+        let end = i + 1
+        while end < spans.len() && spans[end].track == spans[i].track && spans[end].onto == spans[i].onto { end += 1 }
+        let mine = spans[i..end].to_vec()
+        i = end
+        let from: view Track = old.tracks[track_index(old, mine[0].track) ?? continue]
+        let onto: view Track = p.tracks[track_index(p, mine[0].onto) ?? continue]
+        let cuts: Vec<(Control, Vec<Point>)> = []
+        for l in from.lanes {
+            let of = lane_role(from, l)
+            let to = if of is .Some(role) { control_as(onto, role) } else { Option<Control>.None }
+            let .Some(id) = to else {
+                left = left || mine.any({ x => has_points(l.points, x.from, x.to) })
+                continue
+            }
+            puts.push((id, [Laid { from: x.from + x.by, to: x.to + x.by, points: later(stretch(l.points, x.from, x.to), x.by) } for x in mine]))
+            if cut { cuts.push((Control { track: from.id, target: l.target, param: l.param }, cut_out(l.points, mine))) }
+        }
+        for (id, points) in move cuts { set_curve(mut p, id, points) }
+    }
+    for (id, xs) in puts { put_stretches(mut p, id, xs) }
+    left
+}
+
+// Takes the automation under deleted clips away.
+priv fn cut_lanes(mut p: Project, gone: [Clip]) {
+    let spans = spans_of([(c.clone(), c.clone()) for c in gone], p.bpm)
+    for t in mut p.tracks {
+        let mine = [x for x in spans if x.track == t.id]
+        if mine.is_empty() { continue }
+        for l in mut t.lanes { l.points = cut_out(l.points, mine) }
+    }
+}
+
+// The lanes under the clips of a clipboard.
+priv fn copied_curves(p: Project, clips: [Clip], rows: [u32], top: u64, from: f64) -> Vec<CopiedCurve> {
+    let out: Vec<CopiedCurve> = []
+    for x in spans_of([(c.clone(), c.clone()) for c in clips], p.bpm) {
+        let t: view Track = p.tracks[track_index(p, x.track) ?? continue]
+        let row = (rows.find_index({ id => id == x.track }) ?? top) - top
+        for l in t.lanes {
+            let of = lane_role(t, l)
+            if of is .Some(role) {
+                out.push(CopiedCurve { row, role, from: x.from - from, to: x.to - from, points: later(stretch(l.points, x.from, x.to), -from) })
+            }
+        }
+    }
+    out
+}
+
+// Pastes them at a beat. True if some found nothing to move.
+priv fn paste_curves(mut p: Project, curves: Vec<CopiedCurve>, rows: [u32], top: u64, at: f64) -> bool {
+    let left = false
+    for c in curves {
+        if top + c.row >= rows.len() { continue }
+        let t: view Track = p.tracks[track_index(p, rows[top + c.row]) ?? continue]
+        if control_as(t, c.role) is .Some(id) {
+            put_stretches(mut p, id, [Laid { from: c.from + at, to: c.to + at, points: later(c.points, at) }])
+        } else if c.points.len() > 2 { left = true }
+    }
+    left
+}
+
+priv fn has_points(xs: [Point], from: f64, to: f64) -> bool {
+    let k = first_after(xs, to)
+    k > 0 && xs[k - 1].beat >= from
+}
+
+// The curve between two beats, with a point at both. It copies only what lies between them.
+priv fn stretch(xs: [Point], from: f64, to: f64) -> Vec<Point> {
+    let out = [Point { beat: from, value: leaving(xs, from) }]
+    for x in xs[first_after(xs, from)..] {
+        if x.beat >= to { break }
+        out.push(x)
+    }
+    out.push(Point { beat: to, value: arriving(xs, to) })
+    out
+}
+
+// The curve without its points in the spans, which are in order.
+priv fn cut_out(xs: [Point], spans: [Span]) -> Vec<Point> {
+    let gaps = [Laid { from: x.from, to: x.to, points: [] } for x in spans if has_points(xs, x.from, x.to)]
+    if gaps.is_empty() { xs.to_vec() } else { laid_over(xs, gaps, []) }
+}
+
+// The curve with others laid over it, in order of their beats. Where two overlap the later one wins.
+// Points of `had` stay even if they change nothing.
+priv fn laid_over(xs: [Point], over: [Laid], had: [Point]) -> Vec<Point> {
+    let parts: Vec<Vec<Point>> = [head(xs, over[0].from)]
+    let edges: Vec<f64> = []
+    for i in 0..over.len() {
+        let x: view Laid = over[i]
+        edges.push(x.from)
+        if i + 1 < over.len() && over[i + 1].from < x.to {
+            parts.push(if x.points.is_empty() { [] } else { stretch(x.points, x.from, over[i + 1].from) })
+            continue
+        }
+        parts.push(x.points.clone())
+        edges.push(x.to)
+        if i + 1 == over.len() { parts.push(tail(xs, x.to)) }
+        else if over[i + 1].from > x.to + TOUCH { parts.push(stretch(xs, x.to, over[i + 1].from)) }
+    }
+    without_idle(joined(parts), had, edges)
+}
+
+// Leaves out the points at `edges`, which are in order, that change nothing and were not in `had`.
+priv fn without_idle(xs: [Point], had: [Point], edges: [f64]) -> Vec<Point> {
+    let out: Vec<Point> = []
+    let e: u64 = 0
+    for i in 0..xs.len() {
+        let x = xs[i]
+        while e < edges.len() && edges[e] < x.beat { e += 1 }
+        let k = first_after(had, x.beat)
+        let old = k > 0 && had[k - 1] == x || k > 1 && had[k - 2] == x
+        if e < edges.len() && edges[e] == x.beat && !old && is_idle(out, x, xs[i + 1..]) { continue }
+        out.push(x)
+    }
+    out
+}
+
+priv fn is_idle(before: [Point], x: Point, after: [Point]) -> bool {
+    if before.is_empty() { return !after.is_empty() && after[0].beat > x.beat && after[0].value == x.value }
+    let a = before[before.len() - 1]
+    if a.beat >= x.beat { return false }
+    if after.is_empty() { return a.value == x.value }
+    let b = after[0]
+    let line = a.value + (b.value - a.value) * ((x.beat - a.beat) / (b.beat - a.beat))
+    b.beat > x.beat && std.f64.abs(line - x.value) <= 0.000000001 * std.f64.abs(x.value)
+}
+
+// Lays stretches over the lane of a control. Without a lane it was at its own value all along. A stretch that stands still
+// at the value that is there already is left out.
+priv fn put_stretches(mut p: Project, id: Control, over: [Laid]) {
+    let .Some(i) = track_index(p, id.track) else { return }
+    let .Some(value) = stored_value(p, id) else { return }
+    let xs: Vec<Point> = if lane_index(p.tracks[i].lanes, id) is .Some(k) { p.tracks[i].lanes[k].points.clone() } else { [Point { beat: 0.0, value }] }
+    let news = [x.clone() for x in over if !stands_at(x.points, leaving(xs, x.from)) || !stands_at(stretch(xs, x.from, x.to), leaving(xs, x.from))]
+    if !news.is_empty() { set_curve(mut p, id, laid_over(xs, news, xs)) }
+}
+
+priv fn stands_at(xs: [Point], value: f64) -> bool { xs.all({ x => x.value == value }) }
+
+priv fn set_curve(mut p: Project, id: Control, xs: [Point]) {
+    let .Some(r) = limits_of(p, id) else { return }
+    if track_index(p, id.track) is .Some(i) { put_lane(mut p.tracks[i].lanes, id, tidy_points(r, xs)) }
+}

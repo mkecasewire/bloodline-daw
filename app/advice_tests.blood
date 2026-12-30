@@ -1,0 +1,53 @@
+namespace app
+
+priv const CLIPPED: str = r#"[{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."}]"#
+
+priv fn open_report(mut r: Rig) {
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Check the mix")
+    assert r.m.menu is .MixCheck
+}
+
+test "mix check on an empty song offers another check and stops halfway" {
+    let r = Rig.empty()
+    open_report(mut r)
+    assert r.m.check.running && r.m.effects[0].0 == 130
+    assert r.m.check.receive(1.0, std.bytes.of_str("[]"))
+    assert !r.m.check.running && r.m.check.status == "No mix problems were found."
+    r.redraw()
+    r.click_on(0, "Check again")
+    assert r.m.check.receive(0.5, []) && r.m.check.progress == 0.5
+    r.redraw()
+    r.click_on(0, "Stop check")
+    assert !r.m.check.running && r.m.effects[1].0 == 130 && r.m.effects[2].0 == 131
+    assert !r.m.check.receive(1.0, std.bytes.of_str(CLIPPED)) && r.m.check.rows.is_empty()
+}
+
+test "mix check only moves the marker on request and Ignore expires on recheck" {
+    let r = Rig.new()
+    let revision = r.m.song.revision()
+    open_report(mut r)
+    assert !r.m.check.receive(1.0, std.bytes.of_str("["))
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    r.redraw()
+    assert r.m.marker == 0.0 && r.m.track.is_none()
+    r.click_on(0, "Clipping")
+    assert r.m.marker == 3.0 && r.m.track == .Some(1) && r.m.menu is .None
+    open_report(mut r)
+    r.click_on(0, "Ignore")
+    assert r.m.check.rows.is_empty()
+    r.click_on(0, "Check again")
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    assert r.m.check.rows.len() == 1 && r.m.song.revision() == revision
+}
+
+test "mix check cannot jump to a deleted track" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    assert r.m.song.delete_track(1) && r.m.check.revision != r.m.song.revision()
+    r.redraw()
+    r.click_on(0, "Clipping")
+    assert r.m.track.is_none() && r.m.marker == 0.0 && r.m.menu is .MixCheck
+    assert r.m.check.status == "This track was deleted. Check the mix again."
+}

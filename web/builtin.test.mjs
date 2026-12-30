@@ -1,0 +1,118 @@
+// Run after `node tools/build.mjs`: node --test web/builtin.test.mjs
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { createBuiltin, createMaker, renderBuiltin } from './builtin.js'
+import { chunks, instantiate, lend, pull } from './wasm.js'
+
+const RATE = 48000
+const load = async (name) => instantiate(new WebAssembly.Module(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
+const engine = await load('engine')
+const app = await load('app')
+
+/** The host around a real app whose wishes are the texts in `wishes`. `make` waits for `hold`. */
+function host({ hold, make = async (request, rate) => renderBuiltin(engine, request, rate) } = {}) {
+  const handle = app.open_surface(1440, 900, 0)
+  const wishes = new Map()
+  const stored = new Map()
+  const log = { made: 0, reports: [], placed: [] }
+  const exports = {
+    ...app,
+    app_builtin_request(_, wish, ptr, length) {
+      const bytes = new TextEncoder().encode(wishes.get(wish) ?? '')
+      if (length >= bytes.length) new Uint8Array(app.memory.buffer, ptr, bytes.length).set(bytes)
+      return bytes.length
+    },
+    app_builtin_place(_, wish, id) {
+      log.placed.push(id)
+      return wishes.delete(wish)
+    },
+  }
+  const builtin = createBuiltin({
+    ui: () => ({ exports, handle, wake() {} }),
+    rate: () => 8000,
+    preview: () => ({ select() {}, play() {}, stop() {} }),
+    select() {},
+    async importSample(name, { rate, channels }) {
+      const id = lend(app, [new TextEncoder().encode(name)], (...text) => app.app_import_begin(handle, ...text, rate, channels.length, channels[0].length))
+      for (const { parts } of chunks(channels)) lend(app, [parts[0], parts[1] ?? parts[0]], (...slices) => app.app_import_feed(handle, id, ...slices))
+      return id
+    },
+    cancel: (id) => app.app_import_cancel(handle, id),
+    keep: (id, sample) => stored.set(id, sample),
+    samples: () => JSON.parse(new TextDecoder().decode(pull(app, Uint8Array, (...out) => app.app_save(handle, ...out)))).samples,
+    read: async (id) => stored.get(id),
+    report: (text) => log.reports.push(text),
+    status() {},
+    async make(...args) {
+      log.made++
+      await hold?.()
+      return make(...args)
+    },
+  })
+  return { builtin, wishes, log, stored }
+}
+
+const request = (bpm) => JSON.stringify({ id: 'attic-bass', name: `Attic Bass, ${bpm} BPM`, bpm, semitones: 0, stereo: false, repeats: true })
+
+test('placing a sound twice makes it once and uses one sample', async () => {
+  const { builtin, wishes, log, stored } = host()
+  wishes.set(1, request(120)).set(2, request(120)).set(3, request(100))
+  for (const wish of [1, 2, 3]) await builtin.place(wish)
+  const [first, second, other] = log.placed
+  assert.ok(first > 0 && second === first && other !== first)
+  assert.deepEqual([log.made, stored.size, log.reports], [2, 2, []])
+  assert.equal(stored.get(other).channels[0].length, 16 * 0.6 * 8000)
+})
+
+test('a tempo changed while the sound is made gives the sound at the new tempo', async () => {
+  const { builtin, wishes, log, stored } = host({ hold: () => wishes.set(1, request(100)) })
+  wishes.set(1, request(120))
+  await builtin.place(1)
+  assert.equal(log.placed.length, 1)
+  assert.equal(stored.get(log.placed[0]).channels[0].length, 16 * 0.6 * 8000)
+})
+
+test('a sound that is no longer wanted, or cannot be made, leaves nothing behind', async () => {
+  const gone = host({ hold: () => gone.wishes.clear() })
+  gone.wishes.set(1, request(120))
+  await gone.builtin.place(1)
+  assert.deepEqual([gone.log.placed, gone.log.reports, gone.stored.size], [[], [], 0])
+  const broken = host({ make: async () => { throw Error('no memory') } })
+  broken.wishes.set(1, request(120))
+  await broken.builtin.place(1)
+  assert.deepEqual([broken.log.placed, broken.stored.size], [[0], 0])
+  assert.match(broken.log.reports[0], /Attic Bass, 120 BPM was not added: no memory/)
+})
+
+test('makes mono and stereo sounds and loops of the right length, and refuses the rest', () => {
+  const rim = renderBuiltin(engine, { id: 'rim', bpm: 120, semitones: 0, stereo: false }, RATE)
+  assert.equal(rim.channels.length, 1)
+  const loop = renderBuiltin(engine, { id: 'harbour-drums', bpm: 96, semitones: 0, stereo: true }, RATE)
+  assert.deepEqual(loop.channels.map((c) => c.length), [240000, 240000])
+  assert.ok(loop.channels[0].some((v) => Math.abs(v) > 0.1))
+  for (const bad of [{ id: 'none' }, { bpm: 5 }, { bpm: NaN }, { semitones: 40 }, { stereo: false }]) {
+    assert.throws(() => renderBuiltin(engine, { id: 'harbour-drums', bpm: 120, semitones: 0, stereo: true, ...bad }, RATE), /refused/)
+  }
+})
+
+test('the maker runs one sound at a time, sends the engine once and starts again after a failure', async () => {
+  let workers = 0
+  let loads = 0
+  const seen = []
+  const make = createMaker(async () => ++loads, () => {
+    workers++
+    return {
+      terminate() {},
+      postMessage({ wasm, request }) {
+        seen.push([wasm, request])
+        setTimeout(() => this.onmessage({ data: request === 'bad' ? { error: 'broken' } : { sample: request } }))
+      },
+    }
+  })
+  assert.deepEqual(await Promise.all([make('a'), make('b')]), ['a', 'b'])
+  await assert.rejects(make('bad'), /broken/)
+  assert.equal(await make('c'), 'c')
+  assert.deepEqual(seen, [[1, 'a'], [undefined, 'b'], [undefined, 'bad'], [2, 'c']])
+  assert.equal(workers, 2)
+})
