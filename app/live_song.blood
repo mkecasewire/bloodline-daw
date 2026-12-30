@@ -246,7 +246,7 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
             let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
             if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
-            if p.damaged { tell_of(mut b.plugins, "The settings of $name, which are damaged or too large", on) }
+            if p.damaged { tell_of(mut b.plugins, "The settings of $name, ${if p.large { "because those of the whole set take more than ${session.MAX_PLUGIN_TEXT / 4 * 3 / 1000000} MB" } else { "which are damaged" }}", on) }
             if rack { tell_of(mut b.plugins, "$name, in a rack. It is kept, switched off", on); continue }
             if p.instrument && !sits && !(how is .Missing | .NoVersion) { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on); continue }
             match how {

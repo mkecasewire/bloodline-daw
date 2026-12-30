@@ -80,7 +80,7 @@ test('VST2 conversion only keeps accepted VST3 state and closes every temporary 
       if (plugin === 1) throw Error('This version cannot read that state')
     },
     async state(plugin) {
-      if (plugin === 2) return new Uint8Array(3 * 1024 * 1024 + 1)
+      if (plugin === 2) return new Uint8Array(16 * 1024 * 1024 + 1)
       if (plugin === 3) throw Error('Disconnected')
       return Uint8Array.of(8, 255)
     },

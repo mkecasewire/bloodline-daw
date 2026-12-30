@@ -190,7 +190,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
 - Saved files have version 25, and versions 1 to 24 still open. The number must rise with every new stored field, because
-  unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
+  unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
 ## Effects and instruments in `session`
@@ -1431,8 +1431,8 @@ have and the MIDI effects that are left out.
 ### Plugins of a set
 
 `ableton.Device.plugin` keeps the type, id, name, maker and settings of a VST2 or VST3 plugin, and whether it is an instrument.
-Live writes settings as hexadecimal text and a class id as four signed numbers. All settings together may be 4 MiB of base64; what is
-damaged or beyond that is left out and reported.
+Live writes settings as hexadecimal text and a class id as four signed numbers. All settings together may be 40 MiB of base64, 31 MB as bytes; what is
+damaged or beyond that is left out, and the report says which.
 
 `live_devices` lists the plugins of a strip with their place, and `Builder.plugins_of` (`app/live_song.blood`) puts them there:
 
@@ -1447,6 +1447,9 @@ damaged or beyond that is left out and reported.
 `app_plugin_names` says what this computer has. `conversions` of `app_live_needs` asks for the settings of VST2 plugins: once the
 user has pressed Import, `convertPluginSettings` opens the VST3 version, gives it the VST2 settings with their id, reads
 the VST3 settings back and hands them to `app_live_converted`. If that fails, the plugin starts at its usual settings, and the report says so.
+
+A session holds settings from 1,024 characters on once, for the project and all undo steps together (`session/settings.blood`). There
+`state` is a key; `Session.settings` gives the text and `Session.whole_plugin` a plugin with its texts. Saved songs have the texts.
 
 Since version 16 of the saved file, `session.Plugin` has `vst2`, `instrument`, `replacement` and `replacement_state`. For a VST2
 plugin `id` and `state` stay the original ones; the companion gets the other two (`active_id`, `active_state`).
