@@ -6,12 +6,15 @@ function rig(companion) {
   const saved = {}
   const shown = []
   const options = []
+  const timers = []
+  const now = { companion }
   const plugins = createPlugins({
     settings: { get: (name) => saved[name], set: (name, value) => (saved[name] = value) },
     onChange: (state) => shown.push(state),
-    connect: async (given) => (options.push(given), companion),
+    connect: async (given) => (options.push(given), now.companion),
+    later: (look) => timers.push(look),
   })
-  return { plugins, saved, shown, options, states: () => shown.map(({ state }) => state) }
+  return { plugins, saved, shown, options, timers, now, states: () => shown.map(({ state }) => state) }
 }
 const LIST = { plugins: [{ name: 'A' }, { name: 'B' }], failed: [{ file: 'C.vst3', why: 'It\ncrashed' }], scanning: false }
 
@@ -63,4 +66,21 @@ test('a paired page connects once with its key, follows a scan and notices the e
   assert.equal(r.shown.at(-1).state, COMPANION.ready)
   r.options[0].onClose()
   assert.equal(r.shown.at(-1).state, COMPANION.missing)
+})
+
+test('a companion that starts later is found without asking, and so is one that starts again', async () => {
+  const r = rig(null)
+  await r.plugins.find()
+  await r.plugins.find()
+  assert.equal(r.timers.length, 1)
+  await r.timers.shift()()
+  assert.equal(r.shown.length, 4)
+  r.now.companion = { paired: true, list: async () => LIST }
+  await r.timers.shift()()
+  assert.equal(r.shown.at(-1).state, COMPANION.ready)
+  assert.equal(r.timers.length, 0)
+  r.options.at(-1).onClose()
+  await r.timers.shift()()
+  assert.deepEqual(r.states().slice(-3), [COMPANION.ready, COMPANION.missing, COMPANION.ready])
+  assert.equal(r.timers.length, 0)
 })

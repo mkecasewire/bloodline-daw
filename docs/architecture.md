@@ -557,8 +557,11 @@ processes the track ahead of playback with the [companion app](design/companion.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
    `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
-3. After a change it starts again 10 ms after the playhead, writes over the same sample, and does the part before the
-   playhead last. Half a second after the last turn of a knob the plugin's settings go into the project.
+3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
+   the playhead, and 10 s more in case an earlier sound rings on.
+4. While the user turns a knob and the song plays, processing goes on without a new start, 30 ms ahead of the playhead, or
+   up to 100 ms if sound arrives too late. So every step of the turn is heard. A second after the last step it runs ahead
+   again. Half a second after the last turn of a knob the plugin's settings go into the project.
 
 A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
 twice, at 23 MB a minute each at 48 kHz.
@@ -587,8 +590,8 @@ Settings belong to the person and this browser, not to the project: they are not
 `web/settings.js` keeps them in `localStorage`, and the app only shows them. The preferences panel is
 `app/preferences.blood`. `web/output.js` sends the sound to the chosen device, found by its id or else by its name; while
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
-[companion app](design/companion.md) and its key. It connects only when the Plugins page is opened, because a browser may
-ask the user for permission then.
+[companion app](design/companion.md) and its key. It first connects when the Plugins page is opened, because a browser may
+ask the user for permission then. While the companion is not running it looks again every three seconds.
 
 ### Tuner
 
