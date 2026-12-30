@@ -569,7 +569,7 @@ bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `co
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
 bl_dither_close(h) -> bool
 bl_wave_open(header: [u8], file_size: u64) -> u64                   opens WAV/RF64/BW64/AIFF/AIFC (whole or prefix), 0 on failure
-bl_wave_info(h, mut out: [f64]) -> u32                              [container, rate, ch, bits, offset, frames, tempo, recovered]
+bl_wave_info(h, mut out: [f64]) -> u32                              [container, rate, ch, bits, offset, frames, tempo, recovered, time in seconds where it was recorded or -1]
 bl_wave_decode(h, block: [u8], channel: u32, mut out: [f32]) -> u32 complete frames decoded from frame-aligned audio bytes
 bl_wave_close(h) -> bool
 bl_resample_open(in_rate: u32, out_rate: u32, frames: u64, ch: u32, quality: u32) -> u64  streaming resampler (0 export, 1 preview)
@@ -878,6 +878,12 @@ sample for sample. With `rings` each part is played alone until it has died away
 picture, tempo and key: ID3v2.3 and a LIST chunk after the audio of a WAV, Vorbis comments in FLAC and Opus, and `ilst` in M4A.
 A new format needs its writer there and its reader in `web/tags.js`.
 
+With `place`, `web/wav-place.js` adds where a file belongs: `bext` with the first frame in the song before the audio of a WAV, and
+`cue `, `LIST` (names), `smpl` (loop) and `acid` (tempo) after it; `MARK` and `INST` in AIFF. The date in `bext` stays empty, so the
+same song gives the same bytes. AIFF is the finished WAV with its bytes turned round. `wave/place_tests.blood` holds two of these
+files, which a test of the writer compares, so both sides change together. A WAV file over 4 GB gets an RF64 header. On import
+`app_import_recorded` tells the app the time, which `app/recorded.blood` keeps until the page or the song is closed.
+
 With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for a recording when a
 track needs it (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes
 the plan apart and writes one in which only that track has clips and notes. Silent strips stay in it if something depends on
@@ -917,6 +923,7 @@ app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) ->
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_again(h, id: u32) -> bool             feeds a stored sample anew, all of it, after a part of it changed
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
+app_import_recorded(h, id: u32, at_s: f64) -> bool   where its file says it was recorded, offered in the status bar; not saved
 app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make, the most urgent first, 12 numbers each: id, sample, speed, semitones, the beginning and length of a window in seconds (length 0 for the whole sample), 1 if that is a part and 0 if it is a loop, the second of the sample where it is needed first, the seconds until then, 1 if other audio stands in, and how many heard clips and how many silent ones wait
 app_stretch_started(h, id: u32, frames: u32) -> bool  a part of it can be played now; false if nobody wants it
 app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
@@ -1072,7 +1079,7 @@ app_file_saved(h, revision: u64)                 a project file holds the projec
 app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
 app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
 app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
-app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
+app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8])
                                                  state 0 idle/stopped, 1 running, 2 finished, 3 failed
 app_export_film(h, seconds: f64, note: [u8])     how long the song's video is; 0 with the reason if it cannot be exported
 app_export_picture(h, name: [u8])                name of the picture chosen for exports; empty if there is none

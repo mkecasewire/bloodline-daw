@@ -245,6 +245,8 @@ pub enum Msg {
     Hear { action: HearAction }
     Beats { action: BeatsAction }
     Align { action: AlignAction }
+    /// Puts recordings at the time their files name; see `on_recorded`.
+    Recorded { act: RecordedAct }
     EditSound { edit: SoundEdit }
     /// For the panel that cuts a clip at its hits; see `on_slices`.
     Slices { msg: SliceMsg }
@@ -613,6 +615,7 @@ pub struct Model {
     /// The export dialog choices and progress.
     pub export_ui: ExportState
     pub dropped: Option<Dropped>
+    pub recorded: Recorded = Recorded {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
     pub ideas: Ideas = Ideas {}
@@ -706,6 +709,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.folds = Map.new()
     m.edit = .None
     m.dropped = .None
+    m.recorded = Recorded {}
     m.marker = 0.0
     m.clock = Clock {}
     m.top = 0.0

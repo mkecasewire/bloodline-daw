@@ -2315,8 +2315,8 @@ test "export selection uses picked clips or a time range, and remembered choices
     let json2 = std.text.from_utf8_slice(buf2)?
     assert json2.contains("\"format\":\"wav\"")
     // Bad handles and non-finite numbers never trap.
-    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0, [])
-    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42, [0xff, 0xfe])
+    app_export_state(0, 1, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0.0, [])
+    app_export_state(h, 2, std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 42.0, [0xff, 0xfe])
     assert close_surface(h)
 }
 

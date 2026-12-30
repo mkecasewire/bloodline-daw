@@ -191,11 +191,12 @@ async function roundTrip(page) {
     'Expected an exported WAV file')
   const rate = wav.readUInt32LE(24)
   assert(rate > 0 && wav.readUInt16LE(22) === 2 && wav.readUInt16LE(34) === 24, 'Expected 24-bit stereo audio')
-  // The title follows the audio.
-  const data = wav.readUInt32LE(40)
-  assert(wav.length >= 44 + data, 'Expected a complete WAV data chunk')
+  // The place in the song comes before the audio, and the title follows it.
+  const start = wav.indexOf('data', 36) + 8
+  const data = wav.readUInt32LE(start - 4)
+  assert(start > 8 && wav.length >= start + data, 'Expected a complete WAV data chunk')
   assert.equal(data, Math.round(rate / 2) * 6, 'Expected half a second of audio')
-  assert(wav.subarray(44, 44 + data).some(sample => sample !== 0), 'Expected a non-silent export')
+  assert(wav.subarray(start, start + data).some(sample => sample !== 0), 'Expected a non-silent export')
 }
 
 async function accessibility(page) {
