@@ -1,0 +1,114 @@
+/// Notes that play a single recording, turned into audio clips. Bloodline has no note clips yet.
+namespace ableton
+
+// How a Simpler or Sampler with one recording plays its notes.
+@derive(Copy)
+struct Player {
+    file: u64
+    // Semitones at key 0.
+    tuning: f64
+    // The part that plays, in seconds of the file.
+    from: f64
+    to: f64
+    gain: f64
+    // How much a soft note is turned down, 0 to 1.
+    velocity: f64
+    release: f64
+    // Plays to its end, however short the note.
+    whole: bool
+}
+
+@derive(Copy)
+struct Note { start: f64, length: f64, key: f64, velocity: f64 }
+
+// Adds the notes of a track as clips. False, after saying so, when they cannot be: the track then stays empty.
+pub fn Reader.note_track(mut r: Reader, mut track: Track, node: u32, events: u32) -> bool {
+    let notes: Vec<Note> = []
+    for clip in r.doc.all(events, "MidiClip") { if !r.doc.on(clip, "Disabled") { r.notes(clip, mut notes) } }
+    if notes.is_empty() { return false }
+    let first = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    if first != 0 { first = r.doc.first(first) }
+    let .Some(p) = r.player(first) else {
+        r.leave("${notes.len()} notes on “${track.name}”. Bloodline has no note clips yet.")
+        return false
+    }
+    notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
+    let beat = 60.0 / r.set.bpm
+    let name = std.text.split(r.set.files[p.file].path, "/")
+    let label = name[name.len() - 1].clone()
+    let hidden: u64 = 0
+    for i in 0..notes.len() {
+        let n = notes[i]
+        // One track plays one clip at a time.
+        if i + 1 < notes.len() && notes[i + 1].start - n.start < 0.000001 {
+            hidden += 1
+            continue
+        }
+        let pitch = n.key + p.tuning
+        let speed = std.f64.exp2(pitch / 12.0)
+        let seconds = r.set.files[p.file].seconds
+        let length = seconds / speed
+        let plain = pitch.abs() <= 0.001
+        let map: Vec<f64> = if plain { [] } else { [0.0, 0.0, seconds, length] }
+        let .Some(source) = r.source(Source { file: p.file, map, semitones: if plain { 0.0 } else { pitch } }) else {
+            r.too_many += 1
+            continue
+        }
+        let all = (p.to - p.from) / speed
+        let dur = if p.whole { all } else { std.f64.min(all, n.length * beat + p.release) }
+        r.push(mut track, Clip {
+            source, name: label.clone(), start: n.start, offset: p.from / speed, dur
+            gain: p.gain * (1.0 - p.velocity * (1.0 - n.velocity / 127.0))
+            fade_in: 0.0, fade_out: if dur < all { std.f64.min(p.release, dur) } else { 0.0 }
+        }, length)
+    }
+    r.leave("“${track.name}”: its notes are now audio clips, without the instrument's envelopes and filter.")
+    if hidden > 0 { r.leave("$hidden notes on “${track.name}” that start together with another.") }
+    true
+}
+
+pub fn Reader.notes(r: Reader, clip: u32, mut notes: Vec<Note>) {
+    let windows = r.windows(clip)
+    for k in r.doc.all(r.doc.find(clip, "Notes/KeyTracks"), "KeyTrack") {
+        let key = std.f64.clamp(r.doc.num(k, "MidiKey") ?? 60.0, 0.0, 127.0)
+        for n in r.doc.all(r.doc.child(k, "Notes"), "MidiNoteEvent") {
+            if r.doc.attr(n, "IsEnabled") == "false" { continue }
+            let at = number(r.doc.attr(n, "Time")) ?? 0.0
+            let length = number(r.doc.attr(n, "Duration")) ?? 0.0
+            let velocity = std.f64.clamp(number(r.doc.attr(n, "Velocity")) ?? 100.0, 0.0, 127.0)
+            for w in windows {
+                if at < w.from || at >= w.from + w.length || notes.len() >= 200000 { continue }
+                notes.push(Note { start: w.start + at - w.from, length: std.f64.min(length, w.from + w.length - at), key, velocity })
+            }
+        }
+    }
+}
+
+// `.None` for any instrument other than one with a single recording that is not sliced, reversed or warped.
+pub fn Reader.player(mut r: Reader, device: u32) -> Option<Player> {
+    if !r.doc.is(device, "OriginalSimpler") && !r.doc.is(device, "MultiSampler") { return .None }
+    let parts = r.doc.all(r.doc.find(device, "Player/MultiSampleMap/SampleParts"), "MultiSamplePart")
+    let mode = r.doc.num(device, "Globals/PlaybackMode") ?? 0.0
+    if parts.len() != 1 || mode > 1.0 || r.doc.on(device, "Player/Reverse/Manual") { return .None }
+    let part = parts[0]
+    if r.doc.on(part, "SampleWarpProperties/IsWarped") { return .None }
+    let sample = r.doc.child(part, "SampleRef")
+    let file = r.file(sample)?
+    let rate = r.doc.num(sample, "DefaultSampleRate") ?? 48000.0
+    let seconds = r.set.files[file].seconds
+    let from = std.f64.clamp((r.doc.num(part, "SampleStart") ?? 0.0) / rate, 0.0, seconds)
+    let to = std.f64.clamp((r.doc.num(part, "SampleEnd") ?? 0.0) / rate, from, seconds)
+    let cents = (r.doc.num(device, "Pitch/TransposeFine/Manual") ?? 0.0) + (r.doc.num(part, "Detune") ?? 0.0)
+    let tuning = (r.doc.num(device, "Pitch/TransposeKey/Manual") ?? 0.0) + cents / 100.0 - (r.doc.num(part, "RootKey") ?? 60.0)
+    // This volume is in decibels, unlike those of tracks and clips.
+    let level = std.f64.clamp(r.doc.num(device, "VolumeAndPan/Volume/Manual") ?? 0.0, -60.0, 36.0)
+    let volume = r.doc.num(part, "Volume") ?? 1.0
+    .Some(Player {
+        file, from, to
+        tuning: std.f64.clamp(tuning, -200.0, 100.0)
+        gain: std.f64.exp2(level / 6.020599913279624) * volume
+        velocity: std.f64.clamp(r.doc.num(device, "VolumeAndPan/VolumeVelScale/Manual") ?? 0.0, 0.0, 1.0)
+        release: std.f64.clamp(r.doc.num(device, "VolumeAndPan/Envelope/ReleaseTime/Manual") ?? 0.0, 0.0, 60000.0) / 1000.0
+        whole: mode == 1.0
+    })
+}

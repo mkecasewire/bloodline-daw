@@ -1,0 +1,153 @@
+/// Effect settings. The DSP uses these same limits for buffer sizes and bypass points.
+namespace catalog
+
+/// Band shapes, the values of a band's `Shape` parameter.
+pub const LOW_SHELF: u32 = 0
+/// Peak or dip around the frequency.
+pub const BELL: u32 = 1
+/// Gain above the frequency.
+pub const HIGH_SHELF: u32 = 2
+/// Removes what is below the frequency, 12 dB per octave; ignores the gain.
+pub const LOW_CUT: u32 = 3
+/// Removes what is above the frequency, 12 dB per octave; ignores the gain.
+pub const HIGH_CUT: u32 = 4
+
+/// Number of equaliser bands.
+pub const BANDS: u64 = 4
+/// Parameters of one band; band `b` starts at `b * BAND_PARAMS`.
+pub const BAND_PARAMS: u64 = 5
+/// Band on parameter.
+pub const BAND_ON: u64 = 0
+/// Band shape parameter.
+pub const BAND_SHAPE: u64 = 1
+/// Band frequency parameter.
+pub const BAND_FREQ: u64 = 2
+/// Band gain parameter.
+pub const BAND_GAIN: u64 = 3
+/// Band Q parameter.
+pub const BAND_Q: u64 = 4
+
+priv fn equaliser_param(index: u32) -> Option<Param> {
+    let names = [
+        "Band 1 on", "Band 1 shape", "Band 1 frequency", "Band 1 gain", "Band 1 Q",
+        "Band 2 on", "Band 2 shape", "Band 2 frequency", "Band 2 gain", "Band 2 Q",
+        "Band 3 on", "Band 3 shape", "Band 3 frequency", "Band 3 gain", "Band 3 Q",
+        "Band 4 on", "Band 4 shape", "Band 4 frequency", "Band 4 gain", "Band 4 Q",
+    ]
+    let shapes = [LOW_SHELF, BELL, BELL, HIGH_SHELF]
+    let freqs = [100.0f64, 400.0, 2500.0, 8000.0]
+    let i = index.to_u64()
+    if i >= BANDS * BAND_PARAMS { return .None }
+    let band = i / BAND_PARAMS
+    let name = names[i]
+    .Some(match i % BAND_PARAMS {
+        BAND_ON => choice(name, 1.0, 1.0)
+        BAND_SHAPE => choice(name, 4.0, shapes[band].to_f64())
+        BAND_FREQ => knob(name, "Hz", 20.0, 20_000.0, freqs[band])
+        BAND_GAIN => knob(name, "dB", -24.0, 24.0, 0.0)
+        _ => knob(name, "", 0.1, 18.0, 0.71)
+    })
+}
+
+/// Compressor threshold parameter.
+pub const COMP_THRESHOLD: u64 = 0
+/// Compressor ratio parameter.
+pub const COMP_RATIO: u64 = 1
+/// Compressor attack parameter.
+pub const COMP_ATTACK: u64 = 2
+/// Compressor release parameter.
+pub const COMP_RELEASE: u64 = 3
+/// Compressor knee parameter.
+pub const COMP_KNEE: u64 = 4
+/// Compressor makeup parameter.
+pub const COMP_MAKEUP: u64 = 5
+/// Compressor mix parameter.
+pub const COMP_MIX: u64 = 6
+
+priv fn compressor_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        COMP_THRESHOLD => .Some(knob("Threshold", "dB", -60.0, 0.0, -18.0))
+        COMP_RATIO => .Some(knob("Ratio", "", 1.0, 20.0, 4.0))
+        COMP_ATTACK => .Some(knob("Attack", "ms", 0.1, 200.0, 10.0))
+        COMP_RELEASE => .Some(knob("Release", "ms", 5.0, 2000.0, 150.0))
+        COMP_KNEE => .Some(knob("Knee", "dB", 0.0, 24.0, 6.0))
+        COMP_MAKEUP => .Some(knob("Makeup", "dB", 0.0, 24.0, 0.0))
+        COMP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// Delay time parameter.
+pub const DELAY_TIME: u64 = 0
+/// Delay feedback parameter.
+pub const DELAY_FEEDBACK: u64 = 1
+/// Delay low cut parameter.
+pub const DELAY_LOW_CUT: u64 = 2
+/// Delay high cut parameter.
+pub const DELAY_HIGH_CUT: u64 = 3
+/// Delay ping pong parameter.
+pub const DELAY_PING_PONG: u64 = 4
+/// Delay mix parameter.
+pub const DELAY_MIX: u64 = 5
+
+/// Longest echo time in seconds.
+pub const DELAY_MAX_S: f64 = 2.0
+/// Low cut bypass frequency in Hz.
+pub const LOW_CUT_OFF: f64 = 20.0
+/// High cut bypass frequency in Hz.
+pub const HIGH_CUT_OFF: f64 = 20_000.0
+
+priv fn delay_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DELAY_TIME => .Some(knob("Time", "s", 0.001, DELAY_MAX_S, 0.375))
+        DELAY_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 35.0))
+        DELAY_LOW_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 2000.0, 100.0))
+        DELAY_HIGH_CUT => .Some(knob("High cut", "Hz", 200.0, HIGH_CUT_OFF, 8000.0))
+        DELAY_PING_PONG => .Some(choice("Ping-pong", 1.0, 0.0))
+        DELAY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
+        _ => .None
+    }
+}
+
+/// Reverb size parameter.
+pub const REVERB_SIZE: u64 = 0
+/// Reverb decay parameter.
+pub const REVERB_DECAY: u64 = 1
+/// Reverb pre delay parameter.
+pub const REVERB_PRE_DELAY: u64 = 2
+/// Reverb damping parameter.
+pub const REVERB_DAMPING: u64 = 3
+/// Reverb low cut parameter.
+pub const REVERB_LOW_CUT: u64 = 4
+/// Reverb mix parameter.
+pub const REVERB_MIX: u64 = 5
+
+/// Largest reverb room scale.
+pub const REVERB_SIZE_MAX: f64 = 2.0
+/// Longest reverb pre-delay in milliseconds.
+pub const PRE_DELAY_MAX_MS: f64 = 250.0
+
+priv fn reverb_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        REVERB_SIZE => .Some(knob("Size", "%", 25.0, 100.0 * REVERB_SIZE_MAX, 100.0))
+        REVERB_DECAY => .Some(knob("Decay", "s", 0.1, 20.0, 1.8))
+        REVERB_PRE_DELAY => .Some(knob("Pre-delay", "ms", 0.0, PRE_DELAY_MAX_MS, 10.0))
+        REVERB_DAMPING => .Some(knob("Damping", "%", 0.0, 100.0, 50.0))
+        REVERB_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
+        REVERB_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 25.0))
+        _ => .None
+    }
+}
+
+/// Limiter ceiling parameter.
+pub const LIMIT_CEILING: u64 = 0
+/// Limiter release parameter.
+pub const LIMIT_RELEASE: u64 = 1
+
+priv fn limiter_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        LIMIT_CEILING => .Some(knob("Ceiling", "dB", -24.0, 0.0, -0.3))
+        LIMIT_RELEASE => .Some(knob("Release", "ms", 1.0, 1000.0, 100.0))
+        _ => .None
+    }
+}
