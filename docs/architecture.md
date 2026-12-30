@@ -18,8 +18,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
-| `fx/` | pure Blood package | effects |
-| `synth/` | pure Blood package | instruments |
+| `fx/`, `glitch/`, `dyneq/` | pure Blood packages | effects, including beat-based processing and dynamic EQ |
+| `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
@@ -31,7 +31,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `glitch/`, `organ/`, `dyneq/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, performance effects, organ and electric piano, a moving equaliser, REAPER files, tunings |
+| `play/`, `process/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, REAPER files, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -117,6 +117,22 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
+
+The saved kind numbers and parameter order are permanent. These devices use the existing device records
+and need no sample slots, new project fields or plan version.
+
+| Kind | Device | Parameters in saved order |
+|---|---|---|
+| 15 | Glitch | Mode, division, stop, tape time, gate pattern, swing, sweep period, start and end cutoff, mix |
+| 16 | Dynamic EQ | Six bands of nine settings each. On, shape, frequency, gain limit, Q, threshold, ratio, attack, release |
+| 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
+| 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
+
+The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
+compact saved indices to the controls of the shared keyboard model. The engine prepares device memory
+when loading a plan. Each effect chain receives the actual frame of its first sample, including any
+leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
+A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
 
 ## Note clips in `session`
 
