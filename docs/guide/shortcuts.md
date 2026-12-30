@@ -1,81 +1,139 @@
 # Keyboard and mouse shortcuts
 
-[First song and guide index](README.md) · [The arrangement](arrangement.md)
+[First song and guide index](README.md) · [The arrangement](arrangement.md) · [Writing notes](notes.md)
 
-Click **?** at the top right for a quick reminder. On a Mac, use **Command** for Ctrl and
-**Option** for Alt. Finish typing or click out of the file filter before using shortcuts.
+Click **?** at the top right for a quick reminder. On a Mac, use **Command** for Ctrl
+and **Option** for Alt. Finish typing or click outside the file filter first.
+Some keys change with the panel or control you're using.
 
-## Play and edit
+## Project and playback
 
 | Keys | What happens |
 | --- | --- |
-| Space | Play from the start marker. Press again to pause. |
-| Shift+Space | Resume where you paused, or pause if playing. |
-| Home | Move the start marker to the beginning. During playback, jump there too. |
-| Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
-| Alt+T | Add an audio track. |
-| Alt+Shift+T | Add an instrument track. |
-| Ctrl+E | Split selected clips at the start marker. For a time range, cut at both ends. |
-| Ctrl+D | Duplicate the selected clips, time range or track. The copy is selected. |
-| Enter | Open the notes of the selected note clips. |
-| Delete or Backspace | Remove the selected clips, audio in the selected time range or the selected track. |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
+| Ctrl+S | Save a copy of the project as a file. |
+| Ctrl+O | Choose a project file to open. |
 | Ctrl+Z | Undo. |
 | Ctrl+Shift+Z or Ctrl+Y | Redo. |
-| Esc | Cancel a clip drag before releasing the mouse, close a menu or discard a name or value you're typing. |
+| Space | Play from the start marker. Press again to pause. |
+| Shift+Space | Resume where you paused, or pause during playback. |
+| Home | Move the start marker to the beginning. During playback, jump there too. |
+| Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
+| R | Start or stop a take on an armed track with the [recording panel](recording.md) open. |
+| M | Switch between the arrangement and the mixer. |
+| G | Open the clip launcher or go back to the arrangement. |
+| Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
+| Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
-Click a track name on the right to select the track. Click a clip's name strip to select
-the clip. **Shift+click** or **Ctrl+click** a strip to add or remove it from the selection. **Ctrl+drag** a strip to copy.
-Drag across waveforms to select time on one or more tracks. Hold **Alt** while dragging
-a clip to ignore snapping.
+## Edit the arrangement
+
+Click a clip's name strip to select it. Drag across the sound to select time.
+For a whole track, click its name on the right.
+
+| Keys | What happens |
+| --- | --- |
+| Ctrl+A | Select all clips in the song. |
+| Ctrl+C or Ctrl+X | Copy or cut the selected clips or time range. |
+| Ctrl+V | Paste at the start marker on the selected track. The marker moves to the end of the copy. |
+| Ctrl+D | Duplicate the selected clips, time range or track. |
+| Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
+| Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
+| Left or Right | Move selected clips by one grid step, or a sixteenth with the grid off. Hold Shift for a tenth of that distance. |
+| Up or Down | Move selected clips to the track above or below. Holding Shift does the same. |
+| F2 | Rename one selected clip or track. |
+| Enter | Open the selected note clips in the editor. |
+| Menu key or Shift+F10 | Open the right-click menu for the selection. |
+| Delete or Backspace | Delete the selected clips, contents of the time range or selected track. |
+
+In the mixer, **F2**, **Ctrl+D**, **Delete**, **Backspace** and the menu keys
+act on the selected track. With a mixer strip in focus, use **Left** or
+**Right** to step between tracks. Press **Enter** or double-click its name to rename it.
+
+## Move around the song
+
+| Shortcut | What happens |
+| --- | --- |
+| W or double-click the song map | Fit the song in the window. |
+| Z | Fit the selected clips or time range. With neither selected, fit the loop. |
+| Shift+Z | Return to the zoom and position you had before pressing Z. |
+| `+` or `-` | Zoom in or out around the start marker, or the playhead during playback. |
+| Page Up or Page Down | Move one screen earlier or later in the song. |
+| Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
+| Double-click the numbered ruler | Loop the part of the song there. |
+| Wheel over tracks | Scroll up or down. |
+| Shift+wheel | Scroll sideways. |
+| Ctrl+wheel | Zoom around the pointer. |
+| Drag the box on the song map | Move the view. Drag either edge to zoom. |
+| Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
+
+Open **Follow the playhead** to turn pages, keep the playhead in the centre or turn
+following off. Zooming or scrolling sideways pauses following until playback starts
+again. This browser remembers your view when you reload the page.
+
+## Use the mouse
+
+| Shortcut | What happens |
+| --- | --- |
+| Shift+click or Ctrl+click a clip's name strip | Add it to the selection or remove it. |
+| Ctrl+drag a name strip | Copy the selected clips. |
+| Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
+| Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
+| Alt+click the ruler | Place the start marker between grid lines. |
+| Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
+| Double-click empty space on an instrument track | Create a note clip. |
+| Double-click a note clip | Edit its notes. |
+| Shift+click or Ctrl+click a track name | Select all tracks from one to the other, or add or remove one. |
+| Double-click a track name in the arrangement | Open its effects. |
+| Drag the bottom of a track header | Resize that track. |
+| Alt+wheel over the track headers | Make all tracks taller or shorter. |
+| Alt+click a fold triangle | Fold or open all tracks. |
+
+## Write notes
+
+Click in the note grid or **Velocity** strip first. Close the piano panel if it is
+using the letter keys. See [Writing notes](notes.md).
+
+| Keys | What happens |
+| --- | --- |
+| D or V | Switch to Draw or Select. |
+| Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
+| Up or Down | Move one semitone, or one scale step with Scale on. |
+| Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
+| Ctrl+A | Select all notes in the clip. |
+| Ctrl+D | Duplicate the selected notes after the selection. |
+| Ctrl+C or Ctrl+X | Copy or cut the selected notes. |
+| Ctrl+V | Paste at the start marker, or at the playhead during playback. |
+| Delete or Backspace | Remove the selected notes. |
+| Shift+click or Shift+drag a selection box | Change the selection or add to it. |
+| Ctrl+drag a note | Copy the selected notes. |
+| Alt+drag | Ignore the time grid. |
+| Double-click | Add a note on empty space in Select mode. On a note, edit its pitch. |
 
 ## Play an instrument
 
-While the piano button in the top bar is on, these keys are notes and not shortcuts. See
+With the piano panel open, these keys use their physical positions. See
 [Play an instrument](playing.md).
 
 | Keys | What happens |
 | --- | --- |
-| A to ' (the middle row) | White keys, from C. |
-| W, E, T, Y, U, O and P | Black keys. |
-| Z and X | An octave down or up. |
-| C and V | Softer or louder. |
-| Esc | Turn the keys into shortcuts again. |
+| A S D F G H J K L semicolon apostrophe | Play white keys, starting at C. |
+| W E T Y U O P | Play black keys. |
+| Z or X | Move down or up an octave. |
+| C or V | Play softer or louder. |
+| Esc | Close the panel and return to shortcuts. |
 
-## Write notes
+## Draw automation
 
-These work after you click in the note grid. See [Writing notes](notes.md).
+Click in an [automation lane](automation.md) first.
 
 | Keys | What happens |
 | --- | --- |
-| D | Draw: click or drag to add notes. |
-| V | Select: drag a box around notes. |
-| Arrows | Move the selected notes by a grid step or a semitone. |
-| Shift+Left or Shift+Right | Make the selected notes shorter or longer. |
-| Ctrl+D | Copy the selected notes to right after them. |
-| Ctrl+C or Ctrl+X | Copy or cut the selected notes. |
-| Ctrl+V | Paste them at the start marker, or at the playhead during playback. |
-| Ctrl+A | Select all notes of the clip. |
-| Delete or Backspace | Remove the selected notes. |
-
-## Find your place
-
-| Shortcut | What happens |
-| --- | --- |
-| W or double-click the song map above the ruler | Fit the song in the window. |
-| Z | Fit the selected clips or time range in the window. With nothing selected, fit the loop. |
-| Shift+Z | Return to the zoom and position you had before pressing Z. |
-| `+` or `-` | Zoom in or out around the start marker, or around the playhead during playback. |
-| Page Up or Page Down | Move one screen earlier or later in the song. |
-| Wheel over the tracks | Scroll up or down through the tracks. |
-| Alt+wheel over the track headers | Make all tracks taller or shorter. |
-| Shift+wheel over the timeline | Scroll sideways. |
-| Ctrl+wheel over the timeline | Zoom around the pointer. |
-| Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
-
-Open **Follow the playhead** to turn pages, keep the playhead in the centre or turn following
-off. Zooming or scrolling sideways pauses following until you start playback again.
-This browser remembers the zoom and scroll position when you reload the page. They stay out
-of the saved project.
+| D or V | Switch to drawing or selecting. |
+| Left or Right | Move the selected points one grid step. |
+| Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
+| Ctrl+A | Select all points of the lane. |
+| Delete or Backspace | Remove the selected points. |
 
 ## Launch loops
 
@@ -94,17 +152,18 @@ These work in the [clip launcher](launcher.md).
 
 ## Work with controls
 
-Use **Tab** and **Shift+Tab** to move forward and back through controls. Press **Enter**
-to activate a button or accept a typed value. Except on a track name, **Enter** and
-double-click do the same for these controls too.
+Use **Tab** and **Shift+Tab** to move through controls. **Enter** presses a
+button or accepts a typed value. **Esc** cancels a typed change.
 
-| Control | Enter or double-click |
+| Where you are | Keys and actions |
 | --- | --- |
-| File in Project audio | Add the file at the start marker. |
-| Track name | Enter renames the track. Double-click opens its effects. |
-| Song map | Fit the song in the window. |
-| Volume slider | Reset to 0 dB (no boost or cut). |
-| Pan slider | Centre the sound. |
-
-Tab to a slider. Press **Right** or **Up** to raise the level or pan right.
-Press **Left** or **Down** to lower the level or pan left.
+| Project audio | Up and Down select files. Enter or double-click adds a file at the start marker. |
+| Sounds | Up and Down select sounds. Enter or double-click adds a sound at the start marker. |
+| Track name in the arrangement | Enter renames it. |
+| Song map | Enter fits the whole song. |
+| Tempo | Space or Enter opens the value for typing. |
+| Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
+| Effect name in the chain | Up and Down select effects. Delete or Backspace removes the selected effect. |
+| Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
+| Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
+| Guide search | Enter opens the first match. Esc closes the guide. |

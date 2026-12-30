@@ -12,6 +12,13 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+// What the person reads when the computer is too slow, by what gave way.
+const SHED = {
+  voices: 'Playing with fewer voices',
+  effects: 'Some effects are off to keep up. Exports are not affected.',
+}
+// Seconds the playhead runs on without a report of the engine, which come 30 times a second.
+const LONGEST_GUESS = 0.25
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -112,22 +119,37 @@ export function planSender(read, post, now = () => performance.now(), later = se
 /**
  * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops. `onEngineError(error)` handles a broken engine, `report(text)` other problems. `processed(id)` returns the sound of a track that ran
- * through plugins, which is not in the store.
+ * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of `playStream` has ended. `onRenew()` hears that
+ * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onRenew = () => {} }) {
   let context = null
   let opening = null
   let port = null
+  let engineNode = null
+  // The input of the recorder, the track that hears it, 0 for none, and whether effects that look ahead are left out.
+  let input = null
+  let hearing = 0
+  let skipping = false
+  // The stream of `playStream`, and how many blocks after a key its sound came last time.
+  let played = null
+  // The last message about effects on notes, for the next engine.
+  let turning = null
+  let streams = 0
+  let lead = 0
   let failed = false
   let sender = null
   let changed = false
   let seq = 0
   let position = 0
+  let made = 0
   let playing = false
   // When the engine last said so.
   let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
+  // The samples of the newest whole plan.
+  let used = new Set()
   let uploads = Promise.resolve()
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
@@ -135,15 +157,37 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Launches that wait for an answer, by their own number.
   const launches = new Map()
   let launched = 0
+  // What gave way since the song was last at rest, so that each is said once.
+  const gave = new Set()
 
   function ensureContext() {
     if (context) return context
-    context = new AudioContext({ latencyHint: 'interactive' })
-    context.addEventListener('statechange', () => {
+    const made = (context = new AudioContext({ latencyHint: 'interactive' }))
+    made.addEventListener('statechange', () => {
+      if (made !== context) return
+      // The page never closes it, so this was the browser or the system.
+      if (made.state === 'closed') return renew()
       resume()
       onSound()
     })
-    return context
+    return made
+  }
+
+  /** Lets go of an output that is of no use any more and opens a new one. The song stops where it was. */
+  function renew() {
+    const old = context
+    if (!old) return
+    preview.stop()
+    letGo()
+    input = null
+    lead = 0
+    context = null
+    if (old.state !== 'closed') old.close().catch(() => {})
+    onRenew()
+    silence()
+    open().catch((error) => report(error.message))
+    resume()
+    onSound()
   }
 
   /** Starts output again after autoplay blocking, a phone call or a device change. Harmless when it runs. */
@@ -155,22 +199,32 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function open() {
-    opening ??= start().catch((error) => {
-      opening = null
+    if (opening) return opening
+    const mine = (opening = start().catch((error) => {
+      if (opening === mine) opening = null
       throw error
-    })
-    return opening
+    }))
+    return mine
   }
 
   async function start() {
     const target = ensureContext()
     if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
-    const [wasm] = await Promise.all([
+    const parts = Promise.all([
       loadEngine(),
       target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
     ])
+    // Whatever becomes of an output that was replaced meanwhile, the new one counts.
+    const [wasm] = await parts.catch((error) => {
+      if (target === context) throw error
+      return []
+    })
+    if (target !== context) return open()
     const node = new AudioWorkletNode(target, 'bloodline-engine', {
-      numberOfInputs: 0,
+      // The input of the recorder, mono or stereo. The engine gets the channels as they are.
+      numberOfInputs: 1,
+      channelCount: 2,
+      channelCountMode: 'clamped-max',
       outputChannelCount: [2],
       processorOptions: { wasm },
     })
@@ -180,6 +234,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
     node.connect(target.destination)
     port = node.port
+    engineNode = node
+    input?.connect(node)
+    if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (hearing) port.postMessage({ type: 'hear', track: hearing })
+    if (turning) port.postMessage(turning)
+    // One that takes the place of another goes on at the same place in the song.
+    if (position) port.postMessage({ type: 'seek', at: position, seq })
     if (failed) {
       failed = false
       onSound()
@@ -192,7 +253,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   }
 
   function receive(node, message) {
-    if (message.type === 'answer') waiting.shift()?.(message)
+    if (message.type === 'played') {
+      lead = message.lead - 1
+      if (message.id === played?.id) endPlayed()
+    } else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
@@ -202,11 +266,19 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       launches.get(message.seq)?.(message)
       launches.delete(message.seq)
     }
+    else if (message.type === 'shed') {
+      if (!message.what) gave.clear()
+      else if (!gave.has(message.what)) {
+        gave.add(message.what)
+        report(SHED[message.what])
+      }
+    }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      made = message.made
       playing = message.playing
       heardAt = performance.now()
       onState(message)
@@ -219,18 +291,45 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
    */
   function fail(node, error) {
     if (node.port !== port) return
-    node.disconnect()
-    port = opening = null
+    letGo()
     failed = true
+    onEngineError(error)
+    silence()
+    onSound()
+  }
+
+  /** Nothing of the engine is left, and nobody waits for it. */
+  function letGo() {
+    engineNode?.disconnect()
+    input?.disconnect()
+    port = opening = engineNode = null
+    playing = false
     sent.clear()
+    gave.clear()
+    endPlayed()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
     for (const resolve of launches.values()) resolve(NO_ENGINE)
     launches.clear()
-    onEngineError(error)
-    silence()
-    onSound()
+  }
+
+  function endPlayed() {
+    const { track } = played ?? {}
+    played = null
+    if (track) onPlayed(track)
+  }
+
+  // Send keys and wheels in order, including those played while the worklet starts.
+  function sendLive(message, transfer = []) {
+    if (failed) return endPlayed()
+    if (port) return port.postMessage(message, transfer)
+    open()
+      .then(() => failed || port.postMessage(message, transfer))
+      .catch((error) => {
+        endPlayed()
+        report(error.message)
+      })
   }
 
   function silence() {
@@ -239,7 +338,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = at
+    if (at !== undefined) position = made = at
     open()
       .then(() => {
         resume()
@@ -262,7 +361,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function sendPlan(plan, serial) {
     port.postMessage({ type: 'plan', words: plan, serial })
     if (!wholePlan(plan)) return
-    for (const id of planSamples(plan)) {
+    used = new Set(planSamples(plan))
+    for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
@@ -278,7 +378,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    let { ok } = await begin()
+    if (!ok && current()) {
+      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
+      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
+      ok = (await begin()).ok
+    }
     if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
@@ -287,6 +393,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
       if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
     }
+  }
+
+  function drop(id) {
+    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
   async function load(id, rate) {
@@ -304,6 +414,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       resume()
     },
     resume,
+    renew,
 
     play(at) {
       preview.stop()
@@ -318,7 +429,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async count(at, beats) {
       preview.stop()
       const mine = ++seq
-      position = at
+      position = made = at
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
@@ -349,16 +460,56 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
     live(track, pitch, velocity, on) {
-      const note = { type: 'live', track, pitch, velocity, on }
-      if (failed) return
-      if (port) return port.postMessage(note)
-      open()
-        .then(() => failed || port.postMessage(note))
-        .catch((error) => report(error.message))
+      sendLive({ type: 'live', track, pitch, velocity, on })
+    },
+
+    /** Has the keys for a track go through effects on notes, as `bl_note_effects` takes them. */
+    noteEffects(track, words) {
+      turning = { type: 'noteEffects', track, words }
+      port?.postMessage(turning)
+    },
+
+    wheels(track, bend, modulation) {
+      sendLive({ type: 'wheels', track, bend, modulation })
+    },
+
+    /**
+     * Until `onPlayed`, `live` plays this track through a stream of the companion: `{ track, port, bpm, beatsPerBar, held }`, as in
+     * `PlayedStream`. There is one at a time.
+     */
+    playStream(stream) {
+      endPlayed()
+      played = { id: ++streams, track: stream.track }
+      // The browser asks for as many blocks at once as its buffer holds, and none of those can wait for the companion.
+      const { baseLatency = 0, sampleRate } = ensureContext()
+      lead = Math.max(lead, 2, Math.ceil((baseLatency * sampleRate) / 128))
+      sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+    },
+
+    /** Takes the node with the sound of an input that was just opened, which `hear` sends through a track. */
+    connectInput(node) {
+      input = node
+      if (engineNode) input.connect(engineNode)
+    },
+
+    /** Sends the input through the effects of a track, or nowhere for 0. */
+    hear(track) {
+      hearing = track
+      if (port) return port.postMessage({ type: 'hear', track })
+      open().catch((error) => report(error.message))
+    },
+
+    /** Leaves out the effects that look ahead, from the next whole plan on. */
+    skipLate(on) {
+      skipping = on
+      port?.postMessage({ type: 'skipLate', on })
     },
 
     /** The AudioContext, for the recorder. */
     context: ensureContext,
+
+    /** The same if there is one already, else null. */
+    opened: () => context,
 
     seek: (at) => command('seek', at),
 
@@ -375,8 +526,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (port) sender.update()
     },
 
-    /** Where the song is now, in seconds. */
-    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+    /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
+    playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, (performance.now() - heardAt) / 1000) : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
@@ -403,9 +554,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     load: (id) => load(id, ensureContext().sampleRate),
 
     /** Release any copy already sent to the engine and cancel an upload still in progress. */
-    dropSample(id) {
-      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
-    },
+    dropSample: drop,
 
     /** Forgets every sample, for a new project. */
     dropSamples() {

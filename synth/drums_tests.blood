@@ -140,3 +140,31 @@ test "the last drum layer uses the last recording slot in the catalog" {
     assert read_bank(mut i, bank) > 0.0
     assert read_bank(mut i, bank[0..slots - 1]) == 0.0
 }
+
+// The left side of a quarter of a second of the starting kit.
+priv fn strike(keys: [u32]) -> Vec<f32> {
+    let i = make(DRUMS, 48000.0)
+    for key in keys { assert i.note_on(key, 1.0) }
+    let left = Vec.filled(12000, 0.0f32)
+    let right = Vec.filled(12000, 0.0f32)
+    for k in 0..100u64 {
+        assert i.render(mut left[k * 120..k * 120 + 120], mut right[k * 120..k * 120 + 120], [], [])
+    }
+    left
+}
+
+test "each drum of the starting kit has its own sound, the toms rise, and a full hit stays below full scale" {
+    let heard: Vec<Vec<f32>> = []
+    for key in DRUM_FIRST..DRUM_FIRST + catalog.DRUM_PADS {
+        let sound = strike([key])
+        for other in heard { assert other != sound }
+        heard.push(sound)
+    }
+    // Once it has settled, a tom rings at 105 Hz and its pitch setting.
+    let pitches: [(u64, f64); 6] = [(5, 62.4), (7, 74.2), (9, 88.3), (11, 105.0), (12, 124.9), (14, 157.3)]
+    for (pad, own) in pitches {
+        let ring = heard[pad][4800..9600]
+        for (_, hz) in pitches { assert hz == own || level_at(ring, own, 48000.0) > level_at(ring, hz, 48000.0) }
+    }
+    assert peak(strike([36u32, 38, 42, 49])) < 1.0
+}

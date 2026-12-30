@@ -1,0 +1,157 @@
+/// The dark and high contrast themes. The app always draws in the light colours of app/theme.blood, and a frame is
+/// repainted on its way to the browser: every colour there is looked up here by its light value. So drawing code never
+/// asks which theme is on, and the light theme costs nothing.
+///
+/// Two uses of one light colour that differ in another theme need two light values, one step apart if they look the same.
+namespace app;
+
+/// What a frame is shown in.
+@derive(Copy, Eq)
+pub enum Theme { Light, Dark, Contrast }
+
+/// Areas, lines and icons: light, dark, high contrast.
+pub const SHADES: [(u32, u32, u32); 49] = [
+    (BASE, 0x262728, 0x000000), (PANEL, 0x2E2F31, 0x000000), (FIELD, 0x1D1E1F, 0x000000), (WHITE, 0x131415, 0x000000)
+    (BUTTON, 0x3B3D3F, 0x1A1A1A), (BUTTON_HOVER, 0x494B4E, 0x3A3A3A), (BUTTON_EDGE, 0x74777A, 0xFFFFFF)
+    (TEXT, 0xE8E9EA, 0xFFFFFF), (DIM_TEXT, 0xB6B8BA, 0xE6E6E6), (DARK, 0x696C70, 0x4F4F4F), (CHOSEN, 0x56595D, 0x4F4F4F), (LOOP_OFF, 0x4A4C4F, 0x333333)
+    (CHALK, 0xFFFFFF, 0xFFFFFF), (SIGNAL, 0xEC4A5E, 0xFF5C70), (IVORY, 0x404347, 0x444444), (EBONY, 0x0A0A0B, 0x000000), (LINK, 0x93BBF3, 0x9CCBFF), (OUTLINE, 0xF4F4F4, 0xFFFFFF)
+    (RULE, 0x5F6265, 0x595959), (DETAIL_RULE, 0x74777A, 0xFFFFFF), (SOFT_RULE, 0x45474A, 0x8C8C8C)
+    (ON, 0x2F62B5, 0x0A4B9E), (ON_EDGE, 0x86AEEB, 0x9CCBFF), (RED, 0xC22C40, 0xA3152A), (RED_EDGE, 0xF09AA4, 0xFFB3BC)
+    (MUTE, 0x855B10, 0x6B4700), (TAKE, 0x4A1C22, 0x3A0A10)
+    (MAP, 0x18191A, 0x000000), (MAP_VIEW, 0x37393B, 0x262626)
+    (LANE, 0x1F2021, 0x000000), (LANE_LOOP, 0x292B2D, 0x1A1A1A), (GRID_MINOR, 0x2D2F31, 0x2E2E2E), (GRID_MAJOR, 0x424548, 0x5C5C5C)
+    (ROW_RULE, 0x4B4D50, 0x8C8C8C), (ROW_PICKED, 0x3D3F42, 0x333333), (MAIN, 0x2A2B2D, 0x000000)
+    (TROUGH, 0x141516, 0x000000), (FILL, 0x9FA2A6, 0xD0D0D0)
+    (METER, 0x0E0F10, 0x1F1F1F), (METER_LEVEL, METER_LEVEL, 0x7CE08C), (METER_PEAK, METER_PEAK, 0xFFFFFF)
+    (PAPER, 0x26282A, 0x121212), (PAPER_DARK, 0x1C1D1E, 0x000000), (PAPER_SCALE, 0x28303D, 0x0C1C33)
+    (LINE_STEP, 0x333537, 0x333333), (LINE_BEAT, 0x4A4D50, 0x666666), (LINE_LANE, 0x2C2E30, 0x333333), (LINE_BAR, 0x505356, 0x808080)
+    (0x000000, 0x000000, 0x000000)
+]
+
+/// Text whose colour is not the one its light value has as an area.
+pub const INKS: [(u32, u32, u32); 7] = [
+    (WHITE, 0xFFFFFF, 0xFFFFFF), (DARK, 0xD2D4D6, 0xFFFFFF), (ON, 0x93BBF3, 0x9CCBFF), (RED, 0xFF99A3, 0xFFB3BC)
+    (FILL, 0xAFB2B5, 0xE6E6E6), (RULE, 0xAFB2B5, 0xE6E6E6), (BUTTON_EDGE, 0x8D9093, 0xBFBFBF)
+]
+
+/// Track colours, by palette index. They carry light text here, so they are darker than in the light theme.
+pub const DARK_TRACKS: [u32; 12] = [
+    0x9D524D, 0x885F22, 0x625811, 0x506F39, 0x1D5B4B, 0x2C5793, 0x6C5E94, 0x7E4C6B,
+    0x7C6250, 0x62666B, 0x44689E, 0x803C53,
+]
+pub const CONTRAST_TRACKS: [u32; 12] = [
+    0x773A2A, 0x7A4E2E, 0x544C0C, 0x455E30, 0x215547, 0x345C73, 0x4E4270, 0x76496C,
+    0x644938, 0x55575B, 0x31507E, 0x854553,
+]
+
+/// A theme's colours by light value, for areas and for text.
+pub struct Repaint {
+    areas: Map<u32, u32>
+    inks: Map<u32, u32>
+}
+
+/// The table of a theme; none for the light one, which needs no repainting.
+pub fn Repaint.of(theme: Theme) -> Option<Repaint> {
+    if theme is .Light { return .None }
+    let areas: Map<u32, u32> = Map.new()
+    let dark = theme is .Dark
+    let lane = rgb(theme_colour(theme, LANE))
+    let paper = rgb(theme_colour(theme, PAPER))
+    // The mixes first: a colour of the table keeps its own row if one of them happens to equal it.
+    for i in 0..12 {
+        let light = rgb(TRACK_COLOURS[i])
+        let hue = rgb(if dark { DARK_TRACKS[i] } else { CONTRAST_TRACKS[i] })
+        let bright = ui.Color.mix_srgb(light, rgb(WHITE), if dark { 0.35 } else { 0.5 })
+        for quiet in [true, false] {
+            let from = ClipInks.of(light, quiet)
+            let pale = if quiet { 0.6 } else { 0.0f32 }
+            areas.insert(hex(from.head), hex(ui.Color.mix_srgb(hue, lane, pale)))
+            areas.insert(hex(from.body), hex(ui.Color.mix_srgb(ui.Color.mix_srgb(hue, lane, 0.6), lane, pale)))
+            // In high contrast a clip has a bright outline.
+            areas.insert(hex(from.edge), hex(ui.Color.mix_srgb(if dark { ui.Color.mix_srgb(hue, rgb(0), 0.6) } else { light }, lane, pale)))
+            areas.insert(hex(from.wave), hex(ui.Color.mix_srgb(bright, lane, pale)))
+        }
+        let from = TrackInks.of(light)
+        areas.insert(hex(from.pale), hex(ui.Color.mix_srgb(hue, paper, 0.6)))
+        areas.insert(hex(from.column), hex(light))
+        areas.insert(hex(from.map), hex(light))
+        areas.insert(hex(from.bar), hex(hue))
+        areas.insert(hex(from.beat), hex(ui.Color.mix_srgb(hue, lane, 0.35)))
+        areas.insert(hex(detail_ink(light)), hex(bright))
+        areas.insert(TRACK_COLOURS[i], hex(hue))
+    }
+    for (light, a, b) in SHADES { areas.insert(light, if dark { a } else { b }) }
+    let inks: Map<u32, u32> = Map.new()
+    for (light, a, b) in INKS { inks.insert(light, if dark { a } else { b }) }
+    .Some(Repaint { areas, inks })
+}
+
+/// What a colour of app/theme.blood is in a theme, as an area.
+pub fn theme_colour(theme: Theme, c: u32) -> u32 {
+    if theme is .Light { return c }
+    for (light, dark, contrast) in SHADES { if light == c { return if theme is .Dark { dark } else { contrast } } }
+    upside_down(c)
+}
+
+/// The same for text.
+pub fn theme_ink(theme: Theme, c: u32) -> u32 {
+    if theme is .Light { return c }
+    for (light, dark, contrast) in INKS { if light == c { return if theme is .Dark { dark } else { contrast } } }
+    theme_colour(theme, c)
+}
+
+/// A colour without a row, such as one between two others while it fades: its lightness is turned around.
+priv fn upside_down(c: u32) -> u32 {
+    let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255)
+    let sum = std.num.max(r, std.num.max(g, b)) + std.num.min(r, std.num.min(g, b))
+    ((r + 255 - sum) << 16) | ((g + 255 - sum) << 8) | (b + 255 - sum)
+}
+
+/// A colour's hex number.
+pub fn hex(c: ui.Color) -> u32 {
+    (color.to_srgb_u8(c.r).to_u32() << 16) | (color.to_srgb_u8(c.g).to_u32() << 8) | color.to_srgb_u8(c.b).to_u32()
+}
+
+/// What an area of this light colour becomes.
+pub fn Repaint.area(p: Repaint, c: u32) -> u32 { p.areas.get_cloned(c) ?? upside_down(c) }
+
+/// What text of this light colour becomes.
+pub fn Repaint.ink(p: Repaint, c: u32) -> u32 { p.inks.get_cloned(c) ?? p.area(c) }
+
+// The renderer's colours are linear and already multiplied by their alpha.
+priv fn Repaint.half(p: Repaint, c: simd<f16, 4>) -> simd<f16, 4> {
+    let x = std.simd.f16x4.to_array(c)
+    let a = x[3].to_f32()
+    if !(a > 0.0) { return c }
+    let to = rgb(p.area(hex(ui.Color { r: unmixed(x[0], a), g: unmixed(x[1], a), b: unmixed(x[2], a), a: 1.0 })))
+    std.simd.f16x4.from_array([(to.r * a).to_f16(), (to.g * a).to_f16(), (to.b * a).to_f16(), x[3]])
+}
+
+priv fn unmixed(x: f16, a: f32) -> f32 { std.f32.clamp(x.to_f32() / a, 0.0, 1.0) }
+
+/// Repaints rectangles. A waveform is thousands of them in one colour, so the last answer is kept.
+pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
+    let last: [u16; 4] = [0, 0, 0, 0]
+    let to = std.simd.f16x4.from_array([0.0, 0.0, 0.0, 0.0])
+    for i in 0..out.len() {
+        let q = out[i]
+        let c = std.simd.f16x4.to_array(q.fill)
+        let now = [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits()]
+        if now != last { last = now; to = p.half(q.fill) }
+        out[i] = ui.engine.QuadInst { fill: to, second_ink: p.half(q.second_ink), ..q }
+    }
+}
+
+/// Repaints lines.
+pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) {
+    for i in 0..out.len() { out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] } }
+}
+
+/// Repaints text.
+pub fn Repaint.runs(p: Repaint, mut out: [ui.engine.TextRun]) {
+    for i in 0..out.len() {
+        let c = out[i].rgba
+        let to = p.ink((c[0].to_u32() << 16) | (c[1].to_u32() << 8) | c[2].to_u32())
+        out[i] = ui.engine.TextRun { rgba: [(to >> 16).to_u8(), ((to >> 8) & 255).to_u8(), (to & 255).to_u8(), c[3]], ..out[i] }
+    }
+}

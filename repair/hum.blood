@@ -172,12 +172,21 @@ priv fn keep_silence(s: Sample, mut out: Sample) {
     }
 }
 
-/// Tracks mains hum and its first five overtones with at most one second of lookahead.
-pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
-    if bypass(s, edit) { return s.clone() }
-    let out = copy_audio(s)
+/// Hum removal on its way through a take.
+priv struct Dehummer {
+    window: Vec<f64>
+    nominal: f64
+    mix: f32
+    last: u64
+    previous: u64 = 0
+    at: u64 = 0
+    done: bool = false
+}
+
+// `.None` without hum, or if the take is too short to tell.
+priv fn dehummer(s: Sample, mix: f32) -> Option<Dehummer> {
     let n = std.num.min(s.rate, s.left.len())
-    if n < s.rate / 2 { return out }
+    if n < s.rate / 2 { return .None }
     let window = Vec.filled<f64>(n, 0.0)
     for i in 0..n {
         let phase = std.f64.TAU * i.to_f64() / n.to_f64()
@@ -185,20 +194,21 @@ pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
     }
     let last = s.left.len() - n
     let nominal = mains(s, window, last)
-    if nominal == 0.0 { return out }
-    let previous: u64 = 0
-    let at: u64 = 0
-    let stop: u64 = 0
-    while stop <= last {
-        stop = block_end(stop, edit.chunk, last + 1)
-        while at < stop {
-            let next = std.num.min(last, at + n / 2)
-            cut_hum(s, mut out, at, window, previous, next, nominal, std.f32.min(edit.amount, 1.0))
-            if at == last { break }
-            previous = at
-            at = next
-        }
-    }
-    keep_silence(s, mut out)
-    out
+    if nominal == 0.0 { return .None }
+    .Some(Dehummer { window: move window, nominal, mix, last })
 }
+
+// Fits the windows that start before frame `stop`; at the end of the take, all that are left.
+priv fn run_hum(mut d: Dehummer, s: Sample, mut out: Sample, stop: u64) {
+    while !d.done && (d.at < stop || stop == s.left.len()) {
+        let next = std.num.min(d.last, d.at + d.window.len() / 2)
+        cut_hum(s, mut out, d.at, d.window, d.previous, next, d.nominal, d.mix)
+        d.done = d.at == d.last
+        d.previous = d.at
+        d.at = next
+    }
+    if stop == s.left.len() { keep_silence(s, mut out) }
+}
+
+/// Tracks mains hum and its first five overtones with at most one second of lookahead.
+pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample { repaired(s, .Hum, edit) }

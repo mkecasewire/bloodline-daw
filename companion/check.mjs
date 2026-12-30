@@ -3,7 +3,9 @@
 // Elsewhere than on Windows, WINE names the program that runs it. It pairs a page of its own and leaves that pairing behind.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
+import { join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
@@ -73,6 +75,29 @@ const elsewhere = await connectCompanion({ Socket: from('http://localhost:9999')
 assert.equal(elsewhere.paired, false)
 elsewhere.end()
 step('pairing gives a key that works for one address only')
+
+// ---- Audio files that a song names. `shown` is the path of `folder` in Windows.
+const [folder, shown] = process.env.WINE ? [join(process.env.WINEPREFIX ?? join(process.env.HOME, '.wine'), 'drive_c', 'bloodline-check'), 'C:/bloodline-check'] : [join(process.env.TEMP, 'bloodline-check'), join(process.env.TEMP, 'bloodline-check')]
+rmSync(folder, { recursive: true, force: true })
+mkdirSync(join(folder, 'Ünï  ᴄʟᴀᴘ'), { recursive: true })
+const wave = Buffer.alloc(700_001, 'abcdefg')
+wave.write('RIFF    WAVE')
+const audioPath = `${shown}/Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`
+for (const [name, data] of [['Ünï  ᴄʟᴀᴘ/{kick} 1.WAV', wave], ['secret.txt', wave], ['secret.wav', Buffer.from('a password, not audio')], ['small.wav', Buffer.from('RIFF')]]) writeFileSync(join(folder, name), data)
+const kick = await companion.file(audioPath)
+assert.deepEqual([kick.name, kick.size], ['{kick} 1.WAV', wave.length])
+assert.ok(wave.equals(Buffer.from(await kick.arrayBuffer())))
+assert.equal((await companion.file(audioPath.replace(/^\w/, 'Q'))).size, wave.length, 'the drive has another letter now')
+const refusals = new Set()
+for (const path of [`${shown}/secret.txt`, `${shown}/secret.wav`, `${shown}/small.wav`, `${shown}/no.wav`, shown, `${shown}/Ünï  ᴄʟᴀᴘ/../Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`,
+  `${audioPath}:x.wav`, `${audioPath}\n`, '//127.0.0.1/c$/x.wav', '\\\\?\\C:\\x.wav', 'C:x.wav', 'C:/CON.wav', '', 'x'.repeat(9000)])
+  await companion.file(path).then(() => assert.fail(`${path} was read`), (error) => refusals.add(error.message))
+assert.deepEqual([...refusals], ['There is no such audio file on this computer'])
+const stranger = await connectCompanion({ Socket: page })
+await assert.rejects(stranger.file(audioPath), /not paired/)
+stranger.end()
+rmSync(folder, { recursive: true })
+step('audio files are read by their path, and nothing else is')
 
 // ---- Plugins
 const list = await until(async () => {
@@ -156,6 +181,65 @@ if (rude) {
   await never
   await play(plugin.plugin)
   step('a plugin that crashes or hangs does not disturb the others')
+}
+
+// The knob of the same plugin multiplies the sound, so a test can work out what a lane does.
+if (rude && companion.settings) {
+  const { plugin: number } = await companion.open(rude.id, 48000)
+  const settings = await companion.settingsOf(number)
+  assert.equal(settings.length, 2000)
+  assert.deepEqual([settings[0], settings[1999].name], [{ id: 1, name: 'Knob', value: 0.5 }, 'More 2000'])
+  const texts = await companion.texts(number, 1, [0, 0.25, 1])
+  assert.ok(texts.length === 3 && Number(texts[1]) === 0.25, texts.join())
+  const ones = new Float32Array(3000).fill(1)
+  const lead = (points, at = 0) => companion.process(number, { left: ones, right: ones, at, ...place, moves: points.map(([frame, value, setting = 1]) => ({ at: frame, setting, value })) })
+  const near = (data, want) => assert.ok(data.every((x, i) => Math.abs(x - want(i)) < 1e-5), `${data.findIndex((x, i) => Math.abs(x - want(i)) >= 1e-5)}`)
+  // Up to frame 1,300, down with a jump at 2,000, and level from 2,500 on. An unknown setting is left alone.
+  const course = (i) => (i <= 1300 ? i / 1300 : i < 2000 ? 1 - (i - 1300) / 1398 : i < 2500 ? 0.8 - (i - 2000) / 1000 : 0.3)
+  const { left } = await lead([[0, 0], [1300, 1], [1999, 0.5], [2000, 0.8], [2500, 0.3], [2999, 0.3], [0, 1, 77777], [0, 0.5, 5]])
+  near(left, course)
+  near((await lead([])).left, () => 0.3)
+  // From another place, and with a constant that the plugin may have lost.
+  await companion.reset(number)
+  near((await lead([[0, 0.75]], 9999)).left, () => 0.75)
+  await companion.setState(number, new TextEncoder().encode('polite'))
+  near((await lead([[0, 0.75]])).left, () => 0.75)
+  await companion.setState(number, new TextEncoder().encode('edit'))
+  await until(() => events.some((e) => e.event === 'edit' && e.plugin === number && e.setting === 1))
+  near((await lead([[0, 0.75]])).left, () => 0.75)
+  for (const wrong of [[[3000, 1]], [[0, 1.5]], [[0, NaN]], [[5, 1], [5, 0]]]) await assert.rejects(lead(wrong), /not right/)
+  await companion.close(number)
+  step('settings are listed by name and follow lines exactly')
+}
+
+// The instrument next to it says exactly when its keys are down.
+const keys = list.plugins.find((p) => p.name === 'Keys')
+if (keys) {
+  assert.ok(companion.notes && keys.instrument)
+  const { plugin: number } = await companion.open(keys.id, 48000)
+  const silence = new Float32Array(2000)
+  const press = (notes) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes })
+  const { left } = await press([{ at: 100, key: 64, velocity: 0.5 }, { at: 700, key: 32, velocity: 1 }, { at: 1500, key: 64, velocity: 0 }])
+  assert.deepEqual([99, 100, 699, 700, 1499, 1500, 1999].map((i) => left[i]), [0, 0.25, 0.25, 0.5, 0.5, 0.25, 0.25])
+  assert.equal((await press([])).left[0], 0.25)
+  await companion.reset(number)
+  assert.equal((await press([])).left[0], 0)
+  for (const wrong of [[{ at: 2000, key: 1, velocity: 1 }], [{ at: 0, key: 128, velocity: 1 }], [{ at: 5, key: 1, velocity: 1 }, { at: 4, key: 1, velocity: 0 }], [{ at: 0, key: 1, velocity: NaN }]])
+    await assert.rejects(press(wrong), /not right/)
+  step('an instrument plays notes on their exact frames')
+  assert.ok(companion.wheels)
+  const [modulation, bend] = [2 ** 31 + 1, 2 ** 31 + 129]
+  const turn = (moves, notes = []) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes, moves: moves.map(([setting, at, value]) => ({ at, setting, value })) })
+  // The test instrument multiplies by twice the bend and adds the modulation. Controller 7 means nothing to it.
+  const turned = await turn([[modulation, 0, 0], [modulation, 999, 0], [modulation, 1000, 0.25], [bend, 0, 0.5], [bend, 1500, 1], [2 ** 31 + 7, 0, 1]], [{ at: 0, key: 64, velocity: 0.5 }])
+  const heard = (i) => 0.25 * (i < 1500 ? 1 + i / 1500 : 2) + (i < 1000 ? 0 : 0.25)
+  const off = turned.left.findIndex((x, i) => Math.abs(x - heard(i)) > 1e-5)
+  assert.equal(off, -1, `frame ${off}: ${turned.left[off]}, not ${heard(off)}`)
+  // They stay there until the next move.
+  assert.equal((await press([])).left[1999], 0.75)
+  assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  await companion.close(number)
+  step('it follows the bend and modulation wheels exactly')
 }
 
 await companion.close(second.plugin)

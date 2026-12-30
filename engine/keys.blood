@@ -1,0 +1,60 @@
+/// Sound of one track that controls an effect on another, or on the main track.
+namespace engine
+
+struct Key {
+    /// The ids of the effect and of the track it follows, and the place of that track.
+    device: u64
+    track: u64
+    from: u64
+    /// Taken after the effects of that track, not before them. Its fader, mute and solo never count.
+    after: bool
+    /// The key in the plan before whose line goes on.
+    previous: Option<u64> = .None
+    /// Brings the key in time with the sound it controls.
+    delay: u64 = 0
+    line: Line = Line {}
+    /// What the effect follows in this run.
+    now: Bus = Bus {}
+}
+
+/// Collects the keys of a new mix. A strip that is one is never switched off by a mute.
+priv fn prepare_keys(mut m: Mix) {
+    for d in m.plan.devices {
+        let from = d.key
+        if from == NO_UNIT { m.key_of.push(NO_UNIT); continue }
+        m.key_of.push(m.keys.len())
+        m.keys.push(Key { device: d.id, track: m.plan.tracks[from].id, from, after: d.key_after })
+        m.strips[from].is_key = true
+    }
+}
+
+/// When it comes, given when each strip begins and ends its effects.
+fn Key.comes(k: Key, begins: [u64], done: [u64]) -> u64 { if k.after { done[k.from] } else { begins[k.from] } }
+
+/// Takes the keys that come from a strip, before or after its effects.
+priv fn feed_keys(mut keys: [Key], from: u64, after: bool, left: [f32], right: [f32]) {
+    for k in mut keys { if k.from == from && k.after == after { k.line.write(left, right) } }
+}
+
+/// Gets the keys of a chain ready for a run of `n` frames.
+priv fn read_keys(mut keys: [Key], key_of: [u64], c: Chain, n: u64) {
+    if keys.is_empty() { return }
+    for i in c.first..c.limit {
+        if key_of[i] == NO_UNIT { continue }
+        let k = key_of[i]
+        keys[k].now = Bus {}
+        keys[k].line.add(keys[k].delay, n, ramp_at(1.0), mut ramp_at(1.0), mut keys[k].now)
+    }
+}
+
+/// One past the last frame at which a key of the chain sounds, counted from `at`, or 0.
+priv fn keys_end(keys: [Key], key_of: [u64], c: Chain, at: u64, to: u64) -> u64 {
+    if keys.is_empty() { return 0 }
+    let last = 0u64
+    for i in c.first..c.limit {
+        if key_of[i] == NO_UNIT { continue }
+        let k = key_of[i]
+        last = std.num.max(last, sound_end(keys[k].now.left[at..to], keys[k].now.right[at..to], 0.0))
+    }
+    last
+}

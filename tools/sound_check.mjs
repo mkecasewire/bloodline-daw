@@ -26,6 +26,9 @@ const songs = [
   { name: '96 kHz', rate: 96000, stereo: true },
   { name: 'Loop', live: true, project: { loop_on: true, loop_start: 0.25, loop_end: 0.75 } },
   { name: 'Metronome', live: true, project: { metronome: true }, tracks: [{ mute: true }] },
+  { name: 'Tempo and signature changes', live: true, project: {
+    metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
+  } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]

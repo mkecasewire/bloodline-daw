@@ -2,54 +2,224 @@
 
 [First song and guide index](README.md) · [Time and tempo](time.md) · [Shortcuts](shortcuts.md)
 
-Time runs from left to right. Each row is a **track**. A **clip** plays part or all of a file
-on that track. You can use the same file in several clips and trim each one differently.
+Time runs from left to right. Each row is a **track**. A **clip** plays part or all
+of a recording or a list of notes. Several clips can use the same recording.
+To hear clips together, place them on separate tracks at the same bar, or try them
+in the [clip launcher](launcher.md).
+
+## Find your place
+
+The thin strip below the top buttons is a map of the song. Drag the box to move
+around. Pull a side of the box to zoom. Double-click the map to see the whole song.
+
+You can also drag the numbered ruler sideways to scroll, down to zoom in or up
+to zoom out. Press **Z** to see the selection up close, or the loop if nothing
+is selected. **Shift+Z** goes back to the previous view.
 
 ## Grab the right part
 
 | Grab here | What happens |
 | --- | --- |
-| Name strip across the top of a clip | Click to select the clip. Drag to move it along the track or to another row. Shift-click or Ctrl-click another strip to add or remove that clip. |
-| Waveform (the picture of the sound) | Click to place the start marker and clear the selection. Drag across the sound to select a stretch of time. Drag across rows to include more tracks. |
-| Left or right edge, halfway down | Drag inward to trim. Drag back out to reveal more of the original recording, up to the end of the file. |
-| Small square just under the name strip | Pull the left one to the right to fade in, or the right one to the left to fade out. Zoom in if you can't see the handles. |
+| Name strip across the top of a clip | Click to select. Shift-click or Ctrl-click to add or remove a clip. Drag to move the selection. Ctrl-drag makes a copy. |
+| Waveform or empty space | Click to place the start marker and clear the selection. Drag to select a stretch of time. Drag across rows to include more tracks. Ctrl+Alt-drag slides the sound inside the clip. |
+| Left or right edge, halfway down | Drag inward to trim. Pull back out to reveal more of the recording, up to its end. |
+| Square just below the name strip | Pull the left one right to fade in. Pull the right one left to fade out. Zoom in if you can't see the handles. |
 
-**Watch where you drop.** Moving a clip over another on the same track replaces the covered
-part. Use **Undo** if you lose a phrase. To hear both at once, put them on separate tracks.
+**Watch where you drop.** Moving or copying a clip over another on the same
+track replaces the covered part. Use **Undo** if you lose a phrase. Put clips
+on separate tracks to hear both at once.
 
-## Make a cut
+Select a clip to see its details at the bottom. Close other panels or make the
+window taller if needed. Click a value, type and press **Enter**. **Start** moves
+the clip. **End** and **Length** trim the right edge. In 4/4, `3.1.1` means the
+start of bar 3. A length of `2.0.0` means two whole bars. For audio, enter
+**Gain** in decibels and **Fade in** or **Fade out** in seconds.
 
-Select a name strip, then click the numbered ruler above the tracks where you want the cut.
-Choose **Split** at the bottom. Both pieces stay selected. Click just one name strip before
-moving or deleting that piece.
+## Cut, copy and join
 
-For a break in the middle, drag across the waveform and press **Delete**. The music after
-the gap stays in time. To repeat a section instead, select it and use the
-[duplicate shortcut](shortcuts.md).
+Right-click a clip or inside your selection. The menu changes with the selection.
 
-## Repeat a clip
+- **Cut** takes the selection out. **Copy** leaves it in place. Right-click empty
+  space on the destination track and choose **Paste**. The marker moves to the
+  end of the copy, ready for another paste.
+- **Delete** leaves a gap. Later music stays in time.
+- **Split** cuts selected clips at the start marker. Click the ruler to set the
+  marker inside a clip first. Both pieces stay selected. With a time selection,
+  Split cuts at both ends of the range.
+- **Join** puts two continuous pieces of the same file back together. They must
+  touch on one track, have matching gain and have no fades where they meet.
+- **Rename** changes the selected clip's name. **Select all clips** selects the
+  whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
+- **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
+  from the selected note clips.
 
-Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.
-Drag back to remove copies before you let go. The edge snaps like a trim. Turn off
-**Snap** to stop between grid lines. The last copy is cut where you stop.
+## Slide the sound inside a clip
 
-For a set number of copies, right-click a selected clip or time range and choose **Repeat…**.
-Type the number of **extra copies** and press **Enter**, or choose **To the end of the song**
-or **To the end of the loop**. The song ends at the last clip. A group of clips repeats as a
-pattern, keeping the gaps between clips.
+To bring a drum hit onto the beat without moving the clip, hold **Ctrl+Alt** and drag the waveform. On a Mac, hold
+**Command+Option**. The edges stay where they are and the sound moves with the pointer. It stops where the recording
+begins or ends, so trim the clip first if nothing is hidden behind its edges.
 
-If the pattern length is within a hundredth of a beat of a whole number of beats, each
-copy starts on that spacing so the timing stays steady. Copies replace audio in their way,
-just like pasting. One **Undo** restores everything.
+The sound moves freely. Hold **Shift** too to move it by whole grid steps. All selected clips slide together, each as far as
+its recording allows. Notes slide the same way: those pushed past an edge are kept, and come back when you slide them back.
+**Esc** gives up while you drag. From the keyboard, press **Ctrl+K** and type "slide".
 
-## Fine adjustments
+## Cut a loop at its hits
 
-Select a clip to see its details at the bottom. If they're missing, make the browser window
-taller. Click a value, type and press **Enter**. **Start** moves the clip. **End** and
-**Length** trim its right edge. In 4/4, `3.1.1` means the start of bar 3, while a length of
-`2.0.0` means two whole bars. Enter fades in seconds.
+Right-click one audio clip and choose **Cut at hits…**. The lines over the waveform show where it will be cut.
 
-On the right, drag a track name up or down to change the order. Double-click it to
-open the track's effects at the bottom. **Clip** there shows the track's clip at the start marker,
-or else its first one. To rename the track, click its name and press **F2**, or right-click it.
-Its triangle opens a menu with colours, **Duplicate** and **Delete**.
+- **Hits** cuts at each drum hit. **More hits** and **Fewer hits** change how quiet a hit may be.
+- **1/4** to **1/32** cut on the grid instead, or at a hit that lies close to a grid line.
+- **Move hits to the grid** tightens a loose loop: each hit starts exactly on its nearest line. Leave it off to keep the
+  loop sounding as it was.
+
+Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
+
+## Blend two clips
+
+Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
+
+- Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
+  crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
+- Or select both clips, right-click and choose **Crossfade** for a short one of a tenth of a second. **Remove crossfade**
+  takes it away.
+
+The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
+that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
+setting a normal fade there ends the crossfade. Shortening a clip can shorten it.
+
+## Name the parts of your song
+
+Place the start marker where a part begins and press **Shift+M**, or right-click the numbered
+ruler there and choose **Name this part**. Type a name, such as Verse, and press **Enter**.
+The part lasts until the next name. The song map at the top shows where each one begins.
+
+- Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
+- Double-click the ruler beside a name to loop that part.
+- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+
+Clips and time selections snap to the beginning of a part. The names stay on their bars when
+you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
+
+## Shape the level inside a clip
+
+For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
+the bottom. A blue line appears over the waveform.
+
+- Click the line to add a point, up to 32 in a clip. Drag a point up for louder or down for quieter.
+- The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
+  at the middle; hold **Alt** to place it close by.
+- Double-click a point to remove it.
+
+The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
+
+## Make copies
+
+**Duplicate** puts one copy straight after your selection. For more, choose
+**Repeat…**. Type the number of **Extra copies** and press **Enter**. Or choose
+**To the end of the song** or **To the end of the loop**. The last copy stops
+at that point. The end of the song is the end of the last clip.
+
+A group of clips repeats as a pattern, keeping the gaps. If the pattern is
+within a hundredth of a beat of a whole number of beats, the copies start on
+that whole-beat spacing. One **Undo** removes the copies and restores anything
+they covered.
+
+For one clip, hold **Alt+Shift** and drag its right edge. Pull back to remove
+copies before you let go. The edge still snaps. Turn **Snap** off to finish
+between grid lines.
+
+## Move a section of the song
+
+Drag across a waveform, then right-click inside the range. These three commands
+affect **every track**, even if you only dragged across one. They also move loop
+boundaries with the music.
+
+- **Insert silence here** opens a gap at the start of the selection, as long as
+  the selection.
+- **Remove this time** cuts out the section and pulls later music back to close
+  the gap.
+- **Repeat this time** inserts a copy after the section and moves later music
+  along to make room.
+
+## Edit one audio clip
+
+Right-click one audio clip. **Turn upside down…** flips the waveform above
+and below its centre line on both channels. This changes polarity. To play
+backwards, use **Edit audio…** and choose **Reverse**.
+
+| Edit audio command | What changes |
+| --- | --- |
+| **Reverse** | Plays the selected clip from end to beginning. |
+| **Normalise…** | Changes the whole clip's level. Use **Highest peak** for the loudest instant in dBFS or **Loudness** for the overall level in LUFS. Adjust the target with **−** and **+**. Loudness can fall short to keep peaks under −1 dB. |
+| **Remove silence at the ends** | Trims quiet ends. The part you keep stays in time. Pauses in the middle stay too. |
+| **Make mono** | Combines left and right into one channel. |
+| **Swap left and right** | Exchanges the two sides of a stereo clip. |
+| **Remove offset** | Centres the waveform around zero. It leaves the timing alone. |
+
+For **Normalise…** and **Turn upside down…**, wait for **Ready to compare**.
+Listen with **Before** and **After**. **Stop** ends the preview or stops a job
+in progress. **Retry** starts a stopped job again. **Apply** keeps the result.
+**Cancel** leaves the clip alone.
+
+The other edits take effect straight away. **Remove silence at the ends** trims
+the existing clip. The other commands under **Edit audio…** make a new recording
+of just the part the clip plays. Other clips using the original recording stay
+as they were. Use **Undo** to go back.
+
+## More for one audio clip
+
+Right-click the clip for these. Each leaves the original recording in the project.
+
+| Command | What it does |
+| --- | --- |
+| **Clean up…** | Takes out **Noise**, **Hum** or **Clicks**, or makes pauses silent with **Silence**. Set **Strength** and listen. **Hear what was removed** tells you whether you take too much. For noise you can drag over a place that holds nothing else. |
+| **Correct pitch…** | Brings a sung line in tune. See [Mixing](mixing.md). |
+| **Beats…** | Makes a live recording keep time. See [Time and tempo](time.md). |
+| **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
+| **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
+| **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
+| **Find key and chords** | Lists the most likely keys and the chords with their times. |
+| **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
+| **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+| **Play as instrument** | Plays the clip from the keys. **Put on a drum pad…** puts it on a pad. See [Play a clip as an instrument](sound.md). |
+
+## Work with tracks
+
+Right-click empty space for **Add audio track** or **Add instrument track**.
+The second gives you a synth. **New note clip** starts a [part to edit](notes.md).
+
+Drag a track name on the right to reorder the rows. Drag the bottom edge of
+a track header to change its height. The triangle before the name folds the
+row. Alt-click it to fold or open all the rows. Double-click the name for effects.
+
+Right-click a track name or open its small menu.
+
+- To work on several tracks at once, Shift-click another track name to select all from one to
+  the other, or Ctrl-click to add or remove one. Mute, solo, colour, group, duplicate and
+  delete then act on all of them.
+- Choose a colour, **Rename**, **Duplicate** or **Delete**. Here the command
+  affects the track and its clips. **Instrument** opens the sound controls
+  for an ordinary track. **New note clip** opens an empty clip for writing notes.
+- **Group** puts the track in a new group. **Ungroup** keeps the members.
+  With a return track present, **Send to…** routes a copy of the sound to it.
+  See [Mixing](mixing.md).
+- **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze**
+  replaces a heavy chain of effects with [finished audio](mixing.md).
+- **Send as a file…** prepares [tracks to share](sharing.md). **Export MIDI**
+  saves the track's notes when it has note clips.
+
+## Keep notes with the song
+
+Open **Notes** from the **Project** menu or by pressing **Ctrl+K** and typing `Notes`.
+The panel stays open beside the arrangement while you play or record. Everything you write
+is plain text saved with the project, including line breaks, accents, right-to-left text
+and emoji.
+
+- Write a bar number such as `bar 12` to get a clickable **Bar 12** button that jumps the
+  start marker (and the playhead while playing) to the start of that bar.
+- Press **Enter** to start a new line, **Backspace** at the start of a line to join it with
+  the line above, and **Up** / **Down** to move between lines.
+- **Ctrl+Z** inside the Notes text field undoes your typing without undoing changes to the
+  song, and song undo never erases your notes.
+- Notes hold up to 16,384 bytes. A warning appears once you reach 75% of the limit.

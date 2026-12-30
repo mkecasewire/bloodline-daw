@@ -1,19 +1,26 @@
 /// The transport bar.
 namespace app;
 
-/// Below these widths the bar leaves out, in turn: the program's name, the buttons for import and export (both are in
-/// the project menu too), and "Saved" with the Follow button.
+/// Below these widths the bar leaves out, in turn: the program's name, the button for import, the one for export (both are
+/// in the project menu too), and "Saved" with the Follow button.
 pub const BAR_FULL: f64 = 1405.0
-priv const BAR_FILES: f64 = 1335.0
+priv const BAR_IMPORT: f64 = 1335.0
+priv const BAR_EXPORT: f64 = 1180.0
 priv const BAR_EXTRAS: f64 = 1035.0
 /// Below this width the mixer is only in the project menu and on the M key.
 priv const BAR_MIXER: f64 = 1090.0
 /// Below this width the launcher is only in the project menu and on the G key.
-priv const BAR_LAUNCH: f64 = 1150.0
+priv const BAR_LAUNCH: f64 = 1240.0
 /// Below this width the preferences and playing by hand are only in the project menu.
 priv const BAR_PREFERENCES: f64 = 905.0
 // Below this width a long project name is cut sooner.
 priv const BAR_NAME: f64 = 1465.0
+
+/// The width of the button that opens the launcher.
+pub const LAUNCH_W: f64 = 50.0
+
+/// Where that button begins. `.None` while the bar leaves it out.
+pub fn launch_x(m: Model) -> Option<f64> { if m.w >= BAR_LAUNCH { .Some(m.w - 221.0) } else { .None } }
 
 priv fn mono(size: f32, face: u8) -> ui.Font { ui.Font.aligned(size, face, .Center) }
 
@@ -43,10 +50,10 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
             menu_button(mut v, "name", "Project menu", p.name, w, .Project, m.menu)
         }
         let (tick, saved) = match m.host.save { 0 => (true, "Saved"), 1 => (false, "Saving"), _ => (false, "Not saved") }
-        if shows_saved(m) { v.row("saved", ui.Box { w: px(48.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
+        if shows_saved(m) { v.row("saved", ui.Box { w: px(52.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
             if tick { icon_at(mut v, .Tick, 12.0, 14.0, DIM_TEXT) }
             let dim = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(if m.host.save > 1 { RED } else { DIM_TEXT })) })
-            v.text("text", saved, dim)
+            v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
         group(mut v, "history") { mut v =>
             icon_button(mut v, "undo", "Undo (Ctrl+Z)", .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
@@ -64,7 +71,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             if m.edit is .Some(e) && e.what is .Tempo {
                 edit_field(mut v, e, "Tempo", 62.0, 24.0)
             } else {
-                let text = std.text.fmt_f64_fixed(p.bpm, 2)
+                let text = std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
                 v.stack("bpm", ui.Box { w: px(62.0), h: px(24.0) }) { mut v =>
                     // The button that takes the press must also handle the drag.
                     let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
@@ -81,7 +88,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             // The press counts, not the release. The button itself is for the keyboard and screen readers.
             v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
             v.describe(0, "Click in time with the music to set the tempo.")
-            value_button(mut v, "signature", "Beats per bar", "${p.beats_per_bar}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
+            value_button(mut v, "signature", "Beats per bar", "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
             icon_button(mut v, "metronome", "Metronome", .Metronome, if p.metronome { .On } else { .Plain }, 27.0, 24.0, true, Msg.ToggleMetronome)
         }
         group(mut v, "play") { mut v =>
@@ -114,12 +121,10 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
         } }
-        if m.w >= BAR_FILES {
-            button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
-            button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
-        }
+        if m.w >= BAR_IMPORT { button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import) }
+        if m.w >= BAR_EXPORT { button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export) }
         if m.w >= BAR_LAUNCH {
-            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, 50.0, 24.0, false, Msg.Launcher { act: .Toggle })
+            button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })
             v.describe(if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.w >= BAR_PREFERENCES {
@@ -146,12 +151,12 @@ priv fn name_w(mut v: ui.View<Msg>, m: Model) -> f64 {
 
 /// The width of the group on the right.
 pub fn tools_w(m: Model) -> f64 {
-    (if m.w >= BAR_FILES { 366.0 } else { 181.0 }) + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
+    181.0 + if m.w >= BAR_IMPORT { 95.0 } else { 0.0 } + if m.w >= BAR_EXPORT { 90.0 } else { 0.0 } + if m.w >= BAR_MIXER { 55.0 } else { 0.0 } + if m.w >= BAR_LAUNCH { 60.0 } else { 0.0 } + if m.w >= BAR_PREFERENCES { 74.0 } else { 0.0 }
 }
 
 /// Where the button for beats per bar begins.
 pub fn signature_x(mut v: ui.View<Msg>, m: Model) -> f64 {
-    let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 58.0 } else { 0.0 }
+    let project = name_w(mut v, m) + 63.0 + if m.w >= BAR_FULL { 68.0 } else { 0.0 } + if shows_saved(m) { 62.0 } else { 0.0 }
     let transport = if m.w >= BAR_EXTRAS { 512.0 } else { 472.0 }
     // The transport lies halfway between its neighbours; tempo and Tap come first in it.
     12.0 + project + (m.w - 20.0 - project - transport - tools_w(m)) / 2.0 + 98.0

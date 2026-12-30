@@ -231,7 +231,7 @@ test "splits and placements at the minimum length reload" {
     assert s.feed_sample(sample, Vec.filled<f32>(44100, 0.25), [])
     let start = 2.0 / 37.0
     let c = s.add_clip(track, sample, start) ?? 0
-    assert s.split(c, start + seconds_to_beats(MIN_CLIP_S, 62.0)).is_some()
+    assert s.split(c, start + seconds_to_beats(MIN_CLIP_S, Tempo.steady(62.0))).is_some()
     let copy = Session.new()
     copy.load(std.bytes.of_str(s.save()))?
 
@@ -243,7 +243,7 @@ test "splits and placements at the minimum length reload" {
     for ti in 0..50u64 {
         let bpm = if ti == 0 { 62.0 } else { MIN_BPM + ti.to_f64() * ((MAX_BPM - MIN_BPM) / 49.0) }
         grid.set_bpm(bpm)
-        let least = seconds_to_beats(MIN_CLIP_S, bpm)
+        let least = seconds_to_beats(MIN_CLIP_S, Tempo.steady(bpm))
         for si in 0..50u64 {
             let pos = if si < 40 {
                 si.to_f64() * 17.0 + (si + 2).to_f64() / 37.0
@@ -252,7 +252,7 @@ test "splits and placements at the minimum length reload" {
             }
             let clip = grid.add_clip(gt, gs, pos) ?? 0
             let .Some(added) = grid.clip(clip) else { fail NotFound {} }
-            let end = added.end(bpm)
+            let end = added.end(Tempo.steady(bpm))
             for cut in [pos + least, end - least] {
                 if grid.split(clip, cut).is_some() {
                     split_hits += 1
@@ -275,13 +275,13 @@ test "splits and placements at the minimum length reload" {
     for ti in 0..25u64 {
         let bpm = if ti == 0 { 62.0 } else { MIN_BPM + ti.to_f64() * ((MAX_BPM - MIN_BPM) / 24.0) }
         ps.set_bpm(bpm)
-        let least = seconds_to_beats(MIN_CLIP_S, bpm)
-        let short_beats = seconds_to_beats(0.2, bpm)
+        let least = seconds_to_beats(MIN_CLIP_S, Tempo.steady(bpm))
+        let short_beats = seconds_to_beats(0.2, Tempo.steady(bpm))
         for si in 0..20u64 {
             let pos = si.to_f64() * 13.0 + (si + 2).to_f64() / 37.0
             let base = ps.add_clip(pt, base_sample, pos) ?? 0
             let .Some(b) = ps.clip(base) else { fail NotFound {} }
-            let end = b.end(bpm)
+            let end = b.end(Tempo.steady(bpm))
             // Leave a head right at MIN_CLIP_S (both with and without a tail).
             for sample_id in [short_sample, base_sample] {
                 assert ps.add_clip(pt, sample_id, pos + least).is_some()
@@ -400,10 +400,10 @@ test "settings are clamped and bad input changes nothing" {
     ]
     for ok in refused { assert !ok }
     assert s.revision() == rev
-    assert s.set_bpm(5.0) && s.project().bpm == MIN_BPM
-    assert s.set_bpm(5000.0) && s.project().bpm == MAX_BPM
+    assert s.set_bpm(5.0) && s.project().bpm.start() == MIN_BPM
+    assert s.set_bpm(5000.0) && s.project().bpm.start() == MAX_BPM
     assert s.set_loop(9.0, -4.0) && (s.project().loop_start, s.project().loop_end) == (0.0, 9.0)
-    assert s.set_beats_per_bar(0) && s.project().beats_per_bar == 1
+    assert s.set_beats_per_bar(0) && s.project().beats_per_bar.at(0.0) == 1
     assert s.set_name("é") && s.project().name == "é"
     let long = ""
     for _ in 0..150 { long.push("é") }
@@ -507,20 +507,21 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     let row2 = pick_id([r.id for r in s.project().rows], mut t)
     let device = pick_id([d.id for d in all_devices(s.project())], mut t)
     let chain = if t.pick(4) == 0 { 0 } else { track }
-    match t.pick(if tempo { 44 } else { 43 }) {
+    match t.pick(if tempo { 51 } else { 45 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
         3 => { let _ = s.reorder_track(track, t.pick(6)) }
         4 => { let _ = s.set_track_solo(track, t.bool()) }
         5 | 6 | 7 => { let _ = s.add_clip(track, 1, beat) }
-        8 | 9 => { let _ = s.move_clips(clips, by, t.pick(5).to_i64() - 2) }
+        8 => { let _ = s.move_clips(clips, by, t.pick(5).to_i64() - 2) }
+        9 => { let _ = s.slip_clips(clips, by / 8.0) }
         10 => { let _ = s.trim_start(clip, beat) }
         11 => { let _ = s.trim_end(clip, beat) }
         12 => { let _ = s.split(clip, beat) }
         13 => { let _ = s.duplicate_clips(clips) }
         14 => { let _ = s.delete_clips(clips) }
-        15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
+        15 => { let _ = if t.bool() { s.set_fade_in(clip, beat / 8.0) } else { s.add_level_point(clip, beat / 8.0, by / 10.0).is_some() } }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
         18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
@@ -544,7 +545,21 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         37 | 38 | 39 | 40 => random_automation(mut s, mut t, chain, beat)
         41 => { let _ = if t.bool() { s.set_clip_tempo(clip, if t.pick(3) == 0 { 0.0 } else { 40.0 + beat * 4.0 }) } else { s.set_clip_pitch(clip, by) } }
         42 => { if s.next_stretch(beat) is .Some(x) { let _ = s.end_stretch(x.id, if t.pick(4) == 0 { 0 } else { 5000 }) } }
-        _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
+        43 => { let _ = s.add_marker(beat, "Part") }
+        44 => {
+            let marker = pick_id([x.id for x in s.project().markers], mut t)
+            match t.pick(4) {
+                0 => { let _ = s.move_marker(marker, by) }
+                1 => { let _ = s.set_marker_colour(marker, t.pick(13).to_u32()) }
+                2 => { let _ = s.delete_marker(marker) }
+                _ => { let _ = s.ripple(if t.bool() { .Insert } else if t.bool() { .Remove } else { .Repeat }, beat, beat + 0.25 + t.pick(8).to_f64()) }
+            }
+        }
+        45 => { let _ = s.set_bpm(20.0 + beat * 9.0) }
+        46 | 47 => { let _ = s.set_tempo(beat, 20.0 + t.pick(39).to_f64() * 10.0, t.bool()) }
+        48 => { let _ = s.set_signature(t.pick(12).to_u32(), 1 + t.pick(7).to_u32()) }
+        49 => { let _ = if t.bool() { s.delete_tempo(s.project().bpm.change(beat).beat) } else { s.delete_signature(t.pick(12).to_u32()) } }
+        _ => { let _ = s.ripple(match t.pick(3) { 0 => .Insert, 1 => .Remove, _ => .Repeat }, beat, beat + 0.25 + t.pick(30).to_f64() / 4.0) }
     }
 }
 
@@ -609,13 +624,13 @@ test "positions and lengths read back what they show" {
     for bar in [1u32, 3, 4, 16] {
         for n in 0..200 {
             let beat = n.to_f64() * 0.25
-            assert parse_position(position_text(beat, bar), bar) == .Some(beat)
+            assert parse_position(position_text(beat, Meter.steady(bar)), Meter.steady(bar)) == .Some(beat)
             assert parse_length(length_text(beat, bar), bar) == .Some(beat)
         }
     }
-    assert length_text(33.75, 4) == "8.1.3" && parse_position(" 17 ", 4) == .Some(64.0) && parse_length("8.1", 4) == .Some(33.0)
+    assert length_text(33.75, 4) == "8.1.3" && parse_position(" 17 ", Meter.steady(4)) == .Some(64.0) && parse_length("8.1", 4) == .Some(33.0)
     for text in ["", ".", "0", "1.0", "1.5", "1.1.5", "1.1.1.1", "1.5.1", "-1", "1,2", "x", "nan", "inf", "99999999999999999999"] {
-        assert parse_position(text, 4).is_none()
+        assert parse_position(text, Meter.steady(4)).is_none()
     }
 }
 
@@ -745,7 +760,7 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
             }
             let full = read_words(s, 0.0)
             let posted = read_words(s, before[13])
-            assert full[13] >= before[13] && full[14] == 1.0
+            assert full[13] >= before[13] && full[14] >= 1.0
             if full[13] == before[13] {
                 assert full[8] == before[8]
                 assert full[12] == before[12]

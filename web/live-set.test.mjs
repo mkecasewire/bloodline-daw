@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { findInFolder, findInList, unpackSet } from './live-set.js'
+import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
 
 test('a set is unpacked, and anything else is refused', async () => {
   const xml = Buffer.from('<Ableton>é</Ableton>'.repeat(20000))
@@ -63,4 +63,38 @@ test('files are found in a list by the longest matching path', () => {
   const list = [at('Audio/Song B/vocals.wav', 2, 20), at('Audio/song a/Vocals.WAV', 1, 11), at('Audio/Drums/clap.wav', 3, 5)]
   assert.deepEqual(ids(findInList(list, wanted)), [1, 2, 3])
   assert.deepEqual(ids(findInList([at('Other/vocals.wav', 5, 20)], wanted)), [undefined, 5, undefined])
+})
+
+test('VST2 conversion only keeps accepted VST3 state and closes every temporary instance', async () => {
+  const id = '5A1D0C113B7E4F029C6A2D8471E05B93'
+  const calls = []
+  const kept = []
+  let number = 0
+  const companion = {
+    async open(name, rate) {
+      calls.push([name, rate])
+      return { plugin: ++number }
+    },
+    async setState(plugin, bytes, vst2) {
+      calls.push([plugin, ...bytes, vst2])
+      if (plugin === 1) throw Error('This version cannot read that state')
+    },
+    async state(plugin) {
+      if (plugin === 2) return new Uint8Array(3 * 1024 * 1024 + 1)
+      if (plugin === 3) throw Error('Disconnected')
+      return Uint8Array.of(8, 255)
+    },
+    async close(plugin) { calls.push(['closed', plugin]) },
+  }
+  const requests = [17, 24, 35, 80].map(source => ({ source, original: '80000001', replacement: id, state: 'AP8=' }))
+  await convertPluginSettings(companion, requests, 48000, (...pair) => kept.push(pair))
+  assert.deepEqual(kept, [[80, 'CP8=']])
+  assert.deepEqual(calls, [1, 2, 3, 4].flatMap(i => [[id, 48000], [i, 0, 255, 0x80000001], ['closed', i]]))
+})
+
+test('a file that shares only its name is not taken if the set gives no size', async () => {
+  const wanted = [{ path: 'D:/Audio/Drums/clap.wav', size: 0 }]
+  const at = (webkitRelativePath) => ({ webkitRelativePath, name: 'clap.wav', size: 10 })
+  assert.deepEqual(findInList([at('Downloads/clap.wav')], wanted), [undefined])
+  assert.equal(findInList([at('Downloads/clap.wav'), at('Drums/clap.wav')], wanted)[0].webkitRelativePath, 'Drums/clap.wav')
 })

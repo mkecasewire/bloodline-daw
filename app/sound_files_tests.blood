@@ -1,0 +1,141 @@
+/// Opens files of own sounds and adds what is chosen, with real events.
+namespace app;
+
+// What web/sound-file.js makes of a list: every sound a list of its own.
+priv fn sound_file_of(b: SoundBook) -> str {
+    std.json.encode(SoundFile { name: "Mine.bloodsounds", sounds: [std.json.encode(SoundBook { version: 1, sounds: [s.clone()], samples: b.samples.clone() }) for s in b.sounds] })
+}
+
+priv fn offered(mut r: Rig, file: str) -> bool {
+    let shown = r.m.offer_sounds(std.bytes.of_str(file))
+    r.redraw()
+    shown
+}
+
+// Two synth sounds and a sampler with its recording.
+priv fn three() -> Rig {
+    let r = synth_rig()
+    save_as(mut r, "One", false)
+    r.m.song.set_device_param(synth(r).id, catalog.SYNTH_CUTOFF, 1234.5)
+    save_as(mut r, "Two", false)
+    let bell = sample(mut r.m, "Bell", 1.0)
+    let id = r.m.song.set_instrument(r.m.song.project().tracks[0].id, catalog.SAMPLER) ?? 0
+    assert r.m.song.set_device_sample(id, 0, bell)
+    r.m.check_dock()
+    save_as(mut r, "Bell", false)
+    r
+}
+
+test "sounds go out and in again with every value, and are not added twice" {
+    let r = three()
+    let other = synth_rig()
+    assert offered(mut other, sound_file_of(r.m.chosen_book())) && other.m.menu is .MySounds { view: .Offer }
+    let _ = effect_now(mut other.m)
+    press_on(mut other, "Add 3 sounds", 0)
+    assert effect_now(mut other.m) == [(SOUND_FILE, 2.0)] && other.m.notice == "Added 3 sounds."
+    let (a, b) = (r.m.own.book.sounds.clone(), other.m.own.book.sounds.clone())
+    for i in 0..3 { assert a[i].name == b[i].name && a[i].devices[0].params == b[i].devices[0].params && a[i].devices[0].kind == b[i].devices[0].kind }
+    let audio = other.m.own.book.samples.clone()
+    assert audio.len() == 1 && audio[0].name == "Bell" && audio[0].frames == 8000 && b[0].devices[0].samples == [audio[0].id]
+    assert other.m.own.fresh == [(audio[0].id, r.m.own.book.samples[0].id)]
+    // Again: all are known, so none is chosen.
+    assert offered(mut other, sound_file_of(r.m.chosen_book()))
+    press_on(mut other, "Add 0 sounds", 0)
+    assert other.m.own.book.sounds.len() == 3 && other.m.menu is .MySounds { view: .Offer }
+    // One that is chosen all the same gets a number.
+    press_on(mut other, "Choose One", 0)
+    press_on(mut other, "Add 1 sound", 0)
+    assert other.m.own.book.sounds.view_of().any({ s => s.name == "One 2" }) && other.m.own.book.sounds.len() == 4
+}
+
+test "marked sounds go into a file with only their recordings, and all if none is marked" {
+    let r = three()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_my_sound(.ShowAll, mut cmds)
+    r.redraw()
+    press_on(mut r, "Choose Two", 0)
+    let book = r.m.chosen_book()
+    assert book.sounds.len() == 1 && book.sounds[0].name == "Two" && book.samples.is_empty()
+    press_on(mut r, "Save 1 to a file…", 0)
+    press_on(mut r, "Choose Two", 0)
+    assert r.m.chosen_book().sounds.len() == 3 && r.m.chosen_book().samples.len() == 1
+}
+
+test "a damaged sound stops no other, and a file without a good one opens nothing" {
+    let r = three()
+    let good = sound_file_of(r.m.chosen_book())
+    let bad = SoundFile { name: "x", sounds: ["", "{}", "[1]"] }
+    let mixed = std.json.decode<SoundFile>(good)?
+    for text in bad.sounds { mixed.sounds.push(text.clone()) }
+    mixed.sounds.push(mixed.sounds[0].replace("\"kind\":", "\"kind\":9"))
+    let other = synth_rig()
+    assert offered(mut other, std.json.encode(mixed))
+    assert other.m.own.offer is .Some(o) && o.rows.len() == 3 && o.bad == 4
+    other.key(0, 27.0)
+    assert other.m.own.offer.is_none() && other.m.menu is .None
+    let before = std.json.encode(other.m.own.book)
+    for text in [std.json.encode(bad), "", "{}", good[0..good.len() / 2].clone(), std.json.encode(SoundFile { name: "x", sounds: [] })] {
+        assert !offered(mut other, text) && !other.m.notice.is_empty() && other.m.menu is .None
+    }
+    let many = SoundFile { name: "x", sounds: Vec.filled(1001, mixed.sounds[0].clone()) }
+    assert !offered(mut other, std.json.encode(many)) && std.json.encode(other.m.own.book) == before
+}
+
+test "a file with 500 sounds opens and is added" {
+    let r = three()
+    let b = r.m.chosen_book()
+    let all = SoundBook { version: 1, sounds: [], samples: b.samples.clone() }
+    for i in 0..500u32 {
+        let s = b.sounds[i.to_u64() % 3].clone()
+        // Each name twice, for two different sounds.
+        s.name = "Sound ${i / 2}"
+        if s.devices[0].kind == catalog.SYNTH { s.devices[0].params[catalog.SYNTH_CUTOFF.to_u64()] = 500.0 + i.to_f64() }
+        all.sounds.push(s)
+    }
+    let other = synth_rig()
+    assert offered(mut other, sound_file_of(all))
+    press_on(mut other, "Add 500 sounds", 0)
+    assert other.m.own.book.sounds.len() == 500 && other.m.own.book.samples.len() == 1
+    for s in other.m.own.book.sounds { assert other.m.namesake(s.name, false, s.devices[0]) == .Some(s.id) }
+    // What it keeps can be read again.
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(other.m.own.book)))
+}
+
+test "each kind of sound has a plan to listen to, with the ids of the file" {
+    let r = three()
+    let other = synth_rig()
+    assert offered(mut other, sound_file_of(r.m.chosen_book()))
+    let _ = effect_now(mut other.m)
+    let before = other.m.song.save()
+    press_on(mut other, "Listen", 0)
+    assert effect_now(mut other.m) == [(SOUND_FILE, 3.0)]
+    let id = r.m.own.book.samples[0].id.to_f64()
+    assert other.m.own.offer is .Some(o) && o.heard == .Some(0) && o.plan[9] == 1.0 && o.plan[16] == 4.0 && o.plan.view_of().any({ x => x == id })
+    press_on(mut other, "Stop", 0)
+    assert effect_now(mut other.m) == [(SOUND_FILE, 4.0)] && other.m.song.save() == before
+    // An effect is heard with a synth before it.
+    let effect = OwnSound { id: 1, name: "Echo", chain: true, devices: [session.Device { id: 0, kind: catalog.DELAY, on: true, params: [p.default for p in catalog.params(catalog.DELAY)] }] }
+    let plan = listen_plan(effect, [])
+    assert plan[9] == 2.0 && plan[16] == 4.0
+}
+
+test "a sampled sound is heard with only the recordings its notes need" {
+    let r = synth_rig()
+    let s = sampled_book(mut r)
+    let only: Vec<notes.Note> = [notes.Note { start: 0.0, length: 1.0, pitch: 40 }]
+    assert needed_for(s.devices[0], only) == [s.devices[0].samples[0]]
+    assert !listen_plan(s, r.m.own.book.samples).is_empty()
+}
+
+test "a recording that is already kept takes the place of its copy" {
+    let r = three()
+    let b = r.m.chosen_book()
+    let old = b.samples[0].id
+    assert b.join(old, 77) && b.samples[0].id == 77 && b.sounds[0].devices[0].samples == [77]
+    let copy = b.samples[0].clone()
+    copy.id = 78
+    b.samples.push(copy)
+    b.sounds[0].devices[0].samples[0] = 78
+    assert b.join(78, 77) && b.samples.len() == 1 && b.sounds[0].devices[0].samples == [77]
+    assert !b.join(5, 77) && !b.join(77, 77) && !b.join(77, 0)
+}

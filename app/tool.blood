@@ -3,7 +3,7 @@ namespace app
 
 /// Commands from the tool panel and its menu item.
 @derive(Copy)
-pub enum ToolAction { Ignore, Invert, Before, After, Stop, Retry, Apply }
+pub enum ToolAction { Ignore, Invert, Before, After, Removed, Stop, Retry, Apply }
 
 /// The source range must still be the same when the worker finishes.
 pub struct ToolPanel {
@@ -17,6 +17,9 @@ pub struct ToolPanel {
     applying: bool = false
     /// Has no panel and applies its result by itself.
     at_once: bool = false
+    /// How wide the panel is, and whether it is open before any work was asked for.
+    w: f64 = 420.0
+    idle: bool = false
 }
 
 // Open or restart a tool on the selected clip. Pass its own menu and JSON settings.
@@ -42,7 +45,7 @@ priv fn job_request(m: Model) -> str {
 }
 
 priv fn job_progress(mut m: Model, progress: f64) {
-    if m.tool.clip == 0 { return }
+    if m.tool.clip == 0 || m.tool.request.is_empty() { return }
     if !tool_valid(m) { cancel_tool(mut m); return }
     m.tool.progress = progress
     let applied = m.tool.applying
@@ -53,6 +56,7 @@ priv fn job_progress(mut m: Model, progress: f64) {
 
 priv fn close_tool(mut m: Model) {
     if m.tool.at_once { m.notice = "" }
+    if m.tool.menu is .Beats { m.ask(ADAPT_BEATS, -1.0) }
     if m.menu == m.tool.menu { m.menu = .None }
     m.tool = ToolPanel {}
     m.stale = true
@@ -74,6 +78,7 @@ priv fn tool_action(mut m: Model, action: ToolAction) {
         return
     }
     if !tool_valid(m) || m.tool.applying { return }
+    if m.tool.request.is_empty() { return }
     let ready = m.tool.progress == 1.0
     match action {
         .Retry if m.tool.progress < 0.0 => {
@@ -85,9 +90,9 @@ priv fn tool_action(mut m: Model, action: ToolAction) {
             m.tool.progress = 0.0
             m.ask(67, 1.0)
         }
-        .Before | .After if ready => {
+        .Before | .After | .Removed if ready => {
             if m.preview.playing { m.preview_play(false) }
-            m.ask(69, if action is .Before { 1.0 } else { 2.0 })
+            m.ask(69, match action { .Before => 1.0, .After => 2.0, _ => 3.0 })
         }
         .Stop if ready => m.ask(69, 0.0)
         .Stop if m.tool.progress >= 0.0 => {
@@ -113,7 +118,8 @@ priv fn tool_button(mut v: ui.View<Msg>, label: str, enabled: bool, action: Tool
 // Each tool draws its controls in the space between the clip name and the progress bar.
 priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body: |mut ui.View<Msg>| -> ()) {
     let .Some(c) = m.song.clip(m.tool.clip) else { return }
-    let w = 420.0
+    let w = m.tool.w
+    let idle = m.tool.idle && m.tool.request.is_empty()
     let h = 150.0 + body_h
     let p = m.tool.progress
     let ready = p == 1.0 && !m.tool.applying
@@ -128,7 +134,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 let name = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
                 v.text_box("clip", c.name, .Fill, px(16.0), name)
                 v.col("body", ui.Box { h: px(body_h), gap: 3.0 }, body)
-                let status = if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
+                let status = if idle { "" } else if m.tool.applying { "Applying…" } else if ready { "Ready to compare" }
                     else if p < 0.0 { "No result" } else { "Processing ${(p * 100.0).to_u32()}%" }
                 line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 v.stack("progress", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
@@ -139,7 +145,7 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>
                     tool_button(mut v, "Before", ready, .Before)
                     tool_button(mut v, "After", ready, .After)
-                    tool_button(mut v, "Stop", p >= 0.0 && !m.tool.applying, .Stop)
+                    tool_button(mut v, "Stop", p >= 0.0 && !m.tool.applying && !idle, .Stop)
                     v.space()
                     button(mut v, "cancel", "Cancel", .Plain, 68.0, 26.0, false, Msg.Escape)
                     if p < 0.0 { tool_button(mut v, "Retry", true, .Retry) }

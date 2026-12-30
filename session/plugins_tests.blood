@@ -95,11 +95,9 @@ test "settings of a plugin are kept, undone and saved" {
 
 test "plugins that make no sense are refused" {
     let (s, a, _) = plugged()
-    let group = s.add_group("G") ?? 0
     let rev = s.revision()
-    assert s.add_plugin(0, ID, "A", "", 0).is_none() && s.add_plugin(group, ID, "A", "", 0).is_none()
+    assert s.add_plugin(99, ID, "A", "", 0).is_none() && s.copy_effect(a, 99, 0).is_none()
     assert s.add_plugin(1, "", "A", "", 0).is_none() && s.add_plugin(1, "1 2", "A", "", 0).is_none()
-    assert s.copy_effect(a, 0, 0).is_none() && s.copy_effect(a, group, 0).is_none()
     assert !s.set_plugin_state(a, "no base64") && !s.set_plugin_state(1, "QUJD") && !s.set_plugin_state(a, "QUJD".repeat(1100000))
     assert !s.set_render(a, 5, 1.0) && !s.set_render(a, FIRST_RENDER, std.f64.NAN) && !s.set_render(99, FIRST_RENDER, 1.0)
     assert s.revision() == rev
@@ -110,8 +108,387 @@ test "a file from before plugins still opens" {
     let s = fixture()
     s.add_effect(1, catalog.DELAY, 0)
     let good = s.save()
-    let old = good.replace("\"version\":8", "\"version\":5").replace(",\"plugin\":null", "")
+    let old = good.replace("\"version\":25", "\"version\":5").replace(",\"plugin\":null", "")
     assert old.len() < good.len() - 10
     s.load(std.bytes.of_str(old))?
     assert s.save() == good
+}
+
+// The rows of the tracks in a plan: id, gain, audible, kind and out.
+priv fn plan_tracks(w: [f64]) -> Vec<[f64; 5]> {
+    [[w[20 + 6 * i], w[21 + 6 * i], w[23 + 6 * i], w[24 + 6 * i], w[25 + 6 * i]] for i in 0..w[8].to_u64()]
+}
+
+test "a plugin on a group gets its members, and one on a return what is sent to it" {
+    let (s, a, b) = plugged()
+    let group = s.add_group("Drums") ?? 0
+    let back = s.add_return("Room") ?? 0
+    assert s.set_track_group(1, group) && s.set_send(group, back, 0.5) && s.set_track_gain(group, 0.25)
+    let on_group = s.add_plugin(group, ID, "Bus", "", 0) ?? 0
+    let on_return = s.add_plugin(back, ID, "Reverb", "", 0) ?? 0
+    assert on_group != 0 && on_return != 0
+    let g = input_of(s, on_group)
+    assert plan_tracks(g) == [[group.to_f64(), 1.0, 1.0, 1.0, 2.0], [1.0, 1.0, 1.0, 0.0, 0.0]] && g[12] == 0.0
+    // Track 2 sends nothing there. The rest ends in a silent group.
+    let r = input_of(s, on_return)
+    let hidden = plan_tracks(r)[0]
+    assert hidden[1] == 0.0 && hidden[2] == 1.0 && hidden[3] == 1.0
+    assert plan_tracks(r)[1..] == [[group.to_f64(), 0.25, 1.0, 1.0, 0.0], [1.0, 1.0, 1.0, 0.0, 1.0], [back.to_f64(), 1.0, 1.0, 2.0, 4.0]]
+    assert r[12] == 1.0
+    // The sound of a plugin before them is used, at a length that does not follow what it holds.
+    assert s.set_render(b, FIRST_RENDER + 6, 9.0)
+    let one = input_of(s, on_group)
+    assert plan_clips(one) == [(1.0, FIRST_RENDER.to_f64() + 6.0)]
+    assert s.set_render(b, FIRST_RENDER + 6, 8.0) && input_of(s, on_group) == one
+    // A solo elsewhere silences the return, not what goes into the group.
+    assert s.set_track_solo(2, true) && input_of(s, on_group) == one && plan_tracks(input_of(s, on_return))[1][2] == 0.0
+    // In the song each stands in for all that reaches it.
+    assert s.set_track_solo(2, false) && s.set_render(on_group, FIRST_RENDER + 7, 9.0) && s.set_render(on_return, FIRST_RENDER + 8, 9.0)
+    let tracks = [t.id for t in s.project().tracks]
+    let clips = plan_clips(planned(s))
+    for (id, sample) in [(group, 7.0f64), (back, 8.0)] {
+        assert clips.contains(((tracks.find_index({ x => x == id }) ?? 99).to_f64(), FIRST_RENDER.to_f64() + sample))
+    }
+    let _ = a
+}
+
+test "plugins on the main track get the whole song" {
+    let (s, _, b) = plugged()
+    s.add_effect(0, catalog.DELAY, 0)
+    let first = s.add_plugin(0, ID, "Glue", "", 9) ?? 0
+    let second = s.add_plugin(0, ID, "Limiter", "", 9) ?? 0
+    s.add_effect(0, catalog.REVERB, 9)
+    assert s.set_master_gain(0.5) && s.set_render(b, FIRST_RENDER + 6, 9.0) && s.set_loop_on(true)
+    let all = input_of(s, first)
+    assert all[4] == 0.0 && all[7] == 1.0 && plan_tracks(all) == plan_tracks(planned(s))
+    assert plan_kinds(all) == [catalog.REVERB.to_f64(), catalog.DELAY.to_f64()] && all[15] == 2.0
+    let next = input_of(s, second)
+    assert next[8] == 1.0 && next[9] == 0.0 && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())]
+    assert s.set_render(second, FIRST_RENDER + 9, 20.0)
+    let song = planned(s)
+    assert song[7] == 0.5 && plan_kinds(song) == [catalog.REVERB.to_f64(), catalog.REVERB.to_f64()]
+    assert plan_clips(song)[plan_clips(song).len() - 1] == (song[8], FIRST_RENDER.to_f64() + 9.0)
+    // A take leaves the old clips of its track out of it.
+    assert s.begin_take(2, 0.0) && input_of(s, first)[15] == 1.0
+    assert !s.plugin_list().is_empty() && s.plugin_list().contains("\"track\":0")
+}
+
+priv const OTHER_CLASS: str = "A81234B134CD42A7123590EF5678A012"
+priv const LEGACY: str = "41524348"
+
+// Inserts a plugin of an imported song. One that cannot run stays switched off.
+priv fn Session.import_plugin(mut s: Session, track: u32, plugin: Plugin, at: u64, on: bool) -> Option<u32> {
+    if !plugin.vst2 && !plugin.id.is_empty() && !class_id(plugin.id) { return .None }
+    let enabled = on && !plugin.active_id().is_empty()
+    add_slot(mut s, track, plugin, at, enabled)
+}
+
+test "imported effects feed the companion in chain order, skipping disabled slots" {
+    let s = fixture()
+    assert s.add_clip(1, 1, 0.0).is_some()
+    let eq = s.add_effect(1, catalog.EQUALISER, 0) ?? 0
+    let delay = s.add_effect(1, catalog.DELAY, 1) ?? 0
+    let a = s.import_plugin(1, Plugin { id: ID, name: "Room", state: "YWJj" }, 1, true) ?? 0
+    let off = s.import_plugin(1, Plugin { id: OTHER_CLASS, name: "Missing" }, 2, false) ?? 0
+    let effect = Plugin {
+        id: LEGACY, name: "Old", vendor: "Studio", vst2: true, state: "AAEC/w=="
+        replacement: OTHER_CLASS, replacement_state: "BAUG"
+    }
+    let b = s.import_plugin(1, effect, 99, true) ?? 0
+    assert eq != 0 && delay != 0 && a != 0 && off != 0 && b != 0
+    assert s.track(1) is .Some(t) && [d.id for d in t.effects] == [eq, a, off, delay, b]
+    let rows = std.json.decode<Vec<PluginRow>>(s.plugin_list())?
+    assert [x.device for x in rows] == [a, b]
+    assert rows[0].plugin == ID && rows[1].plugin == OTHER_CLASS
+    assert plan_kinds(input_of(s, a)) == [catalog.EQUALISER.to_f64()]
+    assert plan_kinds(input_of(s, b)) == [catalog.DELAY.to_f64()]
+    assert input_of(s, off).is_empty()
+    assert s.set_device_on(off, true) && input_of(s, off).len() > 0
+    assert s.set_device_on(off, false)
+    assert s.device(b) is .Some(d) && d.plugin == .Some(effect) && d.on
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && copy.plugin_list() == s.plugin_list()
+    assert copy.reorder_effect(b, 0)
+    let moved = std.json.decode<Vec<PluginRow>>(copy.plugin_list())?
+    assert [x.device for x in moved] == [b, a]
+}
+
+test "a VST2 replacement starts off and has its own settings across undo and save" {
+    let s = fixture()
+    let original = Plugin { id: LEGACY, name: "Older effect", vendor: "Studio", vst2: true, state: "AA==" }
+    let id = s.import_plugin(1, original, 0, true) ?? 0
+    assert id != 0 && !s.set_device_on(id, true) && !s.set_plugin_state(id, "QUJD")
+    assert original.active_id() == "" && original.active_state() == ""
+    assert !s.replace_plugin(id, "") && !s.replace_plugin(id, LEGACY)
+    assert s.replace_plugin(id, ID) && !s.replace_plugin(id, OTHER_CLASS)
+    assert s.plugin_list() == "[]" && s.device(id) is .Some(d) && !d.on && d.plugin is .Some(x)
+        && x.active_id() == ID && x.active_state() == "" && x.state == original.state
+    assert s.set_device_on(id, true)
+    let before = s.plugin_list()
+    assert s.set_plugin_state(id, "QUJD") && s.plugin_list() != before
+    assert s.undo() && s.plugin_list() == before && s.redo()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.device(id) is .Some(d) && d.plugin is .Some(x)
+        && x.id == LEGACY && x.name == original.name && x.state == original.state && x.vendor == original.vendor
+        && x.active_id() == ID && x.active_state() == "QUJD"
+    assert copy.plugin_list() == s.plugin_list()
+}
+
+test "imported effects keep their order, names and settings on groups, returns and Main" {
+    let s = fixture()
+    let group = s.add_group("Group") ?? 0
+    let bus = s.add_return("Return") ?? 0
+    assert s.set_track_group(1, group) && s.set_send(group, bus, 0.5) && s.add_clip(1, 1, 0.0).is_some()
+    let devices: Vec<u32> = []
+    for track in [group, bus, 0u32] {
+        let direct = Plugin { id: ID, name: "First $track", state: "AQID" }
+        let old = Plugin { id: LEGACY, name: "Second $track", vendor: "Studio", vst2: true, state: "AA==" }
+        let second = s.import_plugin(track, old, 0, true) ?? 0
+        let first = s.import_plugin(track, direct, 0, true) ?? 0
+        assert first != 0 && second != 0 && s.replace_plugin(second, OTHER_CLASS)
+        assert s.set_device_on(second, true) && s.set_plugin_state(second, "BAUG")
+        devices.push(first)
+        devices.push(second)
+    }
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save()
+    let rows = std.json.decode<Vec<PluginRow>>(copy.plugin_list())?
+    assert [r.device for r in rows] == devices
+    assert [r.track for r in rows] == [group, group, bus, bus, 0, 0]
+    for j in 0..3u64 {
+        let a = rows[2 * j]
+        let b = rows[2 * j + 1]
+        assert a.plugin == ID && a.name == "First ${a.track}"
+        assert b.plugin == OTHER_CLASS && b.name == "Second ${b.track}"
+        assert copy.device(a.device) is .Some(d) && d.plugin is .Some(x) && x.active_state() == "AQID"
+        assert copy.device(b.device) is .Some(d) && d.plugin is .Some(x)
+            && x.id == LEGACY && x.vendor == "Studio" && x.state == "AA==" && x.active_state() == "BAUG"
+        assert input_of(copy, a.device).len() > 0
+        assert plan_clips(input_of(copy, b.device)) == [(0.0, FIRST_RENDER.to_f64())]
+    }
+}
+
+test "instruments and unidentified slots stay silent even if moved" {
+    let s = fixture()
+    let ids: Vec<u32> = []
+    for track in [0u32, 1] {
+        ids.push(s.import_plugin(track, Plugin { id: ID, name: "Instrument", instrument: true }, 0, true) ?? 0)
+        ids.push(s.import_plugin(track, Plugin { id: "", name: "No class id" }, 0, true) ?? 0)
+    }
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save()
+    for id in ids {
+        assert id != 0 && copy.device(id) is .Some(d) && !d.on
+        assert copy.reorder_effect(id, 0) && !copy.set_device_on(id, true)
+        assert !copy.set_plugin_state(id, "QUJD") && !copy.set_render(id, FIRST_RENDER, 2.0)
+        assert input_of(copy, id).is_empty()
+    }
+    assert copy.plugin_list() == "[]" && plan_kinds(planned(copy)).is_empty()
+    assert load_reason(mut copy, s.save().replace("\"on\":false", "\"on\":true")) == "invalid plugin"
+}
+
+test "malformed imports and damaged replacement data cannot change the project" {
+    let s = fixture()
+    let rev = s.revision()
+    for bad in [
+        Plugin { id: "xyz", name: "Bad" },
+        Plugin { id: ID, name: "Bad", vst2: true },
+        Plugin { id: LEGACY, name: "Bad", vst2: true, replacement: "ABC" },
+        Plugin { id: ID, name: "Bad", replacement: OTHER_CLASS },
+        Plugin { id: LEGACY, name: "Bad", vst2: true, replacement_state: "AQID" },
+        Plugin { id: ID, name: "Bad", state: "broken!" },
+        Plugin { id: LEGACY, name: "Bad", vst2: true, replacement: ID, replacement_state: "broken!" },
+    ] { assert s.import_plugin(1, bad, 0, true).is_none() }
+    assert s.revision() == rev
+    let unknown = Plugin { id: "", name: "Unknown", state: "AQID", vst2: true }
+    let id = s.import_plugin(1, unknown, 0, true) ?? 0
+    assert !s.set_device_on(id, true) && s.replace_plugin(id, ID) && s.set_device_on(id, true)
+    let good = s.save()
+    for bad in [good.replace(ID, "invalid"), good.replace("AQID", "bad!"), good.replace("\"vst2\":true", "\"vst2\":false")] {
+        assert load_reason(mut s, bad) == "invalid plugin" && s.save() == good
+    }
+}
+
+test "version 10 VST3 tracks still play with their original id and state" {
+    let (s, a, _) = plugged()
+    assert s.set_plugin_state(a, "QUJD")
+    let old = s.save().replace("\"version\":25", "\"version\":10")
+        .replace(",\"vst2\":false,\"instrument\":false,\"replacement\":\"\",\"replacement_state\":\"\"", "")
+    assert !old.contains("vst2")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(old))?
+    assert copy.plugin_list() == s.plugin_list() && copy.save() == s.save()
+}
+
+test "the settings limit includes Main, original VST2 chunks and working VST3 settings" {
+    let s = fixture()
+    let half = "QUJD".repeat(MAX_PLUGIN_TEXT / 8)
+    assert s.import_plugin(0, Plugin { id: ID, name: "Main effect", state: half.clone() }, 0, false).is_some()
+    let old = Plugin { id: LEGACY, name: "Old effect", vst2: true, state: half.clone(), replacement: OTHER_CLASS }
+    let id = s.import_plugin(1, old, 0, true) ?? 0
+    assert id != 0
+    let rev = s.revision()
+    assert !s.set_plugin_state(id, "AQID") && s.revision() == rev
+    assert s.device(id) is .Some(d) && d.plugin is .Some(x) && x.state == half && x.active_state().is_empty()
+}
+
+test "a VST3 instrument gets the notes of its track, and its sound stands in for them and the audio clips" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.add_clip(1, 1, 8.0).is_some()
+    s.add_effect(1, catalog.DELAY, 99)
+    let effect = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    assert s.set_plugin_instrument(9, ID, "Serum", "").is_none() && s.set_plugin_instrument(1, "no", "Serum", "").is_none()
+    let id = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    assert s.plugin_list().contains("\"instrument\":true") && s.plugin_list().contains("\"instrument\":false")
+    // Without its sound the clips play, and nothing plays the notes.
+    let dry = planned(s)
+    assert plan_kinds(dry) == [catalog.DELAY.to_f64()] && dry[16] == 1.0
+    let words = input_of(s, id)
+    assert words[8] == 1.0 && words[9] == 0.0 && words[15] == 1.0 && words[16] == 1.0
+    assert words[words.len() - 4..] == [1.0, 2.0, 60.0, 0.5]
+    // The effect gets the sound of the instrument through the delay.
+    let next = input_of(s, effect)
+    assert plan_kinds(next) == [catalog.DELAY.to_f64()] && plan_clips(next) == [(0.0, FIRST_RENDER.to_f64())] && next[16] == 0.0
+    assert s.set_render(id, FIRST_RENDER + 1, 9.0)
+    let wet = planned(s)
+    assert plan_kinds(wet) == [catalog.DELAY.to_f64()] && wet[16] == 0.0
+    assert [c for c in plan_clips(wet) if c.0 == 0.0] == [(0.0, FIRST_RENDER.to_f64() + 1.0)]
+    assert s.set_plugin_state(id, "AAAA")
+    let other = Session.new()
+    assert try { other.load(std.bytes.of_str(s.save()))?; true } catch { LoadError { .. } => false }
+    assert other.track(1) is .Some(t) && t.instrument is .Some(d) && d.plugin is .Some(p) && p.name == "Serum" && p.state == "AAAA"
+}
+
+test "an own instrument plays into a plugin" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let id = s.add_plugin(1, ID, "Pro-Q 3", "FabFilter", 99) ?? 0
+    let words = input_of(s, id)
+    assert plan_kinds(words) == [catalog.SYNTH.to_f64()] && words[16] == 1.0
+}
+
+priv fn cell_words(s: Session, cell: u32, device: u32) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.cell_input(cell, device, mut none[..]), 0.0)
+    let _ = s.cell_input(cell, device, mut out)
+    out
+}
+
+test "a cell goes through the plugins of its track, twice in a row, and then plays their sound" {
+    let (s, a, b) = plugged()
+    let row = s.add_row("A") ?? 0
+    let _ = s.set_cell_sample(row, 1, 1)
+    let _ = s.set_cell_sample(row, 2, 1)
+    let id = if s.cell(row, 1) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
+    let plain = if s.cell(row, 2) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
+    assert s.plugin_cells().contains("\"cell\":$id,") && !s.plugin_cells().contains("\"cell\":$plain,")
+    assert s.cell_waits(id) && !s.cell_waits(plain)
+    let eq = catalog.EQUALISER.to_f64()
+    let delay = catalog.DELAY.to_f64()
+    let reverb = catalog.REVERB.to_f64()
+    let first = cell_words(s, id, a)
+    assert plan_kinds(first) == [eq] && plan_clips(first) == [(0.0, 1.0), (0.0, 1.0)] && first[19] == 0.0
+    let second = cell_words(s, id, b)
+    assert plan_kinds(second) == [delay] && plan_clips(second) == [(0.0, FIRST_RENDER.to_f64())]
+    assert cell_words(s, plain, a).is_empty() && cell_words(s, id, 77).is_empty()
+    // Not of the last plugin, another length, a missing cell, an id of a recording.
+    let dry = planned(s)
+    let seconds = dry[dry.len() - 19]
+    let sample = FIRST_RENDER + 5
+    assert !s.set_cell_render(77, b, sample, seconds, true) && !s.set_cell_render(plain, b, sample, seconds, true) && !s.set_cell_render(id, b, 5, seconds, true)
+    assert s.set_cell_render(id, a, sample, seconds, true) && s.set_cell_render(id, b, sample, seconds / 2.0, true)
+    assert planned(s)[20..] == dry[20..]
+    // The song keeps its own sound, and only the reverb is left to play live.
+    assert s.set_cell_render(id, b, sample, seconds, false) && s.cell_waits(id)
+    let wet = planned(s)
+    assert plan_kinds(wet) == [reverb] && wet[wet.len() - 21] == sample.to_f64() && wet[wet.len() - 9] == 1.0
+    assert plan_clips(wet) == plan_clips(dry) && wet[13] != dry[13]
+    assert s.set_cell_render(id, b, sample, seconds, true) && !s.cell_waits(id)
+    assert s.set_cell_render(id, b, 0, 0.0, false) && planned(s)[20..] == dry[20..]
+}
+
+test "a cell of notes for a VST3 instrument becomes audio of the same length" {
+    let s = fixture()
+    let id = s.set_plugin_instrument(1, ID, "Serum", "Xfer") ?? 0
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Bass", 4.0, [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }]) ?? 0
+    let seconds = beats_to_seconds(4.0, s.project().bpm)
+    let words = cell_words(s, cell, id)
+    assert words[9] == 0.0 && words[16] == 2.0 && words[words.len() - 2..] == [60.0, 0.5]
+    assert std.f64.abs(words[words.len() - 4] - seconds * 1.25) < 1.0e-9
+    let dry = planned(s)
+    assert s.set_cell_render(cell, id, FIRST_RENDER + 1, seconds, true)
+    let wet = planned(s)
+    assert wet.len() == dry.len() - 4 && wet[wet.len() - 9..wet.len() - 6] == [FIRST_RENDER.to_f64() + 1.0, 0.0, 4.0]
+    // At another tempo it no longer fits, and one that plays once is not repeated.
+    assert s.set_bpm(90.0) && planned(s).len() == dry.len() && s.cell_waits(cell)
+    assert s.set_cell_once(row, 1, true) && cell_words(s, cell, id)[16] == 1.0
+}
+
+test "the wheels of note clips and cells go to a VST3 instrument, and to no other plugin" {
+    let s = fixture()
+    let _ = s.set_plugin_instrument(1, ID, "Serum", "Xfer")
+    let _ = s.add_plugin(1, "AB13", "Rude", "", 99)
+    let second = beats_to_seconds(1.0, s.project().bpm)
+    let clip = s.add_note_clip(1, "bent", 40.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 60, velocity: 0.5 }]) ?? 0
+    assert !s.plugin_list().contains("setting")
+    let curve: Vec<Point> = [Point { beat: 0.0, value: -1.0 }, Point { beat: 4.0, value: 1.0 }]
+    assert s.set_clip_wheels(clip, Wheels { bend: curve.clone(), modulation: [Point { beat: 0.0, value: 0.25 }] })
+    let rows = s.plugin_list()
+    assert rows.contains("\"moves\":[{\"setting\":2147483777,\"points\":[${40.0 * second},0.0,${44.0 * second},1.0]},{\"setting\":2147483649,\"points\":[${40.0 * second},0.25,${44.0 * second},0.25]}]")
+    // Only the instrument has a lane at all.
+    assert rows.contains("\"moves\":[]")
+    let row = s.add_row("A") ?? 0
+    assert s.set_clip_wheels(clip, Wheels { bend: curve }) && s.set_cell_clip(row, 1, clip).is_some()
+    // Each time round it bends again.
+    let (once, twice) = (4.0 * second, 8.0 * second)
+    assert s.plugin_cells().contains("\"points\":[0.0,0.0,$once,1.0,$once,0.0,$twice,1.0]")
+    assert s.set_cell_once(row, 1, true) && s.plugin_cells().contains("\"points\":[0.0,0.0,$once,1.0]")
+}
+
+test "automation of a plugin's setting goes to the host in seconds, with the plugin, and into the saved file" {
+    let (s, _, _) = plugged()
+    let track: u32 = 1
+    let id = s.add_plugin(track, "AB13", "Rude", "", 99) ?? 0
+    let knob = Control { track, target: id, param: 4000000000 }
+    assert s.control_range(knob) == .Some(ControlRange { min: 0.0, max: 1.0, whole: false })
+    // Only the plugin knows where its knob is.
+    assert s.control_value(knob) is .None && s.hold(knob, 0.5) is .None && !s.write_moves(knob, [[Point { beat: 0.0, value: 1.0 }]], 0.0, false, 0)
+    let before = planned(s)
+    s.name_setting(knob, "Cutoff")
+    assert s.set_lane_points(knob, [Point { beat: 0.0, value: 0.25 }, Point { beat: 4.0, value: 7.0 }])
+    let l = s.lane(knob) ?? return
+    assert l.name == "Cutoff" && l.points[1].value == 1.0
+    let seconds = beats_to_seconds(4.0, s.project().bpm)
+    assert s.plugin_list().contains("\"moves\":[{\"setting\":4000000000,\"points\":[0.0,0.25,$seconds,1.0]}]")
+    // The engine has no such control.
+    assert planned(s)[17] == before[17]
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    let _ = s.undo()
+    assert s.lane(knob).is_none()
+    let _ = s.redo()
+    assert s.remove_device(id) && s.lane(knob).is_none()
+}
+
+test "a clip takes a plugin's automation only to a track with the same plugin" {
+    let (s, _, _) = plugged()
+    let track: u32 = 1
+    let clip = s.project().clips[0].id
+    let from = s.add_plugin(track, "AB13", "Rude", "", 99) ?? 0
+    let to: u32 = 2
+    let wrong = s.add_plugin(to, "AB12", "Other", "", 99) ?? 0
+    let right = s.add_plugin(to, "AB13", "Rude", "", 99) ?? 0
+    assert s.set_lane_points(Control { track, target: from, param: 7 }, [Point { beat: 0.0, value: 0.25 }, Point { beat: 0.5, value: 0.75 }])
+    assert s.move_clips([clip], 0.0, 1)
+    assert s.lane(Control { track: to, target: wrong, param: 7 }).is_none()
+    let l = s.lane(Control { track: to, target: right, param: 7 }) ?? return
+    assert l.value_at(0.25) == 0.5
 }

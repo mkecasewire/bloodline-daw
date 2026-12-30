@@ -1,0 +1,267 @@
+/// Writes what a hand does to the controls while the song plays into their automation lanes.
+///
+/// A control is held from the touch until it is let go. Until then the project stays as it is: `session.hold` lets the
+/// engine hear the hand, and the course is kept here. Letting go writes it over the lane.
+namespace app;
+
+/// Seconds in which a control goes back to its lane after it is let go.
+pub const BACK_S: f64 = 0.2
+// A key has no moment of letting go, so a control counts as held for this long after the last press.
+priv const KEY_NS: u64 = 500000000
+// Seconds that the playhead may be off its course before that counts as a jump.
+priv const SEEK_S: f64 = 0.1
+// Points gathered before they are thinned.
+priv const GATHER: u64 = 1000
+
+/// Moves being written.
+pub struct Moves {
+    /// The Write button.
+    pub on: bool = false
+    priv held: Vec<Held> = []
+    // Counts the passes from play to stop. One pass is one undo step.
+    priv pass: u64 = 0
+    priv running: bool = false
+    // Controls that had no lane when this pass first touched them. They stay where they are let go.
+    priv fresh: Vec<session.Control> = []
+}
+
+// A control in the hand, with its course since the touch.
+priv struct Held {
+    of: session.Control
+    // Where it was when it was touched.
+    from: f64
+    value: f64
+    whole: bool
+    moved: bool = false
+    // When and where the playhead was last seen, in UI time and in seconds of the song.
+    seen: u64
+    at: f64
+    since: u64
+    // For keys: when the hand lets go.
+    until: Option<u64>
+    // The song has stopped, so nothing is added.
+    ended: bool = false
+    // Courses before the last jump of the playhead, then the present one: its thinned part and the rest.
+    runs: Vec<Vec<session.Point>> = []
+    thin: Vec<session.Point> = []
+    raw: Vec<session.Point> = []
+}
+
+/// Whether moving a control writes its lane now.
+pub fn Model.writes(m: Model) -> bool { m.moves.on && m.clock.playing && !m.taking() }
+
+/// The value of a control that is held while it is written.
+pub fn Model.held_value(m: Model, of: session.Control) -> Option<f64> {
+    for h in m.moves.held { if h.of == of { return .Some(h.value) } }
+    .None
+}
+
+/// Where a control was when the hand took it. A drag counts from there. `.None` if it is not being written.
+pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
+    for h in m.moves.held { if h.of == of { return .Some(h.from) } }
+    .None
+}
+
+/// Whether any control is held.
+pub fn Model.is_writing(m: Model) -> bool { !m.moves.held.is_empty() }
+
+/// The colour of a slider: red while it is written, blue while a lane has the say.
+pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
+    let .Some(x) = of else { return plain }
+    if m.held_value(x).is_some() { RED } else if m.song.lane(x).is_some() { ON } else { plain }
+}
+
+// Touching
+
+/// A press takes hold of the controls under it, so that they stand still even before they are moved.
+pub fn Model.grasp(mut m: Model, grab: Grab) {
+    if !m.writes() { return }
+    match grab {
+        .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) { take_hold(mut m, of, .None) }
+        .Setting { id, index, .. } => take_hold(mut m, m.setting_control(id, index), .None)
+        .Band { id, band } => {
+            let first = band * catalog.BAND_PARAMS
+            take_hold(mut m, m.setting_control(id, (first + catalog.BAND_FREQ).to_u32()), .None)
+            take_hold(mut m, m.setting_control(id, (first + catalog.BAND_GAIN).to_u32()), .None)
+        }
+        _ => ()
+    }
+}
+
+priv fn take_hold(mut m: Model, of: session.Control, until: Option<u64>) {
+    if m.moves.held.find_index({ h => h.of == of }) is .Some(i) {
+        m.moves.held[i].until = until
+        return
+    }
+    let .Some(r) = m.song.control_range(of) else { return }
+    let .Some(now) = m.song.hold(of, m.led(of) ?? m.song.control_value(of) ?? r.min) else { return }
+    begin_pass(mut m)
+    if m.song.lane(of).is_none() && !m.moves.fresh.contains(of) { m.moves.fresh.push(of) }
+    m.moves.held.push(Held {
+        of, from: now, value: now, whole: r.whole, seen: m.clock.now, at: m.position(), since: m.clock.now, until
+        raw: [session.Point { beat: m.playhead(), value: now }]
+    })
+}
+
+/// Sets a control that is being written. False if it is not, so that the caller sets it in the project.
+pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool {
+    if m.held_value(of).is_none() {
+        if !m.writes() || m.song.control_range(of).is_none() { return false }
+        take_hold(mut m, of, .Some(m.clock.now + KEY_NS))
+    }
+    let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return false }
+    // What `grasp` took is held until the pointer lets go.
+    if m.moves.held[i].until.is_some() { m.moves.held[i].until = .Some(m.clock.now + KEY_NS) }
+    if m.moves.held[i].ended { return true }
+    let .Some(v) = m.song.hold(of, value) else { return true }
+    let beat = m.playhead()
+    m.moves.held[i].set(beat, v)
+    true
+}
+
+priv fn Held.set(mut h: Held, beat: f64, value: f64) {
+    if value == h.value { return }
+    h.moved = true
+    h.value = value
+    let n = h.raw.len()
+    let first = n == 1 && h.thin.is_empty()
+    // A switch jumps. Anything else has moved here since the last frame.
+    if h.whole && !first && !(n > 1 && h.raw[n - 2].beat == beat) { h.raw.push(session.Point { beat, value }) }
+    else { h.raw[n - 1] = session.Point { beat: h.raw[n - 1].beat, value } }
+}
+
+// Following the playhead
+
+priv fn begin_pass(mut m: Model) {
+    if m.moves.running { return }
+    m.moves.running = true
+    m.moves.pass += 1
+    m.moves.fresh.clear()
+}
+
+/// Follows the playhead with what is held, and writes what was let go. Runs before each frame.
+pub fn Model.tick_moves(mut m: Model) {
+    if m.clock.playing { begin_pass(mut m) } else { m.moves.running = false }
+    if m.moves.held.is_empty() { return }
+    let held = std.mem.replace(mut m.moves.held, [])
+    for h in mut held {
+        if !m.clock.playing || (h.until is .Some(t) && m.clock.now >= t) { h.ended = true }
+        if !h.ended { h.track_playhead(m) }
+    }
+    m.moves.held = move held
+    // A drag keeps its hold when the song stops, so that the control does not jump under the hand.
+    if m.drag.is_none() { release_moves(mut m, false) }
+}
+
+priv fn Held.track_playhead(mut h: Held, m: Model) {
+    let p = m.song.project()
+    let at = m.position()
+    let went = (m.clock.now - h.seen).to_f64() / 1000000000.0
+    let from = session.beats_to_seconds(p.loop_start, p.bpm)
+    let to = session.beats_to_seconds(p.loop_end, p.bpm)
+    let last = h.at
+    h.seen = m.clock.now
+    h.at = at
+    if std.f64.abs(at - last - went) > SEEK_S {
+        let round = p.loop_on && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
+        if round { h.add(m, p.loop_end) }
+        h.end_run(m)
+        h.raw.push(session.Point { beat: if round { p.loop_start } else { m.playhead() }, value: h.value })
+        if !round { return }
+    }
+    h.add(m, m.playhead())
+}
+
+// Notes that the value still holds at a beat.
+priv fn Held.add(mut h: Held, m: Model, beat: f64) {
+    let n = h.raw.len()
+    // The playhead is corrected by small steps, which may go back.
+    if beat <= h.raw[n - 1].beat { return }
+    let v = h.value
+    if n >= 3 && h.raw[n - 1].value == v && h.raw[n - 2].value == v && h.raw[n - 3].value == v {
+        // Standing still takes three points: its start, and the last two frames.
+        h.raw[n - 2] = h.raw[n - 1]
+        h.raw[n - 1] = session.Point { beat, value: v }
+        return
+    }
+    h.raw.push(session.Point { beat, value: v })
+    if n >= GATHER {
+        // The last two stay, as a move may still change them.
+        for x in m.song.thin_moves(h.of, h.raw[0..n], 1.0) { h.thin.push(x) }
+        let _ = h.thin.pop() catch { NotFound { .. } => return }
+        h.raw = h.raw[n - 1..].to_vec()
+    }
+}
+
+// Closes the present course. It covers earlier ones that lie within it, as after another round of a loop.
+priv fn Held.end_run(mut h: Held, m: Model) {
+    let run = std.mem.replace(mut h.thin, [])
+    let raw = std.mem.replace(mut h.raw, [])
+    for x in m.song.thin_moves(h.of, raw, 1.0) { run.push(x) }
+    let (from, to) = (run[0].beat, run[run.len() - 1].beat)
+    h.runs.retain { r => r[0].beat < from || r[r.len() - 1].beat > to }
+    h.runs.push(move run)
+}
+
+// Letting go
+
+/// Writes what the hand has let go of.
+pub fn Model.let_go(mut m: Model) { if m.is_writing() { release_moves(mut m, true) } }
+
+/// Writes everything that is held, before an undo and before **Write** goes off.
+pub fn Model.settle_moves(mut m: Model) {
+    for h in mut m.moves.held { h.ended = true }
+    release_moves(mut m, true)
+}
+
+// `hand` ends what a pointer holds. Keys let go when their time is up.
+priv fn release_moves(mut m: Model, hand: bool) {
+    let held = std.mem.replace(mut m.moves.held, [])
+    let rest: Vec<Held> = []
+    for h in move held {
+        if h.ended || (hand && h.until.is_none()) { write_held(mut m, move h) } else { rest.push(move h) }
+    }
+    m.moves.held = move rest
+}
+
+/// Forgets what is held, as when Escape takes a drag back.
+pub fn Model.drop_moves(mut m: Model) {
+    let held = std.mem.replace(mut m.moves.held, [])
+    for h in held { m.song.let_go(h.of) }
+}
+
+priv fn write_held(mut m: Model, move h: Held) {
+    m.song.let_go(h.of)
+    let of = h.of
+    let had = m.song.lane(of).is_some()
+    // A mere click writes nothing, and neither does holding still what stands still.
+    if !h.moved && (!had || h.seen - h.since < (BACK_S * 1000000000.0).to_u64()) { return }
+    h.end_run(m)
+    let keep = m.moves.fresh.contains(of)
+    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
+    // In a project that is nearly full of points a rougher curve is better than none.
+    let runs = std.mem.replace(mut h.runs, [])
+    for coarse in [4.0f64, 16.0, 0.0] {
+        if m.song.write_moves(of, runs, back, keep, m.moves.pass) {
+            if !had { m.add_lane(of) }
+            return
+        }
+        if coarse > 0.0 { runs = [m.song.thin_moves(of, r, coarse) for r in runs] }
+    }
+    if m.song.control_range(of).is_some() {
+        m.notice = "This move was not written. A project holds up to ${session.MAX_LANES} lanes with ${session.MAX_POINTS} points."
+    }
+}
+
+/// The button beside **Automation**.
+pub fn draw_write(mut v: ui.View<Msg>, m: Model, h: f64) {
+    button(mut v, "write", "Write", if m.moves.on { .Record } else { .Plain }, 44.0, h, false, Msg.ToggleWrite)
+    v.describe(if m.moves.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes the controls you move while the song plays into their automation lanes")
+}
+
+/// Turns writing on or off.
+pub fn Model.toggle_write(mut m: Model) {
+    m.settle_moves()
+    m.moves.on = !m.moves.on
+    if m.moves.on && !m.clock.playing { m.notice = "Play the song and move a control to write its automation." }
+}

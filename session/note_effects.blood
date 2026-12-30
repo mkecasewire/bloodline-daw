@@ -1,0 +1,103 @@
+/// Effects that change notes on their way to the instrument. They stand in front in `Track.effects`. The plan holds what
+/// comes out of them, so the engine, exports and plugins need to know nothing of them; the clips keep their notes.
+namespace session
+
+/// Frames of `notefx` in a beat. Ticks, triplets and dotted steps are whole numbers of them.
+priv const FRAMES: f64 = 9600.0
+
+// The number of effects on notes that a chain begins with.
+priv fn note_effects(chain: [Device]) -> u64 { chain.find_index({ d => !catalog.is_note_effect(d.kind) }) ?? chain.len }
+
+// Whether a chain has an effect on notes that is on.
+priv fn changes_notes(chain: Vec<Device>) -> bool { chain.view_of().any({ d => d.on && catalog.is_note_effect(d.kind) }) }
+
+// Whether two chains change notes in the same way.
+priv fn same_notes(a: [Device], b: [Device]) -> bool {
+    [(d.id, d.params.clone()) for d in a[0..note_effects(a)] if d.on] == [(d.id, d.params.clone()) for d in b[0..note_effects(b)] if d.on]
+}
+
+/// The effects on notes that are on, for a track played by hand: the kind, the number of settings and the settings of each.
+pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let .Some(i) = track_index(s.p, track) else { return out }
+    for d in s.p.tracks[i].effects {
+        if !d.on || !catalog.is_note_effect(d.kind) { continue }
+        out.push(d.kind.to_f64())
+        out.push(d.params.len().to_f64())
+        for x in d.params { out.push(x) }
+    }
+    out
+}
+
+// Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain. Nothing sounds from beat
+// `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
+    if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
+    let end = to
+    let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
+    for d in chain[0..note_effects(chain)] {
+        if d.on && notefx.kind_of(d.kind) is .Some(kind) {
+            if tails { end += kind.tail(d.params) }
+            xs = play_notes(kind, xs, d.params, 0.0, end)
+        }
+    }
+    let made = [[n.start, n.start + n.length, n.pitch.to_f64(), n.velocity] for n in xs]
+    made.sort_by { a, b => a[0].cmp(b[0]) }
+    made
+}
+
+priv fn frame_of(beat: f64) -> u64 { std.f64.round(std.f64.max(0.0, beat) * FRAMES).to_u64() }
+
+/// Plays notes through an effect, with the beats of the song, and writes down what comes out. The notes count from beat
+/// `origin` of the song, and what sounds at beat `to` ends there.
+pub fn play_notes(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f64, to: f64) -> Vec<notes.Note> {
+    let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
+    for i in 0..values.len() { fx.set(i.to_u32(), values[i]) }
+    let begin = std.f64.INFINITY
+    for n in xs { begin = std.f64.min(begin, n.start + origin) }
+    begin = std.f64.floor(begin)
+    let shift = origin - begin
+    // Ends come before starts on the same frame. The beat is kept, because a note may lie between frames.
+    let keys: Vec<(u64, bool, u64, f64)> = []
+    for i in 0..xs.len() {
+        let at = frame_of(xs[i].start + shift)
+        keys.push((at, true, i, xs[i].start))
+        keys.push((std.num.max(at + 1, frame_of(xs[i].start + xs[i].length + shift)), false, i, xs[i].start + xs[i].length))
+    }
+    keys.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 == b.1 { a.2.cmp(b.2) } else if a.1 { .Greater } else { .Less } }
+    let out: Vec<notes.Note> = []
+    let open = Vec.filled(128, Option<(f64, f64)>.None)
+    let last = std.f64.ceil(std.f64.max(0.0, to - begin) * FRAMES).to_u64()
+    let next: u64 = 0
+    let at: u64 = 0
+    while at < last {
+        let size = std.num.min(notefx.MAX_BLOCK, last - at)
+        let input: Vec<notefx.Event> = []
+        let from = next
+        while next < keys.len() && keys[next].0 < at + size {
+            let (frame, on, i, _) = keys[next]
+            input.push(notefx.Event { frame: frame - at, pitch: xs[i].pitch.to_u32(), velocity: xs[i].velocity, on })
+            next += 1
+        }
+        if !fx.process(input, notefx.Time { beat: begin + at.to_f64() / FRAMES, bpm: 60.0, playing: true }, size) { return out }
+        let near = from
+        for e in fx.events() {
+            let frame = at + e.frame
+            while near < next && keys[near].0 < frame { near += 1 }
+            let beat = if near < next && keys[near].0 == frame { keys[near].3 } else { begin - origin + frame.to_f64() / FRAMES }
+            let p = e.pitch.to_u64()
+            if open[p] is .Some((start, velocity)) {
+                // A key pressed twice at once sounds once.
+                if beat - start > 0.5 / FRAMES { out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, beat - start), pitch: e.pitch.to_i32(), velocity }) }
+                open[p] = .None
+            }
+            if e.on { open[p] = .Some((beat, e.velocity)) }
+        }
+        if out.len() >= MAX_NOTES { return out }
+        at += size
+    }
+    for p in 0..128u64 { if open[p] is .Some((start, velocity)) {
+        out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - origin - start), pitch: p.to_i32(), velocity })
+    } }
+    out
+}

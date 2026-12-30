@@ -5,6 +5,8 @@
 /// (the "smooth decoupled" detector of Giannoulis, Massberg and Reiss, JAES 2012). Both times are the time to cover
 /// 63% of the way.
 ///
+/// It follows its own sound or that of a key, after the key's low and high cut.
+///
 /// `audio.GlueCompressor` fixes attack, release and a 110 Hz side-chain filter for 48 kHz, has no knee, and cannot
 /// be changed while running.
 namespace fx
@@ -16,6 +18,9 @@ priv const COMP_RELEASE: u64 = catalog.COMP_RELEASE
 priv const COMP_KNEE: u64 = catalog.COMP_KNEE
 priv const COMP_MAKEUP: u64 = catalog.COMP_MAKEUP
 priv const COMP_MIX: u64 = catalog.COMP_MIX
+priv const COMP_KEY_LOW_CUT: u64 = catalog.COMP_KEY_LOW_CUT
+priv const COMP_KEY_HIGH_CUT: u64 = catalog.COMP_KEY_HIGH_CUT
+priv const COMP_KEY_LISTEN: u64 = catalog.COMP_KEY_LISTEN
 
 priv struct Compressor {
     rate: f64
@@ -32,10 +37,37 @@ priv struct Compressor {
     /// Reduction in dB: after the release stage, and after the attack stage.
     held: f64 = 0.0
     now: f64 = 0.0
+    /// The cuts of what it follows, one filter for each channel.
+    low_cut: Cut = Cut { off: catalog.LOW_CUT_OFF, hz: catalog.LOW_CUT_OFF }
+    high_cut: Cut = Cut { off: catalog.HIGH_CUT_OFF, hz: catalog.HIGH_CUT_OFF }
+    /// 1 while what it follows is heard instead of the result.
+    listen: Glide
+}
+
+priv struct Cut {
+    /// The frequency that switches it off.
+    off: f64
+    hz: f64
+    left: Svf64 = Svf64 {}
+    right: Svf64 = Svf64 {}
+}
+
+priv fn Cut.tune(mut c: Cut, hz: f64, rate: f64) {
+    // Automation repeats values that stay the same.
+    if c.hz == hz { return }
+    if c.hz == c.off { c.reset() }
+    c.hz = hz
+    svf64_tune(mut c.left, rate, hz, std.f64.sqrt(0.5))
+    svf64_tune(mut c.right, rate, hz, std.f64.sqrt(0.5))
+}
+
+priv fn Cut.reset(mut c: Cut) {
+    svf64_reset(mut c.left)
+    svf64_reset(mut c.right)
 }
 
 priv fn new_compressor(rate: f64) -> Compressor {
-    Compressor { rate, threshold: Glide {}, slope: Glide {}, knee: Glide {}, makeup: Glide {}, mix: Glide {} }
+    Compressor { rate, threshold: Glide {}, slope: Glide {}, knee: Glide {}, makeup: Glide {}, mix: Glide {}, listen: Glide {} }
 }
 
 /// How much of the distance is left after one frame.
@@ -50,6 +82,9 @@ priv fn compressor_set(mut c: Compressor, index: u64, value: f64, snap: bool) {
         catalog.COMP_RELEASE => { c.release = decay_of(value, c.rate) }
         catalog.COMP_KNEE => glide_to(mut c.knee, value, n)
         catalog.COMP_MAKEUP => glide_to(mut c.makeup, db_to_gain(value), n)
+        catalog.COMP_KEY_LOW_CUT => c.low_cut.tune(value, c.rate)
+        catalog.COMP_KEY_HIGH_CUT => c.high_cut.tune(value, c.rate)
+        catalog.COMP_KEY_LISTEN => glide_to(mut c.listen, value, n)
         _ => glide_to(mut c.mix, value / 100.0, n)
     }
     c.find_open()
@@ -65,6 +100,9 @@ priv fn compressor_reset(mut c: Compressor) {
     glide_to(mut c.knee, c.knee.target, 0)
     glide_to(mut c.makeup, c.makeup.target, 0)
     glide_to(mut c.mix, c.mix.target, 0)
+    glide_to(mut c.listen, c.listen.target, 0)
+    c.low_cut.reset()
+    c.high_cut.reset()
     c.find_open()
     c.held = 0.0
     c.now = 0.0
@@ -82,7 +120,25 @@ priv fn Compressor.curve(c: Compressor, peak: f32) -> f64 {
     c.slope.now * (over + half) * (over + half) / (4.0 * half)
 }
 
-priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32]) {
+/// One frame of what it follows, after the cuts.
+@inline
+priv fn Compressor.cut_key(mut c: Compressor, l: f32, r: f32) -> (f32, f32) {
+    let a = within(finite(l), LOUDEST).to_f64()
+    let b = within(finite(r), LOUDEST).to_f64()
+    if c.low_cut.hz != c.low_cut.off {
+        a = svf64_step(mut c.low_cut.left, a).2
+        b = svf64_step(mut c.low_cut.right, b).2
+    }
+    if c.high_cut.hz != c.high_cut.off {
+        a = svf64_step(mut c.high_cut.left, a).0
+        b = svf64_step(mut c.high_cut.right, b).0
+    }
+    (settle_f64(a).to_f32(), settle_f64(b).to_f32())
+}
+
+priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>) {
+    // Without a key or cuts it follows the sound itself, untouched.
+    let cuts = c.low_cut.hz != c.low_cut.off || c.high_cut.hz != c.high_cut.off
     for i in 0..left.len() {
         if c.threshold.left > 0 || c.slope.left > 0 || c.knee.left > 0 {
             let _ = glide_next(mut c.threshold)
@@ -92,7 +148,9 @@ priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32])
         }
         let l = left[i]
         let r = right[i]
-        let peak = std.num.max(l.abs(), r.abs())
+        let (a, b) = if key is .Some((x, y)) { (x[i], y[i]) } else { (l, r) }
+        let (kl, kr) = if cuts || key.is_some() { c.cut_key(a, b) } else { (a, b) }
+        let peak = std.num.max(kl.abs(), kr.abs())
         let want: f64 = if peak > c.open { c.curve(peak) } else { 0.0 }
         c.held = std.num.max(want, want + c.release * (c.held - want))
         c.now = c.held + c.attack * (c.now - c.held)
@@ -105,5 +163,10 @@ priv fn compressor_process(mut c: Compressor, mut left: [f32], mut right: [f32])
         let gain = (1.0 + glide_next(mut c.mix) * (wet - 1.0)).to_f32()
         left[i] = within(l * gain, LARGEST_F32)
         right[i] = within(r * gain, LARGEST_F32)
+        if c.listen.left > 0 || c.listen.now > 0.0 {
+            let share = glide_next(mut c.listen).to_f32()
+            left[i] = mixed(left[i], kl, share)
+            right[i] = mixed(right[i], kr, share)
+        }
     }
 }

@@ -1,3 +1,5 @@
+import { beatSeconds } from './tempo.js'
+
 const HOUR = 60 * 60 * 1000
 const DAY = 24 * HOUR
 
@@ -7,7 +9,7 @@ export function summary(json) {
   const { tracks, clips, bpm } = project
   // As in Project.length, starts are beats and durations are seconds.
   let seconds = 0
-  for (const clip of clips) seconds = Math.max(seconds, clip.start * 60 / bpm + clip.dur)
+  for (const clip of clips) seconds = Math.max(seconds, beatSeconds(clip.start, bpm) + clip.dur)
   return { tracks: tracks.length, clips: clips.length, seconds }
 }
 

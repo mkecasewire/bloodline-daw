@@ -123,7 +123,7 @@ test "devices survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null}"
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false,\"motions\":[]}"
     let many = limiter.clone()
     for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
@@ -151,4 +151,68 @@ test "devices survive saving, and damaged ones are refused" {
     // Ids of devices count when a very high `next_id` is brought down.
     copy.load(std.bytes.of_str(good.replace("\"next_id\":10", "\"next_id\":2147483647")))?
     assert copy.project().next_id == 10
+}
+
+test "amp and multiband settings round trip alongside older devices" {
+    let old = rack()
+    let s = Session.new()
+    let v6 = old.save().replace("\"version\":25", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
+    assert v6.contains("\"version\":6") && !v6.contains("lanes")
+    assert v5.contains("\"version\":5") && !v5.contains("plugin")
+    for file in [v5, v6] {
+        s.load(std.bytes.of_str(file))?
+        assert s.project() == old.project()
+    }
+    // Bass amp on the track and a 3.5:1 ratio in the third band on the main output.
+    assert s.add_effect(1, catalog.AMP, 0) == .Some(9) && s.set_device_param(9, 0, 4.0)
+    assert s.add_effect(0, catalog.MULTIBAND, 0) == .Some(10) && s.set_device_param(10, 26, 3.5)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(9) is .Some(a) && a.kind == 17 && a.params.len() == 12 && a.params[0] == 4.0
+    assert copy.device(10) is .Some(b) && b.kind == 18 && b.params.len() == 45 && b.params[26] == 3.5
+}
+
+test "a vocoder keeps its settings and its voice in a saved file, and loses a deleted voice" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.VOCODER, 99) ?? 0
+    assert s.set_device_param(id, catalog.VOC_ROOT, 50.0) && s.set_device_key(id, 2, true)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 21 && d.params.len() == 11 && d.params[6] == 50.0 && d.key == 2 && d.key_before
+    assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
+}
+
+test "strings and granular sample slots, undo protection and save round trip" {
+    let old = rack()
+    let old_saved = old.save()
+    let compat = Session.new()
+    compat.load(std.bytes.of_str(old_saved))?
+    assert compat.project() == old.project()
+
+    let s = fixture()
+    let str_id = s.set_instrument(1, catalog.STRINGS) ?? 0
+    assert str_id != 0
+    assert s.device(str_id) is .Some(sd) && sd.kind == 108 && sd.params.len() == 11 && sd.samples.is_empty()
+    assert !s.set_device_sample(str_id, 0, 1)
+    assert s.set_device_param(str_id, 0, 1.0)
+
+    assert s.add_track("Grains") == .Some(5)
+    let gr_id = s.set_instrument(5, catalog.GRANULAR) ?? 0
+    assert gr_id != 0
+    assert s.device(gr_id) is .Some(gd) && gd.kind == 109 && gd.params.len() == 23 && gd.samples == [0]
+    assert !s.set_device_sample(gr_id, 1, 1)
+    assert s.set_device_sample(gr_id, 0, 1) && !s.drop_sample(1)
+    assert s.set_device_sample(gr_id, 0, 0) && !s.drop_sample(1)
+    assert s.undo() && !s.drop_sample(1)
+    assert s.device(gr_id) is .Some(gd2) && gd2.samples == [1]
+
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.project() == s.project()
+    assert copy.device(str_id) is .Some(cs) && cs.kind == 108 && cs.params[0] == 1.0 && cs.samples.is_empty()
+    assert copy.device(gr_id) is .Some(cg) && cg.kind == 109 && cg.params.len() == 23 && cg.samples == [1]
 }

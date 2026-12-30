@@ -10,10 +10,13 @@ priv fn with_devices(words: Vec<f64>, devices: [(f64, f64, u32)]) -> Vec<f64> {
     let samples = 0u64
     for (id, owner, kind) in devices {
         let settings = catalog.params(kind)
-        let slots = catalog.sample_count(kind).to_u64()
+        // A sampled instrument gets one looped zone for all keys.
+        let zones = if kind == catalog.SAMPLED { multisample.zone_words(multisample.Zone { loop_kind: .Always }, RATE, .None).to_vec() } else { [] }
+        let slots = slots_for(kind)
         let role = if catalog.is_instrument(kind) { 1.0f64 } else { 0.0 }
-        out.append_copy([id, owner, role, kind.to_f64(), settings.len().to_f64(), slots.to_f64()])
+        out.append_copy([id, owner, role, kind.to_f64(), (settings.len() + zones.len()).to_f64(), slots.to_f64()])
         for p in settings { values.push(p.default) }
+        values.append_copy(zones)
         samples += slots
     }
     out[9] = devices.len().to_f64()
@@ -24,6 +27,8 @@ priv fn with_devices(words: Vec<f64>, devices: [(f64, f64, u32)]) -> Vec<f64> {
     for x in words[at..] { out.push(x) }
     out
 }
+
+priv fn slots_for(kind: u32) -> u64 { if kind == catalog.SAMPLED { 1 } else { catalog.sample_count(kind).to_u64() } }
 
 /// Where the settings of a plan with one track start.
 priv fn settings_at(devices: u64) -> u64 { 26 + 6 * devices }
@@ -175,7 +180,7 @@ test "a knob moves without a dip, through a short plan" {
     assert e.play(0.0)
     let (all, _) = render(mut e, 400, 128)
     assert near(all[399], 0.5)
-    let small = words[0..threshold + 7].to_vec()
+    let small = words[0..threshold + catalog.param_count(catalog.COMPRESSOR).to_u64()].to_vec()
     small[14] = 0.0
     small[15] = 0.0
     small[threshold + 5] = 6.0 // makeup

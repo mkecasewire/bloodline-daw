@@ -1,0 +1,95 @@
+/// Tests for sliding the sound or the notes inside clips.
+namespace session
+
+test "a slide moves the sound and leaves the edges, as far as the recording goes, in one undo step" {
+    let s = fixture()
+    // Beats 2 to 4 at 60 bpm, from second 1 of 8.
+    let id = put_clip(mut s, 1, 2.0, 4.0)
+    s.set_fade_in(id, 0.5)
+    let old = s.project().to_owned()
+    for (by, offset) in [(0.0f64, 1.0f64), (0.25, 0.75), (-1.5, 2.5), (1.0, 0.0), (50.0, 0.0), (-50.0, 6.0)] {
+        assert s.slip_clips([id], by)
+        assert layout(s, 1) == "$id:2.0-4.0@$offset" && s.clip(id) is .Some(c) && c.fade_in == 0.5
+        if offset != 1.0 { assert s.undo() }
+        assert s.project() == old
+    }
+    for by in [std.f64.NAN, std.f64.INFINITY] { assert !s.slip_clips([id], by) }
+    assert !s.slip_clips([99], 1.0) && !s.slip_clips([], 1.0) && s.project() == old
+}
+
+test "the plan plays the same recording a beat later after a slide by a beat" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 4.0)
+    s.set_bpm(120.0)
+    assert heard_rows(s) == ["1.000 1.000 1.000 2.000 0.000 0.000"]
+    assert s.slip_clips([id], 1.0)
+    assert heard_rows(s) == ["1.000 1.000 0.500 2.000 0.000 0.000"]
+}
+
+test "a clip that follows the tempo slides by beats of the song" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 4.0)
+    assert s.set_clip_tempo(id, 120.0)
+    let end = if s.clip(id) is .Some(c) { c.end(s.project().bpm) } else { 0.0 }
+    // At half its speed, a beat of the song is half a second of the recording.
+    assert s.slip_clips([id], 1.0)
+    assert s.clip(id) is .Some(c) && c.offset == 0.5 && c.start == 2.0 && c.end(s.project().bpm) == end
+}
+
+test "several clips slide by the same time, each as far as it can" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.5, 2.0)
+    let b = put_clip(mut s, 2, 4.0, 6.0)
+    let old = s.project().to_owned()
+    assert s.slip_clips([b, a, 99], 0.75)
+    assert layout(s, 1) == "$a:0.5-2.0@0.0" && layout(s, 2) == "$b:4.0-6.0@0.25"
+    assert s.undo() && s.project() == old
+}
+
+test "notes slide both ways, and nothing of them is lost" {
+    let s = fixture()
+    let xs: Vec<notes.Note> = [notes.Note { start: x, length: 0.5, pitch: 60, velocity: 0.8 } for x in [0.0f64, 1.0, 3.0]]
+    let id = s.add_note_clip(1, "", 8.0, 4.0, xs) ?? 0
+    let twin = s.copy_clips([id], 8.0, 0)[0]
+    let old = s.project().to_owned()
+    assert s.slip_clips([id, twin], 1.0)
+    let .Some(c) = s.clip(id) else { fail NotFound {} }
+    let .Some(d) = s.clip(twin) else { fail NotFound {} }
+    assert c.sample == d.sample && c.start == 8.0 && c.dur == 4.0
+    // The last one now begins where the clip ends.
+    assert [n.start for n in s.placed_notes(c)] == [9.0, 10.0]
+    assert s.slip_clips([id], -2.0)
+    let .Some(e) = s.clip(id) else { fail NotFound {} }
+    assert [n.start for n in s.placed_notes(e)] == [8.0, 10.0]
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert s.undo() && s.undo() && s.project() == old && s.placed_notes(old.clips[0]).len() == 3
+}
+
+test "a crossfade keeps to the sound that is left beyond the edge, and a frozen track refuses" {
+    let s = pair()
+    assert s.crossfade(4, 5, 1.0) == .Done
+    // The right clip now begins a quarter of a second into its recording, so the left one plays further.
+    assert s.slip_clips([5], 0.75)
+    assert blends_of(s) == "4>5 -0.250+0.750" && layout(s, 1) == "4:2.0-4.0@1.0 5:4.0-6.0@0.25"
+    assert s.undo()
+    s.add_effect(1, catalog.EQUALISER, 0)
+    let id = tone(mut s, 12.0)
+    assert s.freeze([(1, id)])
+    let old = s.project().to_owned()
+    assert !s.slip_clips([4], 0.5) && s.take_refusal() && s.project() == old
+}
+
+test "a clip with takes slides as far as each of them goes" {
+    let (s, id) = loop_take()
+    // Half a second lies before every take and after the last one. At 120 bpm that is one beat.
+    for (by, offset) in [(0.5f64, 4.25f64), (3.0, 4.0), (-3.0, 5.0)] {
+        assert s.slip_clips([id], by) && layout(s, 1) == "$id:2.0-6.0@$offset"
+        for take in 0..4u32 { assert s.choose_take(id, take) }
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        for _ in 0..5 { assert s.undo() }
+        assert layout(s, 1) == "$id:2.0-6.0@4.5"
+    }
+}

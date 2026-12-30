@@ -1,0 +1,11 @@
+// Reading the audio files that a song names.
+#pragma once
+#include "common.h"
+
+/** Live sound shares the connection, so a file comes in parts that hold it up for a moment only. */
+constexpr size_t PART = 256u << 10;
+
+/** Both are false alike for a file that is missing, is not audio or must not be read, so that nobody can look for files. */
+bool audio_size (const std::string& path, uint64_t& size);
+/** Up to `PART` bytes from `at` on, none after the end. */
+bool audio_part (const std::string& path, uint64_t at, Bytes& part);

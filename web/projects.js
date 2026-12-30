@@ -1,6 +1,8 @@
 // The song list is small. Project JSON, version snapshots and PCM stay in separate stores.
 // A sample id belongs to a single song. Its link points to immutable PCM shared across songs.
 
+import { beatSeconds, isTempo } from './tempo.js'
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
@@ -22,7 +24,7 @@ function named(json, name) {
 function describe(json) {
   const { project, samples } = JSON.parse(decoder.decode(json))
   const { clips, bpm } = project
-  if (!Array.isArray(samples) || !Array.isArray(clips) || !Number.isFinite(bpm) || bpm <= 0) {
+  if (!Array.isArray(samples) || !Array.isArray(clips) || !isTempo(bpm)) {
     throw Error('Cannot read the saved song.')
   }
   const ids = new Set()
@@ -34,7 +36,7 @@ function describe(json) {
     ids.add(id)
   }
   let seconds = 0
-  for (const clip of clips) seconds = Math.max(seconds, clip.start * 60 / bpm + clip.dur)
+  for (const clip of clips) seconds = Math.max(seconds, beatSeconds(clip.start, bpm) + clip.dur)
   if (!Number.isFinite(seconds)) throw Error('Invalid song length.')
   return { name: project.name, seconds, samples }
 }

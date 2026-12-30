@@ -62,6 +62,17 @@ priv fn valid_format(channels: u32, frames: u64, rate: f64) -> bool {
         && frames.to_f64() / rate >= MIN_CLIP_S
 }
 
+/// Registers audio under an id of its own that is already known elsewhere, without a waveform. Only for a session whose
+/// plan is listened to and that is never saved. False if the id is taken or 0, or for a format as in `begin_sample`.
+pub fn Session.stand_in(mut s: Session, id: u32, name: str, rate: f64, channels: u32, frames: u64) -> bool {
+    if id == 0 || s.sample(id).is_some() || !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return false }
+    s.samples.push(Sample {
+        id, name: name.clone(), channels, frames, rate, bpm: 0.0, fed: frames
+        lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
+    })
+    true
+}
+
 /// Registers new audio and returns its id. Then call `feed_sample` until all `frames` have arrived.
 /// `.None` when the project is full, or unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
 pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32, frames: u64) -> Option<u32> {
@@ -109,7 +120,7 @@ pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, cell or device, now or in the undo history, uses it.
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo history, uses it.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
@@ -126,6 +137,7 @@ priv fn uses(p: Project, sample: u32) -> bool {
     p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || for t in p.tracks {
         if t.instrument is .Some(d) && has(d.samples, sample) { break true }
         if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
+        if t.frozen is .Some(f) && f.sample == sample { break true }
     } else { p.main_effects.view_of().any({ d => has(d.samples, sample) }) }
 }
 

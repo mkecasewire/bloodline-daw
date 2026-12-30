@@ -1,0 +1,98 @@
+/// Exercise listening through the arrangement and the panel's real controls.
+namespace app
+
+priv fn open_listen(mut r: Rig, label: str) -> u32 {
+    r.redraw()
+    r.click(RIGHT_BUTTON, at(2.0), strip(0.0))
+    r.press_button(label)
+    r.m.picked[0]
+}
+
+test "listening splits one trimmed clip below its track, keeps its neighbours and undoes in one step" {
+    let r = Rig.new()
+    let id = r.m.song.project().clips[0].id
+    assert r.m.song.trim_start(id, 1.0)
+    assert r.m.song.set_fade_in(id, 0.125)
+    assert r.m.song.set_fade_out(id, 0.25)
+    assert r.m.song.set_clip_gain(id, 0.7)
+    let before = r.m.song.project().to_owned()
+    assert open_listen(mut r, "Split into parts…") == id
+    r.press_button("Hits and tones")
+    assert r.m.effects.contains((61, id.to_f64()))
+    assert listen_reply(mut r.m, id, 0.5, [])
+    let ids = [sample(mut r.m, name, 2.0).to_f64() for name in ["Hits", "Tones", "Remainder"]]
+    assert listen_reply(mut r.m, id, 1.0, ids)
+    r.redraw()
+    let p = r.m.song.project()
+    assert [t.name.clone() for t in p.tracks] == ["A", "Hits", "Tones", "Remainder", "B"]
+    assert p.clips.len() == 6
+    for c in p.clips {
+        if c.id == id { assert c.gain == 0.0 }
+        else if ids.find_index({ x => x == c.sample.to_f64() }) is .Some(i) {
+            assert c.track == p.tracks[i+1].id
+            assert c.start == 1.0 && c.offset == 0.5 && c.dur == 1.5
+            assert c.fade_in == 0.125 && c.fade_out == 0.25 && c.gain == 0.7
+        } else { assert c.gain == 1.0 }
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
+
+test "listening stops halfway by button or Escape and discards late samples" {
+    for escape in [true, false] {
+        let r = Rig.new()
+        let before = r.m.song.project().to_owned()
+        let id = open_listen(mut r, "Split into parts…")
+        r.press_button("Centre and sides")
+        assert !r.m.effects.contains((62, id.to_f64()))
+        r.press_button("Repeating and changing")
+        assert r.m.effects.contains((63, id.to_f64()))
+        assert listen_reply(mut r.m, id, 0.5, [])
+        r.redraw()
+        if escape { r.key(0, 27.0) } else { r.press_button("Stop") }
+        assert r.m.effects.contains((64, 0.0)) && r.m.menu == .None
+        assert !listen_reply(mut r.m, id, 1.0, [2.0, 3.0])
+        assert r.m.song.project() == before
+    }
+}
+
+test "listening rejects a deleted clip and rolls back an incomplete pair of parts" {
+    let r = Rig.new()
+    let id = open_listen(mut r, "Split into parts…")
+    r.press_button("Repeating and changing")
+    let before = r.m.song.project().to_owned()
+    let audio = sample(mut r.m, "First", 2.0)
+    assert !listen_reply(mut r.m, id, 1.0, [audio.to_f64(), 999999.0])
+    assert r.m.song.project() == before && !r.m.song.in_gesture()
+    r.key(0, 27.0)
+    assert open_listen(mut r, "Find key and chords") == id
+    assert listen_reply(mut r.m, id, 0.5, [])
+    assert r.m.song.delete_clips([id])
+    assert !listen_reply(mut r.m, id, 1.0, [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0])
+    assert r.m.song.clip(id).is_none()
+}
+
+test "listening reports both keys, pages through timed chords and handles no clear key" {
+    let r = Rig.new()
+    let id = open_listen(mut r, "Find key and chords")
+    assert r.m.effects.contains((60, id.to_f64()))
+    assert !listen_reply(mut r.m, id, std.f64.NAN, [])
+    assert !listen_reply(mut r.m, id, 1.0, [12.0, 0.0, 0.7, 9.0, 1.0, 0.2])
+    let words: Vec<f64> = [0.0f64, 0.0, 0.7, 9.0, 1.0, 0.2]
+    for i in 0..7 {
+        let at = i.to_f64() * 0.25
+        words.append_copy([at, at + 0.25, 9.0, 3.0])
+    }
+    assert listen_reply(mut r.m, id, 1.0, words)
+    assert r.m.listening.answer.contains("C major (70%)") && r.m.listening.answer.contains("A minor (20%)")
+    assert r.m.listening.spans[0] == "0 – 0.25 s      Am7"
+    r.redraw()
+    r.press_button("Next")
+    assert r.m.listening.first == 6
+    r.press_button("Previous")
+    assert r.m.listening.first == 0
+    r.press_button("Close")
+    assert open_listen(mut r, "Find key and chords") == id
+    assert listen_reply(mut r.m, id, 1.0, [-1.0, 0.0, 0.0, -1.0, 0.0, 0.0])
+    assert r.m.listening.answer == "No clear key"
+}
