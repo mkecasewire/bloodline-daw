@@ -397,6 +397,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => if m.range.is_some() && !m.asks_first(.Time { edit }) { ripple_time(mut m, edit) }
         .Repeat { how } => apply_repeat(mut m, how)
+        .Layout { msg: asked } => m.on_layout(asked)
         .Duplicate => {
             if m.range is .Some(r) {
                 let made = m.song.duplicate_range(r.tracks, r.from, r.to)

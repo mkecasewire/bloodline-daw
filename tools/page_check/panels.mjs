@@ -115,6 +115,8 @@ export const PANELS = [
   panel('tempo and pitch', audio, 'Tempo and pitch…'),
   { name: 'curve of a fade', open: [audio, 'Longer fade in', 'Curve of the fade or crossfade at the start…'], after: [undo] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
+  panel('split at every', audio, 'Split at every…'),
+  panel('place clips', audio, 'Place clips…'),
   panel('clip colour', audio, 'Colour of the clips…'),
   panel('send track to', audio, 'Send track to…'),
   panel('track delay', audio, 'Track delay…'),
