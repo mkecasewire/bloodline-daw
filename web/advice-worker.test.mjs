@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { checkMix } from '../web/advice-worker.js'
+import { checkMix } from './advice-worker.js'
 
 const rate = 16000
 const analyser = new WebAssembly.Module(readFileSync(new URL('../dist/advice.wasm', import.meta.url)))
