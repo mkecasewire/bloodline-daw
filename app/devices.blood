@@ -306,6 +306,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
+        else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else { [] }
     let i = value.to_u64()
@@ -549,6 +550,9 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             value_button(mut v, "sound", "Effect sound", name, .Field, 210.0, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         }
+        if x.kind == catalog.VOCODER && x.key == 0 && x.on {
+            line(mut v, "ask", "Choose the track with the voice.", 11.0, 0, TEXT)
+        }
         if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -590,10 +594,13 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
 priv const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
+// What an effect does without a track to follow.
+priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER { "No track" } else { "Its own sound" } }
+
 // What the effect follows, and whether it takes that before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Its own sound" }
-    line(mut v, "follows", "Follows", 11.0, 0, TEXT)
+    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { no_key(x.kind) }
+    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else { "Follows" }, 11.0, 0, TEXT)
     value_button(mut v, "key", "Track to follow", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
@@ -610,7 +617,7 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some(x) = m.song.device(d.device) else { return }
     let key = x.key
-    let names: Vec<(u32, str)> = [(0, "Its own sound")]
+    let names: Vec<(u32, str)> = [(0, no_key(x.kind))]
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
