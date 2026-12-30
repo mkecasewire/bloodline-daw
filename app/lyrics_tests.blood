@@ -137,3 +137,22 @@ test "files come in and go out, and bad ones change nothing" {
     r.lyrics(.Save { kind: .Lrc })
     assert r.m.notice.contains("no lyrics yet") && r.m.song.undo() && r.m.song.save() == before
 }
+
+test "the menu of the lane is for the line under the pointer" {
+    let r = Rig.new()
+    assert r.m.import_lyrics("a.lrc", std.bytes.of_str("[00:01.00]Paper boats\n[00:03.00]Copper sea\n"))
+    let x = r.m.timeline_x() + r.m.x_of(r.m.song.lyrics()[1].beat ?? 0.0) + 4.0
+    on(mut r.m, .Context { area: .Lyrics, x, y: LANES_Y + 5.0 }, ui.Cmds.new())
+    assert r.m.menu is .Lyrics { .. } && r.m.lyrics.chosen == .Some(1)
+    r.redraw()
+    r.press_button("Delete line")
+    assert r.m.menu is .None && lyric_lines_of(r.m) == "Paper boats@2"
+}
+
+test "while nothing plays, the large view shows the line at the start marker" {
+    let r = Rig.new()
+    assert r.m.import_lyrics("a.lrc", std.bytes.of_str("[00:01.00]Paper boats\n[00:03.00]Copper sea\n[00:05.00]Harbour lights\n"))
+    r.m.place(5.5, false)
+    r.lyrics(.Go { at: 1 })
+    assert !r.m.clock.playing && r.m.lyric_now() == .Some(1)
+}

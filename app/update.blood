@@ -936,6 +936,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         return
     }
     if area is .Ruler { m.part_context(x, y); return }
+    if area is .Lyrics { m.lyrics_context(x); return }
     if !(area is .Lanes) { return }
     m.menu = .Lane { x, y }
     let track = m.track_at(y)

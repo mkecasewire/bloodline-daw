@@ -3,7 +3,7 @@
 namespace app;
 
 /// The height of the lane.
-pub const LYRICS_H: f64 = 20.0
+pub const LYRICS_H: f64 = 21.0
 /// Asks the host to choose a file with lyrics, and to save the one of `app_lyrics_file` (arg 0 LRC, 1 SubRip, 2 text).
 pub const CHOOSE_LYRICS: u32 = 269
 pub const SAVE_LYRICS: u32 = 270
@@ -26,6 +26,8 @@ pub enum LyricsMsg {
     Left
     /// Chooses a line, or the place after the last one.
     Choose { at: Option<u64> }
+    /// Opens the panel to change the words of a line.
+    Edit { at: u64 }
     /// Puts the start marker, and the playhead, where a line begins.
     Go { at: u64 }
     /// The chosen line, or the first one without a time, begins now.
@@ -98,6 +100,7 @@ pub fn Model.on_lyrics(mut m: Model, move msg: LyricsMsg, mut cmds: ui.Cmds<Msg>
             cmds.focus(lyric_field_id())
         }
         .Choose { at } => { m.choose_lyric(at); if m.lyrics.open { cmds.focus(lyric_field_id()) } }
+        .Edit { at } => m.open_lyrics(.Some(at))
         .Go { at } => {
             m.go_to_lyric(at)
             let x = m.x_of(m.marker)
@@ -150,6 +153,9 @@ priv fn Model.leave_mixer(mut m: Model) {
 
 // Where something happens now: at the playhead, or at the start marker while nothing plays.
 priv fn Model.lyric_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
+
+/// The line that the list marks and the large view shows. While nothing plays, it is the one at the start marker, where Space begins.
+pub fn Model.lyric_now(m: Model) -> Option<u64> { m.song.lyric_at(m.lyric_beat()) }
 
 priv fn lyric_field_id() -> ui.Id { ui.Id.root().child("root").child("lyrics").child("box").child("body").child("words") }
 
@@ -249,7 +255,7 @@ pub fn Model.check_lyrics(mut m: Model) {
         m.scroll_lyrics(0)
     }
     if !m.lyrics_open() || !m.clock.playing { return }
-    let now = m.song.lyric_at(m.playhead())
+    let now = m.lyric_now()
     if now == m.lyrics.now { return }
     m.lyrics.now = now
     if now is .Some(i) { m.show_lyric(i) }
@@ -381,6 +387,30 @@ pub fn draw_lyrics_lane(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
+/// Opens the menu of the lane, with the line under the pointer chosen.
+pub fn Model.lyrics_context(mut m: Model, x: f64) {
+    m.keep_words()
+    m.choose_lyric(if m.grab_lyrics(x) is .Lyric { at } { .Some(at) } else { .None })
+    m.menu = .Lyrics { x }
+}
+
+/// Draws the menu of the lane.
+pub fn draw_lyrics_menu(mut v: ui.View<Msg>, m: Model, x: f64) {
+    let w = 190.0
+    let on = m.lyrics.chosen is .Some(_)
+    let rows = if on { 6.0 } else { 4.0 }
+    panel(mut v, m, std.f64.max(0.0, std.f64.min(x, m.w - w)), m.lanes_y(), w, rows * ITEM_H) { mut v =>
+        if m.lyrics.chosen is .Some(i) {
+            item(mut v, "words", "Change the words", w, false, ask_lyrics(.Edit { at: i }))
+            item(mut v, "untime", "Take its time away", w, false, ask_lyrics(.Untime))
+            item(mut v, "delete", "Delete line", w, false, ask_lyrics(.Delete))
+        } else { item(mut v, "edit", "Edit the lyrics", w, m.lyrics.open, ask_lyrics(.Toggle)) }
+        item(mut v, "large", "Large view for singing", w, m.lyrics.large, ask_lyrics(.Large))
+        item(mut v, "import", "Import a file…", w, false, ask_lyrics(.Import))
+        item(mut v, "hide", "Hide the lane", w, false, ask_lyrics(.Lane))
+    }
+}
+
 /// The name of the lane above the track headers.
 pub fn draw_lyrics_head(mut v: ui.View<Msg>, m: Model) {
     if m.lyrics_h() == 0.0 { return }
@@ -390,8 +420,8 @@ pub fn draw_lyrics_head(mut v: ui.View<Msg>, m: Model) {
         write(mut v, "Lyrics", 14.0, 2.0, 80.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         v.row("buttons", ui.Box { w: .Fill, h: px(LYRICS_H - 1.0), align: .Center, gap: 4.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             v.space()
-            value_button(mut v, "open", "Edit the lyrics", "Edit", if m.lyrics.open { .On } else { .Plain }, 48.0, 17.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Toggle))
-            value_button(mut v, "hide", "Hide the lyrics lane", "Hide", .Plain, 48.0, 17.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Lane))
+            value_button(mut v, "open", "Edit the lyrics", "Edit", if m.lyrics.open { .On } else { .Plain }, 48.0, 18.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Toggle))
+            value_button(mut v, "hide", "Hide the lyrics lane", "Hide", .Plain, 48.0, 18.0, ui.Font.aligned(11.0, 0, .Center), ask_lyrics(.Lane))
         }
     }
 }
@@ -457,7 +487,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
         v.on_key(.Enter, ui.Mods {}, ask_lyrics(.Enter))
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
         v.on_input(|move ev| { if ev.kind is .Blur { .Send(ask_lyrics(.Left)) } else { .Pass } })
-        let now = m.song.lyric_at(m.playhead())
+        let now = m.lyric_now()
         v.col("rows", ui.Box { w: .Fill, h: px(LYRIC_ROWS.to_f64() * LYRIC_ROW_H) }) { mut v =>
             for i in m.lyrics.top..std.num.min(all.len, m.lyrics.top + LYRIC_ROWS) {
                 let x: view session.LyricLine = all[i]
@@ -554,7 +584,7 @@ priv fn draw_large(mut v: ui.View<Msg>, m: Model) {
         let sheet = v.style(ui.Style { bg: .Some(rgb(FIELD)), corners: .Sharp, overlay: true, blocks_input: true, clip_children: true })
         v.stack("sheet", ui.Box { w: .Fill, h: px(h), style: sheet }) { mut v =>
             let all = m.song.lyrics()
-            let now = m.song.lyric_at(m.playhead())
+            let now = m.lyric_now()
             let words = if now is .Some(i) { all[i].text.clone() } else { "" }
             let next = if m.song.lyric_after(now) is .Some(k) { all[k].text.clone() } else { "" }
             let w = m.w - 48.0
