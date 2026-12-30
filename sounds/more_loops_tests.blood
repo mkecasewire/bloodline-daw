@@ -25,6 +25,8 @@ test "ids stay as they are, in the same order" {
     let at: u64 = 0
     for line in ids {
         for id in line.split(" ") {
+            // The sounds of the kits and the extra hits came in between.
+            if id == "anvil" { assert at == 79 && SOUNDS[79 - 1].id == "courtyard-texture"; at = 272 }
             assert at < SOUNDS.len() && SOUNDS[at].id == id
             at += 1
         }
