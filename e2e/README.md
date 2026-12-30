@@ -13,7 +13,7 @@ npm --prefix e2e test
 That runs the unit tests in `web/` and `tools/`, then the browser tests. It takes about two and a half minutes. Once, before that:
 
 ```sh
-node tools/build.mjs engine                        # makes dist/engine.wasm; see AGENTS.md
+node tools/build.mjs                               # makes the .wasm files in dist/; see AGENTS.md
 npm --prefix e2e ci
 cd e2e && npx playwright install --with-deps       # the three browsers
 sudo apt-get install pulseaudio                    # Linux without a sound card: Firefox plays nothing without an output
@@ -27,13 +27,15 @@ npm --prefix e2e test -- --project=firefox tests/storage
 
 ## How it works
 
-- `run.mjs` puts `web/`, `dist/engine.wasm` and `page/` together in `out/site`, serves that with `tools/serve.mjs`, and
+- `run.mjs` puts `web/`, the `.wasm` files of `dist/` and `page/` together in `out/site`, serves that with `tools/serve.mjs`, and
   starts Playwright. On Linux it gives the browsers a silent PulseAudio output of their own.
 - `page/harness.js` connects the modules the way `web/main.js` does and offers `bl` to the tests. `page/tap.js` records
   what the engine sends to the speakers, so tests compare the samples themselves.
 - Tests wait for reports, states or events, never for a time. The one exception shows that nothing starts by itself before
   the first click.
 - Tests that measure time are marked `@alone` and run one after another at the end.
+- `tests/crash.spec.mjs` is about the built app: it kills the browser and looks at what the next start finds. It needs a full
+  `node tools/build.mjs`, and is skipped without `dist/app.wasm`, on Windows and in WebKit.
 - The files in `page/fixtures/` are half a second of 440 Hz on the left and 880 Hz on the right, from
   `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*880*t):s=44100:d=0.5"`. All WAV files are made in code.
 

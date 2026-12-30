@@ -54,6 +54,15 @@ priv fn list_of(s: Session, id: u32) -> Option<u64> {
     if s.cell_of(id) is .Some(c) && c.clip is .Some(x) { list_index(s.lists, x.sample) } else { .None }
 }
 
+// Gives a note clip of the song or of a cell another list.
+priv fn use_list(mut p: Project, id: u32, list: u32) {
+    if clip_index(p, id) is .Some(i) {
+        p.clips[i].sample = list
+    } else if cell_of(p, id) is .Some(i) && p.cells[i].clip is .Some(x) {
+        p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
+    }
+}
+
 priv fn is_notes(s: Session, c: Clip) -> bool { list_index(s.lists, c.sample).is_some() }
 
 priv fn add_list(mut s: Session, move xs: Vec<notes.Note>, move wheels: Wheels) -> u32 {
@@ -111,11 +120,7 @@ pub fn Session.set_clip_notes(mut s: Session, id: u32, xs: [notes.Note]) -> bool
     if s.lists[k].notes == clean { return true }
     let before = s.p.clone()
     let list = add_list(mut s, move clean, s.lists[k].wheels.clone())
-    if clip_index(s.p, id) is .Some(i) {
-        s.p.clips[i].sample = list
-    } else if cell_of(s.p, id) is .Some(i) && s.p.cells[i].clip is .Some(x) {
-        s.p.cells[i].clip = .Some(CellClip { sample: list, ..x.clone() })
-    }
+    use_list(mut s.p, id, list)
     finish(mut s, move before)
 }
 
@@ -225,7 +230,7 @@ priv fn trim_notes(mut s: Session) {
 }
 
 // Where a note of a clip's window begins and ends on the timeline, in beats. It ends with the clip at the latest.
-priv fn heard_from_to(c: Clip, n: notes.Note, bpm: f64) -> (f64, f64) {
+priv fn heard_from_to(c: Clip, n: notes.Note, bpm: Tempo) -> (f64, f64) {
     (c.beat_at(std.f64.max(0.0, n.start - c.offset), bpm), c.beat_at(std.f64.min(c.dur, n.start + n.length - c.offset), bpm))
 }
 
@@ -243,13 +248,15 @@ pub fn Session.placed_notes(s: Session, c: Clip) -> Vec<notes.Note> {
     out
 }
 
-// The plan's note table, track by track: placed, cut at the end of their clip, without muted ones and without the tracks
+// The plan's note table, track by track: through the effects of the track, placed, cut at the end of their clip, without muted ones and without the tracks
 // being recorded.
-priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
+priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = [[] for _ in p.tracks]
-    let bpm = p.bpm
+    let bpm = p.bpm.clone()
     let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
+    // These tracks have effects on notes, which count in beats.
+    let turned = [changes_notes(t.effects) for t in p.tracks]
     for i in clips {
         let c: view Clip = p.clips[i]
         let .Some(k) = list_index(lists, c.sample) else { continue }
@@ -259,7 +266,9 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
         for n in xs[from..to] {
             if n.mute { continue }
             let (start, end) = heard_from_to(c, n, bpm)
-            rows[t].push([beats_to_seconds(start, bpm), beats_to_seconds(end, bpm), n.pitch.to_f64(), n.velocity])
+            if start >= ends[i] - TOUCH { continue }
+            let last = std.f64.min(end, ends[i])
+            rows[t].push(if turned[t] { [start, last, n.pitch.to_f64(), n.velocity] } else { [beats_to_seconds(start, bpm), beats_to_seconds(last, bpm), n.pitch.to_f64(), n.velocity] })
         }
     }
     // Only clips that overlap, in a file made elsewhere, leave a track out of order.
@@ -267,10 +276,16 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
         let sorted = for i in 1..r.len() { if r[i][0] < r[i - 1][0] { break false } } else { true }
         if !sorted { r.sort_by { a, b => a[0].cmp(b[0]) } }
     }
+    for t in 0..rows.len() {
+        if !turned[t] { continue }
+        let end = 0.0
+        for r in rows[t] { end = std.f64.max(end, r[1]) }
+        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, rows[t], end)]
+    }
     rows
 }
 
-// The notes of each cell in the plan, as `[start, end, pitch, velocity]` in beats from its beginning, cut at its end and
+// The notes of each cell in the plan, through the effects of its track, as `[start, end, pitch, velocity]` in beats from its beginning, cut at its end and
 // without muted ones. None for audio and a Stop.
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = []
@@ -286,6 +301,7 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
                 let end = std.f64.max(start, std.f64.min(x.dur, n.start + n.length - x.offset))
                 row.push([start, end, n.pitch.to_f64(), n.velocity])
             }
+            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, row, x.dur) }
         }
         rows.push(move row)
     }

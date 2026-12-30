@@ -1,0 +1,121 @@
+/// Tests for "New beat from this loop…", with the test in the place of the host.
+namespace app
+
+// The two-second loop over beats 8 to 12 of A, with the panel open and these hits found.
+priv fn beating(hits: u64) -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("New beat from this loop…")
+    assert asked(mut r) == "133:$id" && r.m.menu is .NewBeat
+    let rows: Vec<f64> = [0.0, 2.0, 0.0]
+    // A little beside the grid, as people play.
+    for i in 1..hits { rows.append_copy([2.0 * i.to_f64() / hits.to_f64() + 0.007 * (i % 3).to_f64(), 0.1, 0.0005]) }
+    assert take_hits(mut r.m, id, rows)
+    r.redraw()
+    (r, id)
+}
+
+// The clips between beats 8 and 12 of a track, in order.
+priv fn beat_clips(m: Model, track: u32) -> Vec<session.Clip> {
+    let out = [c.clone() for c in m.song.project().clips if c.track == track && c.start >= 7.9]
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+test "100 beats fill the loop without holes, overlaps or bare edges, and end where it ended" {
+    for hits in [4u64, 16] {
+        let (r, id) = beating(hits)
+        let track = if r.m.song.clip(id) is .Some(c) { c.track } else { 0 }
+        let made: u32 = 0
+        for number in 1..51u32 {
+            r.m.beat.number = number
+            r.m.beat.far = number % 3
+            r.m.beat.dense = 1 + number % 2
+            r.m.song.begin()
+            let .Some(c) = r.m.slicing.source.clone() else { assert false; return }
+            let same = beat_pieces(r.m) == beat_pieces(r.m)
+            if put_beat(mut r.m, c).is_empty() { r.m.song.cancel(); continue }
+            made += 1
+            let xs = beat_clips(r.m, track)
+            assert same && xs[0].start == 8.0 && std.f64.abs(xs[xs.len() - 1].end(session.Tempo.steady(120.0)) - 12.0) < 0.000001
+            for i in 1..xs.len() {
+                let (a, b) = (xs[i - 1].clone(), xs[i].clone())
+                assert std.f64.abs(a.end(session.Tempo.steady(120.0)) - b.start) < 0.000001
+                assert a.cross_out > 0.0 && b.cross_in > 0.0 || a.fade_out > 0.0 && b.fade_in > 0.0
+            }
+            r.m.song.cancel()
+        }
+        assert made >= if hits == 4 { 25 } else { 48 }
+    }
+}
+
+test "a beat replaces the loop in one undo step, and its number gives it again" {
+    let (r, id) = beating(16)
+    let before = r.m.song.save()
+    r.press_button("Another one")
+    r.press_button("A lot")
+    let pieces = beat_pieces(r.m)
+    r.press_button("Another one")
+    assert beat_pieces(r.m) != pieces && r.m.beat.number == 3
+    r.press_button("Previous")
+    assert beat_pieces(r.m) == pieces && r.m.song.save() == before
+    r.press_button("Use this beat")
+    assert r.m.picked.len() == pieces.len() && r.m.menu is .None && r.m.song.clip(id).is_none() && r.m.notice.contains("New beat 2")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a beat on a new track leaves the loop" {
+    let (r, id) = beating(16)
+    let before = r.m.song.save()
+    r.press_button("New track below")
+    r.press_button("Use this beat")
+    assert names(r) == "A loop beat B" && r.m.song.clip(id).is_some()
+    assert beat_clips(r.m, r.m.song.project().tracks[1].id).len() == r.m.picked.len()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "before and after play in the loop of the song, and leave nothing behind" {
+    let (r, id) = beating(16)
+    let before = r.m.song.save()
+    r.press_button("Hear after")
+    assert asked(mut r) == "1:4" && r.m.song.clip(id).is_none()
+    assert r.m.song.project().loop_on && r.m.song.project().loop_start == 8.0 && r.m.song.project().loop_end == 12.0
+    let first = r.m.song.save()
+    // A page that closes now keeps the loop.
+    assert first != before && r.m.saved() == before
+    r.press_button("Another one")
+    assert r.m.song.save() != first && r.m.menu is .NewBeat
+    r.press_button("Hear before")
+    assert r.m.song.clip(id).is_some() && asked(mut r) == ""
+    r.press_button("Stop listening")
+    assert asked(mut r) == "2:0" && r.m.song.save() == before && r.m.menu is .NewBeat
+    // Space stops it, Escape closes the panel, and a command that changes the song finds it as it was.
+    r.press_button("Hear after")
+    let _ = on(mut r.m, .PlayStop, ui.Cmds.new())
+    assert !r.m.clock.playing && r.m.song.save() == before && r.m.menu is .NewBeat
+    r.redraw()
+    r.press_button("Hear after")
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert r.m.menu is .None && r.m.song.save() == before && !r.m.song.in_gesture() && r.m.slicing.source.is_none()
+}
+
+test "a loop without hits needs a grid, and a full project takes no beat" {
+    let (r, _) = beating(1)
+    let before = r.m.song.save()
+    r.press_button("Use this beat")
+    assert r.m.menu is .NewBeat && r.m.song.save() == before
+    r.press_button("1/16")
+    assert !beat_pieces(r.m).is_empty()
+    let other = [c.id for c in r.m.song.project().clips if c.start == 4.0][0]
+    assert r.m.song.trim_end(other, 5.0)
+    let room = session.MAX_CLIPS - r.m.song.project().clips.len()
+    assert r.m.song.repeat_clips([other], .Copies { count: room }).len() == room
+    r.press_button("Use this beat")
+    assert r.m.menu is .NewBeat && r.m.notice.contains("no room") && r.m.song.project().clips.len() == session.MAX_CLIPS && !r.m.song.in_gesture()
+    assert r.m.song.undo()
+}

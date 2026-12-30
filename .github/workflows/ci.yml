@@ -129,6 +129,9 @@ jobs:
         run: |
           node --test web/*.test.mjs tools/*.test.mjs
 
+      - name: Open a song of every saved version
+        run: node tools/old_songs.mjs
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: bloodline
@@ -172,6 +175,16 @@ jobs:
 
   # Runs beside the build, which does not wait for it.
   package-tests:
+    # The large packages have a machine each, so that all tests take a third of the time.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: app, pick: "-xE app" }
+          - { part: engine, pick: "-xE engine" }
+          - { part: session, pick: "-xE session|synth" }
+          - { part: rest, pick: "-vxE app|engine|session|synth" }
+    name: package-tests (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -184,6 +197,7 @@ jobs:
       - *blood-packages
 
       - name: Check Blood packages
+        if: matrix.part == 'rest'
         run: |
           blood --version
           blood pkg fetch
@@ -196,8 +210,11 @@ jobs:
         env:
           # The slowest test takes 18 s on its own and shares the machine with all the others. The default is 30 s.
           BLOOD_TEST_TIMEOUT_MS: 120000
+          PICK: ${{ matrix.pick }}
         run: |
-          packages=$(node tools/affected.mjs tests)
+          blood pkg fetch
+          chosen=$(node tools/affected.mjs tests)
+          packages=$(tr ' ' '\n' <<< "$chosen" | grep $PICK || true)
           if [[ -n "$packages" ]]; then
             blood test $packages
           fi
@@ -258,6 +275,16 @@ jobs:
           fi
       - name: Make a whole song in Chrome
         run: node tools/song_check.mjs
+      # Firefox starts no sound on a machine without an output, so it gets one that goes nowhere.
+      - name: Make a whole song in Firefox
+        if: always()
+        env:
+          BLOODLINE_BROWSER: firefox
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio
+          pulseaudio --start --exit-idle-time=-1
+          node tools/song_check.mjs
       - name: Save pictures and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -266,5 +293,6 @@ jobs:
           path: |
             out/page-check/
             out/song-check/
+            out/song-check-firefox/
           if-no-files-found: ignore
           retention-days: 7

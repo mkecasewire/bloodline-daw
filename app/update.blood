@@ -35,6 +35,7 @@ priv const CANCEL_EXPORT: u32 = 16
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if m.menu is .Versions && m.versions.busy { return cmds }
+    if m.end_trial(msg) { return cmds }
     let detail = m.detail_h()
     let outdated = m.song.outdated()
     let _ = m.song.take_refusal()
@@ -84,6 +85,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The grid gets its keys back from a menu or a name.
             m.launch.focus = m.launch.open && m.drag.is_none()
             if m.menu is .Sampled { m.sampled.loading = .None }
+            if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
             else if m.menu is .Export && m.export_ui.is_running() { () }
@@ -94,6 +96,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.notepad.open { close_notepad(mut m) }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -126,6 +129,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
@@ -149,15 +153,18 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_tool(mut m)
     check_hearing(mut m)
     place_clip_sound(mut m)
+    check_beat(mut m)
     check_slices(mut m)
     check_idea(mut m)
     m.check_capture()
     check_builtin(mut m)
     m.hush_finish()
+    m.hush_match()
     m.check_tracks()
     m.list_files()
     m.list_grid()
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
+    focus_notepad(mut m, mut cmds)
     m.sync_notes()
     m.tell_left_behind()
     m.sound_written()
@@ -211,7 +218,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleSnap => m.snapping = !m.snapping
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
-        .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
+        .SetBeats { n } => m.change_signature(n)
         .Undo => { m.settle_moves(); let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
@@ -252,6 +259,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenMotion { of, x, y } => m.open_motion(of, x, y)
         .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
         .StopMotion { of } => { let _ = m.song.clear_motion(of) }
+        .CopyMotion { of } => m.copied_motion = m.song.motion(of).map({ move x => x.to_owned() })
+        .PasteMotion { of } => if m.pasted_motion(of) is .Some(to) { let _ = m.set_motion(of, to) }
+        .OpenFollowed { of, x, y } => m.menu = .Followed { of, x, y }
+        .FollowTrack { of, track, x, y } => {
+            if m.song.motion(of) is .Some(now) { let _ = m.set_motion(of, session.Motion { track, ..now.to_owned() }) }
+            m.menu = .Motion { of, x, y }
+        }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
@@ -294,6 +308,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Colour { id, colour } => m.colour_tracks(id, colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
+        .Beat { msg: asked } => m.on_beat(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
@@ -325,11 +340,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .Finish { action } => m.on_finish(action)
+        .Match { action } => m.on_match(action)
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
@@ -437,6 +454,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ScanPlugins => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(SCAN_PLUGINS, 0.0)
+        }
+        .Sync { msg: sync_msg } => {
+            m.menu = .Preferences { page: .Sync }
+            on_sync(mut m, sync_msg)
         }
         _ => ()
     }
@@ -588,7 +609,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     let text = match what {
         .Name => m.song.project().name.clone()
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
-        .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
@@ -699,7 +720,8 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     }
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
-        .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        // Effects on notes follow no lanes.
+        .Setting { id, index, .. } => if m.song.device(id) is .Some(d) && catalog.is_note_effect(d.kind) { .None } else { .Some(m.setting_control(id, index)) }
         _ => .None
     }
     if of is .Some(c) && m.song.control_range(c).is_some() {
@@ -711,6 +733,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         m.menu = .Track { id }
         return
     }
+    if area is .Tempo { m.menu = .Time { x, y }; return }
     if area is .Ruler { m.part_context(x, y); return }
     if !(area is .Lanes) { return }
     m.menu = .Lane { x, y }

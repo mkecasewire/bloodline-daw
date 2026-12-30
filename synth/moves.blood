@@ -1,0 +1,57 @@
+/// Settings that move with each note: every voice goes through its own round, which starts when the note does.
+namespace synth
+
+// A jump becomes a slope over the last part of a second before it, as long as a turned knob takes.
+priv const SLOPE_S: f64 = 0.01
+
+/// How one setting moves from the start of each note. The shape is as in `catalog.swing`.
+@derive(Eq)
+pub struct NoteMove {
+    pub param: u32
+    pub slider: catalog.Slider
+    pub shape: u32
+    pub beats: f64
+    /// As a share of the slider's length, either way.
+    pub depth: f64
+    /// Picks the random values, together with the key, so that a note repeated or exported sounds the same.
+    pub seed: u32
+    pub values: Vec<f64>
+    /// The value that all voices share, while one of them is worked out with its own.
+    priv shared: f64 = 0.0
+}
+
+/// A motion for `Instrument.swap_moves`. `.None` for a setting that all notes share.
+pub fn NoteMove.new(kind: u32, param: u32, shape: u32, beats: f64, depth: f64, seed: u32, values: [f64]) -> Option<NoteMove> {
+    if !catalog.moves_with_notes(kind, param) || shape == catalog.FOLLOW || !catalog.is_motion(shape, beats, depth, values) { return .None }
+    let .Some(p) = catalog.param(kind, param) else { return .None }
+    .Some(NoteMove { param, slider: p.slider(), shape, beats, depth, seed, values: values.to_vec() })
+}
+
+/// Exchanges the settings that move with each note, which allocates nothing. Sounding notes go on where they are.
+pub fn Instrument.swap_moves(mut i: Instrument, mut moves: Vec<NoteMove>, bpm: f64) {
+    std.mem.swap(mut i.values.moves, mut moves)
+    i.values.beat_rate = bpm / 60.0
+}
+
+/// Gives the values of a voice whose note is so many ticks old. `leave` takes them back.
+fn Values.enter(mut v: Values, kind: u32, key: u32, age: u64) {
+    if v.moves.is_empty() { return }
+    let beat = age.to_f64() * v.wheels.seconds * v.beat_rate
+    for k in 0..v.moves.len() {
+        let place = v.moves[k].param.to_u64()
+        let shared = v.all[place].now
+        v.moves[k].shared = shared
+        let seed = v.moves[k].seed.wrapping_add(key.wrapping_mul(65537))
+        let by = v.moves[k].depth * catalog.swing(v.moves[k].shape, v.moves[k].beats, seed, v.moves[k].values, beat, SLOPE_S * v.beat_rate)
+        let octaves = in_octaves(kind, v.moves[k].param)
+        let moved = v.moves[k].slider.moved(if octaves { std.f64.exp2(shared) } else { shared }, by)
+        v.all[place].now = if octaves { std.f64.log2(moved) } else { moved }
+    }
+}
+
+fn Values.leave(mut v: Values) { for k in 0..v.moves.len() { v.all[v.moves[k].param.to_u64()].now = v.moves[k].shared } }
+
+// Settings that are kept as the logarithm of a frequency.
+priv fn in_octaves(kind: u32, param: u32) -> bool {
+    (kind == SYNTH && param == SYNTH_CUTOFF) || (kind == WAVETABLE && (param == catalog.WT_CUTOFF || param == catalog.WT_HIGH_PASS))
+}

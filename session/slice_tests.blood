@@ -68,10 +68,10 @@ test "a clip that follows the tempo is cut in its own seconds" {
     // The recording is at 120 bpm, so four beats of the song are two of its seconds.
     assert s.set_clip_tempo(4, 120.0)
     let .Some(c) = s.clip(4) else { assert false; return }
-    let end = c.end(60.0)
+    let end = c.end(s.project().bpm)
     assert s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 0.5, start: 3.0, hit: true }]).len() == 2
     let last: f64 = 0.0
-    for x in s.project().clips { if x.tempo == 120.0 { last = std.f64.max(last, x.end(60.0)) } }
+    for x in s.project().clips { if x.tempo == 120.0 { last = std.f64.max(last, x.end(s.project().bpm)) } }
     assert std.f64.abs(last - end) < 0.000001 && s.clip(4) is .Some(x) && x.dur == 0.5
 }
 
@@ -93,4 +93,20 @@ test "bad slices, note clips and too many clips change nothing" {
     let cuts = [Slice { inside: i.to_f64() * 0.0011, start: i.to_f64() * 0.0011, hit: true } for i in 0..room + 1]
     assert s.slice_clip(long, cuts).is_empty() && s.project() == before
     assert s.slice_clip(long, cuts[0..room]).len() == room && s.project().clips.len() == MAX_CLIPS
+}
+
+test "pieces of a clip must follow each other inside it" {
+    let s = sliceable()
+    let old = s.project().to_owned()
+    let bad: Vec<Vec<Piece>> = [
+        [], [Piece { inside: 0.0, dur: 5.0, start: 2.0 }], [Piece { inside: 3.0, dur: 1.5, start: 2.0 }], [Piece { inside: 0.0, dur: 1.0, start: 1.0 }],
+        [Piece { inside: 0.0, dur: 1.0, start: 5.5 }], [Piece { inside: 0.0, dur: std.f64.NAN, start: 2.0 }], [Piece { inside: 0.0, dur: 1.0, start: std.f64.NAN }],
+        [Piece { inside: 0.0, dur: 1.0, start: 2.0 }, Piece { inside: 0.0, dur: 1.0, start: 2.5 }], [Piece { inside: 0.0, dur: 1.0, start: 2.0, gain: std.f64.NAN }],
+    ]
+    for xs in bad { assert s.arrange_clip(4, 1, xs).is_empty() && s.project() == old }
+    let good = [Piece { inside: 1.0, dur: 1.0, start: 2.0, hit: true }, Piece { inside: 2.0, dur: 1.0, start: 3.0 }, Piece { inside: 0.0, dur: 1.0, start: 4.0, gain: 0.5 }, Piece { inside: 3.0, dur: 1.0, start: 5.0 }]
+    assert s.arrange_clip(4, 99, good).is_empty() && s.arrange_clip(99, 1, good).is_empty() && s.project() == old
+    assert s.arrange_clip(4, 1, good).len() == 4
+    assert slices_of(s) == "2.000:2.000+1.000 0.001/0.000 0.000/0.004, 3.000:3.000+1.000 0.000/0.002 0.004/0.000, 4.000:1.000+1.000 0.001/0.002 0.000/0.000, 5.000:4.000+1.000 0.001/0.000 0.000/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
+    assert s.undo() && s.project() == old
 }

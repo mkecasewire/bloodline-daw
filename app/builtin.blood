@@ -186,7 +186,7 @@ priv fn shift_to(from: u32, tonic: Option<u32>) -> i32 {
 priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
     if sounds.SOUNDS[index].timing.is_none() { return "" }
     let key = if written_key(index) is .Some((root, mode)) { ", ${KEYS[(tonic ?? root).to_u64()]}$mode" } else { "" }
-    "${tempo_text(m.bpm())}$key"
+    "${tempo_text(m.tempo_here().bpm)}$key"
 }
 
 /// What the host has to make, as JSON: for a wish, or with 0 for the chosen sound. Empty if there is none.
@@ -204,7 +204,7 @@ pub fn Model.builtin_request(m: Model, wish: u32) -> str {
     std.json.encode(BuiltinRequest {
         id: s.id, name: if repeats { "${s.name}, $details" } else { s.name }
         // One-shots do not change with the tempo.
-        bpm: if repeats { m.bpm() } else { 120.0 }
+        bpm: if repeats { m.tempo_here().bpm } else { 120.0 }
         semitones: if written_key(index) is .Some((root, _)) { shift_to(root, tonic) } else { 0 }
         stereo: s.stereo, repeats
     })
@@ -363,7 +363,7 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64) {
 /// Draws what the player shows of the chosen sound, in the place of a waveform.
 pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
     let details = m.builtin_details(index, m.builtin.tonic)
-    let bar = m.song.project().beats_per_bar.to_f64()
+    let bar = m.bars().at(m.marker).to_f64()
     let long = if sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
     write(mut v, sounds.SOUNDS[index].name, 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     write(mut v, long, 0.0, 12.0, 160.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
@@ -372,7 +372,7 @@ pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
 /// Draws the choice of the key below the player.
 pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
     let style = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.5, 0) })
-    v.text_box("key-label", "Loops at ${tempo_text(m.bpm())} in", px(118.0), px(14.0), style)
+    v.text_box("key-label", "Loops at ${tempo_text(m.tempo_here().bpm)} in", px(118.0), px(14.0), style)
     let text = if m.builtin.tonic is .Some(t) { KEYS[t.to_u64()] } else { "Own key" }
     group(mut v, "key") { mut v =>
         value_button(mut v, "tonic", "Key of the loops", text, .Plain, 62.0, 20.0, ui.Font.aligned(11.0, 0, .Left), Msg.Open { menu: .BuiltinKey })

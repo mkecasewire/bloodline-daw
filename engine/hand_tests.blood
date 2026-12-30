@@ -1,0 +1,44 @@
+/// Tests for keys played by hand through effects on notes.
+namespace engine
+
+// A scale of C major, moved by `transpose`.
+priv fn major(transpose: f64) -> Vec<f64> {
+    let words = [catalog.NOTE_SCALE.to_f64(), catalog.param_count(catalog.NOTE_SCALE).to_f64()]
+    for p in catalog.params(catalog.NOTE_SCALE) { words.push(p.default) }
+    words[2 + catalog.SCALE_TRANSPOSE.to_u64()] = transpose
+    words
+}
+
+priv fn taken(mut e: Engine) -> Vec<f64> {
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    let n = e.take_keys(128, mut out).to_u64()
+    out[0..2 * n].to_vec()
+}
+
+test "keys come out in the scale, and end as they began after a setting moves" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_note_effects(major(0.0), mut out) == .Some(0)
+    assert e.give_key(61, 0.5, true) && taken(mut e) == [60.0, 0.5] && taken(mut e).is_empty()
+    assert e.set_note_effects(major(12.0), mut out) == .Some(0)
+    assert e.give_key(61, 0.0, false) && taken(mut e) == [60.0, 0.0]
+    // Taking the effect away names the keys that still sound.
+    assert e.give_key(64, 1.0, true) && taken(mut e) == [76.0, 1.0]
+    assert e.set_note_effects([], mut out) == .Some(1) && out[0] == 76.0
+}
+
+test "bad words, keys and buffers change nothing" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_note_effects(major(0.0), mut out) == .Some(0)
+    let long = major(0.0)
+    long.push(203.0)
+    let bad: Vec<Vec<f64>> = [[203.0], [203.0, 18.0], [1.0, 0.0], [std.f64.NAN, 1.0], major(99.0), major(std.f64.INFINITY), long]
+    for words in bad {
+        assert e.set_note_effects(words, mut out).is_none()
+    }
+    assert e.set_note_effects(major(0.0), mut out[0..127]).is_none()
+    assert !e.give_key(128, 0.5, true) && !e.give_key(60, std.f64.NAN, true)
+    assert e.give_key(61, 0.5, true) && e.take_keys(0, mut out) == 0 && e.take_keys(128, mut out[0..10]) == 0
+    assert taken(mut e) == [60.0, 0.5]
+}

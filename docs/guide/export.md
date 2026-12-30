@@ -1,6 +1,8 @@
-# Export a mix
+# Export a mix, tracks or MIDI
 
-[First song and guide index](README.md) · [Mixing](mixing.md) · [Saving and backups](storage.md)
+[Your first song](README.md) · [Mixing](mixing.md) · [Finish for release](finish.md)
+
+## Make a file to play anywhere
 
 1. Check **M** (mute) and **S** (solo) on each track. Soloing one track leaves the others
    out of the export.
@@ -13,10 +15,14 @@
 
 The whole song runs from the beginning of bar 1 to the end of the last clip, and on until its effects have
 died away. **Loop** exports the loop and **Selection** the time or the clips you selected. The metronome stays out.
+For **Loop**, turn on **Fold tail to start** to carry what still rings at the end over to the beginning, so
+that the file repeats without a gap in the sound.
 
 If the mix is too loud, Bloodline turns down the whole export to prevent distortion and
 tells you by how much. If a file is missing, its clips will be silent. Check for warnings
 even if the download succeeded. **Stop** ends an export without a file.
+
+For more control over loudness, choose [Finish for release…](finish.md).
 
 ## Every track on its own
 
@@ -37,3 +43,23 @@ place them all at the same position.
 
 If a file would be too loud, all are turned down by the same amount. Choose **32-bit float** to avoid that. A ZIP
 holds up to 4 GB.
+
+To keep editable tracks together, [send a tracks file](sharing.md). To keep the entire
+project, [save a copy](storage.md).
+
+## Take notes to another program
+
+Choose **Export MIDI** from the menu for what you want to keep.
+
+| Open this menu | What you get |
+| --- | --- |
+| Project name | **Bloodline song.mid** with the song's note parts |
+| Arrow by a track with notes | **Bloodline track.mid** with one track at its place in the song |
+| Right-click selected note clips | **Bloodline clips.mid** with the selection starting at the beginning of the file |
+
+For printed notes, [save them as sheet music](notes.md) instead.
+
+MIDI carries notes, their timing and how hard they play. It includes the tempo and meter.
+It does not contain recordings, instrument sounds or effects. Muting a track does not
+remove its notes from a MIDI export. Drum tracks use channel 10. With many parts,
+tracks can share a channel and overlapping notes of the same pitch may be shortened.

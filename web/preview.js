@@ -11,10 +11,15 @@ export function createPreview({ context, store, report, onState }) {
   let active = null
   let nextStart = 0
   let volume = null
+  let home = null
+  let level = 1
 
   function output() {
-    if (!volume) {
-      volume = context().createGain()
+    // The output may have been replaced since.
+    if (home !== context()) {
+      home = context()
+      volume = home.createGain()
+      if (level !== 1) volume.gain.value = level
       volume.connect(context().destination)
     }
     return volume
@@ -117,6 +122,7 @@ export function createPreview({ context, store, report, onState }) {
     stop,
     volume(value) {
       output().gain.setTargetAtTime(value, context().currentTime, FADE)
+      level = value
     },
   }
 }

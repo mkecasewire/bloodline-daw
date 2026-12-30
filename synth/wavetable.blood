@@ -236,9 +236,12 @@ priv fn wavetable_start(mut w: Wavetable, slot: u64, n: Note, values: Values) {
     w.voices[slot].aim(w.bank, w.ranges, values, w.rate, n, true)
 }
 
-priv fn wavetable_tick(mut w: Wavetable, notes: Notes, values: Values) {
+priv fn wavetable_tick(mut w: Wavetable, notes: Notes, mut values: Values) {
     for i in 0..w.voices.len() {
-        if notes.slots[i].used { w.voices[i].aim(w.bank, w.ranges, values, w.rate, notes.slots[i], false) }
+        if !notes.slots[i].used { continue }
+        values.enter(WAVETABLE, notes.slots[i].pitch, notes.ages[i])
+        w.voices[i].aim(w.bank, w.ranges, values, w.rate, notes.slots[i], false)
+        values.leave()
     }
 }
 
