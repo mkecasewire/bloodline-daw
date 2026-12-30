@@ -89,7 +89,7 @@ export async function addTracks({ json, samples }, song, signal) {
         continue
       }
       const mine = song.begin({ name, bpm, ...describe(sample) })
-      if (!mine) throw Error('There is no room for the recordings of these tracks.')
+      if (!mine) throw Error('There is no room for the recordings in this song.')
       const recording = { id: mine, sample, last: null }
       made.push(recording)
       pairs.push([id, mine])

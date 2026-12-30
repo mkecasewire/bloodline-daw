@@ -1,0 +1,64 @@
+/// Performances of the launcher in the song. At 60 bpm a beat is a second.
+namespace session
+
+priv fn played(track: u32, from: f64, to: f64, move clip: Option<CellClip>) -> Played { Played { track, from, to, clip } }
+
+priv fn looped(dur: f64, once: bool) -> Option<CellClip> {
+    .Some(CellClip { id: 90, sample: 1, name: "beat", offset: 1.0, dur, gain: 0.5, fade_in: 0.0, fade_out: 0.5, once })
+}
+
+// A track's clips from left to right, as `start-end`.
+priv fn beats(s: Session, track: u32) -> str {
+    let clips = [x.clone() for x in s.project().clips if x.track == track]
+    clips.sort_by { x, y => x.start.cmp(y.start) }
+    std.text.join(["${x.start}-${x.end(60.0)}" for x in clips], " ")
+}
+
+test "a performance becomes clips where it was heard, and only there, in one step" {
+    let s = fixture()
+    let _ = put_clip(mut s, 1, 0.0, 8.0)
+    let _ = put_clip(mut s, 2, 0.0, 8.0)
+    let _ = put_clip(mut s, 3, 0.0, 8.0)
+    let before = s.project().to_owned()
+    // A loop of two beats from 1 to 4, launched again at 4, back at 5.5; a stop from 2 to 3; one cell played once.
+    let .Some(made) = s.capture([
+        played(1, 1.0, 4.0, looped(2.0, false)), played(1, 4.0, 5.5, looped(2.0, false))
+        played(2, 2.0, 3.0, .None), played(3, 1.0, 6.0, looped(2.0, true))
+    ]) else { fail NotFound {} }
+    assert made.len() == 4
+    let (a, b) = (made[0], made[1])
+    assert beats(s, 1) == "0.0-1.0 1.0-3.0 3.0-4.0 4.0-5.5 5.5-8.0"
+    assert beats(s, 2) == "0.0-2.0 3.0-8.0"
+    // After its end a cell that plays once leaves silence until the next change.
+    assert beats(s, 3) == "0.0-1.0 1.0-3.0 6.0-8.0"
+    let .Some(whole) = s.clip(a) else { fail NotFound {} }
+    let .Some(cut) = s.clip(b) else { fail NotFound {} }
+    assert (whole.sample, whole.offset, whole.gain, whole.fade_out) == (1, 1.0, 0.5, 0.5) && whole.name == "beat"
+    assert (cut.offset, cut.dur, cut.fade_out) == (1.0, 1.0, 0.0)
+    let after = s.project().to_owned()
+    assert s.undo() && s.project() == before
+    assert s.redo() && s.project() == after
+}
+
+test "repeats keep the length of the loop, however long it runs" {
+    let s = fixture()
+    assert s.set_bpm(137.25)
+    let .Some(made) = s.capture([played(1, 0.5, 2000.5, looped(1.7489, false))]) else { fail NotFound {} }
+    assert made.len() == 500
+    let .Some(last) = s.clip(made[499]) else { fail NotFound {} }
+    assert (beats_to_seconds(last.start - 0.5, 137.25) - 499.0 * 1.7489).abs() < 1.0e-9
+}
+
+test "a performance that does not fit changes nothing" {
+    let s = fixture()
+    let group = s.add_group("G") ?? 0
+    let _ = put_clip(mut s, 1, 0.0, 8.0)
+    let before = s.project().to_owned()
+    let lost = CellClip { id: 90, sample: 77, name: "gone", offset: 0.0, dur: 1.0, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once: false }
+    for bad in [
+        played(99, 0.0, 1.0, .None), played(group, 0.0, 1.0, .None), played(1, 2.0, 2.0, .None), played(1, std.f64.NAN, 2.0, .None)
+        played(1, 0.0, MAX_BEATS + 1.0, .None), played(1, 0.0, 1.0, .Some(lost)), played(2, 0.0, MAX_BEATS, looped(0.1, false))
+        played(2, 0.0, 10000.0, looped(1.0, false))
+    ] { assert s.capture([played(1, 0.0, 4.0, .None), bad.clone()]).is_none() && s.project() == before }
+    assert s.capture([]) is .Some(none) && none.is_empty() && s.project() == before
+}

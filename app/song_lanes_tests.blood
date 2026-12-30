@@ -132,6 +132,12 @@ test "the main track's lane lies above its row and leaves the tracks room" {
     assert r.m.main_autos_h() == AUTO_H && r.m.lanes_h() == lanes - AUTO_H
     r.click(0, at(2.0), LANES_Y + r.m.lanes_h() + 40.0)
     assert points_of(r, volume_of(0)).starts_with("2:")
+    // Shown from the clip launcher, a lane brings the arrangement back.
+    r.m.show_launcher(true)
+    r.redraw()
+    let cmds = ui.Cmds.new<Msg>()
+    r.m.show_lane(volume_of(0), mut cmds)
+    assert !r.m.launch.open && r.m.autos_of(0).len() == 1
 }
 
 test "a hundred lanes open, scroll and take points" {
