@@ -430,6 +430,19 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
 }
 
+/// The height given to the panel of an instrument, for the host to keep with the person's settings; 0 leaves it to the
+/// window. A negative `set` only asks. Negative for an unknown handle.
+@export("app_instrument_height")
+pub fn app_instrument_height(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set >= 0.0 && set <= 100000.0 {
+        s.model.instrument_size = set
+        s.model.stale = true
+    }
+    s.model.instrument_size
+}
+
 /// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
 /// value up and down.
 @export("app_cursor")
