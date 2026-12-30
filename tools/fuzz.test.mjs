@@ -22,3 +22,8 @@ test('a seed always makes the same cases', () => {
     for (let seed = 0; seed < 50; seed++) assert.deepEqual(make(new Random(seed)), make(new Random(seed)))
   }
 })
+
+test('damage that cuts the mark of an earlier one still gives a case', () => {
+  const text = '{"a":[1,2,{"b":"c","d":"e"}],"f":"g","h":["i","j"]}'
+  for (const seed of [22347, 41061]) assert.ok(damageJson(new Random(seed), text).length > 0)
+})
