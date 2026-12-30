@@ -80,7 +80,7 @@ priv fn filter_param(index: u32) -> Option<Param> {
         FLT_LFO_SYNC => .Some(choice("LFO sync", 1.0, 0.0))
         FLT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
         FLT_LFO_RATE => .Some(knob("LFO rate", "Hz", 0.05, 20.0, 1.0))
-        FLT_LFO_DIV => .Some(choice("LFO length", 19.0, 9.0))
+        FLT_LFO_DIV => .Some(choice("LFO time", 19.0, 9.0))
         FLT_STEREO => .Some(knob("Stereo phase", "°", 0.0, 180.0, 0.0))
         FLT_ENV_AMOUNT => .Some(knob("Env amount", "oct", -5.0, 5.0, 0.0))
         FLT_ENV_ATTACK => .Some(knob("Env attack", "ms", 1.0, 200.0, 10.0))
