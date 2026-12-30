@@ -16,6 +16,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
                 let on = !m.autos.heights.is_empty()
                 button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
+                draw_write(mut v, m, 22.0)
             }
         }
         let rule = fill(mut v, RULE)

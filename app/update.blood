@@ -170,7 +170,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
-        .Undo => { let _ = m.song.undo() }
+        .Undo => { m.settle_moves(); let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
@@ -198,6 +198,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
         .ToggleAutos => m.toggle_autos()
+        .ToggleWrite => m.toggle_write()
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)

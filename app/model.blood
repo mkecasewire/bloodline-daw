@@ -255,6 +255,8 @@ pub enum Msg {
     Lane { id: u32, msg: LaneMsg }
     /// Shows or hides the open lanes.
     ToggleAutos
+    /// Writes moved controls into their lanes; see `write_moves.blood`.
+    ToggleWrite
     ToggleTrackAutos { id: u32 }
     ShowLane { of: session.Control }
     ClearLane { of: session.Control }
@@ -385,6 +387,7 @@ pub struct Model {
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
     pub live_play: LivePlay = LivePlay {}
+    pub moves: Moves = Moves {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -432,6 +435,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.top = 0.0
     m.heights = Map.new()
     m.autos = Autos.new()
+    m.moves = Moves { on: m.moves.on, pass: m.moves.pass }
     m.left = 0.0
     m.before_zoom = .None
     m.zoom = START_ZOOM
