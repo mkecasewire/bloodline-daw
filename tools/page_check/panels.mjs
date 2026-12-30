@@ -1,7 +1,8 @@
 // Every panel and dialog, and how to open it. A new panel is one line in PANELS.
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { textFaults, watchText } from './text.mjs'
 
 /**
@@ -38,9 +39,12 @@ export const PANELS = [
   panel('tuner', 'Tuner'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
+  panel('songs', 'Songs…'),
+  panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
   panel('export', 'Export song or tracks as WAV…'),
+  { name: 'export parts', open: ['Name this part', 'Export each part of the song…'], after: [undo] },
   panel('undo steps', 'Undo steps…'),
   panel('key of the song', 'Key of the song…'),
   panel('missing plugins', 'Missing plugins…'),
@@ -78,6 +82,7 @@ export const PANELS = [
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
+  { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder'].map((name) => effect(name)),
 ]
@@ -92,8 +97,7 @@ export const LEFT_OUT = {
   'What the import changed…': 'needs an imported song',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',
-  'Export the video with the music…': 'needs a video',
-  'Export each part of the song…': 'needs named parts, and is the export panel then',
+  'Export the video with the music…': 'needs a Chrome-decodable video file (ffmpeg is not available here to generate one)',
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
   'Launcher: Row: next and tempo…': 'a menu',
@@ -109,6 +113,11 @@ export const ACCEPTED = [
   [/Cut off: "(Drums|Bass|Chords|Lead|Melody|Loop 8 bars)"$/, 'names in the song end where their clip or part does'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Blue bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
+  [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
+  [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],
+  [/^effect Dynamic EQ: Control too small: "(Auto|Preview volume)"/, 'the tall panel covers the lower edge of the files bar at large scale'],
+  [/^launcher cell groove: Control too small: "Drums"/, 'the bottom panel covers the lower edge of the clip launcher'],
+  [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
 ]
 
 // OFF_TEXT of app/theme.blood and app/themes.blood.
@@ -140,6 +149,14 @@ async function step(page, what) {
   else if (what.type) {
     await page.press('a', 2)
     await page.type(what.type)
+  } else if (what.drop) {
+    const content = await readFile(what.drop)
+    const name = basename(what.drop)
+    await page.run(`(() => {
+      const dt = new DataTransfer()
+      dt.items.add(new File([new Uint8Array(${JSON.stringify([...content])})], ${JSON.stringify(name)}))
+      dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    })()`)
   } else if (what.click) await page.click(...await find(page, what.click))
   else {
     const { name, about } = what.name ? what : { name: what }
@@ -190,6 +207,177 @@ export async function checkPanels(open, { folder, readPng, all }) {
   if (found.size) throw Error('Faults in the panels:\n' + [...found].sort().join('\n'))
 }
 
+const fmtNum = (n) => Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '')
+const fmtRect = ([l, t, r, b]) => `${fmtNum(l)},${fmtNum(t)}..${fmtNum(r)},${fmtNum(b)}`
+
+/** Checks whether control `a` is nested inside `b` or `b` inside `a` (DOM nesting or flat canvas container backdrop). */
+function isNested(a, b) {
+  if (a.id != null && Array.isArray(b.ancestorIds) && b.ancestorIds.includes(a.id)) return true
+  if (b.id != null && Array.isArray(a.ancestorIds) && a.ancestorIds.includes(b.id)) return true
+  if (a.id != null && b.parentId != null && a.id === b.parentId) return true
+  if (b.id != null && a.parentId != null && b.id === a.parentId) return true
+  const inside = (outer, inner) =>
+    inner.rect[0] >= outer.rect[0] - 2 && inner.rect[1] >= outer.rect[1] - 2 &&
+    inner.rect[2] <= outer.rect[2] + 2 && inner.rect[3] <= outer.rect[3] + 2
+  if (a.container && !b.container && inside(a, b)) return true
+  if (b.container && !a.container && inside(b, a)) return true
+  return false
+}
+
+/**
+ * Checks visible interactive controls for geometry faults:
+ * - smaller than 18×18 CSS pixels
+ * - partly or wholly outside its enclosing panel or the browser window (1 px tolerance)
+ * - overlapping another non-nested control (>1 px overlap in both axes)
+ */
+export function controlFaults(controls, viewport, panelName = '') {
+  const faults = new Set()
+  const visible = controls.filter((c) => {
+    if (!c || c.hidden) return false
+    const [l, t, r, b] = c.rect ?? [0, 0, 0, 0]
+    return r - l > 0 && b - t > 0
+  })
+  const where = (c) => c.panel?.label || panelName || 'window'
+  for (const c of visible) {
+    const [l, t, r, b] = c.rect
+    const w = r - l
+    const h = b - t
+    const label = JSON.stringify(c.label || '')
+    const panel = where(c)
+    if (!c.scrollClipped && (w < 18 - 0.01 || h < 18 - 0.01)) {
+      faults.add(`Control too small: ${label} (${fmtNum(w)}x${fmtNum(h)} px at [${fmtRect(c.rect)}], panel ${JSON.stringify(panel)})`)
+    }
+    if (viewport && (l < -1 || t < -1 || r > viewport.w + 1 || b > viewport.h + 1)) {
+      faults.add(`Control outside window: ${label} ([${fmtRect(c.rect)}], window ${fmtNum(viewport.w)}x${fmtNum(viewport.h)}, panel ${JSON.stringify(panel)})`)
+    }
+    if (c.panel?.rect) {
+      const [pl, pt, pr, pb] = c.panel.rect
+      if (l < pl - 1 || t < pt - 1 || r > pr + 1 || b > pb + 1) {
+        faults.add(`Control outside panel: ${label} ([${fmtRect(c.rect)}], panel ${JSON.stringify(c.panel.label || panel)} [${fmtRect(c.panel.rect)}])`)
+      }
+    }
+  }
+  const maxOverlap = (a, b) => {
+    let best = null
+    for (const ar of (a.rects?.length ? a.rects : [a.rect])) {
+      for (const br of (b.rects?.length ? b.rects : [b.rect])) {
+        const ow = Math.min(ar[2], br[2]) - Math.max(ar[0], br[0])
+        const oh = Math.min(ar[3], br[3]) - Math.max(ar[1], br[1])
+        if (ow > 1 && oh > 1 && (!best || ow * oh > best.ow * best.oh)) best = { ow, oh }
+      }
+    }
+    return best
+  }
+  for (let i = 0; i < visible.length; i++) {
+    for (let j = i + 1; j < visible.length; j++) {
+      const a = visible[i]
+      const b = visible[j]
+      if (isNested(a, b)) continue
+      // An open dialog or popup overlay intentionally covers the background canvas.
+      if (a.layer && b.layer && a.layer !== b.layer && (a.layer === 'dialog' || b.layer === 'dialog' || a.layer === 'overlay' || b.layer === 'overlay')) continue
+      const hit = maxOverlap(a, b)
+      if (hit) {
+        const panel = where(a) === where(b) ? where(a) : `${where(a)} / ${where(b)}`
+        faults.add(`Controls overlap: ${JSON.stringify(a.label || '')} ([${fmtRect(a.rect)}]) and ${JSON.stringify(b.label || '')} ([${fmtRect(b.rect)}]) (panel ${JSON.stringify(panel)}, overlap ${fmtNum(hit.ow)}x${fmtNum(hit.oh)} px)`)
+      }
+    }
+  }
+  return [...faults].sort()
+}
+
+/** Runs in the page. Collects visible interactive controls with rects and enclosing panel info. */
+export function collectControls() {
+  const selector = [
+    'button', 'input', 'select', 'textarea', 'a[href]',
+    '[role="button"]', '[role="checkbox"]', '[role="switch"]', '[role="radio"]',
+    '[role="slider"]', '[role="spinbutton"]', '[role="textbox"]', '[role="combobox"]',
+    '[role="listbox"]', '[role="searchbox"]', '[role="tab"]', '[role="menuitem"]',
+    '[role="option"]',
+  ].join(',')
+  const elements = [...document.querySelectorAll(selector)]
+  const idMap = new WeakMap()
+  elements.forEach((el, i) => idMap.set(el, i))
+  const accessOverlay = document.querySelector('#access-overlay')
+  const modalOpen = accessOverlay?.getAttribute('aria-modal') === 'true'
+  const arrEl = [...document.querySelectorAll('#access button, #access [role]')].find((el) => el.getAttribute('aria-label') === 'Arrangement')
+  const arrRect = arrEl ? arrEl.getBoundingClientRect() : null
+  const out = []
+  for (const el of elements) {
+    if (el.dataset?.offscreen === '1') continue
+    if (el.type === 'hidden' || el.hidden) continue
+    if (el.closest('[inert], [aria-hidden="true"]')) continue
+    if (modalOpen && el.closest('#access')) continue
+    // Links and the buttons between the words of the guide scroll with its text, so its edge may cut them.
+    if (el.closest('#guide article')) continue
+    if (el.tagName === 'A' && el.closest('#guide')) continue
+    if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })) continue
+    const r = el.getBoundingClientRect()
+    if (!(r.width > 0 && r.height > 0)) continue
+    const style = getComputedStyle(el)
+    if (style.display === 'none' || style.visibility === 'hidden') continue
+    // Skip DOM elements scrolled completely outside a scrollable ancestor.
+    let scrolledOut = false
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      const ps = getComputedStyle(p)
+      if (!/(auto|scroll|hidden|clip)/.test(ps.overflowX + ' ' + ps.overflowY)) continue
+      const pr = p.getBoundingClientRect()
+      if (r.right <= pr.left + 1 || r.left >= pr.right - 1 || r.bottom <= pr.top + 1 || r.top >= pr.bottom - 1) {
+        scrolledOut = true
+        break
+      }
+    }
+    if (scrolledOut) continue
+    const panelEl = el.closest('dialog, [role="dialog"], [role="alertdialog"], [data-panel], [role="region"]')
+    let panel
+    if (panelEl) {
+      const pr = panelEl.getBoundingClientRect()
+      if (pr.width > 0 && pr.height > 0) {
+        panel = {
+          label: panelEl.getAttribute('aria-label') || panelEl.id || panelEl.tagName.toLowerCase(),
+          rect: [pr.x, pr.y, pr.right, pr.bottom],
+        }
+      }
+    }
+    const ancestorIds = []
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const pid = idMap.get(p)
+      if (pid !== undefined) ancestorIds.push(pid)
+    }
+    const rawLabel = el.getAttribute('aria-label') || el.textContent || el.getAttribute('placeholder') || ''
+    const label = (rawLabel || el.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 60)
+    const desc = el.getAttribute('aria-description') || ''
+    const inOverlay = !!el.closest('#access-overlay')
+    const inCanvas = !!el.closest('#access') || inOverlay
+    const layer = panelEl ? 'dialog' : inOverlay ? 'overlay' : inCanvas ? 'canvas' : 'page'
+    const container = inCanvas && (
+      label === 'Arrangement' ||
+      label === 'Start marker' ||
+      label.startsWith('Clip launcher.') ||
+      /^(Track|Return|Strip) \d+\./.test(desc) ||
+      /^Return \d+$/.test(label) ||
+      /^Effect \d+$/.test(desc) ||
+      (!rawLabel.trim() && r.width > 120 && r.height <= 60)
+    )
+    const scrollClipped = inCanvas && !container && !!arrRect && arrRect.height > 0 &&
+      (Math.abs(r.top - arrRect.top) < 1.5 || Math.abs(r.bottom - arrRect.bottom) < 1.5) && r.height < 18
+    const rects = el.tagName === 'A'
+      ? [...el.getClientRects()].filter((cr) => cr.width > 0 && cr.height > 0).map((cr) => [cr.x, cr.y, cr.right, cr.bottom])
+      : undefined
+    out.push({
+      id: idMap.get(el),
+      ancestorIds,
+      label,
+      rect: [r.x, r.y, r.right, r.bottom],
+      ...(rects?.length > 1 ? { rects } : {}),
+      panel,
+      layer,
+      container,
+      scrollClipped,
+    })
+  }
+  return { controls: out, viewport: { w: innerWidth, h: innerHeight } }
+}
+
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
   const [width, height, percent] = SIZES[size]
@@ -220,9 +408,13 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
         const look = async () => {
           await repaint(page, [width, height], false)
           const runs = await page.run('watchedText.all()')
+          const foundControls = await page.run(`(${collectControls})()`)
           const seen = await page.picture()
           await repaint(page, [width, height], true)
-          const faults = textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme])
+          const faults = [
+            ...textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme]),
+            ...controlFaults(foundControls.controls, foundControls.viewport, name),
+          ]
           return [faults.filter((fault) => !known.has(fault) && !ACCEPTED.some(([pattern]) => pattern.test(`${name}: ${fault}`))), seen]
         }
         let [faults, seen] = await look()
