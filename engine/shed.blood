@@ -27,6 +27,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.DRUM_BUS => 29
         catalog.PHASER => 24
         catalog.RESONATORS => 18
+        catalog.WARMTH => 23
         catalog.ROTARY => 18
         catalog.SPACE => 20
         catalog.CLIPPER => 19

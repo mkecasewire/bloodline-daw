@@ -49,6 +49,8 @@ pub const ROOM: u32 = catalog.ROOM
 pub const DUCKER: u32 = catalog.DUCKER
 /// Gives the sound the shape of a voice, its key. Without one the sound passes through.
 pub const VOCODER: u32 = catalog.VOCODER
+/// Overtones for the bass and at the top, at the same loudness.
+pub const WARMTH: u32 = catalog.WARMTH
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = catalog.FILTER
 /// Reverb for huge, shimmering and frozen places.
@@ -74,7 +76,7 @@ pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
 pub const STEP_FX: u32 = catalog.STEP_FX
 /// Every kind, in menu order.
-pub const KINDS: [u32; 33] = catalog.EFFECTS
+pub const KINDS: [u32; 34] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -125,6 +127,7 @@ priv enum Unit {
     Clipper(Clipper)
     Worn(Worn)
     StepFx(StepFx)
+    Warmth(Warmth)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -191,6 +194,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.CLIPPER => .Clipper(new_clipper(hz))
         catalog.WORN => .Worn(new_worn(hz))
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
+        catalog.WARMTH => .Warmth(new_warmth(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -357,6 +361,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .StepFx(u) => {
             step_fx_set(mut u, i, value, snap)
             d.unit = .StepFx(move u)
+        }
+        .Warmth(u) => {
+            warmth_set(mut u, i, value, snap)
+            d.unit = .Warmth(move u)
         }
     }
     true
@@ -586,6 +594,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             step_fx_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .StepFx(move u)
         }
+        .Warmth(u) => {
+            warmth_process(mut u, mut left, mut right)
+            d.unit = .Warmth(move u)
+        }
     }
 }
 
@@ -751,6 +763,10 @@ pub fn Device.reset(mut d: Device) {
         .StepFx(u) => {
             step_fx_reset(mut u)
             d.unit = .StepFx(move u)
+        }
+        .Warmth(u) => {
+            warmth_reset(mut u)
+            d.unit = .Warmth(move u)
         }
     }
 }

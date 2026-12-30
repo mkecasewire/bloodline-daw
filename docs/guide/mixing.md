@@ -238,6 +238,7 @@ In a narrow window some of the numbers are left out.
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -396,6 +397,19 @@ The noise is the same in every export, and each track has its own.
 To stop the track like a record, turn **Stop** on. **Stop time** sets how long that takes. Turn it off and the track gets up to
 speed again, then crosses over to where the song is now. Draw **Stop** as automation to do it at the same place every time. Keep **Mix** at
 100% for this, or the plain sound plays on.
+
+## Hear a bass on small speakers
+
+Small speakers cannot play a deep bass, and an equaliser cannot turn up treble that was never recorded.
+**Bass and air** makes new overtones from what is there. The track stays as loud as it was, so compare it
+freely with the effect off.
+
+1. Add **Bass and air** and choose **Bass on small speakers** from its sounds.
+2. Turn on **Listen** to hear only what is added. Turn **Bass overtones** until the tune of the bass is clear.
+3. Turn **Listen** off again.
+
+**Octave below** puts a new tone under a kick that is thin. **Air** adds overtones above **Air above**.
+A higher **Edge** makes them sharper. **Spare S sounds** holds the air back where a voice hisses.
 
 ## Play through an amp
 

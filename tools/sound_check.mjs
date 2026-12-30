@@ -40,6 +40,10 @@ const songs = [
     effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
     lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
   }] },
+  { name: 'Bass and air', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 31, on: true, params: [80, 40, 200, 80, 3000, 60, 50, 0, 100] }],
+    lanes: [{ target: 900, param: 3, points: [{ beat: 0, value: 0 }, { beat: 1, value: 100 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
   // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
