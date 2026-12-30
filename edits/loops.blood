@@ -1,0 +1,151 @@
+/// Finds places where a held sound can repeat, and blends the end of such a loop into what comes before its beginning.
+namespace edits
+
+/// A part that can repeat. `fault` is 0 if the sound around both ends is the same, and 1 if they have nothing in common.
+@derive(Copy, Eq, Show)
+pub struct Loop { pub start: u64, pub end: u64, pub fault: f64 }
+
+/// Most loops that `find_loops` suggests.
+pub const MAX_LOOPS: u64 = 3
+
+// The search listens to a small copy with about this many frames per second, for at most so many seconds.
+priv const LISTEN_RATE: f64 = 8000.0
+priv const LISTEN_S: f64 = 12.0
+// The sound that is compared at both ends, and the shortest loop, in seconds.
+priv const AROUND_S: f64 = 0.04
+priv const SHORTEST_S: f64 = 0.1
+// Two ends that differ more than this are no loop.
+priv const MOST_FAULT: f64 = 0.4
+// What a loop of a second may be worse than a very long one.
+priv const LENGTH_WORTH: f64 = 0.01
+priv const END_PLACES: u64 = 9
+
+/// Suggests up to three loops between two frames of a recording, the best one first. None for a sound that never repeats
+/// itself, such as a drum, and for one shorter than a fifth of a second.
+pub fn find_loops(a: Recording, from: u64, to: u64) -> Vec<Loop> fails { Invalid } {
+    validate(a)?
+    if from > to || to > a.left.len() { fail .Range }
+    let rate = a.rate.to_f64()
+    let every = std.num.max(1, std.f64.round(rate / LISTEN_RATE).to_u64())
+    let last = std.num.min(to, from + (LISTEN_S * rate).to_u64())
+    let count = (last - from) / every
+    let small: Vec<f64> = Vec.with_capacity(count)
+    for i in 0..count {
+        let sum = 0.0f64
+        for k in from + i * every..from + (i + 1) * every { sum += middle(a, k) }
+        small.push(sum / every.to_f64())
+    }
+    let pace = rate / every.to_f64()
+    let half = (AROUND_S / 2.0 * pace).to_u64()
+    let shortest = (SHORTEST_S * pace).to_u64()
+    // The attack never repeats.
+    let first = std.num.max(count / 6, half)
+    if count < first + shortest + half + END_PLACES { return [] }
+    // The energy before each frame, for the level around it.
+    let power: Vec<f64> = [0.0]
+    for x in small { power.push(power[power.len() - 1] + x * x) }
+    let loudest = 0.0f64
+    for i in half..count - half { loudest = std.f64.max(loudest, power[i + half] - power[i - half]) }
+    if loudest <= 1.0e-9 { return [] }
+    let found: Vec<Loop> = []
+    let early = first + shortest
+    for n in 0..END_PLACES {
+        let end = early + (count - half - 1 - early) * (n + 1) / END_PLACES
+        let level = power[end + half] - power[end - half]
+        // Where the sound has nearly faded, everything is alike.
+        if level < loudest * 1.0e-4 { continue }
+        let best = Loop { start: 0, end, fault: std.f64.INFINITY }
+        let score = std.f64.INFINITY
+        for start in first..end - shortest {
+            let both = level + power[start + half] - power[start - half]
+            let worth = LENGTH_WORTH * pace / (end - start).to_f64()
+            // A sum that is already too large needs no end.
+            let most = (score - worth) * both
+            let sum = 0.0f64
+            let i: u64 = 0
+            while i < 2 * half && sum < most {
+                for k in i..std.num.min(i + 32, 2 * half) {
+                    let d = small[start - half + k] - small[end - half + k]
+                    sum += d * d
+                }
+                i += 32
+            }
+            if sum >= most { continue }
+            score = sum / both + worth
+            best = Loop { start, end, fault: sum / both }
+        }
+        if best.fault > MOST_FAULT { continue }
+        found.push(sharpen(a, from, last, best, every, half * every))
+    }
+    found.sort_by { x, y => merit(x, rate).cmp(merit(y, rate)) }
+    let out: Vec<Loop> = []
+    for x in found {
+        if x.fault > MOST_FAULT || out.len() == MAX_LOOPS { continue }
+        out.push(x)
+    }
+    out
+}
+
+priv fn merit(x: Loop, rate: f64) -> f64 { x.fault + LENGTH_WORTH * rate / (x.end - x.start).to_f64() }
+
+priv fn middle(a: Recording, i: u64) -> f64 {
+    if a.right.is_empty() { a.left[i].to_f64() } else { 0.5 * (a.left[i].to_f64() + a.right[i].to_f64()) }
+}
+
+// Moves the beginning of a loop found in the small copy to the frame that fits best, with both channels.
+priv fn sharpen(a: Recording, from: u64, last: u64, x: Loop, every: u64, half: u64) -> Loop {
+    let end = from + x.end * every
+    let near = from + x.start * every
+    let best = Loop { start: near, end, fault: std.f64.INFINITY }
+    for start in std.num.max(from + half, near - std.num.min(near, 2 * every))..near + 2 * every + 1 {
+        if start >= end || end + half > last { break }
+        let (sum, both) = (0.0f64, 1.0e-12f64)
+        for k in 0..2 * half {
+            let (i, j) = (start - half + k, end - half + k)
+            for side in 0..(if a.right.is_empty() { 1u8 } else { 2u8 }) {
+                let data: view Vec<f32> = if side == 0 { a.left } else { a.right }
+                let (p, q) = (data[i].to_f64(), data[j].to_f64())
+                sum += (p - q) * (p - q)
+                both += p * p + q * q
+            }
+        }
+        if sum / both < best.fault { best = Loop { start, end, fault: sum / both } }
+    }
+    best
+}
+
+/// The longest crossfade a loop has room for: `frames`, or less.
+pub fn loop_room(start: u64, end: u64, frames: u64) -> u64 { std.num.min(frames, std.num.min(start, end - std.num.min(start, end))) }
+
+/// One channel with the last `frames` before `end` blended into those before `start`, so that a jump from `end` to `start`
+/// is not heard. False, writing nothing, unless there is room for it.
+pub fn fade_loop(x: [f32], start: u64, end: u64, frames: u64, mut out: [f32]) -> bool {
+    if out.len() != x.len() || end > x.len() || start >= end || frames > loop_room(start, end, frames) { return false }
+    for i in 0..x.len() { out[i] = x[i] }
+    for i in 0..frames {
+        let part = (i + 1).to_f32() / frames.to_f32()
+        out[end - frames + i] = x[end - frames + i] * (1.0 - part) + x[start - frames + i] * part
+    }
+    true
+}
+
+/// How loud the loudest quarter of a second is, as the root of its mean square. A stereo recording counts both sides.
+pub fn loudest_part(a: Recording) -> f64 fails { Invalid } {
+    validate(a)?
+    let n = a.left.len()
+    let size = std.num.clamp((a.rate.to_f64() / 4.0).to_u64(), 1, n)
+    let sides = if a.right.is_empty() { 1.0 } else { 2.0 }
+    let (sum, most) = (0.0f64, 0.0f64)
+    for i in 0..n {
+        sum += square_at(a, i)
+        if i >= size { sum -= square_at(a, i - size) }
+        most = std.f64.max(most, sum)
+    }
+    std.f64.sqrt(most / (size.to_f64() * sides))
+}
+
+priv fn square_at(a: Recording, i: u64) -> f64 {
+    let l = a.left[i].to_f64()
+    let r = if a.right.is_empty() { 0.0 } else { a.right[i].to_f64() }
+    l * l + r * r
+}
