@@ -70,9 +70,10 @@ export function drums(audio, progress, signal) {
 /**
  * Returns { channels, rate } for each part, in order. 'hits' gives hits, tones,
  * remainder. 'centre' gives centre, sides. 'repeat' gives background, foreground.
+ * 'four' gives drums, bass, voice and the rest.
  */
 export async function separate(audio, method, progress, signal) {
-  const index = ['hits', 'centre', 'repeat'].indexOf(method)
+  const index = ['hits', 'centre', 'repeat', 'four'].indexOf(method)
   if (index < 0) throw RangeError('Unknown separation method')
   return run(3, audio, progress, signal, index)
 }
