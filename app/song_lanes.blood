@@ -70,13 +70,11 @@ pub fn Model.setting_control(m: Model, id: u32, index: u32) -> session.Control {
 
 /// The value that a lane gives a control at the playhead. `.None` without a lane.
 pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
+    if m.held_value(of) is .Some(value) { return .Some(value) }
     let .Some(l) = m.song.lane(of) else { return .None }
     let value = l.value_at(m.playhead())
     .Some(if m.song.control_range(of) is .Some(r) && r.whole { std.f64.round(value) } else { value })
 }
-
-/// Whether a lane has the say over a slider or fader.
-pub fn Model.is_led(m: Model, knob: Knob) -> bool { if m.control_of(knob) is .Some(of) { m.song.lane(of).is_some() } else { false } }
 
 /// Says why a control does not move, if a lane has the say over it.
 pub fn Model.refuse_led(mut m: Model, of: session.Control) -> bool {
@@ -97,16 +95,6 @@ pub fn Model.heard(m: Model, x: session.Device) -> session.Device {
 priv fn lane_knob(m: Model, of: session.Control) -> LaneKnob {
     if of.target == 0 { return if of.param == session.PAN { .Pan } else { .Gain } }
     if m.song.device(of.target) is .Some(x) { .Setting { kind: x.kind, index: of.param } } else { .Gain }
-}
-
-// The value that counts without a lane.
-priv fn base_value(m: Model, of: session.Control) -> f64 {
-    if of.track == 0 && of.target == 0 { return m.song.project().master_gain }
-    if m.song.device(of.target) is .Some(x) { return if of.param.to_u64() < x.params.len() { x.params[of.param.to_u64()] } else { 0.0 } }
-    let .Some(t) = m.song.track(of.track) else { return 1.0 }
-    if of.target == 0 { return if of.param == session.PAN { t.pan } else { t.gain } }
-    for x in t.sends { if x.id == of.target { return x.gain } }
-    1.0
 }
 
 // The devices of a track, the instrument first.
@@ -182,6 +170,9 @@ priv fn open_lane(mut m: Model, of: session.Control, after: Option<u64>) {
     m.autos.open = move out
     m.autos.seen = 0
 }
+
+/// Opens the lane that a move has just made, without moving the view.
+pub fn Model.add_lane(mut m: Model, of: session.Control) { open_lane(mut m, of, .None) }
 
 /// Shows the lane of a control below its track, scrolls to it and gives it the keys.
 pub fn Model.show_lane(mut m: Model, of: session.Control, mut cmds: ui.Cmds<Msg>) {
@@ -323,7 +314,7 @@ pub fn Model.sync_autos(mut m: Model) {
             if o.gone && !xs.is_empty() { o.gone = false; o.shown = true }
             o.auto.name = knob_name(m, o.of)
             o.auto.knob = lane_knob(m, o.of)
-            o.auto.base = base_value(m, o.of)
+            o.auto.base = m.song.control_value(o.of) ?? 0.0
             o.auto.colour = if m.song.track(o.of.track) is .Some(t) { t.colour } else { 9 }
             // Showing drops the selection and a drag, so changes elsewhere in the project must not.
             if !o.auto.shows(xs) { let _ = o.auto.show(xs) }
@@ -397,4 +388,31 @@ pub fn control_menu(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
         item(mut v, "lane", "Show automation lane", 170.0, false, Msg.ShowLane { of })
         if has { item(mut v, "clear", "Delete automation", 170.0, false, Msg.ClearLane { of }) }
     }
+}
+
+// Clips and their automation
+
+/// The switch beside **Automation**.
+pub fn draw_carry(mut v: ui.View<Msg>, m: Model) {
+    icon_button(mut v, "carry", "Automation moves with clips", .Carry, if m.song.carries() { .On } else { .Plain }, 26.0, 22.0, false, Msg.ToggleCarry)
+}
+
+/// Says after an edit of clips that automation stayed on the old track.
+pub fn Model.tell_left_behind(mut m: Model) {
+    if m.drag.is_none() && m.song.take_left_behind() {
+        m.notice = "Some automation stayed behind, because the other track does not have that effect or send."
+    }
+}
+
+/// Whether automation goes along with clips, for the host to keep with the person's settings. `set` is 1 for yes, 0 for no
+/// and anything else to only ask. False for an unknown handle.
+@export("app_carry")
+pub fn app_carry(handle: u64, set: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set <= 1 {
+        s.model.song.set_carries(set == 1)
+        s.model.stale = true
+    }
+    s.model.song.carries()
 }

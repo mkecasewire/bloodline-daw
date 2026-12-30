@@ -47,7 +47,14 @@ priv const SFBK: u32 = 0x6b626673
 priv const LIST: u32 = 0x5453494c
 
 /// Reads the tables of an SF2 file.
-pub fn open_sf2(bytes: [u8]) -> Result<Sf2, Error> { try open(bytes) }
+pub fn open_sf2(bytes: [u8]) -> Result<Sf2, Error> { try open(bytes, .None) }
+
+/// Reads an SF2 file from which the chunks `smpl` and `sm24` were taken out, so that a file of hundreds of megabytes
+/// need not be in memory. `frames` is how many values `smpl` held. `Samples.first` tells where a recording was.
+pub fn open_sf2_tables(bytes: [u8], frames: u64) -> Result<Sf2, Error> { try open(bytes, .Some(frames)) }
+
+/// The first frame of a recording, counted in the file's `smpl` chunk, for a file read with `open_sf2_tables`.
+pub fn Samples.first(s: Samples) -> u64 { s.at / 2 }
 
 priv fn u16_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u16_le(bytes, at).to_u64() }
 priv fn u32_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
@@ -65,7 +72,7 @@ priv fn table(t: Table, record: u64) -> Table fails { Error } {
     Table { at: t.at, count: t.count / record - 1 }
 }
 
-priv fn open(bytes: [u8]) -> Sf2 fails { Error } {
+priv fn open(bytes: [u8], outside: Option<u64>) -> Sf2 fails { Error } {
     if bytes.len() < 12 { fail (if bytes.len() < 4 || std.bytes.load_u32_le(bytes, 0) == RIFF { Error.Truncated } else { Error.NotSf2 }) }
     if std.bytes.load_u32_le(bytes, 0) != RIFF || std.bytes.load_u32_le(bytes, 8) != SFBK { fail .NotSf2 }
     // Chunks by name, as bytes. The size in the first header is often wrong, so it is not used.
@@ -93,7 +100,7 @@ priv fn open(bytes: [u8]) -> Sf2 fails { Error } {
     if version.count < 4 { fail .Damaged }
     if u16_at(bytes, version.at) == 3 { fail .Compressed }
     if u16_at(bytes, version.at) != 2 { fail .NotSf2 }
-    let sound = chunk(chunks, "smpl")?
+    let sound = if outside is .Some(frames) { Table { at: 0, count: std.num.min(frames, 4_294_967_295) * 2 } } else { chunk(chunks, "smpl")? }
     let frames = sound.count / 2
     let fine: Option<u64> = .None
     if chunks.lookup(id_of("sm24")) is .Some(f) {
