@@ -285,6 +285,9 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
     let key = "Chords of ${key_words(m.pads_key())}"
     write(mut v, key, 12.0, 13.0, 190.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     write(mut v, m.live_words(), 206.0, 14.0, CHORD_PADS_W - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
+    // Text painted after a control does not show.
+    write(mut v, "Borrowed from", 338.0, PADS_Y + CHORD_PAD_H + 12.0, 120.0, 14.0, DIM_TEXT, small)
+    write(mut v, "other keys", 338.0, PADS_Y + CHORD_PAD_H + 26.0, 120.0, 14.0, DIM_TEXT, small)
     let chords = m.pad_chords()
     for i in 0..chords.len() {
         let own = i < OWN_PADS
@@ -293,8 +296,6 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
         let top = PADS_Y + if own { 0.0 } else { CHORD_PAD_H + PAD_GAP }
         draw_chord_pad(mut v, m, i, left, top)
     }
-    write(mut v, "Borrowed from", 338.0, PADS_Y + CHORD_PAD_H + 12.0, 120.0, 14.0, DIM_TEXT, small)
-    write(mut v, "other keys", 338.0, PADS_Y + CHORD_PAD_H + 26.0, 120.0, 14.0, DIM_TEXT, small)
     draw_sound_button(mut v, m, CHORD_PADS_W)
     let pad = ui.Insets { left: 12.0, top: (PADS_Y + 2.0 * CHORD_PAD_H + PAD_GAP + 10.0).to_f32(), right: 12.0, bottom: 0.0 }
     v.col("settings", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad }) { mut v =>
