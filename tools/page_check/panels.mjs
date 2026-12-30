@@ -60,6 +60,7 @@ export const PANELS = [
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
   panel('new instrument', 'New instrument from recordings…'),
+  { name: 'sampler with a recording', open: [{ name: 'Bass', about: 'Clip at' }, 'Play as instrument', { click: 'Find loop' }], after: [undo, undo] },
   { name: 'zones', open: ['New instrument from recordings…', { recordings: ['Keys C2 soft.wav', 'Keys F#2 soft.wav', 'Keys C3 soft.wav', 'Keys C2 loud.wav', 'Keys F#2 loud.wav', 'Keys C3 loud.wav'] }, { click: 'Loop' }], after: [undo, undo] },
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('guide', 'Guide'),
