@@ -1,0 +1,151 @@
+/// Tests for the song made from a Live set. The sets are written by hand after what Live 11 saves.
+namespace app
+
+priv fn val(name: str, value: str) -> str { "<$name Value=\"$value\" />" }
+
+priv fn set_val(name: str, value: str) -> str { "<$name>${val("Manual", value)}</$name>" }
+
+priv fn curve(id: str, points: [(str, str)]) -> str {
+    let all = ""
+    for (at, x) in points { all.push("<FloatEvent Time=\"$at\" Value=\"$x\" />") }
+    "<AutomationEnvelope><EnvelopeTarget>${val("PointeeId", id)}</EnvelopeTarget><Automation><Events>$all</Events></Automation></AutomationEnvelope>"
+}
+
+// `clips` are those of a track of notes; `sends` its levels; automation for volume, pan and the first send goes to `9`, `8`, `7`.
+priv fn live_strip(tag: str, id: u32, group: i64, name: str, sends: [str], curves: str, clips: str, devices: str) -> str {
+    let levels = ""
+    for x in sends { levels.push("<TrackSendHolder><Send>${val("Manual", x)}<AutomationTarget Id=\"7\" /></Send></TrackSendHolder>") }
+    let mixer = "<Mixer><Volume>${val("Manual", "0.5")}<AutomationTarget Id=\"9\" /></Volume><Pan>${val("Manual", "0.25")}<AutomationTarget Id=\"8\" /></Pan><Sends>$levels</Sends></Mixer>"
+    let events = "<MainSequencer><ClipTimeable><ArrangerAutomation><Events>$clips</Events></ArrangerAutomation></ClipTimeable></MainSequencer>"
+    "<$tag Id=\"$id\"><Name>${val("UserName", name)}</Name>${val("Color", "15")}${val("TrackGroupId", "$group")}<AutomationEnvelopes><Envelopes>$curves</Envelopes></AutomationEnvelopes><DeviceChain>$mixer$events<DeviceChain><Devices>$devices</Devices></DeviceChain></DeviceChain></$tag>"
+}
+
+priv fn riff(start: str, end: str, loop_end: str, notes: str) -> str {
+    "<MidiClip>${val("CurrentStart", start)}${val("CurrentEnd", end)}<Loop>${val("LoopStart", "0")}${val("LoopEnd", loop_end)}${val("StartRelative", "1")}${val("LoopOn", "true")}</Loop>${val("Name", "Riff")}<Notes><KeyTracks><KeyTrack><Notes>$notes</Notes>${val("MidiKey", "64")}</KeyTrack></KeyTracks></Notes></MidiClip>"
+}
+
+priv fn event(at: str, more: str) -> str { "<MidiNoteEvent Time=\"$at\" Duration=\"0.5\" Velocity=\"127\" $more />" }
+
+priv fn set_from(tracks: str) -> ableton.Set {
+    ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks></LiveSet></Ableton>")) catch { ableton.Refused { .. } => ableton.Set {} }
+}
+
+priv fn says(lines: Vec<str>, text: str) -> bool { lines.view_of().any({ x => x.contains(text) }) }
+
+// The set as the app imports it, saved and opened again.
+priv fn imported(set: ableton.Set) -> (session.Session, LiveReport) fails { session.LoadError } {
+    let (song, report) = live_song("Song", set, [])
+    let s = session.Session.new()
+    assert s.arrange(move song)
+    let other = session.Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    assert other.project().tracks == s.project().tracks && other.project().clips.len() == s.project().clips.len()
+    (move s, move report)
+}
+
+test "nested groups, returns and sends of a Live set" {
+    let tracks = "${live_strip("GroupTrack", 1, -1, "Bus", ["0"], "", "", "")}${live_strip("GroupTrack", 2, 1, "Sub", ["0.5"], "", "", "")}${live_strip("MidiTrack", 3, 2, "Keys", ["0.0003162277571"], "", "", "<Reverb />")}${live_strip("AudioTrack", 4, -1, "Vox", ["0.25"], "", "", "<Reverb /><Delay>${set_val("On", "false")}</Delay>")}${live_strip("ReturnTrack", 5, -1, "Echo", ["1"], "", "", "")}"
+    let (s, report) = imported(set_from(tracks))?
+    let t = s.project().tracks.clone()
+    assert [x.name.clone() for x in t] == ["Bus", "Sub", "Keys", "Vox", "Echo"]
+    assert t[0].kind == session.GROUP && t[1].group == t[0].id && t[2].group == t[1].id && t[3].group == 0 && t[4].kind == session.RETURN
+    // Each has its own level, without that of the groups around it.
+    assert !t.view_of().any({ x => x.gain != 0.5 || x.pan != 0.25 || x.colour != 1 })
+    assert t[0].sends.is_empty() && t[2].sends.is_empty() && t[1].sends[0].to == t[4].id && t[3].sends[0].gain == 0.25
+    assert says(report.came, "2 tracks, 2 groups, 1 return,") && says(report.came, "2 sends")
+    assert t[2].effects.len() == 1 && t[3].effects.len() == 2 && t[3].effects[0].on && !t[3].effects[1].on
+    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send from one return")
+}
+
+test "looped note clips are written out and share their notes" {
+    let notes = "${event("0", "")}${event("1.5", "IsEnabled=\"false\"")}${event("3", "Probability=\"0.5\"")}"
+    let off = riff("40", "44", "4", event("0", "")).replace("</MidiClip>", "${val("Disabled", "true")}</MidiClip>")
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", "${riff("8", "18", "4", notes)}$off", "")))?
+    let p = s.project()
+    // It starts a beat into the loop, goes round once more and stops in the third.
+    assert [(c.start, c.offset, c.dur) for c in p.clips] == [(8.0, 1.0, 3.0), (11.0, 0.0, 4.0), (15.0, 0.0, 3.0)]
+    assert p.clips[0].sample == p.clips[2].sample && p.tracks[0].instrument is .Some(d) && d.kind == catalog.SYNTH
+    assert [n.start for n in s.placed_notes(p.clips[0])] == [10.0] && [n.start for n in s.placed_notes(p.clips[1])] == [11.0, 14.0]
+    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.changed, "1 note that Live plays only sometimes")
+    assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
+}
+
+test "automation of a Live set becomes lanes, with its jumps" {
+    let volume = curve("9", [("-63072000", "1"), ("4", "1"), ("4", "0.5"), ("8", "0")])
+    let still = curve("8", [("-63072000", "-1"), ("4", "-1")])
+    let sent = curve("7", [("0", "0.0003162277571"), ("4", "1")])
+    let (s, report) = imported(set_from("${live_strip("AudioTrack", 4, -1, "Vox", ["0"], "$volume$still$sent", "", "")}${live_strip("ReturnTrack", 5, -1, "Echo", [], volume, "", "")}"))?
+    let t = s.project().tracks.clone()
+    assert t[0].lanes.len() == 2 && t[1].lanes.len() == 1 && t[0].pan == -1.0
+    assert [(p.beat, p.value) for p in t[0].lanes[0].points] == [(0.0, 1.0), (4.0, 1.0), (4.0, 0.5), (8.0, 0.0)]
+    assert t[0].lanes[1].target == t[0].sends[0].id && t[0].lanes[1].points[0].value == 0.0
+    assert says(report.came, "3 lanes of automation") && report.left_out.is_empty() && report.changed.is_empty()
+}
+
+test "a Live set over each limit still fits in a project" {
+    let one = live_strip("AudioTrack", 4, -1, "Vox", [], "", "", "")
+    let many = ""
+    for _ in 0..250 { many.push(one) }
+    let group = live_strip("GroupTrack", 1, -1, "Bus", [], "", "", "")
+    for _ in 0..10 { many.push(group) }
+    let back = live_strip("ReturnTrack", 5, -1, "Echo", [], "", "", "")
+    let (s, report) = imported(set_from("$many$back"))?
+    assert s.project().tracks.len() == 256 && s.project().tracks[255].name == "Echo" && says(report.left_out, "first 255: 5.")
+
+    // Clips.
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", riff("0", "20000", "1.5", event("0", "")), "")))?
+    assert s.project().clips.len() == 10000 && says(report.left_out, "the project is full")
+    // Notes, as they are shown by all rounds of a loop.
+    let dense = ""
+    for i in 0..1000 { dense.push(event("${i.to_f64() / 500.0}", "")) }
+    let (s, report) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", riff("0", "1000", "2", dense), "")))?
+    assert s.project().clips.len() == 200 && says(report.left_out, "the project is full")
+    // Points.
+    let points: Vec<(str, str)> = [("$i", if i % 2 == 0 { "0" } else { "1" }) for i in 0..60000]
+    let long = live_strip("AudioTrack", 4, -1, "Vox", [], curve("9", points), "", "")
+    let (s, report) = imported(set_from("$long$long"))?
+    assert s.project().tracks[0].lanes.len() == 1 && s.project().tracks[1].lanes.is_empty() && says(report.left_out, "1 automation lane,")
+}
+
+test "odd places of note clips never stop the program" {
+    for (start, end, loop_end) in [("-5", "4", "4"), ("0", "1000000", "0.0011"), ("0", "9", "0"), ("0", "8", "0.0001"), ("999999", "1000000", "4"), ("0", "8", "1000000")] {
+        let (s, _) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", riff(start, end, loop_end, event("0", "")), "")))?
+        assert s.project().tracks.len() == 1
+    }
+}
+
+test "instruments, effects and their automation land on their tracks" {
+    let sound = "<SampleRef><FileRef>${val("Path", "D:/hat.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
+    let simpler = "<OriginalSimpler><Player><MultiSampleMap><SampleParts><MultiSamplePart>${val("RootKey", "60")}${val("SampleStart", "0")}${val("SampleEnd", "8000")}$sound</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>"
+    let delay = "<Delay><Feedback>${val("Manual", "0.5")}<AutomationTarget Id=\"70\" /></Feedback></Delay>"
+    let plugin = "<PluginDevice><PluginDesc><Vst3PluginInfo>${val("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice>"
+    let moving = curve("70", [("0", "0.1"), ("4", "0.6")])
+    let set = set_from("${live_strip("MidiTrack", 3, -1, "Hats", [], moving, riff("0", "8", "4", event("0", "")), "$simpler$delay$plugin")}${live_strip("ReturnTrack", 5, -1, "Echo", [], "", "", delay)}")
+    add_live_recordings(mut set)
+    // Its recording is asked for once, and its notes stay notes.
+    assert set.files.len() == 1 && set.sources.len() == 1
+    let s = session.Session.new()
+    let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
+    let (song, report) = live_song("Song", set, [id])
+    assert s.arrange(move song)
+    let t = s.project().tracks.clone()
+    assert s.project().clips.len() == 3 && t[0].effects.len() == 1 && t[1].effects.len() == 1 && t[1].lanes.is_empty()
+    let .Some(d) = t[0].instrument.clone() else { assert false; return }
+    assert d.kind == catalog.SAMPLER && d.samples[0] == id && d.id != t[0].effects[0].id
+    assert t[0].lanes.len() == 1 && t[0].lanes[0].target == t[0].effects[0].id && t[0].lanes[0].points.len() == 2
+    assert says(report.left_out, "The plugin Pro-Q 3, on Hats.")
+}
+
+priv fn listens(to: str) -> str {
+    "<Compressor2><SideChain><OnOff>${val("Manual", "true")}</OnOff><RoutedInput><Routable>${val("Target", "AudioIn/Track.$to/PreFxOut")}</Routable></RoutedInput></SideChain></Compressor2>"
+}
+
+test "a compressor listens to the track it names" {
+    let bass = live_strip("MidiTrack", 3, -1, "Bass", [], "", "", "${listens("4")}${listens("99")}")
+    let (s, report) = imported(set_from("$bass${live_strip("MidiTrack", 4, -1, "Kick", [], "", "", "")}"))?
+    let t = s.project().tracks.clone()
+    let heard = [d.clone() for d in t[0].effects if d.key != 0]
+    assert heard.len() == 1 && heard[0].key == t[1].id && heard[0].key_before
+    assert says(report.left_out, "The track that 1 compressor should listen to.")
+}

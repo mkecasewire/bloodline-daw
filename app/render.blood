@@ -69,7 +69,9 @@ pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
     }
 }
 
-priv fn plugged(t: session.Track) -> bool { t.effects.view_of().any({ d => d.on && d.plugin.is_some() }) }
+priv fn plugged(t: session.Track) -> bool {
+    t.instrument is .Some(d) && d.on && d.plugin.is_some() || t.effects.view_of().any({ d => d.on && d.plugin.is_some() })
+}
 
 priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.Part>) {
     if m.render.is_some() { m.notice = "Bloodline is still making the audio you asked for before."; return }

@@ -168,6 +168,7 @@ priv fn draw_empty(mut v: ui.View<Msg>) {
             button(mut v, "instrument", "Add instrument track", .Plain, 134.0, 28.0, false, Msg.AddInstrument)
             button(mut v, "demo", "Load the demo song", .Plain, 140.0, 28.0, false, Msg.Demo)
         }
+        draw_template_buttons(mut v)
     }
 }
 
