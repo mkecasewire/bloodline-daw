@@ -12,8 +12,7 @@ cmake -S companion -B out/companion                      # on Windows, with Visu
 cmake --build out/companion --config Release
 ```
 
-On a Mac this makes `Bloodline Companion.app`. It does not read files yet, so Live sets and folders of
-sounds are not found. Plugins for Intel only are listed as failed.
+On a Mac this makes `Bloodline Companion.app`. It is for the kind of processor it is built on. Plugins for Intel only are listed as failed.
 
 To build the Windows program on Linux, install `mingw-w64` and add `-DCMAKE_TOOLCHAIN_FILE=mingw.cmake` to the first command. Without
 that, Linux builds a program of its own, which only says that it is not ready yet.
@@ -39,8 +38,10 @@ Build with `-DTEST_PLUGIN=ON`, copy `Rude.vst3` into a folder `VST3` next to the
 side alone. On Linux, set `WINE=wine` and `LANG=C.UTF-8` for the first, and run it under `xvfb-run`.
 
 On a Mac, `-DTEST_PLUGIN=ON` puts `Rude.vst3` where the companion finds it, inside its bundle, so nothing has to be copied:
-`node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. The parts about files, with
-the questions for them, are left out until macOS has them. The last part opens `bloodline-companion:`, so no other copy of the companion may be registered.
+`node companion/check.mjs "out/companion/Bloodline Companion.app/Contents/MacOS/Bloodline Companion"`. It gets a made-up
+home folder and made-up drives there, so nobody's files are looked at, and it does not start while a companion is running. The last part opens `bloodline-companion:`, so no other copy of the companion may be registered.
+
+`out/companion/FilesTest`, which is built with it, breaks every rule about files on a Mac, also in a made-up folder. It takes half a minute.
 
 ## The search for Live sets
 
