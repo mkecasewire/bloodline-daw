@@ -1137,6 +1137,9 @@ filesystem or network access. `app/reaper.blood` checks the folder layout and tr
 resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
 a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
 
+"Save as REAPER project" uses `256` to save (arg 0) or stop (-1). `web/reaper-export.js` calls the `app_reaper_save_*` functions,
+renders the tracks that need it and makes the ZIP; `reaper/write.blood` writes the `.rpp` text.
+
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after

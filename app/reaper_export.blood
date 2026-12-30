@@ -402,7 +402,7 @@ pub fn draw_reaper_save(mut v: ui.View<Msg>, m: Model) {
                 export_toggle(mut v, "instruments", "Instrument tracks", s.instruments, running, 122.0, Msg.ReaperSave { msg: .Instruments })
                 export_toggle(mut v, "effects", "Tracks with effects", s.effects, running, 126.0, Msg.ReaperSave { msg: .Effects })
             }
-            line(mut v, "beside", "Those tracks sound as they do here. What they are made from is on a muted track below.", 11.0, 0, DIM_TEXT)
+            line(mut v, "beside", "What they are made from is kept on a muted track below each.", 11.0, 0, DIM_TEXT)
             line(mut v, "leaves", if leaves.is_empty() { "Everything in the song comes along." } else { "Stays behind, because REAPER has nothing like it:" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
             v.col("left", ui.Box { gap: 2.0 }) { mut v =>
                 for i in 0..shown { v.col_ix(i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "one", leaves[i], 11.0, 0, DIM_TEXT) } }

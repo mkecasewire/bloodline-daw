@@ -122,7 +122,7 @@ The rendered audio is on the track. What it is made from is on a muted track bel
 still change the notes there.
 
 The window lists what stays behind, such as effects, launcher clips and macros. The effects on groups, returns and **Main** are never
-rendered: export [every track on its own](#every-track-on-its-own) if you want them. The notes of the REAPER project have the same
+rendered: choose **Every track on its own** in the export dialog if you want them. The notes of the REAPER project have the same
 list. A missing recording is left out, and the message at the end names it.
 
 REAPER spreads a panned track differently, so a mix can sound a little louder or quieter there. Check the levels before you go on.
