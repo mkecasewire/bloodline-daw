@@ -18,6 +18,7 @@ import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
+import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
@@ -405,7 +406,7 @@ const store = await openStore((text, error) => {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song)
+}, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
 tab.song = store.song()
 const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
@@ -871,6 +872,7 @@ addEventListener('pagehide', (event) => {
   saveBeforeLeaving()
   if (store.writable()) session.close()
   if (event.persisted) return
+  store.close()
   pageClosed = true
   problems.close()
   removeEventListener('error', markTrap)

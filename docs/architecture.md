@@ -552,8 +552,19 @@ bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64           streaming FLA
 bl_flac_write(h, samples: [i32]) -> bool                           interleaved signed samples; appends finished blocks
 bl_flac_finish(h) -> bool                                          flushes final block and prepares the 42-byte header
 bl_flac_take(h, mut out: [u8]) -> u32                              bytes waiting; copies and clears only if `out` holds them
+bl_flac_take_sizes(h, mut out: [u32]) -> u32                       frame byte lengths waiting; copies and clears only if `out` holds them
 bl_flac_header(h, mut out: [u8]) -> u32                            42 once finished (0 before); writes only if `out` holds it
 bl_flac_close(h) -> bool
+bl_flac_dec_open() -> u64                                          streaming FLAC decoder; non-zero handle
+bl_flac_dec_push(h, data: [u8]) -> bool                            feeds FLAC bytes when the decoder needs more input (up to 16 MB)
+bl_flac_dec_finish(h) -> bool                                      marks end of input so trailing blocks and MD5 are checked
+bl_flac_dec_step(h) -> u32                                         0 needs more input, 1 audio ready, 2 end (MD5 verified), 3 error
+bl_flac_dec_info(h, mut out: [u32]) -> u32                         5 once STREAMINFO is read (`rate, channels, bits, frames_lo, frames_hi`)
+bl_flac_dec_take(h, mut out: [i32]) -> u32                         interleaved signed samples waiting; copies and clears if `out` holds them
+bl_flac_dec_close(h) -> bool
+bl_flac_fdec_open(header: [u8]) -> u64                             frame-indexed FLAC decoder from a 42-byte header (16 or 24 bits), 0 on failure
+bl_flac_fdec_frame_f32(h, packet: [u8], scale: u32, mut out: [f32]) -> i32   decodes one known-length frame to interleaved f32 (0 pow2, 1 asym), -1 on failure
+bl_flac_fdec_close(h) -> bool
 bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
 bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
 bl_dither_close(h) -> bool
@@ -2236,6 +2247,15 @@ open the reports carry `measured` too; the page sends `{ type: 'measure', action
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
+`web/store.js` always writes raw 32-bit float audio immediately so saving
+is never delayed. When the page is idle, `web/flac-storage.js` and `web/flac-storage-worker.js` compress exact 16-bit and
+24-bit recordings with `bl_flac_*` (recording per-frame byte lengths via `bl_flac_take_sizes`), verify them back with the
+full streaming MD5 decoder (`bl_flac_dec_*`), and replace the stored entry in one atomic transaction only when every float32
+bit matches and the FLAC data is smaller. Subsequent reads decode known-length frames directly with `bl_flac_fdec_*` (relying
+on per-frame checksums without frame-boundary scanning or redundant MD5 hashing) across a bounded pool of idle-terminated
+workers, while `web/audio.js` prefetches upcoming samples ahead of `upload()`. Older FLAC entries without `frameSizes` fall
+back to `bl_flac_dec_*`. Anything that cannot round-trip bit for bit stays raw; old raw entries remain readable and are
+converted when idle.
 
 ### Large songs
 
