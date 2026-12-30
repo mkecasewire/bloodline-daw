@@ -285,6 +285,7 @@ without new project fields or a new plan version.
 | 19 | Room | Pre-delay, length, fade-out, low cut, high cut, match level, dry, wet, response. One recording slot |
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
+| 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -614,7 +615,7 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
 sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
-The ducker takes the beat of the sound that reaches it, also when that is late.
+The ducker and the step effect take the beat of the sound that reaches them, also when that is late.
 A vowel held by the vocoder fades after a stop and is gone at the next start.
 
 ### Playing by hand

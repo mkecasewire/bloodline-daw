@@ -32,7 +32,7 @@ priv fn check_patches(kind: u32) {
 }
 
 test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
-    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 30]
     assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
     assert STRINGS == 108 && GRANULAR == 109
     assert AMP == 17 && MULTIBAND == 18
@@ -43,6 +43,7 @@ test "the new effects and keyboards extend the saved numbers without changing ea
         for p in params(kind) { assert !p.name.is_empty() && p.accepts(p.default) }
     }
     assert preset_count(AMP) == 10 && preset_count(MULTIBAND) == 8
+    assert STEP_FX == 30 && param_count(STEP_FX) == STEP_PARAMS && preset_count(STEP_FX) == 12
     assert VOCODER == 21 && takes_key(VOCODER) && preset_count(VOCODER) == 6
     assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
     assert preset_count(STRINGS) == 10 && preset_count(GRANULAR) == 8

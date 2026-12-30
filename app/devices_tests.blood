@@ -100,6 +100,8 @@ test "every setting of every effect reaches both ends" {
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
             assert std.f64.abs(travel_of(p, p.max) - 1.0) < 1e-9 && travel_of(p, p.min) == 0.0
             if p.whole { continue }
+            // The steps have lanes instead of sliders; see `step_effect_tests`.
+            if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
             if kind == catalog.EQUALISER { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
             let (x, y, w, h) = r.control(p.name)

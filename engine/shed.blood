@@ -37,6 +37,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.DELAY => 3
         catalog.GLITCH => 3
         catalog.DUCKER => 3
+        catalog.STEP_FX => 5
         catalog.BITCRUSHER => 3
         catalog.LIMITER => 2
         catalog.TRANSIENT_SHAPER => 2

@@ -114,6 +114,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.AMP => [(amp.CHARACTER, amp.CRUNCH.to_f64()), (amp.GAIN, 70.0), (amp.CABINET, 3.0)]
         catalog.MULTIBAND => [(5, -36.0), (6, 4.0), (7, 1.0), (16, 2.0)]
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
+        catalog.STEP_FX => [(catalog.STEP_MOVES.to_u64(), 3.0), (catalog.STEP_LENGTH.to_u64(), 0.0), (catalog.STEP_WAYS.to_u64(), 60.0), (catalog.STEP_LEVELS.to_u64() + 1, 80.0), (catalog.STEP_TIES.to_u64() + 1, 1.0), (catalog.STEP_MIX.to_u64(), 80.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -132,6 +133,8 @@ test "the kinds and their parameters keep their numbers" {
             dynamics.push("$b $name")
         }
     }
+    let steps: Vec<str> = []
+    for what in ["level %", "move %", "tied"] { for i in 1..=32 { steps.push("Step $i $what") } }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
         "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Key low cut Hz, Key high cut Hz, Listen to key",
@@ -154,6 +157,7 @@ test "the kinds and their parameters keep their numbers" {
         "19 Room: Pre-delay ms, Length %, Fade-out %, Low cut Hz, High cut Hz, Match level, Dry %, Wet %, Response",
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
+        "30 Step effect: Steps, Length, Swing %, Depth %, Attack %, Hold %, Release %, Moves, Range %, Mix %, Cutoff Hz, Resonance %, Echo gap, Repeats %, ${std.text.join(steps, ", ")}",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -340,7 +344,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (STEP_FX, catalog.STEP_MIX),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -490,6 +494,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.GATE => 1.0
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
+        // The top of the resonance, and ten times that if every echo adds up in step.
+        catalog.STEP_FX => 170.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -510,6 +516,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        // Echoes up to 2 seconds apart.
+        catalog.STEP_FX => 0.5 + 2.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.STEP_ECHO_REPEATS.to_u64()] / 100.0)))
         _ => 0.01
     }
 }
@@ -555,6 +563,7 @@ priv fn wander_at(kind: u32, rate: f32, seed: u64) {
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
     if kind == DELAY { assert d.set(DELAY_TIME.to_u32(), 0.05) }
     if kind == REVERB { assert d.set(REVERB_DECAY.to_u32(), 0.3) }
+    if kind == STEP_FX { assert d.set(catalog.STEP_ECHO_REPEATS, 0.0) }
     let gone = false
     for _ in 0..40 {
         let (l, r) = both(mut d, silence(rate.to_u64() / 4))
@@ -580,6 +589,7 @@ test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSE
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
+test "long random movement stays bounded: step effect" (seed: u64) { wander(STEP_FX, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {
