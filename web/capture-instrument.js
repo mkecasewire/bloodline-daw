@@ -438,9 +438,6 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
     /** Stops it. Nothing of it stays. */
     stop: () => job?.stop(),
 
-    /** Whether it records the synth on the desk now. */
-    listening: () => job?.ask.way === 'outside',
-
     /** Hears what the companion says about plugins. */
     onEvent: (event) => job?.onEvent?.(event),
   }
