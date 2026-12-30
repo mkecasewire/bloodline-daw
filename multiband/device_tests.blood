@@ -133,7 +133,7 @@ test "audio and parameter movement are independent of block size" {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn without_heap(mut d: Device, list: [Param], mut left: [f32], mut right: [f32]) {
+priv fn without_heap(mut d: Device, list: [catalog.Param], mut left: [f32], mut right: [f32]) {
     for pass in 0..3 {
         for i in 0..list.len() {
             let p = list[i]

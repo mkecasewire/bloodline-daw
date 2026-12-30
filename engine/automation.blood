@@ -194,5 +194,5 @@ priv fn automate(mut e: Engine, frames: u32) {
             aim_lane(mut e.current.strips[i].right, t.right, frames)
         }
     }
-    for m in e.current.plan.motions { automate_device(mut e, m.device.to_u64(), m.param.to_u64()) }
+    for m in e.current.plan.motions { automate_device(mut e, m.device.to_u64(), m.at - e.current.plan.devices[m.device.to_u64()].first) }
 }

@@ -6,9 +6,8 @@ priv const MOTION_WORDS: u64 = 4
 /// One setting that swings around its own value, or around that of its lane.
 @derive(Copy, Eq)
 priv struct Motion {
-    /// The row of the device, the setting and its place in `Plan.params`.
+    /// The row of the device, and the place of the setting in `Plan.params`.
     device: u32
-    param: u32
     at: u64
     slider: catalog.Slider
     /// The stored value.
@@ -32,7 +31,7 @@ priv fn read_motions(rows: [f64], device: u64, kind: u32, first: u64, mut out: V
         if !catalog.is_motion(shape.to_u32(), row[2], row[3]) { return false }
         next = param + 1
         let at = first + param
-        out.push(Motion { device: device.to_u32(), param: param.to_u32(), at, slider: x.slider(), base: params[at], shape: shape.to_u32(), beats: row[2], depth: row[3] })
+        out.push(Motion { device: device.to_u32(), at, slider: x.slider(), base: params[at], shape: shape.to_u32(), beats: row[2], depth: row[3] })
     }
     true
 }

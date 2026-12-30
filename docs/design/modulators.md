@@ -147,4 +147,5 @@ Each step adds a shape or a field and so a file version. None changes what an ea
 | An effect that is switched off | Its motions are not in the plan | test |
 | A setting that moves changes the delay of its effect | As with automation: the delay is that of the device, not of the setting | by design |
 | An effect behind one with latency | The motion leads the sound by that latency, as automation does today | known gap |
+| A sound saved under "My sounds" | It holds settings only, so the motions of a device are not saved with it yet | known gap |
 | Hundreds of motions | At most 512, see the cost above | measured |
