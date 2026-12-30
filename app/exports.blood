@@ -590,12 +590,12 @@ pub fn app_export_film(handle: u64, seconds: f64, note: [u8]) {
 /// Reports export state (0 idle, 1 running, 2 finished, 3 failed), progress 0..1, peak dBFS, loudness LUFS, bytes and note.
 @export("app_export_state")
 pub fn app_export_state(
-    handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8],
+    handle: u64, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: f64, note: [u8],
 ) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(note)? } catch { std.Malformed => return }
-    s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), bytes, text)
+    s.model.set_export_state(state, progress.to_f64(), peak_db.to_f64(), lufs.to_f64(), if bytes.is_finite() { clamp_u64(bytes) } else { 0 }, text)
 }
 
 /// Writes the reference clip id followed by each target clip id for Line up; returns the count needed.

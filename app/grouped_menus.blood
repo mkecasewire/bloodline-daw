@@ -69,6 +69,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "Import", "Import DAWproject…", "Import DAWproject…")
     (.Project, "Import", "New instrument from recordings…", "New instrument from recordings…")
     (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
+    (.Project, "Import", "Put files where recorded", "Put all files where they were recorded")
     (.Project, "Import", "What the import changed…", "What the import changed…")
     (.Project, "Finish and share", "Meters", "Meters")
     (.Project, "Finish and share", "Check the mix", "Check the mix")
@@ -125,6 +126,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Beats…", "Beats…")
     (.Clip, "Time", "Groove…", "Groove…")
     (.Clip, "Time", "Line up", "Line up")
+    (.Clip, "Time", "Put it where it was recorded", "Put clips where they were recorded")
     (.Clip, "Time", "Insert silence here", "Insert silence here")
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
@@ -259,6 +261,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
         "Keep only what plays" => if !(m.takes_track() is .Some(id) && m.shows_takes(id)) { e.why = "Show the takes of a clip first." }
         "Groove…" => if e.why.is_empty() && !m.can_groove() { e.why = "Select notes or the pieces of a loop first." }
+        "Put it where it was recorded" => if !picks_recorded(m) { e.why = "Select a clip whose file says when it was recorded first." }
         "Line up" => if picked_audio_clips(m).len() < 2 { e.why = "Select two or more audio clips first." }
         "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }

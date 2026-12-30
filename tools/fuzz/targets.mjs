@@ -384,6 +384,7 @@ const CALLS = {
     app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
     app_import_feed: ['h', 'id', 'f32', 'same'],
     app_import_tempo: ['h', 'id', 'bpm'],
+    app_import_recorded: ['h', 'id', 'time'],
     app_stretch_next: ['h', 'out64'],
     app_stretch_started: ['h', 'id', 'frames'],
     app_stretch_done: ['h', 'id', 'frames'],

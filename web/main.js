@@ -1958,6 +1958,7 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
     if (signal.aborted) return
     id = await importSample(name, sample)
     if (bpm) exports.app_import_tempo(handle, id, bpm)
+    if (sample.recorded >= 0) exports.app_import_recorded(handle, id, sample.recorded)
   }
   if (point && !exports.app_import_end(handle, id, ...point)) {
     if (!previous) exports.app_import_cancel(handle, id)
@@ -3005,7 +3006,7 @@ function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
   const pDb = Number.isFinite(peakDb) ? peakDb : -200
   const l = Number.isFinite(lufs) ? lufs : -200
   lend(exports, [new TextEncoder().encode(note)], (ptr, length) =>
-    exports.app_export_state(handle, state, progress, pDb, l, Math.min(bytes, 0xffffffff) >>> 0, ptr, length),
+    exports.app_export_state(handle, state, progress, pDb, l, bytes, ptr, length),
   )
   ui.wake()
 }
@@ -3288,7 +3289,7 @@ async function startExport(settings) {
     sendExportState(1, 0.02, -200, -200, 0, 'Preparing…')
     // The place of the video and its file, as they are now.
     const shot = settings.film ? { file: film.file(), start: settings.start_s - film.at() } : null
-    if (shot) Object.assign(settings, { format: settings.film, also: [] })
+    if (shot) Object.assign(settings, { format: settings.film, also: [], place: false })
     const plan = await finishedPlan({ silent: !!settings.stems })
     controller.signal.throwIfAborted()
     const projectRate = audio.sampleRate()

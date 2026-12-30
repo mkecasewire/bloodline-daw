@@ -7,6 +7,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hand over files that know their place in the song.** Exported WAV files carry their time, the tempo, the named parts and the ends of
+  a loop, and AIFF is a new format. Read more in [Export](export.md).
+- **Put recordings where they were recorded.** If WAV files say when they were made, one click places them all at their time.
+  [Put all files where they were recorded](app) Read more in [Files](files.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
