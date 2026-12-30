@@ -89,7 +89,7 @@ test "a fader takes over from its lane and hands back to it" {
     r.wait(20)
     r.m.cancel_drag()
     r.wait(2)
-    assert points_of(r, of) == had && !r.m.holds() && r.m.knob(.Volume { id: a }) < 1.0
+    assert points_of(r, of) == had && !r.m.is_writing() && r.m.knob(.Volume { id: a }) < 1.0
 }
 
 test "a drag of a band writes frequency and gain at once" {

@@ -63,7 +63,7 @@ pub fn Model.held_from(m: Model, of: session.Control) -> Option<f64> {
 }
 
 /// Whether any control is held.
-pub fn Model.holds(m: Model) -> bool { !m.moves.held.is_empty() }
+pub fn Model.is_writing(m: Model) -> bool { !m.moves.held.is_empty() }
 
 /// The colour of a slider: red while it is written, blue while a lane has the say.
 pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u32 {
@@ -206,7 +206,7 @@ priv fn Held.end_run(mut h: Held, m: Model) {
 // Letting go
 
 /// Writes what the hand has let go of.
-pub fn Model.let_go(mut m: Model) { if m.holds() { release_moves(mut m, true) } }
+pub fn Model.let_go(mut m: Model) { if m.is_writing() { release_moves(mut m, true) } }
 
 /// Writes everything that is held, before an undo and before **Write** goes off.
 pub fn Model.settle_moves(mut m: Model) {
