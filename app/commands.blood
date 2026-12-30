@@ -76,6 +76,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
+    all.append_move(view_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
     all.append_move(line_commands())
@@ -391,6 +392,18 @@ priv fn clip_commands() -> Vec<Command> {
     ]
 }
 
+priv fn view_commands() -> Vec<Command> {
+    let all: Vec<Command> = [
+        Command { name: "Show only some tracks, or all again", msg: .Views { msg: .Toggle } },
+        Command { name: "Show all tracks", msg: .Views { msg: .All } },
+    ]
+    for (rule, name) in VIEW_RULES { all.push(Command { name: "Show tracks: $name", msg: .Views { msg: .Choose { rule } } }) }
+    all.push(Command { name: "Keep the tracks that show as a view…", msg: .Views { msg: .Naming } })
+    all.push(Command { name: "Mixer: all tracks, or those of the arrangement", msg: .Views { msg: .Desk } })
+    for at in 0..MOST_VIEWS { all.push(Command { name: "Kept view ${at + 1}", keys: "Alt+${at + 1}", msg: .Views { msg: .Go { at } } }) }
+    all
+}
+
 priv fn track_commands(id: u32) -> Vec<Command> {
     let all: Vec<Command> = [
         Command { name: "Rename track", msg: .Edit { what: .Track { id } }, needs: .Track, track: true },
@@ -604,7 +617,7 @@ pub fn run_command(mut m: Model, name: str, move cmds: ui.Cmds<Msg>) -> (bool, u
 }
 
 // Closes the views that cover the arrangement.
-priv fn Model.show_lanes(mut m: Model) {
+pub fn Model.show_lanes(mut m: Model) {
     m.mixer = false
     if m.launch.open { m.show_launcher(false) }
 }
@@ -612,6 +625,7 @@ priv fn Model.show_lanes(mut m: Model) {
 /// Brings a track's row and strip into view.
 pub fn Model.show_track(mut m: Model, id: u32) {
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) {
+        m.unhide(id)
         let y = m.row_y(row)
         if y < 0.0 { m.top += y }
         m.reveal_row(row)

@@ -38,6 +38,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_ruler(mut v, m)
                     draw_chords(mut v, m)
+                    draw_views(mut v, m)
                     v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                         draw_lanes(mut v, m)
                         draw_take(mut v, m)
@@ -118,6 +119,7 @@ priv fn draw_reduced(mut v: ui.View<Msg>, m: Model) {
     v.row("middle", ui.Box { h: .Fill }) { mut v =>
         v.col("timeline", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             draw_ruler(mut v, m)
+            draw_views(mut v, m)
             v.stack("lanes-box", ui.Box { h: .Fill }) { mut v =>
                 draw_lanes(mut v, m)
                 if m.song.project().tracks.is_empty() {

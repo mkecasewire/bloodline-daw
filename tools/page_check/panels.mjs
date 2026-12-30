@@ -44,6 +44,7 @@ export const PANELS = [
   panel('note clip', notes, 'Show the selected clip below the tracks'),
   panel('command search', { press: 'k', modifiers: 2 }),
   toggled('automation', audio, 'Show or hide automation'),
+  { name: 'track views', open: ['Show tracks: With notes', 'Keep the tracks that show as a view…'], after: ['Show all tracks', 'Show only some tracks, or all again'] },
   toggled('mixer', 'Mixer or arrangement'),
   { name: 'narrow mixer', open: ['Mixer or arrangement', 'Narrow or wide strips in the mixer'], after: ['Narrow or wide strips in the mixer', 'Mixer or arrangement'] },
   toggled('launcher', 'Clip launcher or arrangement'),

@@ -193,6 +193,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .StepGrid { msg: asked } => m.on_step_grid(asked, mut cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
+        .Views { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_views(move asked, mut cmds); m.prune(); m.clamp_view() }
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
@@ -333,7 +334,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Paste => paste(mut m)
         .SelectAll => {
             if m.song.project().clips.is_empty() { m.notice = "There are no clips to select."; return }
-            m.picked = [c.id for c in m.song.project().clips]
+            m.picked = [c.id for c in m.song.project().clips if !m.hides(c.track)]
+            if m.picked.is_empty() { m.notice = "There are no clips on the tracks that show." }
             m.on_track = false
         }
         .MoveSelection { direction, fine } => if m.picked.is_empty() && m.on_track && direction is .Up | .Down { m.carry_track(direction is .Down) } else { move_selection(mut m, direction, fine) }
@@ -393,7 +395,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
         .Takes { msg: asked } => m.on_takes(asked)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
-        .Ripple { edit } => ripple_time(mut m, edit)
+        .Ripple { edit } => if m.range.is_some() && !m.asks_first(.Time { edit }) { ripple_time(mut m, edit) }
         .Repeat { how } => apply_repeat(mut m, how)
         .Duplicate => {
             if m.range is .Some(r) {
@@ -713,7 +715,7 @@ priv fn duplicate_track(mut m: Model, id: u32) {
 // Asks before a group takes its members along, and says which sends a return takes along.
 priv fn delete_track(mut m: Model, id: u32) {
     let all = m.along(id)
-    if all.len() > 1 { m.delete_tracks(all); return }
+    if all.len() > 1 { if !m.asks_first(.Tracks) { m.delete_tracks(all) }; return }
     let tracks = m.song.project().tracks.view_of()
     if tracks.any({ t => t.group == id }) { m.menu = .DeleteGroup { id }; return }
     let from = [t.name.clone() for t in tracks if t.sends.view_of().any({ x => x.to == id })]
@@ -890,7 +892,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     let step = if m.step() > 0.0 { m.step() } else { 0.25 }
     if fine { step /= 10.0 }
     let beats = match direction { .Left => -step, .Right => step, _ => 0.0 }
-    let rows: i64 = match direction { .Up => -1, .Down => 1, _ => 0 }
+    let rows = m.rows_beside(direction)
     let rev = m.song.revision()
     if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
         m.notice = if slides_under(m, m.picked, beats) { SLIDES } else { "There is no room to move the selection that way." }

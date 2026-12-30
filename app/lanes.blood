@@ -18,7 +18,7 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
     // Keep typing out of the memo so it need not rebuild the waveforms.
     if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
         let .Some(row) = m.song.project().tracks.find_index({ t => t.id == c.track }) else { return }
-        if rows[row].folded_by.is_some() { return }
+        if rows[row].h == 0.0 { return }
         let width = std.f64.min(m.timeline_w(), std.f64.clamp((c.end(m.bpm()) - c.start) * m.zoom, 110.0, 240.0))
         let pad = ui.Insets {
             left: std.f64.clamp(m.x_of(c.start), 0.0, m.timeline_w() - width).to_f32()
@@ -35,7 +35,7 @@ pub fn mix(h: u64, x: u64) -> u64 { ((h ^ x) ^ ((h ^ x) >> 29)).wrapping_mul(0x9
 priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     let h = mix(1, m.song.revision())
     for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
-    for row in rows { h = mix(mix(mix(h, row.y.to_bits()), row.h.to_bits()), row.lanes.to_bits()) }
+    for row in rows { h = mix(mix(mix(h, row.y.to_bits()), row.h.to_bits()), row.lanes.to_bits()); if row.folded_by is .Some(g) { h = mix(h, g) } }
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     h = mix(h, if m.level_lines { 1 } else { 0 })

@@ -536,6 +536,8 @@ const CALLS = {
     app_plugin_moved: ['h', 'id', 'id'],
     app_stand_ins: ['h', 'out8'],
     app_use_stand_ins: ['h', 'json'],
+    app_track_views: ['h', 'out8'],
+    app_use_track_views: ['h', 'json'],
     app_plugin_writes: ['h'],
     app_plugin_turned: ['h', 'id', 'id', 'channel', 'time'],
     app_render_request: ['h', 'out8'],
