@@ -1613,7 +1613,6 @@ function saveSheet(kind) {
 }
 
 async function loadDemo() {
-  await keepCurrent()
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
@@ -1622,6 +1621,7 @@ async function loadDemo() {
     const rate = audio.sampleRate()
     const loops = await synthesise(rate)
     for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
+    await keepCurrent()
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
@@ -1632,7 +1632,7 @@ async function loadDemo() {
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     for (const id of ids) exports.app_import_cancel(handle, id)
-    throw Error(`The demo song did not load: ${error.message}.`)
+    throw Error(`The demo song did not load: ${error.message.replace(/\.$/, '')}.`)
   } finally {
     status('')
   }
@@ -1848,7 +1848,6 @@ async function buildLiveSet() {
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
-  await keepCurrent()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -1882,6 +1881,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    if (!cancelled()) await keepCurrent()
     if (cancelled() || handle !== ui.handle || !lend(exports, [ids], (ptr, length) => build(handle, ptr, length))) {
       throw Error(problem)
     }
@@ -2457,6 +2457,7 @@ async function saveCurrent() {
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 
+/** Call it right before the project is replaced: people go on working while a replacement is being made. */
 async function keepCurrent(name) {
   // Demo and Live imports can still run in memory when this tab cannot save.
   if (!store.writable()) return
