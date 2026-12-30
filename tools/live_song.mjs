@@ -1,4 +1,4 @@
-// A made-up song in the form that Live 11 saves, for trying the import of a whole song: "Harbour", 17 bars with 20 tracks.
+// A made-up song in the form that Live 11 saves, for trying the import of a whole song: "Harbour", 16 bars with 21 tracks.
 //
 //   node tools/live_song.mjs folder     writes "folder/Harbour Project" with the set and its recordings
 //
@@ -90,7 +90,7 @@ function file(name) {
   return `<SampleRef><FileRef>${v('RelativePathType', 3)}${v('RelativePath', `Samples/Imported/${name}`)}${v('Path', `D:/Music/Harbour Project/Samples/Imported/${name}`)}${v('Type', 1)}${v('OriginalFileSize', sizes.get(name))}${v('OriginalCrc', 0)}</FileRef>${v('LastModDate', 0)}${v('DefaultDuration', frames)}${v('DefaultSampleRate', RATE)}</SampleRef>`
 }
 
-function clip(tag, name, [start, end], [from, to, ahead = 0], more, { looped = true, color = 14, envelopes = '' } = {}) {
+function clip(tag, name, [start, end], [from, to, ahead = 0], more, { looped = true, color = 'as its track', envelopes = '' } = {}) {
   return `<${tag} Id="${id()}" Time="${start}">${v('LomId', 0)}${v('CurrentStart', start)}${v('CurrentEnd', end)}<Loop>${v('LoopStart', from)}${v('LoopEnd', to)}${v('StartRelative', ahead)}${v('LoopOn', looped)}${v('OutMarker', to)}${v('HiddenLoopStart', from)}${v('HiddenLoopEnd', to)}</Loop>${v('Name', name)}${v('Color', color)}<Envelopes><Envelopes>${envelopes}</Envelopes></Envelopes>${v('Disabled', false)}${more}</${tag}>`
 }
 
@@ -117,7 +117,7 @@ function strip(tag, name, { number = id(), group = -1, color = 14, clips = '', s
   const sequencer = tag === 'AudioTrack' ? `<Sample>${events}</Sample>` : tag === 'MidiTrack' ? `<ClipTimeable>${events}</ClipTimeable>` : ''
   const envelopes = curves
   curves = ''
-  return `<${tag} Id="${number}">${v('LomId', 0)}<Name>${v('EffectiveName', name)}${v('UserName', name)}</Name>${v('Color', color)}<AutomationEnvelopes><Envelopes>${envelopes}</Envelopes></AutomationEnvelopes>${v('TrackGroupId', group)}<DeviceChain><AudioOutputRouting>${v('Target', `AudioOut/${out}`)}</AudioOutputRouting>${mixer}<MainSequencer>${targets}${list}${sequencer}</MainSequencer><DeviceChain><Devices>${devices}</Devices></DeviceChain></DeviceChain></${tag}>`
+  return `<${tag} Id="${number}">${v('LomId', 0)}<Name>${v('EffectiveName', name)}${v('UserName', name)}</Name>${v('Color', color)}<AutomationEnvelopes><Envelopes>${envelopes}</Envelopes></AutomationEnvelopes>${v('TrackGroupId', group)}<DeviceChain><AudioOutputRouting>${v('Target', `AudioOut/${out}`)}</AudioOutputRouting>${mixer}<MainSequencer>${targets}${list}${sequencer}</MainSequencer><DeviceChain><Devices>${devices}</Devices></DeviceChain></DeviceChain></${tag}>`.replaceAll('"as its track"', `"${color}"`)
 }
 
 /** A device whose settings are values, or a value with what `setting` takes. */

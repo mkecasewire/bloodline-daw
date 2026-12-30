@@ -96,7 +96,7 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     }
     for c in p.clips {
         if c.tempo != 0.0 && c.end(p.bpm) > beat && (beat > c.start || !p.bpm.is_steady()) {
-            return "“${c.name}” follows the tempo, so the tempo cannot change while it plays or leave its range. Switch off Follow tempo for it first."
+            return "“${c.name}” follows the tempo, so the tempo cannot slide while it plays or leave its range. Switch off Follow tempo for it first."
         }
     }
     if p.clips.view_of().any({ c => c.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }

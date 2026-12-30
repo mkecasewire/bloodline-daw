@@ -405,6 +405,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
+    cut_at_changes(s.lists, mut s.p)
     fit_crossfades(s.samples, mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)

@@ -68,11 +68,15 @@ test "a refused change says why" {
     on(mut r.m, .Time { msg: .Signature { beats: 3 } }, ui.Cmds.new())
     assert r.m.notice == ONE_TEMPO && r.m.bars().is_steady()
     assert r.m.song.delete_row(row) && r.m.song.set_clip_tempo(c.id, 120.0)
-    r.m.marker = c.start + 1.0
-    assert !r.m.song.set_tempo(r.m.marker, 90.0, false)
-    on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
-    enter(mut r, "90")
-    assert r.m.notice.contains("follows the tempo") && r.m.bpm().at(c.end(r.m.bpm())) == 120.0
+    r.m.marker = 40.0
+    assert c.end(r.m.bpm()) < 40.0 && r.m.song.set_tempo(40.0, 90.0, false)
+    on(mut r.m, .Time { msg: .Glide }, ui.Cmds.new())
+    assert r.m.notice.contains("follows the tempo") && r.m.bpm().at(20.0) == 120.0
+    // Nor can it be moved to where the tempo slides, by hand or with the keys.
+    assert r.m.song.set_tempo(44.0, 60.0, true)
+    let (x, y) = (r.m.x_of(c.start + 0.5), LANES_Y + 5.0)
+    r.drag(0, (TIMELINE_X + x, y), (TIMELINE_X + x + 41.0 * r.m.zoom, y))
+    assert r.m.notice == SLIDES && r.m.song.clip(c.id) is .Some(a) && a.start == c.start
 }
 
 test "the ruler, the grid and snapping start again at a new signature" {
