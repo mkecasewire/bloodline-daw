@@ -99,15 +99,28 @@ test "VST2 settings are per instance and only an accepted conversion is heard" {
     assert says(report.report.changed, "with the usual settings") && says(report.report.changed, "with its settings")
 }
 
-test "a name alone or two matching effects never select a VST2 replacement" {
+test "a VST2 plugin finds its VST3 version by name, unless the maker differs or two fit" {
     let m = with_companion()
-    assert m.vst.replacement(" Rude ", "bloodline", false) == RUDE_ID
-    assert m.vst.replacement("Rude", "", false).is_empty() && m.vst.replacement("Rude", "Another", false).is_empty()
-    assert m.vst.replacement("Bloodline Rude", "", false) == RUDE_ID && m.vst.replacement("Bloodline Rude", "", true).is_empty()
+    assert m.vst.replacement("", " Rude ", "bloodline", false) == RUDE_ID && m.vst.replacement("", "Rude", "", false) == RUDE_ID
+    assert m.vst.replacement("", "Rude", "Another", false).is_empty() && m.vst.replacement("", "Rude 2", "", false).is_empty()
+    assert m.vst.replacement("", "Bloodline Rude", "", false) == RUDE_ID && m.vst.replacement("", "Bloodline Rude", "", true).is_empty()
+    assert m.vst.replacement("", "Rude_x64", "Bloodline Audio", false) == RUDE_ID && m.vst.replacement("", "RUDE VST (64bit)", "", false) == RUDE_ID
+    assert m.vst.replacement("", "Rude 64", "", false) == RUDE_ID
+    assert m.vst.replacement("", "", "", false).is_empty() && m.vst.replacement("", "VST", "", false).is_empty()
     m.vst.known.push(Known { id: "AABBCCDD12345678AABBCCDD12345678", name: "Rude", vendor: "Bloodline", instrument: false })
-    assert m.vst.replacement("Rude", "Bloodline", false).is_empty()
+    assert m.vst.replacement("", "Rude", "Bloodline", false).is_empty()
     assert m.open_live("Two", std.bytes.of_str(plugin_set(old_rude()))) && m.build_live([])
     assert m.song.plugin_list() == "[]" && m.song.project().tracks[0].effects.len() == 1
+}
+
+test "a VST2 id inside a VST3 id finds the plugin under another name" {
+    let m = with_companion()
+    let id = "56535458667358736572756D00000000"
+    m.vst.known.push(Known { id: id.clone(), name: "Serum", vendor: "Xfer Records", instrument: true })
+    m.vst.known.push(Known { id: "AABBCCDD12345678AABBCCDD12345678", name: "Serum old", vendor: "Xfer Records", instrument: true })
+    assert m.vst.replacement("58667358", "Serum old", "", true) == id && m.vst.replacement("58667358", "", "", false).is_empty()
+    m.vst.known.push(Known { id: "565354586673587365727566780000FF", name: "Serum FX", vendor: "Xfer Records", instrument: true })
+    assert m.vst.replacement("58667358", "Serum", "", true) == id && m.vst.replacement("58667358", "Other", "", true).is_empty()
 }
 
 test "a plugin takes its place between imported built-in effects, also in a rack of one chain" {

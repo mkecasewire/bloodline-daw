@@ -1437,7 +1437,9 @@ damaged or beyond that is left out and reported.
 `live_devices` lists the plugins of a strip with their place, and `Builder.plugins_of` (`app/live_song.blood`) puts them there:
 
 - A VST3 effect has its class id. It stays switched on when this computer does not have it, and plays once it does.
-- A VST2 plugin becomes the one VST3 plugin of the same name and maker, or stays as a switched-off place.
+- A VST2 plugin becomes the one VST3 plugin that has its id inside its own (`565354` and the eight digits), or else the one of the
+  same name, compared without case, punctuation, the maker in front and endings such as `x64`. Two that fit, or another maker, are
+  no match: it stays as a switched-off place.
 - The first plugin instrument that is on becomes the instrument of its track. If the companion runs and does not have it, our Synth
   plays the notes instead. Other instruments, and plugins in racks whose chains run side by side, are kept switched off among the effects
   (`Plugin.instrument`).

@@ -104,7 +104,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         }
         .Resolve { device } => {
             if m.song.device(device) is .Some(d) && d.plugin is .Some(p) {
-                let id = m.vst.replacement(p.name, p.vendor, m.plays(device))
+                let id = m.vst.replacement(p.id, p.name, p.vendor, m.plays(device))
                 let _ = m.song.replace_plugin(device, id)
             }
         }
@@ -182,7 +182,7 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let frozen = m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.plays_frozen(m.bpm())
     let unsupported = p.instrument
     let unresolved = p.vst2 && p.replacement.is_empty()
-    let match_found = unresolved && !unsupported && !m.vst.replacement(p.name, p.vendor, m.plays(device)).is_empty()
+    let match_found = unresolved && !unsupported && !m.vst.replacement(p.id, p.name, p.vendor, m.plays(device)).is_empty()
     let text = if frozen { "This track is frozen with the sound of the plugin, which needs no companion. Unfreeze it to change the plugin." }
         else if p.instrument { "This instrument was in a rack or beside another one, so it stays off here. Its settings are saved." }
         else if match_found { "The VST3 version of this plugin is on this computer. Its defaults will be used. The original settings stay saved." }
