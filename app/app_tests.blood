@@ -2620,7 +2620,7 @@ test "sends turn on, move, reset and go" {
     let r = desk()
     let a = id_of(r, "A")
     let room = id_of(r, "Room")
-    assert r.controls("Off").len() == 6
+    assert r.controls("Off").len() == 8
     hit(mut r, "Off", 0.5, 0.5)
     assert r.m.send(a, room) == .Some(1.0)
     hit(mut r, "A to Room", 0.0, 0.5)

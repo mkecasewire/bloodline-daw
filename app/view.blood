@@ -281,6 +281,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
             let (row, i) = m.setting_place(id, index)
             page.child("effects").child("parts").child("editor").child("body").child("fields").child("row").index(row).child("cell").index(i).child("typing")
         }
+        .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id, field } if m.song.cell_of(id).is_some() => ui.Id.root().child("root").child("menu").child("place").child("box").child("cell").child("settings").child("tempo")

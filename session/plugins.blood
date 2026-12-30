@@ -306,7 +306,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
     let end = chain_end(s.p, track)
     let lanes: view Vec<Lane> = if track_index(s.p, track) is .Some(i) { s.p.tracks[i].lanes } else { s.p.main_lanes }
     // Members stand below their group.
-    let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001, .None => 1002 }
+    let level: u32 = match kind_of(s.p, track) { .Some(TRACK) => 0, .Some(GROUP) => 1000 - (track_index(s.p, track) ?? 0).to_u32(), .Some(_) => 1001 + returns_before(s.p, track), .None => 2000 }
     for d in chain {
         let instrument = s.track(track) is .Some(t) && t.instrument is .Some(x) && x.id == d.id
         if runs(d) && d.plugin is .Some(x) {
@@ -344,11 +344,35 @@ priv fn sources(p: Project, track: u32) -> Vec<u32> {
     if track == 0 { return [t.id for t in p.tracks] }
     if kind_of(p, track) != .Some(RETURN) { return family(p, track) }
     let all: Vec<u32> = []
-    for t in p.tracks {
-        if !t.sends.view_of().any({ x => x.to == track }) { continue }
-        for id in family(p, t.id) { if !has(all, id) { all.push(id) } }
+    let to: Vec<u32> = [track]
+    let next: u64 = 0
+    while next < to.len() {
+        for t in p.tracks {
+            if !t.sends.view_of().any({ x => x.to == to[next] }) { continue }
+            for id in family(p, t.id) { if !has(all, id) { all.push(id) } }
+            if t.kind == RETURN && !has(to, t.id) { to.push(t.id) }
+        }
+        next += 1
     }
     all
+}
+
+// How many returns a sound goes through before this one, at most.
+priv fn returns_before(p: Project, id: u32) -> u32 {
+    let most = Vec.filled(p.tracks.len(), 0u32)
+    // Each round reaches one return further, and none feeds itself.
+    let moved = true
+    while moved {
+        moved = false
+        for i in 0..p.tracks.len() {
+            if p.tracks[i].kind != RETURN { continue }
+            for x in p.tracks[i].sends {
+                let .Some(k) = track_index(p, x.to) else { continue }
+                if most[k] <= most[i] { most[k] = most[i] + 1; moved = true }
+            }
+        }
+    }
+    if track_index(p, id) is .Some(i) { most[i] } else { 0 }
 }
 
 priv fn chain_end(p: Project, track: u32) -> f64 {
@@ -416,7 +440,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
             let t = s.p.tracks[i].clone()
             if !has(from_here, t.id) { continue }
             let group = if has(from_here, t.group) { t.group } else { FIRST_RENDER }
-            let sends = [x.clone() for x in t.sends if x.to == track]
+            let sends = [x.clone() for x in t.sends if x.to == track || has(from_here, x.to)]
             alone.tracks.push(Track { group, mute: !audible[i], solo: false, sends: move sends, ..t })
         }
         alone.tracks.push(Track { lanes: move lanes, ..plain_track(track, RETURN, move effects) })

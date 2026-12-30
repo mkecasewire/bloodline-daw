@@ -392,6 +392,27 @@ test('effects that follow another track add up to the mix, and what they follow 
   assert.ok(difference([found.mixed], mix(still, 0.2, found.mixed[0].length)) > 0.01)
 })
 
+test('sends before the fader, returns into returns and track delays add up to the mix', async () => {
+  // Bass is turned down and heard only through its send before the fader. Echo goes into Hall and Plate, Hall into Plate,
+  // and Pad follows Plate, which only Bass and Ghost reach, through others.
+  const tracks = [track(1), track(2, { gain: 0 }), track(3, { kind: 1, gain: 0.8 }), track(4, { out: 2, audible: 0 }), track(5, { kind: 2, gain: 0.6 }), track(6, { kind: 2 }), track(7, { kind: 2, gain: 0.7 }), track(8, { out: 2 })]
+  const n = tracks.length
+  const plan = planOf(tracks, [clip(0, 1, 0, 2), clip(1, 3, 0, 2), clip(3, 2, 0.6, 0.6), clip(7, 2, 0.3, 1)], {
+    devices: [[0, ...follows(6)], [4, ...EFFECT.delay], [5, ...EFFECT.reverb], [6, ...EFFECT.equaliser]],
+    sends: [[1, 4 + n, 0.5], [2, 5, 0.3], [4, 5, 0.5], [4, 6 + n, 0.4], [5, 6, 0.5], [7, 4, 0.5]],
+    lanes: [[0, 1, 2, 0, -0.03], [0, 2, 2, 0, 0.01], [0, 4, 2, 0, 0.05], [0, 6, 2, 0, -0.1]],
+  })
+  const names = ['Pad', 'Bass', 'Drums', 'Muted', 'Echo', 'Hall', 'Plate', 'Snare']
+  const found = await apart(plan, names)
+  assert.deepEqual(found.uneven, [])
+  assert.ok(found.error < 1e-5, `${found.error}`)
+  // Each return has a sound of its own.
+  for (const name of ['05 Echo.wav', '06 Hall.wav', '07 Plate.wav']) {
+    const [left] = found.stems[found.names.indexOf(name)]
+    assert.ok(left.some((x) => Math.abs(x) > 0.001), name)
+  }
+})
+
 test('a group that follows one track adds up, and one that follows a group inside it is named', async () => {
   const names = ['All', 'Band', 'Pad', 'Bass', 'Kick']
   const song = (key, listen = 0) => planOf(

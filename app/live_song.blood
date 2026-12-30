@@ -45,7 +45,10 @@ priv struct Builder {
     full_clips: u64 = 0
     full_lanes: u64 = 0
     full_sends: u64 = 0
-    silent_sends: u64 = 0
+    /// Sends of returns that would feed themselves, and those that do not, by their places among the returns.
+    round_sends: u64 = 0
+    fed: Vec<(u64, u64)> = []
+    long_delays: u64 = 0
     full_devices: u64 = 0
     devices: u64 = 0
     // Settings that move by themselves, and effects that found no room for theirs.
@@ -136,23 +139,36 @@ fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, 
     for i in 0..std.num.min(s.sends.len(), returns) {
         let moves: Vec<ableton.Point> = if i < s.send_moves.len() { s.send_moves[i].clone() } else { [] }
         if s.sends[i] == 0.0 && !moves.view_of().any({ p => p.value > 0.0 }) { continue }
-        if kind == session.RETURN {
-            b.silent_sends += 1
-            continue
-        }
         if b.sends == session.MAX_SENDS {
             b.full_sends += 1
             continue
         }
+        if kind == session.RETURN && set.returns.find_index({ x => x.place == s.place }) is .Some(from) {
+            if b.reaches(i, from) { b.round_sends += 1; continue }
+            b.fed.push((from, i))
+        }
         b.sends += 1
         let id = b.new_id()
         let level = b.course(b.with_drawn(moves, s.sends[i], drawn, "send ${i + 1}"), s.sends[i], id, session.VOLUME, mut lanes)
-        sends.push(session.Send { id, to: strip_id(set.returns[i]), gain: level })
+        sends.push(session.Send { id, to: strip_id(set.returns[i]), gain: level, before: i < set.sends_before.len() && set.sends_before[i] })
     }
+    if s.delay.abs() > session.MAX_TRACK_DELAY { b.long_delays += 1 }
+    let delay = std.f64.clamp(s.delay, -session.MAX_TRACK_DELAY, session.MAX_TRACK_DELAY)
     let group = if s.group is .Some(g) { strip_id(set.groups[g]) } else { 0 }
     b.song.tracks.push(session.Track {
-        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes
+        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes, delay
     })
+}
+
+// Whether the sound of a return gets to another, by their places, through the sends that came so far.
+fn Builder.reaches(b: Builder, from: u64, to: u64) -> bool {
+    let found: Vec<u64> = [from]
+    let next: u64 = 0
+    while next < found.len() {
+        for x in b.fed { if x.0 == found[next] && !found.contains(x.1) { found.push(x.1) } }
+        next += 1
+    }
+    found.contains(to)
 }
 
 fn Builder.main(mut b: Builder, s: ableton.Strip) {
@@ -608,6 +624,9 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
     if b.cells > 0 { b.report.came.push("The Session View, as ${ableton.count(b.song.rows.len(), "row")} of the launcher with ${ableton.count(b.cells, "clip")}. Press G to see it.") }
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
+    let delayed = [t.id for t in b.song.tracks if t.delay != 0.0].len()
+    if delayed > 0 { b.report.came.push("The track delay of ${ableton.count(delayed, "track")}.") }
+    if b.long_delays > 0 { b.report.changed.push("The delay of ${ableton.count(b.long_delays, "track")}: shortened to 200 ms.") }
     if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
     let ours = b.devices - b.kept_plugins
     if ours > 0 { b.report.came.push("Instruments and effects as the closest ones here: $ours.") }
@@ -626,7 +645,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
     if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
     if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
-    if b.silent_sends > 0 { b.report.left_out.push("${ableton.count(b.silent_sends, "send")} from one return to another.") }
+    if b.round_sends > 0 { b.report.left_out.push("${ableton.count(b.round_sends, "send")} of a return that would feed itself.") }
     if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }
     if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }
     if b.full_lanes > 0 { b.report.left_out.push("${ableton.count(b.full_lanes, "automation lane")}, because the project is full.") }

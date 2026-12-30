@@ -96,6 +96,10 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
         .Send { track, to } => send_menu(mut v, m, track, to)
+        .Delay { id } => {
+            let (x, y) = track_menu_at(m, id)
+            delay_menu(mut v, m, id, x, y)
+        }
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Listen => listen_panel(mut v, m)
         .MixCheck => check_panel(mut v, m)
@@ -415,21 +419,26 @@ priv fn apply_repeat(mut m: Model, how: session.Repeat) {
     m.picked = move made
 }
 
+// Where the menus of a track open: below its name.
+priv fn track_menu_at(m: Model, id: u32) -> (f64, f64) {
+    let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
+    let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
+    if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+}
+
 priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
-    let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
     let noted = m.song.project().clips.view_of().any({ c => c.track == id && m.song.clip_notes(c.id).is_some() })
-    let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    let (x, y) = track_menu_at(m, id)
     let group = t.kind == session.GROUP
-    let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
+    let sends = m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN && track.id != id })
     let renders = render_rows(m, id)
     // How many tracks an entry acts on, where it is more than this one.
     let count = m.along(id).len()
     let all = if count > 1 { " $count tracks" } else { "" }
     let drums = t.instrument is .Some(d) && d.kind == catalog.DRUMS
-    let rows: f64 = 6.0 + if drums { 1.0 } else { 0.0 } + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
+    let rows: f64 = 7.0 + if drums { 1.0 } else { 0.0 } + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
@@ -437,6 +446,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
         shortcut_item(mut v, "Delete$all", "Delete", w, Msg.DeleteTrack { id })
         item(mut v, "automation", if m.autos_of(id).is_empty() || m.is_folded(id) { "Show automation" } else { "Hide automation" }, w, false, Msg.ToggleTrackAutos { id })
         item(mut v, "send", "Send as a file…", w, false, Msg.Tracks { msg: .Send })
+        item(mut v, "delay", "Track delay…", w, false, Msg.Open { menu: .Delay { id } })
         if t.kind == session.TRACK {
             item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })
             item(mut v, "group", "Group$all", w, false, Msg.Group { id })

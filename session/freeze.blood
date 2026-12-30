@@ -147,8 +147,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         // A group at level 0 keeps them out of the render.
         made.tracks.push(Track { gain: 0.0, ..plain_track(FIRST_RENDER, GROUP, []) })
-        for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 && x.kind != RETURN { FIRST_RENDER } else { x.group }, ..x.clone() }) }
-        for x in mut made.tracks { if x.kind == RETURN { x.gain = 0.0; x.lanes.retain { l => l.target != 0 } } }
+        for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 { FIRST_RENDER } else { x.group }, ..x.clone() }) }
     }
     write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, false, mut out)
 }
@@ -331,6 +330,14 @@ priv fn followed(p: Project, track: u32) -> Vec<u32> {
     found
 }
 
+// The delay of a track with those of the groups around it.
+priv fn whole_delay(p: Project, id: u32) -> f64 {
+    let sum: f64 = 0.0
+    let at = id
+    while track_index(p, at) is .Some(i) { sum += p.tracks[i].delay; at = p.tracks[i].group }
+    sum
+}
+
 // The tracks that a track follows, as they sound in the keys and in the order of the song. The level of a track counts only on
 // its way into a group or return among them.
 priv fn key_song(p: Project, track: u32) -> Project {
@@ -349,6 +356,10 @@ priv fn key_song(p: Project, track: u32) -> Project {
         t.effects.retain { d => d.on }
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
+        // As much later or earlier than the track itself as in the song, with the groups around both.
+        let ahead = if has(ids, t.group) { whole_delay(p, t.group) } else { whole_delay(p, track) }
+        // To a microsecond, so that equal sums are equal, and never minus zero.
+        t.delay = std.f64.round((whole_delay(p, t.id) - ahead) * 1000000.0) / 1000000.0 + 0.0
         if !has(ids, t.group) { t.group = 0 }
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
@@ -390,8 +401,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None }
+    song.video = .None
+    let text = std.json.encode(song)
+    // Songs were frozen before there were these, so where they are not used they must not count.
+    for unused in [",\"delay\":0.0", ",\"before\":false", ",\"throws\":0"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
-    std.num.max(std.hash.xxh64(std.bytes.of_str(std.json.encode(song)), 0) % 9_007_199_254_740_992, 1)
+    std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }
 
 // Has frozen tracks play live once a track they follow sounds different, and their renders again once it sounds as before.

@@ -87,7 +87,7 @@ track  (6)   id, gain, pan (-1..1), audible, kind, out                      × t
 device (6)   id, owner, role, kind, param_count, sample_count              × device_count
 param  (1)   value                                                         × param_count
 device sample (1)  sample_id, 0 for an empty slot                          × device_sample_count
-send   (4)   id, from, to, gain                                            × send_count
+send   (4)   id, from, to (+ track_count: before the fader), gain           × send_count
 ------------ only when whole > 0 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
@@ -132,6 +132,8 @@ Other speeds than 1 read between the frames of the sample, so the sound is highe
 Up to 35,328 lanes share 200,000 points in lane order: 2,048 and 100,000 of automation, the rest for wheels.
 Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
+`param` 2 is no automation but the delay of a track: one point at 0 with how many seconds later than the others it is heard,
+or earlier below 0, up to 1 either way. The header's count of lanes has them too, up to one for each track more.
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
 row in the original send order and `param` is 0 for level.
 For `what = 5`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
@@ -161,12 +163,12 @@ sorted by start. `note_count` leaves them out, but they count towards the most n
 An export leaves the cells and their notes out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
-Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
+A return goes there too, or into an earlier group. Only ordinary tracks have clips of the song. A clip on a group, a return or the
 main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
 plugins get there. While any cell plays, they give way to the live mix. For that, the devices whose place the clip takes are in
 the plan too, and a plugin among them has the kind 1000 without settings: sound leaves the engine there and comes back, see
-[Plugins while something plays live](#plugins-while-something-plays-live). Up to 1,024 post-fader sends connect tracks or
-groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
+[Plugins while something plays live](#plugins-while-something-plays-live). Up to 1,024 sends connect tracks,
+groups or returns to returns, one per pair. One before the fader is taken after the effects, and only a mute closes it. Send ids are positive and unique across tracks and sends.
 
 A motion moves one control along its slider by `depth` times its shape, around the stored value or that of the control's lane,
 in every step that reads lanes. `what`, `index` and `param` are those of a lane, and no two rows move one control. `values` are
@@ -189,7 +191,9 @@ Groups, sends and keys together may not go round in a circle (code 8).
 
 - Groups and returns are tracks. A group stands above its members in the list and may be in another group. Moving,
   copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
-- A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
+- A project holds up to 1,024 sends, one from a track, group or return to each return. `Send.before` takes one before the fader.
+  `can_send` says whether one would go round in a circle through sends, groups and keys; such an edit or file is refused.
+  `Track.delay` is in seconds, up to 0.2 either way. Deleting a return removes its sends.
 - `begin_takes(audio, keys, beat)` starts a take on any number of audio tracks, an instrument track or both. `end_takes` gets
   a sample for each audio track, in the same order, and places everything as one undo step. In between, `session` refuses
   undo, redo, tempo and loop changes, loading, replacing the project and deleting those tracks. The plan then leaves out
@@ -494,7 +498,8 @@ hold exactly those. It needs no handle, allocates, and takes seconds for a long 
 `stretch` package. For mono, `right` and `out_r` are empty.
 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
-last to first, then returns, then the main track; a track with a key waits for the track it follows. The metronome comes after the main fader, so the main volume does not
+last to first, then returns, then the main track; a track with a key waits for the track it follows. Where returns feed
+returns, each strip comes after all that reach it (`run_order`). The metronome comes after the main fader, so the main volume does not
 change it.
 Every path to a strip is delayed to match its latest input, and the metronome by the total, so effects with latency do not
 put tracks out of time.
@@ -502,6 +507,13 @@ Lanes and motions wait in the same way: volume, pan and sends move with the soun
 strip, a setting with the sound that has been through the effects before it, and the main volume with the sound that has been
 through everything (`lateness`, `Moment` in `engine/delays.blood`). Instruments take their lanes at once, because their
 notes begin on time. A level that a motion follows is not delayed. After a stop lanes stay where the song was heard last.
+
+The delay of a track is part of the same waiting: a later track gets a longer way to its outputs and returns, and for an
+earlier one all others do (`way` and `due` in `engine/delays.blood`). So it holds in exports, stems and frozen tracks too.
+A key moves with the track it is taken from. Where tracks have delays, ordinary tracks do as much of their waiting as they can
+before their effects (`wait_first`). Audio input and plugins played by hand join after it, so nobody hears themselves late.
+Notes played by hand on built-in instruments do wait, because the instrument plays the clips too. With an earlier track,
+what it plays in that time before the song begins is cut from an export.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,

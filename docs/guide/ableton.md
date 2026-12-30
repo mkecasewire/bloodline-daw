@@ -30,7 +30,8 @@ project first, so that one folder is enough.
 
 | In Live | In Bloodline |
 | --- | --- |
-| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends |
+| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends, also before the fader and from one return to another |
+| Track delay | The same, up to 200 ms. In samples it is worked out for 44.1 kHz |
 | Warped clips | Follow the tempo, also when you change it later |
 | Changes of tempo and time signature | The same, above the ruler. See below |
 | Clips that are not warped | Keep their speed |
@@ -146,6 +147,6 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
 - Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
 - Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
+- A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector, and of macros that move settings of plugins.
-- Sends from one return to another.
 - Notes and clips that are switched off.

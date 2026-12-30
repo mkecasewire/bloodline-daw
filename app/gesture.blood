@@ -619,7 +619,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Pan { id } => m.song.set_track_pan(id, value)
         .Send { track, to } => {
             let sent = m.song.set_send(track, to, value)
-            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            if !sent { m.notice = m.no_send(track, to) }
             sent
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)

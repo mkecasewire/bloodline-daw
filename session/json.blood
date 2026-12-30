@@ -221,9 +221,9 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     for i in 0..p.tracks.len() {
         let t: view Track = p.tracks[i]
         check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
-        check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid track")?
+        check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0) && within(t.delay, -MAX_TRACK_DELAY, MAX_TRACK_DELAY), "invalid track")?
         check(t.kind <= RETURN, "invalid track")?
-        check(t.kind != RETURN || (t.group == 0 && t.sends.is_empty() && !t.solo), "invalid return")?
+        check(t.kind != RETURN || (t.group == 0 && !t.solo), "invalid return")?
         if t.group != 0 {
             let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }
             check(g < i && p.tracks[g].kind == GROUP, "invalid group")?
@@ -244,6 +244,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     }
     check_effects(p.main_effects, samples, false)?
     for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    check(returns_fit(p), "a return feeds itself")?
     check(keys_fit(p), "a track follows itself")?
     check(plugin_text([], p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
