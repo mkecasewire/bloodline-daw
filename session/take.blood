@@ -8,6 +8,9 @@ struct Take {
     /// Plays by hand, and its notes are kept. 0 for none.
     keys: u32 = 0
     beat: f64 = 0.0
+    /// The beats between which the recording takes the place of what is there, and those the song goes round; see `take_between`.
+    marks: Option<(f64, f64)> = .None
+    round: Option<(f64, f64)> = .None
 }
 
 fn Take.covers(t: Take, track: u32) -> bool { track != 0 && (track == t.keys || t.audio.contains(track)) }
@@ -50,7 +53,7 @@ pub fn Session.end_takes(mut s: Session, samples: [u32], offset: f64, played: Pl
     let made: Vec<u32> = []
     s.begin()
     for i in 0..std.num.min(samples.len(), t.audio.len()) {
-        if place_take(mut s, t.audio[i], t.beat, samples[i], offset, takes) is .Some(id) { made.push(id) }
+        if place_take(mut s, t.audio[i], t.beat, samples[i], offset, takes, t.marks) is .Some(id) { made.push(id) }
     }
     if t.keys != 0 && !played.notes.is_empty() && s.track(t.keys) is .Some(track) {
         let name = track.name.clone()
@@ -78,28 +81,32 @@ priv fn close_take(mut s: Session) {
 pub fn Session.end_take(mut s: Session, sample: u32, offset: f64) -> Option<u32> {
     let .Some(t) = s.take.clone() else { return .None }
     close_take(mut s)
-    if t.audio.is_empty() { .None } else { place_take(mut s, t.audio[0], t.beat, sample, offset, .None) }
+    if t.audio.is_empty() { .None } else { place_take(mut s, t.audio[0], t.beat, sample, offset, .None, t.marks) }
 }
 
-priv fn place_take(mut s: Session, track: u32, beat: f64, sample: u32, offset: f64, takes: Option<Takes>) -> Option<u32> {
+priv fn place_take(mut s: Session, track: u32, beat: f64, sample: u32, offset: f64, takes: Option<Takes>, marks: Option<(f64, f64)>) -> Option<u32> {
     let .Some(k) = sample_index(s.samples, sample) else { return .None }
     if !s.samples[k].complete() || !offset.is_finite() { return .None }
     let start = s.p.bpm.after(beat, std.f64.max(0.0, -offset))
     let from = std.f64.max(0.0, offset)
-    let dur = s.samples[k].seconds() - from
+    let length = s.samples[k].seconds()
+    let dur = length - from
     if dur < MIN_CLIP_S || start > MAX_BEATS { return .None }
     let name = s.samples[k].name.clone()
     let before = s.p.clone()
     let id = new_id(mut s.p)
     let whole = Clip { id, track, sample, name, start, offset: from, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }
     let c = whole.clone()
-    if takes is .Some(x) && offset >= 0.0 {
+    if marks is .Some(x) {
+        c = between_clip(s.p.bpm, whole.clone(), x, beat, offset, length, takes) ?? { s.p = before; return .None }
+    } else if takes is .Some(x) && offset >= 0.0 {
         c.takes = takes
         c.offset += before_take(c)
         c.dur = x.pass
     }
     // Takes that are not all there: better one long clip than none.
-    if !takes_fit(c, s.samples[k].seconds()) { c = whole }
+    if !takes_fit(c, length) { c = whole }
     place(mut s.p, [move c])
+    if marks.is_some() { blend_edges(mut s, id) }
     if finish(mut s, move before) { .Some(id) } else { .None }
 }

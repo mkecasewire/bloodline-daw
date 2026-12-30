@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Repair one line of a recording.** Turn on **Only the selection** in the Recording panel and select the bad line. The song starts
+  up to four bars earlier, and only that part is recorded again. With the loop on, each round is a take. It works for notes too.
+  [Record only the selection, or everything](app) Read more in [Record notes and sound](recording.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).

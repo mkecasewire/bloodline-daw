@@ -659,9 +659,9 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && !s.marked() && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
     let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
-    write_plan(with_layer_cells(p, lists), s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
+    write_plan(with_layer_cells(open_between(s, p), lists), s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 
 // With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
@@ -673,7 +673,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let clips: u64 = 0
     if whole {
         for c in p.clips {
-            if !take.covers(c.track) && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
+            if !take.silences(c.track) && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
         }
         for r in renders { if r.is_some() { clips += 1 } }
         if main.is_some() { clips += 1 }
@@ -736,7 +736,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         let at = 0.0f64
         for i in 0..p.clips.len() {
             let c: view Clip = p.clips[i]
-            if take.covers(c.track) || list_index(lists, c.sample).is_some() || renders[track_index(p, c.track) ?? 0].is_some() { continue }
+            if take.silences(c.track) || list_index(lists, c.sample).is_some() || renders[track_index(p, c.track) ?? 0].is_some() { continue }
             if !c.line.is_empty() {
                 let pace = c.speed(p.bpm)
                 let begin = beats_to_seconds(c.start, p.bpm)
@@ -785,7 +785,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     if !lined { blended = heard_clips(samples, p) }
     for i in 0..p.clips.len() {
         let c: view Clip = p.clips[i]
-        if take.covers(c.track) || list_index(lists, c.sample).is_some() { continue }
+        if take.silences(c.track) || list_index(lists, c.sample).is_some() { continue }
         let track = track_index(p, c.track) ?? 0
         if renders[track].is_some() { continue }
         let (sample, offset, speed) = source_of(samples, stretches, c, p.bpm)

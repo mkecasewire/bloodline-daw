@@ -202,16 +202,17 @@ priv fn Held.track_playhead(mut h: Held, m: Model) {
     let p = m.song.project()
     let at = m.position()
     let went = (m.clock.now - h.seen).to_f64() / 1000000000.0
-    let from = session.beats_to_seconds(p.loop_start, p.bpm)
-    let to = session.beats_to_seconds(p.loop_end, p.bpm)
+    let (first, turn) = m.song.goes_round()
+    let from = session.beats_to_seconds(first, p.bpm)
+    let to = session.beats_to_seconds(turn, p.bpm)
     let last = h.at
     h.seen = m.clock.now
     h.at = at
     if std.f64.abs(at - last - went) > SEEK_S {
         let round = p.loop_on && last <= to && at >= from && at < last && std.f64.abs(to - last + at - from - went) <= SEEK_S
-        if round { h.add(m, p.loop_end) }
+        if round { h.add(m, turn) }
         h.end_run(m)
-        h.raw.push(session.Point { beat: if round { p.loop_start } else { m.playhead() }, value: h.value })
+        h.raw.push(session.Point { beat: if round { first } else { m.playhead() }, value: h.value })
         if !round { return }
     }
     h.add(m, m.playhead())

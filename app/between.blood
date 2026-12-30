@@ -1,0 +1,130 @@
+/// Recording only the selection: the song starts a few bars earlier, and the take replaces what lies between two marks.
+namespace app;
+
+/// Tell the host where the two marks are, in seconds, before a take between them.
+priv const TAKE_FROM: u32 = 246
+priv const TAKE_TO: u32 = 247
+/// The longest lead-in, in bars.
+priv const MOST_LEAD: u32 = 4
+
+/// The choice to record only between two marks. None of it is saved.
+pub struct Between {
+    pub on: bool = false
+    /// How many bars the song plays before the first mark.
+    pub lead: u32 = 1
+    /// The last selection, in beats. It stays for the next take when that is over.
+    pub marks: Option<(f64, f64)> = .None
+}
+
+@derive(Copy)
+pub enum BetweenMsg {
+    Toggle
+    Lead { bars: u32 }
+}
+
+/// What a take between marks needs: the marks, where the song starts and turns round, and the count-in in beats, for a
+/// lead-in that begins before the song does.
+@derive(Copy)
+struct Lead { marks: (f64, f64), from: f64, turn: f64, count: f64 }
+
+/// Turns recording only the selection on or off, or sets the lead-in.
+pub fn Model.on_between(mut m: Model, msg: BetweenMsg) {
+    match msg {
+        .Lead { bars } => m.rec.between.lead = std.num.clamp(bars, 1, MOST_LEAD)
+        .Toggle => {
+            m.rec.between.on = !m.rec.between.on
+            if !m.rec.between.on { return }
+            m.hold_marks()
+            if m.rec.between.marks.is_none() { m.notice = "Now drag across the lanes to select the part to record again." }
+        }
+    }
+}
+
+/// Keeps the selection as the marks of the next take.
+pub fn Model.hold_marks(mut m: Model) {
+    if !m.rec.between.on || m.taking() { return }
+    let next = if m.range is .Some(r) { Option.Some((r.from, r.to)) } else if m.rec.between.marks.is_none() { m.picked_span() } else { m.rec.between.marks }
+    if next != m.rec.between.marks { m.rec.between.marks = next; m.stale = true }
+}
+
+// From the start of the first selected clip to the end of the last one.
+priv fn Model.picked_span(m: Model) -> Option<(f64, f64)> {
+    let out: Option<(f64, f64)> = .None
+    for id in m.picked {
+        let .Some(c) = m.song.clip(id) else { continue }
+        let end = c.end(m.bpm())
+        out = .Some(if out is .Some((a, b)) { (std.f64.min(a, c.start), std.f64.max(b, end)) } else { (c.start, end) })
+    }
+    out
+}
+
+/// How the next take between marks goes. If it cannot be, it says why.
+fn Model.lead_in(mut m: Model) -> Option<Lead> {
+    m.hold_marks()
+    let .Some((a, b)) = m.rec.between.marks else { m.notice = "Drag across the lanes to select the part to record, then press Record."; return .None }
+    if !(b - a >= session.MIN_LOOP) || b > session.MAX_BEATS { m.notice = "The selection is too short to record. Select at least a sixteenth."; return .None }
+    let bars = m.bars()
+    // Whole bars, so that a loop keeps the beat.
+    let first = std.f64.floor(bars.bars(a) + 0.000001) - m.rec.between.lead.to_f64()
+    let turn = std.f64.min(session.MAX_BEATS, std.f64.max(b, bars.beat_of(std.f64.ceil(bars.bars(b) - 0.000001))))
+    .Some(Lead { marks: (a, b), from: bars.beat_of(std.f64.max(0.0, first)), turn, count: std.f64.max(0.0, -first) * bars.at(0.0) })
+}
+
+/// Tells the host about the marks of the take that begins.
+fn Model.ask_marks(mut m: Model) {
+    let .Some((a, b)) = m.song.between() else { return }
+    m.ask(TAKE_FROM, session.beats_to_seconds(a, m.bpm()))
+    m.ask(TAKE_TO, session.beats_to_seconds(b, m.bpm()))
+}
+
+/// Where the take under way records, in beats: from its start or the first mark to the second mark, if it has one.
+fn Model.take_span(m: Model) -> (f64, f64) { m.song.between() ?? (m.rec.from, std.f64.INFINITY) }
+
+/// What the status bar says while the song plays before or after the marks.
+fn Model.between_text(m: Model, name: str) -> Option<str> {
+    let (a, b) = m.song.between() ?? return .None
+    let here = m.playhead()
+    let end = "Press Space or Stop to end."
+    if here < a { return .Some("Lead-in. $name records from ${session.position_text(a, m.bars())} to ${session.position_text(b, m.bars())}. $end") }
+    if here >= b { return .Some(if m.rec.loops { "The next take follows. $end" } else { "The part is recorded. $end" }) }
+    .None
+}
+
+/// Where the next take will be.
+fn Model.ready_text(m: Model) -> str {
+    let at = session.position_text(m.marker, m.bars())
+    if !m.rec.between.on { return "Ready to record at $at" }
+    let (a, b) = m.rec.between.marks ?? return "Select the part to record on the lanes"
+    "Ready to record from ${session.position_text(a, m.bars())} to ${session.position_text(b, m.bars())}"
+}
+
+/// Draws the length of the lead-in in the place of the count-in.
+fn draw_lead(mut v: ui.View<Msg>, m: Model) {
+    v.stack("label", ui.Box { w: px(60.0), h: px(24.0) }) { mut v => write(mut v, "Lead-in", 0.0, 5.0, 60.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+    group(mut v, "bars") { mut v =>
+        for bars in 1..MOST_LEAD + 1 {
+            let on = m.rec.between.lead == bars
+            let label = if bars == 1 { "1 bar" } else { "$bars bars" }
+            button(mut v, label, label, if on { .On } else { .Plain }, 52.0, 22.0, true, Msg.Between { msg: .Lead { bars } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    }
+}
+
+/// Draws the button that turns it on or off.
+fn draw_between(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let on = m.rec.between.on
+    button(mut v, "between", "Only the selection", if on { .On } else { .Plain }, w, 28.0, false, Msg.Between { msg: .Toggle })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Plays from a little earlier and replaces only what lies in the selection")
+}
+
+/// Draws the two marks in the ruler while only the selection is recorded.
+fn draw_marks(mut v: ui.View<Msg>, m: Model) {
+    if !m.rec.between.on { return }
+    let .Some((a, b)) = if m.song.between() is .Some(x) { Option.Some(x) } else { m.rec.between.marks } else { return }
+    let from = std.f64.floor(m.x_of(a))
+    let to = std.f64.floor(m.x_of(b))
+    block(mut v, from, RULER_H - 4.0, to - from, 3.0, rgb(RED))
+    block(mut v, from, 14.0, 2.0, RULER_H - 15.0, rgb(RED))
+    block(mut v, to - 2.0, 14.0, 2.0, RULER_H - 15.0, rgb(RED))
+}

@@ -290,8 +290,9 @@ pub fn app_song_place(handle: u64, second: f64, mut out: [f64]) -> u32 {
     let p = s.model.song.project()
     let beat = session.seconds_to_beats(second, p.bpm)
     let words: Vec<f64> = [beat, p.bpm.at(beat)]
-    if p.loop_on && p.loop_end > p.loop_start {
-        for x in [p.loop_start, p.loop_end, session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm)] { words.push(x) }
+    let (from, to) = s.model.song.goes_round()
+    if p.loop_on && to > from {
+        for x in [from, to, session.beats_to_seconds(from, p.bpm), session.beats_to_seconds(to, p.bpm)] { words.push(x) }
     }
     if out.len >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
     words.len().to_u32()

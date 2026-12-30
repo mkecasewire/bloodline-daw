@@ -405,7 +405,9 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let (from, after) = plugin_before(chain, at)
     let own = [d.id for d in chain]
     let renders = [r for r in s.renders if !has(own, r.device)]
-    chain_input(s, s.p, track, [d.clone() for d in chain[from..at]], after, renders, 0.0, mut out)
+    let effects = [d.clone() for d in chain[from..at]]
+    if s.marked() { return chain_input(s, open_between(s, s.p.clone()), track, effects, after, renders, 0.0, mut out) }
+    chain_input(s, s.p, track, effects, after, renders, 0.0, mut out)
 }
 
 /// Writes the plan of the track that a plugin listens to, at full level and as if no track were soloed. If that has plugins, the
@@ -414,7 +416,7 @@ pub fn Session.plugin_key_input(s: Session, device: u32, mut out: [f64]) -> u64 
     let .Some(d) = s.device(device) else { return 0 }
     let .Some(row) = track_index(s.p, d.key) else { return 0 }
     if !runs(d) { return 0 }
-    let song = s.p.clone()
+    let song = open_between(s, s.p.clone())
     for t in mut song.tracks { t.solo = false }
     let renders = [r for r in s.renders if r.cell == 0]
     let t: view Track = s.p.tracks[row]

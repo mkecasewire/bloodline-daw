@@ -28,33 +28,34 @@ priv fn keep_tail(mut c: Clip, beat: f64, bpm: Tempo) {
 // Puts clips into the project, clearing the space under each one. `placed` must not be in the project.
 priv fn place(mut p: Project, move placed: Vec<Clip>) {
     let bpm = p.bpm.clone()
-    for w in placed {
-        let from = w.start
-        let to = w.end(bpm)
-        let tails: Vec<Clip> = []
-        for c in mut p.clips {
-            let end = c.end(bpm)
-            if c.track != w.track || end <= from + TOUCH || c.start >= to - TOUCH { continue }
-            let head = c.inside(from, bpm) >= MIN_CLIP_S
-            let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
-            if head && tail {
-                let t = c.clone()
-                keep_tail(mut t, to, bpm)
-                tails.push(move t)
-            }
-            if head {
-                keep_head(mut c, from, bpm)
-            } else if tail {
-                keep_tail(mut c, to, bpm)
-            } else {
-                c.dur = 0.0
-            }
-        }
-        p.clips.retain { c => c.dur > 0.0 }
-        for t in mut tails { t.id = new_id(mut p) }
-        p.clips.append_move(move tails)
-    }
+    for w in placed { clear_beats(mut p, bpm, w.track, w.start, w.end(bpm)) }
     p.clips.append_move(move placed)
+}
+
+// Makes room between two beats of a track.
+priv fn clear_beats(mut p: Project, bpm: Tempo, track: u32, from: f64, to: f64) {
+    let tails: Vec<Clip> = []
+    for c in mut p.clips {
+        let end = c.end(bpm)
+        if c.track != track || end <= from + TOUCH || c.start >= to - TOUCH { continue }
+        let head = c.inside(from, bpm) >= MIN_CLIP_S
+        let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
+        if head && tail {
+            let t = c.clone()
+            keep_tail(mut t, to, bpm)
+            tails.push(move t)
+        }
+        if head {
+            keep_head(mut c, from, bpm)
+        } else if tail {
+            keep_tail(mut c, to, bpm)
+        } else {
+            c.dur = 0.0
+        }
+    }
+    p.clips.retain { c => c.dur > 0.0 }
+    for t in mut tails { t.id = new_id(mut p) }
+    p.clips.append_move(move tails)
 }
 
 priv fn picked(p: Project, ids: [u32]) -> Vec<Clip> { [c.clone() for c in p.clips if has(ids, c.id)] }
