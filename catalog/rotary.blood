@@ -1,0 +1,67 @@
+/// Rotating speaker controls and factory sounds in saved order.
+namespace catalog
+
+/// Rotor speed selector: 0 = Slow, 1 = Fast, 2 = Stop.
+pub const ROTARY_SPEED: u32 = 0
+/// Dry/wet blend of the rotating speaker.
+pub const ROTARY_MIX: u32 = 1
+/// Tube preamp saturation before the crossover.
+pub const ROTARY_DRIVE: u32 = 2
+/// Level balance between the horn and the drum.
+pub const ROTARY_BALANCE: u32 = 3
+/// Stereo angle between the pair of microphones.
+pub const ROTARY_MIC_ANGLE: u32 = 4
+/// Distance of the microphones from the cabinet.
+pub const ROTARY_MIC_DIST: u32 = 5
+/// Horn speed in the slow setting.
+pub const ROTARY_HORN_SLOW: u32 = 6
+/// Horn speed in the fast setting.
+pub const ROTARY_HORN_FAST: u32 = 7
+/// Drum speed in the slow setting.
+pub const ROTARY_DRUM_SLOW: u32 = 8
+/// Drum speed in the fast setting.
+pub const ROTARY_DRUM_FAST: u32 = 9
+/// Acceleration and deceleration time of the horn.
+pub const ROTARY_HORN_TIME: u32 = 10
+/// Acceleration and deceleration time of the drum.
+pub const ROTARY_DRUM_TIME: u32 = 11
+/// Number of parameters.
+pub const ROTARY_PARAMS: u32 = 12
+/// The speed modes by number.
+pub const ROTARY_SPEEDS: [str; 3] = ["Slow", "Fast", "Stop"]
+
+/// One rotating speaker setting in saved order.
+pub fn rotary_param(index: u32) -> Option<Param> {
+    match index {
+        ROTARY_SPEED => .Some(choice("Speed", 2.0, 0.0))
+        ROTARY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        ROTARY_DRIVE => .Some(knob("Drive", "%", 0.0, 100.0, 15.0))
+        ROTARY_BALANCE => .Some(knob("Balance", "%", -100.0, 100.0, 0.0))
+        ROTARY_MIC_ANGLE => .Some(knob("Mic angle", "°", 0.0, 180.0, 120.0))
+        ROTARY_MIC_DIST => .Some(knob("Mic distance", "%", 0.0, 100.0, 35.0))
+        ROTARY_HORN_SLOW => .Some(knob("Horn slow", "Hz", 0.1, 2.5, 0.8))
+        ROTARY_HORN_FAST => .Some(knob("Horn fast", "Hz", 3.0, 10.0, 6.7))
+        ROTARY_DRUM_SLOW => .Some(knob("Drum slow", "Hz", 0.1, 2.5, 0.65))
+        ROTARY_DRUM_FAST => .Some(knob("Drum fast", "Hz", 2.5, 9.0, 5.7))
+        ROTARY_HORN_TIME => .Some(knob("Horn time", "s", 0.1, 6.0, 1.0))
+        ROTARY_DRUM_TIME => .Some(knob("Drum time", "s", 0.1, 8.0, 2.8))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct RotarySound {
+    pub name: str
+    pub values: [f64; 12]
+}
+
+/// Six factory presets for the rotating speaker.
+pub const ROTARY_SOUNDS: [RotarySound; 6] = [
+    //                                    speed, mix, drive, balance, angle, dist, h_slow, h_fast, d_slow, d_fast, h_time, d_time
+    RotarySound { name: "Slow warmth", values: [0.0, 100.0, 15.0, 0.0, 120.0, 35.0, 0.8, 6.7, 0.65, 5.7, 1.0, 2.8] }
+    RotarySound { name: "Fast swirl", values: [1.0, 100.0, 25.0, 10.0, 150.0, 30.0, 0.85, 6.9, 0.7, 5.9, 0.9, 2.5] }
+    RotarySound { name: "Guitar shimmer", values: [0.0, 60.0, 10.0, 20.0, 110.0, 40.0, 0.7, 6.2, 0.55, 5.2, 1.2, 3.0] }
+    RotarySound { name: "Gritty overdrive", values: [1.0, 90.0, 65.0, 15.0, 135.0, 25.0, 0.85, 6.8, 0.65, 5.6, 0.8, 2.2] }
+    RotarySound { name: "Stopped cabinet", values: [2.0, 100.0, 30.0, -10.0, 90.0, 45.0, 0.8, 6.7, 0.65, 5.7, 1.0, 2.8] }
+    RotarySound { name: "Wide ambient", values: [0.0, 80.0, 5.0, 0.0, 180.0, 85.0, 0.45, 5.2, 0.35, 4.5, 2.5, 4.5] }
+]

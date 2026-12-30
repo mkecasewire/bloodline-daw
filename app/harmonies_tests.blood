@@ -1,0 +1,128 @@
+/// Tests for "Add backing voices…", with the test in the place of the host.
+namespace app
+
+// The clip of A at beat 8, two seconds, with the panel open.
+priv fn harmony_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    r.m.picked = [id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Add backing voices…")
+    assert r.m.menu is .Harmonies && asked(mut r) == "241:0"
+    (r, id)
+}
+
+// Answers with a recording for each voice.
+priv fn voices_made(mut r: Rig, id: u32) -> Vec<u32> {
+    let made = [sample(mut r.m, "Voice $i", 2.0) for i in 0..r.m.harmony.parts.len()]
+    assert take_voices(mut r.m, id, 1.0, made)
+    r.redraw()
+    made
+}
+
+test "kept voices are tracks in a group below the melody, in one undo step" {
+    let (r, id) = harmony_rig()
+    let made = voices_made(mut r, id)
+    let before = r.m.song.save()
+    let .Some(old) = r.m.song.clip(id) else { return assert false }
+    let was = old.to_owned()
+    r.press_button("Keep the voices")
+    let all = r.m.song.project().tracks
+    assert r.m.menu is .None && names(r) == "A Backing voices Third above Sixth below B"
+    assert all[1].kind == session.GROUP && all[1].gain == 0.6 && all[2].group == all[1].id && all[3].group == all[1].id
+    assert all[2].pan == -0.6 && all[3].pan == 0.6
+    assert r.m.picked.len() == 2 && r.m.song.clip(id) == .Some(was)
+    for i in 0u64..2 {
+        let .Some(c) = r.m.song.clip(r.m.picked[i]) else { return assert false }
+        assert c.sample == made[i] && c.start == 8.0 && c.offset == 0.0 && c.dur == was.dur && c.track == all[i + 2].id
+        assert c.gain == was.gain && c.fade_in == was.fade_in && c.fade_out == was.fade_out
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a clip that follows the tempo and plays higher has voices that do the same" {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if c.start == 8.0][0]
+    assert r.m.song.set_clip_tempo(id, 100.0) && r.m.song.set_clip_pitch(id, 2.0)
+    r.m.picked = [id]
+    r.m.on_harmony(.Open)
+    let text = harmony_request(r.m)
+    // 120 beats a minute: 1.2 seconds of the clip pass in each second of the song.
+    assert text.contains("\"higher\":2.0") && text.contains("\"times\":[4.0,0.0,")
+    let _ = voices_made(mut r, id)
+    let .Some(old) = r.m.song.clip(id) else { return assert false }
+    let end = old.end(r.m.bpm())
+    r.press_button("Keep the voices")
+    for x in r.m.picked {
+        let .Some(c) = r.m.song.clip(x) else { return assert false }
+        assert c.tempo == 100.0 && c.pitch == 2.0 && (c.end(r.m.bpm()) - end).abs() < 0.000001
+    }
+}
+
+test "listening plays the voices in the song and leaves nothing behind" {
+    let (r, id) = harmony_rig()
+    let _ = voices_made(mut r, id)
+    let before = r.m.song.save()
+    r.press_button("Listen in the song")
+    assert asked(mut r) == "1:4" && names(r) == "A Backing voices Third above Sixth below B"
+    assert r.m.song.project().loop_on && r.m.song.project().loop_start == 8.0 && r.m.song.project().loop_end == 12.0
+    // A page that closes now keeps the song without them.
+    assert r.m.saved() == before
+    // The level is heard at once; another part has to be sung first.
+    press_on(mut r, "Level up", 0)
+    assert r.m.song.project().tracks[1].gain == 0.7 && asked(mut r) == ""
+    press_on(mut r, "Voice 1 up", 0)
+    assert asked(mut r) == "241:0" && names(r) == "A B" && r.m.clock.playing
+    let _ = voices_made(mut r, id)
+    assert names(r) == "A Backing voices Fifth above Sixth below B"
+    r.press_button("Stop listening")
+    assert names(r) == "A B" && !r.m.clock.playing && r.m.menu is .Harmonies && !r.m.song.in_gesture()
+    r.press_button("Listen in the song")
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    assert r.m.menu is .None && names(r) == "A B" && !r.m.song.in_gesture()
+}
+
+test "recordings that are not kept go away, and late ones are refused" {
+    let (r, id) = harmony_rig()
+    let count = r.m.song.samples().len()
+    let _ = voices_made(mut r, id)
+    assert r.m.song.samples().len() == count + 2
+    r.press_button("Follow the chords")
+    assert r.m.song.samples().len() == count && harmony_request(r.m).contains("\"chords\":true")
+    let _ = voices_made(mut r, id)
+    let _ = asked(mut r)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.samples().len() == count && asked(mut r) == "242:0" && harmony_request(r.m) == ""
+    let late = [sample(mut r.m, "Late", 2.0), sample(mut r.m, "Later", 2.0)]
+    assert !take_voices(mut r.m, id, 1.0, late)
+}
+
+test "the panel begins with the key of the song and asks for what was chosen" {
+    let r = Rig.new()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 9, scale: 1 }))
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.m.on_harmony(.Open)
+    r.redraw()
+    // A minor, as steps above its root.
+    assert harmony_request(r.m).contains("\"root\":9,\"scale\":1453,\"higher\":0.0,\"steps\":[2,-5],") && r.m.harmony.from == "This is the key of the song."
+    r.press_button("Add a voice")
+    r.press_button("Add a voice")
+    assert r.m.harmony.parts.len() == 4 && r.controls("Add a voice").is_empty()
+    r.press_button("Remove voice 1")
+    press_on(mut r, "Key up", 0)
+    assert harmony_request(r.m).contains("\"root\":10,") && harmony_request(r.m).contains("\"steps\":[-5,4,7],")
+}
+
+test "a clip without a single voice says so and can be tried again" {
+    let (r, id) = harmony_rig()
+    assert take_voices(mut r.m, id, 0.5, []) && !take_voices(mut r.m, id + 1, 0.6, []) && !take_voices(mut r.m, id, std.f64.NAN, [])
+    assert !take_voices(mut r.m, id, 1.0, [1]) && !take_voices(mut r.m, id, 1.0, [900, 901])
+    assert take_voices(mut r.m, id, -2.0, [])
+    r.redraw()
+    r.press_button("Keep the voices")
+    assert r.m.menu is .Harmonies && names(r) == "A B"
+    r.press_button("Retry")
+    assert asked(mut r) == "241:0" && r.m.harmony.state is .Working
+}
