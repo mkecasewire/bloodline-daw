@@ -10,6 +10,7 @@ import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
+import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -53,6 +54,7 @@ import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
+import { pieceName, zipFiles } from './export-zip.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs } from './wav.js'
 
 const EFFECT = {
@@ -145,6 +147,7 @@ const EFFECT = {
   stopCheck: 131,
   guide: 136,
   news: 206,
+  exportPicture: 226,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -203,6 +206,7 @@ const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
 const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline,.bloodtracks' })
+const picturePicker = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' })
 const midiPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.mid,.midi', multiple: true })
 
 let ui = null
@@ -1041,6 +1045,8 @@ function perform(effect, argument) {
       const settings = JSON.parse(new TextDecoder().decode(raw))
       return startExport(settings)
     }
+    case EFFECT.exportPicture:
+      return argument ? setExportPicture(null) : picturePicker.click()
     case EFFECT.cancelExport:
       return cancelExport()
     case EFFECT.demo: {
@@ -2509,6 +2515,14 @@ function sendExportState(state, progress, peakDb, lufs, bytes, note = '') {
   ui.wake()
 }
 
+/** The picture that exports carry: { data, width, height }, or null. */
+let exportPicture = null
+function setExportPicture(picture, name = '') {
+  exportPicture = picture
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_export_picture(ui.handle, ptr, length))
+  ui.wake()
+}
+
 function cancelExport() {
   if (!activeExport) {
     sendExportState(0, 0, -200, -200, 0, 'Export stopped.')
@@ -2797,10 +2811,10 @@ async function startExport(settings) {
       controller.signal.addEventListener('abort', stop, { once: true })
       worker.onmessage = ({ data }) => {
         if (data.type === 'progress') {
-          sendExportState(1, data.value, -200, -200, 0, data.stage || 'Exporting…')
+          sendExportState(1, data.value * 0.95, -200, -200, 0, data.stage || 'Exporting…')
         } else if (data.type === 'need') {
           copy(data.id).then((sample) => worker.postMessage({ type: 'sample', id: data.id, sample }, buffers(sample)), reject)
-        } else if (data.type === 'done' || data.type === 'encode-main' || data.type === 'stems') {
+        } else if (data.type === 'done' || data.type === 'stems') {
           resolve(data)
         } else if (data.type === 'cancelled') {
           reject(new DOMException('Export stopped.', 'AbortError'))
@@ -2812,7 +2826,7 @@ async function startExport(settings) {
         if (controller.signal.aborted) stop()
         else reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'Export failed'))
       }
-      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings }, samples.flatMap(buffers))
+      worker.postMessage({ wasm, plan, samples, saved, projectRate, settings, picture: exportPicture }, samples.flatMap(buffers))
     })
 
     worker.terminate()
@@ -2825,27 +2839,36 @@ async function startExport(settings) {
       return sendExportState(2, 1, -200, -200, file.size, stemsNote(answer))
     }
 
-    let blob, peakDb, lufs, clippedDb, missing
-    if (answer.type === 'encode-main') {
-      const { result } = answer
-      const stage = result.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
-      sendExportState(1, 0.65, -200, -200, 0, stage)
-      blob = await encode(
-        result.mix,
-        result.rate,
-        { format: result.format, bitrate: result.bitrate, title: result.title },
-        (p) => sendExportState(1, 0.65 + p * 0.35, -200, -200, 0, stage),
-        controller.signal,
-      )
-      ;({ peakDb, lufs, clippedDb, missing } = result)
-    } else {
-      blob = new Blob(answer.buffers, { type: answer.mime })
-      ;({ peakDb, lufs, clippedDb, missing } = answer)
+    const { files, peakDb, lufs, clippedDb, missing } = answer
+    for (const [i, file] of files.entries()) {
+      if (!file.deferred) continue
+      const stage = file.format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
+      const report = (p) => sendExportState(1, 0.65 + ((i + p) / files.length) * 0.3, -200, -200, 0, stage)
+      report(0)
+      file.blob = await encode(file.mix, file.rate, { format: file.format, bitrate: file.bitrate, tags: file.tags }, report, controller.signal)
+      file.mix = null
+    }
+
+    const song = exportFilename(settings.name, 'wav').slice(0, -4)
+    let [{ blob }] = files
+    let name = exportFilename(settings.name, files[0].format)
+    if (files.length > 1) {
+      // Parts in several formats get a folder for each.
+      const folders = settings.also.length && settings.range === 'parts'
+      const named = files.map((file) => {
+        const extension = exportFilename('', file.format).split('.').pop()
+        return { name: (folders ? `${file.format.toUpperCase()}/` : '') + pieceName(file, song, extension), blob: file.blob }
+      })
+      const report = (p) => sendExportState(1, 0.95 + p * 0.05, -200, -200, 0, 'Putting the files into a ZIP…')
+      blob = await zipFiles(named, report, controller.signal)
+      name = `${song}.zip`
+    } else if (files[0].part !== undefined) {
+      name = pieceName(files[0], song, name.split('.').pop())
     }
 
     controller.signal.throwIfAborted()
-    download(blob, exportFilename(settings.name, settings.format))
-    const note = exportNote(clippedDb, missing)
+    download(blob, name)
+    const note = [files.length > 1 ? `${files.length} files in one ZIP.` : '', exportNote(clippedDb, missing)].filter(Boolean).join(' ')
     sendExportState(2, 1, peakDb, lufs, blob.size, note)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } catch (error) {
@@ -2900,6 +2923,17 @@ for (const input of [picker, midiPicker]) {
     media.start(files, [-1, -1])
   })
 }
+
+picturePicker.addEventListener('change', async () => {
+  const [file] = picturePicker.files
+  picturePicker.value = ''
+  if (!file) return
+  try {
+    setExportPicture(await readCover(file), file.name)
+  } catch (error) {
+    show(error.message)
+  }
+})
 
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files

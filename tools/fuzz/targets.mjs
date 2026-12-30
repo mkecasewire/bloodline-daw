@@ -487,6 +487,7 @@ const CALLS = {
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
+    app_export_picture: ['h', 'text'],
     app_export_state: ['h', 'channel', 'time', 'time', 'time', 'frames', 'text'],
     app_inputs: ['h', 'text', 'channel'],
     app_input_levels: ['h', 'f32'],

@@ -31,6 +31,7 @@ priv const ENTER_CODE: u32 = 46
 priv const SCAN_PLUGINS: u32 = 47
 priv const PLUGIN_WINDOW: u32 = 48
 priv const CANCEL_EXPORT: u32 = 16
+priv const EXPORT_PICTURE: u32 = 226
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -71,6 +72,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
+        .ExportText { detail, change } => if m.menu is .Export { m.type_export(detail, change) }
         .EditDone => m.finish_edit()
         .Listen { action } => listen_action(mut m, action)
         .Web { action } => web_action(mut m, move action)
