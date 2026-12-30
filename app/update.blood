@@ -169,7 +169,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
-        .StepNotes { msg: asked } => m.on_step_notes(asked, mut cmds)
+        .StepNotes { msg: asked } => {
+            m.step_grid.on = false
+            m.on_step_notes(asked, mut cmds)
+        }
+        .StepGrid { msg: asked } => m.on_step_grid(asked, mut cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)

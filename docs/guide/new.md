@@ -17,6 +17,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
   another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
   [The arrangement](arrangement.md).
+- **Change a drum clip as steps.** Open the notes of any drum clip and click **Steps**: set hits, add rolls, let some play by chance, or give
+  a row a length of its own. It works for launcher clips while they play. [Notes or steps of a drum clip](app) Read more in
+  [Writing notes](notes.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

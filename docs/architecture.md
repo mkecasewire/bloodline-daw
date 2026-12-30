@@ -1345,6 +1345,11 @@ every frame: it shows the clip again when the project changed in any other way, 
 shows the other selected note clips behind it, and closes the panel when its clip is gone or another panel has opened.
 `new_notes` makes a clip, and a synth if the track has no instrument, as one undo step.
 
+`app/step_view.blood` shows the open clip of a drum machine or sampled kit as steps instead (`Model.shows_steps`). It keeps no
+notes: `step_cells` sorts the clip's notes into steps, `change_step` changes one step and leaves every other note as it is, and
+`put_steps` stores the result as one undo step. The length of a row is not saved. `StepGrid.loops` remembers what a row was made
+from, and counts only while the clip still has the notes that were written, so undo and changes elsewhere end it.
+
 `app/note_lanes.blood` holds the strip under the notes: their velocities, the bend or modulation wheel, or the pressure. `Roll.curve` is an
 `AutoLane` with the id `NOTE_LANE`, whose messages go to `on_note_lane`. It shows the part of the curve inside the clip
 (`window`), and `put_back` puts a change back into the whole one, so what a trimmed clip hides is still there. The result goes
