@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodline plugin test</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { font: 14px/1.5 system-ui, sans-serif; color: #161616; background: #edeeee }
+  body { max-width: 640px; margin: 24px auto; padding: 0 16px }
+  fieldset { border: 1px solid #8e9092; margin: 0 0 12px }
+  button, select, input { font: inherit; margin: 2px }
+  select { width: 100% }
+</style>
+</head>
+<body>
+<!-- For trying web/companion.js by hand with real plugins. Start the companion first. -->
+<h1>Plugin test</h1>
+<p id="status" role="status">Connecting…</p>
+<fieldset id="pairing" hidden>
+  <legend>Pair this page</legend>
+  <button id="ask">Show a code</button>
+  <label>Code <input id="code" inputmode="numeric" autocomplete="off" size="8"></label>
+  <button id="enter">Pair</button>
+</fieldset>
+<fieldset id="choosing" hidden>
+  <legend>Plugin</legend>
+  <select id="plugins" size="10" aria-label="Plugins"></select>
+  <button id="open">Open</button>
+  <button id="scan">Look for plugins again</button>
+  <p id="failed"></p>
+</fieldset>
+<fieldset id="playing" hidden>
+  <legend id="name">Plugin</legend>
+  <button id="play">Play</button>
+  <button id="stop">Stop</button>
+  <label><input id="dry" type="checkbox"> Without the plugin</label>
+  <button id="show">Show its window</button>
+  <button id="keep">Keep these settings</button>
+  <button id="back">Go back to them</button>
+  <button id="close">Close the plugin</button>
+  <p>Turn a knob while it plays. Heard after: <b id="delay">–</b>. Gaps in the sound: <b id="gaps">0</b></p>
+</fieldset>
+<script type="module">
+import { connectCompanion } from '../../web/companion.js'
+
+const $ = (id) => document.getElementById(id)
+const RATE = 48000
+const SONG = RATE * 8
+const STEP = 1024
+const AHEAD = RATE * 0.2
+const MARGIN = RATE * 0.01
+const PLACE = { bpm: 120, beatsPerBar: 4 }
+const say = (text) => ($('status').textContent = text)
+const on = (id, work) => $(id).addEventListener('click', () => work().catch((error) => say(error.message)))
+
+let companion
+let plugin
+let kept
+let context
+let tape
+let position = 0
+let run = 0
+let again = false
+const turned = new Map()
+
+// Noise bursts over a chord, so that any effect can be heard.
+const song = [-1, 1].map((side) =>
+  Float32Array.from({ length: SONG }, (_, i) => {
+    const t = i / RATE
+    const chord = [110, 164.8, 220, 277.2].reduce((sum, hz, k) => sum + ((t * hz * (1 + side * k * 0.0006)) % 1) * 2 - 1, 0)
+    return 0.12 * Math.exp(-((t * 2) % 1) * 14) * (Math.random() * 2 - 1) + 0.03 * chord
+  }))
+
+// Holds the processed song and plays it while it is still being written.
+const TAPE = `registerProcessor('tape', class extends AudioWorkletProcessor {
+  constructor() {
+    super()
+    this.tape = [new Float32Array(${SONG}), new Float32Array(${SONG})]
+    this.start(false)
+    this.port.onmessage = ({ data }) => (data.parts ? this.write(data) : this.start(data.on))
+  }
+  start(on) { this.on = on; this.at = this.ready = this.gaps = 0; this.marks = [] }
+  write({ at, parts, count, again }) {
+    parts.forEach((part, c) => part.forEach((x, i) => {
+      const k = (at + i) % ${SONG}, mix = again && i < 64 ? i / 64 : 1
+      this.tape[c][k] += (x - this.tape[c][k]) * mix
+    }))
+    if (again) this.marks = this.marks.filter((m) => m.at < at)
+    this.marks.push({ at: Math.max(at, this.at), count })
+    this.ready = Math.max(this.ready, at + parts[0].length)
+  }
+  process(_, [out]) {
+    const n = out[0].length
+    if (!this.on) return true
+    if (this.at + n > this.ready) this.gaps++
+    else {
+      out.forEach((channel, c) => { for (let i = 0; i < n; i++) channel[i] = this.tape[c][(this.at + i) % ${SONG}] })
+      while (this.marks.length && this.marks[0].at < this.at + n) {
+        const { at, count } = this.marks.shift()
+        this.port.postMessage({ count, time: currentTime + (at - this.at) / sampleRate })
+      }
+      this.at += n
+    }
+    this.port.postMessage({ at: this.at, gaps: this.gaps })
+    return true
+  }
+})`
+
+async function sound() {
+  if (context) return context.resume()
+  context = new AudioContext({ sampleRate: RATE, latencyHint: 'interactive' })
+  await context.audioWorklet.addModule(URL.createObjectURL(new Blob([TAPE], { type: 'text/javascript' })))
+  tape = new AudioWorkletNode(context, 'tape', { numberOfInputs: 0, outputChannelCount: [2] })
+  tape.connect(context.destination)
+  tape.port.onmessage = ({ data }) => {
+    if (data.at !== undefined) {
+      position = data.at
+      $('gaps').textContent = data.gaps
+      return
+    }
+    const { contextTime, performanceTime } = context.getOutputTimestamp()
+    const heard = performanceTime + (data.time - contextTime) * 1000
+    for (const [count, at] of turned) {
+      if (count > data.count) continue
+      $('delay').textContent = `${Math.round(heard - at)} ms`
+      turned.delete(count)
+    }
+  }
+}
+
+function stop() {
+  run++
+  tape?.port.postMessage({ on: false })
+}
+
+async function play() {
+  await sound()
+  const mine = ++run
+  position = 0
+  turned.clear()
+  await companion.reset(plugin.plugin)
+  tape.port.postMessage({ on: true })
+  for (let done = 0; run === mine; ) {
+    const redo = again
+    again = false
+    if (redo) done = Math.min(done, position + MARGIN)
+    if (done - position >= AHEAD) {
+      await new Promise((resolve) => setTimeout(resolve, 2))
+      continue
+    }
+    const from = done % SONG
+    const [left, right] = song.map((side) => side.subarray(from, from + STEP))
+    const out = $('dry').checked ? { left, right, count: 0 } : await companion.process(plugin.plugin, { left, right, at: done, ...PLACE })
+    if (run !== mine) return
+    tape.port.postMessage({ at: done, parts: [out.left, out.right], count: out.count, again: redo })
+    done += left.length
+  }
+}
+
+async function list() {
+  const { plugins, failed, scanning } = await companion.list()
+  const chosen = $('plugins').value
+  $('plugins').replaceChildren(...plugins.sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
+    const option = new Option(`${p.name}, ${p.vendor} ${p.version}${p.instrument ? ' (instrument)' : ''}`, p.id)
+    option.disabled = p.instrument
+    return option
+  }))
+  $('plugins').value = chosen
+  $('failed').textContent = failed.length ? `Could not be opened: ${failed.map(({ file, why }) => `${file} (${why})`).join(', ')}` : ''
+  say(scanning ? 'Connected. Still looking for plugins…' : `Connected. ${plugins.length} plugins found.`)
+}
+
+function onEvent(event) {
+  if (event.event === 'scanned') list().catch((error) => say(error.message))
+  if (event.plugin !== plugin?.plugin) return
+  if (event.event === 'edit') {
+    turned.set(event.count, performance.now())
+    again = true
+  }
+  if (event.event === 'gone') {
+    closed()
+    say(`${plugin.name} crashed. The companion goes on without it.`)
+  }
+}
+
+function closed() {
+  stop()
+  $('playing').hidden = true
+}
+
+async function start() {
+  companion = await connectCompanion({
+    key: localStorage.getItem('bloodline-companion-key'),
+    onEvent,
+    onClose: () => {
+      closed()
+      $('pairing').hidden = $('choosing').hidden = true
+      say('The companion has stopped. Start it and reload this page.')
+    },
+  })
+  if (!companion) return say('The companion was not found. Start it and reload this page.')
+  $('pairing').hidden = companion.paired
+  $('choosing').hidden = !companion.paired
+  if (companion.paired) await list()
+  else say('Connected, but not paired yet.')
+}
+
+on('ask', async () => {
+  await companion.showCode()
+  say('Type the code from the companion’s window.')
+  $('code').focus()
+})
+on('enter', async () => {
+  localStorage.setItem('bloodline-companion-key', await companion.enterCode($('code').value))
+  $('pairing').hidden = true
+  $('choosing').hidden = false
+  await list()
+})
+on('scan', () => companion.scan().then(list))
+on('open', async () => {
+  if (!$('plugins').value) return say('Choose a plugin first.')
+  if (!$('playing').hidden) { closed(); await companion.close(plugin.plugin) }
+  plugin = await companion.open($('plugins').value, RATE)
+  $('name').textContent = plugin.name
+  $('playing').hidden = false
+  $('show').disabled = !plugin.window
+  kept = await companion.state(plugin.plugin)
+  if (plugin.window) await companion.show(plugin.plugin)
+})
+on('play', play)
+on('stop', async () => stop())
+on('show', () => companion.show(plugin.plugin))
+on('keep', async () => { kept = await companion.state(plugin.plugin) })
+on('back', async () => { await companion.setState(plugin.plugin, kept); again = true })
+on('close', async () => { closed(); await companion.close(plugin.plugin) })
+$('dry').addEventListener('change', () => (again = true))
+start().catch((error) => say(error.message))
+</script>
+<section aria-labelledby="offline-title">
+  <h2 id="offline-title">Try an offline WebAssembly effect</h2>
+  <p>This test runs a one-second impulse through a local Faust module. It produces numbers only.
+    No companion, installation or song is needed.</p>
+  <p>Choose a file and paste its entry from the independently reviewed collection.
+    Use the published SHA-256, never a hash supplied by the file itself.</p>
+  <form id="offline-test">
+    <p><label>Effect file <input required id="offline-file" type="file" accept=".wasm"></label></p>
+    <label>Collection entry (JSON)
+      <textarea id="offline-entry" required maxlength="65536" rows="7" spellcheck="false"
+        style="box-sizing:border-box;width:100%;font:13px/1.45 monospace" placeholder='{"name":"…","author":"…","licence":"…","version":"1","sha256":"…","channels":2,"tail":0,"settings":[]}'></textarea>
+    </label>
+    <details>
+      <summary>Settings format</summary>
+      <p>The entry takes one or two channels and a tail in seconds. Each setting needs a unique name and
+        index, unit, minimum, maximum and default. For example, a gain control might use
+        <code>{"name":"Gain","index":4,"unit":"","min":0,"max":1,"default":0.5}</code>.</p>
+    </details>
+    <p><label>Setting values by name (JSON, optional)
+      <input id="offline-settings" maxlength="8192" placeholder='{"Gain":0.5}'></label></p>
+    <button id="offline-run">Check and run</button>
+    <button id="offline-cancel" type="button" disabled>Stop test</button>
+    <progress id="offline-progress" aria-label="Offline render" max="1" value="0"></progress>
+    <p id="offline-result" role="status">Choose a file to begin.</p>
+  </form>
+</section>
+<script type="module">
+import { checkPlugin, runPlugin } from '../../web/web-effects.js'
+
+const field = name => document.getElementById('offline-' + name)
+field('test').addEventListener('submit', async event => {
+  event.preventDefault()
+  if (field('run').disabled) return
+  const control = new AbortController()
+  const status = field('result')
+  const meter = field('progress')
+  field('run').disabled = true
+  field('cancel').disabled = false
+  field('cancel').onclick = () => control.abort()
+  status.textContent = 'Checking the file…'
+  meter.value = 0
+  try {
+    const file = field('file').files[0]
+    if (!file?.size || file.size > 4 * 1024 * 1024) throw Error('Choose a WebAssembly file up to 4 MiB.')
+    const entry = JSON.parse(field('entry').value)
+    const settings = JSON.parse(field('settings').value || '{}')
+    const options = { signal: control.signal, progress: n => (meter.value = n) }
+    const handle = await checkPlugin(await file.arrayBuffer(), entry, options)
+    status.textContent = 'Processing the test signal…'
+    const rate = 48000
+    const channels = Array.from({ length: handle.entry.channels }, () => {
+      const data = new Float32Array(rate)
+      data[0] = 0.25
+      return data
+    })
+    const out = await runPlugin(handle, { channels, rate, offset: 0, dur: 1, settings }, options)
+    let peak = 0
+    for (const channel of out.channels) for (const sample of channel) peak = Math.max(peak, Math.abs(sample))
+    status.textContent = `${handle.entry.name} finished. ${out.channels[0].length} frames per channel, peak ${peak.toFixed(5)}.`
+  } catch (error) {
+    status.textContent = error instanceof SyntaxError ? 'Check the JSON entry and setting values.' : error.message
+  } finally {
+    field('cancel').onclick = null
+    field('cancel').disabled = true
+    field('run').disabled = false
+  }
+})
+</script>
+</body>
+</html>

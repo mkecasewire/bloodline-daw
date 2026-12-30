@@ -497,12 +497,17 @@ test "reset keeps only the named samples" {
 
 priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     let track = pick_id([x.id for x in s.project().tracks], mut t)
+    let other = pick_id([x.id for x in s.project().tracks], mut t)
     let clip = pick_id([x.id for x in s.project().clips], mut t)
     let clips = [clip, pick_id([x.id for x in s.project().clips], mut t)]
     // Quarter beats make edges meet often; the odd third makes rounding matter.
     let beat = t.pick(160).to_f64() / 4.0 + if t.pick(4) == 0 { 1.0 / 3.0 } else { 0.0 }
     let by = beat - 20.0
-    match t.pick(if tempo { 19 } else { 18 }) {
+    let row = pick_id([r.id for r in s.project().rows], mut t)
+    let row2 = pick_id([r.id for r in s.project().rows], mut t)
+    let device = pick_id([d.id for d in all_devices(s.project())], mut t)
+    let chain = if t.pick(4) == 0 { 0 } else { track }
+    match t.pick(if tempo { 38 } else { 37 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
@@ -518,6 +523,24 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
+        18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
+        19 | 20 => { let _ = s.set_track_group(track, if t.pick(4) == 0 { 0 } else { other }) }
+        21 => { if t.pick(4) == 0 { let _ = s.ungroup(track) } }
+        22 => { let _ = s.set_send(track, other, beat / 40.0) }
+        23 => { let _ = s.remove_send(track, other) }
+        24 => { let _ = s.set_instrument(track, catalog.INSTRUMENTS[t.pick(catalog.INSTRUMENTS.len())]) }
+        25 => { let _ = s.add_effect(chain, catalog.EFFECTS[t.pick(catalog.EFFECTS.len())], t.pick(4)) }
+        26 => { let _ = s.copy_effect(device, chain, t.pick(4)) }
+        27 => { let _ = if t.bool() { s.reorder_effect(device, t.pick(4)) } else { s.remove_device(device) } }
+        28 => { let _ = s.set_device_param(device, t.pick(8).to_u32(), by) }
+        29 => { let _ = if t.bool() { s.set_device_on(device, t.bool()) } else { s.set_device_sample(device, 0, t.pick(2).to_u32()) } }
+        30 => { let _ = s.add_note_clip(track, "N", beat, 0.5 + t.pick(24).to_f64() / 4.0, random_notes(mut t)) }
+        31 => { let _ = s.set_clip_notes(clip, random_notes(mut t)) }
+        32 => { let _ = if t.pick(4) == 0 { s.delete_row(row) } else { s.add_row("R").is_some() } }
+        33 => { let _ = if t.bool() { s.set_cell_sample(row, track, 1) } else { s.set_cell_clip(row, track, clip) } }
+        34 => { let _ = if t.bool() { s.set_cell_stop(row, track) } else { s.clear_cell(row, track) } }
+        35 => { let _ = if t.bool() { s.move_cell(row, track, row2, other) } else { s.copy_cell(row, track, row2, other) } }
+        36 => { let _ = if t.bool() { s.set_cell_window(row, track, by, beat / 8.0) } else { s.reorder_row(row, t.pick(4)) } }
         _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
     }
 }
@@ -722,11 +745,20 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
             assert full[13] >= before[13] && full[14] == 1.0
             if full[13] == before[13] {
                 assert full[8] == before[8]
-                let end = 20 + 6 * full[8].to_u64()
-                for i in 0..full[8].to_u64() { assert full[20 + 6 * i] == before[20 + 6 * i] }
+                assert full[12] == before[12]
+                let devices = 20 + 6 * full[8].to_u64()
+                let params = devices + 6 * full[9].to_u64()
+                let sends = params + full[10].to_u64() + full[11].to_u64()
+                assert full[9..12] == before[9..12] && full[devices..params] == before[devices..params]
+                let end = sends + 4 * full[12].to_u64()
+                // Ids, kinds and routes hold; levels may differ.
+                for i in 0..full[8].to_u64() {
+                    for k in [0u64, 4, 5] { assert full[20 + 6 * i + k] == before[20 + 6 * i + k] }
+                }
+                for i in 0..full[12].to_u64() { assert full[sends + 4 * i..sends + 4 * i + 3] == before[sends + 4 * i..sends + 4 * i + 3] }
                 assert full[end..] == before[end..]
                 assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
-                assert posted[0..14] == full[0..14] && posted[16..] == full[16..end]
+                assert posted[0..14] == full[0..14] && posted[16] == 0.0 && posted[17..] == full[17..end]
             } else { assert posted == full }
             before = full
         }

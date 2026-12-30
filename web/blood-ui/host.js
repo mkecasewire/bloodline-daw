@@ -310,7 +310,7 @@ const HELD_CURSORS = { grab: 'grabbing' }
 // Ctrl also matches Cmd on a Mac.
 const NAMED_KEYS = { ' ': 32, Home: 63273, Delete: 63272, Backspace: 127, ArrowUp: 63232, ArrowDown: 63233, ArrowLeft: 63234, ArrowRight: 63235 }
 const PLAIN_KEYS = new Set(Object.keys(NAMED_KEYS))
-const PLAIN_LETTERS = new Set(['w'])
+const PLAIN_LETTERS = new Set(['w', 'd', 'v'])
 const COMMAND_KEYS = new Set(['l', 'e', 'd', 'z', 'y', 'a', 'c', 'x', 'v', 'j'])
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 export const modBits = e => (e.metaKey ? (isMac ? 1 : 8) : 0) | (e.ctrlKey ? (isMac ? 8 : 1) : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0)
@@ -319,10 +319,17 @@ export function shortcutCode(e) {
   const mods = modBits(e)
   const letter = /^Key[A-Z]$/.test(e.code ?? '') && !/^[a-z]$/i.test(e.key) ? e.code[3].toLowerCase() : e.key.toLowerCase()
   if (mods === 0 && e.key === 'F2') return 63237
+  // On a button, Enter presses it.
+  if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
   if (mods === 2 && e.key === 'F10') return 63245
   if (mods === 0 && e.key === 'ContextMenu') return 63285
+  if (mods === 0 && e.key === 'PageUp') return 63276
+  if (mods === 0 && e.key === 'PageDown') return 63277
+  if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
   if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
+    if (e.key === '+') return 43
+    if (letter === 'z') return 122
     return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
   }
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)

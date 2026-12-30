@@ -128,7 +128,7 @@ pub fn Model.step(m: Model) -> f64 { m.grid.step(m.song.project().beats_per_bar,
 
 /// Whether a surface point lies on the lanes.
 pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
-    x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+    !m.mixer && x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
 }
 
 /// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
@@ -136,6 +136,7 @@ pub fn Model.clamp_view(mut m: Model) {
     m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
     m.left = std.f64.clamp(m.left, 0.0, m.end())
     m.top = std.f64.clamp(m.top, 0.0, m.lowest())
+    m.clamp_desk()
 }
 
 /// Shows the whole song.
@@ -159,6 +160,16 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 /// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if m.wheel_notes(x, y, dx, dy, mods) { return true }
+    if m.dock.is_some() && y >= m.h - STATUS_H - m.dock_h() && y < m.h - STATUS_H {
+        if x < FILES_W && mods & 9 == 0 {
+            let rows = m.wheel_rows(dy, 27.0)
+            m.scroll_chain(rows)
+            m.stale = true
+        }
+        return true
+    }
+    if m.mixer && y >= RULER_Y && y < m.h - STATUS_H { return m.wheel_desk(y, if dx == 0.0 { dy } else { dx }, mods) }
     if y < RULER_Y || y >= m.h - STATUS_H - m.detail_h() { return false }
     let over_heads = x >= m.w - HEADS_W
     m.stale = true
@@ -208,8 +219,8 @@ priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
     m.clamp_view()
 }
 
-// Whole rows of `height` the wheel has turned by; the rest is kept for the next time.
-priv fn Model.wheel_rows(mut m: Model, dy: f64, height: f64) -> i64 {
+/// Whole rows of `height` the wheel has turned by; the rest is kept for the next time.
+pub fn Model.wheel_rows(mut m: Model, dy: f64, height: f64) -> i64 {
     m.wheel_y += std.f64.clamp(dy, -10000.0, 10000.0)
     let rows = std.f64.trunc(m.wheel_y / height)
     m.wheel_y -= rows * height

@@ -1,0 +1,7 @@
+/// Offline checks of individual tracks and the mix.
+Package {
+    name: "advice"
+    // Inherited from meter's audio dependency in Blood 0.0.24. No host access is used.
+    caps: [.Fs]
+    deps: [Dep { name: "meter", caps: [.Fs] }]
+}

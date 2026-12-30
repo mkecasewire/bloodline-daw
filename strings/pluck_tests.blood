@@ -1,0 +1,31 @@
+namespace strings
+
+// Measure a partial of a 480 Hz string in the first or last 20 cycles.
+priv fn string_level(pick: f64, pickup: f64, mode: f64, skip: u64) -> f64 {
+    let p = new_pluck(48000.0)
+    start_pluck(mut p, 48000.0, 480.0, 1.0, [0.0, 1.0, 1.0, pick, 1.0, 15.0, 0.1, pickup, 0.0, 0.0, 1.0])
+    for _ in 0..skip { let _ = next_pluck(mut p) }
+    let re = 0.0f64
+    let im = 0.0f64
+    for i in 0u64..2000 {
+        let x = next_pluck(mut p)
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * i.to_f64() * mode / 100.0)
+        re += x * c
+        im += x * s
+    }
+    std.f64.sqrt(re * re + im * im) / 1000.0
+}
+
+test "plucking or sensing the midpoint suppresses the second harmonic" {
+    let both = string_level(0.25, 0.25, 2.0, 0)
+    assert both > 0.2
+    assert string_level(0.5, 0.25, 2.0, 0) < both * 0.05
+    assert string_level(0.25, 0.5, 2.0, 0) < both * 0.05
+}
+
+test "overtones fade while the loop holds the fundamental for the envelope" {
+    let late = 718000u64
+    let early = string_level(0.25, 0.25, 1.0, 0)
+    assert early > 0.5 && (string_level(0.25, 0.25, 1.0, late) - early).abs() < 0.005
+    assert string_level(0.25, 0.25, 5.0, late) < 0.8 * string_level(0.25, 0.25, 5.0, 0)
+}

@@ -1,5 +1,6 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
+import { createPreview } from './preview.js'
 import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
@@ -88,9 +89,10 @@ export function planSender(read, post, now = () => performance.now(), later = se
 
 /**
  * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
- * starts or stops and `report(text)` tells the user about problems.
+ * starts or stops and `report(text)` tells the user about problems. `processed(id)` returns the sound of a track that ran
+ * through plugins, which is not in the store.
  */
-export function createAudio({ store, readPlan, onState, onSound, report }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, processed = () => undefined }) {
   let context = null
   let opening = null
   let port = null
@@ -99,10 +101,15 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
   let changed = false
   let seq = 0
   let position = 0
+  let playing = false
+  // When the engine last said so.
+  let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
   let uploads = Promise.resolve()
   const waiting = []
+  // Count-ins that wait for an answer, by their transport number.
+  const counts = new Map()
 
   function ensureContext() {
     if (context) return context
@@ -153,11 +160,17 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
   function receive(message) {
     if (message.type === 'answer') waiting.shift()?.(message.ok)
     else if (message.type === 'failed') fail(message.message)
+    else if (message.type === 'count') {
+      counts.get(message.seq)?.(message)
+      counts.delete(message.seq)
+    }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      playing = message.playing
+      heardAt = performance.now()
       onState(message)
     }
   }
@@ -166,6 +179,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     if (failed) return
     failed = true
     for (const resolve of waiting.splice(0)) resolve(false)
+    for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
+    counts.clear()
     report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
     silence()
     onSound()
@@ -229,11 +244,14 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
   }
 
   async function load(id, rate) {
-    const sample = await store.sample(id)
+    const sample = processed(id) ?? (await store.sample(id))
     return sample && convert(sample, rate)
   }
 
+  const preview = createPreview({ context: ensureContext, store, report, onState: onPreview })
+
   return {
+    preview,
     /** Call on every user gesture: browsers allow sound only after one. */
     gesture() {
       open().catch((error) => report(error.message))
@@ -241,14 +259,75 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
     resume,
 
-    play: (at) => command('play', at),
+    play(at) {
+      preview.stop()
+      command('play', at)
+    },
     stop: () => command('stop'),
+
+    /**
+     * Plays from `at` seconds after a count-in. Resolves to `{ frame, latency }`: the context's frame at which the song
+     * starts, or -1 if it will not, and the frames from there until it leaves the engine.
+     */
+    async count(at, beats) {
+      preview.stop()
+      const mine = ++seq
+      position = at
+      await open()
+      resume()
+      if (failed) return { frame: -1, latency: 0 }
+      return new Promise((resolve) => {
+        counts.set(mine, resolve)
+        port.postMessage({ type: 'count', at, beats, seq: mine })
+      })
+    },
+
+    /** The AudioContext, for the recorder. */
+    context: ensureContext,
+
     seek: (at) => command('seek', at),
+
+    /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
+    measure(action) {
+      open()
+        .then(() => port.postMessage({ type: 'measure', action }))
+        .catch((error) => report(error.message))
+    },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
       if (!failed) sender?.update()
+    },
+
+    /** Where the song is now, in seconds. */
+    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+
+    /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
+    async provide(id) {
+      if (!port || failed || sent.has(id)) return
+      const token = {}
+      sent.set(id, token)
+      uploads = uploads
+        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .catch((error) => report(`A processed track could not be loaded: ${error.message}`))
+      if (context.state === 'running') await uploads
+    },
+
+    /** Replaces a part of a sample that the engine has or is getting. */
+    patch(id, at, channels) {
+      if (!port || failed || !sent.has(id)) return
+      for (const { at: into, parts } of chunks(channels)) {
+        const copies = parts.map((data) => data.slice())
+        request({ type: 'write', id, at: at + into, parts: copies }, copies.map((data) => data.buffer))
+      }
+    },
+
+    load: (id) => load(id, ensureContext().sampleRate),
+
+    /** Release any copy already sent to the engine and cancel an upload still in progress. */
+    dropSample(id) {
+      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
     },
 
     /** Forgets every sample, for a new project. */
@@ -258,6 +337,8 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     },
 
     running: () => context?.state === 'running' && !failed,
+
+    context: ensureContext,
 
     sampleRate: () => ensureContext().sampleRate,
 
