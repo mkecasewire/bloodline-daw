@@ -1,0 +1,335 @@
+/// Lays a second performance of the same melody or speech over the first.
+///
+/// Both are described 100 times a second by the shape of their spectrum and by what is getting louder. Dynamic time
+/// warping (Sakoe and Chiba 1978, with their slope limit of one half to two) finds the path on which the two are most
+/// alike: for long recordings first on averages of eight moments, then exactly near that path. Either recording may
+/// have extra sound before and after.
+namespace align
+
+/// How to lay a second performance over the first.
+@derive(Show)
+pub struct Follow {
+    /// Where the result starts, in seconds from the start of the first recording; negative if it starts earlier.
+    pub start: f64
+    /// Pairs of seconds, in the second recording and in the result, as in `ableton.Source`: from 0, both rising, and
+    /// evenly between two pairs. No part lasts less than half or more than twice as long as before.
+    pub map: Vec<f64>
+    /// How alike the performances are, 0 to 1.
+    pub confidence: f64
+}
+
+/// Longest recording `follow` takes, in seconds.
+pub const LONGEST_FOLLOW_S: f64 = 900.0
+
+priv const MOMENTS: f64 = 100.0
+priv const BANDS: u64 = 36
+/// Values per moment: the bands, twelve onsets, and one that is 1 in silence; padded to a multiple of four.
+priv const WIDTH: u64 = 52
+priv const COARSER: u64 = 8
+/// Pairs of moments that are compared without a coarse search first.
+priv const FEW: u64 = 4_000_000
+/// Moments searched on each side of the coarse path.
+priv const MARGIN: u64 = 40
+/// Cost of leaving out a moment with sound; two unlike moments cost about 1 each.
+priv const SKIP: f32 = 0.6
+priv const SKIP_SILENCE: f32 = 0.02
+/// Cost of a step that is not even, so that held notes stay straight.
+priv const BEND: f32 = 0.1
+priv const FAR: f32 = 1.0e30
+/// How far the map may be from the path, in seconds.
+priv const SLACK_S: f64 = 0.008
+priv const LEAST_LIKENESS: f64 = 0.35
+
+/// Finds the map that plays the second recording in time with the first, or none if they are not the same material.
+pub fn follow(left: [f32], right: [f32], second_left: [f32], second_right: [f32], rate: f64) -> Option<Follow> {
+    let .Some(a) = mono(left, right, rate, LONGEST_FOLLOW_S) else { return .None }
+    let .Some(b) = mono(second_left, second_right, rate, LONGEST_FOLLOW_S) else { return .None }
+    let .Some(x) = Moments.new(a, rate) else { return .None }
+    let .Some(y) = Moments.new(b, rate) else { return .None }
+    let band = if x.count * y.count <= FEW { whole(x.count, y.count) } else {
+        let (cx, cy) = (x.coarser(), y.coarser())
+        near(best_path(cx, cy, whole(cx.count, cy.count)), x.count, y.count)
+    }
+    let path = best_path(x, y, band)
+    let confidence = likeness(x, y, path)
+    if path.len() < 10 || !(confidence >= LEAST_LIKENESS) { return .None }
+    let knots = simplified(smoothed(path))
+    let start = knots[0].0 - knots[0].1
+    let map: Vec<f64> = [0.0, 0.0]
+    let end = b.len().to_f64() / rate
+    for k in knots { extend(mut map, k.1, k.0 - start) }
+    // What comes after the last match plays as it is.
+    let last = map.len() - 2
+    extend(mut map, end, map[last + 1] + end - map[last])
+    if map.len() < 4 { return .None }
+    .Some(Follow { start, map: move map, confidence })
+}
+
+/// Adds a pair unless it is hardly later than the one before.
+priv fn extend(mut map: Vec<f64>, from: f64, to: f64) {
+    let last = map.len() - 2
+    if from - map[last] < 0.001 || to - map[last + 1] < 0.001 { return }
+    map.push(from)
+    map.push(to)
+}
+
+/// A recording as a row of unit vectors.
+priv struct Moments { count: u64, values: Vec<f32>, active: Vec<bool> }
+
+priv fn Moments.new(x: [f32], rate: f64) -> Option<Moments> {
+    let count = (x.len().to_f64() / rate * MOMENTS).to_u64() + 1
+    let n = power_of_two((0.04 * rate).to_u64())
+    let width = rate / n.to_f64()
+    let edges: Vec<u64> = [std.num.min(n / 2, std.f64.round(100.0 * std.f64.exp2(b.to_f64() / 6.0) / width).to_u64()) for b in 0..=BANDS]
+    let levels: Vec<f32> = Vec.with_capacity(count * BANDS)
+    let totals: Vec<f32> = Vec.with_capacity(count)
+    let loudest: f32 = 0.0
+    for t in 0..count {
+        let middle = std.f64.round(t.to_f64() * rate / MOMENTS).to_i64()
+        let s = spectrum(x, middle - (n / 2).to_i64(), n, n, true)
+        let total: f32 = 0.0
+        for b in 0..BANDS {
+            let sum: f32 = 0.0
+            // Low bands can be narrower than a bin; they then share one.
+            for k in edges[b]..std.num.min(n / 2, std.num.max(edges[b] + 1, edges[b + 1])) {
+                sum += s.re[k] * s.re[k] + s.im[k] * s.im[k]
+            }
+            levels.push(sum)
+            total += sum
+        }
+        totals.push(total)
+        loudest = std.f32.max(loudest, total)
+    }
+    if !(loudest > 0.0) { return .None }
+    // Decibels above 50 below the loudest moment.
+    for v in mut levels { v = 10.0 * std.f32.log10(v / loudest + 0.00001) + 50.0 }
+    let active: Vec<bool> = [v > 0.0001 * loudest for v in totals]
+    // The average tone says something about the microphone, not the music.
+    let tone: Vec<f64> = Vec.filled(BANDS, 0.0)
+    let sounding: f64 = 0.0
+    for t in 0..count {
+        if !active[t] { continue }
+        sounding += 1.0
+        for b in 0..BANDS { tone[b] += levels[t * BANDS + b].to_f64() }
+    }
+    let values: Vec<f32> = Vec.filled(count * WIDTH, 0.0)
+    for t in 0..count {
+        let at = t * WIDTH
+        if !active[t] {
+            values[at + 48] = 1.0
+            continue
+        }
+        let mean: f32 = 0.0
+        for b in 0..BANDS {
+            values[at + b] = levels[t * BANDS + b] - (tone[b] / sounding).to_f32()
+            mean += values[at + b] / BANDS.to_f32()
+            let before = if t >= 2 { levels[(t - 2) * BANDS + b] } else { levels[b] }
+            values[at + BANDS + b / 3] += std.f32.max(0.0, levels[t * BANDS + b] - before)
+        }
+        for b in 0..BANDS { values[at + b] -= mean }
+        unit(mut values[at..at + WIDTH])
+    }
+    .Some(Moments { count, values: move values, active: move active })
+}
+
+priv fn unit(mut v: [f32]) {
+    let sum: f32 = 0.0
+    for i in 0..v.len() { sum += v[i] * v[i] }
+    if !(sum > 0.0) { return }
+    let gain = 1.0 / std.f32.sqrt(sum)
+    for i in 0..v.len() { v[i] *= gain }
+}
+
+/// Averages of eight moments.
+priv fn Moments.coarser(m: Moments) -> Moments {
+    let count = (m.count + COARSER - 1) / COARSER
+    let values: Vec<f32> = Vec.filled(count * WIDTH, 0.0)
+    let active: Vec<bool> = Vec.filled(count, false)
+    for t in 0..m.count {
+        let to = t / COARSER
+        for i in 0..WIDTH { values[to * WIDTH + i] += m.values[t * WIDTH + i] }
+        if m.active[t] { active[to] = true }
+    }
+    for t in 0..count { unit(mut values[t * WIDTH..(t + 1) * WIDTH]) }
+    Moments { count, values: move values, active: move active }
+}
+
+/// 0 for moments that sound the same, about 1 for unrelated ones.
+priv fn distance(x: Moments, y: Moments, i: u64, j: u64) -> f32 {
+    let (p, q) = (x.values[i * WIDTH..(i + 1) * WIDTH], y.values[j * WIDTH..(j + 1) * WIDTH])
+    let sum = std.simd.f32x4.splat(0.0)
+    let k: u64 = 0
+    while k < WIDTH {
+        sum = sum + std.simd.f32x4.load_slice(p, k) * std.simd.f32x4.load_slice(q, k)
+        k += 4
+    }
+    let s = std.simd.f32x4.to_array(sum)
+    std.f32.max(0.0, 1.0 - s[0] - s[1] - s[2] - s[3])
+}
+
+priv fn Moments.skip(m: Moments, t: u64) -> f32 { if m.active[t] { SKIP } else { SKIP_SILENCE } }
+
+/// For each moment of the first recording, the moments `from..to` of the second it may match.
+priv fn whole(n: u64, m: u64) -> Vec<(u64, u64)> { Vec.filled(n, (0, m)) }
+
+/// The surroundings of a coarse path.
+priv fn near(path: [(u64, u64)], n: u64, m: u64) -> Vec<(u64, u64)> {
+    if path.is_empty() { return Vec.filled(n, (0, 0)) }
+    let band: Vec<(u64, u64)> = Vec.filled(n, (m, 0))
+    // The path begins and ends at an edge; the way along that edge is allowed too.
+    let (first, last) = (path[0], path[path.len() - 1])
+    let points: Vec<(u64, u64)> = []
+    for i in 0..first.0 { points.push((i, 0)) }
+    for j in 0..first.1 { points.push((0, j)) }
+    for p in path { points.push(p) }
+    for i in last.0 + 1..(n + COARSER - 1) / COARSER { points.push((i, last.1)) }
+    for j in last.1 + 1..(m + COARSER - 1) / COARSER { points.push((last.0, j)) }
+    for p in points {
+        let (i, j) = (p.0 * COARSER, p.1 * COARSER)
+        let from = if j > MARGIN { std.num.min(m, j - MARGIN) } else { 0 }
+        let to = std.num.min(m, j + COARSER + MARGIN)
+        for r in i..std.num.min(n, i + COARSER) {
+            band[r] = (std.num.min(band[r].0, from), std.num.max(band[r].1, to))
+        }
+    }
+    // Coarse steps can pass over a row.
+    for r in 1..n { if band[r].0 >= band[r].1 { band[r] = band[r - 1] } }
+    band
+}
+
+/// Costs of one row of the band.
+priv struct Row { from: u64, total: Vec<f32>, own: Vec<f32> }
+
+priv fn Row.total_at(r: Row, j: u64) -> f32 { if j >= r.from && j - r.from < r.total.len() { r.total[j - r.from] } else { FAR } }
+
+priv fn Row.own_at(r: Row, j: u64) -> f32 { if j >= r.from && j - r.from < r.own.len() { r.own[j - r.from] } else { FAR } }
+
+/// The cheapest pairs of matching moments inside the band, both rising. What comes before and after is left out at a cost.
+priv fn best_path(x: Moments, y: Moments, band: [(u64, u64)]) -> Vec<(u64, u64)> {
+    let (n, m) = (x.count, y.count)
+    let after_x: Vec<f32> = Vec.filled(n + 1, 0.0)
+    let after_y: Vec<f32> = Vec.filled(m + 1, 0.0)
+    for i in 0..n { after_x[n - 1 - i] = after_x[n - i] + x.skip(n - 1 - i) }
+    for j in 0..m { after_y[m - 1 - j] = after_y[m - j] + y.skip(m - 1 - j) }
+    // How each cell was reached: 0 it is the first, 1 one step in both, 2 two in the second, 3 two in the first.
+    let ways: Vec<u8> = []
+    let begins: Vec<u64> = Vec.with_capacity(n)
+    let one = Row { from: 0, total: [], own: [] }
+    let two = Row { from: 0, total: [], own: [] }
+    let (best, end) = (FAR, (0u64, 0u64))
+    for i in 0..n {
+        let (from, to) = band[i]
+        begins.push(ways.len())
+        let row = Row { from, total: Vec.with_capacity(to - std.num.min(from, to)), own: Vec.with_capacity(to - std.num.min(from, to)) }
+        for j in from..to {
+            let d = distance(x, y, i, j)
+            let (cost, way) = (FAR, 0u8)
+            if i == 0 { cost = after_y[0] - after_y[j] + 2.0 * d } else if j == 0 { cost = after_x[0] - after_x[i] + 2.0 * d }
+            if i >= 1 && j >= 1 {
+                let c = one.total_at(j - 1) + 2.0 * d
+                if c < cost {
+                    cost = c
+                    way = 1
+                }
+            }
+            if i >= 1 && j >= 2 && j > from {
+                let c = one.total_at(j - 2) + 2.0 * row.own[j - 1 - from] + d + BEND
+                if c < cost {
+                    cost = c
+                    way = 2
+                }
+            }
+            if i >= 2 && j >= 1 {
+                let c = two.total_at(j - 1) + 2.0 * one.own_at(j) + d + BEND
+                if c < cost {
+                    cost = c
+                    way = 3
+                }
+            }
+            row.total.push(cost)
+            row.own.push(d)
+            ways.push(way)
+            if i == n - 1 || j == m - 1 {
+                let c = cost + after_x[i + 1] + after_y[j + 1]
+                if c < best {
+                    best = c
+                    end = (i, j)
+                }
+            }
+        }
+        two = move one
+        one = move row
+    }
+    let path: Vec<(u64, u64)> = []
+    if best >= FAR { return path }
+    let (i, j) = end
+    loop {
+        path.push((i, j))
+        let way = ways[begins[i] + j - band[i].0]
+        if way == 0 { break }
+        i -= if way == 3 { 2 } else { 1 }
+        j -= if way == 2 { 2 } else { 1 }
+    }
+    path.reverse()
+    path
+}
+
+/// How alike the matched moments are, 0 if they are less than half of the sound of the recording with less of it.
+priv fn likeness(x: Moments, y: Moments, path: [(u64, u64)]) -> f64 {
+    let (matched, sum) = (0.0f64, 0.0f64)
+    for p in path {
+        if !x.active[p.0] && !y.active[p.1] { continue }
+        matched += 1.0
+        sum += 1.0 - distance(x, y, p.0, p.1).to_f64()
+    }
+    let (in_x, in_y) = (0.0f64, 0.0f64)
+    for v in x.active { if v { in_x += 1.0 } }
+    for v in y.active { if v { in_y += 1.0 } }
+    // A path of steps of two has half as many pairs as moments.
+    if matched < 0.25 * std.f64.min(in_x, in_y) || matched == 0.0 { return 0.0 }
+    std.f64.clamp(sum / matched, 0.0, 1.0)
+}
+
+/// The path in seconds, averaged over its neighbours. Averages of rising steps stay within the same limits.
+priv fn smoothed(path: [(u64, u64)]) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = Vec.with_capacity(path.len())
+    for k in 0..path.len() {
+        let r = std.num.min(4, std.num.min(k, path.len() - 1 - k))
+        let (x, y) = (0.0f64, 0.0f64)
+        for p in path[k - r..=k + r] {
+            x += p.0.to_f64()
+            y += p.1.to_f64()
+        }
+        let scale = 1.0 / ((2 * r + 1).to_f64() * MOMENTS)
+        out.push((x * scale, y * scale))
+    }
+    out
+}
+
+/// The fewest points, by halving, that keep straight lines within `SLACK_S` of the path (Ramer 1972).
+priv fn simplified(path: [(f64, f64)]) -> Vec<(f64, f64)> {
+    let keep: Vec<bool> = Vec.filled(path.len(), false)
+    keep[0] = true
+    keep[path.len() - 1] = true
+    let open: Vec<(u64, u64)> = [(0, path.len() - 1)]
+    while !open.is_empty() {
+        let (from, to) = open.pop() ?? (0, 0)
+        let (a, b) = (path[from], path[to])
+        let (worst, off) = (from, SLACK_S)
+        for k in from + 1..to {
+            let line = a.0 + (b.0 - a.0) * (path[k].1 - a.1) / (b.1 - a.1)
+            let apart = (path[k].0 - line).abs()
+            if apart > off {
+                worst = k
+                off = apart
+            }
+        }
+        if worst == from { continue }
+        keep[worst] = true
+        open.push((from, worst))
+        open.push((worst, to))
+    }
+    let out: Vec<(f64, f64)> = []
+    for k in 0..path.len() { if keep[k] { out.push(path[k]) } }
+    out
+}
