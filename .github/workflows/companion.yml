@@ -41,3 +41,16 @@ jobs:
           path: out/companion/Release/BloodlineCompanion.exe
           if-no-files-found: error
           retention-days: 7
+
+  # The folder for Linux is an empty shell, which must go on compiling as the shared code changes.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion
+          cmake --build out/companion --parallel
