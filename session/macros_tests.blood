@@ -109,7 +109,7 @@ test "a macro with a lane moves a hardware synth and an effect on notes played b
     assert of.is_macro() && s.move_by(Control { track: 1, target: id, param: catalog.HARDWARE_CHANNEL }, .None, .None).is_none()
     assert s.set_lane_points(of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
     let x = told(s)
-    assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[3] == 127.0
+    assert x.moves.len() == 1 && x.moves[0].what == 3 && x.moves[0].points[1] == 0.0 && x.moves[0].points[x.moves[0].points.len() - 1] == 127.0
     let t = Session.new()
     let track = t.add_track("Keys") ?? 0
     assert t.set_instrument(track, catalog.SYNTH).is_some()
@@ -118,4 +118,24 @@ test "a macro with a lane moves a hardware synth and an effect on notes played b
     let words = t.note_effect_words(track).len()
     assert t.set_lane_points(led, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
     assert t.note_effect_words(track).len() > words
+}
+
+test "a choice that a macro with a lane moves jumps from value to value" {
+    let r = turned_rack()
+    let shape = Control { track: r.track, target: r.eq, param: catalog.BAND_SHAPE.to_u32() }
+    assert r.s.move_by(shape, .Some(0), .None) == .Some(r.of) && r.s.set_way(shape, 0.1, 0.9)
+    let .Some(range) = r.s.control_range(shape) else { assert false; return }
+    // Up, all at once down on one beat, and up again.
+    assert r.s.set_lane_points(r.of, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }, Point { beat: 4.0, value: 0.0 }, Point { beat: 6.0, value: 0.7 }])
+    let .Some(t) = r.s.track(r.track) else { assert false; return }
+    let lanes = track_heard_lanes(t)
+    let .Some(k) = lanes.find_index({ l => l.param == shape.param && l.target == r.eq }) else { assert false; return }
+    let xs = lanes[k].points.clone()
+    assert xs.len() > 6 && in_order(xs) && xs.view_of().all({ p => p.value == std.f64.round(p.value) })
+    for i in 2..xs.len() { assert xs[i].beat > xs[i - 2].beat }
+    for i in 0..60 {
+        let beat = i.to_f64() / 10.0 + 0.05
+        let place = 0.1 + 0.8 * if beat < 4.0 { beat / 4.0 } else { (beat - 4.0) / 2.0 * 0.7 }
+        assert lanes[k].value_at(beat) == std.f64.round(range.min + place * (range.max - range.min))
+    }
 }
