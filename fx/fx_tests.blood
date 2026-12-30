@@ -119,6 +119,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.SPACE => [(SPACE_DECAY, 3.0), (SPACE_SHIMMER, 60.0), (SPACE_LOW_CUT, 20.0), (SPACE_EARLY, 60.0), (SPACE_MOVEMENT, 80.0), (SPACE_MIX, 60.0)]
         catalog.SHIFTER => [(catalog.SHIFT_BY, 150.0), (catalog.SHIFT_WIDTH, 40.0), (catalog.SHIFT_FEEDBACK, 60.0), (catalog.SHIFT_DELAY, 10.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 80.0)]
+        catalog.RESONATORS => [(catalog.RESON_CHORD, 2.0), (catalog.RESON_DECAY, 0.4), (catalog.RESON_BRIGHT, 70.0), (catalog.RESON_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
@@ -166,6 +167,7 @@ test "the kinds and their parameters keep their numbers" {
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "24 Space: Decay s, Size %, Pre-delay ms, Shimmer %, Pitch, Freeze, Tail, Tail length ms, Damp highs %, Mix %, Damp lows %, Low cut Hz, Early sound %, Density %, Movement %, Delay in, Duck %, Add sound",
         "26 Shifter: Ring, Shift Hz, Fine Hz, Ring at Hz, Ring wave, Direction, Width %, Feedback %, Delay ms, Mix %, Follow, Amount %, LFO rate Hz, Sync, Rhythm",
+        "27 Resonators: Kind, Chord, Root key, Spread, Decay s, Brightness %, Struck at %, Mix %, Note 1 key, Fine 1 cents, Level 1 %, Pan 1 %, Note 2 key, Fine 2 cents, Level 2 %, Pan 2 %, Note 3 key, Fine 3 cents, Level 3 %, Pan 3 %, Note 4 key, Fine 4 cents, Level 4 %, Pan 4 %, Note 5 key, Fine 5 cents, Level 5 %, Pan 5 %, Note 6 key, Fine 6 cents, Level 6 %, Pan 6 %",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
@@ -358,7 +360,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (SPACE, SPACE_MIX.to_u32()), (SHIFTER, catalog.SHIFT_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (DRUM_BUS, catalog.DB_MIX), (GRAINS, catalog.GRAINS_MIX.to_u32()), (RESONATORS, catalog.RESON_MIX.to_u32()),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -422,10 +424,10 @@ test "neutral settings return the input unchanged" {
 
 test "a mix turned to 0 while playing ends up exactly dry" {
     let input = noise(4000, 0.5, 4)
-    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, SHIFTER, TREMOLO, GRAINS] {
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, SHIFTER, RESONATORS, TREMOLO, GRAINS] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
-        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else if kind == SHIFTER { catalog.SHIFT_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
+        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else if kind == SHIFTER { catalog.SHIFT_MIX.to_u32() } else if kind == RESONATORS { catalog.RESON_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
         assert d.set(mix, 0.0)
         let (l, r) = both(mut d, input)
         assert l[0..500] != input[0..500]
@@ -545,6 +547,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
         catalog.SHIFTER => 0.8 + values[catalog.SHIFT_DELAY] / 1000.0 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[catalog.SHIFT_FEEDBACK] / 100.0)))
+        // The limiter may hold back 60 dB of ringing, which has to fall first.
+        catalog.RESONATORS => 0.5 + 3.0 * values[catalog.RESON_DECAY]
         catalog.TREMOLO => 0.1
         // The ring falls by 60 dB in its decay.
         catalog.DRUM_BUS => 0.5 + 2.0 * values[catalog.DB_DECAY.to_u64()]
@@ -622,6 +626,7 @@ test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STER
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER, seed) }
+test "long random movement stays bounded: resonators" (seed: u64) { wander(RESONATORS, seed) }
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BUS, seed) }
 test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }

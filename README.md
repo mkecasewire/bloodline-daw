@@ -306,7 +306,7 @@ Click **FX** on a track, a group, a return or **Main**, then **+ Add**. Sound ru
 | --- | --- |
 | At the top | Equaliser, Compressor, Delay, Reverb, Limiter, and **VST3 plugin…** |
 | **Loudness** | Gate, Transient shaper, Dynamic EQ, Multiband compressor, Duck to the beat, Drum bus |
-| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Shifter |
+| **Colour** | Saturator, Distortion, Bitcrusher, Glitch, Amp, Shifter, Resonators |
 | **Movement** | Chorus, Flanger, Phaser |
 | **Space and voice** | Grain cloud, De-esser, Stereo tool, Room, Vocoder, Space |
 | **Notes** | Arpeggiator, Chord, Scale, Note echo, Velocity, Note length, Pitch, Random. These change notes before the instrument plays them. |

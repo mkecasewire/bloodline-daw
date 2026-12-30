@@ -24,6 +24,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut off the peaks of drums cleanly with Clipper.** Shave peaks at the ceiling with a hard or soft knee, 4x or 8x oversampling,
   stereo linking, a true-peak option, and **Hear cut** to listen to what is removed. Find it under **Loudness** in **Effects**.
   Read more in [Mixing](mixing.md).
+- **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings, tubes, plates or bars that
+  ring on six notes, in the key of the song if it has one. Choose it under **+ Add**, **Colour** in the effects of a track. Read more in
+  [Mixing](mixing.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).
