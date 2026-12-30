@@ -51,7 +51,7 @@ selection are grey.
 - **Edit › Join** puts two continuous pieces of the same file back together. They must
   touch on one track, have matching gain and have no fades where they meet.
 - **Edit › Rename** changes the selected clip's name. **Edit › Select all clips** selects the
-  whole arrangement. **Edit › Loop selection** [repeats a passage](time.md) during playback.
+  whole arrangement. **Time › Loop selection** [repeats a passage](time.md) during playback.
 - **Edit › Colour…** gives all selected clips a colour of their own, for example for the choruses. It
   stays with copies and pieces, and on another track. **Like the track** takes it away again.
 - **Notes › Edit notes** opens a [note clip](notes.md). **Notes › Export MIDI** saves the notes

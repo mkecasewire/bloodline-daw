@@ -63,7 +63,7 @@ priv fn lay(mut s: Session, clips: [Clip], from: f64, long: f64, bpm: Tempo, spa
             while true {
                 let by = x.at - x.into - from + long * n
                 n += 1.0
-                let c = Clip { start: source.start + by, ..source.clone() }
+                let c = Clip { start: source.start + by, link: .None, ..source.clone() }
                 if c.start >= x.to - TOUCH { break }
                 if c.start + beats <= x.at + TOUCH { continue }
                 if c.tempo == 0.0 && (c.start < 0.0 || std.f64.abs(c.end(now) - c.start - beats) > TOUCH) { c.tempo = beats * 60.0 / c.dur }
