@@ -3,7 +3,7 @@
 namespace catalog
 
 /// The name of the first settings of every list.
-pub const START_DEFAULT: str = "Default"
+priv const START_DEFAULT: str = "Default"
 
 priv struct Start {
     name: str
@@ -294,7 +294,8 @@ priv fn note_starts(kind: u32) -> Vec<Start> {
     }
 }
 
-priv fn effect_preset_count(kind: u32) -> u32 {
+/// How many settings a kind has in this file, 0 for one with a list of its own or none.
+pub fn effect_preset_count(kind: u32) -> u32 {
     let n = starts(kind).len().to_u32()
     if n == 0 { 0 } else { n + 1 }
 }

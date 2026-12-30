@@ -1,9 +1,10 @@
 namespace catalog
 
-// The amp, the multiband compressor and the vocoder have sounds of their own, and Room its responses.
+// Without those that have sounds of their own, such as the amp, and Room with its responses.
 priv fn with_starts() -> Vec<u32> {
-    let kinds = [k for k in EFFECTS if !(k is AMP | MULTIBAND | VOCODER | ROOM)]
+    let kinds = [k for k in EFFECTS if effect_preset_count(k) > 0]
     for k in NOTE_EFFECTS { kinds.push(k) }
+    assert kinds.len() >= 25
     kinds
 }
 
