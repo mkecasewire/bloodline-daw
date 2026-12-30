@@ -142,6 +142,9 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + catalog.WINDS_BRIGHTNESS.to_u64()] = 0.0
         words[at + catalog.WINDS_NOISE.to_u64()] = 0.0
         words[at + catalog.WINDS_VIBRATO.to_u64()] = 0.0
+    } else if kind == catalog.CHIP {
+        words[at] = 1.0
+        words[at + catalog.CHIP_SMOOTH.to_u64()] = 1.0
     } else if kind == catalog.STRINGS {
         words[at + 1] = 0.0
         words[at + 2] = 0.0

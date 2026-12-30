@@ -50,6 +50,7 @@ silent until you choose an instrument again.
   a pulse. Compare **Felt hammers** and **Bell attack**.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
 - **Winds and brass** blows a tube with a **Flute**, a **Reed** or **Brass** lips. **Play winds and brass** below has more.
+- **Chip** has the plain beeps, hisses and quick chords of early computers. **Play chip sounds** below has more.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
 - **Voices** sings, from a quiet choir to a talking robot. See below.
@@ -69,6 +70,25 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - **Vibrato** begins after **Vibrato delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
+
+## Play chip sounds
+
+Choose **Chip** in the list of kinds, then click the name of the sound for leads, basses, quick chords and drums.
+
+- **Wave** is a **Pulse**, a **Triangle** in 16 steps, **Noise** or **Drawn**. A thin **Pulse width** sounds nasal, 50% hollow.
+  With **Short noise** on, the noise repeats so quickly that it has the pitch of the key.
+- **List** changes the note in quick steps. **Major chord** plays three notes in turn so fast that one key sounds like a chord. **Kick**,
+  **Snare** and **Hat** make drums, best with the triangle or noise. **Trill**, **Echo** and **Width sweep** do what they say.
+- **Hold each step** makes a list slower. It moves on 60 times a second, or 50 times with **60 Hz clock** off.
+- **Smooth edges** takes away the roughness of high notes. Leave it off for the raw sound.
+
+Press **More** for the other settings:
+
+- **Write your own list.** Set **List** to **Own** and choose the number of **Own list steps**. Each step has a pitch in semitones from the key, a
+  level from 0 to 15 and a pulse width. **Repeat from** is the step that follows the last one. On **Stay** the last one is held,
+  and if its level is 0 the note ends.
+- **Draw a wave.** Set **Wave** to **Drawn** and move the 32 settings from **Wave 1** to **Wave 32**, the heights of one cycle.
+- With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
 
 ## Make a synth wide or let it move
 

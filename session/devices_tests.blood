@@ -358,3 +358,19 @@ test "pitch and harmony is saved, and all but its way can move, because that dec
     assert copy.project() == s.project() && copy.lane(level).is_some()
     assert copy.device(id) is .Some(d) && d.kind == 25 && d.params.len() == 19 && d.params[0] == -5.0 && d.params[11] == 1.0 && d.params[17] == 12.5
 }
+
+test "the chip keeps its settings in a saved song and while it is frozen" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.CHIP) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 117 && d.params.len() == 100 && d.samples.is_empty()
+    assert s.set_device_param(id, catalog.CHIP_LIST, 13.0) && s.set_device_param(id, catalog.CHIP_OWN_PITCH + 2, -7.0) && s.set_device_param(id, catalog.CHIP_DRAWN + 31, 9.0)
+    assert !s.set_device_param(id, 100, 0.0)
+    assert s.add_note_clip(1, "Line", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]) is .Some(_)
+    let before = s.project().to_owned()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == before
+    let render = add_sample(mut s, 64_000)
+    assert s.freeze([(1, render)]) && plan_kinds(planned(s)).is_empty()
+    assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [117.0]
+}

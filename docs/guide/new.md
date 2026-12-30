@@ -37,6 +37,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Play winds and brass.** Flutes, reeds and brass in one instrument, with 18 sounds. Press a key harder or use a breath controller to
   let a held note swell, and play lines with slurs. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play the beeps of early computers.** The new instrument **Chip** has pulses, a stepped triangle, noise and a wave that you draw, and
+  lists that make fast chords, drums and trills from single notes. It comes with 20 sounds. [Instrument of the track](app) Read more in
+  [Instruments](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

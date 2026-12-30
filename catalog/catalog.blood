@@ -110,8 +110,10 @@ pub const HARDWARE: u32 = 111
 pub const CHOIR: u32 = 113
 /// Flutes, reeds and brass made by calculation.
 pub const WINDS: u32 = 115
+/// The plain waves of early computers, moved by quick lists.
+pub const CHIP: u32 = 117
 /// Every kind of instrument that the engine runs.
-pub const INSTRUMENTS: [u32; 12] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED, CHOIR, WINDS]
+pub const INSTRUMENTS: [u32; 13] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, SAMPLED, CHOIR, WINDS, CHIP]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -193,6 +195,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         HARDWARE => .Some("Hardware synth")
         CHOIR => .Some("Voices")
         WINDS => .Some("Winds and brass")
+        CHIP => .Some("Chip")
         _ => .None
     }
 }
@@ -249,6 +252,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         GRANULAR => if index.to_u64() < GRANULAR_PARAMS.len() { .Some(GRANULAR_PARAMS[index.to_u64()].clone()) } else { .None }
         CHOIR => if index.to_u64() < VOICES_PARAMS.len() { .Some(VOICES_PARAMS[index.to_u64()].clone()) } else { .None }
         WINDS => if index.to_u64() < WINDS_PARAMS.len() { .Some(WINDS_PARAMS[index.to_u64()].clone()) } else { .None }
+        CHIP => if index.to_u64() < CHIP_PARAMS.len() { .Some(CHIP_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
 }
