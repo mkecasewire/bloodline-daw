@@ -162,7 +162,7 @@ For one audio clip, the menu has more:
 
 | Menu | What it offers |
 | --- | --- |
-| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
+| **Sound** | **Effect…** on just this clip, **Clean up…** for noise, hum, clicks and pauses, **Correct pitch…** for a voice, **Add backing voices…**, **Cut at hits…**, **New beat from this loop…**, **Play as instrument**, **Find key and chords** and **Split into parts…** |
 | **Edit audio** | Reverse, normalise, remove silence at the ends, make mono, swap left and right |
 | **Time** | **Tempo and pitch…**, **Fit to the song**, and **Beats…** to make a live recording keep time |
 | **Notes** | **Turn into notes…** writes notes from a melody or a beat |
@@ -398,7 +398,7 @@ Then use your plugins:
 
 Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
 the website in Chrome and with Bloodline on your own computer. If you downloaded the companion before 31 December 2026, download it again: older ones do not
-accept the website. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
+accept the website. VST2 plugins do not run, and there is no download for Mac or Linux yet. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 

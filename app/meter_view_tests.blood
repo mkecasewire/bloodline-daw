@@ -1,0 +1,127 @@
+/// The Meters panel, driven with real events. The test plays the host's part.
+namespace app;
+
+// A report about a source: its correlation, its strongest tone, and the bands that are loud.
+priv fn view_report(source: u32, seconds: f64, correlation: f64, hz: f64, first: u64, last: u64) -> Vec<f32> {
+    let out: Vec<f32> = [source.to_f32(), seconds.to_f32(), -13.0, -14.5, -15.0, 4.0, -1.5, correlation.to_f32(), -17.0, -17.0, hz.to_f32(), -20.0]
+    for b in 0..V_BANDS { out.push(if b >= first && b <= last { -24.0 } else { -80.0 }) }
+    for i in 0..2 * POINTS { out.push(if i % 2 == 0 { 0.5 } else { -0.25 }) }
+    out
+}
+
+test "the panel asks for Main, then the chosen track and one beside it, and for nothing once closed" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    r.pick("Project menu")
+    r.click_on(0, "Meters")
+    assert r.m.effects == [(VIEW_MIX, 0.0)] && r.m.view_sources() == [0]
+    r.press_button("Chosen track")
+    assert r.m.notice == "Click the name of a track first." && r.m.view_sources() == [0]
+    r.m.effects.clear()
+    choose_track(mut r.m, a)
+    r.press_button("Chosen track")
+    r.press_button("Next track to compare with")
+    assert [x.source for x in r.m.mix_view.seen] == [a, b] && r.m.effects == [(VIEW_MIX, 0.0), (VIEW_MIX, 0.0)]
+    // The panel follows another choice. A track is not compared with itself, nor with one that is gone.
+    choose_track(mut r.m, b)
+    r.redraw()
+    r.press_button("Start again")
+    assert [x.source for x in r.m.mix_view.seen] == [b]
+    r.press_button("Next track to compare with")
+    r.press_button("Main")
+    assert r.m.song.delete_track(b)
+    r.press_button("Goal for the loudness")
+    assert r.m.mix_view.seen.len() <= 2 && !r.m.view_sources().contains(b)
+    r.m.effects.clear()
+    r.press_button("Close")
+    assert r.m.effects == [(VIEW_MIX, 0.0)] && r.m.mix_view.seen.is_empty()
+}
+
+test "reports of another source or with bad numbers are refused" {
+    let r = Rig.new()
+    assert !r.m.viewed(0, view_report(0, 1.0, 1.0, 440.0, 10, 20))
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    let good = view_report(0, 1.0, 1.0, 440.0, 10, 20)
+    assert !r.m.viewed(1, good) && !r.m.viewed(0, good[1..]) && !r.m.viewed(0, []) && !r.m.viewed(0, view_report(7, 1.0, 1.0, 440.0, 10, 20))
+    for bad in [std.f32.NAN, std.f32.INFINITY, 1.0e9] {
+        let values = good.clone()
+        values[200] = bad
+        assert !r.m.viewed(0, values)
+    }
+    assert r.m.mix_view.seen[0].values.is_empty() && r.m.viewed(0, good)
+}
+
+test "the words say what the pictures show" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    assert r.m.width_text() == "Play the song to see it."
+    for _ in 0..3 { assert r.m.viewed(0, view_report(0, 1.0, -0.8, 442.0, 10, 20)) }
+    assert r.m.width_text() == "Correlation \u{2212}0.8: gets lost in mono"
+    assert r.m.tone_text() == "Strongest tone: A4, 8 cents high (442 Hz, \u{2212}20.0 dB)"
+    assert r.m.loud_text().contains("since the start \u{2212}15.0 LUFS")
+    // It stays for a second, and one that only flashes by does not show.
+    assert r.m.viewed(0, view_report(0, 1.0, 1.0, 110.0, 10, 20)) && r.m.tone_text().contains("A4")
+    for _ in 0..40 { assert r.m.viewed(0, view_report(0, 1.0, 1.0, 0.0, 10, 20)) }
+    assert r.m.tone_text() == "Strongest tone: \u{2013}" && r.m.width_text().ends_with("almost mono")
+    r.redraw()
+}
+
+test "the loudness keeps one value a second, for the last minutes" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    for i in 0..60 { assert r.m.viewed(0, view_report(0, i.to_f64() / 30.0, 1.0, 0.0, 10, 20)) }
+    assert r.m.mix_view.loud == [-14.5, -14.5]
+    for i in 2..500 { assert r.m.viewed(0, view_report(0, i.to_f64(), 1.0, 0.0, 10, 20)) }
+    assert r.m.mix_view.loud.len() == LOUD_SECONDS
+}
+
+test "the slow average counts short hits, and waits while nothing plays" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    // One report in ten is loud: a tenth of the power is 10 dB less.
+    for i in 0..60 { assert r.m.viewed(0, if i % 10 == 0 { view_report(0, 1.0, 1.0, 0.0, 10, 20) } else { view_report(0, 1.0, 1.0, 0.0, 200, 200) }) }
+    assert (r.m.mix_view.seen[0].slow[15] + 34.0).abs() < 0.1 && r.m.mix_view.seen[0].peaks[15] == -24.0
+    let silence: Vec<f32> = [if i == 8 || i == 9 { -120.0f32 } else { 0.0 } for i in 0..VIEWED]
+    let before = r.m.mix_view.seen[0].slow.clone()
+    assert r.m.viewed(0, silence) && r.m.mix_view.seen[0].slow == before
+}
+
+test "two tracks are marked where both are loud" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Next track to compare with")
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.viewed(0, view_report(0, 1.0, 1.0, 0.0, 20, 40)) && r.m.viewed(1, view_report(a, 1.0, 1.0, 0.0, 35, 60))
+    assert clashes(r.m.mix_view.seen[0].slow, r.m.mix_view.seen[1].slow) == [(35, 40)]
+    assert r.m.clash_text() == "Both are loud from 146 Hz to 206 Hz."
+    r.redraw()
+    assert clashes([-10.0, -80.0], [-80.0, -10.0]).is_empty() && clashes([-90.0], [-90.0]).is_empty() && clashes([1.0], []).is_empty()
+}
+
+priv fn plan_words(r: Rig) -> Vec<f64> {
+    let none: Vec<f64> = []
+    let words = Vec.filled(r.m.song.plan(0.0, mut none), 0.0f64)
+    let _ = r.m.song.plan(0.0, mut words)
+    words
+}
+
+test "listening in mono shows a sign, leaves the song and its plan alone, and ends with the song" {
+    let r = Rig.new()
+    let (revision, plan) = (r.m.song.revision(), plan_words(r))
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Mono")
+    assert r.m.effects.contains((LISTEN_AS, 1.0)) && r.controls("Listening in mono \u{00D7}").len() == 1
+    assert r.m.song.revision() == revision && plan_words(r) == plan
+    // In every view, also once the panel is closed.
+    r.press_button("Close")
+    r.key(0, 109.0)
+    assert r.m.mixer && r.controls("Listening in mono \u{00D7}").len() == 1
+    r.press_button("Listening in mono \u{00D7}")
+    assert r.m.mix_view.ears == 0 && r.controls("Listening in mono \u{00D7}").is_empty()
+    on(mut r.m, .MixView { msg: .Listen { ears: 4 } }, ui.Cmds.new())
+    r.m.effects.clear()
+    r.m.reset_view()
+    assert r.m.effects == [(LISTEN_AS, 0.0)] && r.m.mix_view.ears == 0
+}

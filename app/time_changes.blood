@@ -57,7 +57,7 @@ pub fn on_time(mut m: Model, msg: TimeMsg) {
     }
 }
 
-priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: TIMELINE_X + std.f64.max(0.0, x), y: m.h - STATUS_H } }
+priv fn open_time(mut m: Model, x: f64) { m.menu = .Time { x: m.timeline_x() + std.f64.max(0.0, x), y: m.h - m.status_h() } }
 
 /// Changes the tempo in force at the start marker, up to the next change, and says why if that cannot be.
 pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
