@@ -1,6 +1,6 @@
 // Bloodline: finds which parts of the page changed since the frame before, so that only those are painted again.
 // While a song plays that is the playhead, the meters and the clock, and not every waveform.
-import { STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND } from './abi.js'
+import { STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY, STROKE, STROKE_KIND } from './abi.js'
 
 // More rectangles than this are joined, and a frame that changes more of the page than this is painted whole.
 const MOST_RECTS = 6
@@ -121,8 +121,12 @@ function pick(words, wanted, size) {
 /** Remembers the frame before. */
 export function createChanges() {
   let last = null
+  // Whether something that floats above the page changed.
+  let overlay = false
   let spare = new Uint32Array(0)
   return {
+    /** Whether what floats above the page has to be painted too. */
+    get overlay() { return overlay },
     /** The next frame is painted whole. */
     forget() { last = null },
     /**
@@ -131,6 +135,7 @@ export function createChanges() {
      */
     next(frame, key, width, height, scale) {
       const before = last
+      overlay = false
       const { count } = frame
       const size = count * WORDS
       // The frame lies in memory that the next step writes over, so it is copied, into the array of two frames ago.
@@ -150,6 +155,7 @@ export function createChanges() {
         const floats = new Float32Array(words.buffer)
         return (i) => {
           if (reaches(words, i)) return false
+          overlay ||= (words[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY) !== 0
           const r = i * WORDS + QUAD.rect / 4
           return region.add(floats[r], floats[r + 1], floats[r + 2], floats[r + 3], scale)
         }
@@ -158,11 +164,17 @@ export function createChanges() {
       if (!compare(before.count, count, sameQuad, quad(before.quads), quad(quads))) return null
       const stroke = (words) => {
         const floats = new Float32Array(words.buffer)
-        return (i) => region.add(...strokeBox(floats, words, i), scale)
+        return (i) => {
+          overlay ||= (words[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY) !== 0
+          return region.add(...strokeBox(floats, words, i), scale)
+        }
       }
       const sameStroke = sameWords(before.strokes, strokes, STROKE_WORDS)
       if (!compare(before.strokeCount, strokeCount, sameStroke, stroke(before.strokes), stroke(strokes))) return null
-      const run = (runs) => (i) => region.add(runs[i].x, runs[i].y, runs[i].w, runs[i].h, scale)
+      const run = (runs) => (i) => {
+        overlay ||= !!runs[i].overlay
+        return region.add(runs[i].x, runs[i].y, runs[i].w, runs[i].h, scale)
+      }
       const sameText = (i, j) => sameRun(before.runs[i], frame.runs[j])
       if (!compare(before.runs.length, frame.runs.length, sameText, run(before.runs), run(frame.runs))) return null
       return region.rects

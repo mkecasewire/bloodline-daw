@@ -75,7 +75,7 @@ test "groups, returns, sends, notes, instruments and automation arrive together"
         note_clips: [shown.clone(), Clip { start: 6.0, ..shown.clone() }]
     })
     let p = s.project().to_owned()
-    assert p.name == "Song" && p.bpm == 100.0 && p.tracks.len() == 4 && p.main_lanes.len() == 1
+    assert p.name == "Song" && p.bpm.start() == 100.0 && p.tracks.len() == 4 && p.main_lanes.len() == 1
     assert p.tracks[1].group == p.tracks[0].id && p.tracks[2].group == p.tracks[1].id && p.tracks[3].group == 0 && !p.tracks[3].solo
     let t = p.tracks[2].clone()
     assert t.sends.len() == 1 && t.sends[0].to == p.tracks[3].id && t.instrument.is_some()
@@ -103,7 +103,7 @@ test "a clip that follows the tempo ends where the next one begins" {
     let slow = Clip { tempo: 240.0, offset: 0.0, ..clip(1, id, 0.0, 1.0) }
     assert s.arrange(song([track(1)], [slow, clip(1, id, 2.0, 1.0)]))
     let c = s.project().clips[0].clone()
-    assert c.tempo == 240.0 && c.dur == 0.5 && c.end(120.0) == 2.0
+    assert c.tempo == 240.0 && c.dur == 0.5 && c.end(Tempo.steady(120.0)) == 2.0
 }
 
 test "starting over forgets the past and what nothing uses" {

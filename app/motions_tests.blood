@@ -35,7 +35,7 @@ test "the mark on a slider is where the engine has the setting" {
     for (beat, want) in [(0.0f64, 25.0f64), (2.0, 50.0), (3.0, 62.5), (4.0, 25.0)] {
         r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
         let .Some(x) = r.m.swing(of, 50.0) else { assert false; return }
-        assert std.f64.abs(x.now - want) < 1e-9 && x.low == 25.0 && x.high == 75.0
+        assert std.f64.abs((x.now ?? 0.0) - want) < 1e-9 && x.low == 25.0 && x.high == 75.0
     }
 }
 
@@ -70,4 +70,115 @@ test "a right-click makes a volume move in steps, which are drawn across, and ra
     r.m.set_knob(.Volume { id: track }, 0.5)
     r.redraw()
     assert r.m.song.track(track) is .Some(t) && t.gain == 0.5
+}
+
+test "a volume follows a track that is chosen from a menu, down and as slowly as wanted" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let beat = r.m.song.add_track("Beat") ?? 0
+    let of = session.Control { track, target: 0, param: session.VOLUME }
+    r.redraw()
+    r.click_on(RIGHT_BUTTON, "${r.m.song.project().tracks[0].name} volume")
+    r.press_button("Move by itself")
+    r.press_button("Follow track")
+    assert motion_at(r.m, of) is .Some(x) && x.shape == catalog.FOLLOW && x.track != track
+    let first = if motion_at(r.m, of) is .Some(x) && r.m.song.track(x.track) is .Some(t) { t.name.clone() } else { "" }
+    r.press_button("Follows: $first")
+    assert r.m.menu is .Followed { .. }
+    r.press_button("Beat")
+    r.press_button("\u{2212}50%")
+    r.press_button("30 ms")
+    r.press_button("800 ms")
+    assert r.m.menu is .Motion { .. } && motion_at(r.m, of) is .Some(x) && x.track == beat && x.depth == -0.5 && x.attack == 0.03 && x.release == 0.8
+    // The band hangs below the value, and only the engine knows where in it the volume is.
+    assert r.m.swing(of, 1.0) is .Some(way) && way.high == 1.0 && way.low < 0.2 && way.now.is_none()
+    r.press_button("Sine")
+    assert motion_at(r.m, of) is .Some(x) && x.depth == 0.5 && x.track == 0
+}
+
+test "a drawn shape gets points, which are dragged, moved by keys and removed" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let of = session.Control { track, target: 0, param: session.VOLUME }
+    r.click_on(RIGHT_BUTTON, "${r.m.song.project().tracks[0].name} volume")
+    r.press_button("Move by itself")
+    r.press_button("Drawn")
+    assert motion_at(r.m, of) is .Some(x) && x.points == [0.0, -1.0, 0.5, 1.0, 1.0, 1.0]
+    let (left, top, _, h) = r.control("Point 1")
+    let (last, _, wide, _) = r.control("Point 3")
+    let w = last + wide - left
+    // A press beside the line makes a point, which goes along to three quarters.
+    r.drag(0, (left + 0.7 * w, top + 0.5 * h), (left + 0.752 * w, top + 0.75 * h))
+    assert motion_at(r.m, of) is .Some(x) && x.points.len() == 8 && x.points[4] == 0.75 && std.f64.abs(x.points[5] + 0.5) < 0.03
+    // A point stops at its neighbour.
+    r.drag(0, (left + 0.5 * w, top + 1.0), (left + 0.9 * w, top + 0.5 * h))
+    assert motion_at(r.m, of) is .Some(x) && x.points[2] == 0.745 && std.f64.abs(x.points[3]) < 0.03
+    let bent = motion_at(r.m, of)
+    let (x, y) = (left + 0.745 * w, top + 0.5 * h)
+    r.press(0, x, y)
+    r.send(5, 0, x, y)
+    r.press(0, x, y)
+    r.lift(0, x, y)
+    assert motion_at(r.m, of) is .Some(x) && x.points.len() == 6 && r.m.menu is .Motion { .. }
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert motion_at(r.m, of) == bent
+}
+
+test "a setting of an instrument can start its motion with each note, and others do not offer it" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let synth = r.m.song.set_instrument(track, catalog.SYNTH) ?? 0
+    let of = session.Control { track, target: synth, param: catalog.SYNTH_CUTOFF }
+    r.m.open_motion(of, 300.0, 300.0)
+    r.redraw()
+    r.press_button("Start with each note")
+    assert motion_at(r.m, of) is .Some(x) && x.notes && r.m.swing(of, 1000.0) is .Some(way) && way.now.is_none()
+    r.press_button("Drawn")
+    assert motion_at(r.m, of) is .Some(x) && x.notes && x.shape == catalog.DRAWN
+    r.m.open_motion(session.Control { param: catalog.SYNTH_NOISE, ..of }, 300.0, 300.0)
+    r.redraw()
+    assert r.controls("Start with each note").is_empty() && !r.controls("Drawn").is_empty()
+}
+
+test "a motion is copied to other settings, as each of them can take it" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let id = edited(r)
+    let mix = r.m.setting_control(id, catalog.DELAY_MIX.to_u32())
+    let drums = r.m.song.add_track("Drums") ?? 0
+    let synth = r.m.song.set_instrument(drums, catalog.SYNTH) ?? 0
+    let cutoff = session.Control { track: drums, target: synth, param: catalog.SYNTH_CUTOFF }
+    let drawn = session.Motion { param: 0, shape: catalog.DRAWN, beats: 2.0, depth: 0.5, points: [0.0, 1.0, 1.0, -1.0], notes: true }
+    assert r.m.song.set_motion(cutoff, drawn)
+    r.click_on(RIGHT_BUTTON, "Mix")
+    assert r.controls("Paste motion").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .Control { of: cutoff, x: 300.0, y: 300.0 }
+    r.redraw()
+    r.press_button("Copy motion")
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Paste motion")
+    // The delay plays no notes, so its rounds follow the song.
+    assert motion_at(r.m, mix) == .Some(session.Motion { param: mix.param, notes: false, ..drawn.clone() })
+    r.key(CTRL, 122.0)
+    assert motion_at(r.m, mix).is_none()
+    // An instrument cannot follow its own track, so that is not offered there.
+    r.m.copied_motion = .Some(session.Motion { shape: catalog.FOLLOW, track: drums, notes: false, ..drawn.clone() })
+    assert r.m.pasted_motion(cutoff).is_none() && r.m.pasted_motion(mix).is_some()
+}
+
+test "the curve of the equaliser is drawn where its settings are now" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    let id = edited(r)
+    let gain = r.m.setting_control(id, (2 * catalog.BAND_PARAMS + 3).to_u32())
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let still = d.to_owned()
+    assert r.m.moved(still).params == still.params
+    // A square is at the top in the first half of its round: a quarter of 48 dB above 0.
+    assert r.m.song.set_motion(gain, session.Motion { param: 0, shape: 4, beats: 4.0, depth: 0.25 })
+    let now = r.m.moved(still).params
+    assert now[gain.param.to_u64()] == 12.0 && now[gain.param.to_u64() - 1] == still.params[gain.param.to_u64() - 1]
+    assert equaliser_db(now, now[gain.param.to_u64() - 1], 48000.0) > equaliser_db(still.params, now[gain.param.to_u64() - 1], 48000.0) + 6.0
 }

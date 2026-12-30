@@ -71,7 +71,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             if m.edit is .Some(e) && e.what is .Tempo {
                 edit_field(mut v, e, "Tempo", 62.0, 24.0)
             } else {
-                let text = std.text.fmt_f64_fixed(p.bpm, 2)
+                let text = std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
                 v.stack("bpm", ui.Box { w: px(62.0), h: px(24.0) }) { mut v =>
                     // The button that takes the press must also handle the drag.
                     let style = button_style(mut v, .Field, true, ui.Font.sized(0.0, 0))
@@ -88,7 +88,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             // The press counts, not the release. The button itself is for the keyboard and screen readers.
             v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
             v.describe(0, "Click in time with the music to set the tempo.")
-            value_button(mut v, "signature", "Beats per bar", "${p.beats_per_bar}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
+            value_button(mut v, "signature", "Beats per bar", "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
             icon_button(mut v, "metronome", "Metronome", .Metronome, if p.metronome { .On } else { .Plain }, 27.0, 24.0, true, Msg.ToggleMetronome)
         }
         group(mut v, "play") { mut v =>

@@ -73,6 +73,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Loop on or off", msg: .ToggleLoop },
         Command { name: "Metronome on or off", msg: .ToggleMetronome },
         Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
+        Command { name: "Change the tempo from the start marker on", msg: .Time { msg: .Tempo } },
+        Command { name: "Tempo and time signature changes…", msg: .Time { msg: .Open }, lanes: true },
         Command { name: "Add audio track", keys: "Alt+T", msg: .AddTrack },
         Command { name: "Add instrument track", keys: "Alt+Shift+T", msg: .AddInstrument },
         Command { name: "Add group", msg: .AddGroup },
@@ -91,6 +93,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
         Command { name: "New project", msg: .NewProject },
@@ -122,12 +125,14 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Drum steps", msg: .DrumSteps },
         Command { name: "Check the mix", msg: .CheckMix { action: .Open } },
         Command { name: "Ideas", msg: .Idea { action: .Toggle }, lanes: true },
+        Command { name: "Notes", msg: .Notepad { msg: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
+        Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
@@ -157,6 +162,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
         Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
+        Command { name: "Show velocity under the notes", msg: .Roll { msg: .Lane { lane: .Velocity } }, needs: .Notes, lanes: true },
+        Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
+        Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
     ]
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
@@ -176,6 +184,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
         Command { name: "Rename clip", keys: "F2", msg: .Rename, needs: .Clip, lanes: true },
@@ -249,6 +258,9 @@ priv fn track_commands(m: Model) -> Vec<Command> {
     ]
     for kind in catalog.EFFECTS {
         all.push(Command { name: "Add effect: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, track: true })
+    }
+    for kind in catalog.NOTE_EFFECTS {
+        all.push(Command { name: "Add effect on notes: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .AddEffect { kind } }, needs: .Plain, track: true })
     }
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })

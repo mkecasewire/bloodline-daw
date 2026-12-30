@@ -68,24 +68,29 @@ priv fn valid_wheels(w: Wheels) -> bool { valid_turns(w.bend, -1.0) && valid_tur
 
 /// Whether a wheel moves somewhere in the list of a note clip.
 pub fn Session.has_wheels(s: Session, id: u32) -> bool {
-    let .Some(i) = clip_index(s.p, id) else { return false }
-    list_index(s.lists, s.p.clips[i].sample) is .Some(k) && !s.lists[k].wheels.is_empty()
+    list_of(s, id) is .Some(k) && !s.lists[k].wheels.is_empty()
 }
 
-/// Replaces how the wheels move in a note clip, in beats from the start of its list. Its copies keep theirs. False for any
+/// How the wheels move in a note clip of the song or of a cell, in beats from the start of its list.
+pub fn Session.clip_wheels(s: Session, id: u32) -> Option<view Wheels> {
+    let k = list_of(s, id) ?? return .None
+    .Some(s.lists[k].wheels)
+}
+
+/// Replaces how the wheels move in a note clip, in the song or in a cell, in beats from the start of its list. Its copies keep theirs. False for any
 /// other clip, points out of order or range, and beyond `MAX_TURNS`.
 pub fn Session.set_clip_wheels(mut s: Session, id: u32, w: Wheels) -> bool {
-    let .Some(i) = clip_index(s.p, id) else { return false }
-    let .Some(k) = list_index(s.lists, s.p.clips[i].sample) else { return false }
+    let .Some(k) = list_of(s, id) else { return false }
     if !valid_wheels(w) { return false }
     if s.lists[k].wheels == w { return true }
     let before = s.p.clone()
-    s.p.clips[i].sample = add_list(mut s, s.lists[k].notes.clone(), w.clone())
+    let list = add_list(mut s, s.lists[k].notes.clone(), w.clone())
+    use_list(mut s.p, id, list)
     finish(mut s, move before)
 }
 
 // The part of a curve that a clip shows, in beats of the song, with a point at both ends.
-priv fn placed_turns(xs: [Point], c: Clip, bpm: f64) -> Vec<Point> {
+priv fn placed_turns(xs: [Point], c: Clip, bpm: Tempo) -> Vec<Point> {
     if xs.is_empty() { return [] }
     let first = Point { beat: c.offset, value: leaving(xs, c.offset) }
     let last = Point { beat: c.offset + c.dur, value: arriving(xs, c.offset + c.dur) }
@@ -121,7 +126,13 @@ priv fn wheels_fit(lists: Vec<NoteList>, p: Project) -> bool {
         let w: view Wheels = lists[k].wheels
         placed += 4 + turns_in(w.bend, c) + turns_in(w.modulation, c)
     }
-    for c in p.cells { if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) { used[k] = true } }
+    for cell in p.cells {
+        if cell.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
+            let (c, w) = (as_clip(x), lists[k].wheels.clone())
+            used[k] = true
+            placed += turns_in(w.bend, c) + turns_in(w.modulation, c)
+        }
+    }
     let stored: u64 = 0
     for k in 0..lists.len() { if used[k] { stored += lists[k].wheels.size() } }
     placed <= MAX_TURNS && stored <= MAX_TURNS
@@ -149,6 +160,29 @@ priv fn wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<WheelRow
                 for x in xs { push_turn(mut out, x) }
             }
             if moves { rows.push(WheelRow { track: t, param, points: move out }) }
+        }
+    }
+    rows
+}
+
+// A cell as a clip at beat 0.
+priv fn as_clip(x: CellClip) -> Clip {
+    Clip { id: x.id, track: 0, sample: x.sample, name: "", start: 0.0, offset: x.offset, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: x.tempo }
+}
+
+// The plan's lanes for the wheels of cells, in beats from the start of each, by its place among the cells of the plan.
+priv fn cell_wheel_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<(u64, u64, Vec<Point>)> {
+    let rows: Vec<(u64, u64, Vec<Point>)> = []
+    if !lists.any({ x => !x.wheels.is_empty() }) { return rows }
+    let place: u64 = 0
+    for cell in p.cells {
+        if take.covers(cell.track) { continue }
+        place += 1
+        let .Some(x) = cell.clip else { continue }
+        let .Some(k) = list_index(lists, x.sample) else { continue }
+        for param in 0..2u64 {
+            let points = placed_turns(if param == 0 { lists[k].wheels.bend } else { lists[k].wheels.modulation }, as_clip(x), p.bpm)
+            if !points.is_empty() { rows.push((place - 1, param, points)) }
         }
     }
     rows

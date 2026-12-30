@@ -3,8 +3,8 @@
 A **motion** moves one setting of an effect or instrument, a volume, a pan or a send while the song plays: a filter that opens and closes every bar,
 a pan that wanders, a delay that breathes. The setting keeps its value, and the motion swings around it.
 
-This page answers the questions first, then gives the order of work. Steps 1 and 2 are built, and of step 6 the motions on
-volume, pan and sends. The other steps are proposals.
+This page answers the questions first, then gives the order of work. All steps are built, except
+for a length in seconds in step 5.
 
 ## Decisions
 
@@ -13,7 +13,7 @@ volume, pan and sends. The other steps are proposals.
 | Where it lives | On what it moves: the device, the send, the track or the main track. At most one for each control |
 | What the setting's own value means | The middle of the swing, whether a hand or an automation lane gives it |
 | Unit of the depth | The length of the slider, so a filter moves in octaves |
-| Clock | The place in the song, never a clock of its own |
+| Clock | The place in the song, never a clock of its own. With "Start with each note", the age of the note |
 | Rate | Once for each step of 64 frames. The device, or a straight line for a level or pan, smooths between steps |
 | Outside the range | The value stops at the end of the slider |
 | Circles | Impossible for motions in time with the song. A motion that follows a sound uses the rules for keys |
@@ -30,7 +30,7 @@ volume, pan and sends. The other steps are proposals.
 
 What it costs: one source cannot be drawn once and used for five settings. For everything in time with the song that is
 no loss to the ear, because two motions with the same shape and length are always at the same place. Changing five at once
-is the inconvenience. If it hurts, "copy this motion to…" answers it without shared sources.
+is the inconvenience. **Copy motion** and **Paste motion** answer it without shared sources.
 
 The same holds for the rest of a track. `Send.motions` has that of its level, `Track.motions` those of volume and pan, and
 `Project.main_motions` that of the main volume. A copied track or send takes them along, and a removed one leaves nothing.
@@ -39,15 +39,19 @@ They stay live on a frozen track, like the volume and pan themselves.
 ## How it is stored and copied
 
 ```
-Motion { param: u32, shape: u32, beats: f64, depth: f64, seed: u32, steps: Vec<f64> }
+Motion { param: u32, shape: u32, beats: f64, depth: f64, seed: u32, steps: Vec<f64>,
+         points: Vec<f64>, notes: bool, track: u32, attack: f64, release: f64 }
 ```
 
-`param` is the setting's place in `catalog/`. `shape` is 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random. `beats` is the
+`param` is the setting's place in `catalog/`. `shape` is 0 sine, 1 triangle, 2 rising, 3 falling, 4 square, 5 steps, 6 random, 7 following a sound, 8 drawn. `beats` is the
 length of one round, from a sixteenth (0.25) to 128. `depth` is the most it moves the slider either way, from 0 to 1.
 `steps` has up to 32 values from -1 to 1, each for an equal part of the round. `seed` picks the random values, one for each
 round.
 
-Saved files get version 16 (open pull requests hold 12 to 15), because older versions would drop the field without a word. A file is refused when a motion
+`points` has up to 32 pairs of a place in the round and a value, in order. `track` is what shape 7 follows, at the speed of
+`attack` and `release`, and its `depth` goes from -1 to 1. A motion keeps the values of the other shapes for later.
+
+Saved files have version 16 for the first seven shapes and 23 for the rest, because older versions would drop the field without a word. A file is refused when a motion
 names an unknown setting, two move one setting, or a number is out of range. A project holds up to 512.
 
 The plan has them in one table before the notes and cells of the launcher, which is there in a short plan too. So starting, changing or
@@ -94,7 +98,9 @@ Each motion moves a frequency, gain or Q, so the time includes the filters that 
 | 128 | 217 µs | 0.5 µs |
 | 384 | 407 µs (15% of the block) | 0.4 µs |
 
-50 motions on the volume and pan of 25 tracks, among them steps and random values, raise the median block from 14 to 34 µs.
+50 motions on the volume and pan of 25 tracks, among them steps and random values, raise the median block from 14 to 34 µs. If all
+of them follow a track it goes from 17 to 39 µs, and with drawn shapes of eight points from 16 to 36 µs. Four synths with eight
+held notes each take 202 µs, 312 µs with the cutoff moving for each of the 32 notes, and 370 µs with three settings moving.
 
 Setting devices for every sample would do that work 64 times as often. By that sum, not by a measurement, one motion would
 cost about 2% of a processor core instead of 0.03%, and 128 motions would not fit in the time there is.
@@ -113,32 +119,59 @@ carried from one step to the next. That settles most questions:
 - **Export, stems, freezing, bouncing and plugins:** each renders the same song places, so all agree with playback.
 - **Stopped:** while the sound rings out or a note is played by hand, the motion runs on from the playhead.
 
-The price is that a motion cannot start with a note or run free of the song. Both come later as other kinds.
+The price is that such a motion cannot run free of the song.
+
+## Following a sound
+
+The engine measures the peak of the followed track in every step of 64 frames, where a sidechain takes it: before the fader,
+so neither **M** nor **S** nor the volume counts. Attack and release smooth it, and the square root of the result, from 0 to
+1, times `depth` moves the slider. So a track at -12 dB moves it half way.
+
+- The level is used one step (1.3 ms) later. The order of the tracks therefore does not matter, and the result is the same for
+  every block size.
+- A device on the followed track itself hears it before its effects. Everything else hears it after them.
+- The level starts from silence at play and after a seek, and goes on through a loop and a new plan.
+- A stem or a frozen track brings the followed track along without its sound.
+
+## Drawn shapes
+
+Straight lines join the points. Before the first and after the last the value stays level, so a shape whose ends differ
+jumps, with the slope below for a level or pan. The panel has its own small drawing, because a round is not a place in the song and
+the automation lane works in beats of the song. Points hold on to sixteenths of the round, and **Alt** lets go.
+
+## With each note
+
+A round starts when the note starts, for each voice, and repeats while it sounds. Only settings that every voice has for itself can do this
+(`catalog.moves_with_notes`): tune, cutoff, resonance, levels and the like of the synth, the sampler, FM, the wavetable and SF2 or SFZ
+sounds. A setting that all voices share, and the drums, organ, piano, strings and granular, have none. Random values depend on the
+key as well, so a chord spreads out and an export still repeats what was heard.
 
 ## What the user sees
 
 Right-click a setting and choose **Move by itself**. It starts with a sine of one bar and a quarter of the slider, and a
-panel opens beside it with the shape, the length and the amount. **Stop moving** removes it.
+panel opens beside it with the shape, the length and the amount. **Stop moving** removes it. **Copy motion** and **Paste
+motion** give the same movement to another setting, with the same amount in slider length.
 
 On the slider, a blue band shows how far the setting swings, the black handle shows its own value, which can still be
 dragged, and a red mark shows where it is now. The name is blue, as for an automated setting. A switch or choice has no
-room for a band; there the blue name is the only sign.
+room for a band; there the blue name is the only sign. A motion that follows a sound or starts with notes has no red mark,
+because only the engine knows its value. The curve of the equaliser moves with the marks; its handles stay at the settings.
 
 ## Limits and circles
 
 A motion in time with the song reads only the song's clock, so it cannot be part of a circle. Motions do not move
-other motions. A motion that follows a sound (step 3) reads the sound of a track, as a sidechain does, so it uses
-`fed_by` and `run_order` and is refused under the same conditions.
+other motions. A motion that follows a sound reads the sound of a track, as a sidechain does, so it is refused where a
+key would be (`fed_by`). An instrument cannot follow its own track, but its effects and its volume can.
 
 ## Order of work
 
 1. **An LFO on any setting** (built): session, plan, engine, panel.
 2. **Steps and random** (built): a row of up to 32 values, and random values that depend only on the place in the song and a stored
    seed, so an export repeats what was heard.
-3. **Follow a sound:** attack, release and the track to follow, with the key table of `engine/keys.blood`.
-4. **Drawn shapes:** points within one round, edited with the automation lane's curve.
-5. **Free time and note starts:** a length in seconds, and a round that starts with each note, for each voice in `synth/`.
-6. **Copy a motion** to other settings. Motions on volume, pan and sends are built.
+3. **Follow a sound** (built): attack, release and the track to follow.
+4. **Drawn shapes** (built): points within one round.
+5. **Note starts** (built): a round that starts with each note, for each voice in `synth/`. A length in seconds is not built.
+6. **Copy a motion** to other settings (built), and motions on volume, pan and sends (built).
 
 Each step adds a shape or a field and so a file version. None changes what an earlier file sounds like.
 
@@ -162,7 +195,10 @@ Each step adds a shape or a field and so a file version. None changes what an ea
 | An effect that is switched off | Its motions are not in the plan | test |
 | A setting that moves changes the delay of its effect | As with automation: the delay is that of the device, not of the setting | by design |
 | An effect behind one with latency | The motion leads the sound by that latency, as automation does today | known gap |
-| A sound saved under "My sounds" | It holds settings only, so the motions of a device are not saved with it yet | known gap |
+| A sound saved under "My sounds" | It keeps its motions, except for those that follow a track of the song | test |
+| The followed track is deleted | The motion ends with it, and undo brings both back | test |
+| A circle through a motion, a key, a group or a return | Refused, in a file too | test |
+| A followed track with latency | The motion is late by that latency | known gap |
 | Steps and squares on a volume | No click, and the new level on the beat | test |
 | A muted or silenced track with a motion | Stays silent, and comes back where the motion is | test |
 | A motion on the volume of a track in a stem export | The files still add up to the mix | test |

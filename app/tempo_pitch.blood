@@ -28,17 +28,16 @@ priv fn open_tempo_pitch(mut m: Model, fit: bool) {
     let .Some(s) = m.song.sample(c.sample) else { return }
     if fit && s.bpm <= 0.0 { return }
     if !m.tool.request.is_empty() { cancel_tool(mut m) }
-    let bpm = m.bpm()
+    let (bpm, beats) = time_of(m, c.start)
     let original = if s.bpm > 0.0 { s.bpm } else { bpm }
     let ratio = original / bpm
     // A loop recorded to the nearest sample can miss a whole bar by half
     // a frame. Remove that rounding error before stretching a slow song.
     if fit {
-        let beats = m.song.project().beats_per_bar.to_f64()
-        let bars = (session.seconds_to_beats(c.dur, original) / beats).round()
-        let exact = session.beats_to_seconds(bars * beats, original)
+        let bars = (c.dur * original / 60.0 / beats).round()
+        let exact = bars * beats * 60.0 / original
         if bars > 0.0 && (exact - c.dur).abs() * s.rate <= 0.5001 {
-            ratio = session.beats_to_seconds(bars * beats, bpm) / c.dur
+            ratio = bars * beats * 60.0 / bpm / c.dur
         }
         m.menu = .None
         let error = stretch_limit(c.dur, s.rate, ratio, 0.0)
@@ -76,8 +75,12 @@ priv fn type_tempo_pitch(mut m: Model, index: u64, change: ui.FieldChange) {
     set_tempo_pitch(mut m, index, value)
 }
 
+// The tempo and the beats of a bar at a beat. The panel fits a clip to those at its start.
+priv fn time_of(m: Model, beat: f64) -> (f64, f64) { (m.bpm().change(beat).bpm, m.bars().at(beat).to_f64()) }
+
 priv fn source_bars(m: Model) -> f64 {
-    session.seconds_to_beats(m.tool.dur, m.bpm()) / m.song.project().beats_per_bar.to_f64()
+    let (bpm, beats) = time_of(m, if m.song.clip(m.tool.clip) is .Some(c) { c.start } else { 0.0 })
+    m.tool.dur * bpm / 60.0 / beats
 }
 
 priv fn set_tempo_pitch(mut m: Model, index: u64, value: f64) {

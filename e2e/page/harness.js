@@ -10,7 +10,9 @@ const missing = new Map()
 const unanswered = []
 globalThis.AudioContext = class extends NativeContext {
   constructor(options) {
-    super(query.has('rate') ? { ...options, sampleRate: Number(query.get('rate')) } : options)
+    // Read again, because a test may give the next one another rate.
+    const rate = new URLSearchParams(location.search).get('rate')
+    super(rate ? { ...options, sampleRate: Number(rate) } : options)
     contexts.push(this)
   }
 }
@@ -209,6 +211,8 @@ const bl = {
   json,
 
   context: () => contexts[0],
+  /** The newest engine node. */
+  node: () => nodes.at(-1),
   /** How many times the engine has been started. */
   engines: () => nodes.length,
   /** Waits until the engine holds all of a sample. */

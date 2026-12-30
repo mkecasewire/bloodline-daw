@@ -1,0 +1,46 @@
+/// Effects that change notes before the instrument. `notefx/` plays them.
+namespace catalog
+
+/// Keeps notes in a scale. 201, 202 and 204 to 207 are for the other effects of `notefx/`.
+pub const NOTE_SCALE: u32 = 203
+/// Every kind of effect on notes.
+pub const NOTE_EFFECTS: [u32; 1] = [NOTE_SCALE]
+
+/// The scale's first note, C = 0.
+pub const SCALE_TONIC: u32 = 0
+/// Position in `notefx.SCALE_NAMES`, or `SCALE_OWN`.
+pub const SCALE_SCALE: u32 = 1
+/// 0 moves other keys to the nearest note of the scale (down when two are as near), 1 drops them.
+pub const SCALE_DROP: u32 = 2
+/// Moves the result, in semitones.
+pub const SCALE_TRANSPOSE: u32 = 3
+/// Keys below this one stay as they are.
+pub const SCALE_LOW: u32 = 4
+/// Keys above this one stay as they are.
+pub const SCALE_HIGH: u32 = 5
+/// First of twelve, for the tonic and the keys above it: 0 drops the key, any other number is one more than the semitones
+/// above the tonic that it plays. Used by `SCALE_OWN` only.
+pub const SCALE_MAP: u32 = 6
+/// The value of `SCALE_SCALE` for a map of one's own.
+pub const SCALE_OWN: u32 = 13
+
+priv const SCALE_PARAMS: [Param; 6] = [
+    Param { name: "Tonic", unit: "", min: 0.0, max: 11.0, default: 0.0, whole: true }
+    Param { name: "Scale", unit: "", min: 0.0, max: 13.0, default: 0.0, whole: true }
+    Param { name: "Drop other keys", unit: "", min: 0.0, max: 1.0, default: 0.0, whole: true }
+    Param { name: "Transpose", unit: "st", min: -36.0, max: 36.0, default: 0.0, whole: true }
+    Param { name: "Lowest key", unit: "key", min: 0.0, max: 127.0, default: 0.0, whole: true }
+    Param { name: "Highest key", unit: "key", min: 0.0, max: 127.0, default: 127.0, whole: true }
+]
+
+priv fn note_scale_param(index: u32) -> Option<Param> {
+    if index < SCALE_MAP { return .Some(SCALE_PARAMS[index.to_u64()].clone()) }
+    let key = index - SCALE_MAP
+    if key < 12 { .Some(choice("Key ${key + 1}", 13.0, key.to_f64() + 1.0)) } else { .None }
+}
+
+/// Whether this changes notes, so that it belongs before the instrument.
+pub fn is_note_effect(kind: u32) -> bool {
+    for code in NOTE_EFFECTS { if code == kind { return true } }
+    false
+}
