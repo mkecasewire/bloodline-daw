@@ -49,7 +49,7 @@ One WebSocket. Requests are text: a number chosen by the page, a word, then argu
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"wheels":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -94,6 +94,12 @@ order of frame, at most one on a frame. The setting runs straight from one to th
 after the last. The companion passes this on in pieces of 512 frames. A setting with moves does not follow its knob, and one
 that the plugin does not have does nothing. A companion that answers `hello` without `settings` knows neither moves nor the two requests
 about settings.
+
+A setting from 2³¹ on is a MIDI controller for an instrument: 2³¹ plus 1 is modulation, plus 129 is pitch bend with 0.5 in
+the middle. The other numbers are those of VST3's `ControllerNumbers`. VST3 has no such messages, so the companion asks the plugin
+which of its settings each controller moves (`IMidiMapping`) and moves that. One the plugin does not name does nothing, and a
+lane for the same setting has the say. The wheel stays where the last move left it. A companion that answers `hello` without
+`wheels` ignores them.
 
 Audio frames are answered with audio frames; sending a state is answered with `{"re":…}`. The state saved in a project is
 the VST3 component state exactly as the plugin gave it, which is also what an Ableton set holds. Settings from the VST2 version

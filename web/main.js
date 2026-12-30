@@ -1099,6 +1099,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
+  if (playing) pluginTracks.watch()
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)
@@ -1566,6 +1567,8 @@ async function buildReaper(pending) {
 
 // The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
 let liveSet = null
+// How to look in each folder chosen since the page opened, newest first. The next set looks there by itself.
+let audioFolders = []
 
 async function openLiveSet(file) {
   status(`Reading ${file.name}…`)
@@ -1588,6 +1591,8 @@ async function openLiveSet(file) {
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
     liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
+    // Without the user: in the folders of earlier sets.
+    for (const search of audioFolders) await findAudio(search, false)
   }
   ui.wake()
 }
@@ -1597,22 +1602,30 @@ async function chooseAudioFolder() {
   if (!window.showDirectoryPicker) return folderPicker.click()
   try {
     const folder = await window.showDirectoryPicker({ id: 'live-audio' })
-    enqueue(() => findAudio((files) => findInFolder(folder, files)))
+    enqueue(() => findAudio(remember((files) => findInFolder(folder, files))))
   } catch (error) {
     // Closing the browser's dialog is not a problem.
     if (error.name !== 'AbortError') show(`The folder could not be opened: ${error.message}.`)
   }
 }
 
-/** Looks for the files still missing. `search` takes them and returns a file or undefined for each. */
-async function findAudio(search) {
+function remember(search) {
+  audioFolders = [search, ...audioFolders.slice(0, 3)]
+  return search
+}
+
+/** Looks for the files still missing. `search` returns a file or undefined for each. `asked` is false if the user did not ask. */
+async function findAudio(search, asked = true) {
   const { needs, found } = liveSet
   const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
+  if (!missing.length) return
   status('Looking for the audio files…')
   try {
     const files = await search(missing.map((i) => needs.files[i]))
     files.forEach((file, n) => file && found.set(missing[n], file))
-    if (!files.some(Boolean)) show('None of the missing audio files are in that folder.')
+    if (asked && !files.some(Boolean)) show('None of the missing audio files are in that folder.')
+  } catch (error) {
+    if (asked) throw error
   } finally {
     status('')
   }
@@ -2162,7 +2175,7 @@ addEventListener(
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
   folderPicker.value = ''
-  enqueue(() => findAudio((wanted) => findInList(files, wanted)))
+  if (files.length) enqueue(() => findAudio(remember((wanted) => findInList(files, wanted))))
 })
 
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
