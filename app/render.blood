@@ -1,0 +1,191 @@
+/// Freezing tracks and bouncing clips. The app says what to turn into audio, the host makes it, and `session` puts it in.
+namespace app;
+
+priv const RENDER: u32 = 181
+priv const FROZEN_NOTE: str = "This track is frozen. Unfreeze it in its menu to change its clips, instrument or effects."
+
+/// What the menus of tracks and clips ask for.
+@derive(Copy)
+pub enum RenderMsg { Freeze { id: u32 }, Unfreeze { id: u32 }, Flatten { id: u32 }, Bounce }
+
+/// The audio the host is making.
+pub struct Rendering {
+    bounce: bool
+    parts: Vec<session.Part>
+    /// The project when it was asked for. The result is of no use once a part sounds different.
+    from: session.Project
+}
+
+@derive(std.Json)
+priv struct RenderRow {
+    name: str
+    // Where the audio should begin, in seconds.
+    start: f64
+}
+
+/// Handles a message of the menus.
+pub fn Model.on_render(mut m: Model, msg: RenderMsg) {
+    if m.taking() { m.notice = stop_first("turn anything into audio"); return }
+    match msg {
+        .Freeze { id } => {
+            let ids = m.song.can_freeze(id)
+            if ids.is_empty() {
+                m.notice = "Nothing to freeze. A track needs clips and an instrument or effect that is on, and no clips in the launcher."
+                return
+            }
+            m.start_render(false, [session.Part.Track { id: x } for x in ids])
+        }
+        .Unfreeze { id } => { let _ = m.song.unfreeze(m.song.frozen_tracks(id)) }
+        .Flatten { id } => if !m.song.flatten(id) { m.notice = "This freeze was made at another tempo. Freeze the track again first." }
+        .Bounce => {
+            let parts: Vec<session.Part> = []
+            for t in m.song.project().tracks {
+                let part = if m.range is .Some(r) {
+                    if !r.tracks.contains(t.id) { continue }
+                    session.Part.Range { track: t.id, from: r.from, to: r.to }
+                } else {
+                    let ids = [c.id for c in m.song.project().clips if c.track == t.id && m.is_picked(c.id)]
+                    session.Part.Clips { track: t.id, ids }
+                }
+                if m.song.part_start(part).is_some() { parts.push(move part) }
+            }
+            for part in parts {
+                let .Some(t) = m.song.track(part.track()) else { continue }
+                if t.plays_frozen(m.bpm()) {
+                    m.notice = "${t.name} is frozen. Unfreeze it first, or use Flatten in its menu."
+                    return
+                }
+                if plugged(t.to_owned()) && !m.song.is_whole(part) {
+                    m.notice = "${t.name} has a VST3 plugin, so only all of its clips together can be bounced."
+                    return
+                }
+            }
+            if parts.is_empty() { m.notice = "Select clips or a stretch of time to bounce."; return }
+            m.start_render(true, move parts)
+        }
+    }
+}
+
+priv fn plugged(t: session.Track) -> bool { t.effects.view_of().any({ d => d.on && d.plugin.is_some() }) }
+
+priv fn Model.start_render(mut m: Model, bounce: bool, move parts: Vec<session.Part>) {
+    if m.render.is_some() { m.notice = "Bloodline is still making the audio you asked for before."; return }
+    m.render = .Some(Rendering { bounce, parts, from: m.song.project().to_owned() })
+    m.notice = "Making the audio…"
+    m.ask(RENDER, 0.0)
+}
+
+/// What to make, as JSON; empty when there is nothing.
+pub fn Model.render_request(m: Model) -> str {
+    let .Some(r) = m.render else { return "" }
+    let rows: Vec<RenderRow> = []
+    for part in r.parts {
+        let name = if m.song.track(part.track()) is .Some(t) { t.name.clone() } else { "Track" }
+        // A frozen track covers the song from its beginning.
+        rows.push(RenderRow { name, start: if r.bounce { m.song.part_start(part) ?? 0.0 } else { 0.0 } })
+    }
+    std.json.encode(rows)
+}
+
+/// The plan of one part; the length it needs, or 0 after a notice that says why it cannot be made.
+pub fn Model.render_input(mut m: Model, place: u64, mut out: [f64]) -> u64 {
+    let .Some(r) = m.render else { return 0 }
+    if place >= r.parts.len() { return 0 }
+    let part = r.parts[place].clone()
+    if m.song.track(part.track()) is .Some(t) {
+        for d in t.effects {
+            if d.on && d.plugin is .Some(x) {
+                let status = m.vst.status.get(d.id) ?? 0
+                if status == 2 || status == 6 { continue }
+                m.notice = "${t.name} was left as it is, because its plugin ${x.name} is not running. Start the companion and try again."
+                m.stale = true
+                return 0
+            }
+        }
+    }
+    m.song.render_input(part, mut out)
+}
+
+/// Puts in the audio made for each part, or gives up without any. 0 if it is of no use, 1 done, 2 not during a drag.
+pub fn Model.finish_render(mut m: Model, samples: [u32]) -> u32 {
+    if m.drag.is_some() && !samples.is_empty() { return 2 }
+    let held = std.mem.replace(mut m.render, .None)
+    let .Some(r) = move held else { return 0 }
+    if samples.is_empty() { return 0 }
+    m.stale = true
+    let same = samples.len() == r.parts.len() && !r.parts.view_of().any({ part => !m.song.sounds_as(r.from, part.track()) })
+    if !same {
+        m.notice = "The track changed while its audio was being made, so nothing was replaced. Try again."
+        return 0
+    }
+    if r.bounce {
+        let made = m.song.bounce([(r.parts[i].clone(), samples[i]) for i in 0..samples.len()])
+        if made.is_empty() { m.notice = "There is no room for the audio in the project."; return 0 }
+        m.range = .None
+        m.on_track = false
+        m.notice = if made.len() == 1 { "Bounced to audio." } else { "Bounced to ${made.len()} pieces of audio." }
+        m.picked = made
+    } else {
+        if m.rec.armed is .Some(id) && r.parts.view_of().any({ part => part.track() == id }) { m.disarm() }
+        if !m.song.freeze([(r.parts[i].track(), samples[i]) for i in 0..samples.len()]) {
+            m.notice = "The track could not be frozen."
+            return 0
+        }
+        m.notice = if samples.len() == 1 { "Frozen. Level, pan, mute and sends stay live." } else { "${samples.len()} tracks frozen. Their levels, pans, mutes and sends stay live." }
+    }
+    m.prune()
+    m.list_files()
+    m.clamp_view()
+    1
+}
+
+/// Says why an edit had no effect on a frozen track, and when a new tempo has put renders out of use.
+pub fn Model.explain_frozen(mut m: Model, outdated: u64) {
+    if m.song.take_refusal() { m.notice = FROZEN_NOTE }
+    if m.song.outdated() > outdated {
+        m.notice = "Frozen tracks play live at the new tempo. Freeze them again, or go back to the old tempo."
+    }
+}
+
+/// The entries of a track's menu.
+pub fn render_rows(m: Model, id: u32) -> Vec<(str, RenderMsg)> {
+    let rows: Vec<(str, RenderMsg)> = []
+    let .Some(t) = m.song.track(id) else { return rows }
+    if t.kind == session.RETURN { return rows }
+    let group = t.kind == session.GROUP
+    let frozen = !m.song.frozen_tracks(id).is_empty()
+    if !frozen || !m.song.can_freeze(id).is_empty() {
+        rows.push((if group { "Freeze its tracks" } else if frozen { "Freeze again" } else { "Freeze" }, .Freeze { id }))
+    }
+    if frozen { rows.push((if group { "Unfreeze its tracks" } else { "Unfreeze" }, .Unfreeze { id })) }
+    if t.plays_frozen(m.bpm()) { rows.push(("Flatten to audio", .Flatten { id })) }
+    rows
+}
+
+/// Writes what to make as JSON, `[{ name, start }]`, if `out` is long enough; returns the bytes it needs, 0 for nothing.
+@export("app_render_request")
+pub fn app_render_request(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.render_request(), mut out[0..len])
+}
+
+/// Writes the engine plan of one part, counted from 0, if `out` is long enough; returns the words it needs, 0 if it cannot
+/// be made.
+@export("app_render_input")
+pub fn app_render_input(handle: u64, place: u32, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.render_input(place.to_u64(), mut out[0..len]).to_u32()
+}
+
+/// Ends the request with a complete sample for each part, or without any. 0 if they were not used, 1 if they were, 2 to try
+/// again after the user's drag.
+@export("app_render_done")
+pub fn app_render_done(handle: u64, samples: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.finish_render(samples)
+}

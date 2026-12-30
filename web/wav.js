@@ -1,5 +1,5 @@
 // Rendering a mix to a WAV file.
-import { breathe, mixPlan, planSeconds } from './wasm.js'
+import { breathe, mixPlan, planLanesEnd, planSeconds } from './wasm.js'
 
 const BLOCK = 4096
 // About 12 ms of work between pauses on a typical machine.
@@ -8,6 +8,8 @@ const HEADER_BYTES = 44
 // -100 dB. What rings on below this is cut from the end of an export.
 const SILENCE = 1e-5
 const FRAME_BYTES = 6
+// The engine lets nothing ring for longer after a stop.
+const TAIL_S = 30
 const MAX_FRAMES = Math.floor((0xffffffff - HEADER_BYTES) / FRAME_BYTES)
 
 /** Renders a whole arrangement and lets its effects ring out, without the delay they add at the start. The engine must already hold its samples. */
@@ -42,7 +44,9 @@ export async function renderMix(engine, plan, rate) {
     length += kept
     if (blocks.length % BLOCKS_PER_SLICE === 0) await breathe()
   }
-  for (let left = frames; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
+  // Automation stands still once the song stops, so it plays on while there is some left for what still rings.
+  const played = Math.max(frames, Math.min(MAX_FRAMES, Math.round(Math.min(planLanesEnd(plan), planSeconds(plan) + TAIL_S) * rate)))
+  for (let left = played; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
   engine.x.bl_stop(engine.handle)
   while ((engine.x.bl_ringing(engine.handle) || length < frames) && length < MAX_FRAMES) await add(Math.min(BLOCK, MAX_FRAMES - length))
   while (length > end) {

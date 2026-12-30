@@ -17,6 +17,8 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
         target = .Some(d.track)
         beat = d.beat
     }
+    // Nothing can go onto a frozen track, so the audio gets one of its own.
+    if target is .Some(id) && !m.song.frozen_tracks(id).is_empty() { target = .None }
     let first = m.song.project().clips.is_empty()
     if !m.add_clip(sample, target, beat) { return false }
     m.heed_tempo(sample, first)

@@ -8,6 +8,7 @@ const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const NOTE_WORDS = 4
+const POINT_WORDS = 2
 const CELL_WORDS = 10
 const HEADER_WORDS = 20
 
@@ -102,6 +103,13 @@ export function planSeconds(plan) {
     const notes = clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
     for (let i = notes; i < notes + plan[16] * NOTE_WORDS; i += NOTE_WORDS) end = Math.max(end, plan[i + 1])
   }
+  return end
+}
+
+/** Seconds from 0 to the last point of automation. */
+export function planLanesEnd(plan) {
+  let end = 0
+  for (let i = cellsAt(plan) - plan[18] * POINT_WORDS; i < cellsAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
   return end
 }
 

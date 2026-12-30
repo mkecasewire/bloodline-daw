@@ -66,6 +66,7 @@ pub fn Model.arm(mut m: Model, id: u32) {
         return
     }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
+    if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
     m.rec.armed = .Some(id)
     m.show_recorder()
     m.track = .Some(id)

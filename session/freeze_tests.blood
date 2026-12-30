@@ -1,0 +1,168 @@
+/// Tests for freezing, flattening and bouncing.
+namespace session
+
+priv fn tone(mut s: Session, seconds: f64) -> u32 {
+    let frames = (seconds * 8000.0).to_u64()
+    let id = s.begin_sample("Render", 8000.0, 1, frames) ?? 0
+    assert s.feed_sample(id, Vec.filled<f32>(frames, 0.5), [])
+    id
+}
+
+priv fn part_plan(s: Session, part: Part) -> Vec<f64> {
+    let none: [f64; 0] = []
+    let out = Vec.filled<f64>(s.render_input(part, mut none[..]), 0.0)
+    let _ = s.render_input(part, mut out)
+    out
+}
+
+priv fn effect_on(mut s: Session, track: u32) -> u32 { s.add_effect(track, catalog.EQUALISER, 0) ?? 0 }
+
+// Three tracks at two beats a second, and a sample of four beats.
+priv fn short_song() -> Session {
+    let s = Session.new()
+    for name in ["A", "B", "C"] { s.add_track(name) }
+    add_sample(mut s, 16000)
+    s
+}
+
+test "a frozen track plays its render, keeps everything, and is locked until it is unfrozen" {
+    let (s, a, b) = plugged()
+    s.set_render(a, FIRST_RENDER + 5, 9.0)
+    s.set_track_gain(1, 0.5)
+    let live = planned(s)
+    let project = s.project().to_owned()
+    let id = tone(mut s, 12.0)
+    assert s.can_freeze(1) == [1] && s.freeze([(1, id)])
+    let p = planned(s)
+    // No devices, and one clip from the start. The other track is as it was, and the level stays live.
+    assert plan_kinds(p).is_empty() && [c for c in plan_clips(p) if c.0 == 0.0] == [(0.0, id.to_f64())]
+    assert p[21] == 0.5 && p[13] != live[13]
+    // Its plugins have nothing to do.
+    assert s.plugin_list() == "[]" && s.can_freeze(1).is_empty() && part_plan(s, Part.Track { id: 1 }).is_empty()
+
+    let clip = [c.id for c in s.project().clips if c.track == 1][0]
+    let other = [c.id for c in s.project().clips if c.track == 2][0]
+    let rev = s.revision()
+    assert !s.take_refusal()
+    assert !s.move_clips([clip], 1.0, 0) && s.take_refusal() && !s.take_refusal()
+    assert !s.move_clips([other], 0.0, -1) && !s.delete_clips([clip]) && !s.remove_device(a) && !s.set_device_on(b, false)
+    assert s.add_effect(1, catalog.DELAY, 0).is_none() && s.set_instrument(1, catalog.SYNTH).is_none() && s.add_clip(1, id, 50.0).is_none()
+    assert !s.begin_take(1, 0.0) && !s.drop_sample(id) && s.revision() == rev
+    assert s.take_refusal() && s.set_track_gain(1, 0.8) && s.set_track_mute(1, true) && s.move_clips([other], 1.0, 0) && !s.take_refusal()
+    assert s.undo() && s.undo() && s.undo()
+
+    assert s.unfreeze([1]) && s.project() == project && [x for x in planned(s)[14..]] == [x for x in live[14..]]
+    assert !s.unfreeze([1]) && s.undo() && s.frozen_tracks(1) == [1] && s.undo() && s.project() == project
+}
+
+test "a frozen track is copied, saved and sent with its render, and damage is refused" {
+    let s = short_song()
+    s.add_clip(1, 1, 4.0)
+    effect_on(mut s, 1)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)])
+    let copy = s.duplicate_track(1) ?? 0
+    assert s.frozen_tracks(copy) == [copy]
+    // Each has a render of its own to let go of.
+    assert s.unfreeze([1]) && s.frozen_tracks(copy) == [copy] && s.undo()
+    let json = s.save()
+    let again = Session.new()
+    again.load(std.bytes.of_str(json))?
+    assert again.project() == s.project() && again.save() == json && planned(again)[14..] == planned(s)[14..]
+
+    let file = s.export_tracks([1]) ?? ""
+    let friend = Session.new()
+    friend.begin_sample("Own", 8000.0, 1, 8000)
+    let added = friend.add_tracks(std.bytes.of_str(file), [])?
+    assert friend.track(added[0]) is .Some(t) && t.frozen is .Some(f) && friend.sample(f.sample) is .Some(x) && x.name == "Render"
+
+    for (from, to) in [("\"seconds\":6.0", "\"seconds\":7.0"), ("\"frozen\":{\"sample\":$id", "\"frozen\":{\"sample\":77"), ("\"seconds\":6.0,\"bpm\":120.0", "\"seconds\":6.0,\"bpm\":0.0")] {
+        assert json.contains(from)
+        let rev = again.revision()
+        assert load_reason(mut again, json.replace(from, to)).contains("frozen track") && again.revision() == rev
+    }
+}
+
+test "another tempo has the track play live, and the old tempo brings the render back" {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    effect_on(mut s, 1)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)]) && s.outdated() == 0
+    assert s.set_bpm(100.0) && s.outdated() == 1 && plan_kinds(planned(s)) == [catalog.EQUALISER.to_f64()]
+    // Still locked, and ready to be frozen again.
+    assert !s.flatten(1) && effect_on(mut s, 1) == 0 && s.can_freeze(1) == [1]
+    assert s.set_bpm(120.0) && s.outdated() == 0 && plan_kinds(planned(s)).is_empty()
+    // Time taken out of the whole song changes the track, so it lets go of its render.
+    assert s.ripple(.Insert, 90.0, 92.0) && s.frozen_tracks(1) == [1]
+    assert s.ripple(.Insert, 0.0, 2.0) && s.frozen_tracks(1).is_empty() && s.undo() && s.frozen_tracks(1) == [1]
+}
+
+test "a group freezes the tracks in it that gain from it" {
+    let s = short_song()
+    let group = s.add_group("G") ?? 0
+    let rest = s.add_track("Plain") ?? 0
+    for t in [1u32, 2, rest] { assert s.set_track_group(t, group) && s.add_clip(t, 1, 0.0).is_some() }
+    effect_on(mut s, 1)
+    effect_on(mut s, 2)
+    effect_on(mut s, group)
+    assert s.can_freeze(group) == [1, 2]
+    let id = tone(mut s, 6.0)
+    let before = s.project().to_owned()
+    // One track that cannot be frozen leaves all as they were.
+    assert !s.freeze([(1, id), (rest, id)]) && s.project() == before
+    assert s.freeze([(1, id), (2, id)]) && s.frozen_tracks(group) == [1, 2]
+    // The effect of the group stays live, and so may the group change.
+    assert plan_kinds(planned(s)).len() == 1 && effect_on(mut s, group) != 0 && s.undo()
+    assert s.unfreeze(s.frozen_tracks(group)) && s.project() == before
+}
+
+test "flattening leaves one clip without devices" {
+    let s = short_song()
+    s.add_clip(1, 1, 4.0)
+    s.add_clip(1, 1, 20.0)
+    let id = effect_on(mut s, 1)
+    assert s.add_point(Control { track: 1, target: id, param: 0 }, 0.0, 0.0)
+    assert s.add_point(Control { track: 1, target: 0, param: 0 }, 0.0, 0.5)
+    let render = tone(mut s, 14.0)
+    assert !s.flatten(1) && s.freeze([(1, render)]) && s.flatten(1)
+    let t = s.project().tracks[0].clone()
+    assert t.effects.is_empty() && t.frozen.is_none() && t.lanes.len() == 1
+    let clips = [c.clone() for c in s.project().clips if c.track == 1]
+    // Four beats are two seconds.
+    assert clips.len() == 1 && clips[0].start == 4.0 && clips[0].offset == 2.0 && clips[0].dur == 12.0 && clips[0].sample == render
+    assert s.undo() && s.frozen_tracks(1) == [1]
+}
+
+test "clips are bounced in place, or below a track whose devices would be heard twice" {
+    let s = short_song()
+    let one = s.add_clip(1, 1, 4.0) ?? 0
+    let two = s.add_clip(1, 1, 20.0) ?? 0
+    let both = Part.Clips { track: 1, ids: [one, two] }
+    let render = tone(mut s, 14.0)
+    let made = s.bounce([(both.clone(), render)])
+    assert made.len() == 1 && s.project().tracks.len() == 3 && [c.id for c in s.project().clips if c.track == 1].len() == 1
+    assert s.undo()
+
+    // A clip between them that is not bounced stays where it is.
+    let middle = s.add_clip(1, 1, 12.0) ?? 0
+    s.bounce([(both.clone(), render)])
+    assert s.project().tracks.len() == 4 && s.clip(middle) is .Some(c) && c.track == 1
+    assert s.undo() && s.undo()
+
+    let effect = effect_on(mut s, 1)
+    s.set_track_gain(1, 0.5)
+    assert s.add_point(Control { track: 1, target: effect, param: 4 }, 0.0, 0.0) && s.add_point(Control { track: 1, target: 0, param: PAN }, 0.0, 0.5)
+    let input = part_plan(s, Part.Range { track: 1, from: 20.5, to: 21.0 })
+    assert plan_kinds(input).len() == 1 && plan_clips(input).len() == 1 && input[21] == 1.0
+    let range = Part.Range { track: 1, from: 20.5, to: 21.0 }
+    assert !s.is_whole(range) && s.is_whole(both) && s.part_start(range) == .Some(10.25)
+    let cut = s.bounce([(range.clone(), tone(mut s, 3.0))])
+    let below = s.project().tracks[1].clone()
+    assert below.gain == 0.5 && below.effects.is_empty() && below.lanes.len() == 1 && below.lanes[0].param == PAN && below.name.ends_with("(bounced)")
+    assert s.clip(cut[0]) is .Some(c) && c.track == below.id && c.start == 20.5 && c.offset == 0.0 && c.dur == 3.0
+    // The range is gone from the track, and the rest of the clip and the effect are not.
+    assert part_plan(s, range).is_empty() && s.clip(two) is .Some(c) && c.end(120.0) == 20.5 && s.device(effect).is_some()
+    assert s.undo() && s.project().tracks.len() == 3
+    assert s.bounce([(range.clone(), 999)]).is_empty() && s.bounce([(Part.Range { track: 1, from: 50.0, to: 60.0 }, render)]).is_empty()
+}

@@ -72,6 +72,8 @@ pub struct Track {
     pub effects: Vec<Device> = []
     /// Automation of the track, its sends and its devices, at most one lane for each control.
     pub lanes: Vec<Lane> = []
+    /// Its sound as audio, while it is frozen. Its clips and devices are then kept but locked.
+    pub frozen: Option<Frozen> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -135,6 +137,8 @@ pub struct Session {
     priv take: Option<(u32, f64)> = .None
     // What the host has made from plugins. Neither saved nor undone.
     priv renders: Vec<Render> = []
+    // An edit was refused for the sake of a frozen track; see `take_refusal`.
+    priv refused: bool = false
 }
 
 priv fn empty_project() -> Project {
@@ -299,14 +303,16 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to { return false }
     }
-    a.lanes == b.lanes && same_chain(track_devices(a), track_devices(b))
+    a.lanes == b.lanes && a.frozen == b.frozen && same_chain(track_devices(a), track_devices(b))
 }
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
-// An edit that outgrew the project limits is taken back and answers false.
+// An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_lanes(mut s.p)
-    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
+    let locked = !keeps_frozen(s.p, before)
+    if locked { s.refused = true }
+    if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) {
         s.p = before
@@ -478,7 +484,7 @@ pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
 // `armed` is the track being recorded, or 0.
 priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, material: f64, whole: bool, armed: u32, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
-    let renders = [if t.id == armed { Option<(Render, u64)>.None } else { render_of(t, ready) } for t in p.tracks]
+    let renders = [if t.id == armed { Option<(Render, u64)>.None } else { stand_in(t, p.bpm, ready) } for t in p.tracks]
     let clips: u64 = 0
     if whole {
         for c in p.clips {
