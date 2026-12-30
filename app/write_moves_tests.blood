@@ -165,3 +165,69 @@ test "a key writes too, and with Write off or the song stopped nothing changes f
     r.key(CTRL, 122.0)
     assert r.m.song.lane(of).is_none()
 }
+
+// A plugin on the first track, with its first setting.
+priv fn Rig.with_plugin(mut r: Rig) -> session.Control {
+    let track = r.m.song.project().tracks[0].id
+    let device = r.m.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    r.m.vst.lanes.listed.insert(device, [PluginSetting { id: 7, name: "Band 1 Gain", value: 0.25 }, PluginSetting { id: 8, name: "Band 2 Gain", value: 0.25 }])
+    session.Control { track, target: device, param: 7 }
+}
+
+test "a knob in a plugin's window writes its lane from touch to release, and hands back to it" {
+    let r = Rig.new()
+    let of = r.with_plugin()
+    let before = r.m.song.save()
+    // With Write off or the song stopped it is no more than a knob.
+    assert !r.m.turn_knob(of, .Touch, 0.25) && !r.m.turn_knob(of, .Release, 0.25)
+    r.write_from(1.0)
+    let from = r.m.playhead()
+    assert r.m.turn_knob(of, .Touch, 0.25)
+    let hand: Vec<(f64, f64)> = []
+    for i in 0..100 {
+        let v = 0.25 + 0.005 * i.to_f64()
+        assert r.m.turn_knob(of, .Move, v)
+        hand.push((r.m.playhead(), v))
+        // A press of a button of ours that ends elsewhere does not end this hold.
+        if i == 50 { r.m.let_go() }
+        r.wait(1)
+    }
+    let to = r.m.playhead()
+    assert r.m.turn_knob(of, .Release, 0.745) && !r.m.is_writing()
+    let .Some(l) = r.m.song.lane(of) else { assert false; return }
+    assert l.points.len() < 20 && l.name == "Band 1 Gain"
+    for (beat, v) in hand { assert std.f64.abs(value(r, of, beat) - v) < 0.011 }
+    assert value(r, of, from - 0.1) == 0.25 && std.f64.abs(value(r, of, to + 20.0) - 0.745) < 0.001
+    // Another knob in the same pass, and then the first again over its own lane.
+    let second = session.Control { param: 8, ..of }
+    assert r.m.turn_knob(second, .Move, 0.5)
+    r.wait(20)
+    assert r.m.turn_knob(second, .Move, 0.9) && r.m.turn_knob(second, .Release, 0.9)
+    r.write_from(1.0)
+    r.wait(30)
+    let here = r.m.playhead()
+    let led = value(r, of, here)
+    assert r.m.turn_knob(of, .Touch, led) && r.m.turn_knob(of, .Move, 0.0)
+    r.wait(30)
+    let end = r.m.playhead()
+    let later = value(r, of, end + 2.0)
+    assert r.m.turn_knob(of, .Release, 0.0)
+    assert value(r, of, (here + end) / 2.0) == 0.0 && std.f64.abs(value(r, of, end + 2.0) - later) < 0.001
+    r.halt()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a plugin's knob held round a loop writes both ends, and one held at the stop is written then" {
+    let r = Rig.new()
+    let of = r.with_plugin()
+    assert r.m.song.set_loop(4.0, 8.0) && r.m.song.set_loop_on(true)
+    r.write_from(7.0)
+    assert r.m.turn_knob(of, .Touch, 0.25) && r.m.turn_knob(of, .Move, 0.75)
+    for _ in 0..60 { r.wait(1) }
+    let at = r.m.playhead()
+    assert at > 4.2 && at < 7.0
+    r.halt()
+    assert !r.m.is_writing() && value(r, of, 7.8) == 0.75 && value(r, of, 4.1) == 0.75 && value(r, of, 6.9) == 0.25
+    assert !r.m.turn_knob(of, .Move, 0.5) && r.m.turn_knob(of, .Release, 0.5) && value(r, of, 7.8) == 0.75
+}

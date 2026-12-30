@@ -1,7 +1,7 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
 import { createLoad } from './load.js'
-import { PlayedStream } from './played-stream.js'
+import { BusStream, PlayedStream } from './played-stream.js'
 import { warmUp } from './warm.js'
 import { alloc, pull } from './wasm.js'
 
@@ -33,6 +33,9 @@ class Player extends AudioWorkletProcessor {
     this.hearing = false
     // The instrument in the companion that is played by hand.
     this.played = null
+    // Device id to how late sound comes back to its place, and to the stream that brings it.
+    this.reach = new Map()
+    this.buses = new Map()
     // The last message about the wheels.
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
@@ -94,6 +97,31 @@ class Player extends AudioWorkletProcessor {
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
+        return
+      case 'reach': {
+        const reach = new Map(message.list.map(({ device, frames }) => [device, frames]))
+        for (const device of this.reach.keys()) if (!reach.has(device)) this.closeBus(device), x.bl_outside(handle, device, 0, false)
+        for (const [device, frames] of reach) x.bl_outside(handle, device, frames, this.buses.has(device))
+        this.reach = reach
+        return
+      }
+      case 'openBus': {
+        const { device } = message
+        const late = (times) => this.port.postMessage({ type: 'late', device, times })
+        this.closeBus(device)
+        this.buses.set(device, new BusStream({ ...message, rate: sampleRate, late }))
+        x.bl_outside(handle, device, this.reach.get(device) ?? 0, true)
+        return
+      }
+      case 'streamLanes': {
+        const { track, device, lanes } = message
+        const bus = this.buses.get(device)
+        if (bus) bus.moves = lanes
+        if (track && this.played?.track === track) this.played.stream.lanes = lanes
+        return
+      }
+      case 'closeBus':
+        this.closeBus(message.device)
         return
       case 'live':
         // Heard in the block that comes next.
@@ -245,6 +273,11 @@ class Player extends AudioWorkletProcessor {
     this.played = null
   }
 
+  closeBus(device) {
+    this.buses.get(device)?.end()
+    if (this.buses.delete(device)) this.engine.x.bl_outside(this.engine.handle, device, this.reach.get(device) ?? 0, false)
+  }
+
   /** Where the engine makes sound, in seconds, which is ahead of what is heard by the delay of the effects. */
   made() {
     const { x, handle } = this.engine
@@ -259,7 +292,7 @@ class Player extends AudioWorkletProcessor {
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     if (this.quiet) this.rest()
-    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, peaks }
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), made: this.made(), playing, mixing: !!x.bl_mixes_live(handle), peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (this.hearing) state.latency = x.bl_latency(handle)
     if (launches.length) state.launches = launches
@@ -291,10 +324,12 @@ class Player extends AudioWorkletProcessor {
         this.engine.played(this.played.track, left, right)
         if (!on) this.endPlayed()
       }
+      for (const bus of this.buses.values()) bus.before(this.engine, left.length)
       const busy = this.load.overloaded(() => this.engine.render(left.length), left.length)
       if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
+      for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length
       // Once stopped, one last report shows the meters at zero and then the page can rest.

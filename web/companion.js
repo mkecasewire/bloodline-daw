@@ -34,6 +34,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   const waiting = new Map()
   let last = 0
   let closed = false
+  let setsFound
   const settle = (re, action) => {
     const promise = waiting.get(re)
     waiting.delete(re)
@@ -49,6 +50,15 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     if (typeof data !== 'string') return settle(new DataView(data).getUint32(4, true), ({ resolve }) => resolve(data))
     const message = JSON.parse(data)
     if (!('re' in message)) {
+      if (message.event === 'sets') {
+        // A search that was stopped may still say so after the next one began.
+        if (message.search !== setsFound?.search) return
+        if (message.files.length) setsFound.onFiles(message.files)
+        if (message.asks) setsFound.onAsk()
+        if (message.refused) setsFound.reject(new Error('The Bloodline Companion may not look for sets. You can allow it in its own window.'))
+        if (message.done) setsFound.resolve()
+        return
+      }
       if (message.event === 'gone') drop(message.plugin, 'The plugin crashed.')
       return onEvent(message)
     }
@@ -58,6 +68,7 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
   socket.onclose = () => {
     closed = true
     drop(undefined, GONE)
+    setsFound?.reject(new Error(GONE))
     onClose()
   }
 
@@ -92,8 +103,12 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settings: !!hello.settings,
     /** Whether it passes the bend and modulation wheels on to instruments. */
     wheels: !!hello.wheels,
+    /** Whether it tells which knobs a hand holds in a plugin's window, and moves knobs there. Earlier versions do not. */
+    hands: !!hello.hands,
     /** Whether it reads the audio files that a song names. Earlier versions do not. */
     files: !!hello.files,
+    /** Whether it lists the Live sets of this computer. Earlier versions do not. */
+    sets: !!hello.sets,
     /** The companion shows a code for the user to type into the page. */
     async showCode() {
       await ask('pair')
@@ -131,6 +146,10 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
     settingsOf: async (plugin) => (await ask(`settings ${plugin}`, plugin)).settings,
     /** How a plugin writes values of a setting, at most 1,024 at once; empty where it does not say. */
     texts: async (plugin, setting, values) => (await ask(`text ${plugin} ${setting} ${values.map((x) => x.toFixed(9)).join(' ')}`, plugin)).texts,
+    /** Moves knobs in the plugin's window to `{ setting, value }`, except for those that a hand holds. The sound stays as it is. */
+    async follow(plugin, knobs) {
+      await ask(`follow ${plugin} ${knobs.map(({ setting, value }) => `${setting} ${value.toFixed(9)}`).join(' ')}`, plugin)
+    },
     /** `vst2` is the plugin's VST2 id, if its VST2 version saved these settings. */
     async setState(plugin, bytes, vst2) {
       await send((re) => {
@@ -204,6 +223,18 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         },
       }
     },
+    /**
+     * Looks for Ableton Live sets on all drives of this computer. `onFiles` gets them as `{ path, size, time }` while it looks,
+     * with the time of the last change in milliseconds. `onAsk` is called if the companion first asks the user, who has to allow
+     * this there. Resolves at the end, or after `stopSets`; rejects if it is not allowed.
+     */
+    findSets: (onFiles, onAsk = () => {}) =>
+      new Promise((resolve, reject) => {
+        ask('sets').catch(reject)
+        // Known before the answer, because the first event may come together with it.
+        setsFound = { search: last, onFiles, onAsk, resolve, reject }
+      }),
+    stopSets: () => ask('sets stop'),
     /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
     stream: (chain) => socket.stream(chain),
     end: () => socket.close(),

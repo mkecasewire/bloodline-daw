@@ -329,11 +329,11 @@ pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> 
 
 /// Writes runs of moves over the lane of a control, the later over the earlier. After a run the value goes back to the lane
 /// within `back` beats; with `keep` it stays where it is if no point follows. Without a lane the control had its stored
-/// value all along. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
+/// value all along; a setting of a plugin, whose value only the plugin knows, had that of the first point. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
 /// for an unknown control, no runs, points out of order or not finite, and in a full project.
 pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back: f64, keep: bool, pass: u64) -> bool {
     if runs.is_empty() || !runs.all({ xs => !xs.is_empty() && in_order(xs) }) || !(back >= 0.0) { return false }
-    let base = s.control_value(id) ?? return false
+    let base = s.control_value(id) ?? runs[0][0].value
     let joins = pass != 0 && s.wrote == pass
     s.wrote = pass
     let done = edit_lane(mut s, id) { old, r =>
@@ -615,6 +615,8 @@ priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if device is .Some(k) {
+                // The companion moves the settings of a plugin.
+                if devices[k].kind == PLUGIN { continue }
                 (1.0, k)
             } else if send is .Some(k) {
                 (2.0, sends + k)
