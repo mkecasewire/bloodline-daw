@@ -58,6 +58,7 @@ test "accordion harmonica dips with the wheel and a written chord keeps its soun
 }
 
 test "accordion starting sounds play a chord at a useful level" {
+    let outliers: Vec<u32> = []
     for index in 0..catalog.preset_count(REEDBOX) {
         let .Some(p) = catalog.preset(REEDBOX, index) else { assert false; return }
         let i = make(REEDBOX, 48000.0)
@@ -68,8 +69,9 @@ test "accordion starting sounds play a chord at a useful level" {
         for x in xs { both.push(x); both.push(x) }
         let loud = audio.measure_lufs(both, 48_000).integrated_lufs
         let _ = dbg("register sound $index LUFS $loud")
-        assert loud > -24.0 && loud < -16.0 && peak(xs) < 0.8
+        if !(loud > -24.0 && loud < -16.0 && peak(xs) < 0.8) { outliers.push(index) }
     }
+    assert outliers.is_empty()
 }
 
 test "eight accordion notes beside eight notes of the Synth" {

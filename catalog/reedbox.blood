@@ -53,7 +53,7 @@ pub const REEDBOX_PARAMS: [Param; 15] = [
     Param { name: "Attack", unit: "s", min: 0.002, max: 0.5, default: 0.012 }
     Param { name: "Release", unit: "s", min: 0.015, max: 1.0, default: 0.12 }
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.62 }
-    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.15 }
+    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.075 }
 ]
 
 /// A starting sound, with one value per setting.
@@ -62,20 +62,20 @@ pub struct ReedboxPreset { pub name: str, pub values: [f64; 15] }
 /// Accordion, harmonica and melodica sounds.
 // Register, beating, bellows, brightness / shake, per beat / hands, bend, wheel / click, air / attack, release, velocity, level.
 pub const REEDBOX_SOUNDS: [ReedboxPreset; 16] = [
-    ReedboxPreset { name: "Village dance", values: [1.0, 12.0, 0.74, 0.62,  0.0, 4.0,  1.0, 0.0, 1.0,  0.15, 0.12,  0.012, 0.12, 0.62, 0.15] }
-    ReedboxPreset { name: "Single reed", values: [0.0, 0.0, 0.80, 0.43,  0.0, 4.0,  1.0, 0.0, 0.0,  0.10, 0.18,  0.014, 0.10, 0.65, 0.15] }
-    ReedboxPreset { name: "Tango steps", values: [2.0, 0.0, 0.89, 0.89,  0.0, 2.0,  1.0, 0.0, 1.0,  0.42, 0.05,  0.005, 0.07, 0.82, 0.13] }
-    ReedboxPreset { name: "Reed chapel", values: [3.0, 0.0, 0.72, 0.36,  0.0, 4.0,  1.0, 0.0, 1.0,  0.03, 0.07,  0.034, 0.26, 0.38, 0.16] }
-    ReedboxPreset { name: "Left hand", values: [4.0, 0.0, 0.92, 0.65,  0.0, 4.0,  1.0, 0.0, 1.0,  0.35, 0.10,  0.008, 0.11, 0.70, 0.15] }
-    ReedboxPreset { name: "Silver whistle", values: [5.0, 0.0, 0.73, 0.32,  0.0, 4.0,  1.0, 0.0, 0.0,  0.08, 0.30,  0.016, 0.11, 0.54, 0.13] }
-    ReedboxPreset { name: "Street waltz", values: [6.0, 24.0, 0.80, 0.75,  0.0, 3.0,  1.0, 0.0, 1.0,  0.22, 0.18,  0.010, 0.13, 0.65, 0.13] }
-    ReedboxPreset { name: "All the stops", values: [7.0, 9.0, 0.90, 0.75,  0.0, 4.0,  1.0, 0.0, 1.0,  0.20, 0.10,  0.012, 0.15, 0.70, 0.12] }
-    ReedboxPreset { name: "Shake in four", values: [7.0, 16.0, 0.88, 0.82,  0.75, 4.0,  1.0, 0.0, 1.0,  0.28, 0.15,  0.006, 0.08, 0.65, 0.18] }
-    ReedboxPreset { name: "Triplet push", values: [2.0, 0.0, 0.86, 0.56,  0.58, 3.0,  1.0, 0.0, 1.0,  0.15, 0.15,  0.008, 0.12, 0.55, 0.18] }
-    ReedboxPreset { name: "Distant dance", values: [1.0, 5.0, 0.52, 0.27,  0.0, 4.0,  0.6, 0.0, 1.0,  0.06, 0.30,  0.042, 0.33, 0.36, 0.23] }
-    ReedboxPreset { name: "Open harmonica", values: [8.0, 0.0, 0.83, 0.81,  0.0, 4.0,  1.0, 0.0, 3.0,  0.0, 0.26,  0.009, 0.10, 0.76, 0.13] }
-    ReedboxPreset { name: "Cupped hands", values: [8.0, 0.0, 0.82, 0.92,  0.0, 4.0,  0.1, 0.0, 2.0,  0.0, 0.28,  0.009, 0.08, 0.65, 0.17] }
-    ReedboxPreset { name: "Train whistle", values: [8.0, 0.0, 0.79, 0.82,  0.42, 2.0,  0.7, 0.0, 3.0,  0.0, 0.46,  0.017, 0.14, 0.6, 0.18] }
-    ReedboxPreset { name: "School melodica", values: [9.0, 0.0, 0.75, 0.65,  0.0, 4.0,  1.0, 0.0, 0.0,  0.35, 0.32,  0.012, 0.10, 0.64, 0.15] }
-    ReedboxPreset { name: "Soft melodica", values: [9.0, 0.0, 0.61, 0.36,  0.0, 4.0,  0.8, 0.0, 1.0,  0.12, 0.56,  0.028, 0.16, 0.55, 0.19] }
+    ReedboxPreset { name: "Village dance", values: [1.0, 12.0, 0.74, 0.62,  0.0, 4.0,  1.0, 0.0, 1.0,  0.15, 0.12,  0.012, 0.12, 0.62, 0.075] }
+    ReedboxPreset { name: "Single reed", values: [0.0, 0.0, 0.80, 0.43,  0.0, 4.0,  1.0, 0.0, 0.0,  0.10, 0.18,  0.014, 0.10, 0.65, 0.069] }
+    ReedboxPreset { name: "Tango steps", values: [2.0, 0.0, 0.89, 0.89,  0.0, 2.0,  1.0, 0.0, 1.0,  0.42, 0.05,  0.005, 0.07, 0.82, 0.040] }
+    ReedboxPreset { name: "Reed chapel", values: [3.0, 0.0, 0.72, 0.36,  0.0, 4.0,  1.0, 0.0, 1.0,  0.03, 0.07,  0.034, 0.26, 0.38, 0.073] }
+    ReedboxPreset { name: "Left hand", values: [4.0, 0.0, 0.92, 0.65,  0.0, 4.0,  1.0, 0.0, 1.0,  0.35, 0.10,  0.008, 0.11, 0.70, 0.056] }
+    ReedboxPreset { name: "Silver whistle", values: [5.0, 0.0, 0.73, 0.32,  0.0, 4.0,  1.0, 0.0, 0.0,  0.08, 0.30,  0.016, 0.11, 0.54, 0.073] }
+    ReedboxPreset { name: "Street waltz", values: [6.0, 24.0, 0.80, 0.75,  0.0, 3.0,  1.0, 0.0, 1.0,  0.22, 0.18,  0.010, 0.13, 0.65, 0.052] }
+    ReedboxPreset { name: "All the stops", values: [7.0, 9.0, 0.90, 0.75,  0.0, 4.0,  1.0, 0.0, 1.0,  0.20, 0.10,  0.012, 0.15, 0.70, 0.043] }
+    ReedboxPreset { name: "Shake in four", values: [7.0, 16.0, 0.88, 0.82,  0.75, 4.0,  1.0, 0.0, 1.0,  0.28, 0.15,  0.006, 0.08, 0.65, 0.059] }
+    ReedboxPreset { name: "Triplet push", values: [2.0, 0.0, 0.86, 0.56,  0.58, 3.0,  1.0, 0.0, 1.0,  0.15, 0.15,  0.008, 0.12, 0.55, 0.065] }
+    ReedboxPreset { name: "Distant dance", values: [1.0, 5.0, 0.52, 0.27,  0.0, 4.0,  0.6, 0.0, 1.0,  0.06, 0.30,  0.042, 0.33, 0.36, 0.189] }
+    ReedboxPreset { name: "Open harmonica", values: [8.0, 0.0, 0.83, 0.81,  0.0, 4.0,  1.0, 0.0, 3.0,  0.0, 0.26,  0.009, 0.10, 0.76, 0.053] }
+    ReedboxPreset { name: "Cupped hands", values: [8.0, 0.0, 0.82, 0.92,  0.0, 4.0,  0.1, 0.0, 2.0,  0.0, 0.28,  0.009, 0.08, 0.65, 0.086] }
+    ReedboxPreset { name: "Train whistle", values: [8.0, 0.0, 0.79, 0.82,  0.42, 2.0,  0.7, 0.0, 3.0,  0.0, 0.46,  0.017, 0.14, 0.6, 0.084] }
+    ReedboxPreset { name: "School melodica", values: [9.0, 0.0, 0.75, 0.65,  0.0, 4.0,  1.0, 0.0, 0.0,  0.35, 0.32,  0.012, 0.10, 0.64, 0.069] }
+    ReedboxPreset { name: "Soft melodica", values: [9.0, 0.0, 0.61, 0.36,  0.0, 4.0,  0.8, 0.0, 1.0,  0.12, 0.56,  0.028, 0.16, 0.55, 0.097] }
 ]
