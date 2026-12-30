@@ -1,0 +1,126 @@
+namespace app
+
+priv const RUDE_ID: str = "5A1D0C113B7E4F029C6A2D8471E05B93"
+
+priv fn rude_device(on: bool, kind: u32) -> str {
+    let state = "<Preset><Vst3Preset><ProcessorState>637573746F6D0000</ProcessorState></Vst3Preset></Preset>"
+    let info = "<Vst3PluginInfo><Name Value=\"Rude\"/><Vendor Value=\"Bloodline\"/><Uid Value=\"$RUDE_ID\"/><DeviceType Value=\"$kind\"/>$state</Vst3PluginInfo>"
+    "<PluginDevice><On><Manual Value=\"$on\"/></On><PluginDesc>$info</PluginDesc></PluginDevice>"
+}
+
+priv fn old_rude() -> str {
+    let data = "<Preset><VstPreset><Buffer>00f1</Buffer></VstPreset></Preset>"
+    let info = "<VstPluginInfo><PlugName Value=\"Rude\"/><Vendor Value=\"Bloodline\"/><UniqueId Value=\"-1\"/>$data</VstPluginInfo>"
+    "<PluginDevice><PluginDesc>$info</PluginDesc></PluginDevice>"
+}
+
+priv fn with_plugins(devices: str) -> str {
+    "<DeviceChain><DeviceChain><Devices>$devices</Devices></DeviceChain></DeviceChain>"
+}
+
+priv fn plugin_set(devices: str) -> str {
+    let audio = "<AudioTrack><Name><UserName Value=\"Keys\"/></Name>${with_plugins(devices)}</AudioTrack>"
+    "<Ableton><LiveSet><Tracks>$audio</Tracks></LiveSet></Ableton>"
+}
+
+priv fn with_companion() -> Model {
+    let m = Model.new(1440.0, 900.0)
+    let json = "[{\"id\":\"$RUDE_ID\",\"name\":\"Rude\",\"vendor\":\"Bloodline\",\"instrument\":false}]"
+    assert m.set_plugins(std.bytes.of_str(json))
+    m
+}
+
+test "a Live plugin keeps its state without a companion and can be enabled after reopening" {
+    let m = Model.new(1440.0, 900.0)
+    let xml = plugin_set("${rude_device(true, 2)}${old_rude()}")
+    assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
+    assert m.menu is .LeftOut && m.song.plugin_list() == "[]"
+    let .Some(info) = m.live else { assert false; return }
+    assert info.set.left_out.view_of().any({ line => line.contains("missing VST3") })
+    let reopened = with_companion()
+    assert reopened.load(m.song.save())
+    let effects = reopened.song.project().tracks[0].effects.clone()
+    assert effects.len() == 2
+    let .Some(first) = effects[0].plugin else { assert false; return }
+    let .Some(last) = effects[1].plugin else { assert false; return }
+    assert first.name == "Rude" && first.vendor == "Bloodline" && first.id == RUDE_ID
+    assert first.state == "Y3VzdG9tAAA=" && !effects[0].on
+    assert last.vst2 && last.id == "FFFFFFFF" && last.state == "APE=" && !effects[1].on
+    assert reopened.song.set_device_on(effects[0].id, true)
+    assert reopened.song.plugin_list().contains(RUDE_ID)
+    assert reopened.song.replace_plugin(effects[1].id, RUDE_ID)
+    assert reopened.song.set_device_on(effects[1].id, true)
+}
+
+test "Live matches class IDs and keeps instruments and bypassed effects off" {
+    let m = with_companion()
+    let xml = plugin_set("${rude_device(true, 2)}${rude_device(false, 2)}${rude_device(true, 1)}")
+    assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
+    let effects = m.song.project().tracks[0].effects.clone()
+    assert effects.len() == 3 && effects[0].on && !effects[1].on && !effects[2].on
+    assert !m.song.set_device_on(effects[2].id, true)
+    assert m.song.plugin_list().contains(RUDE_ID)
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(m.song.save()))?
+    assert copy.project() == m.song.project()
+}
+
+test "VST2 settings are per instance and only an accepted conversion is heard" {
+    let m = with_companion()
+    let xml = plugin_set("${old_rude()}${old_rude()}")
+    assert m.open_live("Old", std.bytes.of_str(xml))
+    let .Some(x) = std.mem.replace(mut m.live, .None) else { assert false; return }
+    assert x.conversions.len() == 2
+    let source = x.conversions[1].source
+    assert !x.converted(0, "AA==") && !x.converted(source, "-")
+    assert x.converted(source, "AQI=") && !x.converted(source, "Ag==")
+    m.live = .Some(move x)
+    assert m.build_live([])
+    let effects = m.song.project().tracks[0].effects.clone()
+    let .Some(a) = effects[0].plugin else { assert false; return }
+    let .Some(b) = effects[1].plugin else { assert false; return }
+    assert effects[0].on && effects[1].on && a.replacement == RUDE_ID && b.replacement == RUDE_ID
+    assert a.active_state().is_empty() && b.active_state() == "AQI="
+    assert a.state == "APE=" && a.state == b.state
+    let .Some(report) = m.live else { assert false; return }
+    assert report.set.left_out[0].contains("defaults") && report.set.left_out[1].contains("converted")
+}
+
+test "a name alone or two matching effects never select a VST2 replacement" {
+    let m = with_companion()
+    assert m.vst.replacement(" Rude ", "bloodline") == RUDE_ID
+    assert m.vst.replacement("Rude", "").is_empty() && m.vst.replacement("Rude", "Another").is_empty()
+    m.vst.known.push(Known { id: "AABBCCDD12345678AABBCCDD12345678", name: "Rude", vendor: "Bloodline", instrument: false })
+    assert m.vst.replacement("Rude", "Bloodline").is_empty()
+    assert m.open_live("Two", std.bytes.of_str(plugin_set(old_rude()))) && m.build_live([])
+    assert m.song.plugin_list() == "[]" && m.song.project().tracks[0].effects.len() == 1
+}
+
+test "a plugin takes its place between imported built-in effects" {
+    let m = with_companion()
+    let xml = plugin_set("<Unknown/><Eq8/>${rude_device(true, 2)}<Reverb/>")
+    let set = ableton.read(std.bytes.of_str(xml))?
+    let id = m.song.add_track("Keys") ?? 0
+    let _ = m.song.add_effect(id, catalog.EQUALISER, 0)
+    let _ = m.song.add_effect(id, catalog.REVERB, 1)
+    let report: Vec<str> = []
+    m.live_plugins(id, set.tracks[0].strip, [1u64], [], mut report)
+    let effects = m.song.project().tracks[0].effects
+    assert [d.kind for d in effects] == [catalog.EQUALISER, session.PLUGIN, catalog.REVERB]
+}
+
+test "Live group, return and Main plugins run on their own strips" {
+    let m = with_companion()
+    let chain = with_plugins(rude_device(true, 2))
+    let group = "<GroupTrack Id=\"2\"><Name><UserName Value=\"Bus\"/></Name>$chain</GroupTrack>"
+    let track = "<AudioTrack><TrackGroupId Value=\"2\"/></AudioTrack>"
+    let bus = "<ReturnTrack><Name><UserName Value=\"Echo\"/></Name>$chain</ReturnTrack>"
+    let xml = "<Ableton><LiveSet><Tracks>$group$track$bus</Tracks><MainTrack>$chain</MainTrack></LiveSet></Ableton>"
+    assert m.open_live("Group", std.bytes.of_str(xml)) && m.build_live([])
+    let project = m.song.project()
+    assert project.tracks.len() == 3 && project.tracks[1].group == project.tracks[0].id
+    assert project.tracks[0].effects[0].on && project.tracks[2].effects[0].on && project.main_effects[0].on
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(m.song.save()))?
+    assert copy.project() == project
+}

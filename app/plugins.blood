@@ -21,6 +21,7 @@ pub struct Vst {
     pub filter: ui.TextField = ui.TextField {}
     /// The first page of the list shown, counted from 0.
     pub page: u64 = 0
+    pub report_page: u64 = 0
     /// How far the processing of a device is; see `app_plugin_status`.
     pub status: Map<u32, u32> = Map.new()
 }
@@ -32,6 +33,8 @@ pub enum PluginMsg {
     Turn { forward: bool }
     Add { id: str }
     Window { device: u32 }
+    Resolve { device: u32 }
+    Report { forward: bool }
 }
 
 /// The name of an effect.
@@ -75,6 +78,20 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
                 m.ask(PLUGIN_WINDOW, device.to_f64())
                 focus_row(m, mut cmds)
             } else { m.notice = "A track holds up to ${session.MAX_EFFECTS} effects. Remove one first." }
+        }
+        .Report { forward } => {
+            if m.live is .Some(x) {
+                let page = m.vst.report_page
+                if forward && (page + 1) * SHOWN_NOTES < x.set.left_out.len() { m.vst.report_page += 1 }
+                if !forward && page > 0 { m.vst.report_page -= 1 }
+                m.menu = .LeftOut
+            }
+        }
+        .Resolve { device } => {
+            if m.song.device(device) is .Some(d) && d.plugin is .Some(p) {
+                let id = m.vst.replacement(p.name, p.vendor)
+                let _ = m.song.replace_plugin(device, id)
+            }
         }
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
     }
@@ -140,7 +157,36 @@ priv fn picker_note(m: Model) -> str {
 pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let device = x.id
     let status = m.vst.status.get(device) ?? 0
-    let text = match status {
+    let .Some(p) = x.plugin else { return }
+    let unsupported = p.instrument
+    let unresolved = p.vst2 && p.replacement.is_empty()
+    let match_found = unresolved && !unsupported && !m.vst.replacement(p.name, p.vendor).is_empty()
+    let text = if p.instrument { "Plugin instruments are kept off. Their settings are saved." }
+        else if match_found { "A matching VST3 effect is available. Its defaults will be used. The original settings stay saved." }
+        else if unresolved { "No matching VST3 effect. The original VST2 settings are saved." }
+        else if p.id.is_empty() && !p.vst2 { "Missing class ID. This plugin cannot run." }
+        else if !x.on { "This effect is off. Turn it on to use it with the companion." }
+        else { plugin_status(status) }
+    let kind = if p.vst2 { "VST2" } else { "VST3" }
+    let title = if p.vendor.is_empty() { "$kind plugin" } else { "$kind plugin by ${p.vendor}" }
+    v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, title, 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
+        v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if match_found {
+                button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
+            } else if !unsupported && (unresolved || status == 0 || status == 6) {
+                button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins })
+            } else if !unsupported && x.on && status != 3 {
+                button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } })
+            }
+        }
+    }
+}
+
+priv fn plugin_status(status: u32) -> str {
+    match status {
         1 => "The companion is processing this track..."
         2 => "This track plays through the plugin."
         3 => "This plugin is not on this computer. The track plays without it."
@@ -148,15 +194,6 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         5 => "This plugin could not be used. The track plays without it."
         6 => "This track plays the stored sound of the plugin. Connect the companion to change it."
         _ => "The Bloodline Companion is not connected. The track plays without this plugin."
-    }
-    v.stack("plugin", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if x.plugin is .Some(p) && !p.vendor.is_empty() { write(mut v, "VST3 plugin by ${p.vendor}", 12.0, 2.0, m.w - FILES_W - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-        write(mut v, text, 12.0, 22.0, m.w - FILES_W - 24.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
-        v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            if status == 0 || status == 6 { button(mut v, "connect", "Connect", .On, 90.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
-            else if status != 3 { button(mut v, "window", "Open its window", .On, 130.0, 26.0, false, Msg.Plugin { msg: .Window { device } }) }
-        }
     }
 }
 
@@ -201,7 +238,7 @@ pub fn app_plugin_input(handle: u64, device: u32, mut out: [f64]) -> u32 {
 pub fn app_plugin_state(handle: u64, device: u32, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let state = if s.model.song.device(device) is .Some(d) && d.plugin is .Some(x) { x.state.clone() } else { "" }
+    let state = if s.model.song.device(device) is .Some(d) && d.plugin is .Some(x) { x.active_state() } else { "" }
     let len = out.len()
     copy_text(state, mut out[0..len])
 }

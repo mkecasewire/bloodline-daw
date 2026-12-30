@@ -6,10 +6,12 @@ pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
     pub found: Vec<bool>
+    pub conversions: Vec<LiveConversion> = []
+    pub room: u64 = 0
 }
 
 @derive(std.Json)
-priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source> }
+priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source>, conversions: Vec<LiveConversion> }
 
 priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
@@ -26,7 +28,9 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
         return false
     } }
     let found = [false for _ in set.files]
-    m.live = .Some(LiveImport { name: name.clone(), set, found })
+    let pending = LiveImport { name: name.clone(), set, found }
+    pending.prepare_plugins(m.vst)
+    m.live = .Some(move pending)
     m.menu = .LiveSet
     true
 }
@@ -34,7 +38,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
 /// The files and sources of the set as JSON.
 pub fn Model.live_needs(m: Model) -> str {
     if m.live is .Some(x) {
-        std.json.encode(Needs { files: x.set.files.clone(), sources: x.set.sources.clone() })
+        std.json.encode(Needs { files: x.set.files.clone(), sources: x.set.sources.clone(), conversions: x.conversions.clone() })
     } else { "" }
 }
 
@@ -53,7 +57,7 @@ pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
 pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     let held = std.mem.replace(mut m.live, .None)
     let .Some(x) = move held else { return false }
-    let ok = place_live(mut m, x, ids)
+    let ok = place_live(mut m, mut x, ids)
     if ok {
         let lost: Vec<str> = []
         for i in 0..x.set.files.len() {
@@ -69,7 +73,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     ok
 }
 
-priv fn place_live(mut m: Model, x: LiveImport, ids: [u32]) -> bool {
+priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     let tracks: Vec<session.Track> = []
@@ -94,6 +98,7 @@ priv fn place_live(mut m: Model, x: LiveImport, ids: [u32]) -> bool {
     m.song.set_loop_on(x.set.loop_on)
     m.song.set_master_gain(x.set.master_gain)
     let ok = m.song.arrange(move tracks, move clips)
+    if ok { m.place_live_plugins(mut x) }
     m.song.commit()
     m.fit()
     ok
@@ -165,21 +170,27 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     }
 }
 
-/// Draws the list of what did not come across.
+/// Draws the import report, including plugin matches and missing audio.
 pub fn draw_left_out(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     let w = 640.0
     let lines = x.set.left_out.len()
-    let rows = std.num.min(lines, SHOWN_NOTES + 1)
+    let first = std.num.min(m.vst.report_page * SHOWN_NOTES, lines)
+    let rows = std.num.min(lines - first, SHOWN_NOTES)
     let h = 92.0 + rows.to_f64() * ROW
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
         v.stack("left-out", ui.Box { h: .Fill }) { mut v =>
-            write(mut v, "“${x.name}” is imported. Not everything came across:", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "Import report for “${x.name}”", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             for i in 0..rows {
-                let text = if i == SHOWN_NOTES { "and ${lines - SHOWN_NOTES} more" } else { x.set.left_out[i].clone() }
+                let text = x.set.left_out[first + i].clone()
                 write(mut v, text, 16.0, 38.0 + i.to_f64() * ROW, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
             }
-            let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
-            v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape) }
+            let pad = ui.Insets { left: 16.0, right: 16.0, top: (h - 38.0).to_f32(), bottom: 0.0 }
+            v.row("place", ui.Box { w: .Fill, h: .Fill, pad, gap: 8.0 }) { mut v =>
+                if first > 0 { button(mut v, "back", "Earlier", .Plain, 80.0, 26.0, false, Msg.Plugin { msg: .Report { forward: false } }) }
+                if first + rows < lines { button(mut v, "more", "More", .Plain, 80.0, 26.0, false, Msg.Plugin { msg: .Report { forward: true } }) }
+                v.space()
+                button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape)
+            }
         }
     }
 }

@@ -81,6 +81,7 @@ struct Reader {
     points_read: u64 = 0
     zones_read: u64 = 0
     devices_read: u64 = 0
+    plugin_text: u64 = 0
 }
 
 // A group's own state together with that of the groups around it.
@@ -125,7 +126,7 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     }
     if r.changes(main, r.doc.find(mixer, "TimeSignature/AutomationTarget")) { r.leave("Changes of the time signature.") }
     r.set.main = r.strip(main, .None)
-    let effects = r.devices(main)
+    let effects = left_devices(r.set.main.devices, false)
     if !effects.is_empty() { r.leave("On the main track: ${std.text.join(effects, ", ")}.") }
 
     let transport = r.doc.child(live, "Transport")
@@ -152,15 +153,14 @@ pub fn Reader.changes(r: Reader, track: u32, target: u32) -> bool {
     false
 }
 
-// The names of a track's devices that are switched on.
-pub fn Reader.devices(r: Reader, track: u32) -> Vec<str> {
+// Plugins with IDs have their own import report. A converted sampler was the first device.
+priv fn left_devices(devices: [Device], converted: bool) -> Vec<str> {
     let names: Vec<str> = []
-    let d = r.doc.find(track, "DeviceChain/DeviceChain/Devices")
-    if d == 0 { return names }
-    d = r.doc.first(d)
-    while d != 0 {
-        if r.doc.text(d, "On/Manual") != "false" { names.push(r.device_name(d)) }
-        d = r.doc.next(d)
+    for i in 0..devices.len() {
+        let d = devices[i]
+        if !d.on || (converted && i == 0) { continue }
+        if d.plugin is .Some(p) && !p.id.is_empty() { continue }
+        names.push(if d.kind == "PluginDevice" || d.kind == "AuPluginDevice" { d.name.clone() } else { d.kind.clone() })
     }
     names
 }
@@ -196,8 +196,9 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
         let name = r.track_name(node)
         if r.doc.is(node, "GroupTrack") {
             groups.push(Group { id: number(r.doc.attr(node, "Id")) ?? -2.0, gain, mute })
-            r.set.groups.push(r.strip(node, inside))
-            let effects = r.devices(node)
+            let strip = r.strip(node, inside)
+            let effects = left_devices(strip.devices, false)
+            r.set.groups.push(move strip)
             if !effects.is_empty() { r.leave("On the group “$name”: ${std.text.join(effects, ", ")}.") }
             continue
         }
@@ -230,15 +231,16 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
             clips: [], strip: r.strip(node, inside)
         }
         r.contents(mut track, node)
-        let effects = r.devices(node)
+        let converted = false
         if notes {
             let events = r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
-            if r.note_track(mut track, node, events) { effects.drop_front(1) }
+            converted = r.note_track(mut track, node, events)
         } else {
             for c in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
                 r.audio_clip(mut track, c)
             }
         }
+        let effects = left_devices(track.strip.devices, converted)
         if !effects.is_empty() { r.leave("On “$name”: ${std.text.join(effects, ", ")}.") }
         r.set.tracks.push(move track)
     }

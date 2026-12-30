@@ -122,7 +122,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
+- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -368,7 +368,8 @@ app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON,
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
-app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
+app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
+app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
 app_finish(h, state: u32, values: [f64], text: [u8]) -> bool    finishing the mix: 0 no result, text says why; 1 mixing and 2 working, with the part done; 3 done, with the numbers of `master_report`; false if the app did not ask
@@ -625,7 +626,7 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
    loop, tracks and arrangement clips from it, and lists in words what it leaves out.
-2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
+2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions: [...] }`. A page cannot open
    those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
 3. Our clips play at their own speed, so warping and transposing are done once, during the import. A *source* is one file at
    one map of time and pitch; each becomes a sample, made by `bl_warp` in `web/warp-worker.js` unless its map is empty. A
@@ -634,6 +635,31 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
+
+### Plugins in Live sets
+
+Each `ableton.Device.plugin` keeps the original type, ID, name, maker, instrument flag and processor settings.
+Live stores binary settings as hexadecimal text. The reader validates the digits and caps the combined base64
+text at 4 MiB. A damaged or oversized chunk is reported and discarded. A VST3 class ID is four 32-bit words in
+order. The VST2 unique ID is one word. Both are stored as hexadecimal text.
+
+`Model.live_plugins(track, strip, before, conversions, mut report)` inserts a strip’s plugins in chain order after other
+devices are placed. Use the session track ID, or 0 for Main. For each plugin, `before` gives the count of imported
+native effects ahead of it. Pass an empty list to use the original chain positions. The audio importer creates the groups and returns
+needed for those plugins. A plugin inside a parallel rack stays off. Plugin instruments, missing effects and
+devices switched off in Live stay off too. A missing VST3 can be switched on after it is installed.
+
+The editor sends the companion list to the importer through the existing `app_plugin_names` call.
+Only an exact VST3 class ID is a match. For a VST2 effect the name and maker must match one VST3 effect
+after trimming and ignoring case. Each conversion request identifies the source XML node, original ID,
+replacement ID and original base64 state. Only after the user chooses Import does the page open a temporary
+instance, call the companion’s VST2 state loader with the original numeric ID and request its VST3 state back.
+The instance is closed on success or failure. The app accepts each reply once, reserving room for all original
+settings. Failure leaves the replacement at its defaults and the report says so.
+
+Project version 8 adds `vst2`, `instrument`, `replacement` and `replacement_state` to `session.Plugin`.
+For a VST2 source, `id` and `state` remain the originals. Playback and subsequent edits use the replacement
+ID and its separate state. Previously saved VST3 effects keep their existing identity and state.
 
 ## Plugins on tracks
 

@@ -194,6 +194,7 @@ priv fn edit_device(mut s: Session, id: u32, f: (mut Device) -> ()) -> bool {
 
 /// Switches a device on or off. It keeps its settings.
 pub fn Session.set_device_on(mut s: Session, id: u32, on: bool) -> bool {
+    if on && s.device(id) is .Some(d) && d.kind == PLUGIN && !can_process(s, id) { return false }
     edit_device(mut s, id) { mut d => d.on = on }
 }
 
@@ -229,7 +230,7 @@ priv fn check_effects(chain: Vec<Device>, samples: Vec<Sample>) fails { LoadErro
     check(chain.len() <= MAX_EFFECTS, "too many effects on a track")?
     for d in chain {
         if d.plugin is .Some(x) {
-            check(d.kind == PLUGIN && valid_plugin(x), "invalid plugin")?
+            check(d.kind == PLUGIN && valid_plugin(x) && (!d.on || !x.active_id().is_empty()), "invalid plugin")?
         } else { check(catalog.is_effect(d.kind), "unknown effect")? }
         check_device(d, samples)?
     }

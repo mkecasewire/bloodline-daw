@@ -29,6 +29,10 @@ Double-click a name to place it at the start marker.
 A clip tells Bloodline when to play a file and which part to use. Even if you trimmed the
 first clip, dragging from the list gives you the whole file again.
 
+## Import an Ableton Live set
+
+See [Bringing plugins over from Live](ableton.md) for the import steps, matching effects and recovering missing plugins.
+
 ## Import a REAPER project
 
 **Save a copy of the current song first.** Import replaces it and clears the old undo history.
