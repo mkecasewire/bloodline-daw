@@ -1,4 +1,5 @@
 // Dropped or chosen files and folders: a flat list, what each file is, and the sound in it.
+import { isScore } from './score.js'
 import { readTags } from './tags.js'
 
 const LIMIT = 2000
@@ -13,6 +14,7 @@ const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
+  ['score', /\.(musicxml|mxl)$/i],
   ['live', /\.als$/i],
   ['dawproject', /\.dawproject$/i],
   ['project', /\.bloodline$/i],
@@ -95,9 +97,10 @@ function roots(source) {
  * Lists the files in `source`: a drop's `dataTransfer`, the `files` of an input, or an array of files, dropped entries
  * and handles. Call it inside the event. `path` starts with the name of the dropped folder.
  * @returns {Promise<{ files: { file: File, path: string, kind: string }[], problems: { path: string, message: string }[],
- *   notice: string, stopped: boolean }>}  `notice` tells the user that the limit was reached, or is empty
+ *   notice: string, stopped: boolean }>}  `notice` tells the user that the limit was reached, or is empty. `seen` gets the path
+ *   and the kind of each file at once
  */
-export async function gather(source, { limit = LIMIT, signal } = {}) {
+export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
   const files = []
   const problems = []
   let notice = ''
@@ -109,7 +112,9 @@ export async function gather(source, { limit = LIMIT, signal } = {}) {
     }
     try {
       const file = await open()
-      files.push({ file, path, kind: await kindOf(file) })
+      const kind = await kindOf(file)
+      files.push({ file, path, kind })
+      seen?.(path, kind)
     } catch {
       problems.push(refused(path, 'the file cannot be opened'))
     }
@@ -130,7 +135,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'score', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -146,6 +151,8 @@ export async function kindOf(file) {
   if (['fLaC', 'caff'].includes(word(0)) || text.startsWith('ID3')) return 'audio'
   if (word(0) === 'OggS') return text.includes('theora') ? 'video' : 'audio'
   if (word(0) === 'MThd') return 'midi'
+  // Some files have two bytes for each letter.
+  if (isScore(text.replaceAll('\0', ''))) return 'score'
   if (word(0) === 'PK\x03\x04' && text.startsWith('bloodline.json', 30)) return 'project'
   if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return 'live'
   if (word(4) === 'ftyp') return ['M4A ', 'M4B '].includes(word(8)) ? 'audio' : soundOr('video')

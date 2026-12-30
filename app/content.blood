@@ -134,6 +134,8 @@ pub fn Model.add_loop(mut m: Model, sample: u32, target: Option<u32>, beat: f64,
         return false
     }
     if bpm > 0.0 { let _ = m.song.set_clip_tempo(m.picked[0], bpm) }
+    let pitch = m.fit_pitch(sample)
+    if pitch != 0.0 { let _ = m.song.set_clip_pitch(m.picked[0], pitch) }
     m.song.commit()
     if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
     m.clamp_view()

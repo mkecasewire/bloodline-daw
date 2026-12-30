@@ -19,7 +19,7 @@ priv const TALL_INSTRUMENT_H: f64 = 480.0
 
 // One track stays in view above it.
 priv fn Model.tallest_instrument(m: Model) -> f64 {
-    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - LANES_Y - ROW_H - MAIN_H - m.status_h() - m.macros_h()))
+    std.f64.max(m.normal_dock(), std.f64.min(TALL_INSTRUMENT_H, m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h() - m.macros_h()))
 }
 
 /// The height of an instrument's panel, without the macros.

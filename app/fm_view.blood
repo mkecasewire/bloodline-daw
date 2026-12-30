@@ -267,7 +267,7 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
         write(mut v, short_number(level, 2), 5.0, h - 18.0, w - 10.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
         // The line of the big picture, whose margin is 10, made small.
         let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
-        let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in line]
+        let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in envelope_curve(line, false)]
         v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
             for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { ON } else { RULE }) }
         })
@@ -366,18 +366,12 @@ priv fn Model.section_left(m: Model, all: [(str, f64)], i: u64) -> f64 {
     x
 }
 
-// The colour of a name: that of a control with a lane or a motion is a link, as beside a knob.
-priv fn choice_ink(m: Model, x: session.Device, index: u32) -> u32 {
-    let of = m.setting_control(x.id, index)
-    if setting_idle(x, index) { OFF_TEXT } else if m.song.lane(of).is_some() || m.song.mover(of).is_some() || m.song.motion(of).is_some() { LINK } else { TEXT }
-}
-
 // The beats of an LFO, in the place of a knob. Its eight choices open as a menu, `left` in the window.
 priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, left: f64, w: f64) {
     let .Some(p) = catalog.param(x.kind, index) else { return }
     let id = x.id
     v.stack_at("sync", index.to_u64(), ui.Box { w: px(w), h: px(KNOB_H) }) { mut v =>
-        write(mut v, "Sync", 0.0, 0.0, w, 14.0, choice_ink(m, x, index), ui.Font.aligned(11.0, 0, .Center))
+        write(mut v, "Sync", 0.0, 0.0, w, 14.0, m.name_ink(x, index), ui.Font.aligned(11.0, 0, .Center))
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 1.0, top: 23.0, right: 1.0, bottom: 0.0 } }) { mut v =>
             let text = choice_text(x.kind, index, x.params[index.to_u64()])
             let top = m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 46.0
@@ -398,9 +392,9 @@ priv fn sync_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32
 }
 
 // A name and its choices in a row.
-priv fn named_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, name_w: f64, w: f64) {
+priv fn fm_choice(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, name_w: f64, w: f64) {
     v.row_at("named", index.to_u64(), ui.Box { w: px(w), h: px(CHOICE_H) }) { mut v =>
-        v.stack("name", ui.Box { w: px(name_w), h: .Fill }) { mut v => write(mut v, name, 0.0, 5.0, name_w, 14.0, choice_ink(m, x, index), ui.Font.sized(11.0, 0)) }
+        v.stack("name", ui.Box { w: px(name_w), h: .Fill }) { mut v => write(mut v, name, 0.0, 5.0, name_w, 14.0, m.name_ink(x, index), ui.Font.sized(11.0, 0)) }
         choice_row(mut v, m, x, index, [], w - name_w)
     }
 }
@@ -413,7 +407,7 @@ priv fn draw_fm_filter(mut v: ui.View<Msg>, m: Model, x: session.Device, room: f
         filter_box(mut v, m, x, f, FM_FILTER_W - knobs - 8.0, std.f64.min(200.0, room - CHOICE_H - 6.0))
         v.col("knobs", ui.Box { w: px(knobs), h: .Fill, gap: 6.0 }) { mut v =>
             knob_row(mut v, m, x, [(catalog.FM_CUTOFF, "Cutoff"), (catalog.FM_RESONANCE, "Resonance")], FM_KNOB_W)
-            named_choice(mut v, m, x, catalog.FM_STEEP, "Steep", 40.0, knobs)
+            fm_choice(mut v, m, x, catalog.FM_STEEP, "Steep", 40.0, knobs)
         }
     }
 }
@@ -427,7 +421,7 @@ priv fn draw_fm_voices(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         knob(mut v, m, x, catalog.FM_STEREO, "Width", each)
         at_rest(mut v, "glide", still, each, KNOB_H) { mut v => knob(mut v, m, x, catalog.FM_GLIDE, "Glide", each) }
     }
-    named_choice(mut v, m, x, catalog.FM_ONE_VOICE, "One voice", 150.0, FM_VOICES_W)
+    fm_choice(mut v, m, x, catalog.FM_ONE_VOICE, "One voice", 150.0, FM_VOICES_W)
     caption_plain(mut v, "Pressure of the keys moves")
     choice_row(mut v, m, x, catalog.FM_PRESSURE, [], FM_VOICES_W)
 }

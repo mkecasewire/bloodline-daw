@@ -1,0 +1,158 @@
+/// The Bass line: its slides, accents and filter, measured from outside.
+namespace synth
+
+/// A simple tone without envelope, accent or drive.
+priv fn plain_bass(rate: f64) -> Instrument {
+    let i = make(ACID, rate)
+    set_all(mut i, [(catalog.ACID_CUTOFF, 400.0), (catalog.ACID_RESONANCE, 0.0), (catalog.ACID_AMOUNT, 0.0), (catalog.ACID_ACCENT, 0.0), (catalog.ACID_DRIVE, 0.0), (catalog.ACID_LEVEL, 1.0)])
+    i
+}
+
+priv fn rms(xs: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for x in xs { sum += (x * x).to_f64() }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+// How loud the overtones above 1 kHz are: the steps between neighbouring values favour them.
+priv fn steepness(xs: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for k in 1..xs.len() { sum += ((xs[k] - xs[k - 1]) * (xs[k] - xs[k - 1])).to_f64() }
+    std.f64.sqrt(sum / xs.len().to_f64())
+}
+
+test "an overlapping note slides there in the set time and back, and a separate one starts at its own pitch" {
+    let i = plain_bass(48_000.0)
+    assert i.set(catalog.ACID_SLIDE, 0.1)
+    assert i.note_on(45, 0.6)
+    let _ = play(mut i, [], 4800)
+    assert i.note_on(57, 0.6)
+    let way = play(mut i, [], 4800)
+    // Half way in time is half way in semitones.
+    assert level_at(way[1800..3000], hertz(51.0), 48_000.0) > 2.0 * level_at(way[1800..3000], hertz(45.0), 48_000.0)
+    let there = play(mut i, [], 24_000)
+    assert cents_off(there, hertz(57.0), 48_000.0).abs() < 0.5 && i.voices() == 1
+    i.note_off(57)
+    let _ = play(mut i, [], 4800)
+    assert cents_off(play(mut i, [], 24_000), hertz(45.0), 48_000.0).abs() < 0.5
+    i.note_off(45)
+    let _ = play(mut i, [], 4800)
+    assert !i.active()
+    assert i.note_on(57, 0.6)
+    let _ = play(mut i, [], 1200)
+    assert cents_off(play(mut i, [], 4800), hertz(57.0), 48_000.0).abs() < 1.0
+}
+
+test "a slide leaves the envelope running, and a separate note starts it again" {
+    for connected in [true, false] {
+        let i = plain_bass(48_000.0)
+        set_all(mut i, [(catalog.ACID_CUTOFF, 100.0), (catalog.ACID_AMOUNT, 5.0), (catalog.ACID_DECAY, 0.3)])
+        assert i.note_on(45, 0.6)
+        let start = steepness(play(mut i, [], 4800))
+        let _ = play(mut i, [], 19_200)
+        if !connected { i.note_off(45) }
+        assert i.note_on(47, 0.6)
+        let next = steepness(play(mut i, [], 4800))
+        assert if connected { next < 0.2 * start } else { next > 0.7 * start }
+    }
+}
+
+// The first 25 ms of a held note, and as much 25 ms later.
+priv fn struck(velocity: f64, amount: f64) -> (Vec<f32>, Vec<f32>) {
+    let i = make(ACID, 48_000.0)
+    set_all(mut i, [(catalog.ACID_ACCENT_OVER, 100.0), (catalog.ACID_ACCENT, amount), (catalog.ACID_DRIVE, 0.0)])
+    assert i.note_on(40, velocity / 127.0)
+    let first = play(mut i, [], 1200)
+    let _ = play(mut i, [], 1200)
+    (first, play(mut i, [], 1200))
+}
+
+test "a velocity over the chosen one makes a note louder, sharper and shorter, and any other velocity changes nothing" {
+    let (soft, soft_end) = struck(20.0, 1.0)
+    assert struck(100.0, 1.0) == (soft.clone(), soft_end.clone()) && struck(127.0, 0.0) == (soft.clone(), soft_end.clone())
+    let (loud, loud_end) = struck(101.0, 1.0)
+    assert rms(loud) > 1.3 * rms(soft) && steepness(loud) > 1.8 * steepness(soft)
+    assert steepness(loud_end) / steepness(loud) < 0.9 * steepness(soft_end) / steepness(soft)
+}
+
+test "a slide into an accent takes it on without a click" {
+    let i = make(ACID, 48_000.0)
+    assert i.note_on(40, 0.5)
+    let before = play(mut i, [], 9600)
+    let same = make(ACID, 48_000.0)
+    assert same.note_on(40, 0.5)
+    let _ = play(mut same, [], 9600)
+    assert i.note_on(41, 1.0) && same.note_on(41, 0.5)
+    let (loud, plain) = (play(mut i, [], 4800), play(mut same, [], 4800))
+    assert rms(loud[1200..]) > 1.3 * rms(plain[1200..])
+    assert (loud[0] - before[9599]).abs() < 0.05 && largest_step(loud[0..240]) < 2.5 * largest_step(before)
+}
+
+test "a chord is one voice that starts on its last note without a slide" {
+    let i = plain_bass(48_000.0)
+    let one = plain_bass(48_000.0)
+    for key in [45u32, 48, 52, 57] { assert i.note_on(key, 0.6) }
+    assert one.note_on(57, 0.6)
+    assert i.voices() == 1 && play(mut i, [], 4800) == play(mut one, [], 4800)
+    // Whoever lets go of all keys ends it.
+    for key in [45u32, 48, 52, 57] { i.note_off(key) }
+    let _ = play(mut i, [], 4800)
+    assert !i.active()
+}
+
+test "the filter at its end rings long at its own pitch but never by itself, at every rate" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let b = BassLine.new(rate, mut Values.new(ACID, rate / TICK.to_f64()))
+        let v = Values.new(ACID, rate / TICK.to_f64())
+        v.all[catalog.ACID_CUTOFF.to_u64()] = Smooth { now: std.f64.log2(1000.0), target: std.f64.log2(1000.0) }
+        for (index, value) in [(catalog.ACID_RESONANCE, 1.0f64), (catalog.ACID_AMOUNT, 0.0), (catalog.ACID_ACCENT, 1.0)] { v.all[index.to_u64()] = Smooth { now: value, target: value } }
+        let t = AcidTone { accent: 1.0, sweep: 0.0 }
+        b.aim(mut t, Note { place: 40.0 }, v, true)
+        assert t.feedback < 4.0 && t.feedback > 3.8
+        let own = b.rate.to_u64()
+        let out: Vec<f32> = []
+        for k in 0..own { out.push(t.filter(if k < own / 2000 { 1.0 } else { 0.0 })) }
+        let tenth = own / 10
+        let early = out[tenth / 4..tenth / 4 + tenth]
+        assert level_at(early, 1000.0, b.rate) > 20.0 * level_at(early, 600.0, b.rate)
+        assert cents_off(early, 1000.0, b.rate).abs() < 20.0
+        assert peak(out[own - tenth..]) < 0.001 * peak(out[0..tenth])
+    }
+}
+
+test "the same notes are as loud and as bright at 44.1, 48 and 96 kHz" {
+    let measured: Vec<(f64, f64)> = []
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let i = make(ACID, rate)
+        assert i.set(catalog.ACID_RESONANCE, 1.0) && i.note_on(40, 1.0)
+        let xs = play(mut i, [], (rate / 4.0).to_u64())
+        measured.push((rms(xs), steepness(xs) * rate))
+    }
+    for (loud, bright) in measured {
+        assert decibels(loud / measured[1].0).abs() < 0.2 && decibels(bright / measured[1].1).abs() < 1.0
+    }
+}
+
+test "every sound of the Bass line is as loud as those of the Synth, never clips and ends" {
+    for index in 0..catalog.preset_count(ACID) {
+        let .Some(sound) = catalog.preset(ACID, index) else { assert false; return }
+        let i = make(ACID, 48_000.0)
+        for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+        // Two bars at 125 with accents, a slide and rests.
+        let both: Vec<f32> = []
+        for round in 0..2u64 { for (key, velocity, slide) in [(36u32, 0.7f64, false), (36, 1.0, false), (48, 0.7, true), (43, 0.7, false), (36, 0.7, false), (39, 1.0, true), (36, 0.7, false), (46, 0.7, false)] {
+            assert i.note_on(key, velocity)
+            for (part, frames) in [(0u64, 6000u64), (1, 5520)] {
+                if part == 1 && !slide { i.note_off(key) }
+                for x in play(mut i, [], frames) { both.push(x); both.push(x) }
+            }
+            if slide { i.note_off(key) }
+        } }
+        let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+        assert loud > -21.5 && loud < -18.0
+        assert peak(both) < 0.85
+        i.release_all()
+        let _ = play(mut i, [], 4800)
+        assert !i.active()
+    }
+}
