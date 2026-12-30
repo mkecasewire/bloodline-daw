@@ -20,6 +20,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
+            item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
@@ -52,6 +53,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Invert => invert_panel(mut v, m)
+        .Idea { list } => draw_idea_list(mut v, m, list)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
         .Inputs => {

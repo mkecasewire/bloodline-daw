@@ -63,6 +63,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
+            else if m.ideas.open { close_ideas(mut m) }
             else { m.mixer = false }
         }
         .Device { msg: asked } => if m.drag.is_none() {
@@ -95,6 +96,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    check_idea(mut m)
     m.list_files()
     m.sync_notes()
     m.focus_notes(mut cmds)
@@ -254,6 +256,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .Idea { action } => on_idea(mut m, action)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -363,6 +366,7 @@ pub fn app_file_saved(handle: u64, revision: u64) {
 
 priv fn play(mut m: Model, at: f64) {
     if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
     m.place(at, true)
     m.follow_paused = false
     m.ask(PLAY, at)

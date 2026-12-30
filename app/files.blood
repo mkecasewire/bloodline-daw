@@ -30,6 +30,7 @@ pub fn Model.select_file(mut m: Model, id: u32, direct: bool) {
 /// Starts or stops the independent file player.
 pub fn Model.preview_play(mut m: Model, play: bool) {
     if m.preview.sample == 0 { m.notice = "Select an audio file first."; return }
+    if play { quiet_idea(mut m) }
     m.preview.playing = play
     m.preview.position = 0.0
     m.ask(if play { 20 } else { 21 }, m.preview.sample.to_f64())

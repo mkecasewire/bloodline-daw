@@ -221,6 +221,9 @@ app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
+app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
+app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
+app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
@@ -272,6 +275,8 @@ delay from playing a sound to recording it. `2` also ends a recording.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
+
+Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -358,6 +363,17 @@ the project. Only Apply imports the new audio using `app_import_begin` and `app_
 `app_clip_replace` instead of `app_import_end`. The host stages the recording in storage on success
 and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
 is longer, it clears space like `trim_end`. Other clips can still play the original recording.
+
+## Ideas
+
+`app/ideas.blood` is the panel for generated drums, chords, bass and melodies, `web/ideas.js` its host part. The settings belong to
+the window and are not saved. The app asks for an idea with one `seed`, which chooses the chords and the kick for all parts,
+and a `variation` for each part. `web/lab.js` makes every part in a worker of its own, and only those that changed.
+
+- Listening goes through `web/preview.js` under a negative id, as a sample with `loop`. While it plays, a new setting or tempo
+  makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
+- Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
+- `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
 
 ## Importing an Ableton Live set
 
