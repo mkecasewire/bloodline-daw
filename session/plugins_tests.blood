@@ -561,3 +561,24 @@ test "an own effect in front of a plugin follows its track there too, unheard" {
     assert [c.1 for c in plan_clips(input_of(s, plugin))] == [1.0, FIRST_RENDER.to_f64() + 9.0]
     assert rows_of(s)[0].level > rows_of(s)[1].level
 }
+
+test "a compressor between a VST3 instrument and a plugin follows its sidechain track" {
+    let s = fixture()
+    assert s.add_note_clip(1, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 4.0, pitch: 40, velocity: 0.5 }]).is_some()
+    assert s.add_clip(2, 1, 0.0).is_some()
+    let bass = s.set_plugin_instrument(1, ID, "SubLabXL", "") ?? 0
+    assert s.add_effect(1, catalog.NOTE_SCALE, 99).is_some()
+    let own = s.add_effect(1, catalog.COMPRESSOR, 99) ?? 0
+    let off = s.add_plugin(1, ID, "Decapitator", "", 99) ?? 0
+    assert s.set_device_on(off, false)
+    let last = s.add_plugin(1, ID, "RBass Mono", "", 99) ?? 0
+    assert s.set_render(bass, FIRST_RENDER + 5, 9.0)
+    for before in [false, true] {
+        assert s.set_device_key(own, 2, before)
+        let words = input_of(s, last)
+        assert plan_kinds(words) == [catalog.COMPRESSOR.to_f64()]
+        // The compressor takes the sound of the other track, in the third row, before or after its effects.
+        assert words[20 + 6 * words[8].to_u64() + 2] == if before { 6.0 } else { 7.0 }
+        assert plan_clips(words) == [(2.0, 1.0), (0.0, FIRST_RENDER.to_f64())]
+    }
+}

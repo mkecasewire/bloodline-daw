@@ -23,6 +23,8 @@ priv struct Unit {
     wait: u64 = 0
     /// It stood still while it was off, so it must be reset before it runs again.
     worn: bool = false
+    /// The most it turned down since the last read, in dB.
+    cut: f32 = 0.0
     /// Scratch of `choose_effects`.
     chosen: bool = false
     /// Makes the plain sound as late as the effect.
@@ -76,15 +78,37 @@ priv fn sweep<T: std.Storable>(mut units: Vec<T>, mut a: Vec<u64>, mut b: Vec<u6
     for slot in mut c { if slot != NO_UNIT { slot = place[slot] } }
 }
 
+/// Whether an effect with these settings is as late as with those. One that is not gets a unit of its own.
+priv fn as_late(d: DeviceSpec, a: [f64], b: [f64]) -> bool {
+    for i in 0..d.count { if catalog.sets_delay(d.kind, i.to_u32()) && a[i] != b[i] { return false } }
+    true
+}
+
 /// Finds or makes the units of a new mix, without those that look ahead if `skips_late`, and marks the chains that differ from those of `old`.
 priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, skips_late: bool, reaches: [Reach]) {
     let known = units.len()
+    let use_map = known > 8 && m.plan.devices.len() > 8
+    let by_id: Map<u64, u64> = if use_map { Map.with_capacity(known) } else { Map.new() }
+    let dup_ids = false
+    if use_map {
+        for i in 0..known {
+            if by_id.contains(units[i].id) { dup_ids = true } else { by_id.insert(units[i].id, i) }
+        }
+    }
     for d in m.plan.devices {
         if d.instrument {
             m.slots.push(NO_UNIT)
             continue
         }
-        if units.find_index({ u => u.id == d.id && u.kind == d.kind }) is .Some(slot) {
+        let found: Option<u64> = if use_map && !dup_ids {
+            match by_id.lookup(d.id) {
+                .Some(slot) => if units[slot].kind == d.kind && as_late(d, units[slot].values, m.plan.params[d.first..d.first + d.count]) { .Some(slot) } else { .None }
+                .None => .None
+            }
+        } else {
+            units.find_index({ u => u.id == d.id && u.kind == d.kind && as_late(d, u.values, m.plan.params[d.first..d.first + d.count]) })
+        }
+        if found is .Some(slot) {
             m.slots.push(if skips_late && units[slot].device.latency() > 0 { NO_UNIT } else { slot })
             continue
         }
@@ -98,6 +122,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         }
         let values = m.plan.params[d.first..d.first + d.count].to_vec()
         for i in 0..d.count { let _ = device.set(i.to_u32(), values[i]) }
+        device.set_seed(d.id)
         m.slots.push(units.len())
         let line = new_line(device.latency().to_u64())
         units.push(Unit { id: d.id, kind: d.kind, values: move values, line: move line, device: move device })
@@ -132,9 +157,13 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32, sk
         }
     }
     // A removed track with effects dips too: its chain does not run once the new plan plays.
+    let kept = Vec.filled(old.strips.len(), false)
+    for s in m.strips {
+        if s.previous is .Some(j) { kept[j] = true }
+    }
     for j in 0..old.strips.len() {
-        if (no_effects(old.strips[j].chain) && no_effects(old.strips[j].front)) || m.dips.contains(j) { continue }
-        if !m.strips.any({ s => s.previous == .Some(j) }) { m.dips.push(j) }
+        if (no_effects(old.strips[j].chain) && no_effects(old.strips[j].front)) || kept[j] || m.dips.contains(j) { continue }
+        m.dips.push(j)
     }
 }
 
@@ -222,7 +251,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to])
-            } else if units[slot].kind == catalog.DUCKER || units[slot].kind == catalog.FILTER {
+            } else if units[slot].kind is catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.VOWEL {
                 let from = at
                 while from < to {
                     let (frame, run) = clock.heard(late[i], from)
@@ -235,6 +264,7 @@ priv fn run_chain(
                 units[slot].device.process_at(mut left[at..to], mut right[at..to], beat, bpm)
             }
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
+            units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

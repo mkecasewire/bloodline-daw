@@ -1,0 +1,35 @@
+/// Tests for the steps of a pattern and the patterns to start from.
+namespace catalog
+
+test "a step and its setting hold the same" {
+    for s in [
+        PatternStep {}, PatternStep { note: STEP_NEXT, octave: 3, velocity: 100, length: 20, tie: true, chance: 100, roll: 4 }
+        PatternStep { note: 5, octave: -3, velocity: 1, length: 1, chance: 1 }, PatternStep { note: STEP_ALL, octave: 1, velocity: 37, length: 12, tie: true, chance: 62, roll: 3 }
+    ] { assert pattern_step(s.packed()) == s }
+    let .Some(p) = param(NOTE_PATTERN, PATTERN_STEP) else { assert false; return }
+    // Every number is a step, up to the last one.
+    assert PatternStep { note: STEP_NEXT, octave: 3, length: 20, tie: true, roll: 4 }.packed() == p.max
+    for i in 0..5000u64 {
+        let value = std.f64.floor(p.max * i.to_f64() / 5000.0)
+        let s = pattern_step(value)
+        assert s.packed() == value && s.note <= STEP_NEXT && s.roll >= 1 && s.roll <= 4 && s.chance >= 1 && s.chance <= 100
+    }
+    assert param_count(NOTE_PATTERN) == PATTERN_STEP + PATTERN_MOST && is_note_effect(NOTE_PATTERN)
+}
+
+test "there are twelve patterns, the first is what a new one plays, and all are different" {
+    assert preset_count(NOTE_PATTERN) == 12 && preset(NOTE_PATTERN, 12) is .None
+    let settings = params(NOTE_PATTERN)
+    let seen: Vec<Vec<f64>> = []
+    for i in 0..12u32 {
+        let .Some(p) = preset(NOTE_PATTERN, i) else { assert false; return }
+        assert p.values.len() == settings.len() && !p.name.is_empty()
+        for k in 0..settings.len() { assert settings[k].accepts(p.values[k]) }
+        assert !(seen.any { x => x == p.values })
+        seen.push(p.values.clone())
+    }
+    assert seen[0] == [p.default for p in settings]
+    // The fourth step of the acid line goes on, and the last hit of "Rolls" is four soft ones of all keys.
+    assert pattern_step(seen[8][PATTERN_STEP.to_u64() + 3]).tie && !pattern_step(seen[8][PATTERN_STEP.to_u64() + 2]).tie
+    assert pattern_step(seen[10][PATTERN_STEP.to_u64() + 15]) == PatternStep { note: STEP_ALL, velocity: 78, roll: 4 }
+}

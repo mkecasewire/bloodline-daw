@@ -1,0 +1,45 @@
+/// The fine spectrum and the strongest tone, against signals whose answer is known.
+namespace meter
+
+priv fn fed_with_tone(freq: f64, amp: f64, rate: f32) -> Meter {
+    let m = spec_test_open(rate)
+    spec_test_feed_sine(mut m, freq, amp, amp, rate.to_u64(), 512)
+    m
+}
+
+test "a sine is named within three cents, at every pitch and rate" {
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        for freq in [55.0f64, 110.0, 261.63, 440.0, 1234.5, 9000.0] {
+            let .Some((hz, db)) = fed_with_tone(freq, 0.5, rate).strongest_tone() else { assert false; return }
+            assert std.f64.abs(1200.0 * std.f64.log2(hz / freq)) < 3.0
+            assert std.f64.abs(db + 6.02) < 1.5
+        }
+    }
+}
+
+test "silence and noise have no strongest tone" {
+    let m = spec_test_open(48_000.0)
+    assert m.strongest_tone().is_none()
+    spec_test_feed_silence(mut m, 48_000, 512)
+    assert m.strongest_tone().is_none()
+    for seed in 1..20u64 {
+        spec_test_feed_noise(mut m, 0.5, 4800, 512, seed)
+        assert m.strongest_tone().is_none()
+    }
+}
+
+test "the fine spectrum peaks where the sine is, at its level, and has the floor above half the rate" {
+    let levels: Vec<f32> = Vec.filled(FINE_BANDS, 9.0)
+    for freq in [100.0f64, 1000.0, 8000.0] {
+        assert fed_with_tone(freq, 0.5, 48_000.0).read_fine(mut levels)
+        let best: u64 = 0
+        for i in 0..FINE_BANDS { if levels[i] > levels[best] { best = i } }
+        assert std.f64.abs(std.f64.log2(fine_band_hz(best) / freq)) < 0.1
+        assert std.f64.abs(levels[best].to_f64() + 6.0) < 3.5
+    }
+    let m = spec_test_open(8000.0)
+    spec_test_feed_noise(mut m, 0.5, 8000, 512, 3)
+    assert m.read_fine(mut levels) && levels[FINE_BANDS - 1] == FLOOR_DB && levels[60] > -80.0
+    let short: Vec<f32> = [1.0]
+    assert !m.read_fine(mut short) && short[0] == 1.0
+}

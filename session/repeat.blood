@@ -54,6 +54,7 @@ priv fn repeat_pattern(mut s: Session, group: [Clip], from: f64, to: f64, how: R
         for source in group {
             let c = source.clone()
             c.start = source.start + by
+            c.link = .None
             if how is .Until { beat } {
                 if c.start >= beat { continue }
                 if c.end(project.bpm) > beat + TOUCH {

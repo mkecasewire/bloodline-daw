@@ -1,0 +1,563 @@
+/// Stereo peak clipper with 4x/8x linear-phase polyphase halfband FIR oversampling,
+/// variable C2 soft knee, optional 4x true-peak ceiling guard, stereo link, and delta listen.
+///
+/// Reuses the exact-DC=1 halfband FIR taps `SAT_H31_HALF` and `SAT_H15_HALF` from `saturator.blood`.
+/// Both 4x and 8x paths share a constant linear-phase delay of 27 frames (21 frames for the oversampler
+/// plus 6 frames for the 12-tap 4-phase true-peak detector). A matching 27-frame dry delay line keeps
+/// parallel mixing and delta listen phase-aligned and makes Mix 0 bit-exact.
+namespace fx
+
+/// Constant latency of the oversampler (frames at 1x) for both 4x and 8x modes.
+priv const CLIP_OS_LATENCY: u64 = 21
+/// Constant latency of the 4-phase 12-tap true-peak guard (frames at 1x).
+priv const CLIP_TP_LATENCY: u64 = 6
+/// Total constant latency reported to the engine (frames at 1x).
+priv const CLIP_LATENCY: u32 = 27
+priv const CLIP_DRY_LEN: u64 = 27
+
+/// Release time constant for the true-peak micro-gain guard, in seconds.
+priv const CLIP_TP_RELEASE_S: f64 = 0.002
+/// Release time constant for the reduction meter, in seconds.
+priv const CLIP_METER_RELEASE_S: f64 = 0.15
+
+/// Exact-DC=1 12-tap Kaiser-windowed sinc (beta = 5.5) interpolation taps for phase +0.25.
+priv const CLIP_TP_P1: [f64; 12] = [
+    -1.009030102330825e-03, 6.944742701398241e-03, -2.274039889009986e-02, 5.860613139982976e-02,
+    -1.499233258209209e-01, 8.862565622580504e-01, 2.954188540860169e-01, -1.070880898720863e-01,
+    4.795047114531533e-02, -1.970834570475323e-02, 6.213717153882644e-03, -9.212883543020590e-04,
+]
+
+/// Exact-DC=1 12-tap Kaiser-windowed sinc (beta = 5.5) interpolation taps for phase +0.50.
+priv const CLIP_TP_P2: [f64; 12] = [
+    -1.354977532419617e-03, 9.227072514216337e-03, -2.970603937784919e-02, 7.420222384522966e-02,
+    -1.757597066885783e-01, 6.233914272394011e-01, 6.233914272394011e-01, -1.757597066885783e-01,
+    7.420222384522966e-02, -2.970603937784919e-02, 9.227072514216337e-03, -1.354977532419617e-03,
+]
+
+/// Exact-DC=1 12-tap Kaiser-windowed sinc (beta = 5.5) interpolation taps for phase +0.75.
+priv const CLIP_TP_P3: [f64; 12] = [
+    -9.212883543020590e-04, 6.213717153882644e-03, -1.970834570475323e-02, 4.795047114531533e-02,
+    -1.070880898720863e-01, 2.954188540860169e-01, 8.862565622580504e-01, -1.499233258209209e-01,
+    5.860613139982976e-02, -2.274039889009986e-02, 6.944742701398241e-03, -1.009030102330825e-03,
+]
+
+priv struct Clipper {
+    rate: f64
+    ceiling: Glide
+    knee: Glide
+    drive: Glide
+    link: Glide
+    delta: Glide
+    mix: Glide
+    oversample_8x: bool = false
+    true_peak: bool = false
+    /// Stage 1 (1x <-> 2x) halfband polyphase rings (lanes 0 = left, 1 = right).
+    up1: [simd<f64, 2>; 16]
+    dn1_even: [simd<f64, 2>; 16]
+    dn1_odd: [simd<f64, 2>; 8]
+    /// Stage 2 (2x <-> 4x) halfband polyphase rings.
+    up2: [simd<f64, 2>; 8]
+    dn2_even: [simd<f64, 2>; 8]
+    dn2_odd: [simd<f64, 2>; 4]
+    align2: simd<f64, 2>
+    /// Stage 3 (4x <-> 8x) halfband polyphase rings.
+    up3: [simd<f64, 2>; 8]
+    dn3_even: [simd<f64, 2>; 8]
+    dn3_odd: [simd<f64, 2>; 4]
+    align4: simd<f64, 2>
+    /// 2-frame alignment delay at 1x for the 4x path so both 4x and 8x have 21-frame latency.
+    pad4: [simd<f64, 2>; 2]
+    /// 12-tap history ring for the 4-phase true-peak detector (oldest at `tp_pos`).
+    tp_l: [f64; 12]
+    tp_r: [f64; 12]
+    tp_pos: u64 = 0
+    /// Short look-ahead minimum-gain ring for true-peak overshoot protection.
+    tp_gains: [f64; 6]
+    tp_ceil: [f64; 6]
+    tp_g_pos: u64 = 0
+    tp_rel: f64 = 1.0
+    tp_decay: f64 = 0.0
+    /// Raw dry delay line (27 frames) for bit-exact Mix 0 and aligned parallel/delta blend.
+    dry_l: [f32; 27]
+    dry_r: [f32; 27]
+    dry_pos: u64 = 0
+    /// Delayed drive gain so delta listen (`dry * drive - wet`) stays aligned during glides.
+    drv_hist: [f64; 27]
+    /// Peak-hold reduction meter in dB (>= 0).
+    meter_db: f64 = 0.0
+    meter_decay: f64 = 0.0
+    /// Maximum cut observed in the current frame inside the oversampler (linear gain ratio <= 1).
+    frame_min_gain: f64 = 1.0
+    frame: u64 = 0
+}
+
+priv fn new_clipper(rate: f64) -> Clipper {
+    let zero = std.simd.f64x2.splat(0.0)
+    let unit = Glide { now: 1.0, target: 1.0, step: 1.0, left: 0 }
+    let def_ceil = db_to_gain(-0.3)
+    Clipper {
+        rate
+        ceiling: Glide { now: def_ceil, target: def_ceil, step: 1.0, left: 0 }
+        knee: Glide { now: 0.2, target: 0.2, step: 0.0, left: 0 }
+        drive: unit
+        link: unit
+        delta: Glide {}
+        mix: unit
+        up1: [zero; 16]
+        dn1_even: [zero; 16]
+        dn1_odd: [zero; 8]
+        up2: [zero; 8]
+        dn2_even: [zero; 8]
+        dn2_odd: [zero; 4]
+        align2: zero
+        up3: [zero; 8]
+        dn3_even: [zero; 8]
+        dn3_odd: [zero; 4]
+        align4: zero
+        pad4: [zero; 2]
+        tp_l: [0.0; 12]
+        tp_r: [0.0; 12]
+        tp_gains: [1.0; 6]
+        tp_ceil: [def_ceil; 6]
+        tp_decay: std.f64.exp(-1.0 / std.num.max(CLIP_TP_RELEASE_S * rate, 1.0))
+        dry_l: [0.0f32; 27]
+        dry_r: [0.0f32; 27]
+        drv_hist: [1.0; 27]
+        meter_decay: std.f64.exp(-1.0 / std.num.max(CLIP_METER_RELEASE_S * rate, 1.0))
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn clipper_set(mut u: Clipper, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        0 => exp_glide_to(mut u.ceiling, db_to_gain(std.num.clamp(value, -24.0, 0.0)), n)
+        1 => glide_to(mut u.knee, std.num.clamp(value, 0.0, 100.0) / 100.0, n)
+        2 => exp_glide_to(mut u.drive, db_to_gain(std.num.clamp(value, 0.0, 24.0)), n)
+        3 => { u.oversample_8x = value >= 0.5 }
+        4 => { u.true_peak = value >= 0.5 }
+        5 => glide_to(mut u.link, std.num.clamp(value, 0.0, 1.0), n)
+        6 => glide_to(mut u.delta, std.num.clamp(value, 0.0, 1.0), n)
+        _ => glide_to(mut u.mix, std.num.clamp(value, 0.0, 100.0) / 100.0, n)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn clipper_reset(mut u: Clipper) {
+    exp_glide_to(mut u.ceiling, u.ceiling.target, 0)
+    glide_to(mut u.knee, u.knee.target, 0)
+    exp_glide_to(mut u.drive, u.drive.target, 0)
+    glide_to(mut u.link, u.link.target, 0)
+    glide_to(mut u.delta, u.delta.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+
+    let zero = std.simd.f64x2.splat(0.0)
+    for i in 0..16u64 {
+        u.up1[i] = zero
+        u.dn1_even[i] = zero
+    }
+    for i in 0..8u64 {
+        u.up2[i] = zero
+        u.dn2_even[i] = zero
+        u.dn1_odd[i] = zero
+        u.up3[i] = zero
+        u.dn3_even[i] = zero
+    }
+    for i in 0..4u64 {
+        u.dn2_odd[i] = zero
+        u.dn3_odd[i] = zero
+    }
+    u.align2 = zero
+    u.align4 = zero
+    u.pad4[0] = zero
+    u.pad4[1] = zero
+    for i in 0..12u64 {
+        u.tp_l[i] = 0.0
+        u.tp_r[i] = 0.0
+    }
+    for i in 0..6u64 {
+        u.tp_gains[i] = 1.0
+        u.tp_ceil[i] = u.ceiling.now
+    }
+    u.tp_pos = 0
+    u.tp_g_pos = 0
+    u.tp_rel = 1.0
+    for i in 0..CLIP_DRY_LEN {
+        u.dry_l[i] = 0.0
+        u.dry_r[i] = 0.0
+        u.drv_hist[i] = u.drive.now
+    }
+    u.dry_pos = 0
+    u.meter_db = 0.0
+    u.frame_min_gain = 1.0
+    u.frame = 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn clipper_latency(u: Clipper) -> u32 {
+    let _ = u
+    CLIP_LATENCY
+}
+
+@budget(max_heap_allocs: 0)
+priv fn clipper_reduction(u: Clipper) -> f32 {
+    u.meter_db.to_f32()
+}
+
+/// Non-negative C2 quartic soft-knee clipping curve.
+/// Below `c * (1 - 0.5 * k)` the input passes untouched; above `c * (1 + 0.5 * k)` it is pinned to `c`.
+@inline
+priv fn clip_mag(ax: f64, c: f64, k: f64) -> f64 {
+    let hw = 0.5 * k * c
+    let x0 = c - hw
+    if ax <= x0 { return ax }
+    let x1 = c + hw
+    if ax >= x1 { return c }
+    let w = 2.0 * hw
+    let t = (ax - x0) / w
+    let t3 = t * t * t
+    let y = x0 + w * (t - t3 + 0.5 * t3 * t)
+    if y > c { c } else { y }
+}
+
+/// Evaluates the stereo clipper at one oversampled instant, tracking the minimum gain applied.
+@inline
+priv fn clip_pair(mut u: Clipper, v: simd<f64, 2>, c: f64, k: f64, link_w: f64, drive: f64) -> simd<f64, 2> {
+    let a = std.simd.f64x2.to_array(v)
+    let xl = std.num.clamp(a[0] * drive, -1.0e6, 1.0e6)
+    let xr = std.num.clamp(a[1] * drive, -1.0e6, 1.0e6)
+    let al = std.f64.abs(xl)
+    let ar = std.f64.abs(xr)
+    let hw = 0.5 * k * c
+    let x0 = c - hw
+    if al <= x0 && ar <= x0 {
+        return std.simd.f64x2.from_array([xl, xr])
+    }
+
+    let yl_u = if xl >= 0.0 { clip_mag(al, c, k) } else { -clip_mag(al, c, k) }
+    let yr_u = if xr >= 0.0 { clip_mag(ar, c, k) } else { -clip_mag(ar, c, k) }
+
+    let yl = yl_u
+    let yr = yr_u
+    let g_min = 1.0
+    if link_w > 0.0 {
+        let peak = std.num.max(al, ar)
+        let gp = clip_mag(peak, c, k) / peak
+        let yl_l = xl * gp
+        let yr_l = xr * gp
+        yl = yl_u + link_w * (yl_l - yl_u)
+        yr = yr_u + link_w * (yr_l - yr_u)
+        g_min = gp
+    }
+    if al > x0 {
+        let gl = clip_mag(al, c, k) / al
+        if gl < g_min { g_min = gl }
+    }
+    if ar > x0 {
+        let gr = clip_mag(ar, c, k) / ar
+        if gr < g_min { g_min = gr }
+    }
+    if g_min < u.frame_min_gain { u.frame_min_gain = g_min }
+    std.simd.f64x2.from_array([yl, yr])
+}
+
+/// Runs one 4x stereo sample through stage-3 upsample (4x -> 8x), clipper, and stage-3 downsample (8x -> 4x).
+@inline
+priv fn clip_stage3(
+    mut u: Clipper,
+    sample_4x: simd<f64, 2>,
+    w3: u64,
+    w3o: u64,
+    c: f64,
+    k: f64,
+    link_w: f64,
+    drive: f64,
+) -> simd<f64, 2> {
+    u.up3[w3] = sample_4x
+    let acc_up = std.simd.f64x2.splat(0.0)
+    for j in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[j])
+        acc_up = acc_up + tap * (u.up3[(w3 + 8 - j) & 7] + u.up3[(w3 + 1 + j) & 7])
+    }
+    let o0 = clip_pair(mut u, acc_up + acc_up, c, k, link_w, drive)
+    let o1 = clip_pair(mut u, u.up3[(w3 + 5) & 7], c, k, link_w, drive)
+
+    let delayed_odd = u.dn3_odd[w3o]
+    u.dn3_odd[w3o] = o1
+    u.dn3_even[w3] = o0
+    let acc_dn = std.simd.f64x2.splat(0.5) * delayed_odd
+    for j in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[j])
+        acc_dn = acc_dn + tap * (u.dn3_even[(w3 + 8 - j) & 7] + u.dn3_even[(w3 + 1 + j) & 7])
+    }
+    acc_dn
+}
+
+/// Runs one 2x stereo sample through stage-2 upsample (2x -> 4x), clip (or stage-3 8x), and stage-2 downsample (4x -> 2x).
+@inline
+priv fn clip_stage2(
+    mut u: Clipper,
+    sample_2x: simd<f64, 2>,
+    w2: u64,
+    w2o: u64,
+    base_w3: u64,
+    base_w3o: u64,
+    c: f64,
+    k: f64,
+    link_w: f64,
+    drive: f64,
+    use_8x: bool,
+) -> simd<f64, 2> {
+    u.up2[w2] = sample_2x
+    let acc_up = std.simd.f64x2.splat(0.0)
+    for j in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[j])
+        acc_up = acc_up + tap * (u.up2[(w2 + 8 - j) & 7] + u.up2[(w2 + 1 + j) & 7])
+    }
+    let u4_0 = acc_up + acc_up
+    let u4_1 = u.up2[(w2 + 5) & 7]
+
+    let v4_0 = u4_0
+    let v4_1 = u4_1
+    if use_8x {
+        let y4_0 = clip_stage3(mut u, u4_0, base_w3 & 7, base_w3o & 3, c, k, link_w, drive)
+        let y4_1 = clip_stage3(mut u, u4_1, (base_w3 + 1) & 7, (base_w3o + 1) & 3, c, k, link_w, drive)
+        v4_0 = u.align4
+        v4_1 = y4_0
+        u.align4 = y4_1
+    } else {
+        v4_0 = clip_pair(mut u, u4_0, c, k, link_w, drive)
+        v4_1 = clip_pair(mut u, u4_1, c, k, link_w, drive)
+    }
+
+    let delayed_odd = u.dn2_odd[w2o]
+    u.dn2_odd[w2o] = v4_1
+    u.dn2_even[w2] = v4_0
+    let acc_dn = std.simd.f64x2.splat(0.5) * delayed_odd
+    for j in 0..4u64 {
+        let tap = std.simd.f64x2.splat(SAT_H15_HALF[j])
+        acc_dn = acc_dn + tap * (u.dn2_even[(w2 + 8 - j) & 7] + u.dn2_even[(w2 + 1 + j) & 7])
+    }
+    acc_dn
+}
+
+/// Evaluates the maximum inter-sample absolute value over phases 0.0, 0.25, 0.50, 0.75 at the center of the 12-tap ring.
+@inline
+priv fn clip_tp_peak(buf: [f64; 12], oldest: u64) -> f64 {
+    let i5 = oldest + 5
+    let peak = std.f64.abs(buf[if i5 >= 12 { i5 - 12 } else { i5 }])
+    let p1 = 0.0
+    let p2 = 0.0
+    let p3 = 0.0
+    for k in 0..12u64 {
+        let idx = oldest + k
+        let s = buf[if idx >= 12 { idx - 12 } else { idx }]
+        p1 += s * CLIP_TP_P1[k]
+        p2 += s * CLIP_TP_P2[k]
+        p3 += s * CLIP_TP_P3[k]
+    }
+    peak = std.num.max(peak, std.f64.abs(p1))
+    peak = std.num.max(peak, std.f64.abs(p2))
+    peak = std.num.max(peak, std.f64.abs(p3))
+    peak
+}
+
+@budget(max_heap_allocs: 0)
+priv fn clipper_process(mut u: Clipper, mut left: [f32], mut right: [f32]) {
+    let half = std.simd.f64x2.splat(0.5)
+    let use_8x = u.oversample_8x
+    let use_tp = u.true_peak
+
+    for i in 0..left.len() {
+        let raw_l = left[i]
+        let raw_r = right[i]
+
+        // Advance parameter glides once per 1x frame.
+        let ceil = exp_glide_next(mut u.ceiling)
+        let knee = glide_next(mut u.knee)
+        let drive = exp_glide_next(mut u.drive)
+        let link_w = glide_next(mut u.link)
+        let delta_w = glide_next(mut u.delta)
+        let mix = glide_next(mut u.mix).to_f32()
+
+        // Exact 27-frame dry delay line stores raw f32 untouched.
+        let dry_l = u.dry_l[u.dry_pos]
+        let dry_r = u.dry_r[u.dry_pos]
+        let dry_drv = u.drv_hist[u.dry_pos]
+        u.dry_l[u.dry_pos] = raw_l
+        u.dry_r[u.dry_pos] = raw_r
+        u.drv_hist[u.dry_pos] = drive
+        u.dry_pos = if u.dry_pos + 1 == CLIP_DRY_LEN { 0 } else { u.dry_pos + 1 }
+
+        u.frame_min_gain = 1.0
+
+        // Clamp wet input so +-f32.MAX stays finite inside the FIR.
+        let x_pair = std.simd.f64x2.from_array([
+            within(raw_l, LOUDEST).to_f64(),
+            within(raw_r, LOUDEST).to_f64(),
+        ])
+
+        // Stage-1 upsample (1x -> 2x, 31-tap halfband FIR).
+        let w1_idx = u.frame & 15
+        u.up1[w1_idx] = x_pair
+        let acc_u1 = std.simd.f64x2.splat(0.0)
+        for j in 0..8u64 {
+            let tap = std.simd.f64x2.splat(SAT_H31_HALF[j])
+            acc_u1 = acc_u1 + tap * (u.up1[(w1_idx + 16 - j) & 15] + u.up1[(w1_idx + 1 + j) & 15])
+        }
+        let u2_0 = acc_u1 + acc_u1
+        let u2_1 = u.up1[(w1_idx + 9) & 15]
+
+        // Stage-2 (2x -> 4x [-> 8x] -> clip -> 4x -> 2x).
+        let base_w2 = (u.frame & 7) * 2
+        let base_w2o = (u.frame & 3) * 2
+        let base_w3 = (u.frame & 1) * 4
+        let base_w3o = 0u64
+        let y2_0 = clip_stage2(mut u, u2_0, base_w2 & 7, base_w2o & 3, base_w3, base_w3o, ceil, knee, link_w, drive, use_8x)
+        let y2_1 = clip_stage2(mut u, u2_1, (base_w2 + 1) & 7, (base_w2o + 1) & 3, base_w3 + 2, base_w3o + 2, ceil, knee, link_w, drive, use_8x)
+
+        // 1-sample alignment delay at 2x (= 0.5 frame at 1x).
+        let v2_0 = u.align2
+        let v2_1 = y2_0
+        u.align2 = y2_1
+
+        // Stage-1 downsample (2x -> 1x, 31-tap halfband FIR).
+        let w1o = u.frame & 7
+        let delayed_o1 = u.dn1_odd[w1o]
+        u.dn1_odd[w1o] = v2_1
+        u.dn1_even[w1_idx] = v2_0
+        let acc_d1 = half * delayed_o1
+        for j in 0..8u64 {
+            let tap = std.simd.f64x2.splat(SAT_H31_HALF[j])
+            acc_d1 = acc_d1 + tap * (u.dn1_even[(w1_idx + 16 - j) & 15] + u.dn1_even[(w1_idx + 1 + j) & 15])
+        }
+
+        // Align 4x path (19 frames) to 8x path (21 frames) with a 2-frame delay.
+        let os_out = acc_d1
+        let pad_idx = u.frame & 1
+        let delayed4 = u.pad4[pad_idx]
+        u.pad4[pad_idx] = acc_d1
+        if !use_8x {
+            os_out = delayed4
+        }
+
+        let down = std.simd.f64x2.to_array(os_out)
+        let in_l = settle_f64(down[0])
+        let in_r = settle_f64(down[1])
+
+        // Store into 12-tap true-peak ring (6-frame delay to center tap at index `tp_pos + 5`).
+        u.tp_l[u.tp_pos] = in_l
+        u.tp_r[u.tp_pos] = in_r
+        let oldest = if u.tp_pos + 1 == 12 { 0 } else { u.tp_pos + 1 }
+        u.tp_pos = oldest
+
+        let c_idx = if oldest + 5 >= 12 { oldest + 5 - 12 } else { oldest + 5 }
+        let out_l = u.tp_l[c_idx]
+        let out_r = u.tp_r[c_idx]
+        let out_ceil = u.tp_ceil[u.tp_g_pos]
+
+        // Smooth 6-frame micro-gain ceiling guard for post-FIR Gibbs overshoot.
+        // In true-peak mode it checks 4x interpolated inter-sample peaks; in sample-peak mode it checks sample peaks.
+        // Using smooth gain instead of a 1x hard clamp preserves 4x/8x oversampling anti-aliasing.
+        let pk = if use_tp {
+            std.num.max(clip_tp_peak(u.tp_l, oldest), clip_tp_peak(u.tp_r, oldest))
+        } else {
+            std.num.max(std.f64.abs(out_l), std.f64.abs(out_r))
+        }
+        let tp_req = if pk > out_ceil && pk > 0.0 {
+            let g = out_ceil / pk
+            if use_tp { g * 0.98 } else { g }
+        } else {
+            1.0
+        }
+        u.tp_gains[u.tp_g_pos] = tp_req
+        u.tp_ceil[u.tp_g_pos] = ceil
+        u.tp_g_pos = if u.tp_g_pos + 1 == CLIP_TP_LATENCY { 0 } else { u.tp_g_pos + 1 }
+
+        let min_g = 1.0
+        for k in 0..CLIP_TP_LATENCY {
+            if u.tp_gains[k] < min_g { min_g = u.tp_gains[k] }
+        }
+        u.tp_rel = std.num.min(min_g, min_g + u.tp_decay * (u.tp_rel - min_g))
+        if u.tp_rel < 1.0 {
+            if link_w > 0.0 {
+                let gl = 1.0 + link_w * (u.tp_rel - 1.0)
+                let gr = gl
+                if std.f64.abs(out_l) * gl > out_ceil { gl = out_ceil / std.f64.abs(out_l) }
+                if std.f64.abs(out_r) * gr > out_ceil { gr = out_ceil / std.f64.abs(out_r) }
+                out_l *= gl
+                out_r *= gr
+            } else {
+                // Unlinked: only apply guard gain to channels actually exceeding the ceiling.
+                if std.f64.abs(out_l) > out_ceil { out_l *= u.tp_rel }
+                if std.f64.abs(out_r) > out_ceil { out_r *= u.tp_rel }
+            }
+            if u.tp_rel < u.frame_min_gain { u.frame_min_gain = u.tp_rel }
+        }
+
+        // Final sample-level ceiling safety guard against tiny post-FIR Gibbs overshoot.
+        let al = std.f64.abs(out_l)
+        let ar = std.f64.abs(out_r)
+        if al > out_ceil || ar > out_ceil {
+            if link_w > 0.5 {
+                let pk = std.num.max(al, ar)
+                let g = out_ceil / pk
+                out_l *= g
+                out_r *= g
+                if g < u.frame_min_gain { u.frame_min_gain = g }
+            } else {
+                if al > out_ceil {
+                    let g = out_ceil / al
+                    out_l = if out_l >= 0.0 { out_ceil } else { -out_ceil }
+                    if g < u.frame_min_gain { u.frame_min_gain = g }
+                }
+                if ar > out_ceil {
+                    let g = out_ceil / ar
+                    out_r = if out_r >= 0.0 { out_ceil } else { -out_ceil }
+                    if g < u.frame_min_gain { u.frame_min_gain = g }
+                }
+            }
+        }
+
+        // Update peak-hold reduction meter (dB >= 0).
+        let inst_db = if u.frame_min_gain < 1.0 {
+            -20.0 * std.f64.log10(std.num.clamp(u.frame_min_gain, 1.0e-6, 1.0))
+        } else {
+            0.0
+        }
+        if inst_db > u.meter_db {
+            u.meter_db = inst_db
+        } else {
+            u.meter_db *= u.meter_decay
+            if u.meter_db < 1.0e-3 { u.meter_db = 0.0 }
+        }
+
+        let wet_l = out_l.to_f32()
+        let wet_r = out_r.to_f32()
+
+        if delta_w == 1.0 {
+            left[i] = (dry_l.to_f64() * dry_drv - out_l).to_f32()
+            right[i] = (dry_r.to_f64() * dry_drv - out_r).to_f32()
+        } else if delta_w == 0.0 {
+            if mix == 0.0 {
+                left[i] = dry_l
+                right[i] = dry_r
+            } else if mix == 1.0 {
+                left[i] = wet_l
+                right[i] = wet_r
+            } else {
+                left[i] = mixed(dry_l, wet_l, mix)
+                right[i] = mixed(dry_r, wet_r, mix)
+            }
+        } else {
+            let norm_l = mixed(dry_l, wet_l, mix)
+            let norm_r = mixed(dry_r, wet_r, mix)
+            let del_l = (dry_l.to_f64() * dry_drv - out_l).to_f32()
+            let del_r = (dry_r.to_f64() * dry_drv - out_r).to_f32()
+            left[i] = mixed(norm_l, del_l, delta_w.to_f32())
+            right[i] = mixed(norm_r, del_r, delta_w.to_f32())
+        }
+
+        u.frame += 1
+    }
+}
