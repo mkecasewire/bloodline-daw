@@ -33,6 +33,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Repeat => repeat_menu(mut v, m)
         .Clicks => clicks_menu(mut v, m)
         .Time { x, y } => time_menu(mut v, m, x, y)
+        .FadeCurve { clip, right } => draw_fade_curves(mut v, m, clip, right)
         .ClipColour { x, y } => draw_clip_colours(mut v, m, x, y)
         .Control { of, x, y } => control_menu(mut v, m, of, x, y)
         .Motion { of, x, y } => motion_panel(mut v, m, of, x, y)

@@ -272,8 +272,8 @@ priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
     if a.offset != b.offset { return "Slide the sound inside a clip" }
     if a.gain != b.gain { return "Change the clip gain" }
     if a.line != b.line { return "Shape the level of a clip" }
-    if a.cross_in != b.cross_in || a.cross_out != b.cross_out { return "Change a crossfade" }
-    if a.fade_in != b.fade_in || a.fade_out != b.fade_out { return "Change a fade" }
+    if a.cross_in != b.cross_in || a.cross_out != b.cross_out || (a.cross_in > 0.0 && a.curve_in != b.curve_in) || (a.cross_out > 0.0 && a.curve_out != b.curve_out) { return "Change a crossfade" }
+    if a.fade_in != b.fade_in || a.fade_out != b.fade_out || a.curve_in != b.curve_in || a.curve_out != b.curve_out { return "Change a fade" }
     if a.name != b.name { return "Rename a clip" }
     if a.colour != b.colour { return "Colour a clip" }
     if a.link != b.link { return "Make a clip independent" }

@@ -311,6 +311,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Shorter fade out", keys: "Alt+Down", msg: .FadeStep { right: true, longer: false }, needs: .Clips, lanes: true },
         Command { name: "Longer fade in", keys: "Alt+Shift+Up", msg: .FadeStep { right: false, longer: true }, needs: .Clips, lanes: true },
         Command { name: "Shorter fade in", keys: "Alt+Shift+Down", msg: .FadeStep { right: false, longer: false }, needs: .Clips, lanes: true },
+        Command { name: "Curve of the fade or crossfade at the start…", msg: .Fade { msg: .Open { right: false } }, needs: .Audio, lanes: true },
+        Command { name: "Curve of the fade or crossfade at the end…", msg: .Fade { msg: .Open { right: true } }, needs: .Audio, lanes: true },
         Command { name: "Go to the automation of the track", keys: "A", msg: .FocusLane, needs: .Track, lanes: true },
         Command { name: "Go to the level line of the clip", keys: "L", msg: .LevelLine { msg: .Escape }, needs: .Audio, lanes: true },
         Command { name: "Slide the sound inside clips earlier", msg: .SlipSelection { later: false }, needs: .Clips, lanes: true },

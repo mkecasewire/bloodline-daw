@@ -137,7 +137,7 @@ the whole plan. Nothing moves such a setting, so it has no control range.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
-follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound. Where a faster tempo
+follows a sine instead of a straight line, for crossfades. One that is 2,000,000 seconds longer than it is follows a square. Clips of one track may overlap; both sound. Where a faster tempo
 makes clips overlap in the project, `session` ends the earlier one in the plan (`heard_ends`) and leaves its stored length.
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
@@ -383,8 +383,13 @@ outside its range stay as they are. For keys played by hand see [Playing by hand
   and the other one makes up for what is missing.
 - Every edit ends in `finish`, which clears both values unless the two clips still touch, and shortens them if the recordings,
   the clips or their other fades leave less room. A fade at the edge ends the crossfade.
-- The fades have equal power. Where the right clip goes straight on in the same recording they are straight lines, because
-  equal sounds would get louder.
+- Another tempo moves the end of audio that keeps its own speed. `finish` then lets the left clip of a blend end where the right
+  one begins again, or the right one begin earlier if that recording is too short.
+- A copy keeps a crossfade only with another copy made in the same step.
+- `set_curve` chooses the curve of a fade or a crossfade (`curve_in` and `curve_out` of its clips, left out of the file if usual).
+  Crossfades have equal power (`Round`). Where the right clip goes straight on in the same recording they are straight lines,
+  because equal sounds would get louder. `Crossfade.heard` says which it is. Fades are `Straight` by themselves. Cells of the
+  launcher have straight fades only.
 
 ## Sliding the sound inside clips
 
