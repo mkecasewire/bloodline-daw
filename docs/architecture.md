@@ -29,6 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
+| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, see [the design](design/companion.md) |
 
 ## Rules
 
