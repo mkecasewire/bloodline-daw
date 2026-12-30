@@ -1,0 +1,2 @@
+/// Changes the sample rate of finished audio, and turns it into 16 or 24-bit numbers with dither.
+namespace convert
