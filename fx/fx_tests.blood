@@ -116,6 +116,8 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         catalog.WORN => [(WORN_KIND, 0.0), (WORN_WOW, 10.0), (WORN_FLUTTER, 5.0), (WORN_SATURATION, 50.0), (WORN_CRACKLE, 30.0), (WORN_DROPOUTS, 20.0), (WORN_MIX, 90.0)]
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
+        catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
+        catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -155,6 +157,8 @@ test "the kinds and their parameters keep their numbers" {
         "19 Room: Pre-delay ms, Length %, Fade-out %, Low cut Hz, High cut Hz, Match level, Dry %, Wet %, Response",
         "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
+        "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
+        "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "29 Worn tape and vinyl: Kind, Wear %, Wow cents, Flutter cents, Saturation %, Loss of highs %, Crackle %, Hiss %, Stop, Stop time s, Hum %, Dropouts %, Narrowing %, Noise follows, Mix %",
     ]
     assert KINDS.len() == want.len()
@@ -172,7 +176,7 @@ test "the kinds and their parameters keep their numbers" {
         assert param(kind, parts.len().to_u32()) is .None
         assert device(kind, RATE, []).kind() == kind
     }
-    for unknown in [0u32, 22, std.u32.MAX] {
+    for unknown in [0u32, 23, std.u32.MAX] {
         assert kind_name(unknown) is .None
         assert param(unknown, 0) is .None
         assert params(unknown).is_empty()
@@ -342,7 +346,7 @@ test "neutral settings return the input unchanged" {
     let cases: Vec<(u32, u32)> = [
         (COMPRESSOR, COMP_MIX.to_u32()), (DELAY, DELAY_MIX.to_u32()), (REVERB, REVERB_MIX.to_u32()),
         (CHORUS, CHORUS_MIX.to_u32()), (FLANGER, FLANGER_MIX.to_u32()), (PHASER, PHASER_MIX.to_u32()),
-        (BITCRUSHER, CRUSH_MIX.to_u32()), (WORN, WORN_MIX.to_u32()),
+        (BITCRUSHER, CRUSH_MIX.to_u32()), (TREMOLO, catalog.TRM_MIX), (WORN, WORN_MIX.to_u32()),
     ]
     for c in cases {
         let d = device(c.0, RATE, lively(c.0))
@@ -404,7 +408,7 @@ test "neutral settings return the input unchanged" {
 
 test "a mix turned to 0 while playing ends up exactly dry" {
     let input = noise(4000, 0.5, 4)
-    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, WORN] {
+    for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER, TREMOLO, WORN] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
         let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
@@ -492,6 +496,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.GATE => 1.0
         catalog.DE_ESSER => 4.0
         catalog.STEREO_TOOL => 6.0
+        // Equal-power pan (sqrt 2) times harmonic crossover overshoot on step input.
+        catalog.TREMOLO => 4.0
         // +18 dB maximum attack/sustain boost.
         _ => 8.0
     }
@@ -512,6 +518,7 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         // Listening to the key brings its cuts, down to 20 Hz.
         catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
+        catalog.TREMOLO => 0.1
         // Noise that does not follow the music never ends. Otherwise the sound that a stop or start still holds back, and the fade of the noise.
         catalog.WORN => if values[WORN_FOLLOW] == 0.0 { 1.0e9 } else { 2.0 + 1.5 * values[WORN_STOP_TIME] }
         _ => 0.01
@@ -584,6 +591,7 @@ test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSE
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
 test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
+test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 test "long random movement stays bounded: worn" (seed: u64) { wander(WORN, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
