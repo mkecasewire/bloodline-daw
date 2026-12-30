@@ -197,6 +197,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
+        .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -513,7 +514,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
-        .Arm { id } => m.arm(id)
+        .Arm { id } => m.arm_along(id)
         .Record => m.record()
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
@@ -547,6 +548,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Capture { act } => m.on_capture(act)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
+        .SpreadTracks => { let _ = m.spread_tracks() }
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
             if m.song.add_return("Return $n") is .Some(id) {

@@ -453,7 +453,9 @@ pub enum Msg {
     /// Opens the panel on a track to choose an effect for it.
     AddEffectTo { track: u32 }
     StepStrip { right: bool }
+    StepStripMore { right: bool }
     AddGroup
+    SpreadTracks
     Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }

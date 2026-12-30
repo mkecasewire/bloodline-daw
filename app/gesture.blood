@@ -230,7 +230,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
-        .Head { id } | .Strip { id } => choose_track(mut m, id)
+        .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Pattern { .. } | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
@@ -353,7 +353,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Head { id } => {
             let to = drop_row(m, id, d.row, t.y)
-            if to != d.row { let _ = m.song.reorder_track(id, to.to_u64()) }
+            if to != d.row { let _ = m.move_tracks_along(id, to.to_u64()) }
         }
         .HeadEdge { id } => {
             m.heights = d.heights.clone()
@@ -362,11 +362,17 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .NotesEdge => m.set_notes_h(d.notes_h + d.y - t.y)
         .Knob { knob } => {
             let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
-            m.set_knob(knob, match knob {
+            let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
-            })
+            }
+            match knob {
+                .Volume { id } => { let _ = m.gain_along(id, value, t.alt) }
+                .Pan { id } => { let _ = m.pan_along(id, value, t.alt) }
+                .Send { track, to } => { let _ = m.send_along(track, to, value, t.alt) }
+                _ => m.set_knob(knob, value)
+            }
         }
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
@@ -377,7 +383,12 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             if held && t.y == d.y { return }
             let to = if held { y + t.y - d.y } else { t.y }
             let gain = fader_gain(std.f64.clamp(1.0 - (to - t.top - FADER_PAD) / long, 0.0, 1.0))
-            m.set_knob(knob, if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain })
+            let value = if std.f64.abs(fader_at(gain) - fader_at(1.0)) * long < 2.0 { 1.0 } else { gain }
+            match knob {
+                .Volume { id } => { let _ = m.gain_along(id, value, t.alt) }
+                .Send { track, to } => { let _ = m.send_along(track, to, value, t.alt) }
+                _ => m.set_knob(knob, value)
+            }
         }
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
@@ -558,6 +569,18 @@ priv fn release(mut m: Model, t: Touch) {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
         if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
+        if !t.alt {
+            match d.grab {
+                .Head { id } => if m.top_along(id).len() > 1 { m.say("Moved ${m.top_along(id).len()} tracks.") }
+                .Knob { knob } | .Fader { knob } => match knob {
+                    .Volume { id } => m.say_tracks_changed("Volume", m.top_along(id).len().to_u32())
+                    .Pan { id } => m.say_tracks_changed("Pan", m.top_along(id).len().to_u32())
+                    .Send { track, to } => m.say_tracks_changed("Send", [x for x in m.top_along(track) if x != to].len().to_u32())
+                    _ => ()
+                }
+                _ => ()
+            }
+        }
         m.prune()
         m.clamp_view()
         if d.grab is .Header { clip } && m.launch.open { m.drop_clip_in_grid(clip, t.x, t.y) }
@@ -592,7 +615,10 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .LoopBar => seek(mut m, d, t)
         .Fold { id } => m.fold(id, t.alt)
         // An open panel follows the track that is clicked.
-        .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+        .Head { id } | .Strip { id } => {
+            choose_track(mut m, id)
+            if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+        }
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
         .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
