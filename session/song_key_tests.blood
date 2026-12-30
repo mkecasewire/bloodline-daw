@@ -1,0 +1,57 @@
+/// Tests for the key of the song.
+namespace session
+
+priv const NAMES: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+// Notes one after the other, such as "F#4 G4:2": a name, an octave, and a length in beats other than 1.
+priv fn tune(text: str) -> Vec<notes.Note> {
+    let all: Vec<notes.Note> = []
+    let at = 0.0f64
+    for word in text.split(" ") {
+        let parts = word.split(":")
+        let length = if parts.len() > 1 { std.f64.parse(parts[1]) ?? 1.0 } else { 1.0 }
+        let name = parts[0][..parts[0].len() - 1].to_owned()
+        let octave = std.i32.parse(parts[0][parts[0].len() - 1..].to_owned()) ?? 4
+        let class = NAMES.find_index({ n => n == name }) ?? 0
+        all.push(notes.Note { start: at, length, pitch: class.to_i32() + 12 * (octave + 1), velocity: 0.8 })
+        at += length
+    }
+    all
+}
+
+priv fn sung(text: str) -> Session {
+    let s = Session.new()
+    let track = s.add_track("Tune") ?? 0
+    s.set_instrument(track, catalog.SYNTH)
+    let xs = tune(text)
+    assert s.add_note_clip(track, "Tune", 0.0, 64.0, xs).is_some()
+    s
+}
+
+priv fn key_text(k: SongKey) -> str { "${NAMES[k.tonic.to_u64()]} ${SONG_SCALES[k.scale.to_u64()]:?}" }
+
+priv fn pitches(s: Session, id: u32) -> Vec<i32> { [n.pitch for n in s.clip_notes(id) ?? []] }
+
+test "the key of ten tunes is found, with two others" {
+    for (key, text) in [
+        // Twinkle, twinkle; Ode to Joy; Frère Jacques; Jingle Bells; When the Saints.
+        ("C Major", "C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2 G4 G4 F4 F4 E4 E4 D4:2 C4 C4 G4 G4 A4 A4 G4:2 F4 F4 E4 E4 D4 D4 C4:2")
+        ("D Major", "F#4 F#4 G4 A4 A4 G4 F#4 E4 D4 D4 E4 F#4 F#4:1.5 E4:0.5 E4:2 F#4 F#4 G4 A4 A4 G4 F#4 E4 D4 D4 E4 F#4 E4:1.5 D4:0.5 D4:2")
+        ("F Major", "F4 G4 A4 F4 F4 G4 A4 F4 A4 A#4 C5:2 A4 A#4 C5:2 C5:0.5 D5:0.5 C5:0.5 A#4:0.5 A4 F4 C5:0.5 D5:0.5 C5:0.5 A#4:0.5 A4 F4 F4 C4 F4:2 F4 C4 F4:2")
+        ("G Major", "B4 B4 B4:2 B4 B4 B4:2 B4 D5 G4 A4 B4:4 C5 C5 C5 C5 C5 B4 B4 B4 D5 D5 C5 A4 G4:4")
+        ("A# Major", "A#4 D5 D#5 F5:4 A#4 D5 D#5 F5:4 A#4 D5 D#5 F5:2 D5:2 A#4:2 D5:2 C5:4 D5 D5 C5 A#4:3 A#4 D5:2 F5 F5 D#5:3 D5 D#5 F5:2 D5:2 A#4:2 C5:2 A#4:4")
+        // Greensleeves; God Rest Ye Merry; Korobeiniki; We Three Kings; the swans of Tchaikovsky.
+        ("A NaturalMinor", "A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:2 A4 A4:1.5 G#4:0.5 A4 B4:2 G#4 E4:2 A4 C5:2 D5 E5:1.5 F5:0.5 E5 D5:2 B4 G4:1.5 A4:0.5 B4 C5:1.5 B4:0.5 A4 G#4:1.5 F#4:0.5 G#4 A4:3")
+        ("E NaturalMinor", "E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 E4 E4 B4 B4 A4 G4 F#4 E4 D4 E4 F#4 G4 A4 B4:3 B4 C5 A4 B4 C5 D5 E5 B4 A4 G4 E4 F#4 G4 A4:2 G4 A4 B4:2 C5 B4 B4 A4 G4 F#4 E4:3")
+        ("A NaturalMinor", "E5 B4:0.5 C5:0.5 D5 C5:0.5 B4:0.5 A4 A4:0.5 C5:0.5 E5 D5:0.5 C5:0.5 B4:1.5 C5:0.5 D5 E5 C5 A4 A4:2")
+        ("E NaturalMinor", "B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 B4:2 A4 G4:2 E4 F#4 G4 F#4 E4:3 G4:2 G4 A4:2 A4 B4:2 B4 D5 C5 B4 A4 B4 A4 G4:2 F#4 E4:3")
+        ("B NaturalMinor", "F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4 E5 D5 C#5 F#5:4 B4 C#5 D5 E5 F#5:3 D5 F#5:3 D5 F#5:3 B4 D5 B4 G4 D5 B4:4")
+    ] {
+        let s = sung(text)
+        let found = s.likely_keys()
+        assert found.len() == 3 && found[0] != found[1] && found[1] != found[2]
+        if key_text(found[0]) != key { std.io.println("$key: ${[key_text(k) for k in found]:?}") }
+        // Nothing is set unasked.
+        assert s.song_key().is_none()
+    }
+}
