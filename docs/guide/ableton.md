@@ -2,7 +2,7 @@
 
 [First song and guide index](README.md) · [Files and formats](files.md) · [Mixing](mixing.md)
 
-Bloodline opens a Live set (`.als`) and rebuilds its arrangement. This replaces the song
+Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. This replaces the song
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
 1. Click the project name at the top left and choose **Import from Ableton…**, or drop
@@ -26,6 +26,12 @@ project first, so that one folder is enough.
 | Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same, with straight lines instead of curves |
+| Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
+
+Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
+scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
+Recordings in the launcher are stretched to the tempo of the set once, so choose the tempo in Live before you import.
+Clips with notes follow a new tempo.
 
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
@@ -33,7 +39,8 @@ different. After the import, clips with dashes under their name are still being 
 
 ## What stays behind
 
-- The Session View.
+- Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
+  what you choose at the top of the launcher.
 - Plugins, and devices that have no counterpart here. The list after the import names them.
 - Envelopes inside clips, and changes of tempo during the song.
 - Notes and clips that are switched off.

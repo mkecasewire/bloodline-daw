@@ -137,6 +137,8 @@ pub struct Roll {
     pub lock: bool = false
     /// Whether pressed, drawn and dragged notes are heard.
     pub hear: bool = true
+    /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
+    pub drums: Vec<str> = []
     /// The clips shown together, with the one being edited; one or none if it is alone.
     pub clips: Vec<RollClip> = []
     /// The clip being edited, by its id in `clips`.
@@ -235,7 +237,7 @@ pub fn Roll.turn_to(mut r: Roll, id: u32) {
 
 // Puts the notes in the middle between the top and the bottom.
 priv fn Roll.centre(mut r: Roll) {
-    let (low, high) = if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
+    let (low, high) = if r.list.is_empty() && !r.drums.is_empty() { (36i32, 45i32) } else if r.list.is_empty() { (66i32, 66i32) } else { reach(r.list) }
     r.top = (PITCHES - 1).to_f64() * PITCH_H - (low + high).to_f64() / 2.0 * PITCH_H - (r.grid_h() - PITCH_H) / 2.0
 }
 

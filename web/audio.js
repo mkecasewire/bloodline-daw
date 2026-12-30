@@ -12,6 +12,11 @@ const MIXED_BY_BROWSER = [1, 2, 4, 6]
 // The numbers of `bl_launch`.
 export const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
 export const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+// What the person reads when the computer is too slow, by what gave way.
+const SHED = {
+  voices: 'Playing with fewer voices',
+  effects: 'Some effects are off to keep up. Exports are not affected.',
+}
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -143,6 +148,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Launches that wait for an answer, by their own number.
   const launches = new Map()
   let launched = 0
+  // What gave way since the song was last at rest, so that each is said once.
+  const gave = new Set()
 
   function ensureContext() {
     if (context) return context
@@ -217,6 +224,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       launches.get(message.seq)?.(message)
       launches.delete(message.seq)
     }
+    else if (message.type === 'shed') {
+      if (!message.what) gave.clear()
+      else if (!gave.has(message.what)) {
+        gave.add(message.what)
+        report(SHED[message.what])
+      }
+    }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
@@ -240,6 +254,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     port = opening = engineNode = null
     failed = true
     sent.clear()
+    gave.clear()
     for (const resolve of waiting.splice(0)) resolve({ ok: false })
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()

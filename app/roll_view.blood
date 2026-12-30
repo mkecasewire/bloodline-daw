@@ -22,13 +22,13 @@ pub fn Roll.field_id(r: Roll, field: NoteField) -> ui.Id {
 
 priv fn field_ix(f: NoteField) -> u64 { match f { .Pitch => 0, .Start => 1, .Length => 2, .Velocity => 3 } }
 
-/// Draws the note editor in the element with the id `home`, `w` by `h` pixels.
-pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
+/// Draws the note editor in the element with the id `home`, `w` by `h` pixels. `more` offers another clip in the song.
+pub fn draw_roll(mut v: ui.View<Msg>, r: Roll, more: bool) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.stack("roll", ui.Box { w: px(r.w), h: px(r.h), style: bg }) { mut v =>
         if r.zoom <= 0.0 { return }
         v.row("parts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            draw_side(mut v, r)
+            draw_side(mut v, r, more)
             v.col("work", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 draw_roll_tools(mut v, r)
                 draw_roll_ruler(mut v, r)
@@ -44,7 +44,7 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll) {
 }
 
 // The clips in view, the values of the selected notes, and the button for another clip.
-priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
+priv fn draw_side(mut v: ui.View<Msg>, r: Roll, more: bool) {
     let bg = fill(mut v, FIELD)
     v.col("side", ui.Box { w: px(FILES_W), h: .Fill, style: bg, pad: ui.Insets { left: 10.0, top: 30.0, right: 10.0, bottom: 8.0 } }) { mut v =>
         block(mut v, FILES_W - 1.0, 0.0, 1.0, r.h, rgb(RULE))
@@ -55,7 +55,7 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll) {
         v.col("clips", ui.Box { h: px(36.0 + down), gap: 2.0 }) { mut v => if shared { draw_clip_rows(mut v, r) } }
         draw_values(mut v, r)
         v.space()
-        button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 })
+        if more { button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 }) }
     }
 }
 
@@ -169,11 +169,16 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         for p in low..high + 1 {
             let y = r.y_of(p)
             let pressed = r.key == .Some(p)
-            if pressed || is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { DARK })) }
+            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { DARK })) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
         for p in low..high + 1 {
+            if !r.drums.is_empty() {
+                let key = p - catalog.DRUM_FIRST.to_i32()
+                if key >= 0 && key.to_u64() < r.drums.len() { write(mut v, r.drums[key.to_u64()], 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, ui.Font.sized(10.5, 0)) }
+                continue
+            }
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
             write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, font)

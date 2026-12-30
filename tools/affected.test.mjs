@@ -113,6 +113,7 @@ test('browser checks follow the site and its tests independently of sound compar
     ['web/style.css', false, true],
     ['tools/page_check/known.json', false, true],
     ['tools/page_check.mjs', false, true],
+    ['tools/song_check.mjs', false, true],
     ['tools/browser.mjs', false, true],
     ['tools/serve.mjs', false, true],
     ['tools/bench.mjs', true, false],
