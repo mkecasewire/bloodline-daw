@@ -1,0 +1,25 @@
+namespace stretch
+
+test "the stereo transform separates two known tones and inverts exactly" {
+    for n in [16u64, 32, 512, 4096] {
+        let f = Fft.new(n)
+        let s = Spectrum.new(n)
+        let flat: Vec<f32> = Vec.filled(n, 1.0)
+        let turn = std.f64.TAU / n.to_f64()
+        let left: Vec<f32> = Vec.from_fn(n) { i => std.f64.cos(3.0 * turn * i.to_f64()).to_f32() }
+        let right: Vec<f32> = Vec.from_fn(n) { i => 0.5 * std.f64.sin(5.0 * turn * i.to_f64()).to_f32() + 0.25 }
+        Fft.analyse(mut f, left, right, flat, mut s)
+        let half = n.to_f32() / 2.0
+        for k in 0..=n / 2 {
+            let want_l: f32 = if k == 3 { half } else { 0.0 }
+            let want_r: f32 = if k == 5 { -0.5 * half } else { 0.0 }
+            let want_dc: f32 = if k == 0 { 0.5 * half } else { 0.0 }
+            assert (s.lr[k] - want_l).abs() < 2.0e-3 && s.li[k].abs() < 2.0e-3
+            assert (s.rr[k] - want_dc).abs() < 2.0e-3 && (s.ri[k] - want_r).abs() < 2.0e-3
+        }
+        Fft.synthesise(mut f, s)
+        for i in 0..n {
+            assert (f.re[i] - left[i]).abs() < 1.0e-5 && (f.im[i] - right[i]).abs() < 1.0e-5
+        }
+    }
+}
