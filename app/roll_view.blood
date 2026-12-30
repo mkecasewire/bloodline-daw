@@ -31,10 +31,11 @@ pub fn draw_roll(mut v: ui.View<Msg>, r: Roll, more: bool) {
                     draw_keys(mut v, r)
                     draw_roll_grid(mut v, r)
                 }
-                v.row("bottom", ui.Box { h: px(VELOCITY_H) }) { mut v => draw_velocity(mut v, r) }
+                v.row("bottom", ui.Box { h: px(r.lane_h()) }) { mut v => draw_note_lane(mut v, r) }
             }
         }
         draw_roll_menu(mut v, r)
+        if r.on_curve() { draw_lane_menu(mut v, r.curve, FILES_W + KEYS_W, r.h - r.lane_h(), r.w, r.h) }
     }
 }
 
@@ -50,6 +51,7 @@ priv fn draw_side(mut v: ui.View<Msg>, r: Roll, more: bool) {
         v.col("clips", ui.Box { h: px(36.0 + down), gap: 2.0 }) { mut v => if shared { draw_clip_rows(mut v, r) } }
         draw_values(mut v, r)
         v.space()
+        draw_curve_values(mut v, r)
         if more { button(mut v, "new", "+ New note clip", .Plain, FILES_W - 21.0, 23.0, false, Msg.NewNotes { track: 0 }) }
     }
 }
@@ -290,7 +292,7 @@ priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
 // Changes with everything that lies under the notes.
 priv fn Roll.paper_key(r: Roll) -> u64 {
     let key = r.laid
-    for x in [r.left, r.top, r.zoom, r.w, r.h, r.from, r.to] { key = std.u64.wrapping_mul(key ^ x.to_bits(), 0x9E3779B97F4A7C15) ^ (key >> 29) }
+    for x in [r.left, r.top, r.zoom, r.w, r.h, r.lane_h(), r.from, r.to] { key = std.u64.wrapping_mul(key ^ x.to_bits(), 0x9E3779B97F4A7C15) ^ (key >> 29) }
     std.u64.wrapping_mul(key ^ (r.step * 64 + r.scale * 1024 + r.tonic.to_u64() * 2 + if r.lock { 1 } else { 0 }), 0x9E3779B97F4A7C15)
 }
 
@@ -357,10 +359,6 @@ priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip, strength: f64, b
 }
 
 priv fn draw_velocity(mut v: ui.View<Msg>, r: Roll) {
-    v.stack("name", ui.Box { w: px(KEYS_W), h: .Fill }) { mut v =>
-        block(mut v, KEYS_W - 1.0, 0.0, 1.0, VELOCITY_H, rgb(RULE))
-        write(mut v, "Velocity", 6.0, 22.0, KEYS_W - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-    }
     let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), clip_children: true })
     v.stack("velocity", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
         if v.begin_memo("columns", r.revision) is .Some(memo) {
@@ -370,6 +368,7 @@ priv fn draw_velocity(mut v: ui.View<Msg>, r: Roll) {
         v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             paint_playhead(mut v, r, VELOCITY_H)
+            paint_ramp(mut v, r)
         }
         let clear = invisible(mut v)
         v.button_box("press", "Velocities", .Fill, .Fill, clear, ask(.Edit { field: .Velocity }))
@@ -399,14 +398,19 @@ priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
 priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
     match r.menu {
         .None => ()
+        .Lane => roll_menu(mut v, 3.0, r.h - r.lane_h() - ROLL_LANES.len().to_f64() * MENU_ITEM_H - 6.0, 124.0, ROLL_LANES.len()) { mut v =>
+            v.col("lanes", ui.Box { w: px(124.0) }) { mut v =>
+                for i in 0..ROLL_LANES.len() { roll_choice(mut v, i, ROLL_LANES[i].0, 124.0, r.lane == ROLL_LANES[i].2, ask(.Lane { lane: ROLL_LANES[i].2 })) }
+            }
+        }
         .Parts => draw_parts_menu(mut v, r)
         .Change => draw_change_menu(mut v, r)
-        .Grid => roll_menu(mut v, 134.0, 124.0, ROLL_STEPS.len()) { mut v =>
+        .Grid => roll_menu(mut v, 134.0, ROLL_TOOLS_H - 4.0, 124.0, ROLL_STEPS.len()) { mut v =>
             v.col("steps", ui.Box { w: px(124.0) }) { mut v =>
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
             }
         }
-        .Scale => roll_menu(mut v, 216.0, 190.0, 12) { mut v =>
+        .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 190.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
                     for i in 0..12u64 { roll_choice(mut v, i, PITCH_NAMES[i], 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
@@ -419,8 +423,8 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
     }
 }
 
-// A box under the tools, `x` pixels into them. A click elsewhere closes it.
-priv fn roll_menu(mut v: ui.View<Msg>, x: f64, w: f64, rows: u64, body: |mut ui.View<Msg>| -> ()) {
+// A box `x` pixels into the tools and `y` from the top. A click elsewhere closes it.
+priv fn roll_menu(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, rows: u64, body: |mut ui.View<Msg>| -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         v.key(.Escape, ui.Mods {}, ask(.Escape))
@@ -428,7 +432,7 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, w: f64, rows: u64, body: |mut ui.
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(ask(.Escape))
         v.decorative()
-        let pad = ui.Insets { left: (FILES_W + x).to_f32(), top: (ROLL_TOOLS_H - 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+        let pad = ui.Insets { left: (FILES_W + x).to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
         v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
             let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
             v.col("box", ui.Box { w: px(w + 4.0), h: px(rows.to_f64() * MENU_ITEM_H + 6.0), style: frame }, body)
