@@ -35,7 +35,7 @@ pub fn Model.notes_h(m: Model) -> f64 {
 priv fn Model.normal_notes(m: Model) -> f64 { if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H } }
 
 // The tallest the panel gets: one track stays in view above it.
-priv fn Model.tallest_notes(m: Model) -> f64 { std.f64.max(m.normal_notes(), m.h - LANES_Y - ROW_H - MAIN_H - STATUS_H) }
+priv fn Model.tallest_notes(m: Model) -> f64 { std.f64.max(m.normal_notes(), m.h - LANES_Y - ROW_H - MAIN_H - m.status_h()) }
 
 // The height of the panel while it shows.
 priv fn Model.notes_room(m: Model) -> f64 {
@@ -378,7 +378,7 @@ pub fn Model.focus_notes(mut m: Model, mut cmds: ui.Cmds<Msg>) {
 
 /// The wheel over the panel, which keeps it from the page and the lanes. False outside it.
 pub fn Model.wheel_notes(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
-    let end = m.h - STATUS_H
+    let end = m.h - m.status_h()
     let top = end - m.notes_h()
     if y < top || y >= end { return false }
     m.with_notes { mut n => let _ = n.roll.wheel(x, y - top - 1.0 - TABS_H, dx, dy, mods); n.roll.place_curve() }
