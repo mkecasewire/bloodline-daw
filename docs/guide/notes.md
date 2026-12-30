@@ -106,6 +106,19 @@ selected, only those change.
 Notes that would lie outside the clip or the keyboard are left out, and the panel says how many.
 **Vary a little** uses the same chances for the same **Seed**; change it for another version.
 
+## Swing, or the feel of another clip
+
+1. Select one or several note clips, or the clips of a loop that you [cut at its hits](arrangement.md), and press
+   **Ctrl+K**, then choose **Groove…**. It is also in the menu of a right-click on a clip.
+2. Pick a ready groove. Or click any other clip, with notes or a recording, to take its feel: which steps come early or late,
+   and which are louder. A recording must have hits, as drums do.
+3. Press **Space** to hear it with the song, and drag the sliders. **Timing** sets how far notes move, **Strength** how much
+   louder or quieter they get, and **Chance** adds small differences. Double-click a slider to reset it.
+4. **Use groove** keeps it, as one step to undo. **Cancel** or **Esc** leaves everything as it was.
+
+**1/8** and **1/16** choose how finely the groove divides a bar. Your notes keep their own small differences. Opening the panel
+again changes the last groove instead of adding to it, as long as you have not edited the clips since.
+
 ## Copy between clips
 
 1. Select notes and press **Ctrl+C** to copy or **Ctrl+X** to cut.

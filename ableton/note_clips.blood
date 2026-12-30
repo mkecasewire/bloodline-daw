@@ -66,6 +66,7 @@ pub fn Reader.note_clip(mut r: Reader, clip: u32, place: Place, targets: Vec<Tar
         r.notes_read += 1
         notes.push(n)
     }
+    r.with_groove(clip, place, mut notes)
     notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
     .Some(NoteClip {
         name: r.doc.text(clip, "Name"), colour: r.colour(clip), off: r.doc.on(clip, "Disabled"), place, notes
