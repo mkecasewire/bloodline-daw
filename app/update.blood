@@ -16,6 +16,10 @@ priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
+priv const FIND_COMPANION: u32 = 44
+priv const SHOW_CODE: u32 = 45
+priv const ENTER_CODE: u32 = 46
+priv const SCAN_PLUGINS: u32 = 47
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -27,6 +31,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let _ = m.filter.apply_change(change)
             m.files_of = .None
             m.files_top = 0
+        }
+        .TypeCode { change } => {
+            let _ = m.prefs.code.apply_change(change)
         }
         .Touch { area, t } => {
             if t.phase is .Down {
@@ -194,6 +201,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Preferences { page } => {
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
+            if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
         // These leave the panel open.
         .UseOutput { place } => {
@@ -207,6 +215,18 @@ priv fn command(mut m: Model, move msg: Msg) {
         .KeepStorage => {
             m.menu = .Preferences { page: .Files }
             m.ask(KEEP_STORAGE, 0.0)
+        }
+        .ShowCode => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(SHOW_CODE, 0.0)
+        }
+        .EnterCode => {
+            m.menu = .Preferences { page: .Plugins }
+            if code_number(m.prefs.code.value) is .Some(code) { m.ask(ENTER_CODE, code) } else { m.prefs.refused = "The code has six digits." }
+        }
+        .ScanPlugins => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(SCAN_PLUGINS, 0.0)
         }
         _ => ()
     }

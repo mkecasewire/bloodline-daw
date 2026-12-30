@@ -175,6 +175,11 @@ pub enum Msg {
     UseOutput { place: u32 }
     AllowOutputs
     KeepStorage
+    /// Asks the companion app to show a code, and sends the one that was typed.
+    ShowCode
+    TypeCode { change: ui.FieldChange }
+    EnterCode
+    ScanPlugins
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
 }

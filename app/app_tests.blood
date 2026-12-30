@@ -1374,6 +1374,39 @@ test "preferences open from the project menu, change pages and pass on what is c
     assert r.m.menu is .None
 }
 
+test "the plugins page pairs with the companion and shows what it found" {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Preferences")
+    r.click_on(0, "Plugins")
+    assert r.m.menu == (Menu.Preferences { page: .Plugins })
+    assert r.m.set_companion(1, 0, "")
+    r.redraw()
+    r.click_on(0, "Look again")
+    assert r.m.set_companion(2, 0, "")
+    r.redraw()
+    r.click_on(0, "Show a code")
+    assert r.m.set_companion(3, 0, "")
+    r.redraw()
+    r.click_on(0, "Pair")
+    assert r.m.prefs.refused == "The code has six digits."
+    r.m.prefs.code.set("012 345")
+    r.redraw()
+    r.click_on(0, "Pair")
+    assert r.m.set_companion(3, 0, "That code is not right") && r.m.prefs.code.value.is_empty() && r.m.prefs.refused == "That code is not right"
+    assert r.m.set_companion(4, 863, "One.vst3: broken\nTwo.vst3: broken")
+    r.redraw()
+    r.click_on(0, "Look for new plugins")
+    assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
+    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 45, 46, 47] && r.m.effects[6].1 == 12345.0
+    assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
+}
+
+test "a code is exactly six digits" {
+    assert code_number("012345") == .Some(12345.0) && code_number(" 123 456 ") == .Some(123456.0)
+    for wrong in ["", "12345", "1234567", "12345a", "-12345", "1.2345"] { assert code_number(wrong) is .None }
+}
+
 test "sixteen devices fit in the smallest window" {
     let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
     let names = "Device 1"

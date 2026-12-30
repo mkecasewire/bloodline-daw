@@ -192,6 +192,16 @@ pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
     s.model.set_storage(used, room, kept)
 }
 
+/// Tells the preferences about the companion app: state 0 looking for it, 1 not found, 2 not paired, 3 it shows a code,
+/// 4 ready, 5 looking for plugins. See `set_companion` for `text`. False changes nothing.
+@export("app_companion")
+pub fn app_companion(handle: u64, state: u32, plugins: u32, text: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let words = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return false }
+    s.model.set_companion(state, plugins, words)
+}
+
 /// Shows a message in the status bar until the next action; an empty one clears it.
 @export("app_notice")
 pub fn app_notice(handle: u64, text: [u8]) {

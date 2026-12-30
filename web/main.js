@@ -3,6 +3,7 @@ import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
+import { createPlugins } from './plugins.js'
 import { openSettings } from './settings.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
@@ -26,6 +27,10 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  findCompanion: 44,
+  showCode: 45,
+  enterCode: 46,
+  scanPlugins: 47,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -79,10 +84,12 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const settings = openSettings()
+const plugins = createPlugins({ settings, onChange: sendCompanion })
 const output = createOutput({
   media: navigator.mediaDevices,
   context: audio.context,
-  settings: openSettings(),
+  settings,
   onChange: sendOutputs,
   report: show,
 })
@@ -184,6 +191,14 @@ function perform(effect, argument) {
       return settle(output.use(argument))
     case EFFECT.keepStorage:
       return settle(keepStorage())
+    case EFFECT.findCompanion:
+      return settle(plugins.find())
+    case EFFECT.showCode:
+      return settle(plugins.showCode())
+    case EFFECT.enterCode:
+      return settle(plugins.enterCode(argument))
+    case EFFECT.scanPlugins:
+      return settle(plugins.scan())
   }
 }
 
@@ -197,6 +212,13 @@ function sendOutputs({ state, chosen, names }) {
   const { exports, handle } = ui
   const text = new TextEncoder().encode(names.join('\n'))
   lend(exports, [text], (ptr, length) => exports.app_outputs(handle, state, chosen, ptr, length))
+  ui.wake()
+}
+
+function sendCompanion({ state, count = 0, text = '' }) {
+  if (!ui) return
+  const { exports, handle } = ui
+  lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
   ui.wake()
 }
 
