@@ -829,6 +829,9 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
 - Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
 - `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
+- Parts are added as notes unless the panel is set to audio. The app then makes the notes itself with `patterns`, from the
+  same settings, and the host is not asked. The chords, bass and melody use the synth sounds that `lab_part` uses, the drums
+  the drum machine, whose sounds differ from those in the loop.
 
 ### Edit audio
 
