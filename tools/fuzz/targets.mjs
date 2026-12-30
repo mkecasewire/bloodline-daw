@@ -450,6 +450,7 @@ const CALLS = {
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
+    app_language: ['h', 'channel'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_system: ['h', 'channel'],
     app_controllers: ['h', 'channel', 'text'],

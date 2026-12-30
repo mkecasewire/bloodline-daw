@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Bloodline in German or Spanish.** In **Preferences**, **Appearance**, choose a language. For now it covers the bar at the top, the
+  preferences and parts of the menus, and nobody has checked the translations yet. [Preferences](app)
 - **Launch Bloodline Companion App.** This button at the top appears where a companion is available (currently Windows). It starts the companion that runs your VST3 plugins. If you don't have it yet,
 - **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
