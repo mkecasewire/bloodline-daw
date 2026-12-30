@@ -50,7 +50,7 @@ priv fn note_in(row: u64) -> u32 { if row == 0 { catalog.STEP_ALL } else if row 
 
 priv fn row_of_note(note: u32) -> u64 { if note == catalog.STEP_ALL { 0 } else if note == catalog.STEP_NEXT { 1 } else { NOTE_ROWS - note.to_u64() } }
 
-priv fn pattern_steps(x: session.Device) -> Vec<catalog.PatternStep> {
+priv fn note_pattern_steps(x: session.Device) -> Vec<catalog.PatternStep> {
     let from = catalog.PATTERN_STEP.to_u64()
     [catalog.pattern_step(value) for value in x.params[from..from + x.params[catalog.PATTERN_COUNT.to_u64()].to_u64()]]
 }
@@ -59,7 +59,7 @@ priv fn pattern_steps(x: session.Device) -> Vec<catalog.PatternStep> {
 priv fn Model.open_steps_of(m: Model) -> Option<(u32, Vec<catalog.PatternStep>)> {
     let .Some(d) = m.dock else { return .None }
     let .Some(x) = m.song.device(d.device) else { return .None }
-    if x.kind == catalog.NOTE_PATTERN { .Some((d.device, pattern_steps(x.to_owned()))) } else { .None }
+    if x.kind == catalog.NOTE_PATTERN { .Some((d.device, note_pattern_steps(x.to_owned()))) } else { .None }
 }
 
 priv fn put_step(mut m: Model, id: u32, step: u64, s: catalog.PatternStep) { let _ = m.song.set_device_param(id, catalog.PATTERN_STEP + step.to_u32(), s.packed()) }
@@ -236,7 +236,7 @@ priv fn cell_text(steps: [catalog.PatternStep], cell: PatternCell) -> str {
 
 /// The chosen step in words and the buttons that spread notes evenly, in the title of the panel.
 pub fn draw_pattern_title(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
-    let steps = pattern_steps(x)
+    let steps = note_pattern_steps(x)
     let left = if x.on { 116.0 } else { 220.0 }
     write(mut v, cell_text(steps, d.cell), left, 10.0, std.f64.max(0.0, m.w - FILES_W - left - 460.0), 14.0, TEXT, ui.Font.sized(11.0, 0))
     let hits = steps.count({ s => s.note != catalog.STEP_REST && !s.tie }).to_u32()
@@ -253,8 +253,8 @@ pub fn draw_pattern_title(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Dev
 priv fn ask_pattern(msg: PatternMsg) -> Msg { Msg.Device { msg: .Pattern { msg } } }
 
 /// The grid beside the settings.
-pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
-    let steps = pattern_steps(x)
+pub fn draw_note_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
+    let steps = note_pattern_steps(x)
     let n = steps.len()
     let room = m.w - FILES_W - 12.0 - PATTERN_FIELDS_W - 22.0 - PATTERN_NAMES_W - 12.0
     let each = std.f64.clamp(std.f64.floor(room / n.to_f64()), 6.0, 64.0)
@@ -282,7 +282,7 @@ pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             v.on_key(.Down, ui.Mods { shift: true }, ask_pattern(.Change { up: false }))
             v.on_key(.Delete, ui.Mods {}, ask_pattern(.Rest))
             v.on_key(.Backspace, ui.Mods {}, ask_pattern(.Rest))
-            v.on_input(|move e| { pointer(m, e, .Pattern) })
+            v.on_input(|move e| { pointer(m, e, .NotePattern) })
         }
     }
 }

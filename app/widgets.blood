@@ -333,8 +333,9 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
+                .Pattern { id, ways } => .Pattern { id, ways }
                 .Steps => .Steps
-                .Pattern => .Pattern
+                .NotePattern => .NotePattern
                 .NotesEdge => .NotesEdge
                 .Chords => m.grab_chords(t.x)
             }
