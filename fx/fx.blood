@@ -49,8 +49,10 @@ pub const ROOM: u32 = catalog.ROOM
 pub const DUCKER: u32 = catalog.DUCKER
 /// Gives the sound the shape of a voice, its key. Without one the sound passes through.
 pub const VOCODER: u32 = catalog.VOCODER
+/// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
+pub const WORN: u32 = catalog.WORN
 /// Every kind, in menu order.
-pub const KINDS: [u32; 21] = catalog.EFFECTS
+pub const KINDS: [u32; 22] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -89,6 +91,7 @@ priv enum Unit {
     Multiband(multiband.Device)
     Ducker(Ducker)
     Vocoder(vocoder.Device)
+    Worn(Worn)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -143,6 +146,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
             .Vocoder(move u)
         }
+        catalog.WORN => .Worn(new_worn(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -262,8 +266,25 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             d.unit = .Vocoder(move u)
             return accepted
         }
+        .Worn(u) => {
+            worn_set(mut u, i, value, snap)
+            d.unit = .Worn(move u)
+        }
     }
     true
+}
+
+/// Gives an effect that makes noise a noise of its own, so that two tracks do not hiss alike. The same seed gives the same
+/// noise after every reset. Other kinds ignore it.
+pub fn Device.set_seed(mut d: Device, seed: u64) {
+    let fresh = d.fresh
+    match move d.unit {
+        .Worn(u) => {
+            worn_seed(mut u, seed, fresh)
+            d.unit = .Worn(move u)
+        }
+        other => { d.unit = move other }
+    }
 }
 
 /// Sets the tempo in beats per minute (20..=400) for beat-synced modulation; false with nothing changed if out of range.
@@ -398,6 +419,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Ducker(move u)
         }
         .Vocoder(u) => { d.unit = .Vocoder(move u) }
+        .Worn(u) => {
+            worn_process(mut u, mut left, mut right)
+            d.unit = .Worn(move u)
+        }
     }
 }
 
@@ -515,6 +540,10 @@ pub fn Device.reset(mut d: Device) {
         .Vocoder(u) => {
             u.reset()
             d.unit = .Vocoder(move u)
+        }
+        .Worn(u) => {
+            worn_reset(mut u)
+            d.unit = .Worn(move u)
         }
     }
 }

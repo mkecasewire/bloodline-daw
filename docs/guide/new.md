@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
+  sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Select a track first.
+  [Add effect: Worn tape and vinyl](app) Read more in [Mixing](mixing.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

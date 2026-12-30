@@ -29,6 +29,10 @@ const songs = [
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Worn tape and vinyl', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{ id: 900, kind: 29, on: true, params: [2, 100, 10, 4, 60, 50, 60, 50, 0, 0.2, 30, 40, 40, 1, 100] }],
+    lanes: [{ target: 900, param: 8, points: [{ beat: 0.25, value: 0 }, { beat: 0.25, value: 1 }, { beat: 0.75, value: 1 }, { beat: 0.75, value: 0 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]
