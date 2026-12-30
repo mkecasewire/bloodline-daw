@@ -1,0 +1,454 @@
+// What tools/fuzz.mjs attacks. A case is always a few bytes, so that it can be saved and made smaller. A target has
+//   units(bytes)       the case cut into the pieces that are left out to make it smaller
+//   make(r)            a new case
+//   run(bytes, beat)   true if it was accepted, false if refused; throws on a failure. `beat` is told each call
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { alloc, instantiate, lend, pull } from '../../web/wasm.js'
+import { decodeTrap } from '../../web/blood-ui/trap.js'
+import { damageBytes, damageJson, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi } from './damage.mjs'
+
+const root = fileURLToPath(new URL('../..', import.meta.url))
+export const OUT = join(root, 'out/fuzz')
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'] }
+
+const MB = 2 ** 20
+const RATE = 48000
+
+export class Failure extends Error {}
+
+function check(ok, message) {
+  if (!ok) throw new Failure(message)
+}
+
+/** Builds `name` in a copy of the workspace, which also has the package `readers`. `edits` are [file, from, to]. */
+export function buildCopy(name, out, edits = []) {
+  const folder = mkdtempSync(join(tmpdir(), 'bloodline-fuzz-'))
+  try {
+    const workspace = readFileSync(join(root, 'workspace.blood'), 'utf8')
+    for (const [, member] of workspace.match(/members: \[(.*?)\]/s)[1].matchAll(/"(.*?)"/g)) cpSync(join(root, member), join(folder, member), { recursive: true })
+    cpSync(join(root, 'package.lock'), join(folder, 'package.lock'))
+    writeFileSync(join(folder, 'workspace.blood'), workspace.replace('members: [', 'members: ["readers", '))
+    mkdirSync(join(folder, 'readers'))
+    cpSync(join(root, 'tools/fuzz/readers.blood'), join(folder, 'readers/readers.blood'))
+    const deps = ['flac', 'midi'].map((dep) => `Dep { name: "${dep}", caps: [] }`)
+    writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
+    for (const [file, from, to] of edits) {
+      const text = readFileSync(join(folder, file), 'utf8')
+      if (text.split(from).length !== 2) throw Error(`${file} does not hold this once: ${from}`)
+      writeFileSync(join(folder, file), text.replace(from, () => to))
+    }
+    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', 'out.wasm']
+    const env = { ...process.env, BLOOD_CC: process.env.BLOOD_CC ?? 'clang', BLOOD_WASM_LD: process.env.BLOOD_WASM_LD ?? 'wasm-ld' }
+    const { error, status, stderr, stdout } = spawnSync('blood', args, { cwd: folder, env, encoding: 'utf8' })
+    if (error || status !== 0) throw Error(`Building ${name} failed: ${error?.message ?? stdout + stderr}`)
+    cpSync(join(folder, 'out.wasm'), `${out}.${process.pid}`)
+    renameSync(`${out}.${process.pid}`, out)
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+/** The file with a module. The readers are built when their source has changed. */
+function moduleFile(name) {
+  if (name !== 'readers') return join(root, `dist/${name}.wasm`)
+  const hash = createHash('sha256')
+  for (const file of ['flac', 'midi'].flatMap((folder) => sources(folder)).concat('tools/fuzz/readers.blood')) hash.update(readFileSync(join(root, file)))
+  const file = join(OUT, `readers-${hash.digest('hex').slice(0, 12)}.wasm`)
+  mkdirSync(OUT, { recursive: true })
+  if (!existsSync(file)) buildCopy('readers', file)
+  return file
+}
+
+function sources(folder) {
+  return readdirSync(join(root, folder)).filter((name) => name.endsWith('.blood') && !name.endsWith('_tests.blood')).map((name) => `${folder}/${name}`)
+}
+
+/** One fresh instance of a module whose calls are watched. */
+class Instance {
+  // Bytes of audio that the engine was asked to hold; they do not count against the limit.
+  held = 0
+  constructor(module, beat, limit = 128 * MB) {
+    this.x = instantiate(module)
+    this.beat = beat
+    this.limit = limit
+    this.arity = (name) => this.x[name].length
+  }
+  /** Calls an export. A typed array becomes a pointer and a length, and holds what the call left there afterwards. */
+  call(name, ...args) {
+    const { x } = this
+    const lent = args.filter(ArrayBuffer.isView).map((data) => [data.length ? alloc(x, data.byteLength) : 0, data])
+    for (const [ptr, data] of lent) if (ptr) new data.constructor(x.memory.buffer, ptr, data.length).set(data)
+    let next = 0
+    const flat = args.flatMap((arg) => (ArrayBuffer.isView(arg) ? [lent[next][0], lent[next++][1].length] : [arg]))
+    this.beat(name)
+    let result
+    try {
+      result = x[name](...flat)
+    } catch (error) {
+      if (!(error instanceof WebAssembly.RuntimeError)) throw error
+      const { kind, exprId, fnWord } = decodeTrap(x) ?? {}
+      const named = error.stack.match(/at (?!wasm:)(\S+) \(wasm:/)?.[1]
+      throw new Failure(`${name}: trap ${kind} in function ${named ?? fnWord}${exprId === 2 ** 32 - 1 ? '' : ` at ${exprId}`}`)
+    }
+    this.beat('')
+    for (const [ptr, data] of lent) {
+      if (!ptr) continue
+      data.set(new data.constructor(x.memory.buffer, ptr, data.length))
+      x.blood_free(ptr, data.byteLength)
+    }
+    check(x.memory.buffer.byteLength <= this.limit + 2 * this.held, `${name}: too much memory`)
+    if (typeof result === 'number') check(Number.isFinite(result), `${name}: the result is not finite`)
+    return result
+  }
+}
+
+const finite = (name, data) => check(data.every(Number.isFinite), `${name}: the output is not finite`)
+
+class App extends Instance {
+  time = 0n
+  header = new Uint32Array(32)
+  constructor(modules, beat) {
+    super(modules.app, beat)
+    this.handle = this.call('open_surface', 1440, 900, 0)
+    this.step()
+  }
+  step(kind = 0, mods = 0, a = 0, b = 0) {
+    this.time += 16_666_667n
+    return this.call('step_surface', this.handle, this.time, kind, mods, a, b, this.header)
+  }
+  plan() {
+    // Version 2 asks for the material the host has; 0 means none.
+    const has = this.arity('app_plan') === 4 ? [0] : []
+    const words = new Float64Array(this.call('app_plan', this.handle, ...has, new Float64Array(0)) >>> 0)
+    this.call('app_plan', this.handle, ...has, words)
+    finite('app_plan', words)
+    return words
+  }
+  save() {
+    const bytes = new Uint8Array(this.call('app_save', this.handle, new Uint8Array(0)) >>> 0)
+    this.call('app_save', this.handle, bytes)
+    return bytes
+  }
+  load(bytes) {
+    return this.call('app_load', this.handle, bytes)
+  }
+  /** Imports `seconds` of a quiet tone and returns its id. */
+  sample(name, seconds) {
+    const wave = Float32Array.from({ length: seconds * 8000 }, (_, i) => Math.sin(i) * Math.exp(-(i % 4000) / 2000))
+    const id = this.call('app_import_begin', this.handle, new TextEncoder().encode(name), 8000, 2, wave.length)
+    this.call('app_import_feed', this.handle, id, wave.slice(), wave.slice())
+    return id
+  }
+}
+
+/** Uses the project the way the page does: draws it, plays its plan, clicks about, saves it and opens it again. */
+function useProject(modules, app, beat) {
+  const engine = new Instance(modules.engine, beat)
+  const handle = engine.call('bl_open', RATE)
+  const accept = () => {
+    const code = engine.call('bl_plan', handle, app.plan())
+    check(code === 0, `bl_plan: refuses the app's own plan with code ${code}`)
+  }
+  accept()
+  app.step()
+  const saved = app.save()
+  const again = new App(modules, beat)
+  check(again.load(saved.slice()), 'app_load: refuses what app_save wrote')
+  check(Buffer.compare(saved, again.save()) === 0, 'app_save: writes something else after loading')
+  // Zooms in and out, picks a clip, drags it, plays far away and takes it all back.
+  for (const [dx, dy, mods] of [[0, -900, 8], [1e4, 40, 0], [0, 5000, 8], [-1e6, -40, 0]]) {
+    app.call('app_wheel', app.handle, 600, 200, dx, dy, mods)
+    app.step()
+  }
+  for (const [kind, x, y] of [[3, 376, 105], [4, 376, 105], [3, 700, 160], [5, 700, 160]]) app.step(kind, 0, x * 16, y * 16)
+  app.step(7, 8, 100)
+  app.call('app_transport', app.handle, 1e5, 1)
+  app.step()
+  accept()
+  for (let i = 0; i < 3; i++) app.step(7, 8, 122)
+  accept()
+}
+
+function project(modules, seeds) {
+  return {
+    extension: 'json',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/"(?:[^"\\]|\\.)*"|[-+.\w]+|[^]/g) ?? [],
+    make: (r) => damageJson(r, r.pick(seeds.projects)),
+    run(bytes, beat) {
+      const app = new App(modules, beat)
+      app.load(new TextEncoder().encode(seeds.projects[0]))
+      const before = [app.call('app_revision', app.handle), app.save(), app.plan()]
+      if (app.load(bytes.slice())) {
+        useProject(modules, app, beat)
+        return true
+      }
+      const after = [app.call('app_revision', app.handle), app.save(), app.plan()]
+      const same = before[0] === after[0] && before.slice(1).every((data, i) => Buffer.compare(Buffer.from(data.buffer), Buffer.from(after[i + 1].buffer)) === 0)
+      check(same, 'app_load: a refused file changed the project')
+      return false
+    },
+  }
+}
+
+function plan(modules, seeds) {
+  const words = (bytes) => new Float64Array(bytes.slice(0, bytes.length - (bytes.length % 8)).buffer)
+  /** Plays the first seed, sends `bad` in between, and returns its code and the audio. */
+  const play = (bad, beat) => {
+    const engine = new Instance(modules.engine, beat)
+    const h = engine.call('bl_open', RATE)
+    for (let id = 1; id <= 4; id++) {
+      engine.call('bl_sample_begin', h, id, 2, RATE)
+      for (const channel of [0, 1]) engine.call('bl_sample_write', h, id, channel, 0, Float32Array.from({ length: RATE }, (_, i) => Math.sin(i / 20)))
+    }
+    engine.call('bl_plan', h, seeds.plans[0].slice())
+    engine.call('bl_play', h, 0)
+    const heard = []
+    const render = (n) => {
+      const sides = [new Float32Array(n), new Float32Array(n)]
+      engine.call('bl_render', h, ...sides)
+      for (const side of sides) finite('bl_render', side)
+      heard.push(...sides)
+    }
+    for (let i = 0; i < 3; i++) render(128)
+    const code = bad ? engine.call('bl_plan', h, bad.slice()) : -1
+    for (const n of [1, 128, 128, 4096]) render(n)
+    if (code === 0) {
+      // Every word that can be a time is a place to look at.
+      for (const at of new Set([...bad].filter((x) => x > 0 && x <= 1e6).slice(0, 40))) {
+        engine.call('bl_seek', h, Math.max(0, at - 0.002))
+        for (const n of [300, 512]) render(n)
+        finite('bl_meters', [engine.call('bl_position', h)])
+      }
+    }
+    return { code, heard }
+  }
+  return {
+    extension: 'f64',
+    units: (bytes) => Array.from({ length: Math.floor(bytes.length / 8) }, (_, i) => Buffer.from(bytes.subarray(i * 8, i * 8 + 8)).toString('latin1')),
+    make(r) {
+      const list = [...r.pick(seeds.plans)]
+      for (let left = r.below(4); left >= 0; left--) {
+        const at = r.below(r.chance(0.3) ? Math.min(12, list.length) : list.length)
+        const damage = [
+          () => (list[at] = r.pick(HOSTILE_FLOATS)),
+          () => (list[at] = r.pick(HOSTILE_FLOATS)),
+          () => (list[at] *= r.pick([0.999, 1.001, 0.5, 2, 1000])),
+          () => (list[at] = r.pick(list)),
+          () => list.splice(at, r.pick([1, 6, 9])),
+          () => list.splice(at, 0, ...list.slice(at, at + r.pick([1, 6, 9]))),
+        ]
+        r.pick(damage)()
+      }
+      return new Uint8Array(Float64Array.from(list).buffer)
+    },
+    run(bytes, beat) {
+      const { code, heard } = play(words(bytes), beat)
+      if (code === 0) return true
+      const alone = play(null, beat).heard
+      check(heard.every((side, i) => side.every((x, k) => x === alone[i][k])), 'bl_plan: a refused plan changed the sound')
+      return false
+    },
+  }
+}
+
+// The exports that `app` and `engine` call in a random order, with the kind of each argument. A case is text: one call
+// per line, `h` for the open handle, and slices as `[1,2]`, `4096*0.5`, `4096*noise`, "text" or `project`.
+const CALLS = {
+  engine: {
+    bl_open: ['rate'],
+    bl_close: ['h'],
+    bl_plan: ['h', 'plan'],
+    bl_sample_begin: ['h', 'id', 'channels', 'frames'],
+    bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
+    bl_sample_drop: ['h', 'id'],
+    bl_play: ['h', 'time'],
+    bl_stop: ['h'],
+    bl_seek: ['h', 'time'],
+    bl_render: ['h', 'out', 'same'],
+    bl_position: ['h'],
+    bl_playing: ['h'],
+    bl_meters: ['h', 'out'],
+    bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
+    bl_tempo: ['f32', 'same', 'rate'],
+  },
+  app: {
+    app_revision: ['h'],
+    app_plan: ['h', 'out64'],
+    app_effect: ['h'],
+    app_effect_arg: ['h'],
+    app_transport: ['h', 'time', 'channel'],
+    app_meters: ['h', 'f32'],
+    app_import_begin: ['h', 'text', 'rate', 'channels', 'frames'],
+    app_import_feed: ['h', 'id', 'f32', 'same'],
+    app_import_tempo: ['h', 'id', 'bpm'],
+    app_import_end: ['h', 'id', 'px', 'px'],
+    app_import_cancel: ['h', 'id'],
+    app_save: ['h', 'out8'],
+    app_load: ['h', 'json'],
+    app_demo: ['h', 'ids'],
+    app_host_state: ['h', 'channel', 'channel', 'rate'],
+    app_notice: ['h', 'text'],
+    app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
+    step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
+    edit_surface: ['h', 'command', 'at', 'at', 'text'],
+  },
+}
+
+/** Exports of the module that no table names, so that new ones are noticed. */
+export function uncovered(modules) {
+  return ['app', 'engine'].flatMap((name) => {
+    if (!modules[name]) return []
+    const exports = WebAssembly.Module.exports(modules[name]).map((e) => e.name)
+    return exports.filter((e) => /^(app|bl)_/.test(e) && !CALLS[name][e])
+  })
+}
+
+const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
+const SANE = {
+  h: ['h'], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
+  rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
+  delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+  corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],
+}
+const TEXT = ['a', '', ' ', '120', '-1', '1e999', 'nan', '0.0001', '99999999999999999999', '3/4', '\0', '\ud83d\ude00', '\u202e', 'é'.repeat(300)]
+const WHOLE = ['id', 'channels', 'channel', 'frames', 'at', 'mods', 'kind', 'command', 'corner']
+
+function argument(r, kind, last) {
+  if (kind === 'same') return r.chance(0.9) ? last : argument(r, last.includes('*') ? 'f32' : 'out')
+  if (kind === 'text') return r.chance(0.1) ? '[255,192,128]' : JSON.stringify(r.pick(TEXT)).replaceAll(' ', '\\u0020')
+  if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
+  if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*nan'])
+  if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
+  if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`
+  if (kind === 'f32') return `${r.pick([...LENGTHS, 48000])}*${r.chance(0.7) ? 'noise' : r.pick(HOSTILE_FLOATS)}`
+  if (r.chance(kind === 'h' ? 0.97 : 0.8)) return String(r.pick(SANE[kind]))
+  if (kind === 'h') return String(r.pick([0, 1, 2, 4294967296, 2 ** 53]))
+  // Object.is keeps the sign of -0, which String drops.
+  const value = r.pick(WHOLE.includes(kind) ? HOSTILE_INTS : HOSTILE_FLOATS)
+  return Object.is(value, -0) ? '-0' : String(value)
+}
+
+function slice(kind, token, seeds) {
+  const Type = { text: Uint8Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
+  if (token === 'plan') return seeds.plans[0].slice()
+  if (token[0] === '"') return new TextEncoder().encode(JSON.parse(token))
+  if (token[0] === '[') return Type.from(token.slice(1, -1).split(',').filter(Boolean).map(Number))
+  const [length, value] = token.split('*')
+  return Type.from({ length: Number(length) }, (_, i) => (value === 'noise' ? Math.sin(i * i) : Number(value)))
+}
+
+function calls(name, modules, seeds) {
+  const table = CALLS[name]
+  if (name === 'app' && instantiate(modules.app).app_plan.length === 4) table.app_plan = ['h', 'time', 'out64']
+  const names = Object.keys(table)
+  const line = (r, call) => {
+    const tokens = []
+    for (const kind of table[call]) tokens.push(argument(r, kind, tokens.at(-1)))
+    return [call, ...tokens].join(' ')
+  }
+  // What a page does in order, so that random calls meet samples and plans that are really there.
+  const useful = {
+    engine: ['bl_sample_begin h 1 2 48000', 'bl_sample_write h 1 0 0 48000*noise', 'bl_sample_write h 1 1 0 48000*noise', 'bl_plan h plan', 'bl_play h 0', 'bl_render h 512*0 512*0'],
+    app: ['app_load h project', 'app_import_begin h "a" 48000 2 4096', 'app_import_feed h 5 4096*noise 4096*noise', 'app_import_end h 5 400 200', 'step_surface h 0 0 0 0'],
+  }[name]
+  return {
+    extension: 'txt',
+    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/.*\n/g) ?? [],
+    make(r) {
+      const lines = r.chance(0.8) ? [...useful] : []
+      for (let left = 5 + r.below(40); left > 0; left--) {
+        if (name === 'app' && r.chance(0.3)) {
+          // A click or a drag somewhere, often twice for a double click.
+          const [x, y, to] = [r.below(1440) * 16, r.pick([r.below(60), r.below(900)]) * 16, r.pick([0, 0, r.below(20000)])]
+          const mods = r.pick(SANE.mods)
+          const press = [`step_surface h 3 0 ${x} ${y}`, `step_surface h 4 ${mods} ${x} ${y}`, `step_surface h 3 ${mods} ${x + to} ${y}`, `step_surface h 5 ${mods} ${x + to} ${y}`]
+          lines.push(...press, ...(r.chance(0.4) ? press : []))
+          if (r.chance(0.3)) lines.push(`edit_surface h 0 0 99 ""`, `edit_surface h 1 0 99 ${argument(r, 'text')}`, `edit_surface h 8 0 99 ""`)
+        } else lines.push(line(r, r.pick(names)))
+      }
+      return new TextEncoder().encode(lines.join('\n') + '\n')
+    },
+    run(bytes, beat) {
+      const it = name === 'app' ? new App(modules, beat) : new Instance(modules.engine, beat)
+      it.handle ??= it.call('bl_open', RATE)
+      const samples = new Map()
+      let accepted = false
+      for (const text of new TextDecoder().decode(bytes).split('\n').filter(Boolean)) {
+        const [call, ...tokens] = text.split(' ')
+        const kinds = table[call]
+        if (!kinds || tokens.length !== kinds.length) throw Error(`This is not a call: ${text}`)
+        let before = kinds[0]
+        const args = tokens.map((token, i) => {
+          const kind = kinds[i] === 'same' ? before : (before = kinds[i])
+          if (kind === 'h') return token === 'h' ? it.handle : BigInt(token)
+          return /^(f32|out|text|json|plan|ids)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+        })
+        if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
+        if (call === 'edit_surface') {
+          const header = new DataView(it.header.buffer)
+          args.splice(1, 0, header.getBigUint64(56, true), it.time, header.getBigUint64(88, true))
+        }
+        // The engine may hold the samples it was given, and one more while it replaces one.
+        if (call === 'bl_sample_begin') samples.set(args[1], args[2] * args[3] * 4)
+        if (call === 'bl_sample_begin' && args[2] * args[3] * 4 <= 2 ** 31) it.held = Math.max(it.held, [...samples.values()].reduce((a, b) => a + b, 0))
+        const result = it.call(call, ...args)
+        if (call === 'bl_sample_begin' && !result) samples.delete(args[1])
+        if (call === 'bl_open' && result) {
+          it.call('bl_close', it.handle)
+          it.handle = result
+          samples.clear()
+        }
+        accepted ||= !!result
+        for (const [i, kind] of kinds.entries()) if (/^out/.test(kind) || (kind === 'same' && /^out/.test(kinds[i - 1]))) finite(call, args[i])
+      }
+      if (name === 'app') useProject(modules, it, beat)
+      return accepted
+    },
+  }
+}
+
+function reader(name, modules, extension, random) {
+  const sample = readFileSync(join(root, `tools/fuzz/sample.${extension}`))
+  const bytes = new Uint8Array(sample)
+  return {
+    extension,
+    units: (data) => Buffer.from(data).toString('latin1').split(''),
+    make(r) {
+      const file = r.chance(0.7) ? random(r) : bytes
+      return r.chance(file === bytes ? 0.98 : 0.3) ? damageBytes(r, file, bytes) : file
+    },
+    run(data, beat) {
+      const it = new Instance(modules.readers, beat)
+      // The size of the pieces depends on the file, so that the same file is always read in the same way.
+      const args = name === 'flac' ? [[1, 7, 1000, 2 ** 31][data.length % 4], 4_000_000] : []
+      const code = it.call(`read_${name}`, data.slice(), ...args)
+      check(code < 1000, `read_${name}: impossible output`)
+      return code === 0
+    },
+  }
+}
+
+/** Loads the modules a target needs. `files` replaces some of them, for a test with faults built in. */
+export function open(target, files = {}) {
+  const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
+  if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
+  if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
+  return { ...{ project, plan, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
+}
+
+/** Valid projects and their plans. The app itself makes them, so they always have the current format. */
+function startingPoints(modules) {
+  const apps = [new App(modules, () => {}), new App(modules, () => {})]
+  const ids = ['Drums', 'Bass', 'Chords', 'Lead'].map((name) => apps[0].sample(name, 9))
+  check(apps[0].call('app_demo', apps[0].handle, Uint32Array.from(ids)), 'app_demo refuses its samples')
+  apps[1].call('app_import_end', apps[1].handle, apps[1].sample('One', 1), -1, 0)
+  const projects = apps.map((app) => new TextDecoder().decode(app.save()))
+  return { projects, plans: apps.map((app) => app.plan()) }
+}
