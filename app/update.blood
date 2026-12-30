@@ -100,6 +100,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Sampled { m.sampled.loading = .None }
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
+            if m.menu is .Dawproject { m.dawproject = .None; m.ask(EFF_DAWPROJECT_OPEN, -1.0) }
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
@@ -166,6 +167,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
+        .StepNotes { msg: asked } => m.on_step_notes(asked, mut cmds)
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
@@ -285,7 +287,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .ToggleLevelLines => m.level_lines = !m.level_lines
-        .SetGrid { grid } => m.grid = grid
+        .SetGrid { grid } => { m.grid = grid; m.snap_seconds = false }
+        .SetRuler { mode } => m.ruler = mode
+        .SetSnapSeconds => if m.ruler.shows_seconds() { m.snap_seconds = true }
         .SetBeats { n } => m.change_signature(n)
         .Undo => if !m.undo_cell_take() { m.settle_moves(); let said = m.step_text("Undone", true); if m.song.undo() { m.say(said) } }
         .Redo => { let said = m.step_text("Redone", false); if m.song.redo() { m.say(said) } }
@@ -398,7 +402,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
         .DropWheels => m.drop_wheels()
-        .CloseNotes => m.notes = .None
+        .CloseNotes => {
+            m.stop_step_notes()
+            m.notes = .None
+        }
         .CloseEffects => m.dock = .None
         .ShowClip => {
             m.notes = .None
@@ -433,6 +440,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Dawproject { msg: action } => dawproject_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
@@ -547,6 +555,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .StartCompanion => {
             m.menu = .Preferences { page: .Plugins }
+            m.ask(PREFERENCES, 0.0)
+            m.ask(FIND_COMPANION, 0.0)
             m.ask(FIND_COMPANION, 1.0)
         }
         .GetCompanion => {
@@ -600,6 +610,7 @@ pub fn app_file_saved(handle: u64, revision: u64) {
 }
 
 fn play(mut m: Model, at: f64) {
+    m.stop_step_notes()
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.place(at, true)
@@ -723,6 +734,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
         .RowTempo { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { let bpm = m.song.project().rows[i].tempo; if bpm == 0.0 { std.text.fmt_f64_fixed(m.bpm().start(), 2) } else { std.text.fmt_f64_fixed(bpm, 2) } } else { return }
         .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
+        .Position => if m.ruler is .Time { clock_text(m.position(), 1) } else { session.position_text(m.marker, m.bars()) }
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
@@ -782,6 +794,13 @@ pub fn Model.finish_edit(mut m: Model) {
                 return
             } }
             let _ = m.change_bpm(bpm)
+        }
+        .Position => {
+            if parse_jump(text, m.bpm(), m.bars()) is .Some(beat) {
+                m.jump_to(beat)
+            } else {
+                m.notice = "Type a time like 2:14 or 134 s, or a bar like bar 33 or 33.2."
+            }
         }
     }
 }

@@ -30,8 +30,8 @@ the file changes or the user asks.
 
 ## Starting it
 
-At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Start the companion** in
-the preferences can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
+At every start the companion registers the address `bloodline-companion:` with Windows for this user, so **Launch Bloodline
+Companion App** in the bar can open it later. A browser asks the user before it opens an address like this. Any website can use the address, so the
 companion ignores what stands after the colon: it only starts, or shows the window of the one that runs.
 
 ## Who may connect
@@ -40,8 +40,9 @@ Any website can try to reach a program on this computer, so every connection pas
 
 1. It listens on `127.0.0.1` only, and the `Host` header must be exactly `127.0.0.1:47813`. This stops a website that
    points its own name at this computer.
-2. The `Origin` header must be Bloodline's: `http://localhost` or `http://127.0.0.1` on any port. A published address is added
-   to the list in the source once there is one.
+2. The `Origin` header must be Bloodline's: `http://localhost` or `http://127.0.0.1` on any port, or the public website
+   `https://mkecasewire.github.io`. A browser that knows local network access also asks the user before that website may reach this
+   computer. The origin covers every page of that GitHub account, so nothing but Bloodline should be published there.
 3. The page must be **paired**. It asks, the companion shows a six-digit code in its own window, and the user types it into
    the page. The page then gets a random 256-bit key to keep. The companion keeps only the key's SHA-256 and its origin.
    Five wrong codes end pairing for a minute.

@@ -503,7 +503,8 @@ priv fn ids_at_press(d: Drag, clip: u32) -> Vec<u32> {
 
 /// A beat on the grid, unless the grid is off or `free` ignores it.
 pub fn Model.snapped(m: Model, beat: f64, free: bool) -> f64 {
-    if free || !m.snapping { std.f64.max(0.0, beat) } else { m.lines().near(beat) }
+    if free || !m.snapping { return std.f64.max(0.0, beat) }
+    if m.seconds_snap_on() { snap_to_second(beat, m.bpm()) } else { m.lines().near(beat) }
 }
 
 // Where a dragged edge or clip of `length` lands: on the nearest grid line, or on a clip edge, a part's beginning, the start marker or
@@ -512,7 +513,7 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
     if free || !m.snapping { return std.f64.max(0.0, raw) }
     let grid = m.snapped(raw, false)
     let best = grid
-    let gap = if m.grid is .Off { std.f64.INFINITY } else { std.f64.abs(grid - raw) }
+    let gap = if !m.seconds_snap_on() && m.grid is .Off { std.f64.INFINITY } else { std.f64.abs(grid - raw) }
     let reach = MAGNET_PX / m.zoom
     let places: Vec<f64> = [home, m.marker, m.marker - length]
     if !(d.grab is .Part { .. }) { for x in m.song.project().markers { places.push(x.beat); places.push(x.beat - length) } }

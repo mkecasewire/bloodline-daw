@@ -63,7 +63,7 @@ for (let i = 0; i < 256; i++) {
   CRC_TABLE[i] = c >>> 0
 }
 
-function crcUpdate(crc, bytes) {
+export function crcUpdate(crc, bytes) {
   let c = crc
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
   return c
@@ -182,16 +182,31 @@ function* wavChunks({ rate, channels }) {
   }
 }
 
-/** Writes the archive with `put(data, position)`. A local header follows its data, when the checksum is known. */
+/**
+ * Writes the archive with `put(data, position)`. A local header follows its data, when the checksum is known. An entry has
+ * `chunks()`, or else a `write(put)` that puts its bytes at their place in the entry and resolves to what `crcUpdate` made of
+ * them. The latter are written side by side.
+ */
 export async function writeArchive(entries, totalSize, put) {
   const directory = []
   let offset = 0
   let workBytes = 0
   let workItems = 0
-  for (const { name, size, chunks } of entries) {
+  for (const { name, size, chunks, write } of entries) {
     const header = localHeader(name, size)
     const start = offset
     offset += header.length
+    const finish = async (crc) => {
+      new DataView(header.buffer).setUint32(14, crc ^ 0xffffffff, true)
+      await put(header, start)
+      return centralHeader(header, start)
+    }
+    if (write) {
+      const from = offset
+      offset += size
+      directory.push(write((data, at) => put(data, from + at)).then(finish))
+      continue
+    }
     let crc = 0xffffffff
     for await (const chunk of chunks()) {
       crc = crcUpdate(crc, chunk)
@@ -203,12 +218,10 @@ export async function writeArchive(entries, totalSize, put) {
         await breathe()
       }
     }
-    new DataView(header.buffer).setUint32(14, crc ^ 0xffffffff, true)
-    await put(header, start)
-    directory.push(centralHeader(header, start))
+    directory.push(await finish(crc))
     if (++workItems % YIELD_ITEMS === 0) await breathe()
   }
-  await put(new Blob([...directory, eocdRecord(entries.length, totalSize - 22 - offset, offset)]), offset)
+  await put(new Blob([...await Promise.all(directory), eocdRecord(entries.length, totalSize - 22 - offset, offset)]), offset)
 }
 
 /** Deletes packs that a closed page or an earlier download left behind. */

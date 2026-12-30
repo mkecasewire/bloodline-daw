@@ -12,7 +12,7 @@ test "a moved, copied, repeated or deleted clip has the same curve and leaves th
     let t = std.tape.fresh(seed)
     let s = fixture()
     let a = put_clip(mut s, 1, 4.0, 8.0)
-    let xs = random_curve(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
+    let xs = random_bends(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
     assert s.set_lane_points(GAIN, xs)
     let how = t.pick(4)
     let by = if how == 0 { t.pick(60).to_f64() / 4.0 - 4.0 } else { 4.0 }

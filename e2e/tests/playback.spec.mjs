@@ -52,6 +52,8 @@ test('stop falls silent, keeps the position and clears the meters', async ({ pag
       const state = bl.states.at(-1)
       return !state.playing && state.peaks.every((peak) => peak === 0) && state
     })
+    // Stop is answered before its short fade is played.
+    await new Promise((resolve) => setTimeout(resolve, 100))
     await bl.heard()
     bl.audio.seek(0.5)
     await bl.until(() => bl.states.at(-1).position === 0.5)

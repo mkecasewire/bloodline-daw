@@ -34,7 +34,7 @@ address and the browser in which you made them, so always open the same one. A p
 
 ### Run it on your own computer
 
-You need this to change the code, and for now also to use [VST3 plugins](#vst3-plugins): their companion does not accept the website yet.
+You need this only to change the code, or to work without the website.
 
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
@@ -395,8 +395,8 @@ Then use your plugins:
 - **Its knobs over time:** click **Automate a setting…**.
 - **Plugins you do not have,** for example after an import: press **Ctrl+K**, choose **Missing plugins…** and pick a replacement.
 
-Open the companion again each time you want your plugins, and keep it running while you work. It only accepts Bloodline from
-`localhost` or `127.0.0.1`. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
+Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It accepts Bloodline from `localhost`, `127.0.0.1` and
+the website `https://mkecasewire.github.io`. VST2 plugins do not run, and there is no companion for Mac or Linux. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
