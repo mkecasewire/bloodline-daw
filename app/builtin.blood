@@ -1,4 +1,4 @@
-/// The built-in drum sounds and loops, in the column of the audio files. The host makes the audio of a sound when it is
+/// The built-in drum sounds and loops, in the column of the audio files, with the folders of `sample_folders.blood` below them. The host makes the audio of a sound when it is
 /// first heard or placed; a placed one becomes an ordinary sample of the project.
 namespace app;
 
@@ -13,9 +13,19 @@ priv const GROUPS: [(sounds.Category, str); 14] = [
     (.DrumLoop, "Drum loops"), (.BassLoop, "Bass loops"), (.ChordLoop, "Chord loops"), (.Texture, "Textures"),
 ]
 
-/// A row of the list: a heading that opens and closes, or a sound by its place in `sounds.SOUNDS`.
+/// A row of the list: a heading that opens and closes, or a sound by its place in `sounds.SOUNDS`. Numbers after the end of
+/// that are files; see `Model.sample_file`.
 @derive(Copy, Eq)
-pub enum BuiltinRow { Group { index: u64 }, Sound { index: u64 } }
+pub enum BuiltinRow {
+    Group { index: u64 }
+    Sound { index: u64 }
+    /// A heading of the person's own, and a sound that stands there as well.
+    Part { part: u64 }
+    Again { part: u64, index: u64 }
+    /// An own instrument or effect.
+    Own { id: u32 }
+    Folder { at: u64 }
+}
 
 /// Where a sound goes once it is made.
 @derive(Copy)
@@ -46,6 +56,7 @@ pub struct Builtin {
     pub heard: str = ""
     pub wishes: Vec<BuiltinWish> = []
     pub last: u32 = 0
+    pub own: SampleFolders = SampleFolders {}
 }
 
 @derive(Copy)
@@ -55,6 +66,8 @@ pub enum BuiltinMsg {
     Place { index: u64 }
     Step { down: bool }
     Key { tonic: Option<u32> }
+    /// For the person's own folders; see `on_folders`.
+    Folders { msg: FoldersMsg }
 }
 
 @derive(std.Json)
@@ -76,6 +89,7 @@ pub fn Model.on_builtin(mut m: Model, msg: BuiltinMsg, mut cmds: ui.Cmds<Msg>) {
         .Place { index } => m.add_builtin(index)
         .Step { down } => m.step_builtin(down, mut cmds)
         .Key { tonic } => m.builtin.tonic = tonic
+        .Folders { msg: asked } => m.on_folders(asked, mut cmds)
     }
 }
 
@@ -87,6 +101,7 @@ pub fn Model.show_builtin(mut m: Model, on: bool) {
     m.preview.sound = .None
     m.preview.clip = 0
     m.builtin.shown = on
+    if on { m.ask_folders() }
     m.builtin.at = .None
     m.files_of = .None
     m.list_files()
@@ -98,6 +113,7 @@ pub fn Model.list_builtin(mut m: Model) {
     if !m.builtin.shown { return }
     let words = [w.clone() for w in std.text.lower(m.filter.value).split(" ") if !w.is_empty()]
     let rows: Vec<BuiltinRow> = []
+    if words.is_empty() { m.list_marked(mut rows) }
     for g in 0..GROUPS.len() {
         let (category, name) = GROUPS[g]
         let found: Vec<BuiltinRow> = []
@@ -111,6 +127,7 @@ pub fn Model.list_builtin(mut m: Model) {
         rows.push(.Group { index: g })
         if m.builtin.opened[g] || !words.is_empty() { for r in found { rows.push(r) } }
     }
+    m.list_own(words, mut rows)
     m.builtin.rows = move rows
     m.scroll_builtin(0)
 }
@@ -122,8 +139,8 @@ pub fn Model.scroll_builtin(mut m: Model, rows: i64) {
     m.builtin.top = std.num.clamp(m.builtin.top.to_i64() + rows, 0, most).to_u64()
 }
 
-// Moves to the next row, scrolls to it and keeps the keyboard on it.
-priv fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
+/// Moves to the next row, scrolls to it and keeps the keyboard on it.
+pub fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
     if m.builtin.rows.is_empty() { return }
     let place: Option<u64> = if m.builtin.at is .Some(at) { m.builtin.rows.find_index({ r => r == at }) } else { .None }
     let next = if place is .Some(i) {
@@ -142,6 +159,23 @@ priv fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
         .Sound { index } => {
             if m.preview.sound != .Some(index) { m.select_builtin(index) }
             cmds.focus(list.child("sound").index(index).child("press"))
+        }
+        .Again { part, index } => {
+            if m.preview.sound != .Some(index) { m.select_builtin(index) }
+            m.builtin.at = .Some(row)
+            cmds.focus(list.child(if part == STARS { "starred" } else { "recent" }).index(index).child("press"))
+        }
+        .Part { part } => {
+            m.builtin.at = .Some(row)
+            cmds.focus(list.child("part").index(part).child("press"))
+        }
+        .Own { id } => {
+            m.builtin.at = .Some(row)
+            cmds.focus(list.child("own").index(id.to_u64()).child("press"))
+        }
+        .Folder { at } => {
+            m.builtin.at = .Some(row)
+            cmds.focus(list.child("folder").index(at).child("press"))
         }
     }
 }
@@ -170,6 +204,7 @@ pub fn check_builtin(mut m: Model) {
 
 // The tonic of a loop with notes and what follows it in the key's name, such as " minor".
 priv fn written_key(index: u64) -> Option<(u32, str)> {
+    if index >= sounds.SOUNDS.len() { return .None }
     let .Some(root) = sounds.SOUNDS[index].root else { return .None }
     let .Some(t) = sounds.SOUNDS[index].timing else { return .None }
     let at = t.key.find(" ") ?? t.key.len()
@@ -184,6 +219,7 @@ priv fn shift_to(from: u32, tonic: Option<u32>) -> i32 {
 
 // A loop's key and tempo as they will be made, "" for a one-shot.
 priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
+    if m.sample_file(index).is_some() { return m.file_details(index) }
     if sounds.SOUNDS[index].timing.is_none() { return "" }
     let key = if written_key(index) is .Some((root, mode)) { ", ${KEYS[(tonic ?? root).to_u64()]}$mode" } else { "" }
     "${tempo_text(m.tempo_here().bpm)}$key"
@@ -191,13 +227,14 @@ priv fn Model.builtin_details(m: Model, index: u64, tonic: Option<u32>) -> str {
 
 /// What the host has to make, as JSON: for a wish, or with 0 for the chosen sound. Empty if there is none.
 pub fn Model.builtin_request(m: Model, wish: u32) -> str {
-    let index = m.preview.sound ?? sounds.SOUNDS.len()
+    let none = std.u64.MAX
+    let index = m.preview.sound ?? none
     let tonic = m.builtin.tonic
     if wish != 0 {
-        index = sounds.SOUNDS.len()
+        index = none
         for w in m.builtin.wishes { if w.id == wish { index = w.index; tonic = w.tonic } }
     }
-    if index >= sounds.SOUNDS.len() { return "" }
+    if index >= sounds.SOUNDS.len() { return m.file_request(index, wish != 0) }
     let s = sounds.SOUNDS[index].clone()
     let repeats = s.timing.is_some()
     let details = m.builtin_details(index, tonic)
@@ -237,7 +274,7 @@ pub fn Model.assign_builtin(mut m: Model, index: u64) {
 
 // Where a dragged sound lands on the lanes, and how many beats it takes; 0 for a one-shot, whose length is not known.
 priv fn Model.builtin_drop(m: Model, d: Drag, index: u64) -> (Option<u32>, f64, f64) {
-    let beats = if sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { 0.0 }
+    let beats = m.sound_beats(index)
     (m.track_at(d.at.y), magnet(m, d, [], m.beat_at(d.at.x), beats, m.marker, d.at.alt), beats)
 }
 
@@ -279,7 +316,7 @@ pub fn Model.place_builtins(mut m: Model) {
             m.ask(PLACE_BUILTIN, id.to_f64())
             return
         }
-        let goal = m.builtin.wishes[0].goal
+        let (goal, index) = (m.builtin.wishes[0].goal, m.builtin.wishes[0].index)
         m.builtin.wishes.drop_front(1)
         let ok = match goal {
             .Lane { track, beat, empty } => {
@@ -295,7 +332,7 @@ pub fn Model.place_builtins(mut m: Model) {
             }
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
         }
-        if !ok {
+        if ok { m.sound_used(index) } else {
             if m.notice.is_empty() { m.notice = "The sound could not be placed. The project may be full." }
             m.forget_unused(sample)
         }
@@ -316,15 +353,20 @@ pub fn draw_builtin(mut v: ui.View<Msg>, m: Model, shown: u64) {
     for i in b.top..std.num.min(b.rows.len(), b.top + shown) {
         match b.rows[i] {
             .Group { index } => draw_group(mut v, m, index)
-            .Sound { index } => draw_sound(mut v, m, index)
+            .Sound { index } => draw_sound(mut v, m, index, .None)
+            .Again { part, index } => draw_sound(mut v, m, index, .Some(part))
+            .Part { part } => draw_own_part(mut v, m, part)
+            .Own { id } => draw_own(mut v, m, id)
+            .Folder { at } => draw_folder(mut v, m, at)
         }
     }
     if b.rows.is_empty() {
-        write(mut v, "No built-in sound matches this.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "No sound matches this.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     }
 }
 
-priv fn list_keys(mut v: ui.View<Msg>) {
+/// Lets the arrow keys go from row to row.
+pub fn list_keys(mut v: ui.View<Msg>) {
     v.on_key(.Up, ui.Mods {}, Msg.Builtin { msg: .Step { down: false } })
     v.on_key(.Down, ui.Mods {}, Msg.Builtin { msg: .Step { down: true } })
 }
@@ -332,31 +374,44 @@ priv fn list_keys(mut v: ui.View<Msg>) {
 priv fn draw_group(mut v: ui.View<Msg>, m: Model, index: u64) {
     let open = m.builtin.opened[index] || !m.filter.value.trim().is_empty()
     v.stack_at("group", index, ui.Box { h: px(FILE_H) }) { mut v =>
-        block(mut v, 0.0, FILE_H - 1.0, FILES_W, 1.0, rgb(SOFT_RULE))
-        write(mut v, GROUPS[index].1, 30.0, 5.0, FILES_W - 40.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        let clear = invisible(mut v)
-        v.button_box("press", GROUPS[index].1, .Fill, .Fill, clear, Msg.Builtin { msg: .Group { index } })
-        v.describe(if open { ui.EXPANDED } else { 0 }, if open { "Open" } else { "Closed" })
-        list_keys(mut v)
-        icon_at(mut v, if open { .Fold } else { .Open }, 30.0, FILE_H, DIM_TEXT)
+        draw_heading(mut v, GROUPS[index].1, 0.0, FILES_W - 40.0, open, Msg.Builtin { msg: .Group { index } })
     }
 }
 
-priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64) {
+/// Draws a row that opens and closes in the container just opened, `indent` to the right and with `w` for its name.
+pub fn draw_heading(mut v: ui.View<Msg>, name: str, indent: f64, w: f64, open: bool, move msg: Msg) {
+    block(mut v, 0.0, FILE_H - 1.0, FILES_W, 1.0, rgb(SOFT_RULE))
+    write(mut v, name, 30.0 + indent, 5.0, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    let clear = invisible(mut v)
+    v.button_box("press", name, .Fill, .Fill, clear, move msg)
+    v.describe(if open { ui.EXPANDED } else { 0 }, if open { "Open" } else { "Closed" })
+    list_keys(mut v)
+    icon_at(mut v, if open { .Fold } else { .Open }, 30.0 + 2.0 * indent, FILE_H, DIM_TEXT)
+}
+
+// `part` is the heading of the person's own under which it stands as well.
+priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>) {
+    if !m.is_sound(index) { return }
     let chosen = m.preview.sound == .Some(index)
     let ink = if chosen { WHITE } else { TEXT }
     let bg = fill(mut v, if chosen { DIM_TEXT } else { PANEL })
-    let name = sounds.SOUNDS[index].name
+    let name = m.sound_title(index)
+    let indent = if part.is_some() { 0.0 } else { m.sound_indent(index) }
     // The key in short, such as Am.
     let key = if written_key(index) is .Some((root, mode)) { "${KEYS[(m.builtin.tonic ?? root).to_u64()]}${if mode == " minor" { "m" } else { "" }}" } else { "" }
-    v.stack_at("sound", index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
-        write(mut v, name, 30.0, 5.0, FILES_W - 80.0, 14.0, ink, ui.Font.sized(11.0, 0))
+    let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
+    v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
+        write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 80.0 }, 14.0, ink, ui.Font.sized(11.0, 0))
         write(mut v, key, FILES_W - 46.0, 5.0, 35.0, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Builtin { msg: .Place { index } })
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.builtin_details(index, m.builtin.tonic))
-        list_keys(mut v)
+        if part is .Some(p) {
+            v.on_key(.Up, ui.Mods {}, Msg.Builtin { msg: .Folders { msg: .Step { part: p, index, down: false } } })
+            v.on_key(.Down, ui.Mods {}, Msg.Builtin { msg: .Folders { msg: .Step { part: p, index, down: true } } })
+        } else { list_keys(mut v) }
         v.on_input(|move e| { pointer(m, e, .Builtin { index }) })
+        draw_star(mut v, m, index, chosen)
     }
 }
 
@@ -364,8 +419,8 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64) {
 pub fn draw_chosen_builtin(mut v: ui.View<Msg>, m: Model, index: u64) {
     let details = m.builtin_details(index, m.builtin.tonic)
     let bar = m.bars().at(m.marker).to_f64()
-    let long = if sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
-    write(mut v, sounds.SOUNDS[index].name, 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    let long = if m.sample_file(index).is_some() { details } else if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { "${short_number(t.beats.to_f64() / bar, 1)} bars, $details" } else { "One-shot" }
+    write(mut v, m.sound_title(index), 0.0, -1.0, 160.0, 13.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     write(mut v, long, 0.0, 12.0, 160.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
 }
 
@@ -403,7 +458,7 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let tracks = m.song.project().tracks.len()
     let top = LANES_Y + std.f64.max(0.0, m.row_y(std.num.min(row, tracks)))
     let tall = std.f64.min(LANES_Y + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
-    let name = sounds.SOUNDS[index].name
+    let name = m.sound_title(index)
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))
     if tall <= 0.0 { return }

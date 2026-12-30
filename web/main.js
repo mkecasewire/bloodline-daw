@@ -6,6 +6,7 @@ import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
+import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
 import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
 import { createControls } from './controls.js'
@@ -115,6 +116,9 @@ const EFFECT = {
   hearBuiltin: 75,
   hushBuiltin: 76,
   placeBuiltin: 77,
+  openSamples: 216,
+  forgetSamples: 217,
+  keepMarks: 218,
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
@@ -356,6 +360,7 @@ const ideas = createIdeas({
   keep: store.putSample,
   report: show,
 })
+const makeBuiltin = createMaker(loadEngine)
 const builtin = createBuiltin({
   ui: () => ui,
   rate: () => audio.sampleRate(),
@@ -368,7 +373,36 @@ const builtin = createBuiltin({
   read: (id) => store.sample(id),
   report: show,
   status,
-  make: createMaker(loadEngine),
+  make: (request, rate) => (request.file === undefined ? makeBuiltin(request, rate) : sampleFolders.make(request)),
+})
+const sampleFolders = createSampleFolders({
+  app: {
+    news(news) {
+      const taken = lend(ui.exports, [new TextEncoder().encode(JSON.stringify(news))], (ptr, length) => ui.exports.app_samples(ui.handle, ptr, length))
+      ui.wake()
+      return !!taken
+    },
+    marks: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_samples_marks(ui.handle, ptr, length)),
+    loadMarks: (json) => lend(ui.exports, [json], (ptr, length) => ui.exports.app_samples_marks_load(ui.handle, ptr, length)),
+    heard: (file, bpm, seconds) => ui.exports.app_samples_heard(ui.handle, file, bpm, seconds),
+    beat: (seconds) => ui.exports.app_samples_beat(ui.handle, seconds),
+  },
+  pickFolder: window.showDirectoryPicker && (() => window.showDirectoryPicker({ id: 'samples' }).catch((error) => {
+    if (error.name !== 'AbortError') throw error
+  })),
+  pickFiles: () => new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', webkitdirectory: true })
+    input.onchange = () => resolve([...input.files])
+    input.oncancel = () => resolve(null)
+    input.click()
+  }),
+  companion: () => liveCompanion,
+  connect: async () => plugins.known() && plugins.find(),
+  decode: (file) => audio.decode(file),
+  findTempo,
+  playhead: () => audio.playhead(),
+  report: show,
+  inform,
 })
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null
@@ -930,6 +964,9 @@ function perform(effect, argument) {
     case EFFECT.hearBuiltin: return builtin.hear()
     case EFFECT.hushBuiltin: return builtin.hush()
     case EFFECT.placeBuiltin: return enqueue(() => builtin.place(argument))
+    case EFFECT.openSamples: return settle(sampleFolders.open(argument))
+    case EFFECT.forgetSamples: return settle(sampleFolders.forget(argument))
+    case EFFECT.keepMarks: return settle(sampleFolders.keepMarks())
     case EFFECT.addIdea: return ideas.add(enqueue)
     case EFFECT.finish:
       // The work needs much memory, so the project is stored first.
@@ -1165,6 +1202,7 @@ function useCompanion(companion, list = []) {
   pluginTracks.use(companion, list)
   if (!ui) return
   if (companion) trouble('companion', '')
+  if (companion?.folders) settle(sampleFolders.connected())
   else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))

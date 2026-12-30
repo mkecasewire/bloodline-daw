@@ -1,0 +1,550 @@
+/// The person's own folders of sounds in the list of built-in sounds, with stars and the sounds used last.
+/// The host reads the folders and the files; see `web/sample-folders.js` and "Own sample folders" in docs/architecture.md.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const OPEN_SAMPLES: u32 = 216
+priv const FORGET_SAMPLES: u32 = 217
+priv const STORE_MARKS: u32 = 218
+
+// Several times what the largest collections have.
+priv const MAX_FILES: u64 = 300000
+priv const MAX_FOLDERS: u64 = 100000
+priv const MAX_ROOTS: u64 = 100
+priv const MAX_NEWS: u64 = 16777216
+priv const MAX_RECENT: u64 = 50
+priv const MAX_STARS: u64 = 5000
+priv const MAX_KEY: u64 = 4096
+priv const MAX_INDENT: u64 = 5
+
+/// The headings above the built-in groups, and the one of the person's instruments and effects.
+pub const STARS: u64 = 0
+pub const RECENT: u64 = 1
+pub const MINE: u64 = 2
+priv const HEADINGS: [str; 3] = ["Favourites", "Used last", "My sounds"]
+
+/// How a folder stands: 0 is ready, 1 is read, 2 needs a click, 3 has to be chosen again, 4 is not found, 5 needs the
+/// companion app.
+@derive(std.Json)
+pub struct SampleRoot { id: u32, name: str, state: u32 }
+
+@derive(std.Json)
+priv struct NewFolder { at: u64, root: u32, parent: Option<u64> = .None, name: str }
+
+@derive(std.Json)
+priv struct NewFiles { folder: u64, first: u64, names: Vec<str> }
+
+/// News from the host. The contents of the roots in `again` come anew.
+@derive(std.Json)
+priv struct SampleNews { roots: Vec<SampleRoot>, again: Vec<u32> = [], folders: Vec<NewFolder> = [], files: Vec<NewFiles> = [] }
+
+@derive(std.Json)
+priv struct SampleMarks { stars: Vec<str>, recent: Vec<str> }
+
+/// What the host makes of a file: as it is for the song, or for listening at a tempo.
+@derive(std.Json)
+priv struct FileRequest { file: u64, name: str, bpm: f64, semitones: i32 = 0, repeats: bool = false, place: bool }
+
+pub struct SampleFolder {
+    root: u32
+    parent: Option<u64>
+    name: str
+    // From the name of the root on, also in small letters.
+    path: str
+    low: str
+    depth: u64
+    open: bool = false
+    /// Audio files in it and below.
+    count: u64 = 0
+    folders: Vec<u64> = []
+    files: Vec<u64> = []
+}
+
+pub struct SampleFile {
+    name: str
+    low: str
+    folder: u64
+    // Known once it was heard.
+    bpm: f64 = 0.0
+    seconds: f64 = 0.0
+}
+
+/// Belongs to this window. A folder or file keeps its place in the list for good, so that the host can name it.
+pub struct SampleFolders {
+    pub roots: Vec<SampleRoot> = []
+    pub folders: Vec<SampleFolder> = []
+    pub files: Vec<SampleFile> = []
+    pub opened: [bool; 3] = [true, false, false]
+    pub stars: Vec<str> = []
+    pub recent: Vec<str> = []
+    // Where the sounds with a star and those used last are, by what `key` calls them.
+    places: Map<str, u64> = Map.new()
+    asked: bool = false
+}
+
+@derive(Copy)
+pub enum FoldersMsg {
+    /// Has the person choose a new folder, or opens one that waits for a click.
+    Add
+    Again { root: u32 }
+    Forget { root: u32 }
+    /// Opens or closes a heading or a folder.
+    Part { part: u64 }
+    Folder { at: u64 }
+    Star { index: u64 }
+    /// Uses one of the person's instruments and effects.
+    Own { id: u32 }
+    /// Goes on from a sound under the first two headings.
+    Step { part: u64, index: u64, down: bool }
+}
+
+/// Handles one message.
+pub fn Model.on_folders(mut m: Model, msg: FoldersMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Add => {
+            m.mixer = false
+            m.show_builtin(true)
+            m.ask(OPEN_SAMPLES, 0.0)
+        }
+        .Again { root } => m.ask(OPEN_SAMPLES, root.to_f64())
+        .Forget { root } => m.ask(FORGET_SAMPLES, root.to_f64())
+        .Part { part } => if part < HEADINGS.len() {
+            m.builtin.at = .Some(.Part { part })
+            m.builtin.own.opened[part] = !m.builtin.own.opened[part]
+            m.list_builtin()
+        }
+        .Folder { at } => if at < m.builtin.own.folders.len() {
+            m.builtin.at = .Some(.Folder { at })
+            m.builtin.own.folders[at].open = !m.builtin.own.folders[at].open
+            m.list_builtin()
+        }
+        .Star { index } => m.star(index)
+        .Own { id } => {
+            if m.dock.is_none() { m.notice = "Open the instrument or the effects of a track first, then click the sound again."; return }
+            m.on_my_sound(.Use { id, here: false }, mut cmds)
+        }
+        .Step { part, index, down } => {
+            m.builtin.at = .Some(.Again { part, index })
+            m.step_builtin(down, mut cmds)
+        }
+    }
+}
+
+/// Has the host tell what it keeps, once.
+pub fn Model.ask_folders(mut m: Model) {
+    if m.builtin.own.asked { return }
+    m.builtin.own.asked = true
+    m.ask(OPEN_SAMPLES, -1.0)
+}
+
+// Sounds: a place in `sounds.SOUNDS`, or after its end one in `files`.
+
+/// The file that a sound is, if it is not a built-in one.
+pub fn Model.sample_file(m: Model, index: u64) -> Option<view SampleFile> {
+    let first = sounds.SOUNDS.len()
+    if index >= first && index - first < m.builtin.own.files.len() { .Some(m.builtin.own.files[index - first]) } else { .None }
+}
+
+/// Whether the list has a sound of this number.
+pub fn Model.is_sound(m: Model, index: u64) -> bool { index < sounds.SOUNDS.len() + m.builtin.own.files.len() }
+
+/// What a sound is called in the list. The end of a file's name says nothing there.
+pub fn Model.sound_title(m: Model, index: u64) -> str {
+    let .Some(f) = m.sample_file(index) else { return if index < sounds.SOUNDS.len() { sounds.SOUNDS[index].name.clone() } else { "" } }
+    let end = std.text.rfind(f.name, ".") catch { std.NotFound => f.name.len() }
+    if end == 0 { f.name.clone() } else { f.name[0..end].clone() }
+}
+
+/// How many beats a loop takes, 0 where that is not known.
+pub fn Model.sound_beats(m: Model, index: u64) -> f64 {
+    if m.sample_file(index) is .Some(f) { return f.seconds * f.bpm / 60.0 }
+    if index < sounds.SOUNDS.len() && sounds.SOUNDS[index].timing is .Some(t) { t.beats.to_f64() } else { 0.0 }
+}
+
+/// What the player and a screen reader say about a file.
+pub fn Model.file_details(m: Model, index: u64) -> str {
+    let .Some(f) = m.sample_file(index) else { return "" }
+    let place = m.builtin.own.folders[f.folder].path
+    if f.seconds == 0.0 { return "in $place" }
+    "${clock_text(f.seconds, 1)}${if f.bpm > 0.0 { ", ${tempo_text(f.bpm)}" } else { "" }}, in $place"
+}
+
+/// What the host has to make of a file, as JSON.
+pub fn Model.file_request(m: Model, index: u64, place: bool) -> str {
+    let .Some(f) = m.sample_file(index) else { return "" }
+    // Without a tempo of its own it does not change with that of the song.
+    let bpm = if place || f.bpm == 0.0 { 0.0 } else { m.tempo_here().bpm }
+    std.json.encode(FileRequest { file: index - sounds.SOUNDS.len(), name: m.sound_title(index), bpm, place })
+}
+
+/// Takes what the host read in a file that is about to be heard. Returns the tempo to play it at, 0 for its own.
+pub fn Model.file_heard(mut m: Model, file: u64, bpm: f64, seconds: f64) -> f64 {
+    if file >= m.builtin.own.files.len() || !(seconds > 0.0 && seconds < 1000000.0) { return 0.0 }
+    let known = bpm >= 20.0 && bpm <= 400.0
+    m.builtin.own.files[file].bpm = if known { bpm } else { 0.0 }
+    m.builtin.own.files[file].seconds = seconds
+    m.stale = true
+    // What plays is made for the tempo that this returns, so it need not be made again.
+    if m.preview.sound == .Some(sounds.SOUNDS.len() + file) { m.builtin.heard = m.builtin_request(0) }
+    if known { m.tempo_here().bpm } else { 0.0 }
+}
+
+// Stars and the sounds used last
+
+// The name under which a sound is kept. No file can have a name with a colon in Windows.
+priv fn Model.sound_key(m: Model, index: u64) -> str {
+    let .Some(f) = m.sample_file(index) else { return if index < sounds.SOUNDS.len() { "built-in:${sounds.SOUNDS[index].id}" } else { "" } }
+    "${m.builtin.own.folders[f.folder].path}/${f.name}"
+}
+
+priv fn SampleFolders.is_marked(x: SampleFolders, key: str) -> bool {
+    x.stars.view_of().any({ k => k == key }) || x.recent.view_of().any({ k => k == key })
+}
+
+priv fn SampleFolders.place_of(x: SampleFolders, key: str) -> Option<u64> {
+    for i in 0..sounds.SOUNDS.len() { if key == "built-in:${sounds.SOUNDS[i].id}" { return .Some(i) } }
+    x.places.lookup_str(key)
+}
+
+/// Whether a sound has a star.
+pub fn Model.has_star(m: Model, index: u64) -> bool {
+    if m.builtin.own.stars.is_empty() { return false }
+    let key = m.sound_key(index)
+    m.builtin.own.stars.view_of().any({ k => k == key })
+}
+
+/// Gives a sound a star or takes it away.
+pub fn Model.star(mut m: Model, index: u64) {
+    let key = m.sound_key(index)
+    if key.is_empty() { return }
+    if m.has_star(index) { m.builtin.own.stars.retain { k => k != key } }
+    else {
+        if m.builtin.own.stars.len() >= MAX_STARS { m.notice = "There is no room for more stars."; return }
+        m.builtin.own.places.put(key.clone(), index)
+        m.builtin.own.stars.push(move key)
+    }
+    m.ask(STORE_MARKS, 0.0)
+    m.list_builtin()
+}
+
+/// Remembers that a sound came into the song.
+pub fn Model.sound_used(mut m: Model, index: u64) {
+    let key = m.sound_key(index)
+    if key.is_empty() { return }
+    m.builtin.own.places.put(key.clone(), index)
+    let recent: Vec<str> = [key.clone()]
+    for k in m.builtin.own.recent { if k != key && recent.len() < MAX_RECENT { recent.push(k.clone()) } }
+    m.builtin.own.recent = move recent
+    m.ask(STORE_MARKS, 0.0)
+    m.list_builtin()
+}
+
+/// The stars and the sounds used last as JSON, for the host to keep.
+pub fn Model.sample_marks(m: Model) -> str {
+    std.json.encode(SampleMarks { stars: m.builtin.own.stars.clone(), recent: m.builtin.own.recent.clone() })
+}
+
+/// Takes back what `sample_marks` gave. False, and no change, if it is damaged.
+pub fn Model.load_marks(mut m: Model, json: [u8]) -> bool {
+    if json.len() > MAX_NEWS { return false }
+    let marks = std.json.decode_bytes<SampleMarks>(json) catch { std.json.Bad { .. } => return false }
+    if marks.stars.len() > MAX_STARS || marks.recent.len() > MAX_RECENT { return false }
+    if marks.stars.view_of().any({ k => k.len() > MAX_KEY }) || marks.recent.view_of().any({ k => k.len() > MAX_KEY }) { return false }
+    m.builtin.own.stars = marks.stars.clone()
+    m.builtin.own.recent = marks.recent.clone()
+    m.list_builtin()
+    m.stale = true
+    true
+}
+
+// The folders
+
+/// Takes news of the folders as JSON. False, and no change, if it is damaged.
+pub fn Model.samples_news(mut m: Model, json: [u8]) -> bool {
+    if json.len() > MAX_NEWS { return false }
+    let news = std.json.decode_bytes<SampleNews>(json) catch { std.json.Bad { .. } => return false }
+    let (n, held) = (m.builtin.own.folders.len(), m.builtin.own.files.len())
+    if news.roots.len() > MAX_ROOTS || n + news.folders.len() > MAX_FOLDERS { return false }
+    let deep: Vec<u64> = []
+    for i in 0..news.folders.len() {
+        let f: view NewFolder = news.folders[i]
+        if f.at != n + i || f.name.len() > MAX_KEY { return false }
+        if f.parent is .Some(p) {
+            if p >= f.at { return false }
+            let (root, depth) = if p < n { (m.builtin.own.folders[p].root, m.builtin.own.folders[p].depth) } else { (news.folders[p - n].root, deep[p - n]) }
+            if root != f.root || depth >= 100 { return false }
+            deep.push(depth + 1)
+        } else { deep.push(0) }
+    }
+    let files = held
+    for f in news.files {
+        if f.first != files || f.folder >= n + news.folders.len() || f.names.view_of().any({ x => x.len() > MAX_KEY }) { return false }
+        files += f.names.len()
+        if files > MAX_FILES { return false }
+    }
+    // What was open stays open when a folder is read again.
+    let open: Vec<str> = []
+    let own = m.builtin.own.folders.len()
+    for i in 0..own {
+        let root = m.builtin.own.folders[i].root
+        let gone = news.again.view_of().any({ r => r == root }) || !news.roots.view_of().any({ r => r.id == root })
+        if !gone || m.builtin.own.folders[i].count == 0 { continue }
+        if m.builtin.own.folders[i].open { open.push(m.builtin.own.folders[i].path.clone()) }
+        m.builtin.own.folders[i].count = 0
+        for k in m.builtin.own.folders[i].files.clone() {
+            let key = m.sound_key(sounds.SOUNDS.len() + k)
+            if m.builtin.own.places.contains_str(key) { m.builtin.own.places.remove(key) }
+        }
+        m.builtin.own.folders[i].folders.clear()
+        m.builtin.own.folders[i].files.clear()
+    }
+    for f in news.folders { m.add_folder(f, open) }
+    for f in news.files { m.add_files(f) }
+    m.builtin.own.roots = news.roots.clone()
+    m.list_builtin()
+    m.stale = true
+    true
+}
+
+priv fn Model.add_folder(mut m: Model, f: NewFolder, open: [str]) {
+    let path = if f.parent is .Some(p) { "${m.builtin.own.folders[p].path}/${f.name}" } else { f.name.clone() }
+    let depth = if f.parent is .Some(p) { m.builtin.own.folders[p].depth + 1 } else { 0 }
+    let was = open.any({ x => x == path })
+    m.builtin.own.folders.push(SampleFolder { root: f.root, parent: f.parent, name: f.name.clone(), low: std.text.lower(path), path, depth, open: was })
+    if f.parent is .Some(p) { m.builtin.own.folders[p].folders.push(f.at) }
+}
+
+priv fn Model.add_files(mut m: Model, f: NewFiles) {
+    let marked = !m.builtin.own.stars.is_empty() || !m.builtin.own.recent.is_empty()
+    for name in f.names {
+        let at = m.builtin.own.files.len()
+        m.builtin.own.files.push(SampleFile { name: name.clone(), low: std.text.lower(name), folder: f.folder })
+        m.builtin.own.folders[f.folder].files.push(at)
+        if !marked { continue }
+        let index = sounds.SOUNDS.len() + at
+        let key = m.sound_key(index)
+        if m.builtin.own.is_marked(key) { m.builtin.own.places.put(move key, index) }
+    }
+    let up: Option<u64> = .Some(f.folder)
+    while up is .Some(at) {
+        m.builtin.own.folders[at].count += f.names.len()
+        up = m.builtin.own.folders[at].parent
+    }
+}
+
+// The list
+
+/// Adds the favourites and the sounds used last. A search finds them at their own places.
+pub fn Model.list_marked(m: Model, mut rows: Vec<BuiltinRow>) {
+    for part in 0..2u64 {
+        let found: Vec<u64> = []
+        for key in if part == STARS { m.builtin.own.stars } else { m.builtin.own.recent } {
+            if m.builtin.own.place_of(key) is .Some(i) { found.push(i) }
+        }
+        if found.is_empty() { continue }
+        rows.push(.Part { part })
+        if m.builtin.own.opened[part] { for index in found { rows.push(.Again { part, index }) } }
+    }
+}
+
+/// Adds the person's instruments and effects, then the folders. With `words` only what has them all is shown.
+pub fn Model.list_own(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
+    let mine: Vec<u32> = []
+    for s in m.own.book.sounds {
+        let text = std.text.lower("${s.name} my sounds")
+        if words.all({ w => text.contains(w) }) { mine.push(s.id) }
+    }
+    if !mine.is_empty() {
+        rows.push(.Part { part: MINE })
+        if m.builtin.own.opened[MINE] || !words.is_empty() { for id in mine { rows.push(.Own { id }) } }
+    }
+    let own: view SampleFolders = m.builtin.own
+    // The next one is at the end.
+    let next: Vec<u64> = []
+    for r in own.roots {
+        // The newest copy of a folder that was read again.
+        let top: Option<u64> = .None
+        for i in 0..own.folders.len() { if own.folders[i].root == r.id && own.folders[i].parent.is_none() { top = .Some(i) } }
+        if top is .Some(at) { next.push(at) }
+    }
+    next.reverse()
+    while !next.is_empty() {
+        let at = next[next.len() - 1]
+        next.truncate(next.len() - 1)
+        let f: view SampleFolder = own.folders[at]
+        let top = f.parent.is_none()
+        if f.count == 0 && !(top && words.is_empty()) { continue }
+        if words.is_empty() {
+            rows.push(.Folder { at })
+            if !f.open { continue }
+            for i in 0..f.folders.len() { next.push(f.folders[f.folders.len() - 1 - i]) }
+            // The files of a folder come before the folders in it, so that they stand below its name.
+            for k in f.files { rows.push(.Sound { index: sounds.SOUNDS.len() + k }) }
+            continue
+        }
+        // The words that the folder itself does not have.
+        let left = [w.clone() for w in words if !f.low.contains(w)]
+        let begun = false
+        for k in f.files {
+            let low: view str = own.files[k].low
+            if !left.is_empty() && !left.view_of().all({ w => low.contains(w) }) { continue }
+            if !begun { rows.push(.Folder { at }); begun = true }
+            rows.push(.Sound { index: sounds.SOUNDS.len() + k })
+        }
+        for i in 0..f.folders.len() { next.push(f.folders[f.folders.len() - 1 - i]) }
+    }
+}
+
+// Drawing
+
+priv fn star_icon(mut v: ui.View<Msg>, on: bool, ink: u32) {
+    v.canvas_static(if on { "full" } else { "empty" }, ui.Size { w: 20.0, h: FILE_H.to_f32() }, |mut c| {
+        // Five long and five short points around the middle, the first at the top.
+        let points: [(f32, f32); 11] = [
+            (10.0, 6.0), (11.6, 10.3), (16.2, 10.5), (12.6, 13.3), (13.8, 17.8), (10.0, 15.2),
+            (6.2, 17.8), (7.4, 13.3), (3.8, 10.5), (8.4, 10.3), (10.0, 6.0),
+        ]
+        for i in 1..points.len() {
+            let a = ui.canvas.Pt.new(points[i - 1].0, points[i - 1].1)
+            let b = ui.canvas.Pt.new(points[i].0, points[i].1)
+            if on { c.tri_solid(a, b, ui.canvas.Pt.new(10.0, 12.5), rgb(ink), 0) }
+            c.line(a, b, ui.canvas.StrokeStyle { width: 1.0, ink: rgb(ink) })
+        }
+    })
+}
+
+/// Draws the star at the left of a sound: one it has, or an empty one on the chosen sound.
+pub fn draw_star(mut v: ui.View<Msg>, m: Model, index: u64, chosen: bool) {
+    let on = m.has_star(index)
+    if !on && !chosen { return }
+    v.stack("star", ui.Box { w: px(24.0), h: px(FILE_H), pad: ui.Insets { left: 4.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("icon", ui.Box { w: px(20.0), h: px(FILE_H) }) { mut v =>
+            v.decorative()
+            star_icon(mut v, on, if chosen { WHITE } else { TEXT })
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", if on { "Take the star away" } else { "Give this sound a star" }, px(20.0), px(FILE_H), clear, Msg.Builtin { msg: .Folders { msg: .Star { index } } })
+    }
+}
+
+/// How far a sound stands to the right: a file under its folder.
+pub fn Model.sound_indent(m: Model, index: u64) -> f64 {
+    let .Some(f) = m.sample_file(index) else { return 0.0 }
+    if !m.filter.value.trim().is_empty() { return 0.0 }
+    10.0 * std.num.min(MAX_INDENT, m.builtin.own.folders[f.folder].depth + 1).to_f64()
+}
+
+/// Draws the heading of the favourites, of the sounds used last or of the person's instruments and effects.
+pub fn draw_own_part(mut v: ui.View<Msg>, m: Model, part: u64) {
+    let open = m.builtin.own.opened[part] || !m.filter.value.trim().is_empty()
+    v.stack_at("part", part, ui.Box { h: px(FILE_H) }) { mut v =>
+        draw_heading(mut v, HEADINGS[part], 0.0, FILES_W - 40.0, open, Msg.Builtin { msg: .Folders { msg: .Part { part } } })
+    }
+}
+
+/// Draws one of the person's instruments and effects.
+pub fn draw_own(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(i) = m.own.book.sounds.find_index({ s => s.id == id }) else { return }
+    let s: view OwnSound = m.own.book.sounds[i]
+    v.stack_at("own", id.to_u64(), ui.Box { h: px(FILE_H) }) { mut v =>
+        write(mut v, s.name, 30.0, 5.0, FILES_W - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        let clear = invisible(mut v)
+        v.button_box("press", s.name, .Fill, .Fill, clear, Msg.Builtin { msg: .Folders { msg: .Own { id } } })
+        v.describe(0, "Puts it on the track whose instrument or effects are open")
+        list_keys(mut v)
+    }
+}
+
+/// Draws a folder. Those that the person chose say what they wait for, and have a menu.
+pub fn draw_folder(mut v: ui.View<Msg>, m: Model, at: u64) {
+    let f: view SampleFolder = m.builtin.own.folders[at]
+    let searching = !m.filter.value.trim().is_empty()
+    let indent = if searching { 0.0 } else { 10.0 * std.num.min(MAX_INDENT, f.depth).to_f64() }
+    let root: Option<u64> = if f.parent.is_none() { m.builtin.own.roots.find_index({ r => r.id == f.root }) } else { .None }
+    let state = if root is .Some(i) { m.builtin.own.roots[i].state } else { 0 }
+    let waits = match state { 2 => "Allow", 3 => "Choose", 4 => "Not found", 5 => "Connect", _ => "" }
+    let wide = if waits.is_empty() { 0.0 } else { 58.0 }
+    let room = FILES_W - 40.0 - indent - if root.is_some() { 20.0 + wide } else { 0.0 }
+    v.stack_at("folder", at, ui.Box { h: px(FILE_H) }) { mut v =>
+        draw_heading(mut v, f.name, indent, room, f.open || searching, Msg.Builtin { msg: .Folders { msg: .Folder { at } } })
+        if root.is_none() { return }
+        let pad = ui.Insets { left: (FILES_W - 26.0 - wide).to_f32(), top: 1.0, right: 0.0, bottom: 0.0 }
+        v.row("tools", ui.Box { w: .Fill, h: px(FILE_H), pad }) { mut v =>
+            if !waits.is_empty() {
+                let label = match state { 2 => "Allow reading ${f.name}", 3 => "Choose ${f.name} again", 5 => "Connect to ${f.name}", _ => "Look for ${f.name} again" }
+                value_button(mut v, "again", label, waits, .Link, wide, 22.0, ui.Font.sized(11.0, 0), Msg.Builtin { msg: .Folders { msg: .Again { root: f.root } } })
+            }
+            value_button(mut v, "more", "Menu of ${f.name}", "…", .Link, 20.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .SampleFolder { root: f.root } })
+        }
+    }
+}
+
+/// Draws the menu of a chosen folder, beside its row.
+pub fn draw_folder_menu(mut v: ui.View<Msg>, m: Model, root: u32) {
+    let .Some(r) = m.builtin.own.roots.find_index({ r => r.id == root }) else { return }
+    let row: u64 = 0
+    for i in 0..m.builtin.rows.len() {
+        if m.builtin.rows[i] is .Folder { at } && m.builtin.own.folders[at].root == root && m.builtin.own.folders[at].parent.is_none() { row = i }
+    }
+    let y = RULER_Y + RULER_H + 34.0 + FILE_H * (std.u64.saturating_sub(row, m.builtin.top) + 1).to_f64()
+    panel(mut v, m, FILES_W - 24.0, y, 170.0, 2.0 * ITEM_H) { mut v =>
+        let again = match m.builtin.own.roots[r].state { 2 => "Allow reading it", 3 => "Choose it again…", 5 => "Connect to the companion", _ => "Look for new files" }
+        item(mut v, "again", again, 170.0, false, Msg.Builtin { msg: .Folders { msg: .Again { root } } })
+        item(mut v, "forget", "Remove from this list", 170.0, false, Msg.Builtin { msg: .Folders { msg: .Forget { root } } })
+    }
+}
+
+/// Draws the line below the list of sounds: how many there are, and the way to add a folder.
+pub fn draw_sound_total(mut v: ui.View<Msg>, m: Model) {
+    let count = sounds.SOUNDS.len()
+    let read = false
+    for f in m.builtin.own.folders { if f.parent.is_none() { count += f.count } }
+    for r in m.builtin.own.roots { if r.state == 1 { read = true } }
+    write(mut v, "$count sounds${if read { ", reading…" } else { "" }}", 10.0, 7.0, 106.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+    let pad = ui.Insets { left: (FILES_W - 92.0).to_f32(), top: 2.0, right: 0.0, bottom: 0.0 }
+    v.row("add", ui.Box { w: .Fill, h: px(24.0), pad }) { mut v =>
+        button(mut v, "folder", "Add a folder…", .Link, 88.0, 20.0, false, Msg.Builtin { msg: .Folders { msg: .Add } })
+    }
+}
+
+/// Takes news of the person's sample folders; see `SampleNews`.
+@export("app_samples")
+pub fn app_samples(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.samples_news(json)
+}
+
+/// Writes the stars and the sounds used last as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_samples_marks")
+pub fn app_samples_marks(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.sample_marks()
+    if out.len() >= json.len() { for i in 0..json.len() { out[i] = json.byte(i) } }
+    json.len().to_u32()
+}
+
+/// Takes back what `app_samples_marks` wrote.
+@export("app_samples_marks_load")
+pub fn app_samples_marks_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.load_marks(json)
+}
+
+/// Tells the tempo, or 0, and the length of a file that is about to be heard. Returns the tempo to play it at, 0 for its own.
+@export("app_samples_heard")
+pub fn app_samples_heard(handle: u64, file: u32, bpm: f64, seconds: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.file_heard(file.to_u64(), bpm, seconds)
+}
+
+/// The beat of the song at a time in seconds.
+@export("app_samples_beat")
+pub fn app_samples_beat(handle: u64, at: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if at >= 0.0 && at < 1000000.0 { session.seconds_to_beats(at, s.model.bpm()) } else { 0.0 }
+}
