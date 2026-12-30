@@ -6,8 +6,9 @@ pub const ITEM_H: f64 = 24.0
 /// Draws the open menu, if any.
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
+        .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 13.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 15.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -18,6 +19,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "export-midi", "Export MIDI", 170.0, false, Msg.ExportMidi { scope: .Song })
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+            item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
+            item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
             item(mut v, "preferences", "Preferences", 170.0, false, Msg.Preferences { page: .Audio })
             item(mut v, "guide", "Guide", 170.0, false, Msg.Guide)
@@ -36,18 +39,23 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Repeat => repeat_menu(mut v, m)
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
-        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, catalog.EFFECTS.len().to_f64() * ITEM_H) { mut v =>
+        .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, (catalog.EFFECTS.len() + if m.takes_plugins() { 1 } else { 0 }).to_f64() * ITEM_H) { mut v =>
+            if m.takes_plugins() { item(mut v, "plugin", "VST3 plugin…", 150.0, false, Msg.Plugin { msg: .Choose }) }
             draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
         }
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>
             draw_choices(mut v, m, index, |mut v, label, on, move msg| { item(mut v, "choice", label, 104.0, on, move msg) })
         }
+        .Plugins => draw_plugins(mut v, m)
         .Keys => keys_help(mut v, m)
         .Route { id } => route_menu(mut v, m, id)
         .Sends { id } => sends_menu(mut v, m, id)
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Invert => invert_panel(mut v, m)
+        .Idea { list } => draw_idea_list(mut v, m, list)
+        .EditSound { x, y } => sound_menu(mut v, m, x, y)
+        .Normalise => normalise_panel(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
         .Inputs => {
@@ -168,6 +176,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let count: f64 = if selected { 7.0 } else { 1.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
+    if !m.picked.is_empty() { count += 1.0 }
     if m.range.is_some() { count += 3.0 }
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
@@ -191,6 +200,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
+            if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }

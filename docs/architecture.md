@@ -26,7 +26,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
-| `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
+| `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
+| `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
 | `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `reaper/`, `tuning/`, `launch/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, REAPER files, tunings, clip launcher timing |
@@ -98,7 +99,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 5, and versions 1 to 4 still open. The number must rise with every new stored field, because
+- Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -219,8 +220,12 @@ app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was d
 app_import_cancel(h, id: u32) -> bool
 app_clip_source(h, clip: u32, mut out: [f64]) -> u32     6 words needed, 0 for a missing clip
 app_clip_replace(h, clip: u32, sample: u32, offset_s: f64, dur_s: f64) -> bool
+app_clip_trim(h, clip: u32, offset_s: f64, dur_s: f64) -> bool   narrows a clip to a part of its range, which keeps its place in the song
 app_job(h, progress: f64)                                 0 to 1, negative when idle
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
+app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
+app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
+app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
@@ -230,6 +235,13 @@ app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
+app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track, plugin, name, stamp, end, sound }, track by track in chain order
+app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
+app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
+app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
+app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
+app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
@@ -254,7 +266,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins,
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
@@ -263,7 +275,10 @@ seconds, `85` use the input at this place in the list, `86` beats of the next co
 delay from playing a sound to recording it. `2` also ends a recording.
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
+**100** trims the clip to the range of the prepared result.
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
+
+Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
@@ -351,6 +366,31 @@ the project. Only Apply imports the new audio using `app_import_begin` and `app_
 and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
 is longer, it clears space like `trim_end`. Other clips can still play the original recording.
 
+## Ideas
+
+`app/ideas.blood` is the panel for generated drums, chords, bass and melodies, `web/ideas.js` its host part. The settings belong to
+the window and are not saved. The app asks for an idea with one `seed`, which chooses the chords and the kick for all parts,
+and a `variation` for each part. `web/lab.js` makes every part in a worker of its own, and only those that changed.
+
+- Listening goes through `web/preview.js` under a negative id, as a sample with `loop`. While it plays, a new setting or tempo
+  makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
+- Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
+- `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
+
+### Edit audio
+
+`app/sound_edit.blood` holds the "Edit audio" menu of a clip and `web/edits-worker.js` its worker, which calls `edits.wasm`:
+
+```
+edits_render(kind: u32, target: f64, rate: f32, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32
+edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    first frame to keep and the one after the last
+```
+
+`edits_render` returns the channels it wrote, 0 if it refuses. An empty right channel means mono. Only the part that the
+clip plays is edited, and the new recording holds nothing else. Normalise has a panel. The others set `ToolPanel.at_once`:
+no panel, and the result applies itself. Remove silence makes no recording: the worker answers with a shorter range of the
+same one, and request 100 trims the clip to it.
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
@@ -364,6 +404,28 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
+
+## Plugins on tracks
+
+A VST3 effect is a device of kind `session.PLUGIN` in the chain of an ordinary track. The engine never sees it: the page
+processes the track ahead of playback with the [companion app](design/companion.md) and gives the engine the result as a sample.
+
+1. `web/plugin-tracks.js` compares `app_plugin_list` and `app_plugin_input` with what it has after every change. An engine
+   of its own plays what goes into each plugin: the track alone, or the result of the plugin before it as sample
+   `FIRST_RENDER` (2^30).
+2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
+   `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
+   and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
+3. After a change it starts again 10 ms after the playhead, writes over the same sample, and does the part before the
+   playhead last. Half a second after the last turn of a knob the plugin's settings go into the project.
+
+A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
+twice, at 23 MB a minute each at 48 kHz.
+
+`web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
+the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
+changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
+cleared when the browser runs out of space.
 
 ## MIDI files
 
@@ -386,6 +448,14 @@ Settings belong to the person and this browser, not to the project: they are not
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
 [companion app](design/companion.md) and its key. It connects only when the Plugins page is opened, because a browser may
 ask the user for permission then.
+
+### Tuner
+
+The project menu asks `web/tuner-panel.js` to open a browser dialog. Only the open dialog requests
+the microphone. Its source feeds the analyser in `web/tuner.js` on the existing audio context, with no
+connection to the speakers, recorder, sample store or offline mix. Closing the dialog stops its tracks,
+including any granted after closure. The instrument and A4 reference use the same browser settings
+store as the output device. Pitch readings never enter the project.
 
 ## Host glue
 

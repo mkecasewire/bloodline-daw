@@ -1,0 +1,55 @@
+/// The `edits_*` WebAssembly exports: one edit of a whole recording. An empty right channel means mono.
+namespace edits
+
+// What counts as silence at the ends: under -60 dBFS for 10 ms. 5 ms of it stay, so that no attack is cut.
+priv const QUIET_DBFS: f64 = -60.0
+priv const QUIET_S: f64 = 0.01
+priv const ROOM_S: f64 = 0.005
+
+/// Edits: 0 reverse, 1 peak to `target` dBFS, 2 loudness to `target` LUFS, 3 mono, 4 swap left and right, 5 remove offset.
+/// Fills `out_left`, as long as the input, and for a stereo result `out_right`. The channels written, 0 if refused.
+@export("edits_render")
+pub fn edits_render(kind: u32, target: f64, rate: f32, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32 {
+    let edit = match kind {
+        0 => Edit.Reverse
+        1 => Edit.Peak { dbfs: target }
+        2 => Edit.Loudness { lufs: target }
+        3 => Edit.Mono
+        4 => Edit.Swap
+        5 => Edit.RemoveOffset
+        _ => return 0
+    }
+    let a = recording(rate, left, right)
+    let plan = prepare(a, edit) catch {
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
+    }
+    if plan.stereo() {
+        if plan.render(0, mut out_left, mut out_right) && out_left.len() == plan.frames() { 2 } else { 0 }
+    } else {
+        if plan.render(0, mut out_left, mut out_right[0..0]) && out_left.len() == plan.frames() { 1 } else { 0 }
+    }
+}
+
+/// Writes the first frame to keep and the one after the last without the silence at the ends. 0 if all of it is silent.
+@export("edits_sound")
+pub fn edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 {
+    if out.len() != 2 { return 0 }
+    let a = recording(rate, left, right)
+    validate(a) catch {
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
+    }
+    let settings = Silence {
+        dbfs: QUIET_DBFS, minimum: (QUIET_S * rate.to_f64()).to_u64(), room: (ROOM_S * rate.to_f64()).to_u64()
+    }
+    let cuts = silence(a, settings) catch {
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
+    }
+    let .Some(keep) = cuts.keep else { return 0 }
+    out[0] = keep.start.to_f64()
+    out[1] = keep.end.to_f64()
+    2
+}
+
+priv fn recording(rate: f32, left: [f32], right: [f32]) -> Recording {
+    Recording { rate, left: [x for x in left], right: [x for x in right] }
+}

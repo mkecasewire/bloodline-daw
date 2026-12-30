@@ -323,8 +323,13 @@ export function shortcutCode(e) {
   if (mods === 0 && e.key === 'Enter') return e.target?.tagName === 'BUTTON' ? 0 : 13
   if (mods === 2 && e.key === 'F10') return 63245
   if (mods === 0 && e.key === 'ContextMenu') return 63285
+  if (mods === 0 && e.key === 'PageUp') return 63276
+  if (mods === 0 && e.key === 'PageDown') return 63277
+  if (mods === 0 && (e.key === '-' || e.key === '−')) return 45
   if (mods === 0 && PLAIN_LETTERS.has(letter)) return letter.codePointAt(0)
   if ((mods & ~2) === 0) {
+    if (e.key === '+') return 43
+    if (letter === 'z') return 122
     return PLAIN_KEYS.has(e.key) ? NAMED_KEYS[e.key] : 0
   }
   if ((mods === 1 && COMMAND_KEYS.has(letter)) || (mods === 3 && letter === 'z')) return letter.codePointAt(0)

@@ -46,10 +46,20 @@ These work after you click in the note grid. See [Writing notes](notes.md).
 | Shortcut | What happens |
 | --- | --- |
 | W or double-click the song map above the ruler | Fit the song in the window. |
+| Z | Fit the selected clips or time range in the window. With nothing selected, fit the loop. |
+| Shift+Z | Return to the zoom and position you had before pressing Z. |
+| `+` or `-` | Zoom in or out around the start marker, or around the playhead during playback. |
+| Page Up or Page Down | Move one screen earlier or later in the song. |
 | Wheel over the tracks | Scroll up or down through the tracks. |
+| Alt+wheel over the track headers | Make all tracks taller or shorter. |
 | Shift+wheel over the timeline | Scroll sideways. |
 | Ctrl+wheel over the timeline | Zoom around the pointer. |
 | Drag the numbered ruler | Drag sideways to scroll, down to zoom in or up to zoom out. |
+
+Open **Follow the playhead** to turn pages, keep the playhead in the centre or turn following
+off. Zooming or scrolling sideways pauses following until you start playback again.
+This browser remembers the zoom and scroll position when you reload the page. They stay out
+of the saved project.
 
 ## Work with controls
 

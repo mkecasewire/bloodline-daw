@@ -36,9 +36,21 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
-        if !m.mixer { draw_loudness(mut v, m) }
+        if !m.mixer { draw_loudness(mut v, m); draw_ideas(mut v, m) }
         draw_menu(mut v, m)
     }
+}
+
+priv fn view_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    v.key(.Char { ch: 'z' }, plain, Msg.View { action: .FitSelection })
+    v.key(.Char { ch: 'z' }, shift, Msg.View { action: .Back })
+    v.key(.Char { ch: '+' }, plain, Msg.View { action: .In })
+    v.key(.Char { ch: '+' }, shift, Msg.View { action: .In })
+    v.key(.Char { ch: '-' }, plain, Msg.View { action: .Out })
+    v.key(.PageUp, plain, Msg.View { action: .Previous })
+    v.key(.PageDown, plain, Msg.View { action: .Next })
 }
 
 priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
@@ -65,6 +77,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, m: Model) {
         }
         return
     }
+    if m.edit.is_none() { view_keys(mut v) }
     v.key(.Delete, ui.Mods {}, Msg.Delete)
     v.key(.Backspace, ui.Mods {}, Msg.Delete)
     v.key(.Char { ch: 'c' }, ctrl, Msg.Copy { cut: false })

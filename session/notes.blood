@@ -184,17 +184,16 @@ pub fn Session.placed_notes(s: Session, c: Clip) -> Vec<notes.Note> {
 
 // The plan's note table, track by track: placed, cut at the end of their clip, without muted ones and without the track
 // being recorded.
-priv fn note_rows(s: Session, armed: u32) -> Vec<Vec<[f64; 4]>> {
-    let p: view Project = s.p
+priv fn note_rows(lists: Vec<NoteList>, p: Project, armed: u32) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = [[] for _ in p.tracks]
     let bpm = p.bpm
-    let clips = [i for i in 0..p.clips.len() if p.clips[i].track != armed && is_notes(s, p.clips[i])]
+    let clips = [i for i in 0..p.clips.len() if p.clips[i].track != armed && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
     for i in clips {
         let c: view Clip = p.clips[i]
-        let .Some(k) = list_index(s.lists, c.sample) else { continue }
+        let .Some(k) = list_index(lists, c.sample) else { continue }
         let .Some(t) = track_index(p, c.track) else { continue }
-        let xs: view Vec<notes.Note> = s.lists[k].notes
+        let xs: view Vec<notes.Note> = lists[k].notes
         let (from, to) = window(xs, c)
         for n in xs[from..to] {
             if n.mute { continue }
