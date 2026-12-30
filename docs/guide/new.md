@@ -12,6 +12,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
 - **Open sheet music.** Bring in a score from MuseScore, Sibelius, Finale or Dorico as MusicXML: each part becomes a track that plays,
   with repeats and endings, loudness and pedal. [Import sheet music…](app) Read more in [Files and formats](files.md).
+- **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
+  larger with them; choose the size of the interface in the preferences instead. [Preferences: Appearance](app)
+  Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Turn any instrument into a sampled one.** A heavy synth, a plugin or a synth on your desk becomes recordings that play on every

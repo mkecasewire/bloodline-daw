@@ -433,7 +433,7 @@ Click the gear at the top right.
 | **Ctrl+L** | Loop the selection, or switch the loop on or off |
 | **Delete** | Delete the selection |
 | **W** / **Z** / **Shift+Z** | See the whole song / the selection / the view before |
-| **+** / **-** | Zoom in / out |
+| **+** / **-**, also with **Ctrl** | Zoom in / out |
 | **M** / **G** | Mixer / launcher |
 | **R** / **Shift+R** | Record panel / keep what you just played |
 | **A** / **L** | Automation of the track / level line of the clip |
