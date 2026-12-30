@@ -232,17 +232,6 @@ test "a vocoder keeps its settings and its voice in a saved file, and loses a de
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
 
-test "a distortion keeps its settings in a saved file" {
-    let s = rack()
-    let id = s.add_effect(1, catalog.DISTORTION, 99) ?? 0
-    assert s.set_device_param(id, 1, 11.0) && s.set_device_param(id, catalog.DIST_FEEDBACK, 35.0)
-    assert !s.set_device_param(id, catalog.DIST_PARAMS, 0.0)
-    let copy = Session.new()
-    copy.load(std.bytes.of_str(s.save()))?
-    assert copy.project() == s.project()
-    assert copy.device(id) is .Some(d) && d.kind == 34 && d.params.len() == 25 && d.params[1] == 11.0 && d.params[13] == 35.0
-}
-
 test "resonators keep their settings and their lanes in a saved file" {
     let s = rack()
     let id = s.add_effect(1, catalog.RESONATORS, 99) ?? 0
@@ -253,6 +242,17 @@ test "resonators keep their settings and their lanes in a saved file" {
     copy.load(std.bytes.of_str(s.save()))?
     assert copy.project() == s.project()
     assert copy.device(id) is .Some(d) && d.kind == 27 && d.params.len() == 32 && d.params[28] == 91.0 && d.params[1] == 0.0
+}
+
+test "a distortion keeps its settings in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.DISTORTION, 99) ?? 0
+    assert s.set_device_param(id, 1, 11.0) && s.set_device_param(id, catalog.DIST_FEEDBACK, 35.0)
+    assert !s.set_device_param(id, catalog.DIST_PARAMS, 0.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 34 && d.params.len() == 25 && d.params[1] == 11.0 && d.params[13] == 35.0
 }
 
 test "strings and granular sample slots, undo protection and save round trip" {
@@ -318,6 +318,21 @@ test "the winds and brass keep their settings in a saved song and while they are
     assert s.unfreeze([1]) && s.project() == before && plan_kinds(planned(s)) == [115.0]
 }
 
+test "a bass line and its overlapping notes are saved and opened as they were" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.ACID) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 112 && d.params.len() == 12 && d.samples.is_empty()
+    assert s.set_device_param(id, catalog.ACID_RESONANCE, 1.0) && s.set_device_param(id, catalog.ACID_ACCENT_OVER, 127.0)
+    assert s.device(id) is .Some(d) && d.params[7] == 126.0
+    let xs = [notes.Note { start: 0.0, length: 0.3125, pitch: 36, velocity: 1.0 }, notes.Note { start: 0.25, length: 0.125, pitch: 48, velocity: 0.7 }]
+    let clip = s.add_note_clip(1, "Line", 100.0, 4.0, xs) ?? 0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 112 && d.params[3] == 1.0
+    assert copy.clip_notes(clip) is .Some(back) && back.len() == 2 && (back[0].length - 0.3125).abs() < 0.0001 && back[1].start == 0.25
+}
+
 test "only the levels of a room can move, because its other settings make it anew" {
     let s = Session.new()
     let track = s.add_track("Source") ?? 0
@@ -326,6 +341,22 @@ test "only the levels of a room can move, because its other settings make it ane
         let moves = param == catalog.ROOM_DRY || param == catalog.ROOM_WET
         assert s.control_range(Control { track, target: id, param }).is_some() == moves
     }
+}
+
+test "a song with vowels opens as it was saved, with the automation" {
+    let s = fixture()
+    let id = s.add_effect(1, catalog.VOWEL, 0) ?? 0
+    assert s.device(id) is .Some(d) && d.params == [p.default for p in catalog.params(catalog.VOWEL)]
+    let patch = catalog.preset(catalog.VOWEL, 0) ?? catalog.Preset { name: "", values: [] }
+    for i in 0..patch.values.len() { assert s.set_device_param(id, i.to_u32(), patch.values[i]) }
+    let vowel = Control { track: 1, target: id, param: catalog.VOW_VOWEL }
+    assert s.add_point(vowel, 0.0, 0.0) && s.add_point(vowel, 4.0, 9.0)
+    let saved = s.save()
+    let t = Session.new()
+    t.load(std.bytes.of_str(saved)) catch { LoadError { .. } => { assert false; return } }
+    assert t.project() == s.project() && t.save() == saved
+    assert t.device(id) is .Some(d) && d.kind == 43 && d.params == patch.values
+    assert t.lane(vowel) is .Some(l) && l.value_at(2.0) == 2.0 && l.value_at(4.0) == 4.0
 }
 
 test "a drum bus and the automation of its boom come back with a saved file and leave with undo" {
