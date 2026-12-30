@@ -503,7 +503,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Esc", "Take back a drag, or close a menu"),
     ]
     let rows: Vec<(str, str)> = []
-    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() { rows.push((keys, c.name.clone())) } }
+    for c in commands(m) { let keys = m.keys_of(c); if !keys.is_empty() && !(c.reach is .Line) { rows.push((keys, c.name.clone())) } }
     let split = (rows.len() + 1) / 2
     let wide = std.f64.min(350.0, (m.w - 60.0) / 3.0)
     let height = 18.0 * std.num.max(split, mouse.len()).to_f64() + 80.0
