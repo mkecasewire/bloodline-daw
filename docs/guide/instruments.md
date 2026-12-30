@@ -51,6 +51,7 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
+- **Voices** sings, from a quiet choir to a talking robot. See below.
 
 ## Make a synth wide or let it move
 
@@ -68,6 +69,32 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Let voices sing
+
+Choose **Voices** in the list of kinds. It sings vowels, not words, and needs no recording.
+
+1. Start with a sound such as **Choir ah**, **Low men**, **One singer** or **Robot choir**.
+2. Set **Vowel** from **A** over **E**, **I** and **O** to **U**. Between two letters the mouth is in between.
+   Double-click the value to type a letter.
+3. **Deep to high** makes the throat shorter: 0 is a deep bass, 1 a man, 2 a woman and 3 a child. The notes stay the same.
+4. **Singers** puts up to eight on every note. Under **More**, **Detune**, **Timing spread** and **Timbre spread** set how much they
+   differ, and **Width** how far apart they stand. A new number of singers is heard from the next note on.
+5. **Natural to robotic** takes away vibrato, drift and late starts and makes the voice buzz.
+
+**Breath** goes from a clear voice to a whisper. Each singer’s **Vibrato** begins after **Vibrato delay**. **Soft to sharp start** below
+zero begins with breath a little under the note, and above zero with a hard front.
+With **One voice** on and **Glide** above zero, notes that overlap slide from one to the next.
+
+There are four ways to move the vowel:
+
+- Draw it: right-click **Vowel** and choose **Show automation lane**.
+- With your touch: **Velocity to vowel** says how many letters a hard note goes further. At 4, a soft note sings A and the hardest U.
+- With the modulation wheel: **Wheel to vowel** does the same. The wheel then adds less vibrato.
+- In time with the song: choose the length of a step under **Vowel steps**, then the **Number of steps** and the vowel of each. The
+  steps begin again with every note. Try **Marching vowels** and **Talking machine**.
+
+**Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
 
 ## Play a recording
 

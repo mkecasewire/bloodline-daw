@@ -310,6 +310,7 @@ without new project fields or a new plan version.
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
 | 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
+| 113 | Voices | Vowel, deep to high, singers, natural to robotic, breath, brightness, vibrato, attack, release, level, detune, timing, timbre, width, vibrato rate and delay, drift, start, one voice, glide, decay, sustain, velocity, velocity and wheel to vowel, vowel slide, steps, number of steps, eight vowels |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -329,6 +330,14 @@ catches a new one as soon as there is sound.
 
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
+
+`synth/voices.blood` is the choir (113). A singer is a pulse of the vocal cords with rounded corners, a shelf and breath, through
+five trapezoidal resonances, four singers at once in SIMD. The first three formants are the averages of Peterson and Barney
+(1952) for men, women and children; settings in between go in octaves. They and the pitch are worked out every eight frames, and
+the lowest formant never lies below the note. Chance depends on the key and the singer only, so a song sounds the same live,
+exported and frozen. The steps of the vowel begin with each note and count in the tempo of the song. All singers of a note are
+one voice for `shed`. The setting for the wheel takes as much from its vibrato as it moves the vowel.
+The unit `vowel` shows 0 to 4 as A, E, I, O and U.
 
 The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot

@@ -32,6 +32,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a studio tape, a cassette, a record, an old radio or a cheap
   sampler, with drifting pitch, hiss, hum and crackle. Its **Stop** slows a track to a halt like a record. Click **FX** on a
   track, then **+ Add**. Read more in [Mixing](mixing.md).
+- **Let a choir or a robot sing.** The new instrument **Voices** sings vowels, with up to eight singers on every note. Move the vowel with
+  your touch, the modulation wheel or in time with the song. Select a track, then choose **Voices** in the list of kinds.
+  [Instrument of the track](app) Read more in [Choose an instrument](instruments.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

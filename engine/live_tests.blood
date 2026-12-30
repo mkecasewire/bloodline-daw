@@ -144,6 +144,12 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
         words[at + 4] = 0.0
         words[at + 5] = 15.0
         words[at + 9] = 0.0
+    } else if kind == catalog.CHOIR {
+        // One singer who keeps still, and as little above the note as there can be.
+        for (index, value) in [
+            (catalog.VOICES_VOWEL, 4.0f64), (catalog.VOICES_SINGERS, 1.0), (catalog.VOICES_BREATH, 0.0), (catalog.VOICES_BRIGHTNESS, 0.0)
+            (catalog.VOICES_VIBRATO, 0.0), (catalog.VOICES_DRIFT, 0.0)
+        ] { words[at + index.to_u64()] = value }
     }
 }
 
