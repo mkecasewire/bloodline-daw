@@ -12,6 +12,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | pointer events carry Shift, Ctrl, Alt and Cmd | they change what a click or drag does |
 | `host.js` | a list of app shortcuts (`shortcutCode`) is sent to the app and kept from the browser; all other keys stay with the browser | the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | Enter in a text field reaches the app | it finishes a rename |
+| `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
 | `host.js` | field and focus colors, square corners | they were made for dark themes |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | the tabular mono face is semibold | the position display |
