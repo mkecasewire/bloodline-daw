@@ -125,7 +125,10 @@ async function playback(page) {
   await button(page, 'Play (Space)')
   await page.run('window.beforeReload = true')
   await page.send('Page.reload')
-  await until(page, 'a new document after reload', () => page.run('!window.beforeReload'))
+  // The old page can go away while it is being asked.
+  await until(page, 'a new document after reload', () => page.run('!window.beforeReload').catch((error) => {
+    if (!/navigated or closed/.test(error.message)) throw error
+  }))
   await fourTracks(page)
 }
 
