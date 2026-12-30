@@ -11,7 +11,7 @@ test "the first sample after a count lands on the promised frame at both rates" 
         assert bl_sample_begin(h, 1, 1, 3)
         assert bl_sample_write(h, 1, 0, 0, [0.75, 0.5, 0.25])
         assert bl_latency(h) == 0
-        assert bl_count_in(h, 0.25, 4).to_u64() == wait
+        assert bl_count_in(h, 0.25, 4.0).to_u64() == wait
         assert bl_playing(h)
         let left = Vec.filled(wait + 3, 0.0f32)
         let right = Vec.filled(wait + 3, 0.0f32)
@@ -40,7 +40,7 @@ test "without a count-in the song begins at the next frame and nothing clicks" {
     let e = open()
     let words = plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 8000.0)])
     assert e.begin_sample(7, 1, 8000) && e.write_sample(7, 0, 0, Vec.filled<f32>(8000, 0.5)) && e.set_plan(words) == PLAN_OK
-    assert e.count_in(0.0, 0) == 1
+    assert e.count_in(0.0, 0.0) == 1
     let (l, _) = render(mut e, 256, 64)
     assert l[0] == 0.0 && e.is_playing() && e.position() == 255.0 / RATE
     let song = open()
@@ -55,16 +55,16 @@ test "a rejected count leaves playback alone and a stop cancels a count" {
     assert e.set_plan(words) == PLAN_OK
     assert e.play(1.5)
     for time in [std.f64.NAN, std.f64.INFINITY, -0.1, MAX_SECONDS + 1.0] {
-        assert e.count_in(time, 1) == 0
+        assert e.count_in(time, 1.0) == 0
     }
-    assert e.count_in(0.0, std.u32.MAX) == 0
+    assert e.count_in(0.0, std.u32.MAX.to_f64()) == 0
     assert e.position() == 1.5 && e.is_playing()
-    assert e.count_in(0.0, 1) == 4000
+    assert e.count_in(0.0, 1.0) == 4000
     let (click, _) = render(mut e, 64, 64)
     assert !silent(click) && e.position() == 0.0
     e.stop()
     let (after, _) = render(mut e, 5000, 512)
     assert silent(after) && !e.is_playing() && e.position() == 0.0
-    assert bl_count_in(0, 0.0, 1) == 0
+    assert bl_count_in(0, 0.0, 1.0) == 0
     assert bl_latency(std.u64.MAX) == 0
 }

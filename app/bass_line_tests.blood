@@ -1,0 +1,160 @@
+/// The steps of the Bass line: from notes and back, and its panel.
+namespace app
+
+priv fn bass_note(start: f64, length: f64, pitch: i32, velocity: f64) -> notes.Note { notes.Note { start, length, pitch, velocity: velocity / 127.0 } }
+
+priv fn read_steps(xs: [notes.Note]) -> Vec<BassStep> {
+    let steps = bass_steps(xs, 0.0, 4.0)
+    assert steps.is_some()
+    steps ?? []
+}
+
+priv fn clip_steps(r: Rig, id: u32) -> Vec<BassStep> { if r.m.song.clip_notes(id) is .Some(xs) { read_steps(xs) } else { [] } }
+
+// The pitches of the steps, with "a" for an accent, "s" for a slide and "-" for a rest.
+priv fn bass_line_text(steps: [BassStep]) -> str {
+    let out: Vec<str> = []
+    for s in steps { out.push(if s.on { "${s.pitch}${if is_accent(s, 105.0) { "a" } else { "" }}${if s.slide { "s" } else { "" }}" } else { "-" }) }
+    std.text.join(out, " ")
+}
+
+test "notes become steps with accents, slides and held notes" {
+    let xs = [
+        bass_note(0.0, 0.125, 36, 100.0), bass_note(0.25, 0.3, 48, 127.0), bass_note(0.5, 0.25, 36, 100.0), bass_note(1.0, 0.75, 43, 106.0)
+        bass_note(1.75, 0.1, 43, 105.0), bass_note(3.75, 3.0, 40, 20.0),
+    ]
+    assert bass_line_text(read_steps(xs)) == "36 48as 36 - 43as 43as 43a 43 - - - - - - - 40"
+}
+
+test "steps that nobody changed give the same notes back" {
+    let xs = [bass_note(0.0, 0.2, 36, 90.0), bass_note(0.25, 0.4, 48, 127.0), bass_note(0.5, 0.25, 36, 100.0), bass_note(1.0, 0.8, 43, 30.0), bass_note(3.0, 1.0, 41, 100.0)]
+    assert with_bass_steps(xs, 0.0, 4.0, read_steps(xs)) == xs
+}
+
+test "random steps survive the way through notes, and any change of them does too" (seed: u64) {
+    for k in 0..60u32 {
+        let n = seed.to_u32() * 1000 + k
+        let steps = random_bass(16, (n % 12).to_i32(), session.SONG_SCALES[(k % 12).to_u64()], n, 105.0)
+        for turn in 0..12u32 {
+            let xs = with_bass_steps([], 0.0, 4.0, steps)
+            // The session would cut nothing off.
+            assert notes.remove_overlaps(xs)? == xs
+            assert bass_line_text(read_steps(xs)) == bass_line_text(steps)
+            let at = (k + turn * 5).to_u64() % 16
+            let msg: BassMsg = match (k + turn) % 5 { 0 => .Tone { step: at, tone: 7 }, 1 => .Octave { step: at, octave: 2 }, 2 => .Accent { step: at }, 3 => .Slide { step: at }, _ => .Rest { step: at } }
+            let _ = change_bass_step(mut steps, msg, 105.0)
+        }
+    }
+}
+
+test "each change does to one step what it says" {
+    let steps = read_steps([bass_note(0.0, 0.125, 36, 100.0), bass_note(0.25, 0.125, 48, 100.0), bass_note(0.75, 0.125, 39, 100.0)])
+    for (msg, want) in [
+        (BassMsg.Slide { step: 0 }, "36s 48 - 39"), (.Accent { step: 1 }, "36s 48a - 39"), (.Slide { step: 1 }, "36s 48as 48a 39"), (.Accent { step: 2 }, "36s 48s 48 39")
+        (.Rest { step: 1 }, "36 - 48 39"), (.Tone { step: 1, tone: 2 }, "36 38 48 39"), (.Octave { step: 3, octave: 3 }, "36 38 48 51"), (.Rest { step: 4 }, "36 38 48 51 51"),
+    ] {
+        assert change_bass_step(mut steps, msg, 105.0)
+        assert bass_line_text(steps[0..5]).starts_with(want)
+        assert bass_line_text(read_steps(with_bass_steps([], 0.0, 4.0, steps))) == bass_line_text(steps)
+    }
+    // Nothing follows the last step, and a rest has no accent.
+    assert !change_bass_step(mut steps, .Slide { step: 15 }, 105.0) && !change_bass_step(mut steps, .Accent { step: 9 }, 105.0)
+    assert !change_bass_step(mut steps, .Rest { step: 16 }, 105.0)
+}
+
+test "notes that steps cannot say are refused" {
+    let good = bass_note(0.0, 0.125, 36, 100.0)
+    assert bass_steps([good], 0.0, 4.0).is_some() && bass_steps([good], 0.0, 2.0) is .Some(half) && half.len() == 8
+    for other in [
+        bass_note(0.3, 0.1, 40, 100.0), bass_note(0.0, 0.1, 40, 100.0), notes.Note { mute: true, ..bass_note(0.25, 0.1, 40, 100.0) }
+        notes.Note { chance: 0.5, ..bass_note(0.25, 0.1, 40, 100.0) }, notes.Note { range: 0.1, ..bass_note(0.25, 0.1, 40, 100.0) }, notes.Note { group: 1, ..bass_note(0.25, 0.1, 40, 100.0) }
+    ] { assert bass_steps([good, other], 0.0, 4.0).is_none() }
+    // The lower note goes on after the higher one.
+    assert bass_steps([bass_note(0.0, 2.0, 36, 100.0), bass_note(0.5, 0.25, 48, 100.0)], 0.0, 4.0).is_none()
+    for dur in [0.1f64, 3.9, 4.25, 8.0, 100_000.0] { assert bass_steps([good], 0.0, dur).is_none() }
+}
+
+test "notes outside the window of a clip stay" {
+    let xs = [bass_note(0.0, 0.3, 30, 100.0), bass_note(1.0, 0.125, 36, 100.0), bass_note(5.0, 1.0, 50, 64.0)]
+    let steps = bass_steps(xs, 1.0, 4.0) ?? []
+    assert change_bass_step(mut steps, .Rest { step: 0 }, 105.0)
+    assert with_bass_steps(xs, 1.0, 4.0, steps) == [xs[0], xs[2]]
+}
+
+test "a new pattern is in the key and never twice the same" {
+    let scale = notes.Scale.Phrygian.intervals()
+    for seed in 1..200u32 {
+        let steps = random_bass(16, 9, .Phrygian, seed, 105.0)
+        assert steps[0].on && steps[0].pitch == 33 && steps != random_bass(16, 9, .Phrygian, seed + 1, 105.0)
+        for s in steps { assert !s.on || (scale.contains((s.pitch + 3) % 12) && s.pitch >= 21 && s.pitch < 60) }
+    }
+}
+
+test "the panel throws a pattern into a new clip, changes it step by step and undoes each step" {
+    let r = instrument_rig(catalog.ACID)
+    let .Some(d) = r.m.dock else { assert false; return }
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 4, scale: 5 }))
+    r.press_button("Steps")
+    assert r.controls("Note of step 1").is_empty()
+    // The song has a clip at the beginning.
+    r.m.marker = 64.0
+    r.m.picked = []
+    let before = r.m.song.save()
+    r.press_button("Another pattern")
+    let first = r.m.song.save()
+    let .Some(clip) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    assert clip.track == d.track && clip.start == 64.0 && clip.dur == 4.0 && first != before
+    let id = clip.id
+    let shown = clip_steps(r, id)
+    assert shown[0].pitch == 40
+    r.press_button("Another pattern")
+    assert r.m.song.save() != first
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == first
+    // A press on each kind of button, and undo.
+    r.press_button("Rest of step 1")
+    assert !clip_steps(r, id)[0].on && r.controls("Accent of step 1").is_empty()
+    r.press_button("Note of step 1")
+    r.press_button("F#")
+    assert clip_steps(r, id)[0].on && clip_steps(r, id)[0].pitch % 12 == 6
+    r.press_button("Octave of step 1")
+    r.press_button("3")
+    assert clip_steps(r, id)[0].pitch == 54
+    let was = clip_steps(r, id)[0]
+    r.press_button("Accent of step 1")
+    assert is_accent(clip_steps(r, id)[0], 105.0) != is_accent(was, 105.0)
+    r.press_button("Slide of step 1")
+    assert clip_steps(r, id)[0].slide != was.slide
+    assert r.controls("Slide of step 16").is_empty()
+    for _ in 0..5 { r.key(CTRL, 122.0) }
+    assert r.m.song.save() == first
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a clip that does not fit into steps stays as it is" {
+    let r = instrument_rig(catalog.ACID)
+    let .Some(d) = r.m.dock else { assert false; return }
+    for (at, dur, xs) in [(64.0f64, 8.0f64, [bass_note(0.0, 0.25, 36, 100.0)]), (80.0, 4.0, [bass_note(0.1, 0.25, 36, 100.0)])] {
+        let .Some(id) = r.m.song.add_note_clip(d.track, "Long", at, dur, xs) else { assert false; return }
+        r.m.picked = [id]
+        r.press_button("Steps")
+        let before = r.m.song.save()
+        r.press_button("Another pattern")
+        assert r.m.song.save() == before && r.m.notice == NOT_STEPS && r.controls("Note of step 1").is_empty()
+    }
+}
+
+test "the search throws a pattern on the chosen track, and says what is missing on another one" {
+    let r = instrument_rig(catalog.ACID)
+    r.m.dock = .None
+    r.m.marker = 64.0
+    r.m.picked = []
+    let clips = r.m.song.project().clips.len()
+    let _ = on(mut r.m, .Bass { msg: .Another }, ui.Cmds.new())
+    assert r.m.song.project().clips.len() == clips + 1
+    r.m.picked = []
+    r.m.track = .Some(id_of(r, "B"))
+    let _ = on(mut r.m, .Bass { msg: .Another }, ui.Cmds.new())
+    assert r.m.song.project().clips.len() == clips + 1 && r.m.notice.contains("Bass line")
+}

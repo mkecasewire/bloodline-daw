@@ -181,7 +181,7 @@ priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
     r.filter = filter_for(r.speed)
     if tone == 0 { return }
     let octaves = v.now(catalog.SAMPLER_CUTOFF) + r.sweep.level * v.now(catalog.SAMPLER_FILTER_AMOUNT)
-        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
+        + (n.place + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY) + n.brighter(v)
     let hz = audio.fast_exp2(octaves.to_f32())
     // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
     let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())
