@@ -19,6 +19,12 @@ pub enum Area {
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
+    /// An effect's name in the list.
+    Device { id: u32 }
+    /// A device's setting; `strip` when the pointer is on its slider and not on its name or value.
+    Setting { id: u32, index: u32, strip: bool }
+    /// The equaliser's drawing.
+    Curve
 }
 
 /// A value set by a slider.
@@ -48,6 +54,9 @@ pub enum Grab {
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
+    Device { id: u32 }
+    Setting { id: u32, index: u32, strip: bool }
+    Band { id: u32, band: u64 }
 }
 
 @derive(Copy, Eq)
@@ -95,10 +104,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page } }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
+pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -158,6 +167,11 @@ pub enum Msg {
     DeleteTrack { id: u32 }
     Colour { id: u32, colour: u32 }
     ToggleMute { id: u32 }
+    /// Opens or closes the effects of a track, or of the main track for 0.
+    ShowEffects { track: u32 }
+    CloseEffects
+    ShowClip
+    Device { msg: DeviceMsg }
     ToggleSolo { id: u32 }
     ClearSolo
     Nudge { knob: Knob, up: bool }
@@ -238,6 +252,8 @@ pub struct Model {
     pub levels: Vec<Level>
     pub drag: Option<Drag>
     pub hover: Grab
+    /// The effects panel, when it is open.
+    pub dock: Option<Dock> = .None
     pub menu: Menu
     pub edit: Option<Edit>
     pub host: Host
@@ -280,6 +296,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.track = .None
     m.on_track = false
     m.drag = .None
+    m.dock = .None
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0
@@ -293,6 +310,7 @@ pub fn Model.reset_view(mut m: Model) {
 
 /// Drops selected clips and tracks that are gone, and the time range once there are selected clips.
 pub fn Model.prune(mut m: Model) {
+    m.check_dock()
     let old = std.mem.replace(mut m.picked, [])
     m.picked = [id for id in old if m.song.clip(id).is_some()]
     if m.range is .Some(r) {
