@@ -233,7 +233,7 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
             m.launch.focus = true
             if m.cursor_place() is .Some(p) {
                 let made = m.song.add_cell_clip(p.row, p.track, p.track, m.marker).is_some()
-                m.notice = if made { "Copied to the song at the start marker. Press G to see it." } else { "There is no room for it in the song." }
+                m.notice = if made { "Copied to the song at the start marker. Press ${m.key_or("G", "Launch")} to see it." } else { "There is no room for it in the song." }
             }
         }
     }
@@ -494,8 +494,10 @@ pub fn hold_pointer(mut v: ui.View<Msg>, m: Model) {
     let none = ui.Box { w: px(0.0), h: px(0.0) }
     if m.launch.open && d.grab is .Header { .. } {
         v.col("timeline", none) { mut v =>
-            v.stack("lanes-box", none) { _ => }
-            v.on_input(|move e| { pointer(m, e, .Lanes) })
+            v.stack("lanes-box", none) { mut v =>
+                v.stack("ground", none) { _ => }
+                v.on_input(|move e| { pointer(m, e, .Lanes) })
+            }
         }
     }
     if !m.launch.open && d.grab is .Cell { .. } {
@@ -608,7 +610,7 @@ priv fn Model.clips_to_launcher(mut m: Model) {
         return
     }
     m.song.commit()
-    m.notice = if made == 1 { "Copied to $last of the launcher. Press G to open it." } else { "Copied $made clips to the launcher. Press G to open it." }
+    m.notice = if made == 1 { "Copied to $last of the launcher. Press ${m.key_or("G", "Launch")} to open it." } else { "Copied $made clips to the launcher. Press ${m.key_or("G", "Launch")} to open it." }
 }
 
 /// Whether a cell uses a recording.

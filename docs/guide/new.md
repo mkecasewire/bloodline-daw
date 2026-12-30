@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
+  clips, Alt to trim and fade them, and press N in the note editor to write notes. You can also change every shortcut.
+  [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,

@@ -207,11 +207,13 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
         n.roll.top = top
     }
     if msg is .Mark { x, free } { if n.cell { n.marker = n.roll.marked(x, free) } else { m.mark(n.roll.marked(x, free)) } }
+    let tell = msg is .Place | .Pick { .. } | .Louder { .. } | .Nudge { .. } | .Shift { .. } | .Stretch { .. } | .Delete | .Duplicate | .SelectAll | .Paste
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
     m.hear_written = n.roll.hear
+    if tell { m.say(n.roll.spoken_notes()) }
     m.keep_notes(mut n)
     m.notes = .Some(move n)
     out

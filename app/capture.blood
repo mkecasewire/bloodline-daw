@@ -47,7 +47,7 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
 priv fn Model.begin_capture(mut m: Model) {
     let p = m.song.project()
     if m.taking() { m.notice = stop_first("capture a performance"); return }
-    if p.loop_on { m.notice = "Turn off the loop (Ctrl+L) to capture a performance."; return }
+    if p.loop_on { m.notice = "Turn off the loop to capture a performance."; return }
     if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
     m.capture = Capture { on: true, bpm: p.bpm.start() }
 }
@@ -151,7 +151,7 @@ priv fn Model.add_performance(mut m: Model) {
     m.on_track = false
     let how = if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }
     m.picked = move made
-    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press G to see it." } else { "" }}"
+    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press ${m.key_or("G", "Launch")} to see it." } else { "" }}"
 }
 
 /// The Capture button, in the corner of the grid.

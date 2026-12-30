@@ -721,6 +721,11 @@ app_sounds_hear(h, mut out: [f64]) -> u32        plan of the sound to listen to,
 app_sounds_heard(h)                              that sound has ended
 app_sounds_same(h, id: u32, known: u32) -> bool  the own recording `id` is the same as `known`, which takes its place
 app_sound_place(h, id: u32, pairs: [u32]) -> bool    puts the sound of effect 175 on its track; pairs of a recording's id there and in the song
+app_spoken(h, mut out: [u8]) -> u32              what a screen reader should say now, once; bytes needed
+app_shortcuts(h, mut out: [u8]) -> u32           the shortcuts in force, a line each: what is held (1 Ctrl, 2 Shift, 4 Alt), the key code, and where it works; bytes needed
+app_key_changes(h, mut out: [u8]) -> u32         the shortcuts a person changed, as text for the host to keep after request 230; bytes needed
+app_set_key_changes(h, text: [u8]) -> bool       takes that text back; lines it cannot use are left out
+app_press_keys(h, text: [u8]) -> bool            whether the preferences wait for new keys, and hands them over, such as "Ctrl+Shift+K"
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track: kind, number of settings and settings of each; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
@@ -879,9 +884,24 @@ with the tracks, clips and audio files. The search hands the message to `on`, so
 
 - **A new command needs one line there.** `needs` names what it works on, so that the search can say what is missing. `lanes`
   closes the mixer and the launcher first, and `track` brings the chosen track into view.
-- `keys` is the shortcut as people read it. The keys themselves are still bound in `shortcuts` and let through by `shortcutCode` in the
-  host. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
+- `keys` is the shortcut as people read it, and `also` a second one. Nothing else binds keys for the whole app: `bind_keys` in
+  `app/shortcuts.blood` reads them, with those a person chose in their place, and the host asks for the list with
+  `app_shortcuts`. The help panel, menus and tips write the keys in force; use `key_or` for that. `reach` says whether a
+  shortcut also works while typing. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
 - What was used last comes first. That order belongs to the window and is not saved.
+
+## Keyboard and screen readers
+
+`app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.
+
+- Blood puts an invisible button on the page for each control. `name_clips` adds one for every clip in view, at most 200,
+  whose name says what and where it is. Tab stops only at the selected one, and the arrow keys go to the others.
+- Use `describe_slider` for anything with a value and `letter_button` where the text is a single letter. Its value starts
+  with U+0001, which the host turns into the role.
+- `Model.say` announces a change. Nothing is said while the song plays, unless the person switched that on. A notice in the
+  status bar is announced by itself.
+- Set `m.access.focus` to move the focus after a change. A control must keep its id while it has the focus.
+- `e2e/tests/keyboard.spec.mjs` makes, exports and walks through a song without a pointer.
 
 ## The clip launcher
 

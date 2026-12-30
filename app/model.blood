@@ -187,6 +187,19 @@ pub enum Msg {
     Rename
     Context { area: Area, x: f64, y: f64 }
     MenuKey
+    /// A key of the table was pressed. `at` is its place in `Shortcuts.bound`.
+    Shortcut { at: u64 }
+    Shortcuts { msg: ShortcutMsg }
+    /// A press of a clip's element.
+    PickClip { id: u32 }
+    /// The arrow keys, through tracks and clips.
+    Walk { direction: ui.KeyIn, add: bool }
+    /// Moves an edge of the selected clips, or changes a fade, by a grid step. `right` is the end.
+    TrimStep { right: bool, later: bool }
+    FadeStep { right: bool, longer: bool }
+    StepMarker { later: bool, select: bool }
+    MarkerEnd
+    MarkerToSelection
     Duplicate
     Ripple { edit: session.Ripple }
     OpenRepeat
@@ -523,6 +536,8 @@ pub struct Model {
     pub live_play: LivePlay = LivePlay {}
     pub moves: Moves = Moves {}
     pub find: Finder = Finder {}
+    pub access: Access = Access {}
+    pub shortcuts: Shortcuts = Shortcuts {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -530,13 +545,15 @@ pub struct Model {
 
 /// An empty project on a surface of this size.
 pub fn Model.new(w: f64, h: f64) -> Model {
-    Model {
+    let m = Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), autos: Autos.new(), wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
+    m.bind_keys()
+    m
 }
 
 /// Queues a request to the host; the numbers are in docs/architecture.md.
