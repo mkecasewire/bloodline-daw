@@ -44,6 +44,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let _ = m.filter.apply_change(change)
             m.files_of = .None
             m.files_top = 0
+            m.list_builtin()
         }
         .TypeCode { change } => {
             let _ = m.prefs.code.apply_change(change)
@@ -56,10 +57,17 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .Builtin { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_builtin(asked, mut cmds)
+        }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
         .Listen { action } => listen_action(mut m, action)
+        .Web { action } => web_action(mut m, move action)
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
@@ -70,6 +78,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.notice = ""
             // The grid gets its keys back from a menu or a name.
             m.launch.focus = m.launch.open && m.drag.is_none()
+            if m.menu is .Sampled { m.sampled.loading = .None }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
             else if m.menu is .Export && m.export_ui.is_running() { () }
@@ -133,12 +142,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_hearing(mut m)
     check_idea(mut m)
     m.check_capture()
+    check_builtin(mut m)
     m.hush_finish()
     m.check_tracks()
     m.list_files()
     m.list_grid()
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
     m.sync_notes()
+    m.tell_left_behind()
     m.sync_autos()
     m.focus_notes(mut cmds)
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
@@ -189,7 +200,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
-        .Undo => { let _ = m.song.undo() }
+        .Undo => { m.settle_moves(); let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
@@ -222,10 +233,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
         .ToggleAutos => m.toggle_autos()
+        .ToggleWrite => m.toggle_write()
+        .ToggleCarry => { let on = !m.song.carries(); m.song.set_carries(on) }
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
+        .ChooseTake { clip, take } => { let _ = m.song.choose_take(clip, take) }
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Ripple { edit } => ripple_time(mut m, edit)
         .Repeat { how } => apply_repeat(mut m, how)
@@ -297,6 +311,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Sampled { msg: action } => sampled_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
@@ -308,6 +323,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Live { msg: asked } => m.on_live(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
+        .CheckMix { action } => check_mix(mut m, action)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -318,6 +334,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(BUILD_LIVE_SET, 0.0)
         }
         .Tuner => m.ask(OPEN_TUNER, 0.0)
+        .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm(id)
         .Record => m.record()
         .CloseRecorder => m.rec.open = false
