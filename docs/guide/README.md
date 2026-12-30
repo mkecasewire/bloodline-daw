@@ -11,6 +11,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Balance the tracks | [Mixing](mixing.md) |
 | Make a WAV | [Export](export.md) |
 | Keep a song safe | [Saving and backups](storage.md) |
+| Swap tracks with a friend | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 

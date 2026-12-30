@@ -84,6 +84,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    m.check_tracks()
     m.list_files()
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -235,6 +236,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .Tracks { msg: asked } => m.on_tracks(asked)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
