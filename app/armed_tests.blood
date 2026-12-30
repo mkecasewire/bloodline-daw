@@ -118,7 +118,7 @@ test "sixteen armed tracks show page by page, and the mixer arms too" {
     r.m.w = 1440.0
     r.m.mixer = true
     r.redraw()
-    let (x, y, w, h) = r.controls("R")[1]
-    r.click(0, x + w / 2.0, y + h / 2.0)
+    let name = if r.m.song.track(ids[1]) is .Some(t) { t.name.clone() } else { "" }
+    r.click_on(0, "Arm $name for recording")
     assert !r.m.is_armed(ids[1])
 }

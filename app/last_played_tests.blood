@@ -1,0 +1,145 @@
+namespace app;
+
+// Key down and up as events, for keys of 0.4 seconds at these seconds.
+priv fn keys_at(times: [f64], pitch: i32) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for t in times { for x in [1.0f64, t, pitch.to_f64(), 0.8, 0.0, t + 0.4, pitch.to_f64(), 0.0] { out.push(x) } }
+    out
+}
+
+// An instrument track on which something was played, with nothing armed.
+priv fn played_rig(bpm: f64) -> (Rig, u32) {
+    let (r, id) = keyed(bpm)
+    r.m.disarm()
+    r.m.last.some = true
+    r.m.effects.clear()
+    (r, id)
+}
+
+priv fn forgot(r: Rig) -> bool { r.m.effects.view_of().any({ e => e == (215, 1.0) }) }
+
+test "the button asks for the notes, and is grey with a reason when there are none" {
+    let (r, _) = played_rig(120.0)
+    r.m.on_keep(.Ask)
+    assert r.m.effects == [(215, 0.0)]
+    r.m.show_recorder()
+    r.redraw()
+    r.click_on(0, "Keep what I just played")
+    assert r.m.effects.len() == 2
+    r.m.last.some = false
+    r.m.on_keep(.Ask)
+    assert r.m.effects.len() == 2 && r.m.notice.starts_with("There is nothing to keep yet")
+}
+
+test "with the song stopped the notes begin at the start marker, in one undo step" {
+    let (r, id) = played_rig(120.0)
+    r.m.marker = 6.0
+    let before = r.m.song.save()
+    // The host counts from the first key; the wheel moved before it.
+    let events = keys_at([0.0f64, 1.0], 60)
+    for x in [2.0f64, -1.0, 0.5, 0.0] { events.push(x) }
+    assert r.m.keep_played(id, false, 0.0, 0.0, 0.0, events)
+    assert sheet(r, id) == "6+6 0:0.8:60 2:0.8:60" && forgot(r) && r.m.rec.keys.is_none() && !r.m.taking()
+    assert r.m.notice.starts_with("What you played is on")
+    r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "while the song runs the notes land where they were heard" {
+    let (r, id) = played_rig(120.0)
+    // From beat 2 on: beats 11.9, early for the bar at 12, and 13.
+    assert r.m.keep_played(id, true, 2.0, 0.0, 120.0, keys_at([4.95f64, 5.5], 60))
+    assert sheet(r, id) == "12+4 0:0.7:60 1:0.8:60"
+    // Heard at 120 beats a minute, kept at 60.
+    let (s, on) = played_rig(60.0)
+    assert s.m.keep_played(on, true, 4.0, 0.0, 120.0, keys_at([0.5f64, 1.5], 62))
+    assert sheet(s, on) == "4+4 1:0.8:62 3:0.8:62"
+}
+
+test "four rounds of a loop become four takes, and the last one plays" {
+    let (r, id) = played_rig(120.0)
+    // Rounds of two seconds from beat 4 to 8; the first two are silent. The loop has moved since.
+    assert r.m.song.set_loop(8.0, 16.0) && r.m.song.set_loop_on(true)
+    assert r.m.keep_played(id, true, 4.0, 8.0, 120.0, keys_at([4.5f64, 6.5, 8.5, 11.0], 60))
+    assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.start == 4.0 && c.end(r.m.bpm()) == 8.0 && c.takes is .Some(t) && t.count == 4 && t.take == 3
+    assert r.m.song.clip_notes(r.m.picked[0]) is .Some(xs) && [x.start for x in xs] == [1.0, 5.0, 9.0, 14.0] && r.m.rec.round.is_none()
+}
+
+test "a taken place is asked about, and the clip before stays whole" {
+    let (r, id) = played_rig(120.0)
+    assert r.m.song.add_note_clip(id, "Old", 4.0, 5.0, []).is_some()
+    let before = r.m.song.save()
+    // Beat 7, inside it.
+    let events = keys_at([1.5f64], 60)
+    assert r.m.keep_played(id, true, 4.0, 0.0, 120.0, events) && r.m.menu is .KeepPlayed && r.m.song.save() == before && !forgot(r)
+    r.redraw()
+    r.click_on(0, "Not now")
+    assert r.m.menu is .None && r.m.song.save() == before && !forgot(r)
+    assert r.m.keep_played(id, true, 4.0, 0.0, 120.0, events)
+    r.redraw()
+    r.click_on(0, "Replace")
+    assert r.m.menu is .None && r.m.song.save() != before && forgot(r)
+    r.m.song.undo()
+    // Beat 10: the bar begins at 8, but the old clip lasts until 9.
+    assert r.m.keep_played(id, true, 4.0, 0.0, 120.0, keys_at([3.0f64], 60)) && r.m.menu is .None
+    assert sheet(r, id) == "4+5 9+3 1:0.8:60"
+}
+
+test "a track that is gone or frozen, another track, and numbers that make no sense" {
+    let (r, id) = played_rig(120.0)
+    let events = keys_at([0.0f64], 60)
+    let other = r.m.song.add_track("Second") ?? 0
+    assert r.m.keep_played(other, false, 0.0, 0.0, 0.0, events) && sheet(r, other) == "0+4 0:0.8:60" && sheet(r, id) == ""
+    assert r.m.song.delete_track(other)
+    r.m.effects.clear()
+    let before = r.m.song.save()
+    assert r.m.keep_played(other, false, 0.0, 0.0, 0.0, events) && r.m.song.save() == before && !forgot(r)
+    assert r.m.notice.contains("is gone")
+    assert !r.m.keep_played(id, false, 0.0, 0.0, 0.0, []) && !r.m.keep_played(id, false, 0.0, 0.0, 0.0, [1.0, std.f64.NAN, 60.0, 1.0])
+    assert !r.m.keep_played(id, true, 4.0, 4.0, 120.0, events) && !r.m.keep_played(id, true, -1.0, 0.0, 120.0, events) && !r.m.keep_played(id, true, 0.0, 0.0, 0.0, events)
+    assert !app_keep_played(0, id, false, 0.0, 0.0, 0.0, events) && !app_last_played(0, true)
+}
+
+test "a song without clips is offered the tempo of the playing" {
+    let steady: Vec<f64> = []
+    // Quarters at 96, a little loose.
+    let loose = [0.0f64, 0.012, -0.01, 0.008, -0.006, 0.011]
+    for i in 0..24u64 {
+        steady.push(std.f64.max(0.0, i.to_f64() * 0.625 + loose[i % 6]))
+    }
+    let (r, id) = played_rig(120.0)
+    let before = r.m.song.save()
+    assert r.m.keep_played(id, false, 0.0, 0.0, 0.0, keys_at(steady, 60))
+    assert r.m.last.tempo is .Some(t) && (t - 96.0).abs() <= 1.0
+    assert r.m.menu is .KeepPlayed && r.m.song.save() == before
+    r.redraw()
+    r.click_on(0, "Use ${short_number(r.m.last.tempo ?? 0.0, 0)}")
+    assert (r.m.bpm().start() - 96.0).abs() <= 1.0 && r.m.song.project().clips.len() == 1 && forgot(r)
+    r.m.song.undo()
+    assert r.m.song.save() == before
+    assert r.m.keep_played(id, false, 0.0, 0.0, 0.0, keys_at(steady, 60))
+    r.m.on_keep(.SongTempo)
+    assert r.m.bpm().start() == 120.0 && r.m.song.project().clips.len() == 1
+    // Now that there is a clip, nothing is offered.
+    r.m.marker = 200.0
+    assert r.m.keep_played(id, false, 0.0, 0.0, 0.0, keys_at(steady, 60)) && r.m.menu is .None && r.m.song.project().clips.len() == 2
+}
+
+test "playing without a clear beat offers no tempo" {
+    assert suggested_tempo(keys_at([0.0f64, 0.31, 1.7, 2.0, 3.9, 4.33, 6.1, 7.7, 8.0, 10.9], 60), 120.0).is_none()
+    // Too little, and the tempo that the song has already.
+    assert suggested_tempo(keys_at([0.0f64, 0.6, 1.2], 60), 120.0).is_none()
+    assert suggested_tempo(keys_at([i.to_f64() * 0.5 for i in 0..24u64], 60), 120.0).is_none()
+}
+
+test "another song forgets what was played, and nothing is kept during a take" {
+    let (r, id) = played_rig(120.0)
+    r.m.reset_view()
+    assert r.m.effects.view_of().any({ e => e == (215, 2.0) }) && !r.m.last.some
+    let (s, on) = keyed(120.0)
+    s.m.last.some = true
+    s.m.record()
+    assert s.m.taking() && !s.m.keep_played(on, false, 0.0, 0.0, 0.0, keys_at([0.0f64], 60))
+    s.m.on_keep(.Ask)
+    assert s.m.notice.starts_with("Stop recording") && id != 0
+}

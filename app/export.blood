@@ -453,7 +453,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let dur = std.f64.max(0.0, end_s - start_s)
     let (est_bytes, exact) = m.export_expected_bytes()
     // Tracks on their own have a row of choices in place of the format and the normalising.
-    let h = 330.0 + 34.0 + if is_loop { 32.0 } else { 0.0 } - if e.stems { 34.0 } else { 0.0 }
+    let silent = m.silence_note()
+    let h = 330.0 + 34.0 + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } - if e.stems { 34.0 } else { 0.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
@@ -470,6 +471,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 v.text("title", "Export audio", title_style)
                 v.text_box("span", "${clock_text(start_s, 1)} \u{2013} ${clock_text(end_s, 1)} (${clock_text(dur, 1)})", px(220.0), px(16.0), mono_right)
             }
+
+            if !silent.is_empty() { v.text_box("silent", silent, .Fill, px(16.0), err_style) }
 
             // The mix or its tracks
             v.row("what", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>

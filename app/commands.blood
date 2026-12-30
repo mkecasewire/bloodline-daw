@@ -5,8 +5,11 @@ namespace app
 pub struct Command {
     pub name: str
     pub msg: Msg
-    /// The shortcut as the help writes it. `shortcuts` in view.blood listens for it.
+    /// The shortcut as people read it, unless they chose another one. `parse_keys` in shortcuts.blood reads it.
     pub keys: str = ""
+    /// A second one, such as Backspace beside Delete.
+    pub also: str = ""
+    pub reach: Reach = .Song
     pub needs: Need = .Nothing
     /// Its result shows only in the arrangement, so the mixer and the launcher close.
     pub lanes: bool = false
@@ -14,9 +17,13 @@ pub struct Command {
     pub track: bool = false
 }
 
+/// Where a shortcut works: not while typing, also in the text fields of the app, or also in the panels that the page itself shows.
+@derive(Copy, Eq)
+pub enum Reach { Song, Fields, Page }
+
 /// What a command works on. Without it, the search says what to do first.
 @derive(Copy, Eq)
-pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, AutoRange, AutoLane }
+pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes, Time, Track, Plain, Group, NoteTrack, Frozen, Sender, Launcher, Clips, Fits, Effect, Device, AutoRange, AutoLane }
 
 /// What the search finds.
 @derive(Eq)
@@ -64,15 +71,24 @@ pub fn commands(m: Model) -> Vec<Command> {
 
 priv fn song_commands() -> Vec<Command> {
     let all: Vec<Command> = [
+        Command { name: "Find a command, track, clip or audio file", keys: "Ctrl+K", msg: .Find { msg: .Toggle }, reach: .Fields },
         Command { name: "Play or stop", keys: "Space", msg: .PlayStop },
         Command { name: "Continue from where playback stopped", keys: "Shift+Space", msg: .Continue },
         Command { name: "Stop and return to the start marker", msg: .Stop },
         Command { name: "Move the start marker to the beginning", keys: "Home", msg: .MarkerHome },
-        Command { name: "Record or stop recording", msg: .Record },
+        Command { name: "Move the start marker to the end", keys: "End", msg: .MarkerEnd, lanes: true },
+        Command { name: "Move the start marker to the selection", keys: "Shift+Home", msg: .MarkerToSelection, lanes: true },
+        Command { name: "Move the start marker a step earlier", keys: ",", msg: .StepMarker { later: false, select: false }, lanes: true },
+        Command { name: "Move the start marker a step later", keys: ".", msg: .StepMarker { later: true, select: false }, lanes: true },
+        Command { name: "Select time from the start marker on", keys: "Shift+.", msg: .StepMarker { later: true, select: true }, lanes: true },
+        Command { name: "Select less time", keys: "Shift+,", msg: .StepMarker { later: false, select: true }, lanes: true },
+        Command { name: "Record or stop recording", keys: "R", msg: .Record },
+        Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
-        Command { name: "Redo", keys: "Ctrl+Shift+Z", msg: .Redo },
+        Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },
         Command { name: "Loop on or off", msg: .ToggleLoop },
         Command { name: "Metronome on or off", msg: .ToggleMetronome },
+        Command { name: "Metronome sound and level…", msg: .Click { msg: .Open } },
         Command { name: "Type the tempo", msg: .Edit { what: .Tempo } },
         Command { name: "Change the tempo from the start marker on", msg: .Time { msg: .Tempo } },
         Command { name: "Tempo and time signature changes…", msg: .Time { msg: .Open }, lanes: true },
@@ -89,13 +105,14 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Import REAPER project…", msg: .Reaper { msg: .Choose } },
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
-        Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile },
+        Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile, reach: .Page },
         Command { name: "Earlier versions…", msg: .Version { action: .Open } },
-        Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile },
+        Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile, reach: .Page },
         Command { name: "Export song or tracks as WAV…", msg: .Export },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
@@ -113,6 +130,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
         Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
         Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
+        Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
         Command { name: "Launcher: Edit notes of the cell", msg: .Launcher { act: .Do { action: .Details } }, needs: .Launcher },
         Command { name: "Launcher: Copy to the song", msg: .Launcher { act: .ToSong }, needs: .Launcher },
@@ -131,8 +150,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Notes", msg: .Notepad { msg: .Toggle }, lanes: true },
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
+        Command { name: "Video", msg: .Video },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
+        Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "Preferences: Controllers", msg: .Preferences { page: .Controllers } },
@@ -143,7 +164,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Show the whole song", keys: "W", msg: .FitSong, lanes: true },
         Command { name: "Zoom to the selection", keys: "Z", msg: .View { action: .FitSelection }, lanes: true },
         Command { name: "Zoom back", keys: "Shift+Z", msg: .View { action: .Back }, lanes: true },
-        Command { name: "Zoom in", keys: "+", msg: .View { action: .In }, lanes: true },
+        Command { name: "Zoom in", keys: "+", also: "Shift++", msg: .View { action: .In }, lanes: true },
         Command { name: "Zoom out", keys: "-", msg: .View { action: .Out }, lanes: true },
         Command { name: "Scroll to earlier in the song", keys: "Page Up", msg: .View { action: .Previous }, lanes: true },
         Command { name: "Scroll to later in the song", keys: "Page Down", msg: .View { action: .Next }, lanes: true },
@@ -157,6 +178,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Snap to the grid on or off", msg: .ToggleSnap },
         Command { name: "Level line over selected clips on or off", msg: .ToggleLevelLines, lanes: true },
         Command { name: "Built-in sounds", msg: .Builtin { msg: .Show { on: true } } },
+        Command { name: "Add a folder of sounds…", msg: .Builtin { msg: .Folders { msg: .Add } } },
         Command { name: "Project audio", msg: .Builtin { msg: .Show { on: false } } },
         Command { name: "Key of the built-in loops…", msg: .Open { menu: .BuiltinKey } },
         Command { name: "Play or stop the selected audio file", msg: .TogglePreview },
@@ -168,6 +190,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Change notes…", msg: .Roll { msg: .Open { menu: .Change } }, needs: .Notes, lanes: true },
         Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
         Command { name: "Show velocity under the notes", msg: .Roll { msg: .Lane { lane: .Velocity } }, needs: .Notes, lanes: true },
+        Command { name: "Show how often notes play under the notes", msg: .Roll { msg: .Lane { lane: .Chance } }, needs: .Notes, lanes: true },
+        Command { name: "Show the range of the velocities under the notes", msg: .Roll { msg: .Lane { lane: .Range } }, needs: .Notes, lanes: true },
+        Command { name: "Play only one of the selected notes, or all again", msg: .Roll { msg: .Group }, needs: .Notes, lanes: true },
+        Command { name: "New throw for notes that play by chance", msg: .NewThrow },
         Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
         Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys that are used, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
@@ -187,29 +213,46 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Copy", keys: "Ctrl+C", msg: .Copy { cut: false }, lanes: true },
         Command { name: "Paste", keys: "Ctrl+V", msg: .Paste, lanes: true },
         Command { name: "Duplicate the selection", keys: "Ctrl+D", msg: .Duplicate, needs: .Chosen, lanes: true },
-        Command { name: "Delete the selection", keys: "Delete", msg: .Delete, needs: .Chosen, lanes: true },
+        Command { name: "Delete the selection", keys: "Delete", also: "Backspace", msg: .Delete, needs: .Chosen, lanes: true },
         Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Selected, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
         Command { name: "Show or hide takes", msg: .Takes { msg: .Show { track: 0 } }, lanes: true },
         Command { name: "Keep only what plays of the takes", msg: .Takes { msg: .Keep }, needs: .Clips, lanes: true },
         Command { name: "Line up", msg: .Align { action: .Start }, needs: .Clips, lanes: true },
-        Command { name: "Rename clip", keys: "F2", msg: .Rename, needs: .Clip, lanes: true },
+        Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
-        Command { name: "Move clips earlier", keys: "Left", msg: .MoveSelection { direction: .Left, fine: false }, lanes: true },
-        Command { name: "Move clips later", keys: "Right", msg: .MoveSelection { direction: .Right, fine: false }, lanes: true },
-        Command { name: "Move clips a little earlier", keys: "Shift+Left", msg: .MoveSelection { direction: .Left, fine: true }, lanes: true },
-        Command { name: "Move clips a little later", keys: "Shift+Right", msg: .MoveSelection { direction: .Right, fine: true }, lanes: true },
-        Command { name: "Move clips to the track above", keys: "Up", msg: .MoveSelection { direction: .Up, fine: false }, lanes: true },
-        Command { name: "Move clips to the track below", keys: "Down", msg: .MoveSelection { direction: .Down, fine: false }, lanes: true },
+        Command { name: "Go to the previous clip", keys: "Left", msg: .Walk { direction: .Left, add: false }, lanes: true },
+        Command { name: "Go to the next clip", keys: "Right", msg: .Walk { direction: .Right, add: false }, lanes: true },
+        Command { name: "Go to the clip or track above", keys: "Up", msg: .Walk { direction: .Up, add: false }, lanes: true },
+        Command { name: "Go to the clip or track below", keys: "Down", msg: .Walk { direction: .Down, add: false }, lanes: true },
+        Command { name: "Select the previous clip too", keys: "Shift+Left", msg: .Walk { direction: .Left, add: true }, lanes: true },
+        Command { name: "Select the next clip too", keys: "Shift+Right", msg: .Walk { direction: .Right, add: true }, lanes: true },
+        Command { name: "Select above too", keys: "Shift+Up", msg: .Walk { direction: .Up, add: true }, lanes: true },
+        Command { name: "Select below too", keys: "Shift+Down", msg: .Walk { direction: .Down, add: true }, lanes: true },
+        Command { name: "Move clips earlier", keys: "Ctrl+Left", msg: .MoveSelection { direction: .Left, fine: false }, lanes: true },
+        Command { name: "Move clips later", keys: "Ctrl+Right", msg: .MoveSelection { direction: .Right, fine: false }, lanes: true },
+        Command { name: "Move clips a little earlier", keys: "Ctrl+Shift+Left", msg: .MoveSelection { direction: .Left, fine: true }, lanes: true },
+        Command { name: "Move clips a little later", keys: "Ctrl+Shift+Right", msg: .MoveSelection { direction: .Right, fine: true }, lanes: true },
+        Command { name: "Move clips or the track up", keys: "Ctrl+Up", msg: .MoveSelection { direction: .Up, fine: false }, lanes: true },
+        Command { name: "Move clips or the track down", keys: "Ctrl+Down", msg: .MoveSelection { direction: .Down, fine: false }, lanes: true },
+        Command { name: "Trim the end earlier", keys: "Alt+Left", msg: .TrimStep { right: true, later: false }, needs: .Clips, lanes: true },
+        Command { name: "Trim the end later", keys: "Alt+Right", msg: .TrimStep { right: true, later: true }, needs: .Clips, lanes: true },
+        Command { name: "Trim the start earlier", keys: "Alt+Shift+Left", msg: .TrimStep { right: false, later: false }, needs: .Clips, lanes: true },
+        Command { name: "Trim the start later", keys: "Alt+Shift+Right", msg: .TrimStep { right: false, later: true }, needs: .Clips, lanes: true },
+        Command { name: "Longer fade out", keys: "Alt+Up", msg: .FadeStep { right: true, longer: true }, needs: .Clips, lanes: true },
+        Command { name: "Shorter fade out", keys: "Alt+Down", msg: .FadeStep { right: true, longer: false }, needs: .Clips, lanes: true },
+        Command { name: "Longer fade in", keys: "Alt+Shift+Up", msg: .FadeStep { right: false, longer: true }, needs: .Clips, lanes: true },
+        Command { name: "Shorter fade in", keys: "Alt+Shift+Down", msg: .FadeStep { right: false, longer: false }, needs: .Clips, lanes: true },
         Command { name: "Slide the sound inside clips earlier", msg: .SlipSelection { later: false }, needs: .Clips, lanes: true },
         Command { name: "Slide the sound inside clips later", msg: .SlipSelection { later: true }, needs: .Clips, lanes: true },
         Command { name: "Show the selected clip below the tracks", msg: .ShowClip, lanes: true },
-        Command { name: "Open the right-click menu", keys: "Shift+F10", msg: .MenuKey, lanes: true },
+        Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
         Command { name: "Remove bends and modulation", msg: .DropWheels, needs: .Wheels, lanes: true },
@@ -235,6 +278,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
         Command { name: "Tempo and pitch…", msg: .OpenTempoPitch { fit: false }, needs: .Audio, lanes: true },
         Command { name: "Fit to the song", msg: .OpenTempoPitch { fit: true }, needs: .Fits, lanes: true },
+        Command { name: "Colour of the clips…", msg: .Open { menu: .ClipColour { x: 400.0, y: 200.0 } }, needs: .Clips, lanes: true },
         Command { name: "Copy to launcher", msg: .Launcher { act: .CopyClips }, needs: .Clips },
         Command { name: "Insert silence here", msg: .Ripple { edit: .Insert }, needs: .Time, lanes: true },
         Command { name: "Remove this time", msg: .Ripple { edit: .Remove }, needs: .Time, lanes: true },
@@ -263,7 +307,14 @@ priv fn track_commands(m: Model) -> Vec<Command> {
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
+        Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Cut effects", msg: .Chain { msg: .Copy { cut: true } }, needs: .Effect },
+        Command { name: "Copy effects", msg: .Chain { msg: .Copy { cut: false } }, needs: .Effect },
+        Command { name: "Paste effects", msg: .Chain { msg: .Paste } },
+        Command { name: "Duplicate effects", msg: .Chain { msg: .Duplicate }, needs: .Effect },
+        Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
+        Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Add effect: VST3 plugin…", msg: .Find { msg: .AddPlugin }, needs: .Track, track: true },
     ]
@@ -276,14 +327,15 @@ priv fn track_commands(m: Model) -> Vec<Command> {
     for kind in catalog.INSTRUMENTS {
         all.push(Command { name: "Use instrument: ${catalog.kind_name(kind) ?? ""}", msg: .Find { msg: .UseInstrument { kind } }, needs: .Plain, track: true })
     }
+    all.push(Command { name: "Use instrument: Hardware synth", msg: .Find { msg: .UseInstrument { kind: catalog.HARDWARE } }, needs: .Plain, track: true })
     for colour in 0..12 {
         all.push(Command { name: "Track colour ${colour + 1}", msg: .Colour { id, colour: colour.to_u32() }, needs: .Track, track: true })
     }
     all
 }
 
-// What must be done before a command can run, empty when nothing is missing.
-priv fn missing(m: Model, needs: Need) -> str {
+/// What must be done before a command can run, empty when nothing is missing.
+pub fn missing(m: Model, needs: Need) -> str {
     let id = chosen_track(m) ?? 0
     let kind = if m.song.track(id) is .Some(t) { Option<u32>.Some(t.kind) } else { Option<u32>.None }
     let some = m.range.is_some() || !m.picked.is_empty()
@@ -304,11 +356,13 @@ priv fn missing(m: Model, needs: Need) -> str {
         .NoteTrack => (clips.any({ c => c.track == id && m.song.clip_notes(c.id).is_some() }), "Select a track with note clips first.")
         .Frozen => (!m.song.frozen_tracks(id).is_empty(), "Freeze the track first.")
         .Launcher => (m.launch.open, "Open the clip launcher first.")
+        .Effect => (!m.chosen_effects().is_empty(), "Open the effects of a track and select one first.")
+        .Device => (m.dock is .Some(d) && d.device != 0, "Open an effect or an instrument first.")
         .AutoRange => (m.range_part(), "Hold Shift and drag in an automation lane first to select time.")
         .AutoLane => (m.range_lane().is_some(), "Click in an automation lane first.")
         .Clips => (!m.picked.is_empty(), "Select clips first.")
         .Fits => (tempo_commands(m) == 2, "Select one audio clip whose tempo is known first.")
-        .Sender => (kind.is_some() && kind != .Some(session.RETURN) && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN }), "Select a track first, and add a return.")
+        .Sender => (kind.is_some() && m.song.project().tracks.view_of().any({ t => t.kind == session.RETURN && t.id != id }), "Select a track first, and add a return.")
     }
     if met { "" } else { why }
 }
@@ -421,8 +475,8 @@ priv fn Model.show_lanes(mut m: Model) {
     if m.launch.open { m.show_launcher(false) }
 }
 
-// Brings a track's row and strip into view.
-priv fn Model.show_track(mut m: Model, id: u32) {
+/// Brings a track's row and strip into view.
+pub fn Model.show_track(mut m: Model, id: u32) {
     if m.song.project().tracks.find_index({ t => t.id == id }) is .Some(row) {
         let y = m.row_y(row)
         if y < 0.0 { m.top += y }
@@ -462,7 +516,8 @@ priv fn findable(m: Model) -> Vec<Found> {
     let all: Vec<Found> = []
     for c in commands(m) {
         let why = missing(m, c.needs)
-        let side = if !c.keys.is_empty() { c.keys.clone() } else if c.track && why.is_empty() { target_name(m) } else { "" }
+        let keys = m.keys_of(c)
+        let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
         all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why })
     }
     for t in p.tracks {

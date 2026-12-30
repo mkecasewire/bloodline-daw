@@ -104,7 +104,8 @@ stored lengths stay unchanged, so lowering the tempo restores the original resul
 **Shortcuts.** Chromium keeps new tab, new window, close, reopen tab and next/previous tab for itself
 ([version 120 source](https://chromium.googlesource.com/chromium/src/+/refs/tags/120.0.6099.109/chrome/browser/ui/browser_command_controller.cc)).
 In a normal tab we therefore cannot use Ctrl+T, Ctrl+N, Ctrl+W, their Shift versions, or Ctrl+Tab. Add track becomes **Alt+T**, plus a
-visible button. Ctrl+1 to Ctrl+9 are not on that list, but Firefox and Safari still need testing. An installed app window
+visible button. Ctrl+1 to Ctrl+9 are not on that list, but Firefox and Safari still need testing, so the page
+that changes shortcuts refuses them too. An installed app window
 [reserves none](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/browser/ui/browser_command_controller.cc).
 Shortcuts must not fire in text fields, and Tab must keep moving keyboard focus.
 

@@ -1,0 +1,326 @@
+/// Use without a pointer or a screen: clips as elements, sliders with values, steps of the arrow keys, and what is announced.
+namespace app;
+
+/// What a screen reader is told next. Notices of the status bar are read out too.
+pub struct Access {
+    priv said: str = ""
+    /// The notice read out last, so that it is read once.
+    priv notice: str = ""
+    /// Also announce while the song plays.
+    pub playing: bool = false
+    /// The element that gets the focus after this message.
+    pub focus: Option<ui.Id> = .None
+}
+
+// Every clip in view is an element for screen readers, but a whole orchestra seen at once would slow every frame down.
+priv const CLIPS_NAMED: u64 = 200
+// web/blood-ui/host.js reads what follows this sign in a control's value: `slider`, percent and text, or `clip`.
+priv const ROLE_MARK: str = "\u{1}"
+
+/// Tells screen readers that the last control is a slider. `at` is its place from 0 to 1, and `text` its value in words.
+pub fn describe_slider(mut v: ui.View<Msg>, at: f64, text: str) {
+    let percent = if at.is_finite() { std.f64.round(std.f64.clamp(at, 0.0, 1.0) * 100.0).to_u32() } else { 0 }
+    v.describe(0, "${ROLE_MARK}slider${ROLE_MARK}${percent}${ROLE_MARK}${text}")
+}
+
+/// A place in the song, in words.
+pub fn spoken_beat(beat: f64, meter: session.Meter) -> str {
+    let parts = [x.clone() for x in session.position_text(beat, meter).split(".")]
+    let text = "bar ${parts[0]} beat ${parts[1]}"
+    if parts[2] == "1" { text } else { "$text sixteenth ${parts[2]}" }
+}
+
+/// What a clip is called: its name, kind, track and place.
+pub fn Model.clip_label(m: Model, c: session.Clip) -> str {
+    let track = if m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+    "${c.name}, ${if m.has_notes(c) { "note clip" } else { "audio clip" }} on $track, ${spoken_beat(c.start, m.bars())} to ${spoken_beat(c.end(m.bpm()), m.bars())}"
+}
+
+/// Puts an element over each clip in view, for the keyboard and screen readers. The pointer does not reach them: `draw_ground` lies above.
+pub fn name_clips(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let (w, h) = (m.timeline_w(), m.lanes_h())
+    let count: u64 = 0
+    for row in rows {
+        if !row_visible(row, h) { continue }
+        let track = m.song.project().tracks[row.ix].id
+        let clips = [c.clone() for c in m.song.project().clips if c.track == track]
+        clips.sort_by { a, b => a.start.cmp(b.start) }
+        for c in clips {
+            let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)))
+            let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
+            let picked = m.is_picked(c.id)
+            if to <= 0.0 || from >= w || count >= CLIPS_NAMED && !picked { continue }
+            count += 1
+            let id = c.id
+            let top = std.f64.max(0.0, row.y)
+            let pad = ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+            v.col_at("clip", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+                let clear = invisible(mut v)
+                let tall = std.f64.min(h, row.y + row.h - 1.0) - top
+                v.button_box("press", m.clip_label(c), px(std.f64.max(1.0, to - from)), px(std.f64.max(1.0, tall)), clear, Msg.PickClip { id })
+                v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${ROLE_MARK}clip")
+            }
+        }
+    }
+}
+
+/// The ground under the pointer: everything in the lanes that is not a control of its own.
+pub fn draw_ground(mut v: ui.View<Msg>, m: Model) {
+    let clear = invisible(mut v)
+    v.button_box("ground", "Arrangement", .Fill, .Fill, clear, Msg.PickClip { id: 0 })
+    v.describe(0, "The arrow keys go from track to track and from clip to clip.")
+    v.on_input(|move e| { pointer(m, e, .Lanes) })
+}
+
+/// The start marker as a slider over the whole ruler.
+pub fn draw_marker(mut v: ui.View<Msg>, m: Model) {
+    let clear = invisible(mut v)
+    v.button_box("marker", "Start marker", .Fill, .Fill, clear, Msg.MarkerHome)
+    describe_slider(mut v, m.marker / std.f64.max(1.0, m.end()), spoken_beat(m.marker, m.bars()))
+    for (key, later) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.StepMarker { later, select: false }) }
+    v.on_input(|move e| { pointer(m, e, .Ruler) })
+}
+
+// Where the element of a clip is, to give it the focus.
+priv fn clip_element(id: u32) -> ui.Id {
+    ui.Id.root().child("root").child("page").child("middle").child("timeline").child("lanes-box").child("lanes").child("clip").index(id.to_u64()).child("press")
+}
+
+priv fn head_element(id: u32) -> ui.Id {
+    ui.Id.root().child("root").child("page").child("middle").child("heads").child("tracks").child("rows").child("row").index(id.to_u64())
+        .child("head").index(id.to_u64()).child("grip")
+}
+
+/// Announces something, if the song does not play or the person asked to hear it then too.
+pub fn Model.say(mut m: Model, text: str) { m.access.said = text.clone() }
+
+/// What to announce now. `spoken_out` tells that it was.
+pub fn Model.spoken(m: Model) -> str {
+    if m.clock.playing && !m.access.playing { return "" }
+    if m.notice.is_empty() || m.notice == m.access.notice { return m.access.said.clone() }
+    if m.access.said.is_empty() { m.notice.clone() } else { "${m.access.said}. ${m.notice}" }
+}
+
+/// Forgets what was announced, and what was kept quiet during playback.
+pub fn Model.spoken_out(mut m: Model) {
+    m.access.said = ""
+    if m.access.notice != m.notice { m.access.notice = m.notice.clone() }
+}
+
+/// Writes what a screen reader should announce now as UTF-8 and returns the number of bytes, 0 for nothing. Text that
+/// fits into `out` is given once.
+@export("app_spoken")
+pub fn app_spoken(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = s.model.spoken()
+    if out.len() >= text.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+        s.model.spoken_out()
+    }
+    text.len().to_u32()
+}
+
+// Steps through the song
+
+/// Handles the presses of a clip's element: it selects the clip, and opens one that is selected. 0 is the first clip of the
+/// song, unless something is selected.
+pub fn Model.pick_clip_element(mut m: Model, id: u32) {
+    if id == 0 {
+        if m.picked.is_empty() { m.walk(.Right, false) }
+        return
+    }
+    if m.song.clip(id).is_none() { return }
+    if m.picked.len() == 1 && m.picked[0] == id && m.song.clip_notes(id).is_some() { m.open_notes(id); return }
+    m.arrive(id, false)
+}
+
+/// The arrow keys: left and right go along a track, up and down to the track beside it. With `add`, the selection grows.
+pub fn Model.walk(mut m: Model, to: ui.KeyIn, add: bool) {
+    let rows = [r.ix for r in track_rows(m) if r.folded_by.is_none()]
+    if rows.is_empty() { m.notice = "There are no tracks yet."; return }
+    let sideways = to is .Left | .Right
+    if add && !sideways && m.range.is_some() { m.widen_range(rows, to is .Down); return }
+    let tracks = [t.id for t in m.song.project().tracks]
+    let here = if m.picked.is_empty() { Option<session.Clip>.None } else { m.song.clip(m.picked[m.picked.len() - 1]).map({ move c => c.to_owned() }) }
+    let on = if here is .Some(c) { Option<u32>.Some(c.track) } else { m.track }
+    // The folded group stands in for its tracks.
+    let row = if on is .Some(id) && tracks.find_index({ x => x == id }) is .Some(ix) { rows.find_index({ r => r == (track_rows(m)[ix].folded_by ?? ix) }) } else { Option<u64>.None }
+    let .Some(at) = row else {
+        choose_track(mut m, tracks[rows[0]])
+        m.meet_track(tracks[rows[0]])
+        return
+    }
+    if sideways {
+        let track = on ?? 0
+        let found = if here is .Some(c) { m.beside(c, to is .Right) } else { m.nearest(track, m.marker) }
+        if found is .Some(id) { m.arrive(id, add); return }
+        let .Some(c) = here else { m.notice = "There are no clips on this track."; return }
+        m.notice = if to is .Right { "This is the last clip on the track." } else { "This is the first clip on the track." }
+        m.access.focus = .Some(clip_element(c.id))
+        return
+    }
+    if to is .Up && at == 0 || to is .Down && at + 1 == rows.len() {
+        m.notice = if to is .Up { "This is the first track." } else { "This is the last track." }
+        return
+    }
+    let next = tracks[rows[if to is .Up { at - 1 } else { at + 1 }]]
+    if here is .Some(c) && m.nearest(next, c.start) is .Some(id) { m.arrive(id, add); return }
+    if add { m.notice = "There are no clips on that track."; return }
+    choose_track(mut m, next)
+    m.meet_track(next)
+}
+
+// The clip before or after another on its track.
+priv fn Model.beside(m: Model, c: session.Clip, later: bool) -> Option<u32> {
+    let best: Option<(f64, u32)> = .None
+    for x in m.song.project().clips {
+        if x.track != c.track || x.id == c.id || (if later { x.start < c.start } else { x.start > c.start }) { continue }
+        let gap = std.f64.abs(x.start - c.start)
+        if best is .Some(b) && b.0 <= gap { continue }
+        best = .Some((gap, x.id))
+    }
+    best.map({ move b => b.1 })
+}
+
+// The clip of a track that sounds at a beat, or begins or ends closest to it.
+priv fn Model.nearest(m: Model, track: u32, beat: f64) -> Option<u32> {
+    let best: Option<(f64, u32)> = .None
+    for x in m.song.project().clips {
+        if x.track != track { continue }
+        let gap = std.f64.max(0.0, std.f64.max(x.start - beat, beat - x.end(m.bpm()) + 0.0001))
+        if best is .Some(b) && b.0 <= gap { continue }
+        best = .Some((gap, x.id))
+    }
+    best.map({ move b => b.1 })
+}
+
+// Selects a clip, brings it into view and gives its element the focus.
+priv fn Model.arrive(mut m: Model, id: u32, add: bool) {
+    let .Some(c) = m.song.clip(id) else { return }
+    let (track, start) = (c.track, c.start)
+    // Going back over the way takes the last clip out again.
+    let back = add && m.picked.len() >= 2 && m.picked[m.picked.len() - 2] == id
+    if back { m.picked.truncate(m.picked.len() - 1) } else if add { m.picked.retain { x => x != id }; m.picked.push(id) } else { m.picked = [id] }
+    m.range = .None
+    m.on_track = false
+    m.track = .Some(track)
+    m.tracks_picked.clear()
+    m.show_track(track)
+    show_beat(mut m, start)
+    if m.picked.len() > 1 { m.say("${m.picked.len()} clips selected") }
+    m.access.focus = .Some(clip_element(id))
+}
+
+priv fn Model.meet_track(mut m: Model, id: u32) {
+    m.show_track(id)
+    m.access.focus = .Some(head_element(id))
+}
+
+// The step of the keys that move, trim and fade: the grid's, or a sixteenth without it.
+priv fn Model.key_step(m: Model) -> f64 { if m.step() > 0.0 { m.step() } else { 0.25 } }
+
+// Moves the start or the end of the selected clips by a grid step.
+priv fn trim_step(mut m: Model, right: bool, later: bool) {
+    if m.picked.is_empty() { m.notice = "Select clips to trim them."; return }
+    let by = if later { m.key_step() } else { -m.key_step() }
+    let rev = m.song.revision()
+    m.song.begin()
+    for id in m.picked.clone() {
+        let .Some(c) = m.song.clip(id) else { continue }
+        let edge = std.f64.max(0.0, (if right { c.end(m.bpm()) } else { c.start }) + by)
+        let _ = if right { m.song.trim_end(id, edge) } else { m.song.trim_start(id, edge) }
+    }
+    m.song.commit()
+    if rev == m.song.revision() { m.notice = "The clip cannot be trimmed further that way."; return }
+    if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
+        let text = if right { "Ends at ${spoken_beat(c.end(m.bpm()), m.bars())}" } else { "Starts at ${spoken_beat(c.start, m.bars())}" }
+        m.say(text)
+    }
+}
+
+// Makes the fades of the selected clips longer or shorter by a grid step.
+priv fn fade_step(mut m: Model, right: bool, longer: bool) {
+    let audio = [id for id in m.picked if m.song.clip_notes(id).is_none()]
+    if audio.is_empty() { m.notice = "Select audio clips to fade them."; return }
+    let rev = m.song.revision()
+    m.song.begin()
+    for id in audio {
+        let .Some(c) = m.song.clip(id) else { continue }
+        // In seconds of the recording, as the clip keeps them.
+        let by = c.inside(c.start + m.key_step(), m.bpm()) * (if longer { 1.0 } else { -1.0 })
+        let now = (if right { c.fade_out } else { c.fade_in }) + by
+        let _ = if right { m.song.set_fade_out(id, std.f64.max(0.0, now)) } else { m.song.set_fade_in(id, std.f64.max(0.0, now)) }
+    }
+    m.song.commit()
+    if rev == m.song.revision() { m.notice = if longer { "The fade cannot be longer." } else { "There is no fade to shorten." }; return }
+    if m.song.clip(audio[audio.len() - 1]) is .Some(c) {
+        let text = if right { "Fade out ${m.clip_text(c, .FadeOut)}" } else { "Fade in ${m.clip_text(c, .FadeIn)}" }
+        m.say(text)
+    }
+}
+
+// Moves the start marker by a grid step, or the end of the selected time with it when `select` is set.
+priv fn step_marker(mut m: Model, later: bool, select: bool) {
+    let by = if later { m.key_step() } else { -m.key_step() }
+    if !select {
+        let to = std.f64.clamp(m.snapped(std.f64.max(0.0, m.marker + by), false), 0.0, session.MAX_BEATS)
+        m.go_to_beat(to)
+        return
+    }
+    let range = if m.range is .Some(r) { Range { from: r.from, to: r.to, tracks: r.tracks.clone() } } else {
+        let track = m.track ?? if m.song.project().tracks.is_empty() { 0 } else { m.song.project().tracks[0].id }
+        if track == 0 { m.notice = "There are no tracks yet."; return }
+        Range { from: m.marker, to: m.marker, tracks: [track] }
+    }
+    range.to = std.f64.min(session.MAX_BEATS, range.to + by)
+    m.picked.clear()
+    m.on_track = false
+    if range.to <= range.from + 0.0001 { m.range = .None; m.say("No time selected"); return }
+    show_beat(mut m, range.to)
+    m.range = .Some(range)
+    m.tell_range()
+}
+
+/// Puts the start marker at a beat and shows it.
+pub fn Model.go_to_beat(mut m: Model, beat: f64) {
+    m.mark(beat)
+    if m.marker != beat { return }
+    show_beat(mut m, beat)
+    m.say("Start marker at ${spoken_beat(beat, m.bars())}")
+}
+
+// Adds the track below to the selected time, or takes the last one out.
+priv fn Model.widen_range(mut m: Model, rows: [u64], down: bool) {
+    let ids = [m.song.project().tracks[ix].id for ix in rows]
+    let .Some(r) = m.range else { return }
+    let tracks = r.tracks.clone()
+    if down {
+        let last = ids.find_index({ x => x == tracks[tracks.len() - 1] }) ?? ids.len()
+        if last + 1 >= ids.len() { m.notice = "This is the last track."; return }
+        tracks.push(ids[last + 1])
+    } else {
+        if tracks.len() < 2 { m.notice = "Only one track is selected."; return }
+        tracks.truncate(tracks.len() - 1)
+    }
+    m.range = .Some(Range { from: r.from, to: r.to, tracks })
+    m.tell_range()
+}
+
+priv fn Model.tell_range(mut m: Model) {
+    let .Some(r) = m.range else { return }
+    let on = if r.tracks.len() == 1 && m.song.track(r.tracks[0]) is .Some(t) { t.name.clone() } else { "${r.tracks.len()} tracks" }
+    let text = "Selected ${spoken_beat(r.from, m.bars())} to ${spoken_beat(r.to, m.bars())} on $on"
+    m.say(text)
+}
+
+/// Moves the chosen track up or down among the others.
+pub fn Model.carry_track(mut m: Model, down: bool) {
+    let .Some(id) = m.track else { return }
+    let .Some(at) = m.song.project().tracks.find_index({ t => t.id == id }) else { return }
+    let count = m.song.project().tracks.len()
+    if if down { at + 1 >= count } else { at == 0 } { m.notice = "There is no room to move the track that way."; return }
+    if !m.song.reorder_track(id, if down { at + 1 } else { at - 1 }) { m.notice = "The track cannot move there."; return }
+    m.say("Track ${(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0) + 1} of $count")
+    m.meet_track(id)
+}
