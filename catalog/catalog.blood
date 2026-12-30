@@ -41,8 +41,12 @@ pub const EFFECTS: [u32; 14] = [
 pub const SYNTH: u32 = 101
 /// Plays one recording at any pitch, 32 voices.
 pub const SAMPLER: u32 = 102
+/// Drum machine with sixteen pads.
+pub const DRUMS: u32 = 103
+/// Four-operator FM synth.
+pub const FM: u32 = 104
 /// Every kind of instrument.
-pub const INSTRUMENTS: [u32; 2] = [SYNTH, SAMPLER]
+pub const INSTRUMENTS: [u32; 4] = [SYNTH, SAMPLER, DRUMS, FM]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -83,6 +87,8 @@ pub fn kind_name(kind: u32) -> Option<str> {
         TRANSIENT_SHAPER => .Some("Transient shaper")
         SYNTH => .Some("Synth")
         SAMPLER => .Some("Sampler")
+        DRUMS => .Some("Drum machine")
+        FM => .Some("FM synth")
         _ => .None
     }
 }
@@ -105,6 +111,8 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         STEREO_TOOL => stereo_tool_param(index)
         TRANSIENT_SHAPER => transient_shaper_param(index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
+        DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
+        FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLER => if index.to_u64() < SAMPLER_PARAMS.len() { .Some(SAMPLER_PARAMS[index.to_u64()].clone()) } else { .None }
         _ => .None
     }
@@ -135,7 +143,13 @@ pub fn is_instrument(kind: u32) -> bool {
 }
 
 /// Sample slots in the project, zero for unknown kinds. Check the kind before loading a device.
-pub fn sample_count(kind: u32) -> u32 { if kind == SAMPLER { 1 } else { 0 } }
+pub fn sample_count(kind: u32) -> u32 {
+    match kind {
+        SAMPLER => 1
+        DRUMS => DRUM_PADS * PAD_LAYERS
+        _ => 0
+    }
+}
 
 /// Parameter count, zero for an unknown kind.
 pub fn param_count(kind: u32) -> u32 {

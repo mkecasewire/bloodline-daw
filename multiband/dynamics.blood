@@ -1,0 +1,96 @@
+/// One peak detector and one gain per band, shared by the two channels.
+namespace multiband
+
+priv struct Band {
+    threshold: f64 = 0.0
+    slope: f64 = 0.0
+    half: f64 = 0.0
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    limit: f64 = 0.0
+    up: bool = false
+    held: f64 = 0.0
+    now: f64 = 0.0
+    peak: f64 = 0.0
+    dry: f64 = 0.0
+    wet: f64 = 1.0
+    gain: f64 = 1.0
+    from: f64 = 1.0
+    left: u64 = 0
+}
+
+priv fn configure(mut b: Band, v: [f64], rate: f64, mix: f64, solo: bool, frames: u64) {
+    let on = v[6] == 1.0
+    let upward = v[8] == 1.0
+    if b.up != upward || !on {
+        b.held = 0.0
+        b.now = 0.0
+        b.peak = 0.0
+    }
+    b.up = upward
+    b.threshold = v[0]
+    b.slope = if on { 1.0 - 1.0 / v[1] } else { 0.0 }
+    b.attack = std.f64.exp(-1000.0 / (v[2] * rate))
+    b.release = std.f64.exp(-1000.0 / (v[3] * rate))
+    b.half = v[4] * 0.5
+    b.limit = v[9]
+    // Both paths come from the same phase-corrected band.
+    b.dry = 1.0 - mix
+    let trim = if on { std.f64.pow(10.0, v[5] / 20.0) } else { 1.0 }
+    b.wet = if solo && v[7] == 0.0 { 0.0 } else { mix * trim }
+    b.from = b.gain
+    b.left = frames
+}
+
+@inline(always)
+priv fn Band.curve(b: Band, level: f64) -> f64 {
+    let x = if b.up { b.threshold - level } else { level - b.threshold }
+    if x <= -b.half { return 0.0 }
+    let excess = if x >= b.half { x } else { (x + b.half) * (x + b.half) / (4.0 * b.half) }
+    let amount = b.slope * excess
+    if b.up { std.num.min(b.limit, amount) } else { amount }
+}
+
+// log2 on Wasm calls a general software routine. Here x is positive and normal.
+// Write x = 2^e m with 0.75 <= m < 1.5, so |r| <= 0.2. The first four
+// terms of ln(m) = 2 atanh(r) leave less than 0.000002 dB of error.
+@inline(always)
+priv fn peak_db(x: f64) -> f64 {
+    let bits = x.to_bits()
+    let exponent = ((bits + 0x0008000000000000) >> 52).to_i64() - 1023
+    let m = std.f64.from_bits(bits.wrapping_sub(exponent.to_u64() << 52))
+    let r = (m - 1.0) / (m + 1.0)
+    let t = r * r
+    let series = r * (1.0 + t * (1.0 / 3.0 + t * (1.0 / 5.0 + t / 7.0)))
+    6.020599913279624 * exponent.to_f64() + 17.37177927613007 * series
+}
+
+@inline(always)
+priv fn apply(mut b: Band, x: simd<f64, 2>, fade: f64) -> simd<f64, 2> {
+    let gain = b.dry + b.wet
+    if b.slope != 0.0 || b.held != 0.0 || b.now != 0.0 {
+        let channels = std.simd.f64x2.to_array(x)
+        let peak = std.num.max(channels[0].abs(), channels[1].abs())
+        // Upwards compression must not mistake each zero crossing for a quiet passage.
+        if b.up {
+            b.peak = std.num.max(peak, b.peak * b.release)
+            peak = b.peak
+        }
+        let want = if peak < 0.00001 { 0.0 } else { b.curve(peak_db(peak)) }
+        // Smooth decoupled detector (Giannoulis, Massberg and Reiss, JAES 2012).
+        b.held = std.num.max(want, want + b.release * (b.held - want))
+        b.now = b.held + b.attack * (b.now - b.held)
+        if b.now < 1.0e-9 && b.held < 1.0e-9 {
+            b.now = 0.0
+            b.held = 0.0
+        }
+        let db = if b.up { b.now } else { -b.now }
+        gain = b.dry + b.wet * audio.fast_exp2((db * 0.166096404744368).to_f32()).to_f64()
+    }
+    if b.left > 0 {
+        b.left -= 1
+        gain += (b.from - gain) * (b.left.to_f64() / fade)
+    }
+    b.gain = gain
+    x * pair(gain)
+}
