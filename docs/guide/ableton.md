@@ -5,8 +5,8 @@
 Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. This replaces the song
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
-1. Click the project name at the top left and choose **Import from Ableton…**, or drop
-   the `.als` file on the page.
+1. Click the project name at the top left and choose **Import from Ableton…**, then
+   **Open one set…**. Or drop the `.als` file on the page.
 2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
@@ -26,8 +26,13 @@ project first, so that one folder is enough.
 | Looped clips | One clip for each time round |
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A Simpler that plays slices | Drum machine with a pad for each slice that is played |
+| A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
-| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument |
+| Racks | One chain: its devices, in place. Several chains: see below |
+| Macros | What they set and automate, on the devices themselves |
+| The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
 | The sidechain of Compressor | The same, listening to the same track |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
@@ -45,6 +50,29 @@ closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can
 different. After the import, clips with dashes under their name are still being stretched.
 Those that you can hear come first, then those on muted tracks.
 
+## Look through all your sets
+
+If you have many sets, choose **Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
+folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
+
+The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many
+recordings are missing, and which plugins you do not have. Below that stands what the import would leave out.
+
+- Click a set to import it. **Cancel** brings you back to the list.
+- Click the name of a column to sort by it, and again to turn the order round. **Everything is there** shows the sets that
+  you can open as they were, **Something is missing** the others.
+- **Stop** ends the search, and **Go on** takes it up again.
+- **Add folder…** adds the sets of another folder. Its recordings are also found for the sets already in the list, so pick
+  the folder with your samples too.
+- Copies that Live saved in a **Backup** folder are only counted beside their set. **Backups** lists them. If only copies are
+  left of a set, the newest stands in the list.
+- With the Bloodline Companion, **Look on this computer** finds the sets on all drives without choosing a folder. The
+  companion first asks you in its own window, because Bloodline can then see and read every set on your computer. You can
+  change your answer there at any time. The folders of Windows and of programs are left out.
+- Plugins are checked if the companion is connected. Otherwise the list says how many were not checked.
+
+The list stays until you close or reload the page.
+
 ## Changes of tempo
 
 Jumps of the tempo come across as they are, and so do slow changes, as slides. A stretched clip can only play at one
@@ -57,6 +85,22 @@ instead, with every beat within 5 ms of its place. The list after the import say
 - Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
+## Racks
+
+A rack with one chain leaves its devices on the track. If several chains play side by side, the track becomes a group of the
+same name with a track for each chain. A key or velocity zone leaves each track its own notes. What stands behind the rack,
+the volume, the pan and the sends are on the group. What stands before the rack is on each of its tracks, so change it on
+all of them.
+
+If one chain only passes the sound on, as for a parallel compressor, the track stays one track where that sounds the same.
+Each other chain becomes a return, and the send of the track is its level.
+
+- Chains that are switched off, passed over by the chain selector, or that no note reaches stay out. The list after the
+  import names them.
+- Racks with several chains on groups, returns and Main stay as they are if sends cannot replace them. Our effects for
+  their chains stay out, and their plugins are kept, switched off.
+- Racks inside racks are taken apart four deep, and up to 256 tracks, groups and returns in all.
+
 ## Plugins
 
 Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
@@ -67,15 +111,17 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - An instrument that you do not have is played by our Synth.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
-- Plugins in racks with several chains side by side are kept, but switched off.
+- Plugins in racks play too. In a rack that could not be taken apart, they are kept, but switched off.
 
 ## What stays behind
 
-- Other MIDI effects, the groove, offset and repeats of Arpeggiator, and a Velocity or Note Length that reacts to keys you let go.
+- Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
+- The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
   moving gain on a track with effects.
+- Automation of the chain selector, and of macros that move settings of plugins.
 - Sends from one return to another.
 - Notes and clips that are switched off.

@@ -284,9 +284,61 @@ test "Simpler becomes the sampler" {
     let d = x.instrument ?? new_device(catalog.LIMITER)
     // 3.25 semitones up: key 57 plays the recording a quarter of a semitone sharp.
     assert d.kind == catalog.SAMPLER && d.samples == [7u32] && holds(d, 0, [57.0, 25.0, 0.1, 0.5, 0.0, 0.0, 0.01, 0.01, 0.3, 0.5, 0.05, 0.0, 1.0])
-    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves. Then its filter.
-    assert x.effects.len() == 2 && holds(x.effects[0], 3, [6.0206]) && holds(x.effects[1], 0, [1.0, 4.0, 800.0])
+    // A low pass of 12 dB at 800 Hz.
+    assert holds(d, 13, [1.0, 0.0, 800.0, 0.0, 0.0])
+    // Four times as loud is beyond the sampler: 12.04 dB follow it, 6.02 from each pair of shelves.
+    assert x.effects.len() == 1 && holds(x.effects[0], 3, [6.0206])
     assert x.lanes.len() == 1 && x.lanes[0].effect.is_none() && x.lanes[0].param == 7 && x.lanes[0].points[1].value == 1.0
+}
+
+test "Simpler keeps its filter, its one voice, its slide and its loop" {
+    let filter = "<Filter>${knob_xml("IsOn", "true", "")}<Slot><Value><SimplerFilter>${knob_xml("Type", "4", "")}${knob_xml("X", "0.5", "0..1")}${knob_xml("Slope", "true", "")}${knob_xml("Freq", "230", "")}${knob_xml("Res", "0.5", "")}${knob_xml("ModByPitch", "0.25", "")}</SimplerFilter></Value></Slot></Filter>"
+    let play = "<Globals>${el("NumVoices", "0")}${knob_xml("PortamentoMode", "2", "")}${knob_xml("PortamentoTime", "80", "")}${el("IsSimpler", "true")}</Globals>"
+    let looped = "<Player><LoopModulators>${el("IsModulated", "true")}${knob_xml("LoopOn", "true", "")}${knob_xml("LoopLength", "0.5", "")}${knob_xml("LoopFade", "0.25", "")}</LoopModulators>"
+    let whole = simpler_xml(part_xml("k.wav", "0", "127", ""), knob_xml("Panorama", "-0.5", ""), "$filter$play").replace("<Player>", looped)
+    let x = live_devices_of(set_with("Keys", whole, "", note_xml(60, 100)), [])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // It plays from 0.1 to 0.5 s and repeats the last 0.2 s of that, a quarter of which fades. Half way round is a high pass.
+    assert holds(d, 0, [60.0, 0.0, 0.1, 0.5, 1.0, 0.3, 0.05]) && holds(d, 13, [3.0, 1.0, 230.0, 0.4444, 0.25])
+    assert holds(d, 28, [0.08, 1.0, 0.0, 0.0]) && x.left_out.is_empty()
+    assert x.effects.len() == 1 && x.effects[0].kind == catalog.STEREO_TOOL && close_to(x.effects[0].params[catalog.ST_BALANCE], -50.0)
+    // One-shot, from the end to the start.
+    let shot = simpler_xml(part_xml("k.wav", "0", "127", ""), "<OneShotEnvelope>${knob_xml("FadeOutTime", "40", "")}</OneShotEnvelope>", "<Globals>${el("PlaybackMode", "1")}</Globals>").replace("<Player>", "<Player>${knob_xml("Reverse", "true", "")}")
+    let y = live_devices_of(set_with("Keys", shot, "", note_xml(60, 100)), []).instrument ?? new_device(catalog.LIMITER)
+    assert holds(y, 9, [1.0, 0.04]) && holds(y, 28, [0.0, 0.0, 1.0, 1.0])
+}
+
+test "slices of a Simpler become pads" {
+    let cuts = ""
+    for i in 1..20u32 { cuts.push("<SlicePoint TimeInSeconds=\"${0.1 + i.to_f64() * 0.02}\" />") }
+    let sliced = simpler_xml(part_xml("k.wav", "0", "127", "${el("SlicingStyle", "1")}<BeatSlicePoints>$cuts</BeatSlicePoints>"), "", "<Globals>${el("PlaybackMode", "2")}</Globals><Pitch>${knob_xml("TransposeKey", "5", "")}</Pitch>")
+    let set = set_with("Break", sliced, "", "${note_xml(36, 100)}${note_xml(38, 100)}${note_xml(55, 100)}")
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [9])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    // Slice 2 lies on key 38 and lasts 0.02 s from 0.14. The last of the twenty is played too, so it takes a free pad.
+    assert d.kind == catalog.DRUMS && d.samples[0] == 9 && holds(d, 0, [6.0, 5.0, 0.1, 0.02]) && holds(d, 2 * 13, [6.0, 5.0, 0.14, 0.02])
+    assert x.key(38) == 38 && x.key(55) == 37 && holds(d, 13, [6.0, 5.0, 0.48, 0.02]) && holds(d, 13 + 9, [1.0])
+    // Sixteen pads hold what is played, so nothing is lost.
+    assert x.left_out.is_empty() && told(x.changed, "slices")
+}
+
+test "a warped Simpler keeps the tempo" {
+    // Two beats in the first half second are twice as fast as the 120 BPM of the set: one second as it is played.
+    let markers = "<WarpMarkers><WarpMarker SecTime=\"0\" BeatTime=\"0\" /><WarpMarker SecTime=\"0.5\" BeatTime=\"2\" /></WarpMarkers>"
+    let part = part_xml("k.wav", "0", "127", "<SampleWarpProperties>$markers${el("WarpMode", "4")}${el("IsWarped", "true")}</SampleWarpProperties>")
+    let set = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}")
+    add_live_recordings(mut set)
+    // All notes play key 63, so its three semitones go into the stretched recording.
+    assert set.sources.len() == 1 && set.sources[0].semitones == 3.0 && set.sources[0].map == [0.0, 0.0, 1.0, 2.0]
+    let x = live_devices_of(set, [5])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert d.samples == [5u32] && holds(d, 0, [63.0, 0.0, 0.1, 0.5]) && x.left_out.is_empty()
+    let several = set_with("Loop", simpler_xml(part, "", ""), "", "${note_xml(63, 100)}${note_xml(60, 100)}")
+    add_live_recordings(mut several)
+    assert several.sources[0].semitones == 0.0
+    let y = live_devices_of(several, [5])
+    assert y.instrument is .Some(d) && holds(d, 0, [60.0, 0.0]) && told(y.changed, "Other keys")
 }
 
 test "of several recordings the one that most notes play" {
@@ -385,5 +437,42 @@ test "what our effects on notes cannot do is named" {
     // 240 and 250 ms at 120 bpm are about half a beat.
     assert x.effects.len() == 3 && holds(x.effects[0], 0, [2.0, 1.0, 3.0, 0.0]) && holds(x.effects[1], 0, [0.5]) && holds(x.effects[2], 0, [0.0, 1.0, 0.25197, 0.0])
     assert told(x.changed, "style") && told(x.changed, "rate in milliseconds") && told(x.changed, "milliseconds became beats")
-    assert told(x.left_out, "Groove, Offset of Arpeggiator") && told(x.left_out, "MIDI effect")
+    assert holds(x.effects[0], 9, [-1.0, 0.0, 0.0, 4.0, 2.0]) && told(x.changed, "groove")
+    assert x.left_out.len() == 1 && told(x.left_out, "MIDI effect")
+}
+
+test "Live's Arpeggiator brings its pattern, key and fade" {
+    let x = effects_of(device_xml("MidiArpeggiator", [
+        ("SyncState", "true", ""), ("SyncedRate", "6", ""), ("PatternOffset", "3", ""), ("RepeatCount", "2", ""), ("Retrigger", "2", ""), ("RetriggerInterval", "8", "")
+        ("TransposeMode", "2", ""), ("TransposeKey", "1", ""), ("TransposeSteps", "2", ""), ("TransposeDistance", "12", "")
+        ("VelocitySwitch", "true", ""), ("VelocityDecay", "1000", ""), ("VelocityTarget", "0", ""), ("RetriggerVelocity", "true", "")
+    ], ""), "")
+    // A second is two beats at 120 bpm.
+    assert holds(x.effects[0], 0, [0.0, 3.0, 4.0, 0.0]) && holds(x.effects[0], 8, [12.0, 3.0, 2.0, 2.0, 4.0, 0.0, 1.0, 1.0, 1.0, 1.0, 2.0, 0.0, 1.0])
+    assert told(x.changed, "how often its pattern begins again") && told(x.changed, "tempo of the set") && x.left_out.is_empty()
+}
+
+test "automation of Live's MIDI effects becomes lanes" {
+    let arp = device_xml("MidiArpeggiator", [("SyncState", "true", ""), ("SyncedRate", "8", ""), ("Gate", "50", ""), ("TransposeSteps", "0", ""), ("Mode", "0", ""), ("On", "true", "")], "")
+    // The rate jumps from an eighth to a sixteenth at beat 8, and climbs back by beat 12.
+    let moves = "${moves_xml("SyncedRate", [("-63072000", "8"), ("8", "8"), ("8", "6"), ("12", "8")])}${moves_xml("Gate", [("0", "50"), ("4", "100")])}${moves_xml("Mode", [("0", "0"), ("4", "13")])}"
+    let x = effects_of(arp, moves)
+    let of = [l.param for l in x.lanes]
+    assert of.len() == 4 && of.contains(notefx.ARP_STEP) && of.contains(notefx.ARP_FEEL) && of.contains(notefx.ARP_GATE) && of.contains(notefx.ARP_ORDER)
+    for l in x.lanes {
+        assert l.effect == .Some(0)
+        let lane = session.Lane { target: 1, param: l.param, points: l.points.clone() }
+        let at = [lane.value_at(beat) for beat in [0.0f64, 7.9, 8.0, 8.9, 9.1, 10.9, 11.1, 20.0]]
+        // Sixteenths until beat 9, then triplets of eighths until beat 11.
+        if l.param == notefx.ARP_STEP { assert at == [3.0, 3.0, 4.0, 4.0, 3.0, 3.0, 3.0, 3.0] }
+        if l.param == notefx.ARP_FEEL { assert at == [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] }
+        if l.param == notefx.ARP_GATE { assert lane.value_at(2.0) == 0.75 }
+        // From up to as played, without the orders between.
+        if l.param == notefx.ARP_ORDER { assert lane.value_at(3.9) == 0.0 && lane.value_at(4.0) == 3.0 }
+    }
+    assert x.left_out.is_empty()
+    // A moving Pitch takes its range along.
+    let y = effects_of(device_xml("MidiPitcher", [("Pitch", "0", ""), ("Lowest", "48", ""), ("Range", "24", "")], ""), moves_xml("Pitch", [("0", "0"), ("4", "0"), ("4", "12")]))
+    let ends = [(l.param, l.points[l.points.len() - 1].value) for l in y.lanes]
+    assert ends == [(notefx.RANGE_TRANSPOSE, 12.0), (notefx.RANGE_LOW, 60.0), (notefx.RANGE_HIGH, 84.0)] && y.left_out.is_empty()
 }

@@ -15,7 +15,8 @@ pub struct Refused { pub reason: str }
 struct Node { name: u32, name_end: u32, end: u32, child: u32, next: u32 }
 
 // Node 0 stands above the outermost element.
-struct Doc { data: view [u8], nodes: Vec<Node> }
+// `forced` holds the values of `Manual` elements that others decide, such as the macro of a rack.
+struct Doc { data: view [u8], nodes: Vec<Node>, forced: Map<u32, str> = Map.new<u32, str>() }
 
 priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
 
@@ -218,7 +219,10 @@ priv fn unescape(text: str) -> str {
 }
 
 // The `Value` of the element at a path.
-pub fn Doc.text(d: Doc, n: u32, path: str) -> str { d.attr(d.find(n, path), "Value") }
+pub fn Doc.text(d: Doc, n: u32, path: str) -> str {
+    let x = d.find(n, path)
+    d.forced.get_cloned(x) ?? d.attr(x, "Value")
+}
 
 priv fn number(text: str) -> Option<f64> {
     let x = std.num.parse_f64(text) catch { std.Malformed => return .None }

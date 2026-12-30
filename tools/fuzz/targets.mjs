@@ -210,6 +210,10 @@ function ableton(modules, seeds) {
       app.load(text.encode(seeds.projects[0]))
       const before = app.save()
       const same = () => Buffer.compare(before, app.save()) === 0
+      const summary = new Uint8Array(app.call('app_live_summary', bytes.slice(), new Uint8Array(0), new Uint8Array(0)) >>> 0)
+      app.call('app_live_summary', bytes.slice(), new Uint8Array(0), summary)
+      const news = { rows: [{ at: 0, row: { name: 'Set', folder: 'D:/Sets', read: true, ...JSON.parse(new TextDecoder().decode(summary)) } }], waiting: 0, looking: false, stopped: false }
+      check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
       if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
         return false
@@ -319,6 +323,10 @@ const CALLS = {
     bl_input: ['h', 'f32', 'same'],
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
+    bl_outside: ['h', 'id', 'frames', 'channel'],
+    bl_outside_give: ['h', 'id', 'f32', 'same'],
+    bl_outside_take: ['h', 'id', 'out', 'same'],
+    bl_mixes_live: ['h'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],
     bl_playing: ['h'],
@@ -397,15 +405,23 @@ const CALLS = {
     app_tracks_add: ['h', 'json', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_news: ['h', 'text'],
+    app_run: ['h', 'text'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_companion: ['h', 'channel', 'frames', 'text'],
+    app_controllers: ['h', 'channel', 'text'],
+    app_control_snapshot: ['h', 'out8'],
+    app_control_gesture: ['h', 'channel', 'channel', 'id', 'time'],
+    app_controller_learn: ['h', 'out8'],
     app_sync: ['h', 'channel', 'json'],
     app_sync_config: ['h', 'out8'],
     app_follow_tempo: ['h', 'bpm'],
     app_transport_state: ['h', 'out64'],
     app_plugin_names: ['h', 'json'],
+    app_live_sets: ['h', 'json'],
+    app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
     app_sounds_audio: ['h', 'ids'],
     app_sounds_load: ['h', 'json'],
@@ -493,7 +509,7 @@ function argument(r, kind) {
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
   // The first is a scale that moves each key up by one.
-  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '20*NaN', '20*1e300'])
+  if (kind === 'words') return r.pick(['[203,18,0,13,0,0,0,127,2,3,4,5,6,7,8,9,10,11,12,13,0]', '[206,1,0.5,1,0,3,0,0.25,4,9,4,1]', '[201,21,0,1,4,0,0.5,0,1,0,12,0,0,2,0,3,0,0,0,1,4,0,1,2,2,2,0,5,8,0,6,1,-4,1]', '[206,1,0.5,1,0,1e15,0,0]', '[]', '[203,18]', '[1,0]', '[203,18,99,99,9,99,-1,200,14,3,4,5,6,7,8,9,10,11,12,13]', '20*NaN', '20*1e300'])
   if (kind === 'ids') return r.pick(['[1,2,3,4]', '[1,1,1,1]', '[4,3,2,1]', '[1]', '[]', '[0,0,0,0]', '9*1'])
   if (kind === 'revision') return String(r.pick([0, 1, 2, 5, 10, 2 ** 53]))
   if (kind.startsWith('out')) return `${r.pick([...LENGTHS, 100000])}*0`

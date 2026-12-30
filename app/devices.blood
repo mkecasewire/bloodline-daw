@@ -307,6 +307,11 @@ pub fn Model.set_setting_text(mut m: Model, id: u32, index: u32, text: str) {
 
 // Kinds do not name their choices, so those a user has to tell apart are named here.
 priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
+    if value < 0.0 { return "\u{2212}${short_number(-value, 0)}" }
+    if catalog.is_note_effect(kind) && catalog.param(kind, index) is .Some(p) {
+        if kind == catalog.NOTE_SCALE && index == catalog.SCALE_SCALE && value == catalog.SCALE_OWN.to_f64() { return "Own notes" }
+        if note_choice_name(p.name, value) is .Some(name) { return name }
+    }
     if kind == catalog.AMP {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }
@@ -316,6 +321,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.GLITCH && index == catalog.GLITCH_MODE { ["Bypass", "Repeat", "Reverse", "Tape", "Gate", "Low-pass sweep", "High-pass sweep"] }
         else if kind == catalog.GLITCH && index == catalog.GLITCH_DIVISION { ["1/4", "1/8", "1/16", "1/32", "1/64"] }
         else if kind == catalog.FM { ["Two pairs", "Three mods", "Stack", "Additive"] }
+        else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
         else if kind == catalog.SYNTH { ["Saw", "Pulse", "Triangle", "Sine"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
@@ -761,6 +767,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     // Cuts have no gain. A sampler uses the loop points only when looping.
     let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0
         && (index == catalog.SAMPLER_LOOP_START || index == catalog.SAMPLER_CROSSFADE)
+        || x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_FILTER.to_u64()] == 0.0
+        && index >= catalog.SAMPLER_STEEP && index <= catalog.SAMPLER_FILTER_RELEASE
         || x.kind == catalog.EQUALISER && index.to_u64() % catalog.BAND_PARAMS == catalog.BAND_GAIN
         && x.params[index.to_u64() - 2].to_u32() >= catalog.LOW_CUT
     let motion = m.swing(m.setting_control(id, index), value)
@@ -846,8 +854,8 @@ pub fn draw_choices(mut v: ui.View<Msg>, m: Model, index: u32, item: |mut ui.Vie
     let .Some((p, value)) = m.setting(d.device, index) else { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let device = found.to_owned()
-    for i in p.min.to_u64()..p.max.to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
-        let x = i.to_f64()
+    for i in 0..(p.max - p.min).to_u64() + 1 { v.col_ix(i, ui.Box {}) { mut v =>
+        let x = p.min + i.to_f64()
         item(mut v, note_choice(device, index, x) ?? choice_text(device.kind, index, x), x == value, Msg.Device { msg: .Set { index, value: x } })
     } }
 }

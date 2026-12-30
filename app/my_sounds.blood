@@ -715,7 +715,9 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         seen.insert(s.id, true)
         if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else { 1 }) { return .None }
         for d in mut s.devices {
+            d = session.fill_sampler(d.clone())
             d.id = 0
+            session.extend_arpeggiator(mut d)
             if !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }
     }

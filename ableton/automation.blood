@@ -141,8 +141,7 @@ priv fn setting(text: str) -> Option<f64> {
 
 // The points for a setting of the track being read, each value kept between `low` and `high`.
 pub fn Reader.moves(mut r: Reader, setting: u32, low: f64, high: f64) -> Vec<Point> {
-    let .Some(e) = r.curve(setting) else { return [] }
-    let points = r.points(e, 0.0)
+    let points = r.course(setting)
     for p in mut points { p.value = std.f64.clamp(p.value, low, high) }
     points
 }
