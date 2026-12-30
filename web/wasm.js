@@ -170,8 +170,22 @@ export function mixPlan(plan) {
   return words
 }
 
+let resting = false
+let restedAt = 0
+
+/** Makes `breathe` also rest for as long as was worked since the last time, so that what plays meanwhile has room. */
+export function rest(on) {
+  resting = on
+  restedAt = performance.now()
+}
+
 /** Lets the page handle input and draw. Unlike a timer, this is not slowed down in a background tab. */
-export function breathe() {
+export async function breathe() {
+  if (resting) {
+    await new Promise((resolve) => setTimeout(resolve, performance.now() - restedAt))
+    restedAt = performance.now()
+    return
+  }
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel()
     port1.onmessage = () => {

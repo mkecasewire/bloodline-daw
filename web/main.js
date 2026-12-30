@@ -234,6 +234,8 @@ let projectFile = null
 let opening = null
 let jobs = Promise.resolve()
 let activeExport = null
+// Then an export takes time from the sound of a song that plays. With more there is room for both.
+const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
 let forceWhole = false
 
@@ -1688,6 +1690,7 @@ let heardPlaying = false
 function onState(state) {
   const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
+  if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
   refreshReload()
   songPosition = position
@@ -3002,6 +3005,7 @@ async function startExport(settings) {
 
     const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
     job.worker = worker
+    worker.postMessage({ type: 'playing', playing: songPlaying && fewCores })
     const onAbort = () => {
       try {
         worker.postMessage({ type: 'cancel' })

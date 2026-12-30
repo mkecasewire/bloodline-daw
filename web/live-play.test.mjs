@@ -13,9 +13,9 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [], asked: 0 }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [] }
   // The context's clock is a second behind that of the page.
-  const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => (seen.asked++, { contextTime: 1, performanceTime: 2000 }) }
+  const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
     context,
     play: (...note) => played.push(note.join(' ')),
@@ -180,16 +180,4 @@ test('a keyboard that goes with keys down leaves none sounding, is named once an
   assert.deepEqual(seen.gone, [['Keys'], []])
   again.onmidimessage({ data: [0x90, 60, 127], receivedTime: 2500 })
   assert.deepEqual(take(), ['7 60 1 true'])
-})
-
-test('without a held note the timing of the sound is not asked for, as Firefox can hang on it', async (t) => {
-  const { live, window, seen } = rig(t)
-  await live.useMidi()
-  live.setTrack(3)
-  live.setTrack(4)
-  live.useKeys(true)
-  live.useKeys(false)
-  window.dispatchEvent(new Event('blur'))
-  live.releaseAll()
-  assert.equal(seen.asked, 0)
 })

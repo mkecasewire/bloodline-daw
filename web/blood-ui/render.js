@@ -397,6 +397,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
   // Canvas expects straight sRGB; the GPU records contain premultiplied linear color.
   const color = p => decodePremulColor(data, p)
   // Bloodline: waveforms are thousands of plain rectangles, so square, unshadowed quads skip save, clip and roundRect.
+  let lastInk = null
   const inks = new Map()
   const ink = p => {
     const key = data.getBigUint64(p, true)
@@ -424,11 +425,13 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
       l = Math.max(l, cx); t = Math.max(t, cy); r = Math.min(r, cx + cw); b = Math.min(b, cy + ch)
       if (r > l && b > t) ctx.fillRect(l, t, r - l, b - t)
     }
-    ctx.fillStyle = ink(p + QUAD.fill)
+    const css = ink(p + QUAD.fill)
+    // Firefox reads the text of a colour again each time it is set.
+    if (css !== lastInk) ctx.fillStyle = lastInk = css
     fill(x, y, x + w, y + h)
     const edge = Math.min(finiteNonNeg(half(p + QUAD.border)), w / 2, h / 2)
     if (edge > 0) {
-      ctx.fillStyle = ink(p + QUAD.secondInk)
+      ctx.fillStyle = lastInk = ink(p + QUAD.secondInk)
       fill(x, y, x + w, y + edge)
       fill(x, y + h - edge, x + w, y + h)
       fill(x, y + edge, x + edge, y + h - edge)
@@ -436,7 +439,9 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     }
     return true
   }
-  return function drawOne(p, flags) {
+  // `goesOn` says that nothing else was painted since the last one.
+  return function drawOne(p, flags, goesOn = false) {
+    if (!goesOn) lastInk = null
     if ((field || pointerFocus) && isSuppressedQuad(data, p, field, pointerFocus)) return
     const x = data.getFloat32(p + QUAD.rect, true)
     const y = data.getFloat32(p + QUAD.rect + 4, true)
@@ -444,6 +449,7 @@ function createQuadPainter(ctx, frame, data, fbClipCount, field, pointerFocus, s
     const h = data.getFloat32(p + QUAD.rect + 12, true)
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || !(w > 0 && h > 0)) return
     if (drawPlain(p, flags, x, y, w, h)) return // Bloodline
+    lastInk = null
     const kind = data.getUint32(p + QUAD.kind, true)
     const radii = [
       finiteNonNeg(half(p + QUAD.radii)),
@@ -1169,7 +1175,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const emitQuads = (qOrder, start, n) => {
         for (let k = 0; k < n; k++) {
           const p = qOrder ? qOrder[start + k] : (start + k) * STRIDE.quad
-          drawQuad(p, data.getUint32(p + QUAD.flags, true))
+          drawQuad(p, data.getUint32(p + QUAD.flags, true), k > 0)
         }
       }
       const emitStrokes = (sOrder, start, n) => {
