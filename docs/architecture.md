@@ -541,6 +541,7 @@ bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: mast
 bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
 bl_watch(h, device: u32) -> bool                 measures what one effect does, from nothing, or none for 0
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
+bl_cuts(h, mut out: [f64]) -> u32                most each effect turned down since the last call: id and dB in pairs; the values needed
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -848,6 +849,9 @@ and 31 after it. Levels are in dB, −120 for silence. Only one effect is watche
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
 
+`bl_cuts` lists every compressor, limiter, gate and other effect that turns down, for the bars in the mixer. It only reads what
+the effects have already worked out, allocates nothing and goes with the same reports.
+
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
@@ -899,6 +903,7 @@ app_effect_arg(h) -> f64                         argument of the effect just ret
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
+app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
 app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status

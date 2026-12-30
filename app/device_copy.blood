@@ -9,6 +9,8 @@ pub struct EffectDesk {
     pub held: Vec<session.EffectCopy> = []
     /// The track that a dragged effect would go to, 0 for the main track, and whether as a copy.
     pub over: Option<u32> = .None
+    /// The place in the list of a strip that it would take, and how far that lies below the top of the list.
+    pub place: Option<(u64, f64)> = .None
     pub copying: bool = false
 }
 
@@ -159,10 +161,7 @@ priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
     if m.launch.open || y >= m.dock_top() { return .None }
     if m.mixer {
         if y < RULER_Y { return .None }
-        if x >= m.w - MAIN_W { return .Some(0) }
-        let (shown, w) = m.strips()
-        let ix = std.f64.floor(std.f64.max(0.0, x) / w).to_u64()
-        return if ix < shown { .Some(m.song.project().tracks[m.desk_first + ix].id) } else { .None }
+        return m.strip_at(x)
     }
     if y < LANES_Y || x < TIMELINE_X { return .None }
     let end = LANES_Y + m.lanes_h()
@@ -173,6 +172,7 @@ priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
 pub fn Model.drag_to_track(mut m: Model, t: Touch) -> bool {
     m.desk.copying = t.cmd
     m.desk.over = m.goal_at(t.x, t.y)
+    m.desk.place = if m.mixer && m.desk.over is .Some(track) { m.place_on_strip(track, t.y) } else { .None }
     if m.dock is .Some(d) && (m.desk.over.is_some() || t.x >= FILES_W) { m.dock = .Some(Dock { gap: .None, ..d }) }
     m.desk.over.is_some() || t.x >= FILES_W
 }
@@ -184,24 +184,40 @@ pub fn Model.drop_effects(mut m: Model, id: u32, copy: bool) {
     let ids = m.chosen_effects()
     if !ids.contains(id) { ids = [id] }
     m.dock = .Some(Dock { gap: .None, ..d })
+    let place = std.mem.replace(mut m.desk.place, .None)
     let track = over ?? d.track
-    let at = if over.is_some() { session.MAX_EFFECTS } else if d.gap is .Some(gap) { gap } else { return }
-    if track == d.track && over.is_some() && !copy { return }
+    let at = if place is .Some(p) { p.0 } else if over.is_some() { session.MAX_EFFECTS } else if d.gap is .Some(gap) { gap } else { return }
+    if track == d.track && over.is_some() && place.is_none() && !copy { return }
+    let _ = m.put_effects(ids, d.track, track, at, copy)
+}
+
+/// Puts down an effect that was dragged from a strip of the mixer, which needs no open panel.
+pub fn Model.drop_strip_effect(mut m: Model, from: u32, id: u32, copy: bool) {
+    let over = std.mem.replace(mut m.desk.over, .None)
+    let place = std.mem.replace(mut m.desk.place, .None)
+    let .Some(track) = over else { return }
+    if track == from && place.is_none() && !copy { return }
+    let _ = m.put_effects([id], from, track, if place is .Some(p) { p.0 } else { session.MAX_EFFECTS }, copy)
+}
+
+/// Moves or copies effects to a place of a chain as one undo step, and gives their ids there. An open panel goes along.
+pub fn Model.put_effects(mut m: Model, ids: [u32], from: u32, track: u32, at: u64, copy: bool) -> Vec<u32> {
     let notes = m.song.copy_effects(ids).view_of().any({ x => x.is_on_notes() })
     let placed = if copy { m.song.paste_effects(m.song.copy_effects(ids), track, at) } else { m.song.move_effects(ids, track, at) }
-    if placed.ids.is_empty() { m.notice = no_place(m, track, notes); return }
-    if track != d.track { m.target_effects(track) }
+    if placed.ids.is_empty() { m.notice = no_place(m, track, notes); return [] }
+    if m.dock is .Some(d) && d.track != track && (d.track == from || copy) { m.target_effects(track) }
     show_placed(mut m, placed)
+    placed.ids
 }
 
 /// Marks the track that a dragged effect would go to.
 pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
-    if !(m.drag is .Some(d) && d.moved && d.grab is .Device { .. }) { return }
+    if !(m.drag is .Some(d) && d.moved && d.grab is .Device { .. } | .StripEffect { .. }) { return }
     let .Some(track) = m.desk.over else { return }
     let row = m.song.project().tracks.find_index({ t => t.id == track }) ?? 0
     let end = LANES_Y + m.lanes_h()
     let (x, y, w, bottom) = if m.mixer {
-        if track == 0 { (m.w - MAIN_W, RULER_Y, MAIN_W, m.desk_end()) } else { (m.strip_x(row), RULER_Y, m.strips().1, m.desk_end()) }
+        if track == 0 { (m.w - MAIN_W, RULER_Y, MAIN_W, m.desk_end()) } else { (m.strip_x(row), RULER_Y, m.strip_w(row), m.desk_end()) }
     } else if track == 0 { (TIMELINE_X, end, m.w - TIMELINE_X, end + MAIN_H) } else {
         let top = LANES_Y + m.row_y(row)
         (TIMELINE_X, std.f64.max(LANES_Y, top), m.w - TIMELINE_X, std.f64.min(end, top + m.height(track)))
@@ -209,7 +225,9 @@ pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
     if bottom <= y { return }
     block(mut v, x, y, w, bottom - y, rgb(ON).with_alpha(0.25))
     block(mut v, x, y, w, 2.0, rgb(SIGNAL))
-    write(mut v, if m.desk.copying { "Copy the effect here" } else { "Move the effect here" }, x + 6.0, y + 4.0, w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if m.desk.place is .Some(p) { block(mut v, x + 4.0, m.list_top() + p.1 - 1.0, w - 9.0, 2.0, rgb(SIGNAL)) }
+    let text = if m.desk.copying { "Copy the effect here" } else { "Move the effect here" }
+    write(mut v, if w < 100.0 { text.replace(" the effect here", "") } else { text }, x + 6.0, y + 4.0, w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
 }
 
 // Drawing

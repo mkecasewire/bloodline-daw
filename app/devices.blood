@@ -398,31 +398,45 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
 
 // The equaliser's curve
 
-/// How much an equaliser with these settings changes a frequency, in decibels. The same filters as `fx/`, which this
-/// package cannot use.
+/// A band of the equaliser: the cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
+/// The same filters as `fx/`, which this package cannot use.
+@derive(Copy)
+struct Filter { g: f64, damp: f64, dry: f64, band: f64, low: f64 }
+
+/// A band with these settings; none if it is off.
+fn band_filter(v: [f64], b: u64, rate: f64) -> Option<Filter> {
+    let at = b * catalog.BAND_PARAMS
+    if v[at + catalog.BAND_ON] == 0.0 { return .None }
+    let w = warped(std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate), rate)
+    let k = 1.0 / v[at + catalog.BAND_Q]
+    let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
+    .Some(match v[at + catalog.BAND_SHAPE].to_u32() {
+        catalog.LOW_SHELF => Filter { g: w / std.f64.sqrt(a), damp: k, dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
+        catalog.BELL => Filter { g: w, damp: k / a, dry: 1.0, band: k / a * (a * a - 1.0), low: 0.0 }
+        catalog.HIGH_SHELF => Filter { g: w * std.f64.sqrt(a), damp: k, dry: a * a, band: k * (1.0 - a) * a, low: 1.0 - a * a }
+        catalog.LOW_CUT => Filter { g: w, damp: k, dry: 1.0, band: -k, low: -1.0 }
+        _ => Filter { g: w, damp: k, dry: 0.0, band: 0.0, low: 1.0 }
+    })
+}
+
+/// A frequency on the scale of the filters.
+fn warped(hz: f64, rate: f64) -> f64 { std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) }
+
+/// What the band makes of the power at a warped frequency.
+fn Filter.power(f: Filter, at: f64) -> f64 {
+    // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
+    let x = at / f.g
+    let re = 1.0 - x * x
+    let im = f.damp * x
+    let top = (f.dry * re + f.low) * (f.dry * re + f.low) + (f.dry * im + f.band * x) * (f.dry * im + f.band * x)
+    top / (re * re + im * im)
+}
+
+/// How much an equaliser with these settings changes a frequency, in decibels.
 pub fn equaliser_db(v: [f64], hz: f64, rate: f64) -> f64 {
+    let at = warped(hz, rate)
     let sum: f64 = 0.0
-    for b in 0..catalog.BANDS {
-        let at = b * catalog.BAND_PARAMS
-        if v[at + catalog.BAND_ON] == 0.0 { continue }
-        let w = std.f64.tan(std.f64.PI * std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate) / rate)
-        let k = 1.0 / v[at + catalog.BAND_Q]
-        let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
-        // The cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
-        let (g, damp, dry, band, low): (f64, f64, f64, f64, f64) = match v[at + catalog.BAND_SHAPE].to_u32() {
-            catalog.LOW_SHELF => (w / std.f64.sqrt(a), k, 1.0, k * (a - 1.0), a * a - 1.0)
-            catalog.BELL => (w, k / a, 1.0, k / a * (a * a - 1.0), 0.0)
-            catalog.HIGH_SHELF => (w * std.f64.sqrt(a), k, a * a, k * (1.0 - a) * a, 1.0 - a * a)
-            catalog.LOW_CUT => (w, k, 1.0, -k, -1.0)
-            _ => (w, k, 0.0, 0.0, 1.0)
-        }
-        // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
-        let x = std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) / g
-        let re = 1.0 - x * x
-        let im = damp * x
-        let top = (dry * re + low) * (dry * re + low) + (dry * im + band * x) * (dry * im + band * x)
-        sum += 10.0 * std.f64.log10(std.f64.max(1e-12, top / (re * re + im * im)))
-    }
+    for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { sum += 10.0 * std.f64.log10(std.f64.max(1e-12, f.power(at))) } }
     sum
 }
 
@@ -442,7 +456,7 @@ priv fn Model.curve_frame(m: Model) -> Frame {
     Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0), h: m.editor_h() - above - 10.0 }
 }
 
-priv fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
+fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
 
 /// The middle of a band's handle. It sits on the curve.
 pub fn Model.handle(m: Model, d: session.Device, band: u64) -> (f64, f64) {

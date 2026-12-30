@@ -370,6 +370,18 @@ async function measure(dist, file, only) {
         `point('pointermove', ${fader}); point('pointerdown', ${fader})`, `point('pointerup', ${fader[0]}, ${fader[1]} + 79)`)
       await page.press('m')
     }
+    if (wanted('mixer')) {
+      const press = (name) => page.run(`[...document.querySelectorAll('button')].find((b) => (b.ariaLabel || b.textContent) === '${name}')?.click()`)
+      await page.press('m')
+      await page.press(' ')
+      await delay(2000)
+      await smooth('Playing with the mixer open', 120, '() => {}')
+      await smooth('Scrolling through the mixer while playing', 80, `(i) => point('wheel', 900, 500, { deltaY: i < 40 ? 60 : -60 })`)
+      await press('Narrow')
+      await smooth('Playing with narrow strips in the mixer', 120, '() => {}')
+      await page.press(' ')
+      await page.press('m')
+    }
     const memory = await page.run('app.x.memory.buffer.byteLength')
     rows.push({ name: 'Memory of the app (MB)', once: memory / 2 ** 20 })
     rows.push({ name: 'Memory of the page\'s JavaScript (MB)', once: (await metrics()).JSHeapUsedSize / 2 ** 20 })

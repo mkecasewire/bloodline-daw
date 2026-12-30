@@ -201,6 +201,11 @@ pub fn is_effect(kind: u32) -> bool {
     false
 }
 
+/// Whether this turns the sound down by what it hears, so that there is something to show; see `fx.Device.reduction`.
+pub fn turns_down(kind: u32) -> bool {
+    kind == COMPRESSOR || kind == LIMITER || kind == GATE || kind == DE_ESSER || kind == MULTIBAND || kind == DYNAMIC_EQ || kind == DUCKER
+}
+
 /// Whether an effect hears a moment ahead, which makes everything that much later.
 pub fn looks_ahead(kind: u32) -> bool { kind == LIMITER || kind == SATURATOR }
 
