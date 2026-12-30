@@ -56,9 +56,10 @@ clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, 
 note count (1)  0                                                          × track_count
 ```
 
-`gain` is linear. `audible` combines mute and solo. The length must match the counts exactly.
-`material` is a positive integer local to a session. The session compares tempo, clips and ordered track ids
-across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
+`gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
+`material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
+routes of tracks and sends across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
+number, and so do the beginning and end of a take.
 It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, ordered track ids, kinds and outputs, and ordered send ids and endpoints match. Send gains may differ.
@@ -66,6 +67,17 @@ only when its number, ordered track ids, kinds and outputs, and ordered send ids
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
+
+## Groups, returns, sends and takes in `session`
+
+- Groups and returns are tracks. A group stands above its members in the list and may be in another group. Moving,
+  copying or deleting it includes its members; `ungroup` keeps them. `set_track_group` alone changes who is in a group.
+- A project holds up to 1,024 sends, one from a track or group to each return. Deleting a return removes its sends.
+- `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
+  In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
+  track. The plan then leaves out the loop and that track's clips.
+- Saved files have version 2, and version 1 still opens. The number must rise with every new stored field, because
+  unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## `engine.wasm`
 
@@ -131,6 +143,8 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_preview_sample(h) -> u32                     selected audio file, 0 for none
+app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player status
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
@@ -162,6 +176,17 @@ up and down. `web/blood-ui/host.js` asks after every step and turns them into CS
 
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
+
+File preview effects use `20` to play, `21` to stop (both take the file id) and `22` for linear preview volume.
+The host reads `app_preview_sample` before handling effects. On a selection change, `web/preview.js` stops
+the old preview and reads one file from storage. It discards superseded reads and keeps the selected audio
+as a Web Audio buffer. A gain envelope fades both ends, and a separate volume control connects directly to
+the audio context destination. Starting song playback stops this player. Starting a preview leaves playback,
+the project, meters and mix exports alone.
+
+Removing unused files asks for confirmation and respects the session's undo and redo history. Effect `23`
+releases the removed file by id from the engine and cancels a pending upload. The next
+successful autosave removes unreferenced files from IndexedDB.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.

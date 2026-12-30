@@ -497,12 +497,13 @@ test "reset keeps only the named samples" {
 
 priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     let track = pick_id([x.id for x in s.project().tracks], mut t)
+    let other = pick_id([x.id for x in s.project().tracks], mut t)
     let clip = pick_id([x.id for x in s.project().clips], mut t)
     let clips = [clip, pick_id([x.id for x in s.project().clips], mut t)]
     // Quarter beats make edges meet often; the odd third makes rounding matter.
     let beat = t.pick(160).to_f64() / 4.0 + if t.pick(4) == 0 { 1.0 / 3.0 } else { 0.0 }
     let by = beat - 20.0
-    match t.pick(if tempo { 19 } else { 18 }) {
+    match t.pick(if tempo { 25 } else { 24 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
@@ -518,6 +519,11 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
+        18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
+        19 | 20 => { let _ = s.set_track_group(track, if t.pick(4) == 0 { 0 } else { other }) }
+        21 => { if t.pick(4) == 0 { let _ = s.ungroup(track) } }
+        22 => { let _ = s.set_send(track, other, beat / 40.0) }
+        23 => { let _ = s.remove_send(track, other) }
         _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
     }
 }
@@ -722,8 +728,14 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
             assert full[13] >= before[13] && full[14] == 1.0
             if full[13] == before[13] {
                 assert full[8] == before[8]
-                let end = 20 + 6 * full[8].to_u64()
-                for i in 0..full[8].to_u64() { assert full[20 + 6 * i] == before[20 + 6 * i] }
+                assert full[12] == before[12]
+                let sends = 20 + 6 * full[8].to_u64()
+                let end = sends + 4 * full[12].to_u64()
+                // Ids, kinds and routes hold; levels may differ.
+                for i in 0..full[8].to_u64() {
+                    for k in [0u64, 4, 5] { assert full[20 + 6 * i + k] == before[20 + 6 * i + k] }
+                }
+                for i in 0..full[12].to_u64() { assert full[sends + 4 * i..sends + 4 * i + 3] == before[sends + 4 * i..sends + 4 * i + 3] }
                 assert full[end..] == before[end..]
                 assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
                 assert posted[0..14] == full[0..14] && posted[16..] == full[16..end]
