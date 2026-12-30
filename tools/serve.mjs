@@ -3,14 +3,29 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { cachePrefix, oldCaches } from '../web/sw.js'
 
 const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm',
   '.wgsl': 'text/plain; charset=utf-8',
 }
+
+// Development always reads the latest build. This worker replaces a real one installed earlier at the same address,
+// deletes its files and never intercepts requests.
+const DEV_WORKER = `${cachePrefix}
+${oldCaches}
+self.addEventListener('install', (event) => event.waitUntil(self.skipWaiting()))
+self.addEventListener('activate', (event) => event.waitUntil((async () => {
+  const old = oldCaches(await caches.keys(), self.registration.scope, '')
+  await Promise.all(old.map((key) => caches.delete(key)))
+  await self.clients.claim()
+})()))
+`
 
 /** A server for the files under `folder` and nothing outside it. */
 export function serve(folder) {
@@ -30,6 +45,7 @@ export function serve(folder) {
     const file = resolve(root, `.${path.endsWith('/') ? `${path}index.html` : path}`)
     if (!file.startsWith(root + sep) || path.includes('\0')) return send(404, 'Not found')
     try {
+      if (file === resolve(root, 'sw.js')) return send(200, DEV_WORKER, TYPES['.js'])
       send(200, await readFile(file), TYPES[extname(file)] ?? 'application/octet-stream')
     } catch {
       send(404, 'Not found')

@@ -1,0 +1,139 @@
+namespace wave
+
+test "extensible WAV validates its GUID, alignment and significant bits" {
+    let file: Vec<u8> = [
+        'R','I','F','F', 68,0,0,0, 'W','A','V','E',
+        'f','m','t',' ', 40,0,0,0, 254,255, 2,0, 128,187,0,0, 0,220,5,0,
+        8,0, 32,0, 22,0, 24,0, 3,0,0,0,
+        1,0,0,0, 0,0,16,0, 128,0,0,170,0,56,155,113,
+        'd','a','t','a', 8,0,0,0, 255,1,0,0, 0,0,128,191,
+    ]
+    let .Ok(pcm) = open(file) else { assert false; return }
+    assert pcm.frames == 1 && pcm.valid_bits == 24 && pcm.bits == 32 && !pcm.recovered
+    let out = [0.0f32; 1]
+    assert read(pcm, file, 0, 0, mut out) == 1 && out[0] == 1.0 / 8388608.0
+    file[44] = 3
+    assert open(file) is .Err(.InvalidFormat)
+    file[38] = 32
+    let .Ok(ieee) = open(file) else { assert false; return }
+    assert read(ieee, file, 1, 0, mut out) == 1 && out[0] == -1.0
+    file[32] = 4
+    assert open(file) is .Err(.InvalidFormat)
+    file[32] = 8
+    file[59] = 0
+    assert open(file) is .Err(.UnsupportedEncoding)
+    file[36] = 23
+    assert open(file) is .Err(.InvalidFormat)
+}
+
+test "BW64 skips a padded ds64 table entry and reads a block beyond four GiB" {
+    let header: Vec<u8> = [
+        'B','W','6','4', 255,255,255,255, 'W','A','V','E',
+        'd','s','6','4', 40,0,0,0, 98,0,0,0,1,0,0,0, 4,0,0,0,1,0,0,0,
+        0,0,0,0,0,0,0,0, 1,0,0,0, 'J','U','N','K', 1,0,0,0,0,0,0,0,
+        'J','U','N','K', 255,255,255,255, 123,0,
+        'f','m','t',' ', 16,0,0,0, 1,0, 1,0, 128,187,0,0, 0,119,1,0, 2,0, 16,0,
+        'd','a','t','a', 255,255,255,255,
+    ]
+    let bytes = 0x1_0000_0004u64
+    let length = header.len() + bytes
+    let .Ok(info) = open_prefix(header, length) else { assert false; return }
+    assert info.container == .Bw64 && info.offset == 102 && info.frames == bytes / 2
+    assert info.ignored == [0x4a554e4b] && !info.recovered
+    let out = [0.0f32; 3]
+    assert decode(info, [0,64,0,192], 0, mut out) == 2
+    assert out[0] == 0.5 && out[1] == -0.5
+    assert open_prefix(header, 0) is .Err(.InvalidHeader)
+    header[48] = 0
+    assert open(header) is .Err(.InvalidHeader)
+    header[44] = 2
+    assert open(header) is .Err(.InvalidHeader)
+}
+
+test "AIFF skips SSND offset and unused block bytes and rejects impossible offsets" {
+    let file = aiff_example(16, [], [123,123, 64,0, 128,0, 42,42])
+    file[25] = 2 // COMM frame count
+    file[49] = 2 // SSND offset
+    file[53] = 8 // SSND block size
+    expect_audio(file, [0.5, -1.0])
+    file[46] = 255
+    assert open(file) is .Err(.Truncated)
+}
+
+test "AIFF-C PCM identifiers written by independent encoders" {
+    expect_audio(aiff_example(8, ['r','a','w',' '], [0, 192]), [-1.0, 0.5])
+    expect_audio(aiff_example(24, ['4','2','n','1'], [0,0,64, 0,0,192]), [0.5, -0.5])
+    expect_audio(aiff_example(32, ['2','3','n','i'], [0,0,0,192]), [-0.5])
+    expect_audio(aiff_example(24, ['i','n','2','4'], [64,0,0, 192,0,0]), [0.5, -0.5])
+    expect_audio(aiff_example(32, ['i','n','3','2'], [192,0,0,0]), [-0.5])
+    assert open(aiff_example(16, ['u','l','a','w'], [1,2])) is .Err(.UnsupportedEncoding)
+}
+
+test "crash lengths preserve complete frames while real trailing chunks stay out of audio" {
+    let file = wav_example(16, 1, [0,64, 0,128, 0,32, 17])
+    file[4] = 0
+    for n in [0u32, 2, 0xffff_ffff] {
+        std.bytes.store_u32_le_slice(mut file, 40, n)
+        let .Ok(info) = open(file) else { assert false; return }
+        assert info.frames == 3 && info.recovered
+        let out = [0.0f32; 4]
+        assert read(info, file, 0, 0, mut out) == 3
+        assert out[0] == 0.5 && out[1] == -1.0 && out[2] == 0.25
+    }
+    let aiff = aiff_example(16, [], [0,0, 64,0])
+    aiff[25] = 0
+    aiff[45] = 0
+    let .Ok(saved) = open(aiff) else { assert false; return }
+    assert saved.frames == 2 && saved.recovered
+
+    let empty = wav_example(8, 1, [])
+    empty.append_copy(['i','n','s','t', 7,0,0,0, 64,0,0,0,127,0,127,0])
+    empty[4] = 52
+    let .Ok(info) = open(empty) else { assert false; return }
+    assert info.frames == 0 && !info.recovered && info.metadata.root_key == .Some(64)
+}
+
+test "the supported rate and channel limits apply to the file header" {
+    let file = wav_example(8, 1, [0,0,0,0,0,0,0,255])
+    file[22] = 8
+    file[32] = 8
+    std.bytes.store_u32_le_slice(mut file, 24, 192000)
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.channels == 8 && info.sample_rate == 192000.0 && info.frames == 1
+    for n in [7999u32, 192001, std.u32.MAX] {
+        std.bytes.store_u32_le_slice(mut file, 24, n)
+        assert open(file) is .Err(.SampleRate)
+    }
+    for n in [0u8, 9, 255] {
+        file[22] = n
+        assert open(file) is .Err(.Channels)
+    }
+    let aiff = aiff_example(8, [], [128,0])
+    aiff[28] = 255
+    assert open(aiff) is .Err(.SampleRate)
+    aiff[28] = 64
+    aiff[30] = 1
+    assert open(aiff) is .Err(.SampleRate)
+}
+
+test "a recorder placeholder can be followed by samples that look like text" {
+    let file = wav_example(8, 1, [64,64,64,64,64,64,64,64])
+    file[4] = 0
+    file[40] = 0
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.recovered && info.frames == 8
+    let .Ok(prefix) = open_prefix(file[0..44], file.len()) else { assert false; return }
+    assert prefix.recovered && prefix.frames == 8
+}
+
+test "odd audio padding and many ignored chunks never count as samples" {
+    let file = wav_example(8, 1, [192])
+    file.push(0)
+    for _ in 0..100 { file.append_copy(['J','U','N','K', 0,0,0,0]) }
+    let size = file.len().to_u32() - 8
+    std.bytes.store_u32_le_slice(mut file, 4, size)
+    let .Ok(info) = open(file) else { assert false; return }
+    assert info.frames == 1 && !info.recovered && info.ignored.len() == 64
+    let out = [0.0f32; 2]
+    assert read(info, file, 0, 0, mut out) == 1 && out[0] == 0.5
+}

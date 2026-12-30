@@ -1,10 +1,11 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
+import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { openStore } from './store.js'
-import { breathe, chunks, drainEffects, lend, pull } from './wasm.js'
+import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -15,6 +16,8 @@ const surface = document.getElementById('surface')
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
+const setPicker = document.getElementById('live-set')
+const folderPicker = document.getElementById('audio-folder')
 
 let ui = null
 let revision = 0n
@@ -54,7 +57,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, onState, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store, readPlan, onState, onSound: () => sendHostState(), report: show })
 // Added before the UI host's own listener, which closes the app when the page goes away.
 addEventListener('pagehide', saveNow)
 document.addEventListener('visibilitychange', () => {
@@ -97,7 +100,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
-    audio.setPlan(readPlan())
+    audio.planChanged()
   })
   clearTimeout(saveTimer)
   saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
@@ -120,6 +123,12 @@ function perform(effect, argument) {
     }
     case EFFECT.demo:
       return enqueue(loadDemo)
+    case EFFECT.chooseLiveSet:
+      return setPicker.click()
+    case EFFECT.chooseAudioFolder:
+      return chooseAudioFolder()
+    case EFFECT.buildLiveSet:
+      return enqueue(buildLiveSet)
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
@@ -131,9 +140,9 @@ function enqueue(job) {
   jobs = jobs.then(job).catch((error) => show(error.message))
 }
 
-function readPlan() {
+function readPlan(material = 0) {
   const { exports, handle } = ui
-  return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, ptr, length))
+  return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
 }
 
 function saveNow() {
@@ -221,12 +230,108 @@ async function loadDemo() {
       throw Error('the app refused it')
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
-    const bpm = readPlan()[1]
+    const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
     for (const id of ids) exports.app_import_cancel(handle, id)
     throw Error(`The demo song did not load: ${error.message}.`)
+  } finally {
+    status('')
+  }
+}
+
+// The Live set being imported: `needs` is what `app_live_needs` says, `found` maps the number of a file to the file.
+let liveSet = null
+
+async function openLiveSet(file) {
+  status(`Reading ${file.name}…`)
+  const { exports, handle } = ui
+  let opened = false
+  try {
+    const xml = await unpackSet(file)
+    const name = new TextEncoder().encode(file.name.replace(/\.als$/i, ''))
+    status('')
+    opened = !!lend(exports, [name, xml], (...slices) => exports.app_live_open(handle, ...slices))
+  } catch (error) {
+    status('')
+    throw Error(`${file.name} was not imported: ${error.message}.`)
+  }
+  // The app says what is wrong with a set it refuses.
+  if (opened) {
+    const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
+    liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
+  }
+  ui.wake()
+}
+
+/** Asks for the folder with the set's audio. A page cannot open the paths in the set by itself. */
+async function chooseAudioFolder() {
+  if (!window.showDirectoryPicker) return folderPicker.click()
+  try {
+    const folder = await window.showDirectoryPicker({ id: 'live-audio' })
+    enqueue(() => findAudio((files) => findInFolder(folder, files)))
+  } catch (error) {
+    // Closing the browser's dialog is not a problem.
+    if (error.name !== 'AbortError') show(`The folder could not be opened: ${error.message}.`)
+  }
+}
+
+/** Looks for the files still missing. `search` takes them and returns a file or undefined for each. */
+async function findAudio(search) {
+  const { needs, found } = liveSet
+  const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
+  status('Looking for the audio files…')
+  try {
+    const files = await search(missing.map((i) => needs.files[i]))
+    files.forEach((file, n) => file && found.set(missing[n], file))
+    if (!files.some(Boolean)) show('None of the missing audio files are in that folder.')
+  } finally {
+    status('')
+  }
+  const flags = Uint8Array.from(needs.files, (_, i) => (found.has(i) ? 1 : 0))
+  lend(ui.exports, [flags], (ptr, length) => ui.exports.app_live_found(ui.handle, ptr, length))
+  ui.wake()
+}
+
+/** Decodes and converts the audio that was found, then replaces the project with the set. */
+async function buildLiveSet() {
+  const { exports, handle } = ui
+  const { needs, found } = liveSet
+  const ids = new Uint32Array(needs.sources.length)
+  const samples = new Map()
+  const worker = new URL('./warp-worker.js', import.meta.url)
+  try {
+    const wasm = await loadEngine()
+    let count = 0
+    for (const [index, file] of found) {
+      status(`Importing ${file.name} (${++count} of ${found.size})…`)
+      try {
+        // The file may have moved since it was found.
+        const bytes = await file.arrayBuffer().catch(() => {
+          throw Error('it can no longer be opened')
+        })
+        const sample = await audio.decode(new Blob([bytes])).catch(() => {
+          throw Error('the browser cannot read this kind of file')
+        })
+        for (const [i, source] of needs.sources.entries()) {
+          if (source.file !== index) continue
+          const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
+          ids[i] = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, played)
+          samples.set(ids[i], played)
+        }
+      } catch (error) {
+        show(`${file.name} was not imported: ${error.message}.`)
+      }
+    }
+    if (!lend(exports, [ids], (ptr, length) => exports.app_live_build(handle, ptr, length))) {
+      throw Error('The Live set was not imported: it does not fit in a project.')
+    }
+    for (const [id, sample] of samples) store.putSample(id, sample)
+    ui.wake()
+  } catch (error) {
+    for (const id of samples.keys()) exports.app_import_cancel(handle, id)
+    throw error
   } finally {
     status('')
   }
@@ -260,7 +365,7 @@ async function ask(url, question, transfer = []) {
   try {
     return await new Promise((resolve, reject) => {
       worker.onmessage = ({ data }) => resolve(data)
-      worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
+      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
       worker.postMessage(question, transfer)
     })
   } finally {
@@ -294,6 +399,18 @@ picker.addEventListener('change', () => {
   enqueue(() => importFiles(files, -1, -1))
 })
 
+setPicker.addEventListener('change', () => {
+  const [file] = setPicker.files
+  setPicker.value = ''
+  if (file) enqueue(() => openLiveSet(file))
+})
+
+folderPicker.addEventListener('change', () => {
+  const files = [...folderPicker.files]
+  folderPicker.value = ''
+  enqueue(() => findAudio((wanted) => findInList(files, wanted)))
+})
+
 /** A pointer position in the surface's own coordinates. */
 function surfacePoint(event) {
   const box = surface.getBoundingClientRect()
@@ -317,7 +434,9 @@ addEventListener('drop', (event) => {
   overlay.hidden = true
   const files = [...event.dataTransfer.files]
   const point = surfacePoint(event)
-  if (ui) enqueue(() => importFiles(files, ...point))
+  if (!ui) return
+  const set = files.find((file) => /\.als$/i.test(file.name))
+  enqueue(() => (set ? openLiveSet(set) : importFiles(files, ...point)))
 })
 
 // Captured on the window, so the app decides before the UI host scrolls or the browser zooms.

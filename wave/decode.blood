@@ -1,0 +1,65 @@
+namespace wave
+
+priv fn supported(info: Info) -> bool {
+    if info.channels < 1 || info.channels > 8 { return false }
+    if info.floating {
+        return (info.bits == 32 || info.bits == 64) && info.valid_bits == info.bits
+    }
+    let pcm = info.bits == 8 || info.bits == 16 || info.bits == 24 || info.bits == 32
+    pcm && info.valid_bits >= 1 && info.valid_bits <= info.bits
+}
+
+/// Read one channel starting at a zero-based frame in the original file. Return the frames written.
+pub fn read(info: Info, data: [u8], channel: u32, first: u64, mut out: [f32]) -> u32 {
+    if !supported(info) || info.offset > data.len() { return 0 }
+    // Bound by the actual bytes before multiplying a possibly huge frame count.
+    let stride = (info.channels * (info.bits / 8)).to_u64()
+    let frames = std.num.min(info.frames, (data.len() - info.offset) / stride)
+    if first >= frames { return 0 }
+    let start = info.offset + first * stride
+    let end = info.offset + frames * stride
+    decode(info, data[start..end], channel, mut out)
+}
+
+/// Decode one channel from a frame-aligned block of raw audio, returning the complete frames written.
+pub fn decode(info: Info, block: [u8], channel: u32, mut out: [f32]) -> u32 {
+    if !supported(info) || channel >= info.channels { return 0 }
+    let width = (info.bits / 8).to_u64()
+    let stride = width * info.channels.to_u64()
+    let start = channel.to_u64() * width
+    let n = std.num.min(std.num.min(block.len() / stride, out.len()), std.u32.MAX.to_u64())
+    if info.floating {
+        for i in 0..n {
+            out[i] = float_sample(block, start + i * stride, info.bits, info.little_endian)
+        }
+    } else {
+        // PCM valid bits are left-aligned. Flip the sign bit on signed bytes to use the same bias as WAV.
+        let flip: u8 = if info.unsigned_8 { 0 } else { 128 }
+        let shift = (info.bits - info.valid_bits).to_i32()
+        let scale = 1.0f32 / (1u32 << (info.valid_bits - 1)).to_f32()
+        for i in 0..n {
+            let raw = pcm_sample(block, start + i * stride, info.bits, info.little_endian, flip)
+            out[i] = (raw >> shift).to_f32() * scale
+        }
+    }
+    n.to_u32()
+}
+
+priv fn pcm_sample(b: [u8], at: u64, bits: u32, le: bool, flip: u8) -> i32 {
+    match bits {
+        8 => (b[at] ^ flip).to_i32() - 128
+        16 => (if le { std.bytes.load_i16_le(b, at) } else { std.bytes.load_i16_be(b, at) }).to_i32()
+        24 => if le { std.bytes.load_i24_le(b, at) } else { std.bytes.load_i24_be(b, at) }
+        _ => if le { std.bytes.load_i32_le(b, at) } else { std.bytes.load_i32_be(b, at) }
+    }
+}
+
+// Retain float headroom, but keep NaN, infinity and values outside f32 out of the signal path.
+priv fn float_sample(b: [u8], at: u64, bits: u32, le: bool) -> f32 {
+    if bits == 32 {
+        let x = std.f32.from_bits(if le { std.bytes.load_u32_le(b, at) } else { std.bytes.load_u32_be(b, at) })
+        return if std.f32.is_finite(x) { x } else { 0.0 }
+    }
+    let x = std.f64.from_bits(if le { std.bytes.load_u64_le(b, at) } else { std.bytes.load_u64_be(b, at) })
+    if x.abs() <= std.f32.MAX.to_f64() { x.to_f32() } else { 0.0 }
+}
