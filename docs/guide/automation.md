@@ -84,6 +84,8 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
 
 - **In a loop** you can hold on past the end. The next round writes over the one before.
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
+  needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are not written.
 
 ## Choose what to change
@@ -145,5 +147,5 @@ and choose **Stop moving** to end it.
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
+- While the song plays, the open window of a VST3 plugin shows its knobs moving with their lanes.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

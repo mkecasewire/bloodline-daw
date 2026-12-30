@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
+  window then follows its lanes. Read more in [Automation](automation.md).
 - **Make a part swing.** Give notes or the pieces of a loop a ready groove, or click another clip to take its feel.
   [Groove…](app) Read more in [Writing notes](notes.md).
 - **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
