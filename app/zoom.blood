@@ -66,7 +66,7 @@ pub fn Model.view_command(mut m: Model, action: ViewCommand) {
             let x = m.x_of(beat)
             let factor = if action is .In { 2.0 } else { 0.5 }
             if x >= 0.0 && x <= m.timeline_w() {
-                m.zoom_at(TIMELINE_X + x, factor)
+                m.zoom_at(m.timeline_x() + x, factor)
             } else {
                 // Bring an offscreen marker into view before zooming around it.
                 m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)

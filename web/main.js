@@ -5,6 +5,7 @@ import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
+import { harmony } from './listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
@@ -15,26 +16,32 @@ import { readCover } from './cover.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
+import { paintView } from './paint-view.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
+import { createHarmonies } from './harmonies.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
+import { createChordSound } from './chord-sound.js'
+import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
+import { createLoading } from './loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
+import { createStrays } from './strays.js'
 import { createLiveTake } from './live-take.js'
 import { createFilm } from './film.js'
 import { createFinish } from './master.js'
@@ -64,6 +71,9 @@ import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
+import { runMixJob } from './mixes.js'
+import { melody } from './listen.js'
+import { createZones } from './zones.js'
 import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
@@ -96,7 +106,10 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
+  mixJob: 250,
   watch: 227,
+  viewMix: 232,
+  listenAs: 233,
   cancelExport: 16,
   preview: 20,
   stopPreview: 21,
@@ -141,6 +154,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  makeVoices: 241,
+  stopVoices: 242,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -159,6 +174,10 @@ const EFFECT = {
   leaveLate: 191,
   clicks: 194,
   soundNote: 193,
+  hearChord: 245,
+  chooseRecordings: 240,
+  zoneJob: 243,
+  saveZones: 244,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -190,6 +209,7 @@ const EFFECT = {
   takeLoop: 172,
   useKeys: 169,
   useMidi: 170,
+  fingers: 260,
   storeSounds: 175,
   soundFile: 176,
 }
@@ -197,6 +217,9 @@ const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
+// How the fingers of MIDI keyboards are told apart, and what `setFingers` calls it.
+const FINGERS_KEY = 'midiFingers'
+const FINGER_MODES = ['auto', 'on', 'off']
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
@@ -227,6 +250,7 @@ const guide = document.getElementById('guide')
 const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
+const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
@@ -251,8 +275,6 @@ let activeExport = null
 // Then an export takes time from the sound of a song that plays. With more there is room for both.
 const fewCores = navigator.hardwareConcurrency <= 4
 let restoring = false
-// Audio that waits in the app for the song it will belong to, which is not the open one.
-const strays = new Set()
 let forceWhole = false
 
 // Keep one update offer in the existing notice, without stealing keyboard focus.
@@ -335,6 +357,7 @@ function drawNotice() {
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
   if (appFailed) return
+  trackCard.tell(text.replace('\x1f', ''))
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
@@ -408,6 +431,14 @@ const store = await openStore((text, error) => {
   }
 }, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
 tab.song = store.song()
+// Audio that waits in the app for the song it will belong to, which is not the open one.
+const strays = createStrays({
+  store,
+  importSample,
+  // An app that has stopped keeps nothing.
+  cancel: (id) => appFailed || ui.exports.app_import_cancel(ui.handle, id),
+  changed: () => ui.wake(),
+})
 const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
@@ -415,6 +446,7 @@ const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
+const painting = paintView(surface, store, () => clipJobs.after, show)
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
   ui: () => ui,
@@ -425,6 +457,18 @@ const ideas = createIdeas({
   cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
   keep: store.putSample,
   report: show,
+})
+const zones = createZones({
+  ui: () => ui,
+  read: (id) => store.sample(id),
+  add: importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  decode: (file) => audio.decode(file),
+  melody,
+  zip: zipFiles,
+  download,
+  status,
 })
 const makeBuiltin = createMaker(loadEngine)
 const builtin = createBuiltin({
@@ -452,6 +496,9 @@ const sampleFolders = createSampleFolders({
     loadMarks: (json) => lend(ui.exports, [json], (ptr, length) => ui.exports.app_samples_marks_load(ui.handle, ptr, length)),
     heard: (file, bpm, seconds) => ui.exports.app_samples_heard(ui.handle, file, bpm, seconds),
     beat: (seconds) => ui.exports.app_samples_beat(ui.handle, seconds),
+    unkeyed: (file, seconds) => ui.exports.app_samples_unkeyed(ui.handle, file, seconds),
+    key: (file, tonic, minor, clear, next) => ui.exports.app_samples_key(ui.handle, file, tonic, minor ? 1 : 0, clear, next),
+    shift: (file) => ui.exports.app_samples_shift(ui.handle, file),
   },
   pickFolder: window.showDirectoryPicker && (() => window.showDirectoryPicker({ id: 'samples' }).catch((error) => {
     if (error.name !== 'AbortError') throw error
@@ -466,9 +513,11 @@ const sampleFolders = createSampleFolders({
   connect: async () => plugins.known() && plugins.find(),
   decode: (file) => audio.decode(file),
   findTempo,
+  findKey: harmony,
   playhead: () => audio.playhead(),
   report: show,
   inform,
+  takeBack,
 })
 // A friend's tracks while the app shows them, as `unpackTracks` gives them, and their audio by its id in the plan.
 let friend = null
@@ -487,6 +536,10 @@ const audio = createAudio({
   },
   onEngineError: error => problems.notice('engine', error),
   onRenew: renewed,
+})
+const harmonies = createHarmonies({
+  ui: () => ui, store, importSample, engine: loadEngine, readPlan: finishedPlan, report: show,
+  load: (id) => audio.load(id), rate: () => audio.sampleRate(),
 })
 let stretchModule
 const stretches = createStretches({
@@ -661,6 +714,7 @@ async function startAlign() {
   }
 }
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
+clipJobs.register('paint', new URL('./paint-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
@@ -729,7 +783,7 @@ const freezer = createFreezer({
   status,
   report: show,
 })
-const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: onPluginEvent, onReady: useCompanion })
 const controls = createControls({
   settings,
   readSnapshot: () => {
@@ -754,6 +808,7 @@ const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
   turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
+  touch: (...finger) => ui.exports.app_take_finger(ui.handle, ...finger),
   now: () => audio.context().currentTime,
   keep: (events, seconds) => store.rescue.notes(++notesKept, { events, seconds }),
 })
@@ -778,11 +833,23 @@ const midiOut = createMidiOut({
   },
   missing: (text) => trouble('hardware', text),
 })
+const layerKeys = createLayerKeys()
 // Before the UI host, whose shortcuts must not see the keys that are notes.
+const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
-  play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
-  wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
+  play(track, pitch, velocity, on) {
+    const outside = midiOut.play(track, pitch, velocity, on)
+    // The engine plays the layers of what it plays. Hardware synths are not in it.
+    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
+    outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
+  },
+  wheels(track, ...turn) {
+    const outside = midiOut.wheels(track, ...turn)
+    for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
+    outside || audio.wheels(track, ...turn)
+  },
+  express: audio.express,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
@@ -793,6 +860,10 @@ const livePlay = createLivePlay({
   onWheels(turned) {
     liveTake.wheels(turned)
     lastPlayed.wheels(turned)
+  },
+  onFinger(finger) {
+    liveTake.finger(finger)
+    lastPlayed.finger(finger)
   },
   taken: controls.takes,
   onKeys({ octave, velocity }) {
@@ -1020,6 +1091,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
+let layers = ''
 let notesSeen = ''
 
 /** Runs after every step of the interface. */
@@ -1053,10 +1125,11 @@ function update() {
   if (restoring) return
   selectPreview()
   spectrum(ui)
+  painting(ui)
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track)
+  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1092,8 +1165,15 @@ function announce() {
   if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
-/** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
+/** Tells the audio engine which effects change the notes that are played by hand, and which tracks play them too, if that is new. */
 function changeNotes(track) {
+  const others = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layers(ui.handle, ptr, length))
+  const list = others.length ? `${track}:${others}` : ''
+  if (list !== layers) {
+    layers = list
+    layerKeys.set(others)
+    audio.layers(track, others)
+  }
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return
@@ -1225,6 +1305,12 @@ function perform(effect, argument) {
       return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
+    case EFFECT.chooseRecordings:
+      return chooseRecordings()
+    case EFFECT.zoneJob:
+      return enqueue(() => zones.work(argument))
+    case EFFECT.saveZones:
+      return enqueue(zones.save)
     case EFFECT.chooseScala:
       return chooseScala()
     case EFFECT.loadSampled:
@@ -1241,20 +1327,26 @@ function perform(effect, argument) {
     case EFFECT.stopSets:
       return settle(liveSets.stop(!!argument))
     case EFFECT.openFoundSet:
-      return enqueue(async () => {
+      return enqueue(trackCard.around(async () => {
         const found = await liveSets.open(argument)
         if (found) await openLiveSet(found.file, found.search)
-      })
+      }))
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
     case EFFECT.buildLiveSet:
-      return enqueue(buildLiveSet)
+      return enqueue(trackCard.around(buildLiveSet))
     case EFFECT.measure:
       return audio.measure(argument)
     case EFFECT.watch:
       return audio.watch(argument)
+    case EFFECT.viewMix:
+      return audio.view([...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_view_sources(ui.handle, ptr, length))], argument === 1)
+    case EFFECT.listenAs:
+      return audio.listenAs(argument)
     case EFFECT.measureFile:
       return enqueue(async () => measureFile(await finishedPlan()))
+    case EFFECT.mixJob:
+      return enqueue(() => runMixJob(mixHost))
     case EFFECT.keepKeys:
       settings.set('shortcuts', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_key_changes(ui.handle, ptr, length))))
       return listenForKeys()
@@ -1290,8 +1382,14 @@ function perform(effect, argument) {
     case EFFECT.checkMix: return startCheck()
     case EFFECT.stopCheck: return stopCheck()
     case EFFECT.soundNote: return livePlay.sound(argument < 0 ? null : argument >> 7, (argument & 127) / 127)
+    case EFFECT.hearChord:
+      audio.resume()
+      return playChord(argument)
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
+    case EFFECT.fingers:
+      settings.set(FINGERS_KEY, argument)
+      return livePlay.setFingers(FINGER_MODES[argument])
     case EFFECT.guide: return openGuide()
     case EFFECT.backup: return settle(backUp())
     case EFFECT.news:
@@ -1314,6 +1412,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.makeVoices: return harmonies.start()
+    case EFFECT.stopVoices: return harmonies.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
@@ -1448,13 +1548,15 @@ async function useMidi() {
 
 /** Uses MIDI keyboards again after a reload, if that needs no question. */
 async function resumeMidi() {
+  const fingers = settings.get(FINGERS_KEY)
+  if (fingers && ui.exports.app_finger_mode(ui.handle, fingers)) livePlay.setFingers(FINGER_MODES[fingers])
   if (!settings.get(MIDI_KEY)) return
   const answer = await navigator.permissions?.query({ name: 'midi' }).catch(() => null)
   if (answer?.state === 'granted') await livePlay.useMidi()
 }
 
-const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there.'
-const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there.'
+const SLEPT = 'The computer slept or paused the sound, so the song stopped where it was. Press Shift+Space to go on from there, or Play to start at the marker.'
+const AGAIN = 'The audio device stopped, so Bloodline opened it again. Press Shift+Space to go on from there, or Play to start at the marker.'
 
 /** There is a new output. The recorder belongs to the old one. */
 function renewed() {
@@ -1573,6 +1675,12 @@ function stretchCalls() {
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
   }
+}
+
+function onPluginEvent(message) {
+  // The space bar in the window of a plugin plays the song as it does here.
+  if (message.event === 'space') return runCommand(message.shift ? 'Continue from where playback stopped' : 'Play or stop')
+  pluginTracks.onEvent(message)
 }
 
 function useCompanion(companion, list = []) {
@@ -1702,10 +1810,10 @@ function projectJson(handle) {
 /** The open song as JSON, without the audio that waits for another one. */
 function songJson() {
   const json = projectJson(ui.handle)
-  if (!strays.size || !json.length) return json
+  if (!strays.ids.size || !json.length) return json
   return withHiddenApp((app) => {
     loadInto(app, json)
-    for (const id of strays) ui.exports.app_import_cancel(app, id)
+    for (const id of strays.ids) ui.exports.app_import_cancel(app, id)
     return projectJson(app)
   })
 }
@@ -1720,7 +1828,7 @@ function saveBeforeLeaving() {
   // Moving the view alone doesn't change the project revision or start the save timer.
   if (!ui || appFailed || restoring || !store.writable()) return
   const { exports, handle } = ui
-  const json = projectJson(handle)
+  const json = songJson()
   if (json.length) store.leave(json)
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
@@ -1762,7 +1870,7 @@ async function saveNow(force = false) {
 let heardPlaying = false
 
 function onState(state) {
-  const { position, time, playing, mixing = false, peaks, measured, effect, latency, launches = new Float64Array(0), switches } = state
+  const { position, time, playing, mixing = false, peaks, measured, effect, views = [], cuts = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
@@ -1791,6 +1899,8 @@ function onState(state) {
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   lend(exports, [effect?.values ?? new Float32Array(0)], (ptr, length) => exports.app_effect_meters(handle, length ? effect.device : 0, ptr, length))
+  views.forEach((values, i) => lend(exports, [values], (ptr, length) => exports.app_viewed(handle, i, ptr, length)))
+  lend(exports, [cuts], (ptr, length) => exports.app_effect_cuts(handle, ptr, length))
   if (latency !== undefined) sendDelay(latency)
   ui.wake()
 }
@@ -1801,13 +1911,14 @@ function showMeasured(kind, values) {
   ui.wake()
 }
 
-/** Hands audio to the app and returns its sample id. The app keeps only the waveform. */
-async function importSample(name, { rate, channels }) {
+/** Hands audio to the app and returns its sample id, which `begun` gets before the app shows it. The app keeps only the waveform. */
+async function importSample(name, { rate, channels }, begun = () => {}) {
   const { exports, handle } = ui
   const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
     exports.app_import_begin(handle, ptr, length, rate, channels.length, channels[0].length),
   )
   if (!id) throw Error('it is empty or too short, or the project is full')
+  begun(id)
   try {
     for (const { parts } of chunks(channels)) {
       // Mono goes in twice, so both slices always have the same length.
@@ -1834,7 +1945,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2164,8 +2275,19 @@ async function keepRecordings(made) {
   if (await saveNow(true)) store.rescue.end()
 }
 
+/** Says what the page before did not finish, which the song cannot show by itself. */
+function tellCutOff() {
+  const { name, lost } = store.cutOff()
+  if (name) show(`The page closed while ${name} was being imported, so its song was not made. Import it again.`)
+  if (!lost.length) return
+  const names = JSON.parse(new TextDecoder().decode(saved)).samples.filter(({ id }) => lost.includes(id)).map((sample) => sample.name)
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : ''
+  show(`The page closed before ${files(lost.length)} could be stored: ${names.slice(0, 5).join(', ')}${more}. Clips that use ${lost.length === 1 ? 'it' : 'them'} are silent. Import ${lost.length === 1 ? 'it' : 'them'} again.`)
+}
+
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover(starting = false) {
+  if (starting) tellCutOff()
   const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
   const last = channels ? end : 0
   const sounds = channels && played < last
@@ -2263,7 +2385,7 @@ function cancelDemo() {
   if (!current) return
   current.cancelled = true
   current.cancelPool?.()
-  cancelStrays(current.samples)
+  strays.drop(current.samples)
 }
 
 async function loadDemo(turn = demoTurn) {
@@ -2297,12 +2419,9 @@ async function loadDemo(turn = demoTurn) {
       onStem: (index, channels) => {
         if (!isCurrent()) return
         // Feed each stem to the app as soon as its worker finishes so there is no extra copy wait at the end.
-        const job = importStray(run.samples, DEMO_LOOPS[index], { rate, channels }).then((id) => {
-          if (!isCurrent()) return cancelStrays(run.samples)
+        const job = strays.add(run.samples, DEMO_LOOPS[index], { rate, channels }).then((id) => {
+          if (!isCurrent()) return strays.drop(run.samples)
           ids[index] = id
-          // The app shows it from now on, so it can be heard and used before the other loops are ready.
-          store.putSample(id, { rate, channels })
-          ui.wake()
         }).catch((error) => {
           if (isCurrent() && !importError) importError = error
         })
@@ -2326,7 +2445,7 @@ async function loadDemo(turn = demoTurn) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     throw Error(`The demo song did not load: ${error.message.replace(/\.$/, '')}.`)
   } finally {
-    cancelStrays(run.samples)
+    strays.drop(run.samples)
     if (activeDemo === run) activeDemo = null
     if (turn === demoTurn) status('')
   }
@@ -2342,6 +2461,18 @@ function chooseInstrument(folder) {
     if (files.length) enqueue(async () => openInstrument(await openZip(files)))
   }
   input.click()
+}
+
+function chooseRecordings() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'audio/*' })
+  input.onchange = () => enqueue(() => openRecordings(zones.wanted([...input.files])))
+  input.click()
+}
+
+// The app then asks for the loading, as for a sound of a file.
+async function openRecordings(files) {
+  const source = files.length && await zones.open(files)
+  if (source) instrument = source
 }
 
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
@@ -2439,7 +2570,7 @@ async function openReaper(selection) {
     const json = pull(exports, Uint8Array, (ptr, size) => exports.app_reaper_needs(handle, ptr, size))
     const paths = JSON.parse(new TextDecoder().decode(json))
     const sources = paths.map((_, file) => ({ file, map: [] }))
-    reaperSet = { needs: { files: paths, sources }, found: new Map() }
+    reaperSet = { name, needs: { files: paths, sources }, found: new Map() }
     addReaperAudio(files)
   } catch (error) {
     status('')
@@ -2523,7 +2654,7 @@ async function buildDawproject(pending) {
     await streamDawprojectAudio(blob, entries, paths, async (index, bytes, path) => {
       if (!bytes) return
       const file = new File([bytes], path.split('/').at(-1) || 'audio.wav', { type: 'audio/wav' })
-      ids[index] = await importStray(samples, path, await audio.decode(file))
+      ids[index] = await strays.add(samples, path, await audio.decode(file))
     }, {
       signal: abort.signal,
       progress: ({ index, total }) => {
@@ -2545,7 +2676,7 @@ async function buildDawproject(pending) {
     }
     ui.wake()
   } finally {
-    cancelStrays(samples)
+    strays.drop(samples)
   }
 }
 
@@ -2762,15 +2893,16 @@ async function buildLiveSet() {
     }
   }
   if (handle !== ui.handle || set !== liveSet) return
-  return buildSet(set, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
+  return buildSet({ ...set, name: set.file.name }, ui.exports.app_live_build, 'The Live set was not imported: it does not fit in a project.')
 }
 
-async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
+async function buildSet({ name, needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
   const worker = new URL('./warp-worker.js', import.meta.url)
+  const done = store.importing(name)
   try {
     const wasm = needs.sources.some((source) => source.map.length) ? await loadEngine() : null
     let count = 0
@@ -2788,7 +2920,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         for (const [i, source] of needs.sources.entries()) {
           if (source.file !== index) continue
           const played = source.map.length ? { rate: sample.rate, channels: await ask(worker, { wasm, source, sample }) } : sample
-          ids[i] = await importStray(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
+          ids[i] = await strays.add(samples, file.name.replace(/\.[^.]+$/, '') || file.name, played)
         }
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error
@@ -2799,6 +2931,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    trackCard.tell('Opening the song…')
     if (cancelled() || handle !== ui.handle || !(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))))) {
       throw Error(problem)
     }
@@ -2806,7 +2939,8 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
     if (!cancelled()) throw error
   } finally {
-    cancelStrays(samples)
+    done()
+    strays.drop(samples)
     status('')
   }
 }
@@ -3277,37 +3411,63 @@ async function startExport(settings) {
   }
 }
 
+/** What `runMixJob` needs of the page. */
+const mixHost = {
+  job: () => new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_mix_job(ui.handle, ptr, length))),
+  show(place) {
+    const shown = ui.exports.app_mix_show(ui.handle, place)
+    ui.wake()
+    return !!shown
+  },
+  done(loud) {
+    lend(ui.exports, [Float32Array.from(loud)], (ptr, length) => ui.exports.app_mix_done(ui.handle, ptr, length))
+    ui.wake()
+  },
+  plan: finishedPlan,
+  bounce: (plan, span) => audio.bounce(plan, span),
+  loudness: async (wav) => (await measureWav(wav))[4],
+  zip: zipFiles,
+  download,
+  status,
+  note: show,
+}
+
 /** Measures the very bytes an export would write. */
 async function measureFile(plan) {
   let measured = new Float32Array(0)
   status('Measuring the song…')
   try {
     const { wav, missing } = await audio.bounce(plan)
-    const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
-    const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
-    const { x, handle } = engine
-    x.bl_measure(handle, 1)
-    for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
-      const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
-      const frames = bytes.byteLength / WAV_FRAME
-      const sides = [new Float32Array(frames), new Float32Array(frames)]
-      for (let i = 0; i < frames; i++) {
-        for (const [side, data] of sides.entries()) {
-          const from = i * WAV_FRAME + side * 3
-          data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
-        }
-      }
-      for (let from = 0; from < frames; from += MEASURE_FRAMES) {
-        const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
-        if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
-      }
-    }
-    measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    measured = await measureWav(wav)
     if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
   } finally {
     status('')
     showMeasured(1, measured)
   }
+}
+
+/** What the engine measures of a WAV file of 24 bits, as in `bl_measured`. */
+async function measureWav(wav) {
+  const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
+  const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+  const { x, handle } = engine
+  x.bl_measure(handle, 1)
+  for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
+    const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
+    const frames = bytes.byteLength / WAV_FRAME
+    const sides = [new Float32Array(frames), new Float32Array(frames)]
+    for (let i = 0; i < frames; i++) {
+      for (const [side, data] of sides.entries()) {
+        const from = i * WAV_FRAME + side * 3
+        data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
+      }
+    }
+    for (let from = 0; from < frames; from += MEASURE_FRAMES) {
+      const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
+      if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
+    }
+  }
+  return pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
 }
 
 for (const input of [picker, midiPicker]) {
@@ -3332,7 +3492,7 @@ picturePicker.addEventListener('change', async () => {
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
-  if (file) enqueue(() => openLiveSet(file))
+  if (file) enqueue(trackCard.around(() => openLiveSet(file)))
 })
 
 projectPicker.addEventListener('change', () => {
@@ -3373,7 +3533,9 @@ async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
-  if (holdsInstrument(selection)) await openInstrument(selection)
+  const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
+  if (recordings.length) await openRecordings(recordings)
+  else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false
@@ -3466,7 +3628,7 @@ function enginePlan(material) {
  * is saved meanwhile.
  */
 async function switchSong(enter) {
-  if (take) throw Error('Stop recording before you open another project.')
+  if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   restoring = true
   try {
     if (store.writable()) await saveCurrent()
@@ -3497,6 +3659,7 @@ async function switchSong(enter) {
     restoring = false
     forceWhole = true
     stretches.sync()
+    pluginTracks.leave()
     syncPlugins()
     audio.planChanged()
     midiOut.changed()
@@ -3544,20 +3707,6 @@ async function openSong(id) {
   enqueue(() => recover(), 0)
 }
 
-/** Imports audio for a song that is still being put together. */
-async function importStray(samples, name, sample) {
-  const id = await importSample(name, sample)
-  strays.add(id)
-  samples.set(id, sample)
-  return id
-}
-
-function cancelStrays(samples) {
-  for (const id of samples.keys()) {
-    if (strays.delete(id) && !appFailed) ui.exports.app_import_cancel(ui.handle, id)
-  }
-}
-
 /** Starts a new song and lets `build` make it in the app from these samples. False, with the old song open, if it cannot. */
 function buildSong(samples, build) {
   return switchSong(async () => {
@@ -3567,12 +3716,8 @@ function buildSong(samples, build) {
       await store.openSong(before)
       return false
     }
-    for (const [id, sample] of samples) {
-      strays.delete(id)
-      store.putSample(id, sample)
-    }
     // Reported by the store. The song stays open and is saved again after the next change.
-    await saveNow(true)
+    await strays.settle(samples, () => saveNow(true))
     return true
   })
 }

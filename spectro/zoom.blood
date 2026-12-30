@@ -1,0 +1,26 @@
+/// The spectrum in a part of the pitch range, for drawing in it.
+namespace spectro
+
+/// Like `levels` with logarithmic rows from `low` to `high` Hz. The windows are long enough to tell neighbouring tones apart
+/// there, and never shorter than a 24th of a second. `v.scale` is not used.
+pub fn zoomed(samples: [f32], v: View, low: f64, high: f64, mut out: [f32]) -> bool {
+    let (width, height) = (v.columns.to_u64(), v.rows.to_u64())
+    let rate = v.rate.to_f64()
+    if v.rate < 8000 || v.rate > 192000 || width == 0 || height == 0 || height > 16384 ||
+        width * height > out.len() || !(v.origin >= 0.0 && v.origin < samples.len().to_f64()) ||
+        !(v.step > 0.0 && v.step <= samples.len().to_f64()) || !(low >= 1.0 && high >= low * 1.01 && high <= rate / 2.0) { return false }
+    let n: u64 = 256
+    // Up to about a sixth of a second at any rate.
+    while n.to_f64() < rate / 6.0 && (n.to_f64() < rate / 25.0 || n.to_f64() < 4.0 * v.step || n.to_f64() < rate * 40.0 / (high - low)) { n *= 2 }
+    let edges = [low * std.f64.pow(high / low, i.to_f64() / height.to_f64()) for i in 0..=height]
+    edges[height] = high
+    draw(samples, v, n, move edges, mut out)
+    true
+}
+
+/// `spectro_levels` for a part of the pitch range, with logarithmic rows from `low` to `high` Hz.
+@export("spectro_zoom")
+pub fn spectro_zoom(samples: [f32], rate: u32, origin: f64, step: f64, first: u32,
+    columns: u32, rows: u32, low: f64, high: f64, mut out: [f32]) -> bool {
+    zoomed(samples, View { rate, origin, step, first, columns, rows, scale: .Log }, low, high, mut out)
+}
