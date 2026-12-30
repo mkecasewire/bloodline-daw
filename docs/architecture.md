@@ -35,8 +35,10 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
   the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
-- **Time:** clip and loop positions are **beats** (`f64`). A clip's source offset and duration are **seconds**, because
-  clips are not time-stretched yet. The plan is all seconds, so the engine never converts beats, except for the metronome.
+- **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
+  **seconds** for audio, because clips are not time-stretched yet, and **beats** for notes. `Clip.beat_at` and
+  `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
+  never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
@@ -46,7 +48,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 
 A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
 The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips, groups,
-returns, sends and devices. Note, lane and point counts must be zero.
+returns, sends, devices and notes. Lane and point counts must be zero. `session` writes notes, but the engine still
+refuses a plan that has any (code 9), so nothing in `app/` may place a note clip before the engine plays them.
 
 ```
 header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
@@ -59,17 +62,21 @@ device sample (1)  sample_id, 0 for an empty slot                          × de
 send   (4)   id, from, to, gain                                            × send_count
 ------------ only when whole = 1 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
-note count (1)  0                                                          × track_count
+note count (1)  notes of each track, in track order                        × track_count
+note   (4)   start_s, end_s, pitch, velocity                               × note_count
 ```
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, and the ids, order, kinds and
 routes of tracks and sends, and the devices in use across edits, undo, redo, gesture restarts, resets and loads. A difference advances the
 number, and so do the beginning and end of a take.
-It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
+It is never saved. With `whole = 0`, the clip and note counts are zero and neither clips, per-track note counts nor notes follow.
 Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
 only when its number, ordered track ids, kinds and outputs, ordered device ids, kinds and owners, and ordered send ids and endpoints match. Send gains, device settings and device
 samples may differ.
+
+The clip table holds audio clips only. Notes are sent placed, cut at the end of their clip and without muted ones, sorted
+by start within a track.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
@@ -88,7 +95,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 3, and versions 1 and 2 still open. The number must rise with every new stored field, because
+- Saved files have version 4, and versions 1 to 3 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -99,6 +106,21 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
+
+## Note clips in `session`
+
+- A note clip is a window on a list of notes, as an audio clip is one on a sample: `Clip.sample` names either, and both
+  share one id sequence. Its `tempo` is always 60, so one unit of its source is one beat. Every clip edit works on both kinds,
+  and an audio and a note clip on one track cut each other. A note clip may be empty or longer than its notes, up to beat
+  100,000 of its list. It has no level and no fades.
+- `add_note_clip` places one, `clip_notes` reads its list and `set_clip_notes` replaces it. Notes are those of `notes/`, in
+  beats from the start of the list. A list never changes: an edit makes a new one, and copies share theirs until then.
+- A note is heard if it starts inside the clip's window. It ends at its own end or the clip's. On one key a later note cuts
+  the earlier, also a muted one.
+- A list goes away when neither the project, its undo history nor an open gesture uses it. The history drops its oldest
+  steps while all lists hold more than a million notes. A project holds up to 200,000 notes, both in its lists and as
+  placed in clips.
+- A file keeps only the lists in use, with five numbers for each note: start, length, pitch, velocity, mute.
 
 ## `engine.wasm`
 
