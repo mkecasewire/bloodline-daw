@@ -122,7 +122,7 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
         } }
         if m.w >= BAR_FILES {
             button(mut v, "import", "Import audio", .Plain, 85.0, 24.0, false, Msg.Import)
-            button(mut v, "export", "Export WAV", .Plain, 80.0, 24.0, false, Msg.Export)
+            button(mut v, "export", "Export\u{2026}", .Plain, 80.0, 24.0, false, Msg.Export)
         }
         if m.w >= BAR_LAUNCH {
             button(mut v, "launcher", "Launch", if m.launch.open { .On } else { .Plain }, LAUNCH_W, 24.0, false, Msg.Launcher { act: .Toggle })

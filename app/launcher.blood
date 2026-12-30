@@ -401,6 +401,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     m.select_cell(to)
     m.open_cell(to)
     m.draw_notes_next()
+    if m.song.track(to.track) is .Some(now) && now.instrument is .Some(d) && d.plugin.is_some() { m.notice = "Notes in a cell are silent on a track with a VST3 instrument. Copy them to the song to hear them." }
 }
 
 // Opens the notes of a cell in the editor and the settings of a recording. In an empty cell of an instrument's track it

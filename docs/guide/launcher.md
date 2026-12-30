@@ -34,6 +34,8 @@ Bloodline asks before it replaces a cell. **Undo** works here too.
 Double-click the cell to open its notes again. It plays through the instrument and effects of its
 track. When it stops or changes, held notes are let go.
 
+A VST3 instrument cannot play notes in a cell yet. Copy the cell to the song to hear it.
+
 ## Play
 
 1. Choose **Now**, **Beat** or **Bar** at the top. Loops wait for the next beat or bar, so they

@@ -120,6 +120,8 @@ priv struct Voice {
     gain: f32
     fade_in: u64
     fade_out: u64
+    curved_in: bool = false
+    curved_out: bool = false
     speed: f64
 }
 
@@ -218,6 +220,9 @@ pub struct Engine {
     priv mix_r: Vec<f32>
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
+    priv input: Input
+    /// Plans leave out effects that look ahead.
+    priv skips_late: bool = false
 }
 
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
@@ -235,6 +240,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         grid: move grid
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
+        input: new_input()
     })
 }
 
@@ -284,7 +290,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     e.crossfade = replace || changed || plan.clips != e.current.plan.clips
     e.next = Mix { plan: move plan, strips: move strips, voices: [] }
     prepare_routes(mut e.next, e.current)
-    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32())
+    prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late)
     prepare_players(mut e.next, e.current, mut e.players, e.kit, e.samples)
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
@@ -535,6 +541,8 @@ priv fn voice_of(c: Clip, samples: [Sample], declick: u64) -> Option<Voice> {
             gain: c.gain
             fade_in: if c.fade_in == 0 && cut_in { declick } else { c.fade_in }
             fade_out: if c.fade_out == 0 && cut_out { declick } else { c.fade_out }
+            curved_in: c.curved_in
+            curved_out: c.curved_out
             speed: c.speed.to_f64()
         })
     }
@@ -658,7 +666,7 @@ priv fn Engine.restart_measuring(mut e: Engine) {
 
 /// Whether any effect or released note still sounds.
 priv fn Engine.sounds(e: Engine) -> bool {
-    if chain_sounds(e.current.main) || e.lines_sound() { return true }
+    if e.input.frames > 0 || chain_sounds(e.current.main) || e.lines_sound() { return true }
     for i in 0..e.current.strips.len() {
         let s = e.current.strips[i]
         if !s.off && (chain_sounds(s.chain) || e.instrument_sounds(i)) { return true }
@@ -674,7 +682,7 @@ pub fn Engine.is_ringing(e: Engine) -> bool {
 /// Counts the tail and ends it: when every chain rests, after a second stop, or when it is too long.
 priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     e.tail += frames
-    if e.live_held() { e.tail_from = e.tail }
+    if e.live_held() || e.input.frames > 0 { e.tail_from = e.tail }
     if e.tail == e.tail_fade_at() && e.fade.target != 0.0 {
         ramp_to(mut e.fade, 0.0, to_frame(TAIL_FADE_S, e.rate).to_u32())
     }
@@ -759,6 +767,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         }
         take = std.num.min(take, n - done)
         if e.live() {
+            e.input.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             // Before the metronome, which is not part of the song.
             if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
@@ -808,6 +817,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if dipping { e.activate() } else { e.begin_change() }
         }
     }
+    e.input.frames = 0
     n
 }
 
@@ -857,6 +867,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
                 e.fade_sources(n)
             }
             e.play_strip(i, n)
+            e.mix_input(i, n)
             let start = e.current.strips[i].start
             if start > 0 { e.current.strips[i].intake.pass(start, mut e.mix_l[0..n], mut e.mix_r[0..n]) }
         } else {
@@ -926,7 +937,10 @@ priv fn Engine.skip(mut e: Engine, i: u64) -> bool {
         return false
     }
     if !s.off {
-        for k in s.chain.first..s.chain.limit { e.units[e.current.slots[k]].stale = true }
+        for k in s.chain.first..s.chain.limit {
+            let slot = e.current.slots[k]
+            if slot != NO_UNIT { e.units[slot].stale = true }
+        }
         e.current.strips[i].off = true
         e.current.strips[i].chain.asleep = true
     }
@@ -1082,6 +1096,9 @@ priv fn mix_voices(voices: [Voice], samples: [Sample], edge: Edge, mut left: [f3
     }
 }
 
+/// The gain at `x` of a fade from 0 to 1.
+priv fn fade_level(x: f32, curved: bool) -> f32 { if curved { audio.fast_sin01(0.25 * x) } else { x } }
+
 /// Adds the part of a clip that lies in `out`, whose first frame is `edge.pos`.
 priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
     if v.offset >= source.len() { return }
@@ -1116,8 +1133,8 @@ priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
     for i in 0..n {
         let t = from + i
         let g = v.gain
-        if t - v.start < v.fade_in { g *= (t - v.start).to_f32() / v.fade_in.to_f32() }
-        if v.end - t < v.fade_out { g *= (v.end - t).to_f32() / v.fade_out.to_f32() }
+        if t - v.start < v.fade_in { g *= fade_level((t - v.start).to_f32() / v.fade_in.to_f32(), v.curved_in) }
+        if v.end - t < v.fade_out { g *= fade_level((v.end - t).to_f32() / v.fade_out.to_f32(), v.curved_out) }
         if wrap_in && t - edge.loop_start < edge.fade { g *= (t - edge.loop_start).to_f32() / edge.fade.to_f32() }
         if wrap_out && edge.loop_end - t < edge.fade { g *= (edge.loop_end - t).to_f32() / edge.fade.to_f32() }
         if late { g *= std.num.min(1.0, (edge.since + at + i).to_f32() / edge.jump.to_f32()) }

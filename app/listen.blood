@@ -1,0 +1,212 @@
+/// Analyse a clip or split its recording into parts on new tracks.
+namespace app
+
+/// Commands for the two listening panels.
+@derive(Copy, Eq)
+pub enum ListenAction { Choose, Harmony, Hits, Centre, Repeat, Earlier, Later, Ignore }
+
+/// Only the visible panel owns a job. Its source must still match when the worker replies.
+pub struct Listening {
+    source: Option<session.Clip> = .None
+    action: ListenAction = .Choose
+    progress: f64 = 0.0
+    answer: str = ""
+    spans: Vec<str> = []
+    first: u64 = 0
+}
+
+priv const PAGE_SPANS: u64 = 6
+
+priv fn listenable(m: Model) -> bool {
+    if m.picked.len() != 1 { return false }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return false }
+    m.song.sample(c.sample).is_some()
+}
+
+priv fn listen_items(mut v: ui.View<Msg>, w: f64) {
+    item(mut v, "harmony", "Find key and chords", w, false, Msg.Listen { action: .Harmony })
+    item(mut v, "parts", "Split into parts…", w, false, Msg.Listen { action: .Choose })
+}
+
+priv fn listen_valid(m: Model) -> bool {
+    let .Some(original) = m.listening.source else { return false }
+    let .Some(c) = m.song.clip(original.id) else { return false }
+    m.menu == .Listen && c == original
+}
+
+priv fn close_listen(mut m: Model) {
+    if m.listening.source.is_some() && m.listening.action != .Choose && m.listening.answer.is_empty() {
+        m.ask(64, 0.0)
+    }
+    m.listening = Listening {}
+    if m.menu == .Listen { m.menu = .None }
+    m.stale = true
+}
+
+priv fn listen_action(mut m: Model, action: ListenAction) {
+    match action {
+        .Ignore => return
+        .Earlier => {
+            if m.listening.first >= PAGE_SPANS { m.listening.first -= PAGE_SPANS }
+            return
+        }
+        .Later => {
+            if m.listening.first + PAGE_SPANS < m.listening.spans.len() { m.listening.first += PAGE_SPANS }
+            return
+        }
+        _ => ()
+    }
+    if !listenable(m) || m.drag.is_some() { return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    let .Some(sample) = m.song.sample(c.sample) else { return }
+    if action == .Centre && sample.channels != 2 { return }
+    let id = c.id
+    m.listening = Listening { source: .Some(c.to_owned()), action }
+    m.menu = .Listen
+    let effect: u32 = match action {
+        .Harmony => 60
+        .Hits => 61
+        .Centre => 62
+        .Repeat => 63
+        _ => return
+    }
+    m.ask(effect, id.to_f64())
+}
+
+// Copy first so that position, offset, both fades and gain are exact, including after a tempo change.
+priv fn place_parts(mut song: session.Session, c: session.Clip, ids: [f64]) -> bool {
+    let .Some(row) = song.project().tracks.find_index({ t => t.id == c.track }) else { return false }
+    let group = song.project().tracks[row].group
+    for i in 0..ids.len() {
+        if !whole(ids[i], 1.0, std.u32.MAX.to_f64()) || ids[0..i].any({ x => x == ids[i] }) { return false }
+        let id = ids[i].to_u32()
+        let .Some(part) = song.sample(id) else { return false }
+        let name = part.name.clone()
+        let .Some(track) = song.add_track(name) else { return false }
+        if group != 0 && !song.set_track_group(track, group) { return false }
+        if !song.reorder_track(track, row + i + 1) { return false }
+        let copies = song.copy_clips([c.id], 0.0, i.to_i64() + 1)
+        if copies.len() != 1 || !song.replace_audio(copies[0], id, c.offset, c.dur) || !song.rename_clip(copies[0], name) { return false }
+    }
+    song.set_clip_gain(c.id, 0.0)
+}
+
+priv fn whole(value: f64, low: f64, high: f64) -> bool {
+    value >= low && value <= high && value == std.f64.floor(value)
+}
+
+priv fn tone_name(root: f64) -> str {
+    ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"][root.to_u64()].clone()
+}
+
+priv fn key_name(words: [f64]) -> str {
+    let mode = if words[1] == 0.0 { "major" } else { "minor" }
+    "${tone_name(words[0])} $mode (${short_number(words[2] * 100.0, 0)}%)"
+}
+
+priv fn read_harmony(mut job: Listening, words: [f64]) -> bool {
+    if words.len() < 6 || (words.len() - 6) % 4 != 0 || words.len() > 400006 { return false }
+    for i in [0u64, 3] {
+        if !whole(words[i], -1.0, 11.0) || !whole(words[i+1], 0.0, 1.0)
+            || !(words[i+2] >= 0.0 && words[i+2] <= 1.0) { return false }
+    }
+    let spans: Vec<str> = []
+    let i: u64 = 6
+    while i < words.len() {
+        let start = words[i]
+        let end = words[i+1]
+        let root = words[i+2]
+        let kind = words[i+3]
+        if !(start >= 0.0 && start <= end && end <= 7201.0) || !whole(root, -1.0, 11.0) || !whole(kind, 0.0, 6.0) { return false }
+        let suffix = ["", "m", "7", "m7", "sus2", "sus4", "5"][kind.to_u64()]
+        let chord = if root < 0.0 { "No chord" } else { "${tone_name(root)}$suffix" }
+        spans.push("${short_number(start, 2)} – ${short_number(end, 2)} s      $chord")
+        i += 4
+    }
+    job.answer = if words[0] < 0.0 { "No clear key" }
+        else if words[3] < 0.0 { key_name(words) }
+        else { "${key_name(words)}     Runner-up  ${key_name(words[3..])}" }
+    job.spans = move spans
+    true
+}
+
+priv fn listen_reply(mut m: Model, clip: u32, progress: f64, data: [f64]) -> bool {
+    if !listen_valid(m) || !progress.is_finite() || progress > 1.0 || m.listening.action == .Choose || !m.listening.answer.is_empty() { return false }
+    let .Some(c) = m.listening.source else { return false }
+    if c.id != clip { return false }
+    m.stale = true
+    if progress < 0.0 { close_listen(mut m); return true }
+    if progress < 1.0 { m.listening.progress = progress; return true }
+    if m.listening.action == .Harmony { return read_harmony(mut m.listening, data) }
+    let count: u64 = if m.listening.action == .Hits { 3 } else { 2 }
+    if data.len() != count || m.drag.is_some() || m.song.in_gesture() || m.song.recording().is_some() { return false }
+    m.song.begin()
+    if !place_parts(mut m.song, c, data) { m.song.cancel(); return false }
+    m.song.commit()
+    m.listening = Listening {}
+    m.menu = .None
+    m.list_files()
+    m.clamp_view()
+    true
+}
+
+/// Accepts progress, a key and timed chords, or the sample ids for one complete split.
+@export("app_listen")
+pub fn app_listen(handle: u64, clip: u32, progress: f64, data: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    listen_reply(mut s.model, clip, progress, data)
+}
+
+priv fn listen_panel(mut v: ui.View<Msg>, m: Model) {
+    let job = m.listening
+    let .Some(c) = job.source else { return }
+    let .Some(sample) = m.song.sample(c.sample) else { return }
+    let choosing = job.action == .Choose
+    let done = !job.answer.is_empty()
+    let w = 422.0
+    let h = if choosing { 268.0 } else if done { 278.0 } else { 158.0 }
+    let title = if job.action == .Harmony { "Find key and chords" } else { "Split into parts" }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("listen", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Listen { action: .Ignore })
+            v.decorative()
+            v.col("body", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", title, 14.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                if choosing {
+                    for (action, label, hint) in [
+                        (ListenAction.Hits, "Hits and tones", "Separate attacks, sustained sounds and the rest."),
+                        (.Centre, "Centre and sides", "Isolate the centre of a stereo mix from the wider sound."),
+                        (.Repeat, "Repeating and changing", "Separate a repeating backing from sounds that change."),
+                    ] {
+                        let off = action == .Centre && sample.channels == 1
+                        button(mut v, label, label, if off { .Off } else { .Plain }, 170.0, 24.0, false, Msg.Listen { action })
+                        if off { v.describe(ui.DISABLED, "") }
+                        line(mut v, hint, if off { "Centre and sides needs a stereo clip." } else { hint }, 11.0, 0, DIM_TEXT)
+                    }
+                } else if done {
+                    line(mut v, "answer", job.answer, 13.0, ui.FACE_SEMIBOLD, TEXT)
+                    line(mut v, "times", "Chords from the start of the clip", 11.0, 0, DIM_TEXT)
+                    for i in job.first..std.num.min(job.first + PAGE_SPANS, job.spans.len()) {
+                        line(mut v, "span-$i", job.spans[i], 12.0, 0, TEXT)
+                    }
+                } else {
+                    line(mut v, "progress", "Processing ${short_number(job.progress * 100.0, 0)}%", 12.0, 0, TEXT)
+                    v.stack("bar", ui.Box { w: .Fill, h: px(4.0) }) { mut v =>
+                        block(mut v, 0.0, 0.0, w - 32.0, 4.0, rgb(BASE))
+                        if job.progress > 0.0 { block(mut v, 0.0, 0.0, (w - 32.0) * job.progress, 4.0, rgb(ON)) }
+                    }
+                }
+                v.space()
+                v.row("controls", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
+                    if job.first > 0 { button(mut v, "prev", "Previous", .Plain, 74.0, 24.0, false, Msg.Listen { action: .Earlier }) }
+                    if job.first + PAGE_SPANS < job.spans.len() { button(mut v, "next", "Next", .Plain, 64.0, 24.0, false, Msg.Listen { action: .Later }) }
+                    v.space()
+                    button(mut v, "close", if choosing { "Cancel" } else if done { "Close" } else { "Stop" }, .Plain, 74.0, 24.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}

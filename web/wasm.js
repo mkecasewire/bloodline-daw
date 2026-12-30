@@ -102,12 +102,21 @@ export function renameClips(plan, name) {
   return words
 }
 
+/** Where the notes of a whole plan begin. */
+const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+
+/** The notes of a whole plan, each as start and end in seconds, key and velocity. */
+export function planNotes(plan) {
+  const from = notesAt(plan)
+  return Array.from({ length: plan[16] }, (_, i) => plan.subarray(from + i * NOTE_WORDS, from + (i + 1) * NOTE_WORDS))
+}
+
 /** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
   if (wholePlan(plan)) {
-    const notes = clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+    const notes = notesAt(plan)
     for (let i = notes; i < notes + plan[16] * NOTE_WORDS; i += NOTE_WORDS) end = Math.max(end, plan[i + 1])
   }
   return end
