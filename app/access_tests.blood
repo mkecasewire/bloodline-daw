@@ -1,0 +1,136 @@
+/// Names for screen readers, the steps of the arrow keys, and announcements.
+namespace app;
+
+// Name, value and flags of every control on the screen.
+priv fn spoken_controls(r: Rig) -> Vec<(str, str, u8)> {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let bytes = Vec.filled<u8>(30000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut bytes)
+    [(spoken_part(bytes, n.label_at, n.label_len), spoken_part(bytes, n.value_at, n.value_len), n.flags) for n in nodes[0..count]]
+}
+
+priv fn spoken_part(bytes: [u8], at: u32, len: u32) -> str { std.text.from_utf8_slice(bytes[at.to_u64()..at.to_u64() + len.to_u64()]) ?? "" }
+
+priv fn spoken_value(r: Rig, name: str) -> str { [x.1.clone() for x in spoken_controls(r) if x.0 == name][0].clone() }
+
+test "every control of the arrangement and the mixer has a name of its own" {
+    let r = Rig.new()
+    for mixer in [false, true] {
+        r.m.mixer = mixer
+        r.redraw()
+        let names = [x.0.clone() for x in spoken_controls(r)]
+        assert names.len() > 20
+        let faults: Vec<str> = []
+        for i in 0..names.len() { if names[i].is_empty() || names.find_index({ x => x == names[i] }) != .Some(i) { faults.push(names[i].clone()) } }
+        assert std.text.join(faults, "|") == ""
+    }
+}
+
+test "a clip is an element with its kind, track, place and whether it is selected" {
+    let r = Rig.new()
+    let name = "loop, audio clip on A, bar 3 beat 1 to bar 4 beat 1"
+    let of = [x.clone() for x in spoken_controls(r) if x.0 == name]
+    assert of.len() == 1 && of[0].1 == "\u{1}clip" && of[0].2 & ui.SELECTED == 0
+    r.m.picked = [r.m.song.project().clips[1].id]
+    r.redraw()
+    assert [x.2 for x in spoken_controls(r) if x.0 == name][0] & ui.SELECTED != 0
+    // Out of view it is gone, and the pointer still reaches the lanes themselves.
+    r.m.left = 40.0
+    r.redraw()
+    assert [x.2 for x in spoken_controls(r) if x.1 == "\u{1}clip"].is_empty()
+}
+
+test "sliders tell their place and value, and the start marker is one" {
+    let r = Rig.new()
+    r.m.marker = 6.0
+    r.redraw()
+    assert spoken_value(r, "Start marker") == "\u{1}slider\u{1}38\u{1}bar 2 beat 3"
+    assert spoken_value(r, "A pan") == "\u{1}slider\u{1}50\u{1}C"
+    assert spoken_value(r, "A volume").starts_with("\u{1}slider\u{1}") && spoken_value(r, "A volume").ends_with("0.0 dB")
+}
+
+priv fn walked(mut r: Rig, direction: ui.KeyIn, add: bool) -> str {
+    let _ = on(mut r.m, Msg.Walk { direction, add }, ui.Cmds.new())
+    r.redraw()
+    let starts = [short_number((r.m.song.clip(id) ?? r.m.song.project().clips[0]).start, 1) for id in r.m.picked]
+    let track = if r.m.track is .Some(id) && r.m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    "$track${if r.m.on_track { " track" } else { "" }} ${std.text.join(starts, "+")}"
+}
+
+test "the arrow keys go along a track, to the track beside it and over tracks without clips" {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    r.redraw()
+    assert walked(mut r, .Down, false) == "A track "
+    assert walked(mut r, .Right, false) == "A 0"
+    assert walked(mut r, .Right, false) == "A 8"
+    assert walked(mut r, .Right, false) == "A 8" && r.m.notice == "This is the last clip on the track."
+    assert walked(mut r, .Down, false) == "B 4"
+    assert walked(mut r, .Down, false) == "C track "
+    assert walked(mut r, .Down, false) == "C track " && r.m.notice == "This is the last track."
+    assert walked(mut r, .Up, false) == "B track "
+    assert walked(mut r, .Left, false) == "B 4"
+    assert walked(mut r, .Up, true) == "A 4+0" || walked(mut r, .Up, true) == "A 4+8"
+}
+
+test "with Shift the selection grows, and shrinks on the way back" {
+    let r = Rig.new()
+    assert walked(mut r, .Down, false) == "A track " && walked(mut r, .Right, false) == "A 0"
+    assert walked(mut r, .Right, true) == "A 0+8" && r.m.spoken() == "2 clips selected"
+    assert walked(mut r, .Left, true) == "A 0"
+}
+
+test "keys trim and fade by grid steps, one undo step for all selected clips" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    r.m.picked = ids.clone()
+    trim_step(mut r.m, true, false)
+    assert clips(r) == "0:0+3 0:8+3 1:4+3" && r.m.spoken().starts_with("Ends at bar")
+    r.m.song.undo()
+    assert clips(r) == "0:0+4 0:8+4 1:4+4"
+    r.m.picked = [ids[1]]
+    trim_step(mut r.m, false, true)
+    assert clips(r) == "0:0+4 0:9+3 1:4+4" && r.m.spoken() == "Starts at bar 3 beat 2"
+    fade_step(mut r.m, true, true)
+    assert r.m.song.clip(ids[1]) is .Some(c) && std.f64.abs(c.fade_out - 0.5) < 0.001
+    fade_step(mut r.m, true, false)
+    fade_step(mut r.m, true, false)
+    assert r.m.notice == "There is no fade to shorten."
+}
+
+test "keys move the start marker and select time on several tracks" {
+    let r = Rig.new()
+    step_marker(mut r.m, true, false)
+    assert r.m.marker == 1.0 && r.m.spoken() == "Start marker at bar 1 beat 2"
+    step_marker(mut r.m, true, true)
+    step_marker(mut r.m, true, true)
+    assert r.m.range is .Some(x) && x.from == 1.0 && x.to == 3.0 && x.tracks.len() == 1
+    r.m.walk(.Down, true)
+    assert r.m.range is .Some(x) && x.tracks.len() == 2 && r.m.spoken().ends_with("on 2 tracks")
+    r.m.walk(.Up, true)
+    step_marker(mut r.m, false, true)
+    step_marker(mut r.m, false, true)
+    assert r.m.range.is_none()
+}
+
+test "a chosen track moves among the others" {
+    let r = Rig.new()
+    choose_track(mut r.m, r.m.song.project().tracks[0].id)
+    let _ = on(mut r.m, Msg.MoveSelection { direction: .Down, fine: false }, ui.Cmds.new())
+    assert r.m.song.project().tracks[1].name == "A" && r.m.spoken() == "Track 2 of 2"
+}
+
+test "announcements are given once, and none while the song plays unless asked for" {
+    let r = Rig.new()
+    r.m.notice = "Something to know."
+    r.m.say("Done")
+    assert r.m.spoken() == "Done. Something to know."
+    r.m.spoken_out()
+    assert r.m.spoken().is_empty()
+    r.m.clock.playing = true
+    r.m.say("Moved")
+    assert r.m.spoken().is_empty()
+    r.m.access.playing = true
+    assert r.m.spoken() == "Moved"
+}

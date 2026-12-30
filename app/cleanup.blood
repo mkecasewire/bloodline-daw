@@ -171,7 +171,7 @@ priv fn strength_row(mut v: ui.View<Msg>, c: Cleanup) {
             block(mut v, (w - 3.0) * value, 5.0, 3.0, 12.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", "Strength", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
-            v.describe(0, percent)
+            describe_slider(mut v, value, percent)
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods {}, Msg.Cleanup { msg: .Nudge { up } })
             }

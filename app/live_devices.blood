@@ -10,6 +10,10 @@ pub struct LiveDevices {
     pub plugins: Vec<LivePlugin> = []
     /// What `changed` says about an instrument of ours that stands in for one we cannot see, if there is one.
     pub guess: Option<str> = .None
+    /// Delays among `effects` whose time is counted in beats, with how many.
+    pub timed: Vec<(u64, f64)> = []
+    /// How far the pitch wheel bends the instrument in Live, in semitones, if the set says.
+    pub bend: Option<f64> = .None
     /// Keys of notes that moved, because our drum machine has sixteen: from and to.
     pub moved: Vec<(u32, u32)> = []
     /// What sounds different and what did not come across, one sentence each, without the name of the track.
@@ -35,7 +39,7 @@ pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
 }
 
 // A device being made from one of Live's.
-priv struct Draft {
+struct Draft {
     device: session.Device
     lanes: Vec<LiveLane> = []
     // Settings that the set has no value for, and those beyond our range.
@@ -43,6 +47,8 @@ priv struct Draft {
     cut: Vec<str> = []
     // Live's settings that were looked at.
     used: Vec<str> = []
+    // The time of a delay, if it is counted in beats.
+    beats: f64 = 0.0
 }
 
 priv const EVERY_LAYER: u64 = 8
@@ -236,9 +242,11 @@ priv fn pads_of(strip: ableton.Strip, rack: ableton.Device, notes: [ableton.Note
 
 priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, notes: [ableton.NoteClip], ids: [u32]) {
     let found = find_instrument(strip.devices)
+    if found is .Some(d) && d.bend is .Some(range) { out.bend = .Some(std.f64.clamp(range, 0.0, 48.0)) }
     if kit_of(strip, notes) is .Some(d) { return add_drums(mut out, set, strip, d, notes, ids) }
     if main_zone(strip, notes) is .Some(z) { return add_sampler(mut out, set, strip, z, found, notes, ids) }
     if found.is_none() && sounding(notes).is_empty() { return }
+    if found is .Some(d) && add_synth(mut out, d) { return }
     let kind = if found is .Some(d) { d.kind.clone() } else { "" }
     let name = strip.name.lower()
     let (device, choice) = if kind == "LoungeLizard" { (new_device(catalog.PIANO), 0u32) } else { (new_device(catalog.SYNTH), sound_for(name)) }
@@ -452,7 +460,9 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone() })
             continue
         }
-        if d.switched { out.left_out.push("Automation that switches $name on and off.") }
+        let switched = !d.switches.is_empty()
+        let whole = is_live_instrument(d.kind) || d.kind.starts_with("MxDevice") || d.kind.contains("GroupDevice") || d.kind.starts_with("Midi")
+        if switched && whole { out.left_out.push("Automation that switches $name on and off.") }
         if is_live_instrument(d.kind) {
             let inside: u64 = 0
             for c in d.chains {
@@ -502,12 +512,14 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
             "GlueCompressor" => glue_from(mut out, d)
             "Delay" => delay_from(mut out, d, bpm)
             "PingPongDelay" => ping_pong_from(mut out, d, bpm)
+            "Echo" => echo_from(mut out, d, bpm)
+            "DrumBuss" => drum_buss_from(mut out, d)
             "MultibandDynamics" => multiband_from(mut out, d)
             "AutoPan" => pan_from(mut out, d, bpm)
             "Reverb" => reverb_from(d)
             "Limiter" => limiter_from(d)
             "Saturator" => saturator_from(mut out, d)
-            "AutoFilter" | "AutoFilter2" => filter_from(mut out, d)
+            "AutoFilter" | "AutoFilter2" => filter_from(mut out, d, bpm)
             "Gate" => gate_from(mut out, d)
             "Chorus" | "Chorus2" => chorus_from(d)
             "Phaser" | "PhaserNew" => phaser_from(mut out, d)
@@ -532,11 +544,16 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         leave_automation(mut out, d, used)
         if !missing.is_empty() { out.changed.push("$name: the set has no value for ${std.text.join(missing, ", ")}. Our usual value is used.") }
         if !cut.is_empty() { out.changed.push("$name: ${std.text.join(cut, ", ")} went to the end of our range.") }
+        let follows = switched
+        for x in mut drafts { if switched && !x.switch(d.switches) { follows = false } }
+        if switched && !follows { out.left_out.push("Automation that switches $name on and off.") }
         for x in move drafts {
             let y = x
-            y.device.on = y.device.on && active
+            y.device.on = y.device.on && (active || (on && follows))
             let at = out.effects.len()
             let kind = y.device.kind
+            let beats = y.beats
+            if beats > 0.0 && at < session.MAX_EFFECTS { out.timed.push((at, beats)) }
             if add_draft(mut out, mut over, move y) && kind == catalog.COMPRESSOR && !d.side.is_empty() {
                 out.sides.push(LiveSide { effect: at, track: d.side.clone(), before: d.side_before })
             }
@@ -565,7 +582,7 @@ priv fn add_note_effects(mut out: LiveDevices, devices: [ableton.Device], on: bo
                 _ => .None
             }
             if made is .Some(x) {
-                leave_automation(mut out, d, [])
+                leave_automation(mut out, d, x.used)
                 let mine = x.clone()
                 mine.device.on = active
                 add_draft(mut out, mut over, move mine)
@@ -576,36 +593,93 @@ priv fn add_note_effects(mut out: LiveDevices, devices: [ableton.Device], on: bo
 
 // Puts settings of Live's into ours: the place, the name in Live, what it is without one and what it is multiplied by.
 priv fn put_all(mut x: Draft, d: ableton.Device, all: [(u32, str, f64, f64)]) {
-    for (index, name, missing, scale) in all { set_value(mut x.device, index.to_u64(), (setting_of(d, name) ?? missing) * scale) }
+    for (index, name, missing, scale) in all { x.put(d, index, name, missing) { v => v * scale } }
+}
+
+// Puts one setting of Live's into ours, with its automation. `missing` is its value in a file without it.
+priv fn Draft.put(mut x: Draft, d: ableton.Device, index: u32, name: str, missing: f64, f: f64 -> f64) -> bool {
+    let fits = set_value(mut x.device, index.to_u64(), f(setting_of(d, name) ?? missing))
+    let .Some(p) = param_of(d, name) else { return fits }
+    if !x.used.contains(p.name) { x.used.push(p.name.clone()) }
+    let .Some(ours) = catalog.param(x.device.kind, index) else { return fits }
+    if p.moves.len() < 2 { return fits }
+    // Live runs through the numbers between two points, but jumps from choice to choice.
+    let choice = ["Mode", "Groove", "Retrigger", "RetriggerVelocity", "VelocitySwitch", "TransposeMode", "TransposeKey", "Hold", "Sign", "Alternate", "Fold", "SyncState"].any({ c => c == name })
+    let moves = if ours.whole && !choice { stairs(p.moves) } else { p.moves.clone() }
+    x.lanes.push(LiveLane { effect: .None, param: index, points: converted(moves, ours, f) })
+    fits
+}
+
+// The whole numbers that a line runs through, each with a point where it begins.
+priv fn stairs(moves: [ableton.Point]) -> Vec<ableton.Point> {
+    let made: Vec<ableton.Point> = [ableton.Point { time: moves[0].time, value: std.f64.round(moves[0].value) }]
+    for i in 1..moves.len {
+        let (a, b) = (moves[i - 1], moves[i])
+        let from = std.f64.round(a.value)
+        let to = std.f64.round(b.value)
+        let count = std.f64.min(256.0, (to - from).abs()).to_u64()
+        let way: f64 = if to > from { 1.0 } else { -1.0 }
+        for k in 0..count {
+            let half = from + way * (k.to_f64() + 0.5)
+            let time = a.time + (b.time - a.time) * std.f64.clamp((half - a.value) / (b.value - a.value), 0.0, 1.0)
+            made.push(ableton.Point { time, value: from + way * (k.to_f64() + 1.0) })
+        }
+        if made.len() >= session.MAX_POINTS { break }
+    }
+    made
 }
 
 priv fn arpeggiator_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_ARPEGGIATOR) }
-    put_all(mut x, d, [(notefx.ARP_GATE, "Gate", 50.0, 0.01), (notefx.ARP_HOLD, "Hold", 0.0, 1.0), (notefx.ARP_SIZE, "TransposeDistance", 12.0, 1.0)])
-    set_value(mut x.device, notefx.ARP_OCTAVES.to_u64(), (setting_of(d, "TransposeSteps") ?? 0.0) + 1.0)
+    put_all(mut x, d, [
+        (notefx.ARP_GATE, "Gate", 50.0, 0.01), (notefx.ARP_HOLD, "Hold", 0.0, 1.0), (notefx.ARP_SIZE, "TransposeDistance", 12.0, 1.0)
+        (notefx.ARP_OFFSET, "PatternOffset", 0.0, 1.0), (notefx.ARP_REPEATS, "RepeatCount", 0.0, 1.0), (notefx.ARP_RESTART, "Retrigger", 0.0, 1.0)
+        (notefx.ARP_GROOVE, "Groove", 0.0, 1.0), (notefx.ARP_TONIC, "TransposeKey", 0.0, 1.0), (notefx.ARP_FADE, "VelocitySwitch", 0.0, 1.0)
+        (notefx.ARP_FADE_BEATS, "VelocityDecay", 1000.0, bpm / 60000.0), (notefx.ARP_FADE_TO, "VelocityTarget", 64.0, 1.0 / 127.0)
+        (notefx.ARP_FADE_AGAIN, "RetriggerVelocity", 0.0, 1.0)
+    ])
+    x.put(d, notefx.ARP_OCTAVES, "TransposeSteps", 0.0) { v => v + 1.0 }
+    // Semitones, a major key or a minor one.
+    x.put(d, notefx.ARP_FOLLOW, "TransposeMode", 0.0) { v => if v > 0.0 { 1.0 } else { 0.0 } }
+    x.put(d, notefx.ARP_SCALE, "TransposeMode", 0.0) { v => if v == 2.0 { 1.0 } else { 0.0 } }
     // Up, Down, UpDown, DownUp, Up & Down, Down & Up, Converge, Diverge, Con & Diverge, four with a held outer finger, Play Order,
     // Chord Trigger and three kinds of Random.
     let orders: [f64; 18] = [0.0, 1.0, 2.0, 5.0, 2.0, 5.0, 6.0, 7.0, 6.0, 0.0, 2.0, 0.0, 2.0, 3.0, 8.0, 4.0, 4.0, 4.0]
-    let style = std.f64.clamp(setting_of(d, "Mode") ?? 0.0, 0.0, 17.0).to_u64()
-    set_value(mut x.device, notefx.ARP_ORDER.to_u64(), orders[style])
-    if style == 4 || style == 5 || style >= 8 && style <= 12 || style >= 16 { out.changed.push("Arpeggiator: its style became the closest one here.") }
-    // From 1/32 at 4 to a whole note at 13, every other one a triplet.
-    let steps: [(f64, f64); 10] = [(5.0, 0.0), (4.0, 1.0), (4.0, 0.0), (3.0, 1.0), (3.0, 0.0), (2.0, 1.0), (2.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
-    let rate = std.f64.clamp(setting_of(d, "SyncedRate") ?? 8.0, 4.0, 13.0).to_u64() - 4
+    x.put(d, notefx.ARP_ORDER, "Mode", 0.0) { v => orders[std.f64.clamp(v, 0.0, 17.0).to_u64()] }
+    if uses(d, "Mode", { v => v == 4.0 || v == 5.0 || v >= 8.0 && v <= 12.0 || v >= 16.0 }) { out.changed.push("Arpeggiator: its style became the closest one here.") }
     if setting_of(d, "SyncState") == .Some(0.0) {
-        let beats = (setting_of(d, "FreeRate") ?? 100.0) / 1000.0 * bpm / 60.0
-        let sizes: [f64; 10] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 4.0 / 3.0, 2.0, 4.0]
-        for i in 0..10u64 { if (sizes[i] - beats).abs() < (sizes[rate] - beats).abs() { rate = i } }
+        let beats = bpm / 60000.0
+        x.put(d, notefx.ARP_STEP, "FreeRate", 100.0) { v => ARP_STEPS[nearest_step(v * beats)].0 }
+        x.put(d, notefx.ARP_FEEL, "FreeRate", 100.0) { v => ARP_STEPS[nearest_step(v * beats)].1 }
         out.changed.push("Arpeggiator: its rate in milliseconds became the closest step of the beat.")
+    } else {
+        // From 1/32 at 4 to a whole note at 13.
+        x.put(d, notefx.ARP_STEP, "SyncedRate", 8.0) { v => ARP_STEPS[std.f64.clamp(v, 4.0, 13.0).to_u64() - 4].0 }
+        x.put(d, notefx.ARP_FEEL, "SyncedRate", 8.0) { v => ARP_STEPS[std.f64.clamp(v, 4.0, 13.0).to_u64() - 4].1 }
     }
-    set_value(mut x.device, notefx.ARP_STEP.to_u64(), steps[rate].0)
-    set_value(mut x.device, notefx.ARP_FEEL.to_u64(), steps[rate].1)
-    let lost: Vec<str> = []
-    for (name, ours) in [("Groove", "Groove"), ("PatternOffset", "Offset"), ("RepeatCount", "Repeats"), ("TransposeMode", "a key to transpose in"), ("Retrigger", "Retrigger"), ("VelocitySwitch", "Velocity")] {
-        if is_on(d, name) && !(name == "TransposeMode" && !is_on(d, "TransposeSteps")) { lost.push(ours.clone()) }
-    }
-    if !lost.is_empty() { out.left_out.push("${std.text.join(lost, ", ")} of Arpeggiator.") }
+    // No file has shown what these numbers stand for. 8, where Live begins, should be a bar.
+    let every: [f64; 15] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.0, 6.0, 6.0, 7.0, 8.0]
+    x.put(d, notefx.ARP_EVERY, "RetriggerInterval", 8.0) { v => every[std.f64.clamp(v, 0.0, 14.0).to_u64()] }
+    if uses(d, "Retrigger", { v => v == 2.0 }) { out.changed.push("Arpeggiator: please check how often its pattern begins again, which we had to guess.") }
+    if uses(d, "Groove", { v => v != 0.0 }) { out.changed.push("Arpeggiator: its groove became a swing in triplets.") }
+    if uses(d, "VelocitySwitch", { v => v != 0.0 }) { out.changed.push("Arpeggiator: the time in which its velocity changes became beats at the tempo of the set.") }
     x
+}
+
+// The steps from 1/32 to a whole note, every other one a triplet: ours, and their beats.
+priv const ARP_STEPS: [(f64, f64); 10] = [(5.0, 0.0), (4.0, 1.0), (4.0, 0.0), (3.0, 1.0), (3.0, 0.0), (2.0, 1.0), (2.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)]
+priv const ARP_SIZES: [f64; 10] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0, 4.0 / 3.0, 2.0, 4.0]
+
+priv fn nearest_step(beats: f64) -> u64 {
+    let best: u64 = 0
+    for i in 0..10u64 { if (ARP_SIZES[i] - beats).abs() < (ARP_SIZES[best] - beats).abs() { best = i } }
+    best
+}
+
+// Whether a setting has such a value at any time.
+priv fn uses(d: ableton.Device, name: str, wanted: f64 -> bool) -> bool {
+    let .Some(p) = param_of(d, name) else { return false }
+    wanted(first_value(p)) || p.moves.view_of().any({ m => wanted(m.value) })
 }
 
 priv fn chord_from(d: ableton.Device) -> Draft {
@@ -618,10 +692,16 @@ priv fn chord_from(d: ableton.Device) -> Draft {
 priv fn pitch_from(d: ableton.Device) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_PITCH) }
     let by = setting_of(d, "Pitch") ?? 0.0
-    let low = (setting_of(d, "Lowest") ?? 0.0) + by
-    set_value(mut x.device, notefx.RANGE_TRANSPOSE.to_u64(), by)
-    set_value(mut x.device, notefx.RANGE_LOW.to_u64(), low)
-    set_value(mut x.device, notefx.RANGE_HIGH.to_u64(), low + (setting_of(d, "Range") ?? 127.0))
+    let low = setting_of(d, "Lowest") ?? 0.0
+    let count = setting_of(d, "Range") ?? 127.0
+    x.put(d, notefx.RANGE_TRANSPOSE, "Pitch", 0.0) { v => v }
+    if param_of(d, "Pitch") is .Some(p) && p.moves.len() > 1 {
+        x.put(d, notefx.RANGE_LOW, "Pitch", 0.0) { v => low + v }
+        x.put(d, notefx.RANGE_HIGH, "Pitch", 0.0) { v => low + v + count }
+        return x
+    }
+    x.put(d, notefx.RANGE_LOW, "Lowest", 0.0) { v => v + by }
+    x.put(d, notefx.RANGE_HIGH, "Range", 127.0) { v => low + by + v }
     x
 }
 
@@ -643,7 +723,7 @@ priv fn velocity_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
         return x
     }
     let low = setting_of(d, "Lowest") ?? 1.0
-    set_value(mut x.device, notefx.STRENGTH_IN_TO.to_u64(), (low + (setting_of(d, "Range") ?? 127.0)) / 127.0)
+    x.put(d, notefx.STRENGTH_IN_TO, "Range", 127.0) { v => (low + v) / 127.0 }
     set_value(mut x.device, notefx.STRENGTH_DROP.to_u64(), mode)
     put_all(mut x, d, [
         (notefx.STRENGTH_IN_FROM, "Lowest", 1.0, 1.0 / 127.0), (notefx.STRENGTH_CURVE, "Drive", 0.0, 1.0), (notefx.STRENGTH_CONTRAST, "Compand", 0.0, 1.0)
@@ -660,7 +740,12 @@ priv fn length_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft 
     let choice = std.f64.clamp(setting_of(d, "SyncedLength") ?? 5.0, 0.0, 9.0).to_u64()
     let synced = is_on(d, "SyncState")
     let beats = if synced { sizes[choice] } else { (setting_of(d, "TimeLength") ?? 100.0) / 1000.0 * bpm / 60.0 }
-    let fits = set_value(mut x.device, notefx.LENGTH_BEATS.to_u64(), beats * (setting_of(d, "Gate") ?? 100.0) / 100.0)
+    // Our one length can follow one of Live's settings.
+    let moving = param_of(d, "Gate") is .Some(p) && p.moves.len() > 1
+    let part = (setting_of(d, "Gate") ?? 100.0) / 100.0
+    let fits = if moving { x.put(d, notefx.LENGTH_BEATS, "Gate", 100.0) { v => beats * v / 100.0 } }
+        else if synced { x.put(d, notefx.LENGTH_BEATS, "SyncedLength", 5.0) { v => sizes[std.f64.clamp(v, 0.0, 9.0).to_u64()] * part } }
+        else { x.put(d, notefx.LENGTH_BEATS, "TimeLength", 100.0) { v => v / 1000.0 * bpm / 60.0 * part } }
     if !fits { out.changed.push("Note Length: its length went to the end of what is possible here.") }
     // Only 1/16 has been seen in a file of Live's.
     if synced && choice != 5 { out.changed.push("Note Length: please check its length, which we had to guess.") }
@@ -672,11 +757,10 @@ priv fn length_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Draft 
 priv fn scale_from(mut out: LiveDevices, d: ableton.Device) -> Draft {
     let x = Draft { device: new_device(catalog.NOTE_SCALE) }
     let put = [(catalog.SCALE_TONIC, "Base"), (catalog.SCALE_TRANSPOSE, "Transpose"), (catalog.SCALE_LOW, "Lowest")]
-    for (index, name) in put { set_value(mut x.device, index.to_u64(), setting_of(d, name) ?? 0.0) }
+    for (index, name) in put { x.put(d, index, name, 0.0) { v => v } }
     // The range counts keys, so with none of them nothing changes.
     let low = setting_of(d, "Lowest") ?? 0.0
-    let count = setting_of(d, "Range") ?? 128.0
-    set_value(mut x.device, catalog.SCALE_HIGH.to_u64(), low + count - 1.0)
+    x.put(d, catalog.SCALE_HIGH, "Range", 128.0) { v => low + v - 1.0 }
     let folds = is_on(d, "Fold")
     let map = [i.to_f64() + 1.0 for i in 0..12u64]
     for i in 0..12u64 {
@@ -797,11 +881,26 @@ priv fn compressor_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
         x.device.on = false
         out.left_out.push("Compressor in Expand mode. It is there, but switched off.")
     }
-    if is_on(d, "SideChainEq.On") { out.left_out.push("The equaliser in the sidechain of Compressor.") }
+    x.key_filter(mut out, d, "Compressor")
     if is_on(d, "SideChain.OnOff") && d.side.is_empty() { out.left_out.push("The sidechain of Compressor, because it does not name a track.") }
     let made = [move x]
     add_level(mut made, d, "Gain|OutputGain", false)
     made
+}
+
+// The filter before what a compressor listens to. A guess: that its kinds count low shelf, bell, high shelf, low pass, band
+// pass and high pass, the last of which is what a new one has.
+priv fn Draft.key_filter(mut x: Draft, mut out: LiveDevices, d: ableton.Device, name: str) {
+    if !is_on(d, "SideChainEq.On") { return }
+    let kind = setting_of(d, "SideChainEq.Mode") ?? 0.0
+    if !(kind >= 3.0) {
+        out.left_out.push("The equaliser in the sidechain of $name.")
+        return
+    }
+    let half = if kind == 4.0 { std.f64.exp2(0.5 / std.f64.clamp(setting_of(d, "SideChainEq.Q") ?? PLAIN_Q, 0.1, 18.0)) } else { 1.0 }
+    if kind >= 4.0 { x.take(d, catalog.COMP_KEY_LOW_CUT, "SideChainEq.Freq") { v => v / half } }
+    if kind <= 4.0 { x.take(d, catalog.COMP_KEY_HIGH_CUT, "SideChainEq.Freq") { v => v * half } }
+    out.changed.push("$name: the filter of its sidechain is a ${if kind >= 5.0 { "low cut" } else if kind == 4.0 { "low cut and a high cut" } else { "high cut" }} here. Compare it with Live.")
 }
 
 // Its threshold and make-up are in decibels; attack, release and ratio count the places of a switch.
@@ -816,7 +915,7 @@ priv fn glue_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     x.take(d, catalog.COMP_MIX, "DryWet") { v => v * 100.0 }
     if (setting_of(d, "Release") ?? 0.0) >= 6.0 { out.changed.push("Glue Compressor: automatic release is a fixed release here.") }
     if (setting_of(d, "Range") ?? 70.0) < 40.0 { out.left_out.push("The limit on how far Glue Compressor turns down.") }
-    if is_on(d, "SideChainEq.On") { out.left_out.push("The equaliser in the sidechain of Glue Compressor.") }
+    x.key_filter(mut out, d, "Glue Compressor")
     if is_on(d, "SideChain.OnOff") && d.side.is_empty() { out.left_out.push("The sidechain of Glue Compressor, because it does not name a track.") }
     [move x]
 }
@@ -825,7 +924,10 @@ priv fn delay_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Dra
     let x = Draft { device: new_device(catalog.DELAY) }
     let beats = is_on(d, "DelayLine_SyncL")
     let shift = 1.0 + (setting_of(d, "DelayLine_OffsetL") ?? 0.0)
-    if beats { x.take(d, catalog.DELAY_TIME, "DelayLine_SyncedSixteenthL") { v => sixteenths(v) * 15.0 / bpm * shift } } else {
+    if beats {
+        x.take(d, catalog.DELAY_TIME, "DelayLine_SyncedSixteenthL") { v => sixteenths(v) * 15.0 / bpm * shift }
+        x.beats = sixteenths(setting_of(d, "DelayLine_SyncedSixteenthL") ?? 0.0) / 4.0 * shift
+    } else {
         x.take(d, catalog.DELAY_TIME, "DelayLine_TimeL") { v => v }
     }
     x.take(d, catalog.DELAY_FEEDBACK, "Feedback") { v => v * 100.0 }
@@ -840,7 +942,7 @@ priv fn delay_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Dra
         // A band wider than our range is as good as open.
         x.cut = [c.clone() for c in x.cut if !c.contains("cut")]
     }
-    if beats { out.changed.push("Delay: its time is right for the tempo of the set and does not follow a later change.") }
+    if beats { out.changed.push("Delay: its time is right for the tempo of this set. If you change the tempo, set it again.") }
     if !is_on(d, "DelayLine_Link") && !same_sides(d, beats) { out.changed.push("Delay: the left side's time now counts for both sides.") }
     if is_on(d, "Freeze") { out.left_out.push("Freeze of Delay.") }
     if (setting_of(d, "Modulation_AmountTime") ?? 0.0) != 0.0 || (setting_of(d, "Modulation_AmountFilter") ?? 0.0) != 0.0 {
@@ -855,7 +957,8 @@ priv fn ping_pong_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec
     let half = std.f64.exp2((setting_of(d, "BandWidth") ?? 8.0) / 2.0)
     if is_on(d, "DelayModeSwitch") {
         x.take(d, catalog.DELAY_TIME, "BeatDelayTime") { v => sixteenths(v) * 15.0 / bpm * shift }
-        out.changed.push("Ping Pong Delay: its time is right for the tempo of the set and does not follow a later change.")
+        x.beats = sixteenths(setting_of(d, "BeatDelayTime") ?? 0.0) / 4.0 * shift
+        out.changed.push("Ping Pong Delay: its time is right for the tempo of this set. If you change the tempo, set it again.")
     } else { x.take(d, catalog.DELAY_TIME, "MsDelayTime") { v => v / 1000.0 } }
     x.take(d, catalog.DELAY_FEEDBACK, "Feedback") { v => v * 100.0 }
     set_value(mut x.device, catalog.DELAY_PING_PONG, 1.0)
@@ -865,6 +968,80 @@ priv fn ping_pong_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec
     x.take(d, catalog.DELAY_MIX, "DryWet") { v => v * 100.0 }
     if is_on(d, "Freeze") { out.left_out.push("Freeze of Ping Pong Delay.") }
     [move x]
+}
+
+// Its time counts notes from 1/64 to whole ones, plain, in triplets or dotted, or sixteenths. A new one is a dotted 1/8, stored
+// as a place of -3 and a kind of 2; that the kinds before and after it are the plain notes, triplets and sixteenths is a guess.
+priv fn echo_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.DELAY) }
+    let shift = 1.0 + (setting_of(d, "Delay_OffsetL") ?? 0.0)
+    if is_on(d, "Delay_SyncL") {
+        let kind = std.f64.clamp(setting_of(d, "Delay_SyncModeL") ?? 0.0, 0.0, 3.0).to_u64()
+        if kind == 3 {
+            x.take(d, catalog.DELAY_TIME, "Delay_SyncedSixteenthL") { v => v * 15.0 / bpm * shift }
+            x.beats = std.f64.clamp(setting_of(d, "Delay_SyncedSixteenthL") ?? 3.0, 1.0, 16.0) / 4.0 * shift
+        } else {
+            let part = [1.0f64, 2.0 / 3.0, 1.5][kind] * shift
+            x.take(d, catalog.DELAY_TIME, "Delay_SyncedDivisionL") { v => 4.0 * std.f64.exp2(std.f64.round(v)) * part * 60.0 / bpm }
+            x.beats = 4.0 * std.f64.exp2(std.f64.clamp(std.f64.round(setting_of(d, "Delay_SyncedDivisionL") ?? -3.0), -6.0, 0.0)) * part
+        }
+        out.changed.push("Echo: its time is right for the tempo of this set. If you change the tempo, set it again.")
+    } else { x.take(d, catalog.DELAY_TIME, "Delay_TimeL") { v => v } }
+    x.take(d, catalog.DELAY_FEEDBACK, "Feedback") { v => v * 100.0 }
+    set_value(mut x.device, catalog.DELAY_PING_PONG, if (setting_of(d, "ChannelMode") ?? 0.0) == 1.0 { 1.0 } else { 0.0 })
+    set_value(mut x.device, catalog.DELAY_LOW_CUT, catalog.LOW_CUT_OFF)
+    set_value(mut x.device, catalog.DELAY_HIGH_CUT, catalog.HIGH_CUT_OFF)
+    if is_on(d, "Filter_On") {
+        x.take(d, catalog.DELAY_LOW_CUT, "Filter_HighPassFrequency") { v => v }
+        x.take(d, catalog.DELAY_HIGH_CUT, "Filter_LowPassFrequency") { v => v }
+    }
+    x.take(d, catalog.DELAY_MIX, "DryWet") { v => v * 100.0 }
+    if !is_on(d, "Delay_TimeLink") {
+        for part in ["Sync", "SyncMode", "SyncedDivision", "SyncedSixteenth", "Time", "Offset"] {
+            if setting_of(d, "Delay_${part}L") != setting_of(d, "Delay_${part}R") {
+                out.changed.push("Echo: the left side's time now counts for both sides.")
+                break
+            }
+        }
+    }
+    let lost: Vec<str> = []
+    for (name, what) in [
+        ("Reverb_Level", "reverb"), ("Noise_On", "noise"), ("Wobble_On", "wobble"), ("Gate_On", "gate"), ("Ducking_On", "ducking")
+        ("Modulation_AmountDelay", "movement"), ("Modulation_AmountFilter", "movement"), ("InputGain", "input gain")
+    ] { if is_on(d, name) && !lost.contains(what) { lost.push(what.clone()) } }
+    if (setting_of(d, "OutputGain") ?? 1.0) != 1.0 { lost.push("output gain") }
+    if (setting_of(d, "StereoWidth") ?? 1.0) != 1.0 { lost.push("width") }
+    if !lost.is_empty() { out.left_out.push("Of Echo: ${std.text.join(lost, ", ")}.") }
+    [move x]
+}
+
+// A compressor, a saturator and a transient shaper one after another. Its levels are factors; drive and transients are shares,
+// of which we take the same share of our range, because Live's units are not known.
+priv fn drum_buss_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let made: Vec<Draft> = []
+    add_level(mut made, d, "InputTrim", true)
+    if is_on(d, "EnableCompression") {
+        made.push(Draft { device: new_device(catalog.COMPRESSOR) })
+        out.changed.push("Drum Buss: its compressor has no settings to take over. Ours has its usual ones.")
+    }
+    let x = Draft { device: new_device(catalog.SATURATOR) }
+    x.take(d, catalog.SAT_CURVE, "DriveType") { v => (if v >= 2.0 { catalog.SAT_HARD } else if v >= 1.0 { catalog.SAT_TUBE } else { catalog.SAT_SOFT }).to_f64() }
+    x.take(d, catalog.SAT_DRIVE, "DriveAmount") { v => v * 36.0 }
+    x.take(d, catalog.SAT_TONE, "DampingFrequency") { v => v }
+    x.take(d, catalog.SAT_MIX, "DryWet") { v => v * 100.0 }
+    made.push(move x)
+    if param_of(d, "TransientShaping") is .Some(p) && (p.value != 0.0 || p.moves.len() > 1) {
+        let y = Draft { device: new_device(catalog.TRANSIENT_SHAPER) }
+        y.take(d, catalog.TS_SUSTAIN, "TransientShaping") { v => v * 100.0 }
+        made.push(move y)
+    }
+    add_level(mut made, d, "OutputGain", true)
+    let lost: Vec<str> = []
+    if is_on(d, "BoomAmount") { lost.push("boom") }
+    if is_on(d, "CrunchAmount") { lost.push("crunch") }
+    if !lost.is_empty() { out.left_out.push("Of Drum Buss: ${std.text.join(lost, ", ")}.") }
+    out.changed.push("Drum Buss: its drive is a guess. Compare it with Live.")
+    made
 }
 
 // Live turns down above one threshold and up below another. Each of ours does one of the two, so it may take two.
@@ -912,27 +1089,70 @@ priv fn multiband_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     made
 }
 
-// A Stereo tool whose balance swings by itself.
+// Live's list of lengths for movements in time with the song, in bars.
+priv const LIVE_ROUNDS: [f64; 22] = [
+    0.015625, 0.0208333333, 0.03125, 0.0416666667, 0.0625, 0.0833333333, 0.125, 0.1666666667, 0.1875, 0.25, 0.3125, 0.3333333333, 0.375, 0.5, 0.75, 1.0, 1.5
+    2.0, 3.0, 4.0, 6.0, 8.0
+]
+
+// How long one round of the movement in Auto Pan or Auto Filter is, in beats, as far as ours can go.
+priv fn round_of(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> f64 {
+    let beats = if is_on(d, "Lfo.RateType") { 4.0 * LIVE_ROUNDS[std.f64.clamp(setting_of(d, "Lfo.BeatRate") ?? 4.0, 0.0, 21.0).to_u64()] } else {
+        bpm / 60.0 / std.f64.max(setting_of(d, "Lfo.Frequency") ?? 1.0, 0.001)
+    }
+    if beats < catalog.MIN_ROUND { out.changed.push("${live_name(d)}: it swings once in a sixteenth, the fastest here.") }
+    if beats > catalog.MAX_ROUND { out.changed.push("${live_name(d)}: it swings once in ${catalog.MAX_ROUND.to_u64()} beats, the slowest here.") }
+    std.f64.clamp(beats, catalog.MIN_ROUND, catalog.MAX_ROUND)
+}
+
+// A Stereo tool whose balance swings by itself, or an equaliser whose level does.
 priv fn pan_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
-    let amount = setting_of(d, "Lfo.LfoAmount") ?? 0.0
-    if amount <= 0.0 || (param_of(d, "Lfo.IsOn").is_some() && !is_on(d, "Lfo.IsOn")) { return [] }
+    let amount = std.f64.min(setting_of(d, "Lfo.LfoAmount") ?? 0.0, 1.0)
+    // Nobody hears less than a thousandth.
+    if amount < 0.001 || (param_of(d, "Lfo.IsOn").is_some() && !is_on(d, "Lfo.IsOn")) { return [] }
+    let shape: u32 = match (setting_of(d, "Lfo.Type") ?? 0.0).to_u32() { 1 => 1, 2 => 3, 3 => 6, _ => if (setting_of(d, "Lfo.LfoShape") ?? 0.0) > 0.5 { 4 } else { 0 } }
+    let beats = round_of(mut out, d, bpm)
     // How far apart the sides swing: 180 degrees is all the way, and none makes both louder and softer together.
     let apart = std.f64.sin((setting_of(d, "Lfo.Phase") ?? 180.0) * std.f64.PI / 360.0).abs()
-    if apart < 0.5 {
-        out.left_out.push("Auto Pan that makes both sides louder and softer together.")
-        return []
-    }
+    if apart < 0.5 { return [tremolo(shape, beats, amount, is_on(d, "Lfo.LfoInvert"))] }
     let x = Draft { device: new_device(catalog.STEREO_TOOL) }
-    let steps = [1.0f64 / 64.0, 1.0 / 48.0, 1.0 / 32.0, 1.0 / 24.0, 1.0 / 16.0, 1.0 / 12.0, 0.125, 1.0 / 6.0, 0.1875, 0.25, 0.3125, 1.0 / 3.0, 0.375, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
-    let beats = if is_on(d, "Lfo.RateType") { 4.0 * steps[std.f64.clamp(setting_of(d, "Lfo.BeatRate") ?? 4.0, 0.0, 21.0).to_u64()] } else {
-        bpm / 60.0 / std.f64.max(setting_of(d, "Lfo.Frequency") ?? 1.0, 0.01)
-    }
-    if beats < catalog.MIN_ROUND { out.changed.push("Auto Pan: it swings once in a sixteenth, the fastest here.") }
-    let shape: u32 = match (setting_of(d, "Lfo.Type") ?? 0.0).to_u32() { 1 => 1, 2 => 3, 3 => 6, _ => if (setting_of(d, "Lfo.LfoShape") ?? 0.0) > 0.5 { 4 } else { 0 } }
-    x.device.motions.push(session.Motion {
-        param: catalog.ST_BALANCE.to_u32(), shape, beats: std.f64.clamp(beats, catalog.MIN_ROUND, catalog.MAX_ROUND), depth: std.f64.min(amount, 1.0) * apart / 2.0
-    })
+    x.device.motions.push(session.Motion { param: catalog.ST_BALANCE.to_u32(), shape, beats, depth: amount * apart / 2.0 })
     [move x]
+}
+
+// The points of a movement that follows a sine or a triangle.
+priv const WAVE_POINTS: u64 = 16
+
+// Goes between the full level and what is left of it, `amount` of 1 being nothing. In an equaliser two of our shelves make a
+// level, so each of the two pairs takes half of the decibels, down to 48 below.
+priv fn tremolo(shape: u32, beats: f64, amount: f64, turned: bool) -> Draft {
+    let x = level_draft(0.0)
+    let low = std.f64.max(gain_db(1.0 - amount) / 2.0, -24.0)
+    let points: Vec<f64> = []
+    match shape {
+        3 => for i in 0..WAVE_POINTS { let t = i.to_f64() / (WAVE_POINTS - 1).to_f64(); points.push(t); points.push(tremolo_at(1.0 - 2.0 * t, amount, turned, low)) }
+        4 | 6 => ()
+        _ => for i in 0..WAVE_POINTS {
+            let t = i.to_f64() / (WAVE_POINTS - 1).to_f64()
+            points.push(t)
+            points.push(tremolo_at(catalog.swing(shape, 1.0, 0, [], if i + 1 == WAVE_POINTS { 0.0 } else { t }, 0.0), amount, turned, low))
+        }
+    }
+    let drawn = !points.is_empty()
+    for b in 0..catalog.BANDS {
+        let k = b * catalog.BAND_PARAMS + catalog.BAND_GAIN
+        set_value(mut x.device, k, low / 2.0)
+        x.device.motions.push(session.Motion {
+            param: k.to_u32(), shape: if drawn { catalog.DRAWN } else { shape }, beats, depth: -low / 96.0, points: points.clone()
+        })
+    }
+    x
+}
+
+// Where that level goes when Live's curve is at `y`, from -1 to 1: 1 for all of it, -1 for `low` in decibels.
+priv fn tremolo_at(y: f64, amount: f64, turned: bool, low: f64) -> f64 {
+    let gain = 1.0 - amount * (1.0 - if turned { -y } else { y }) / 2.0
+    std.f64.clamp(1.0 - gain_db(gain) / low, -1.0, 1.0)
 }
 
 priv fn same_sides(d: ableton.Device, beats: bool) -> bool {
@@ -982,11 +1202,12 @@ priv fn saturator_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     x.take(d, catalog.SAT_OUTPUT, "PostDrive|Output") { v => v }
     x.take(d, catalog.SAT_MIX, "DryWet") { v => v * 100.0 }
     if (setting_of(d, "Type") ?? 0.0) >= 6.0 { out.changed.push("Saturator: the curve of its Waveshaper is a soft curve here.") }
-    if is_on(d, "ColorOn") { out.left_out.push("Colour of Saturator.") }
+    if is_on(d, "ColorOn") && (param_of(d, "ColorDepth").is_none() || is_on(d, "ColorDepth")) { out.left_out.push("Colour of Saturator.") }
+    if is_on(d, "PostClip") { out.left_out.push("The soft clip at the end of Saturator.") }
     [move x]
 }
 
-priv fn filter_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+priv fn filter_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
     let kind = (setting_of(d, "FilterType|Filter_Type|Type") ?? 0.0).to_u32()
     if kind > 3 {
         out.left_out.push("Auto Filter with a filter other than low, high, band pass and notch.")
@@ -1012,11 +1233,26 @@ priv fn filter_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
         // Resonance grows by 4 octaves of Q up to 1. On the first band only, or it would count twice.
         if b == 0 { x.take(d, k + catalog.BAND_Q, "Resonance|Filter_Resonance") { v => PLAIN_Q * std.f64.exp2(4.0 * v) } }
     }
-    let sways = false
-    for p in d.params {
-        if p.value != 0.0 && (p.name == "ModHub" || p.name.contains("LfoAmount") || p.name.contains("Lfo_Amount") || p.name.contains("Envelope_Amount") || p.name == "Envelope" || p.name == "EnvelopeAmount") { sways = true }
+    // Seen in Live 11 sets: an amount from 0 to 30, beside a frequency that counts keys. We take it as semitones either way.
+    let sway = if keys { setting_of(d, "LfoAmount") ?? 0.0 } else { 0.0 }
+    if sway > 0.0 {
+        // Sine, square, triangle, up, down, and random for both sides together or apart.
+        let shapes: [u32; 7] = [0, 4, 1, 2, 3, 6, 6]
+        let shape = shapes[std.f64.clamp(setting_of(d, "Lfo.Type") ?? 0.0, 0.0, 6.0).to_u64()]
+        let beats = round_of(mut out, d, bpm)
+        let depth = std.f64.min(sway / (12.0 * std.f64.log2(20000.0 / 20.0)), 1.0)
+        for b in 0..bands { x.device.motions.push(session.Motion { param: (b * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32(), shape, beats, depth }) }
+        x.used.push("LfoAmount")
+        if (setting_of(d, "Lfo.Phase") ?? 0.0) % 360.0 != 0.0 { out.changed.push("Auto Filter: both sides move together here.") }
     }
-    if sways { out.left_out.push("The movement of Auto Filter by its LFO or envelope.") }
+    let (follows, lost) = (false, false)
+    for p in d.params {
+        if p.value == 0.0 { continue }
+        if p.name == "ModHub" || p.name.contains("Envelope_Amount") || p.name == "Envelope" || p.name == "EnvelopeAmount" { follows = true }
+        if !keys && (p.name.contains("LfoAmount") || p.name.contains("Lfo_Amount")) { lost = true }
+    }
+    if follows { out.left_out.push("The movement of Auto Filter by its envelope.") }
+    if lost { out.left_out.push("The movement of Auto Filter by its LFO.") }
     if (setting_of(d, "Drive|Filter_Drive") ?? 0.0) != 0.0 { out.left_out.push("Drive of Auto Filter.") }
     [move x]
 }
@@ -1083,7 +1319,13 @@ priv fn utility_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     let plain = new_device(catalog.STEREO_TOOL).params == x.device.params && x.lanes.is_empty()
     if !plain || !x.missing.is_empty() { made.push(move x) }
     add_level(mut made, d, "Gain", is_linear(d, "Gain"))
-    if is_on(d, "Mute") { out.left_out.push("Mute of Utility.") }
+    if param_of(d, "Mute") is .Some(p) && (first_value(p) != 0.0 || p.moves.len() > 1) {
+        // An equaliser that takes away 48 dB, and is there only while Live's is mute.
+        let y = level_draft(-48.0)
+        if p.moves.len() > 1 { y.switch(p.moves) }
+        y.used.push("Mute")
+        made.push(move y)
+    }
     // 1 is stereo; the others are left, right and swapped.
     if (setting_of(d, "ChannelMode") ?? 1.0) != 1.0 { out.left_out.push("The channel mode of Utility.") }
     made
@@ -1150,6 +1392,21 @@ priv fn add_level(mut made: Vec<Draft>, d: ableton.Device, names: str, linear: b
     if p.moves.len() > 1 || x.device.params[catalog.BAND_GAIN].abs() > 0.005 { made.push(move x) }
 }
 
+// Has the effect do nothing while Live's is switched off: an equaliser through the switches of its bands, others through their
+// mix. False, changing nothing, for one that has neither, or whose mix moves already.
+priv fn Draft.switch(mut x: Draft, switches: [ableton.Point]) -> bool {
+    let params = catalog.params(x.device.kind)
+    let places: Vec<u64> = if x.device.kind == catalog.EQUALISER {
+        [b * catalog.BAND_PARAMS + catalog.BAND_ON for b in 0..catalog.BANDS if x.device.params[b * catalog.BAND_PARAMS + catalog.BAND_ON] != 0.0]
+    } else { [i for i in 0..params.len() if params[i].name == "Mix"] }
+    if places.is_empty() || x.lanes.view_of().any({ l => places.view_of().any({ i => i == l.param.to_u64() }) }) { return false }
+    for i in places {
+        let points = [session.Point { beat: p.time, value: p.value * x.device.params[i] } for p in as_steps(switches)]
+        x.lanes.push(LiveLane { effect: .None, param: i.to_u32(), points })
+    }
+    true
+}
+
 priv fn gain_db(gain: f64) -> f64 { if gain > 0.0 { std.f64.log2(gain) * 6.020599913279624 } else { -200.0 } }
 
 priv fn db_gain(db: f64) -> f64 { std.f64.exp2(std.f64.clamp(db, -200.0, 200.0) / 6.020599913279624) }
@@ -1178,7 +1435,7 @@ priv fn is_linear(d: ableton.Device, names: str) -> bool {
 }
 
 // Takes one of our settings from Live's, with its automation.
-priv fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
+fn Draft.take(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 -> f64) {
     let ours = if catalog.param(x.device.kind, index.to_u32()) is .Some(p) { p.name.clone() } else { return }
     let .Some(p) = param_of(d, names) else {
         x.missing.push(ours)

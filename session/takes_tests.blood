@@ -9,7 +9,7 @@ priv fn loop_take() -> (Session, u32) {
     let sample = add_sample(mut s, 72000)
     assert s.begin_take(track, 2.0)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let made = s.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
+    let made = s.end_takes([sample], 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))
     assert made.len() == 1 && layout(s, track) == "${made[0]}:2.0-6.0@4.5"
     (s, made[0])
 }
@@ -47,7 +47,7 @@ test "twenty rounds of an odd length lie on their frames" {
     let sample = add_sample(mut s, 123 + 20 * pass)
     assert s.begin_take(track, 0.0)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
-    let id = s.end_takes(sample, 123.0 / 8000.0, none, .Some(Takes { count: 20, take: 19, pass: pass.to_f64() / 8000.0 }))[0]
+    let id = s.end_takes([sample], 123.0 / 8000.0, none, .Some(Takes { count: 20, take: 19, pass: pass.to_f64() / 8000.0 }))[0]
     for take in 0..20u32 {
         assert s.choose_take(id, take)
         let .Some(c) = s.clip(id) else { return }
@@ -62,8 +62,8 @@ test "takes of notes are rounds of one list" {
     let s = Session.new()
     let track = s.add_track("Keys") ?? 0
     let xs: Vec<notes.Note> = [notes.Note { start: 1.0, length: 1.0, pitch: 60, velocity: 0.5 }, notes.Note { start: 5.0, length: 1.0, pitch: 62, velocity: 0.5 }]
-    assert s.begin_takes(0, track, 8.0)
-    let id = s.end_takes(0, 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
+    assert s.begin_takes([], track, 8.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 1, pass: 4.0 }) })[0]
     assert first_key(s, id) == 62 && s.choose_take(id, 0) && first_key(s, id) == 60
     assert s.trim_end(id, 20.0) && s.trim_start(id, 0.0) && layout(s, 1) == "$id:8.0-12.0@0.0"
 }
@@ -80,7 +80,7 @@ test "damaged takes are refused, and a recording without all of its takes become
     let sample = add_sample(mut t, 24000)
     let none = PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
     assert t.begin_take(track, 0.0)
-    let id = t.end_takes(sample, 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))[0]
+    let id = t.end_takes([sample], 0.5, none, .Some(Takes { count: 4, take: 2, pass: 2.0 }))[0]
     assert layout(t, track) == "$id:0.0-5.0@0.5"
 }
 
@@ -88,11 +88,146 @@ test "a rescued recording lands on a track of its own in one undo step" {
     let (s, _) = loop_take()
     let before = s.project().to_owned()
     let sample = add_sample(mut s, 40000)
-    let id = s.rescue_take(sample, 4.0, 0.5, .Some(Takes { count: 2, take: 0, pass: 2.0 })) ?? 0
+    let id = s.rescue_takes([sample], 4.0, 0.5, .Some(Takes { count: 2, take: 0, pass: 2.0 }))[0]
     let .Some(c) = s.clip(id) else { assert false; return }
     let track = c.track
     assert layout(s, track) == "$id:4.0-8.0@0.5" && s.project().tracks.len() == 2
     assert s.undo() && s.project() == before
-    assert s.rescue_take(99, 0.0, 0.0, .None).is_none() && s.rescue_take(sample, 0.0, 90.0, .None).is_none()
-    assert s.rescue_take(sample, std.f64.NAN, 0.0, .None).is_none() && s.project() == before
+    assert s.rescue_takes([99], 0.0, 0.0, .None).is_empty() && s.rescue_takes([sample], 0.0, 90.0, .None).is_empty()
+    assert s.rescue_takes([sample], std.f64.NAN, 0.0, .None).is_empty() && s.project() == before
+}
+
+// The pieces of a track as `from-to:take`, counted from 1, and a dash before one that has no crossfade at its start.
+priv fn take_row(s: Session, track: u32) -> str {
+    let cs = [c.clone() for c in s.project().clips if c.track == track]
+    cs.sort_by { a, b => a.start.cmp(b.start) }
+    std.text.join(["${if c.cross_in > 0.0 { "" } else { "-" }}${std.text.fmt_f64_fixed(c.start, 2)}-${std.text.fmt_f64_fixed(c.end(s.p.bpm), 2)}:${if c.takes is .Some(x) { x.take + 1 } else { 0 }}" for c in cs], " ")
+}
+
+test "a take plays where it is dragged over, and equal neighbours join again" {
+    let (s, id) = loop_take()
+    let old = s.project().to_owned()
+    assert s.play_take(1, 0, 3.0, 4.0) && take_row(s, 1) == "-2.00-3.00:3 3.00-4.00:1 4.00-6.00:3"
+    assert s.undo() && s.project() == old && s.redo()
+    assert s.play_take(1, 1, 4.0, 5.0) && take_row(s, 1) == "-2.00-3.00:3 3.00-4.00:1 4.00-5.00:2 5.00-6.00:3"
+    // Over a part of two pieces and up to within a hair of an edge.
+    assert s.play_take(1, 1, 3.5, 5.0001) && take_row(s, 1) == "-2.00-3.00:3 3.00-3.50:1 3.50-5.00:2 5.00-6.00:3"
+    let rev = s.revision()
+    assert s.play_take(1, 1, 4.0, 4.5) && s.revision() == rev
+    assert s.play_take(1, 2, 0.0, 20.0) && layout(s, 1) == "$id:2.0-6.0@4.5" && s.project().clips == old.clips
+    assert !s.play_take(1, 4, 2.0, 6.0) && !s.play_take(1, 1, 7.0, 8.0) && !s.play_take(9, 1, 2.0, 6.0)
+    assert !s.play_take(1, 1, 5.0, 5.0) && !s.play_take(1, 1, std.f64.NAN, 5.0)
+}
+
+test "a seam moves over other pieces, but not past the ends" {
+    let (s, id) = loop_take()
+    assert s.play_take(1, 0, 3.0, 4.0) && s.play_take(1, 1, 4.0, 5.0)
+    assert take_row(s, 1) == "-2.00-3.00:3 3.00-4.00:1 4.00-5.00:2 5.00-6.00:3"
+    let old = s.project().to_owned()
+    for (to, want) in [
+        (3.5f64, "-2.00-3.50:3 3.50-4.00:1 4.00-5.00:2 5.00-6.00:3"),
+        (2.5, "-2.00-2.50:3 2.50-4.00:1 4.00-5.00:2 5.00-6.00:3"),
+        (4.5, "-2.00-4.50:3 4.50-5.00:2 5.00-6.00:3"),
+        (4.0, "-2.00-4.00:3 4.00-5.00:2 5.00-6.00:3"),
+        // It meets its own take again.
+        (5.5, "-2.00-6.00:3"),
+        (90.0, "-2.00-6.00:3"),
+        (-1.0, "-2.00-4.00:1 4.00-5.00:2 5.00-6.00:3"),
+    ] {
+        assert s.move_seam(id, to) && take_row(s, 1) == want
+        assert s.undo() && s.project() == old
+    }
+    let last = s.take_pieces(id)[3]
+    assert !s.move_seam(last, 3.0) && !s.move_seam(99, 3.0) && !s.move_seam(id, std.f64.NAN) && s.project() == old
+    // A crossfade that was made longer or taken away stays so.
+    let next = s.take_pieces(id)[1]
+    assert s.crossfade(id, next, 0.2) == .Done && s.move_seam(id, 3.5)
+    assert blends_of(s).starts_with("$id>$next -0.100+0.100")
+    assert s.crossfade(id, next, 0.0) == .Done && s.move_seam(id, 3.0) && take_row(s, 1).starts_with("-2.00-3.00:3 -3.00-4.00:1 4")
+}
+
+test "cutting by hand and a map of the takes agree after any edits" {
+    for seed in 1..60u64 {
+        let t = std.tape.fresh(seed)
+        let (s, id) = loop_take()
+        // Sixteen parts of a quarter beat. The song may be faster, and the clip moved, trimmed or following the tempo.
+        let bpm: f64 = if t.pick(2) == 0 { 120.0 } else { 90.0 }
+        let follow = t.pick(2) == 0
+        if follow { assert s.set_clip_tempo(id, 120.0) && s.set_bpm(bpm) }
+        let at: f64 = if t.pick(2) == 0 { 2.0 } else { 7.0 }
+        assert s.move_clips([id], at - 2.0, 0)
+        let map: Vec<u32> = Vec.filled(16, 2u32)
+        for _ in 0..12 {
+            let a = t.pick(16)
+            let b = a + 1 + t.pick(16 - a)
+            let row = s.take_pieces(id)
+            if t.pick(3) == 0 && row.len() > 1 {
+                let k = t.pick(row.len() - 1)
+                let .Some(c) = s.clip(row[k]) else { continue }
+                let from = std.f64.round((c.end(s.p.bpm) - at) * 4.0).to_u64()
+                let (left, right) = (map[from - 1], map[from])
+                assert s.move_seam(row[k], at + b.to_f64() / 4.0)
+                for i in from..std.num.max(from, b) { map[i] = left }
+                for i in std.num.min(from, b)..from { map[i] = right }
+            } else {
+                let take = t.pick(4).to_u32()
+                assert s.play_take(1, take, at + a.to_f64() / 4.0, at + b.to_f64() / 4.0)
+                for i in a..b { map[i] = take }
+            }
+            let want: Vec<str> = []
+            let from = 0u64
+            for i in 1..17 {
+                if i < 16 && map[i] == map[from] { continue }
+                want.push("${if from == 0 { "-" } else { "" }}${std.text.fmt_f64_fixed(at + from.to_f64() / 4.0, 2)}-${std.text.fmt_f64_fixed(at + i.to_f64() / 4.0, 2)}:${map[from] + 1}")
+                from = i
+            }
+            assert take_row(s, 1) == std.text.join(want, " ")
+            id = s.take_pieces(s.project().clips[0].id)[0]
+            // Every piece plays the place of its take that belongs to its beat.
+            for c in s.project().clips {
+                let .Some(x) = c.takes else { continue }
+                let speed = if follow { 0.5 } else { 60.0 / s.p.bpm.start() }
+                assert (c.offset - 0.5 - 2.0 * x.take.to_f64() - (c.start - at) * speed).abs() < 0.00001
+            }
+        }
+    }
+}
+
+test "a note ends at the seam, and the one below it does not start late" {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let xs = tune([(0.0, 4.0, 60), (4.0, 4.0, 62), (6.0, 1.0, 64)])
+    assert s.begin_takes([], track, 8.0)
+    let id = s.end_takes([], 0.0, PlayedNotes { start: 8.0, dur: 4.0, notes: xs, takes: .Some(Takes { count: 2, take: 0, pass: 4.0 }) })[0]
+    assert s.play_take(track, 1, 9.0, 11.0) && take_row(s, track) == "-8.00-9.00:1 -9.00-11.00:2 -11.00-12.00:1"
+    let heard: Vec<str> = []
+    for c in s.take_pieces(id) { if s.clip(c) is .Some(x) { for n in s.placed_notes(x) { heard.push("${n.pitch}@${n.start}+${n.length}") } } }
+    assert heard == ["60@8.0+1.0", "64@10.0+1.0"]
+    assert s.play_take(track, 0, 9.0, 11.0) && layout(s, track) == "$id:8.0-12.0@0.0"
+}
+
+test "keeping what plays leaves ordinary clips, and hearing a take changes only the plan" {
+    let (s, id) = loop_take()
+    assert s.play_take(1, 0, 3.0, 4.0)
+    let old = s.project().to_owned()
+    let rows = heard_rows(s)
+    s.hear_take(.Some((1, 1)))
+    // One sound from second 2.5 of the recording on, in three pieces that blend straight.
+    let one = heard_rows(s)
+    assert one[0].starts_with("1.000 1.000 2.500") && one != rows && s.project() == old
+    s.hear_take(.Some((1, 9)))
+    assert heard_rows(s) == rows
+    s.hear_take(.None)
+    assert heard_rows(s) == rows && s.save().contains("\"takes\"")
+    assert s.keep_takes([id]) && heard_rows(s) == rows && !s.keep_takes([id]) && s.take_pieces(id).is_empty()
+    assert !s.project().clips.view_of().any({ c => c.takes.is_some() })
+    assert s.undo() && s.project() == old
+}
+
+test "a trimmed clip plays the same place of another take, and grows back over all of them" {
+    let (s, id) = loop_take()
+    assert s.trim_start(id, 3.0) && s.trim_end(id, 5.0) && s.play_take(1, 0, 3.5, 20.0)
+    let right = s.take_pieces(id)[1]
+    assert layout(s, 1) == "$id:3.0-3.5@5.0 $right:3.5-5.0@1.25"
+    assert s.trim_end(right, 6.0) && s.move_seam(id, 5.5) && layout(s, 1) == "$id:3.0-5.5@5.0 $right:5.5-6.0@2.25"
 }

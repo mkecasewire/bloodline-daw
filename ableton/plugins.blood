@@ -14,12 +14,20 @@ pub struct Plugin {
     /// The VST3 processor state or VST2 buffer in standard base64.
     pub state: str = ""
     pub instrument: bool = false
-    /// True when settings could not safely be kept.
+    /// True when settings could not be read, or `large` says why they were not kept.
     pub damaged: bool = false
+    /// Its settings that automation moves.
+    pub moved: Vec<PluginSetting> = []
+    /// True when there was no room for the settings among those of the whole set.
+    pub large: bool = false
 }
 
+/// A setting of a plug-in with its automation, whose values go from 0 to 1. `id` is the plug-in's own number for it.
+@derive(Eq)
+pub struct PluginSetting { pub id: u32, pub name: str, pub points: Vec<Point> }
+
 // The session limit counts the base64 text, including its padding, across the whole project.
-priv const MAX_PLUGIN_TEXT: u64 = 4_194_304
+priv const MAX_PLUGIN_TEXT: u64 = 41_943_040
 priv const MAX_PLUGIN_NAME: u64 = 200
 
 priv fn plugin_name(value: str) -> str {
@@ -100,13 +108,17 @@ priv fn decode_chunk(mut bytes: Vec<u8>, data: [u8], limit: u64) -> bool {
     false
 }
 
-priv fn processor_state(d: Doc, node: u32, room: u64) -> Option<str> {
+priv fn processor_state(d: Doc, node: u32, room: u64, mut large: bool) -> Option<str> {
     if node == 0 { return .Some("") }
     if d.first(node) != 0 { return .None }
     let end = d.nodes[node.to_u64()].end.to_u64()
     if d.data[end - 1] == '/' { return .Some("") }
     let bytes: Vec<u8> = []
-    if !decode_chunk(mut bytes, d.data[end + 1..], room / 4 * 3) { return .None }
+    let limit = room / 4 * 3
+    if !decode_chunk(mut bytes, d.data[end + 1..], limit) {
+        large = bytes.len() == limit
+        return .None
+    }
     .Some(std.enc.base64_str(bytes, .Standard))
 }
 
@@ -140,11 +152,35 @@ priv fn read_plugin(mut r: Reader, device: u32) -> Option<Plugin> {
     if chunk == 0 { chunk = r.doc.child(info, key) }
     if r.doc.next(info) != 0 || (!saved.is_empty() && saved != p.id) {
         p.damaged = true
-    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text) is .Some(state) {
+    } else if processor_state(r.doc, chunk, MAX_PLUGIN_TEXT - r.plugin_text, mut p.large) is .Some(state) {
         p.state = state.clone()
         r.plugin_text += state.len()
     } else {
         p.damaged = true
     }
+    p.moved = moved_settings(mut r, device)
     .Some(move p)
+}
+
+// Live lists the settings that it shows under `ParameterList`, each with its number and its value. Empty places have the
+// number -1.
+priv fn moved_settings(mut r: Reader, device: u32) -> Vec<PluginSetting> {
+    let made: Vec<PluginSetting> = []
+    let list = r.doc.child(device, "ParameterList")
+    let x = if list == 0 { 0 } else { r.doc.first(list) }
+    while x != 0 && made.len() < MAX_PARAMS {
+        let node = x
+        x = r.doc.next(x)
+        let .Some(e) = r.curve(r.doc.child(node, "ParameterValue")) else { continue }
+        if !r.moving(e) { continue }
+        // Written with a sign, although the plug-in counts without one.
+        let word = std.num.parse_i64(r.doc.text(node, "ParameterId").trim()) ?? continue
+        if word == -1 || word < -2147483648 || word > 4294967295 { continue }
+        let id = (if word < 0 { word + 4294967296 } else { word }).to_u32()
+        if made.view_of().any({ m => m.id == id }) { continue }
+        let points = r.points(e, 0.0)
+        for p in mut points { p.value = std.f64.clamp(p.value, 0.0, 1.0) }
+        made.push(PluginSetting { id, name: plugin_name(r.doc.text(node, "ParameterName")), points })
+    }
+    made
 }

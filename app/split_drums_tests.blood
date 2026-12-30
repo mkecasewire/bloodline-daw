@@ -1,0 +1,39 @@
+/// Tests for giving drums tracks of their own, with real events.
+namespace app;
+
+priv fn drum_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(t, catalog.DRUMS)
+    r.m.song.add_note_clip(t, "Beat", 16.0, 4.0, [notes.Note { start: x.0, length: 0.5, pitch: x.1 } for x in [(0.0f64, 36i32), (1.0, 38), (2.0, 39)]])
+    r.redraw()
+    (r, t)
+}
+
+test "all drums of a track are split from its menu, and what nothing plays is named" {
+    let (r, t) = drum_rig()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Split all drums")
+    let names = [x.name.clone() for x in r.m.song.project().tracks]
+    assert names == ["A", "Kick", "Snare", "Clap", "B"] && r.m.notice.starts_with("3 drums have tracks of their own. No note plays Stick, ")
+    assert r.m.track == .Some(r.m.song.project().tracks[1].id) && r.m.song.project().tracks[0].id == t
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2
+    // A group has no such entry.
+    r.key(CTRL + SHIFT, 122.0)
+    r.click_on(0, "A menu")
+    assert r.controls("Split all drums").is_empty()
+}
+
+test "a pad gives its drum a track, and what stands in the way is said" {
+    let (r, t) = drum_rig()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Instrument")
+    r.click_on(0, "Pad 3")
+    r.click_on(0, "Own track")
+    assert [x.name.clone() for x in r.m.song.project().tracks] == ["A", "Snare", "B"]
+    assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[1].id && d.pad == 2 && d.instrument && d.device != 0
+    let _ = r.m.song.add_effect(t, catalog.NOTE_SCALE, 0)
+    r.m.split_drums(t, .None)
+    assert r.m.notice.starts_with("Effects on notes") && r.m.song.project().tracks.len() == 3
+}
