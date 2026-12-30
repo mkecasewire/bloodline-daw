@@ -279,3 +279,29 @@ jobs:
             out/song-check-firefox/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Takes several minutes, so only for pull requests with the label `measure`.
+  browser-speed:
+    if: contains(github.event.pull_request.labels.*.name, 'measure')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: bloodline
+          path: dist
+      - name: Get a sound output that goes nowhere
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+      - name: Measure in Firefox
+        env:
+          BLOODLINE_BROWSER: firefox
+        run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure in Chrome
+        if: always()
+        run: node tools/browser_speed.mjs | tee -a "$GITHUB_STEP_SUMMARY"
