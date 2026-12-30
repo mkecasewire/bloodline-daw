@@ -44,6 +44,23 @@ test('answers reach the request with their number, in any order', async () => {
   assert.notEqual(first.re, second.re)
 })
 
+test('a plugin that is given up while it opens is cancelled, or closed if it opens after all', async () => {
+  const sent = []
+  let late
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => hello(message, reply) || (sent.push(message.split(' ').slice(1).join(' ')), (late ??= [Number(message.split(' ')[0]), reply]))),
+  })
+  const stop = new AbortController()
+  const opening = companion.open('A', 48000, stop.signal)
+  stop.abort()
+  await assert.rejects(opening, /closed/)
+  const [re, reply] = late
+  assert.deepEqual(sent, ['open A 48000', `cancel ${re}`])
+  reply(JSON.stringify({ re, plugin: 7 }))
+  await new Promise((resolve) => setTimeout(resolve))
+  assert.equal(sent.at(-1), 'close 7')
+})
+
 test('an error in an answer rejects with its words', async () => {
   const companion = await connectCompanion({
     Socket: fake((message, reply) => hello(message, reply) || reply(JSON.stringify({ re: Number(message.split(' ')[0]), error: 'Not here' }))),
