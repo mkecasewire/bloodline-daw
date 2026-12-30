@@ -40,7 +40,10 @@ silent until you choose an instrument again.
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
 - **Wavetable** moves through a set of wave shapes. Try a preset, then change
-  the position in a table or the mix between the two oscillators.
+  the position in a table or the mix between the two oscillators. Pick a table by its name: **Four vowels** and **Opening
+  voice** talk, **Growl** and **Snarl** growl, **Church bell** rings, and **Broken code** and **Pitched noise** are rough.
+  Listen to the presets **Slow vowels**, **Growling bass** and **Church bell**, or **Vowels on the beat**, which follows the
+  tempo of the song.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
