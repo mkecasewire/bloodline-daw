@@ -118,7 +118,7 @@ or hold **Alt** while moving or trimming a clip.
 
 ## Repeat a passage
 
-Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
+Drag across a waveform, right-click the selection and choose **Time › Loop selection**.
 For whole clips, select their name strips first. The loop spans the selection
 and switches on. This plays the passage again without making copies.
 

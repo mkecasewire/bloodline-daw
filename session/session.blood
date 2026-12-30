@@ -121,6 +121,9 @@ pub struct Clip {
     /// One of the track colours, if it has its own.
     @std.Json(omit_empty)
     pub colour: Option<u32> = .None
+    /// Clips with the same number share their contents; see `linked.blood`.
+    @std.Json(omit_empty)
+    pub link: Option<u32> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -433,6 +436,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits or changed what is on a frozen track is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     store_texts(mut s)
+    share_edits(mut s, before)
     prune_macros(mut s.p)
     prune_lanes(mut s.p)
     prune_others(mut s.p)
