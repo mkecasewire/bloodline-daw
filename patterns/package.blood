@@ -1,0 +1,4 @@
+/// Suggests drum patterns, chords, bass lines and melodies.
+Package {
+    name: "patterns"
+}

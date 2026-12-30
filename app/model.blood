@@ -1,0 +1,287 @@
+/// What the interface knows beyond the project: view, selection, transport and the gesture under way.
+namespace app;
+
+/// Pixels per beat: the whole song on one screen, down to single peaks.
+pub const MIN_ZOOM: f64 = 0.05
+pub const MAX_ZOOM: f64 = 800.0
+priv const START_ZOOM: f64 = 12.0
+
+/// Where a pointer event landed.
+@derive(Copy, Eq)
+pub enum Area {
+    Map
+    Lanes
+    Ruler
+    Detail
+    File { sample: u32 }
+    Head { id: u32 }
+    /// The triangle that folds a track.
+    Fold { id: u32 }
+    Knob { knob: Knob }
+    Tempo
+}
+
+/// A value set by a slider.
+@derive(Copy, Eq)
+pub enum Knob { Master, Volume { id: u32 }, Pan { id: u32 } }
+
+/// What a press took hold of, or what the pointer is over.
+@derive(Copy, Eq)
+pub enum Grab {
+    None
+    MapBox
+    MapEnd { right: bool }
+    Header { clip: u32 }
+    Edge { clip: u32, right: bool }
+    Fade { clip: u32, right: bool }
+    Body { clip: u32 }
+    Detail { clip: u32 }
+    DetailFade { clip: u32, right: bool }
+    File { sample: u32 }
+    Lane
+    Ruler
+    LoopBar
+    LoopEnd { right: bool }
+    Head { id: u32 }
+    /// The lower edge of a track's header.
+    HeadEdge { id: u32 }
+    Fold { id: u32 }
+    Knob { knob: Knob }
+    Tempo
+}
+
+@derive(Copy, Eq)
+pub enum Phase { Down, Move, Up, Cancel }
+
+/// A pointer event, in pixels of the surface. `left` and `width` are those of the control.
+@derive(Copy)
+pub struct Touch {
+    pub phase: Phase
+    pub x: f64
+    pub y: f64
+    pub left: f64 = 0.0
+    pub width: f64 = 1.0
+    pub clicks: u32 = 1
+    pub shift: bool = false
+    /// Ctrl, or Cmd on a Mac.
+    pub cmd: bool = false
+    pub alt: bool = false
+}
+
+/// The press being dragged.
+pub struct Drag {
+    pub grab: Grab
+    pub x: f64
+    pub y: f64
+    pub beat: f64
+    pub row: i64
+    pub left: f64
+    pub zoom: f64
+    pub bpm: f64
+    pub copy: bool
+    pub shift: bool
+    /// Set once the pointer has moved far enough not to be a click.
+    pub moved: bool = false
+    /// The clip was already selected.
+    pub was_picked: bool = false
+    /// The latest pointer event, and whether the pointer has been over the lanes.
+    pub at: Touch
+    pub entered: bool
+    /// All clips, the selection, the row heights and the song's end when it began.
+    pub clips: Vec<session.Clip>
+    pub picked: Vec<u32>
+    pub heights: Map<u32, Height>
+    pub end: f64
+}
+
+@derive(Copy, Eq)
+pub enum Menu { None, Project, Signature, Grid, Keys, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+
+@derive(Copy, Eq)
+pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
+
+/// A name or number being typed.
+pub struct Edit {
+    pub what: Editing
+    pub field: ui.TextField
+    pub focused: bool
+}
+
+/// What a control or a key asks for.
+pub enum Msg {
+    Touch { area: Area, t: Touch }
+    Hover { grab: Grab }
+    Typed { change: ui.FieldChange }
+    Filter { change: ui.FieldChange }
+    EditDone
+    Edit { what: Editing }
+    Escape
+    Open { menu: Menu }
+    PlayStop
+    Continue
+    Stop
+    MarkerHome
+    ToggleLoop
+    LoopSelection
+    ToggleMetronome
+    Tap
+    ToggleFollow
+    FitSong
+    ToggleSnap
+    SetGrid { grid: session.Grid }
+    SetBeats { n: u32 }
+    Undo
+    Redo
+    Split
+    Copy { cut: bool }
+    Paste
+    SelectAll
+    MoveSelection { direction: ui.KeyIn, fine: bool }
+    Join
+    Rename
+    Context { area: Area, x: f64, y: f64 }
+    MenuKey
+    Duplicate
+    /// Sets the project to the tempo of an audio file.
+    UseTempo { bpm: f64 }
+    /// Corrects the tempo recognised in an audio file.
+    ScaleTempo { sample: u32, by: f64 }
+    Delete
+    AddTrack
+    Fold { id: u32 }
+    AddFile { sample: u32 }
+    DuplicateTrack { id: u32 }
+    DeleteTrack { id: u32 }
+    Colour { id: u32, colour: u32 }
+    ToggleMute { id: u32 }
+    ToggleSolo { id: u32 }
+    ClearSolo
+    Nudge { knob: Knob, up: bool }
+    ResetKnob { knob: Knob }
+    Import
+    Export
+    NewProject
+    Demo
+    OpenLiveSet
+    FindAudio
+    BuildLiveSet
+    /// Replaces the project without asking.
+    ReplaceNow { demo: bool }
+}
+
+/// The host's side: see `app_host_state`.
+@derive(Copy)
+pub struct Host { pub save: u32 = 0, pub sound: u32 = 0, pub rate: f64 = 0.0 }
+
+/// Shown level and held peak of one channel, linear.
+@derive(Copy)
+pub struct Level { pub now: f64 = 0.0, pub peak: f64 = 0.0 }
+
+/// Where the last file of a drop went, so that the next one from the same drop goes after it.
+@derive(Copy)
+pub struct Dropped { x: f64, y: f64, track: u32, beat: f64 }
+
+/// A stretch of time selected on some tracks.
+pub struct Range { pub from: f64, pub to: f64, pub tracks: Vec<u32> }
+
+/// Everything the interface draws from.
+pub struct Model {
+    pub song: session.Session
+    pub w: f64
+    pub h: f64
+    pub zoom: f64
+    /// The beat at the left edge of the timeline.
+    pub left: f64
+    /// Pixels the tracks are scrolled down by.
+    pub top: f64
+    /// The rows whose height was changed, by track. Those of deleted tracks stay, for undo.
+    pub heights: Map<u32, Height>
+    /// Wheel movement over the audio list not yet amounting to a whole row.
+    pub wheel_y: f64
+    /// The files the audio list shows, by name, and the revision that was made for.
+    pub files: Vec<u32>
+    pub files_of: Option<u64>
+    pub files_top: u64
+    pub filter: ui.TextField
+    pub grid: session.Grid
+    pub snapping: bool
+    /// The start marker, in beats.
+    pub marker: f64
+    /// Local to this project and independent of undo.
+    pub clipboard: Option<session.Clipboard> = .None
+    pub picked: Vec<u32>
+    /// Never together with selected clips.
+    pub range: Option<Range>
+    pub track: Option<u32>
+    /// The track was chosen by its header, so Delete and Duplicate act on it.
+    pub on_track: bool
+    pub clock: Clock
+    pub taps: Taps
+    pub follow: bool
+    /// Following waits for the next start once the user has scrolled or edited.
+    pub follow_paused: bool
+    pub levels: Vec<Level>
+    pub drag: Option<Drag>
+    pub hover: Grab
+    pub menu: Menu
+    pub edit: Option<Edit>
+    pub host: Host
+    pub notice: str
+    /// The Live set being imported, or imported last.
+    pub live: Option<LiveImport>
+    pub dropped: Option<Dropped>
+    /// Something outside a UI message changed the picture.
+    pub stale: bool
+    pub effects: Vec<(u32, f64)>
+}
+
+/// An empty project on a surface of this size.
+pub fn Model.new(w: f64, h: f64) -> Model {
+    Model {
+        song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), wheel_y: 0.0
+        files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
+        grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
+        clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
+        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+    }
+}
+
+/// Queues a request to the host; the numbers are in docs/architecture.md.
+pub fn Model.ask(mut m: Model, effect: u32, arg: f64) { m.effects.push((effect, arg)) }
+
+pub fn Model.bpm(m: Model) -> f64 { m.song.project().bpm }
+
+pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x => x == clip }) }
+
+/// Forgets the selection and view after the project was replaced.
+pub fn Model.reset_view(mut m: Model) {
+    m.clipboard = .None
+    m.picked.clear()
+    m.range = .None
+    m.track = .None
+    m.on_track = false
+    m.drag = .None
+    m.edit = .None
+    m.dropped = .None
+    m.marker = 0.0
+    m.clock = Clock {}
+    m.top = 0.0
+    m.heights = Map.new()
+    m.left = 0.0
+    m.zoom = START_ZOOM
+    m.stale = true
+}
+
+/// Drops selected clips and tracks that are gone, and the time range once there are selected clips.
+pub fn Model.prune(mut m: Model) {
+    let old = std.mem.replace(mut m.picked, [])
+    m.picked = [id for id in old if m.song.clip(id).is_some()]
+    if m.range is .Some(r) {
+        let tracks = [id for id in r.tracks if m.song.track(id).is_some()]
+        m.range = if m.picked.is_empty() && !m.on_track && !tracks.is_empty() { .Some(Range { from: r.from, to: r.to, tracks }) } else { .None }
+    }
+    if m.track is .Some(id) && m.song.track(id).is_none() {
+        m.track = .None
+        m.on_track = false
+    }
+}

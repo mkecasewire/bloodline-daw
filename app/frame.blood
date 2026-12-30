@@ -1,16 +1,23 @@
-/// Thin Wasm export wrapper binding a single-file preview `Model` / `app.Msg` to `ui.web.Surface`.
+/// The surface functions the browser host in web/blood-ui calls: one step per event or frame.
 namespace app;
 
 struct State {
     model: Model
     surface: ui.web.Surface<app.Msg>
+    // The argument of the last effect given to the host.
+    arg: f64
 }
+
+priv const RESIZE: u32 = 2
+
+priv fn size(x: f32) -> f64 { if x > 0.0 && x < 100000.0 { x.to_f64() } else { 0.0 } }
 
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
-        model: Model {}
+        model: Model.new(size(width), size(height))
         surface: ui.web.Surface.open<app.Msg>(width, height, reduced)
+        arg: 0.0
     })
 }
 
@@ -25,7 +32,21 @@ pub fn step_surface(
 ) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
+    if kind == RESIZE {
+        // Sent in sixteenths of a pixel.
+        s.model.w = size(a.to_f32() / 16.0)
+        s.model.h = size(b.to_f32() / 16.0)
+        s.model.clamp_view()
+        s.model.stale = true
+    }
+    s.model.tick(now_ns)
+    if s.model.stale {
+        s.model.stale = false
+        s.surface.win.invalidate()
+    }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
+    // The playhead moves on every frame, and so does the view while a drag scrolls it.
+    if s.model.clock.playing || s.model.drag_scrolls() { h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }
 

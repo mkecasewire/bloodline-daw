@@ -1,0 +1,217 @@
+/// Where things are: surface pixels to beats and rows, and back.
+namespace app;
+
+pub const TIMELINE_X: f64 = FILES_W
+pub const RULER_Y: f64 = BAR_H + MAP_H
+pub const LANES_Y: f64 = RULER_Y + RULER_H
+
+pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - FILES_W - HEADS_W) }
+
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - m.detail_h() - STATUS_H) }
+
+/// The beat at a surface x.
+pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - TIMELINE_X) / m.zoom }
+
+/// The x of a beat, from the timeline's left edge.
+pub fn Model.x_of(m: Model, beat: f64) -> f64 { (beat - m.left) * m.zoom }
+
+/// The height of a track's row. It is part of the view, not of the project.
+@derive(Copy)
+pub struct Height {
+    /// A row lower than `OPEN_H` is folded.
+    pub now: f64
+    /// The height to go back to when it is opened.
+    pub open: f64
+}
+
+/// How high a track's row is, in whole pixels.
+pub fn Model.height(m: Model, id: u32) -> f64 {
+    if m.heights.get_view(id) is .Some(x) { if x.now < OPEN_H { FOLD_H } else { std.f64.round(x.now) } } else { ROW_H }
+}
+
+/// Whether the row shows just its name strip.
+pub fn Model.is_folded(m: Model, id: u32) -> bool { m.height(id) < OPEN_H }
+
+/// Changes how high a track's row is.
+pub fn Model.set_height(mut m: Model, id: u32, h: f64) {
+    let now = std.f64.clamp(h, FOLD_H, MAX_ROW_H)
+    let old = m.heights.get_cloned(id) ?? Height { now: ROW_H, open: ROW_H }
+    m.heights.insert(id, Height { now, open: if now < OPEN_H { old.open } else { now } })
+}
+
+/// Folds or opens a track, or does the same to all of them.
+pub fn Model.fold(mut m: Model, id: u32, all: bool) {
+    let close = !m.is_folded(id)
+    for t in [t.id for t in m.song.project().tracks if all || t.id == id] {
+        if m.is_folded(t) != close {
+            let open = if m.heights.get_view(t) is .Some(x) { x.open } else { ROW_H }
+            m.set_height(t, if close { FOLD_H } else { open })
+        }
+    }
+    m.clamp_view()
+}
+
+/// The row at a surface y; it may lie outside the tracks, where rows count as `ROW_H` high.
+pub fn Model.row_at(m: Model, y: f64) -> i64 {
+    let left = std.f64.clamp(y - LANES_Y + std.f64.floor(m.top), -100000.0, 1000000.0)
+    if left < 0.0 { return std.f64.floor(left / ROW_H).to_i64() }
+    let row: i64 = 0
+    for t in m.song.project().tracks {
+        let h = m.height(t.id)
+        if left < h { return row }
+        left -= h
+        row += 1
+    }
+    row + std.f64.floor(left / ROW_H).to_i64()
+}
+
+/// The track at a surface y.
+pub fn Model.track_at(m: Model, y: f64) -> Option<u32> {
+    let row = m.row_at(y)
+    let tracks = m.song.project().tracks.view_of()
+    if row < 0 || row >= tracks.len().to_i64() { return .None }
+    .Some(tracks[row.to_u64()].id)
+}
+
+/// The top of a row, from the top of the lanes.
+pub fn Model.row_y(m: Model, row: u64) -> f64 {
+    // Whole pixels keep lines and text sharp.
+    let y = -std.f64.floor(m.top)
+    let tracks = m.song.project().tracks.view_of()
+    let existing = std.num.min(row, tracks.len())
+    for t in tracks[0..existing] { y += m.height(t.id) }
+    // Like row_at, count rows beyond the project at their default height.
+    y + (row - existing).to_f64() * ROW_H
+}
+
+/// A row on the screen: its track's place in the list, and its top and height in the lanes.
+@derive(Copy)
+pub struct Row { pub ix: u64, pub y: f64, pub h: f64 }
+
+/// The rows in view. The first and the last may be cut off.
+pub fn Model.rows(m: Model) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let y = m.row_y(0)
+    let end = m.lanes_h()
+    let tracks = m.song.project().tracks.view_of()
+    for ix in 0..tracks.len() {
+        if y >= end { break }
+        let h = m.height(tracks[ix].id)
+        if y + h > 0.0 { out.push(Row { ix, y, h }) }
+        y += h
+    }
+    out
+}
+
+/// Scrolls down to a row if part of it is below the lanes.
+pub fn Model.reveal_row(mut m: Model, row: u64) {
+    let y = m.row_y(row)
+    let below = y + m.height(m.song.project().tracks[row].id) - m.lanes_h()
+    // A row higher than the lanes shows its top.
+    if below > 0.0 { m.top += std.f64.min(std.f64.ceil(below), std.f64.max(0.0, y)) }
+}
+
+/// The furthest the tracks scroll down.
+pub fn Model.lowest(m: Model) -> f64 {
+    let content = m.row_y(m.song.project().tracks.len()) + std.f64.floor(m.top) + ADD_H
+    std.f64.ceil(std.f64.max(0.0, content - m.lanes_h()))
+}
+
+/// Where the song, the loop, the start marker and the playhead have all ended.
+pub fn Model.end(m: Model) -> f64 {
+    let p = m.song.project()
+    std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(m.marker, m.playhead()))
+}
+
+/// Beats between grid lines; 0 when the grid is off.
+pub fn Model.step(m: Model) -> f64 { m.grid.step(m.song.project().beats_per_bar, m.zoom) }
+
+/// Whether a surface point lies on the lanes.
+pub fn Model.on_lanes(m: Model, x: f64, y: f64) -> bool {
+    x >= TIMELINE_X && x < m.w - HEADS_W && y >= LANES_Y && y < LANES_Y + m.lanes_h()
+}
+
+/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
+pub fn Model.clamp_view(mut m: Model) {
+    m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
+    m.left = std.f64.clamp(m.left, 0.0, m.end())
+    m.top = std.f64.clamp(m.top, 0.0, m.lowest())
+}
+
+/// Shows the whole song.
+pub fn Model.fit(mut m: Model) {
+    let length = m.song.project().length()
+    if length <= 0.0 || m.timeline_w() <= 0.0 { return }
+    m.left = 0.0
+    m.zoom = m.timeline_w() / (length * 1.04)
+    m.clamp_view()
+}
+
+/// Zooms by a factor, keeping the beat under a surface x where it is.
+pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
+    let beat = m.beat_at(x)
+    m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    m.left = beat - (x - TIMELINE_X) / m.zoom
+    m.follow_paused = true
+    m.clamp_view()
+}
+
+/// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
+pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
+    if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if y < RULER_Y || y >= m.h - STATUS_H - m.detail_h() { return false }
+    let over_heads = x >= m.w - HEADS_W
+    m.stale = true
+    if x < TIMELINE_X {
+        // Ctrl+wheel over the list must not zoom the page either.
+        if mods & 9 == 0 {
+            let rows = m.wheel_rows(dy, FILE_H)
+            m.scroll_files(rows)
+        }
+        return true
+    }
+    if mods & 9 != 0 {
+        if over_heads { return true }
+        // A pinch sends many small steps, a wheel notch about 100.
+        let by = std.f64.clamp(dy, -400.0, 400.0)
+        m.zoom_at(x, std.f64.exp2(-by / if std.f64.abs(by) < 50.0 { 50.0 } else { 200.0 }))
+        return true
+    }
+    if mods & 4 != 0 && over_heads {
+        m.stretch_rows(y, std.f64.exp2(-std.f64.clamp(dy, -400.0, 400.0) / 300.0))
+        return true
+    }
+    let sideways = if mods & 2 != 0 && dx == 0.0 { dy } else { dx }
+    let vertical = if mods & 2 != 0 { 0.0 } else { dy }
+    if sideways != 0.0 && !over_heads {
+        m.left += std.f64.clamp(sideways, -10000.0, 10000.0) / m.zoom
+        m.follow_paused = true
+    }
+    m.top += std.f64.clamp(vertical, -10000.0, 10000.0)
+    m.clamp_view()
+    true
+}
+
+// Makes all rows higher or lower by a factor, keeping what is at a surface y where it is.
+priv fn Model.stretch_rows(mut m: Model, y: f64, factor: f64) {
+    let row = m.row_at(y)
+    let tracks = [t.id for t in m.song.project().tracks]
+    let under: Option<(u64, f64)> = if row < 0 || row >= tracks.len().to_i64() { .None } else {
+        let ix = row.to_u64()
+        .Some((ix, (y - LANES_Y - m.row_y(ix)) / m.height(tracks[ix])))
+    }
+    for id in tracks {
+        let now = if m.heights.get_view(id) is .Some(x) { x.now } else { ROW_H }
+        m.set_height(id, now * factor)
+    }
+    if under is .Some((ix, part)) { m.top += m.row_y(ix) + part * m.height(tracks[ix]) - (y - LANES_Y) }
+    m.clamp_view()
+}
+
+// Whole rows of `height` the wheel has turned by; the rest is kept for the next time.
+priv fn Model.wheel_rows(mut m: Model, dy: f64, height: f64) -> i64 {
+    m.wheel_y += std.f64.clamp(dy, -10000.0, 10000.0)
+    let rows = std.f64.trunc(m.wheel_y / height)
+    m.wheel_y -= rows * height
+    rows.to_i64()
+}

@@ -1,0 +1,197 @@
+/// The menus and small dialogs that open over the screen.
+namespace app;
+
+priv const ITEM_H: f64 = 24.0
+
+/// Draws the open menu, if any.
+pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
+    match m.menu {
+        .None => ()
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 6.0 * ITEM_H) { mut v =>
+            item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
+            item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
+            item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
+            item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
+            item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
+            item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+        }
+        .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
+            for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
+                item(mut v, "beats", "${n}/4", 90.0, m.song.project().beats_per_bar.to_u64() == n, Msg.SetBeats { n: n.to_u32() })
+            } }
+        }
+        .Grid => panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
+            let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
+            for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
+            } }
+        }
+        .Lane { x, y } => lane_menu(mut v, m, x, y)
+        .Track { id } => track_menu(mut v, m, id)
+        .Keys => keys_help(mut v, m)
+        .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
+        .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
+        .Replace { demo } => {
+            let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
+            panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
+                let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
+                v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
+                    line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
+                    line(mut v, "more", "This project is deleted from this browser. You cannot undo it.", 11.0, 0, DIM_TEXT)
+                    v.space()
+                    v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                        v.space()
+                        button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                        button(mut v, "yes", if demo { "Load demo song" } else { "New project" }, .On, 110.0, 26.0, false, Msg.ReplaceNow { demo })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+    v.text(key, text, style)
+}
+
+// A box over everything. A click elsewhere closes it.
+pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: true })
+    let pad = ui.Insets {
+        left: std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0)).to_f32()
+        top: std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0)).to_f32()
+        right: 0.0, bottom: 0.0
+    }
+    v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        // While a menu is open only its own shortcuts work.
+        v.key(.Escape, ui.Mods {}, Msg.Escape)
+        v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
+        v.on_click(Msg.Escape)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DARK)), corners: .Sharp, pad: ui.Insets.all(1.0) })
+            v.col("box", ui.Box { w: px(w + 2.0), h: px(h + 2.0), style: frame }, body)
+        }
+    }
+}
+
+priv fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
+    })
+    v.button_box(key, label, px(w), px(ITEM_H), style, move msg)
+    if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+}
+
+priv fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, move msg: Msg) {
+    v.stack(label, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        item(mut v, "item", label, w, false, move msg)
+        let style = v.style(ui.Style {
+            font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)), pad: ui.Insets.xy(10.0, 0.0)
+        })
+        v.text_box("shortcut", shortcut, .Fill, .Fill, style)
+        v.decorative()
+    }
+}
+
+priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    let selected = m.range.is_some() || !m.picked.is_empty()
+    let count: f64 = if selected { 6.0 } else { 1.0 }
+    if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
+    if m.clipboard.is_some() { count += 1.0 }
+    if !m.song.project().clips.is_empty() { count += 1.0 }
+    let w: f64 = 180.0
+    panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
+        if selected {
+            shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Copy { cut: true })
+            shortcut_item(mut v, "Copy", "Ctrl+C", w, Msg.Copy { cut: false })
+        }
+        if m.clipboard.is_some() { shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Paste) }
+        if selected {
+            shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Duplicate)
+            shortcut_item(mut v, "Delete", "Delete", w, Msg.Delete)
+            shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
+            if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
+            if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
+            shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
+        } else { shortcut_item(mut v, "Add track", "Alt+T", w, Msg.AddTrack) }
+        if !m.song.project().clips.is_empty() { shortcut_item(mut v, "Select all clips", "Ctrl+A", w, Msg.SelectAll) }
+    }
+}
+
+priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
+    let .Some(t) = m.song.track(id) else { return }
+    let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
+    let w = 6.0 * 26.0 + 14.0
+    let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
+    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, 3.0 * ITEM_H + 66.0) { mut v =>
+        shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
+        shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
+        shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..6 {
+                let colour = (half * 6 + i).to_u32()
+                let swatch = v.style(ui.Style {
+                    bg: .Some(track_colour(colour)), border_w: if t.colour == colour { 2.0 } else { 1.0 }
+                    border: .Some(rgb(if t.colour == colour { TEXT } else { RULE })), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+                })
+                v.stack_ix(i, ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
+                    v.button_box("swatch", "Colour ${colour + 1}", .Fill, .Fill, swatch, Msg.Colour { id, colour })
+                }
+            }
+        } }
+    }
+}
+
+priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
+    let rows: [(str, str); 31] = [
+        ("Space", "Play from the start marker, or stop"),
+        ("Shift+Space", "Continue from where playback stopped"),
+        ("Home", "Move the start marker to the beginning"),
+        ("Ctrl+L", "Loop the selection"),
+        ("Alt+T", "Add a track"),
+        ("Ctrl+E", "Split clips at the start marker, or around selected time"),
+        ("Ctrl+D", "Duplicate the selection"),
+        ("Ctrl+C / X / V", "Copy, cut or paste clips or selected time"),
+        ("Ctrl+A", "Select all clips"),
+        ("Ctrl+J", "Join two continuous pieces of a clip"),
+        ("Left / Right", "Move clips one grid step (1/16 with grid off)"),
+        ("Shift+Left / Right", "Move clips a tenth of a grid step"),
+        ("Up / Down", "Move clips to the track above or below"),
+        ("F2", "Rename the selected clip or track"),
+        ("Menu / Shift+F10", "Open the right-click menu"),
+        ("Delete", "Delete the selection"),
+        ("Ctrl+Z", "Undo"),
+        ("Ctrl+Shift+Z", "Redo"),
+        ("Esc", "Take back a drag, or close a menu"),
+        ("Shift+click", "Add a clip to the selection"),
+        ("Ctrl+drag", "Copy clips"),
+        ("Drag over waveforms", "Select time, on one track or several"),
+        ("Alt while dragging", "Ignore the grid"),
+        ("Wheel", "Scroll; with Shift, sideways"),
+        ("Ctrl+wheel", "Zoom around the pointer"),
+        ("W", "Show the whole song"),
+        ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
+        ("Double-click a slider", "Reset it"),
+        ("Drag a track's edge", "Change its height, by the lower edge of its header"),
+        ("Alt+click a triangle", "Fold or open all tracks"),
+        ("Alt+wheel on tracks", "Change the height of all of them"),
+    ]
+    let height = 18.0 * rows.len().to_f64() + 74.0
+    panel(mut v, m, (m.w - 420.0) / 2.0, 80.0, 420.0, height) { mut v =>
+        v.stack("list", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "Keyboard and mouse", 16.0, 12.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            for i in 0..rows.len() {
+                let y = 38.0 + 18.0 * i.to_f64()
+                write(mut v, rows[i].0, 16.0, y, 130.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                write(mut v, rows[i].1, 150.0, y, 260.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+            let pad = ui.Insets { left: 330.0, top: (height - 32.0).to_f32(), right: 0.0, bottom: 0.0 }
+            v.col("place", ui.Box { h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
+        }
+    }
+}
