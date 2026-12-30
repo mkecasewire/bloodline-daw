@@ -396,6 +396,14 @@ pub fn app_companion(handle: u64, state: u32, plugins: u32, text: [u8]) -> bool 
     s.model.set_companion(state, plugins, words)
 }
 
+/// Tells the app which system the browser runs on: 0 unknown, 1 Windows, 2 macOS, 3 Linux. False changes nothing.
+@export("app_system")
+pub fn app_system(handle: u64, system: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_system(system)
+}
+
 /// Shows a message in the status bar until the next action; an empty one clears it.
 @export("app_notice")
 pub fn app_notice(handle: u64, text: [u8]) {

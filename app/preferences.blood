@@ -17,6 +17,30 @@ pub enum Kept { May, Never, Refused, Unknown }
 @derive(Copy, Eq)
 pub enum Companion { Looking, Missing, Unpaired, Asking, Ready, Scanning }
 
+/// The computer's system, as the browser reported it.
+@derive(Copy, Eq)
+pub enum System { Unknown, Windows, Mac, Linux }
+
+/// Whether there is a built companion for this system. Change one word here to turn one on.
+priv fn companion_ready(system: System) -> bool {
+    match system {
+        .Windows => true
+        .Mac => false
+        .Linux => false
+        .Unknown => false
+    }
+}
+
+/// How the system is named in a sentence.
+priv fn system_name(system: System) -> str {
+    match system {
+        .Windows => "Windows"
+        .Mac => "macOS"
+        .Linux => "Linux"
+        .Unknown => "this device"
+    }
+}
+
 /// What the host last said about devices, storage and plugins.
 pub struct Prefs {
     pub outputs: Outputs = .Fixed
@@ -28,6 +52,7 @@ pub struct Prefs {
     pub room: f64 = -1.0
     pub kept: Kept = .Unknown
     pub companion: Companion = .Looking
+    pub system: System = .Unknown
     /// How many plugins the companion found, and the files it could not open, each with the reason.
     pub plugins: u32 = 0
     pub failed: Vec<str> = []
@@ -172,9 +197,9 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
     heading(mut v, "VST3 plugins on this computer")
     match p.companion {
         .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
-        .Missing => {
-            note(mut v, "The Bloodline Companion App is not running. It is a small Windows", 38.0)
-            note(mut v, "program that runs your VST3 plugins. It shows up here once it runs.", 56.0)
+        .Missing => if companion_ready(p.system) {
+            note(mut v, "The Bloodline Companion App is not running. It is a small program", 38.0)
+            note(mut v, "that runs your VST3 plugins. It shows up here once it runs.", 56.0)
             note(mut v, "First time? Click Download… and open the file yourself once.", 82.0)
             note(mut v, "If your browser asks about opening or reaching apps, allow it.", 100.0)
             placed(mut v, "look", TEXT_X, 126.0) { mut v =>
@@ -183,6 +208,12 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
                     button(mut v, "get", "Download…", .Plain, 100.0, 26.0, false, Msg.GetCompanion)
                     button(mut v, "press", "Look again", .Plain, 100.0, 26.0, false, Msg.Preferences { page: .Plugins })
                 }
+            }
+        } else {
+            note(mut v, "The companion does not run on ${system_name(p.system)} yet.", 38.0)
+            note(mut v, "Songs that use plugins still play what was stored.", 56.0)
+            placed(mut v, "look", TEXT_X, 82.0) { mut v =>
+                button(mut v, "press", "Look again", .Plain, 100.0, 26.0, false, Msg.Preferences { page: .Plugins })
             }
         }
         .Unpaired => {
@@ -279,6 +310,17 @@ pub fn Model.set_companion(mut m: Model, state: u32, plugins: u32, text: str) ->
     m.stale = true
     true
 }
+
+/// Takes the computer's system: 0 unknown, 1 Windows, 2 macOS, 3 Linux. False, and no change, for any other number.
+pub fn Model.set_system(mut m: Model, system: u32) -> bool {
+    let kind: System = match system { 0 => .Unknown, 1 => .Windows, 2 => .Mac, 3 => .Linux, _ => return false }
+    m.prefs.system = kind
+    m.stale = true
+    true
+}
+
+/// Whether there is a built companion for this system.
+pub fn Model.companion_ready(m: Model) -> bool { companion_ready(m.prefs.system) }
 
 /// Whether the companion runs and is paired with this page.
 pub fn Model.companion_here(m: Model) -> bool { m.prefs.companion is .Ready | .Scanning }

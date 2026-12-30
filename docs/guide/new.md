@@ -7,12 +7,11 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Launch Bloodline Companion App.** This button at the top appears where a companion is available (currently Windows). It starts the companion that runs your VST3 plugins. If you don't have it yet,
 - **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **Get and start the companion from Bloodline.** In **Preferences**, **Plugins**, click **Download…** to get the newest one and open it
   once yourself. From then on, **Start the companion** opens it. Read more in [Plugins](plugins.md).
-- **Launch Bloodline Companion App.** This button at the top starts the companion that runs your VST3 plugins. If you don't have it yet,
-  click **Download…** on the page that opens and open the file once yourself. Read more in [Plugins](plugins.md).
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the top and type
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose
