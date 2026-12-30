@@ -144,7 +144,9 @@ test('a dropped folder brings its sounds, also from the folders in it', async ({
   }, { 'Kick.wav': wav(1).toString('base64'), 'Snare.wav': wav(2).toString('base64'), 'Read me.txt': btoa('Hello') })
   await expect(control(page, 'Kick')).toBeAttached()
   await expect(control(page, 'Snare')).toBeAttached()
-  await expect(page.getByText(/Read me.txt was skipped/)).toBeAttached()
+  // It says which file is no sound, and nothing else.
+  await expect(page.locator('#error')).toHaveText('Imported 2 files.\nPack/Read me.txt was skipped: not audio or video.')
+  await press(page, 'Dismiss')
 })
 
 test('recording round a loop gives takes to choose from', async ({ page }) => {

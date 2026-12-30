@@ -21,6 +21,9 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
     await bl.listen()
     await bl.until(() => bl.states.at(-1).position > 2)
     const usual = (await bl.heard()).stall
+    // Making the long file held up the page before there was anything to hear.
+    const underruns = () => bl.context().playbackStats?.underrunEvents
+    const before = underruns()
 
     // The steps of `importFiles` in web/main.js.
     const sample = await bl.audio.decode(file)
@@ -37,9 +40,9 @@ test('importing ten minutes of stereo while playing leaves no gap, and it is sav
       if (Math.abs(value - source[at]) > 1e-6) wrong++
       at = (at + 1) % source.length
     }
-    const stats = bl.context().playbackStats
+    const late = underruns() - before
     await bl.store.saveProject(bl.project('long', [1, 2]))
-    return { usual, stall, wrong, frames: left.length, underruns: stats?.underrunEvents, reports: bl.reports }
+    return { usual, stall, wrong, frames: left.length, underruns: late, reports: bl.reports }
   }, SECONDS)
   test.info().annotations.push({ type: 'longest hold-up of the audio thread', description: `${result.stall} ms, usually ${result.usual} ms` })
   expect(result.reports).toEqual([])
