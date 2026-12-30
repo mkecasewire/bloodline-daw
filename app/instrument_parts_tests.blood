@@ -1,0 +1,256 @@
+/// Drives the parts of the instrument panels with pointer, wheel and keys, on Strings and the Synth.
+namespace app;
+
+priv const RIGHT_KEY: f64 = 63235.0
+priv const END_KEY: f64 = 63275.0
+
+// Strings with every setting at its default.
+priv fn strings_rig() -> Rig {
+    let r = instrument_rig(catalog.STRINGS)
+    for i in 0..11u32 { if catalog.param(catalog.STRINGS, i) is .Some(p) { r.m.song.set_device_param(edited(r), i, p.default) } }
+    r.redraw()
+    r
+}
+
+priv fn turned_to(r: Rig, index: u32) -> f64 { if r.m.song.device(edited(r)) is .Some(d) { d.params[index.to_u64()] } else { -1.0 } }
+
+// Changes something, and checks that one Undo takes all of it back and one Redo brings it again.
+priv fn one_step(mut r: Rig, before: str) {
+    let after = r.m.song.save()
+    assert after != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.key(CTRL + SHIFT, 122.0)
+    assert r.m.song.save() == after
+    r.key(CTRL, 122.0)
+}
+
+priv fn middle(b: (f64, f64, f64, f64)) -> (f64, f64) { (b.0 + b.2 / 2.0, b.1 + 35.0) }
+
+test "a knob turns with the pointer, the wheel and the keys, each as one undo step" {
+    let r = strings_rig()
+    let before = r.m.song.save()
+    let (x, y) = middle(r.control("Hardness"))
+    r.drag(0, (x, y), (x, y - 32.0))
+    assert turned_to(r, 1) == 0.8
+    one_step(mut r, before)
+    // Sideways does nothing.
+    r.drag(0, (x, y), (x + 60.0, y))
+    assert r.m.song.save() == before
+    r.drag(SHIFT, (x, y), (x, y - 32.0))
+    assert turned_to(r, 1) == 0.62
+    one_step(mut r, before)
+    r.move_to(0, x, y)
+    assert r.m.wheel(x, y, 0.0, -100.0, 0) && turned_to(r, 1) == 0.64
+    r.redraw()
+    one_step(mut r, before)
+    // The wheel beside the knobs belongs to the panel, and changes nothing.
+    r.move_to(0, 230.0, 690.0)
+    assert r.m.wheel(230.0, 690.0, 0.0, -100.0, 0) && r.m.song.save() == before
+    r.tab_to("Hardness")
+    r.key(0, UP_KEY)
+    assert turned_to(r, 1) == 0.62
+    one_step(mut r, before)
+    r.tab_to("Hardness")
+    r.key(SHIFT, RIGHT_KEY)
+    assert turned_to(r, 1) == 0.602
+    one_step(mut r, before)
+}
+
+test "a double click on a knob resets it, and a click on its number types one" {
+    let r = strings_rig()
+    let (x, y) = middle(r.control("Ring"))
+    r.drag(0, (x, y - 30.0), (x, y - 60.0))
+    assert turned_to(r, 5) > 3.0
+    let before = r.m.song.save()
+    r.twice((x, y - 30.0))
+    assert turned_to(r, 5) == 3.0
+    one_step(mut r, before)
+    let (kx, ky) = middle(r.control("Body"))
+    r.click(0, kx, ky + 27.0)
+    assert r.m.edit is .Some(e) && e.focused && e.what is .Turned { index: 9, .. }
+    r.type_part("0.25")
+    r.key(0, 13.0)
+    assert turned_to(r, 9) == 0.25 && r.m.edit.is_none()
+    r.tab_to("Body")
+    r.key(0, 13.0)
+    r.type_part("7")
+    r.key(0, 13.0)
+    assert turned_to(r, 9) == 0.25 && r.m.notice == "Body goes from 0 to 1."
+}
+
+// Types over what the field has, as the keyboard does.
+priv fn Rig.type_part(mut r: Rig, text: str) {
+    let field = ui.TextField {}
+    field.set(text)
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move field, focused: true }) } else { assert false }
+}
+
+test "every knob and time of Strings reaches both ends and stays in the window" {
+    for (w, h) in [(1440.0f64, 900.0f64), (1280.0, 720.0), (960.0, 600.0)] {
+        let r = strings_rig()
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        for page in 0..r.m.section_count(strings_sections()) {
+            instrument_command(mut r.m, .Page { page })
+            r.redraw()
+            let found = 0u64
+            for i in 1..11u32 {
+                let .Some(p) = catalog.param(catalog.STRINGS, i) else { continue }
+                let all = r.controls(p.name)
+                if all.is_empty() { continue }
+                found += 1
+                let (x, y, cw, ch) = all[0]
+                assert x >= FILES_W && x + cw <= w && y > r.m.dock_top() && y + ch <= h - STATUS_H
+                r.drag(0, (x + cw / 2.0, y + 8.0), (x + cw / 2.0, y - 300.0))
+                assert turned_to(r, i) == p.max
+                r.drag(0, (x + cw / 2.0, y + 8.0), (x + cw / 2.0, y + 400.0))
+                assert turned_to(r, i) == p.min
+                r.tab_to(p.name)
+                r.key(0, END_KEY)
+                assert turned_to(r, i) == p.max
+            }
+            assert found > 0
+        }
+    }
+}
+
+test "sections break into pages where the window ends, and none is left out" {
+    let r = strings_rig()
+    r.m.w = 1000.0
+    assert r.m.section_pages([300.0, 300.0, 300.0, 900.0, 100.0]) == [0u64, 0, 1, 2, 3]
+    assert r.m.section_pages([]).is_empty() && r.m.section_count([]) == 1
+}
+
+test "a knob with a lane shows where it is, refuses the hand and says why" {
+    let r = strings_rig()
+    let of = r.m.setting_control(edited(r), 1)
+    assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.25 }])
+    r.redraw()
+    assert r.has_control_value("Hardness", "\u{1}slider\u{1}25\u{1}0.25")
+    let before = r.m.song.save()
+    let (x, y) = middle(r.control("Hardness"))
+    r.drag(0, (x, y), (x, y - 32.0))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    // The menu of the slider comes along.
+    r.send(3, 0, x, y)
+    on(mut r.m, .Context { area: .Handle { id: edited(r), across: .None, up: .Some(1) }, x, y }, ui.Cmds.new())
+    assert r.m.menu is .Control { of: a, .. } && a == of
+}
+
+test "a choice in a row is one undo step, and its choices are named" {
+    let r = strings_rig()
+    let before = r.m.song.save()
+    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
+    r.press_button("Struck bar")
+    assert turned_to(r, 0) == 1.0
+    one_step(mut r, before)
+}
+
+test "the handles of an envelope follow the pointer and stop at the ends" {
+    let r = strings_rig()
+    let (rx, ry, _, _) = r.control("Ring")
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let tall = std.f64.min(240.0, r.m.section_room()) - NUMBERED_H - 2.0
+    let (line, each) = r.m.envelope_line(x, Envelope { decay: .Some(5), release: .Some(6) }, 216.0, tall)
+    let (left, top) = (rx, ry - 2.0 - tall)
+    let before = r.m.song.save()
+    let from = (left + line[2].0, top + line[2].1)
+    r.drag(0, from, (from.0 - 20.0, from.1))
+    let .Some(p) = catalog.param(catalog.STRINGS, 5) else { assert false; return }
+    assert std.f64.abs(travel_of(p, turned_to(r, 5)) - (travel_of(p, 3.0) - 20.0 / each)) < 0.01
+    one_step(mut r, before)
+    r.drag(0, from, (from.0 + 900.0, from.1))
+    assert turned_to(r, 5) == p.max
+    r.key(CTRL, 122.0)
+    r.move_to(0, from.0, from.1)
+    assert r.m.wheel(from.0, from.1, 0.0, 100.0, 0) && turned_to(r, 5) < 3.0
+    r.redraw()
+    one_step(mut r, before)
+    r.twice(from)
+    assert turned_to(r, 5) == 3.0
+}
+
+test "an envelope of four settings keeps its places in order and inside the picture" {
+    let r = instrument_rig(catalog.SYNTH)
+    let .Some(d) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = d.to_owned()
+    let e = Envelope { attack: .Some(catalog.SYNTH_ATTACK), decay: .Some(catalog.SYNTH_DECAY), sustain: .Some(catalog.SYNTH_SUSTAIN), release: .Some(catalog.SYNTH_RELEASE) }
+    for all_the_way in [false, true] {
+        for i in [catalog.SYNTH_ATTACK, catalog.SYNTH_DECAY, catalog.SYNTH_SUSTAIN, catalog.SYNTH_RELEASE] {
+            if catalog.param(catalog.SYNTH, i) is .Some(p) { r.m.song.set_device_param(x.id, i, if all_the_way { p.max } else { p.min }) }
+        }
+        let .Some(now) = r.m.song.device(x.id) else { assert false; return }
+        let (line, _) = r.m.envelope_line(now.to_owned(), e, 200.0, 100.0)
+        assert line.len() == 5 && line[4].0 <= 190.0 + 1e-6
+        for k in 1..5 { assert line[k].0 >= line[k - 1].0 }
+        assert line[2].1 == if all_the_way { 10.0 } else { 90.0 }
+    }
+}
+
+test "the handle of the filter moves cutoff and resonance together, as one undo step" {
+    let r = instrument_rig(catalog.SYNTH)
+    let before = r.m.song.save()
+    let (cutoff, resonance) = (turned_to(r, catalog.SYNTH_CUTOFF), turned_to(r, catalog.SYNTH_RESONANCE))
+    // The picture is below the resonance and the kind of the filter, in the second column.
+    let (x, y, w, _) = r.control("Resonance")
+    let .Some(p) = catalog.param(catalog.SYNTH, catalog.SYNTH_CUTOFF) else { assert false; return }
+    let high = voice_row(r.m) * 2.0 - 6.0
+    let at = (x + 10.0 + (w - 20.0) * travel_of(p, cutoff), y + 3.0 * voice_row(r.m) + 10.0 + (high - 20.0) * (1.0 - resonance))
+    r.drag(0, at, (at.0 - 40.0, at.1 - 25.0))
+    assert turned_to(r, catalog.SYNTH_CUTOFF) < cutoff && turned_to(r, catalog.SYNTH_RESONANCE) > resonance + 0.4
+    one_step(mut r, before)
+    r.drag(0, at, (at.0 + 900.0, at.1 + 900.0))
+    assert turned_to(r, catalog.SYNTH_CUTOFF) == p.max && turned_to(r, catalog.SYNTH_RESONANCE) == 0.0
+}
+
+test "the four kinds of filter are drawn as they sound" {
+    for (kind, below, at, above) in [(0u32, 0.0f64, -3.0f64, -48.0f64), (1, -24.0, 0.0, -24.0), (2, -48.0, -3.0, 0.0), (3, 0.0, -90.0, 0.0)] {
+        // Without a peak: damping of 1.41.
+        let found = [filter_db(kind, 0.0, false, x) for x in [-4.0f64, 0.0, 4.0]]
+        assert std.f64.abs(found[0] - below) < 4.0 && std.f64.abs(found[2] - above) < 4.0
+        assert if kind == 3 { found[1] < at + 30.0 } else { std.f64.abs(found[1] - at) < 4.0 }
+    }
+    assert filter_db(0, 1.0, false, 0.0) > 20.0 && filter_db(0, 0.0, true, 4.0) < -90.0
+}
+
+test "pictures take any number, also none and bad ones" {
+    let v = ui.View.new<Msg>(64, 400.0, 300.0)
+    v.begin()
+    for (i, values) in [(0u64, Vec.new<f64>()), (1, [0.5]), (2, [std.f64.NAN, std.f64.INFINITY, -9.0, 9.0])] {
+        for look in [WaveLook.Line, .Columns] { v.col_ix(i * 2 + if look is .Line { 0 } else { 1 }, ui.Box {}) { mut v => wave_box(mut v, "wave", values, look, 60.0, 30.0) } }
+    }
+    assert v.node_count() > 6
+}
+
+test "the panel of an instrument is made taller by dragging its strip, and with a double click" {
+    let r = strings_rig()
+    let before = r.m.editor_h()
+    let song = r.m.song.save()
+    let y = 720.0 - STATUS_H - before + 8.0
+    r.drag(0, (1100.0, y), (1100.0, y - 60.0))
+    assert r.m.editor_h() == before + 60.0
+    r.drag(0, (1100.0, y - 60.0), (1100.0, 5.0))
+    assert r.m.editor_h() == 480.0
+    r.twice((1100.0, 720.0 - STATUS_H - 480.0 + 8.0))
+    assert r.m.editor_h() == before
+    // The effects keep their height, and the song knows nothing of it.
+    r.twice((1100.0, y))
+    assert r.m.editor_h() == 480.0 && r.m.song.save() == song
+    r.press_button("Effects")
+    assert r.m.editor_h() == before
+    // In a low window one track stays in view.
+    r.m.h = 600.0
+    r.press_button("Instrument")
+    assert r.m.editor_h() == std.f64.max(DOCK_LOW_H, 600.0 - LANES_Y - ROW_H - MAIN_H - STATUS_H)
+}
+
+test "the host keeps the height of the instrument panel" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_instrument_height(h, -1.0) == 0.0 && app_instrument_height(h, 340.0) == 340.0
+    assert app_instrument_height(h, -1.0) == 340.0 && app_instrument_height(h, 1.0e30) == 340.0 && app_instrument_height(0, 1.0) < 0.0
+    assert app_instrument_height(h, std.f64.NAN) == 340.0
+}

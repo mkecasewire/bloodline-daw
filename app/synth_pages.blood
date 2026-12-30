@@ -66,15 +66,3 @@ priv fn synth_idle(kind: u32, index: u32, p: [f64]) -> bool {
     }
     false
 }
-
-/// How far the filter in the drawing is down, `delta` of the drawing's width above the cutoff.
-priv fn filter_fall(x: session.Device, delta: f64) -> f64 {
-    let slope = 1.5 * (1.0 + x.params[catalog.SYNTH_STEEP.to_u64()])
-    let way = match x.params[catalog.SYNTH_FILTER.to_u64()].to_u32() {
-        0 => delta
-        1 => delta.abs() / 2.0
-        2 => -delta
-        _ => 0.12 - delta.abs() * 1.5
-    }
-    std.f64.clamp(way * slope, 0.0, 0.64)
-}
