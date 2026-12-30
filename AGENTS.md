@@ -86,7 +86,7 @@ The sections below explain the tools. They are for the cases in the table, not a
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
 damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
-`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
+`plan`, `app`, `engine`, `flac`, `midi`, `wave`, `ableton`, `score` and `sampled`. Name yours: it takes 10 seconds. Without one, all run.
 
 - A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
   that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
