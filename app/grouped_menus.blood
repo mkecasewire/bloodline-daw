@@ -113,6 +113,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Find key and chords", "Find key and chords")
     (.Clip, "Sound", "Split into parts…", "Split into parts…")
     (.Clip, "Edit audio", "Remove a sound…", "Remove a sound…")
+    (.Clip, "Edit audio", "Tidy a voice…", "Tidy a voice…")
     (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
     (.Clip, "Edit audio", "Normalise…", "Edit audio: Normalise…")
     (.Clip, "Edit audio", "Remove silence at the ends", "Edit audio: Remove silence at the ends")

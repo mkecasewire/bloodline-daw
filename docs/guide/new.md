@@ -62,6 +62,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [The arrangement](arrangement.md).
 - **Paint away a cough, a chair or a phone.** Draw over the noise in the spectrum of a clip, or click on a tone. The place is filled
   from what sounds around it. [Remove a sound…](app) Read more in [The arrangement](arrangement.md).
+- **Tidy a voice.** Find the pops, breaths and mouth clicks of a vocal take, set how far each kind goes down, and click the ones to leave
+  alone. [Tidy a voice…](app) Read more in [The arrangement](arrangement.md).
 - **See the mix.** The new **Meters** show the stereo picture, a large spectrum, the strongest tone and the loudness of the last
   minutes, of Main or of one track. Put a second track beside it to see where the two fight, or listen in mono. [Meters](app)
   Read more in [Mixing](mixing.md).

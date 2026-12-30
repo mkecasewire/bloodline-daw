@@ -43,6 +43,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
 | `align/` | Blood package, builds `align.wasm` | fitting recordings together in a worker |
+| `voice/` | Blood package, builds `voice.wasm` | finding pops, breaths and mouth clicks in a voice and turning them down |
 | `reference/` | Blood package, builds `reference.wasm` | comparing a mix with a goal or another song |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
@@ -1951,6 +1952,26 @@ that is steady on both sides, as in a held note, goes on with its own phase, ben
 
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
 `app_paint_view`. After a job it shows the result.
+
+### Tidy a voice
+
+`app/voice_clean.blood` holds the panel "Tidy a voice…", `web/voice-worker.js` its worker, and `voice/` the work:
+
+```
+voice_new(rate: u32, stereo: bool, frames: u32) -> u64          0 if refused; close every other handle
+voice_feed(handle: u64, left: [f32], right: [f32]) -> bool      the next piece; right is empty for mono
+voice_step(handle: u64, frames: u32) -> f64                     listens on; the part done, 1 at the end, -1 for a bad handle
+voice_marks(handle: u64, mut out: [f64]) -> u32                 1 if unsure, then kind, first frame and end of each mark
+voice_turn(handle: u64, gains: [f64]) -> bool                   one gain for each mark, 0 for gone to 1 for as it was
+voice_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool
+voice_close(handle: u64) -> bool
+```
+
+The kinds are 0 pop, 1 breath and 2 click. A pop is a burst of up to 150 ms below 150 Hz. A breath is noise of at least 140 ms, quieter than the voice,
+with less above 3 kHz than an s, sh or f. A click is over within 8 ms. The settings of the `voice` job hold a gain for each kind, the
+numbers of the marks to leave alone (`leave`), and in `hear` the part in view. The worker finds the marks anew each time; the same clip gives
+the same ones. Its `notes` go to `app_voice_found`, in seconds of the clip. Of a pop only the lowest sounds are turned down, of a
+click only what lies above 800 Hz.
 
 ### Tempo and pitch
 
