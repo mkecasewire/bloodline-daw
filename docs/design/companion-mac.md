@@ -86,7 +86,7 @@ A program for Apple chips cannot load a plugin that is for Intel only: it is ref
 The trial built for Intel ran the Intel plugin through Rosetta without a change to the source, with the same sound. A second helper is therefore possible: the
 companion itself stays as it is, and starts the Intel program for the files that need it.
 
-**Recommendation: Apple chips only at first**, and show Intel plugins in the list of failed ones with that reason. This does not rest on numbers yet.
+**Apple chips only at first**, and show Intel plugins in the list of failed ones with that reason. This does not rest on numbers yet.
 
 - For a second helper: a plugin that the owner needs is for Intel only.
 - Against it: a second program to build, sign and test, Rosetta must be installed, and it would stop working:
@@ -95,4 +95,4 @@ companion itself stays as it is, and starts the Intel program for the files that
 
 The kind can be read without loading the plugin, for example with `lipo -archs` or `CFBundleCopyExecutableArchitecturesForURL`.
 
-**For the owner to decide:** whether to agree to this start, once `trial_all.mjs` has counted the plugins on a Mac that is used for music.
+This is the starting point and can change, for example once `trial_all.mjs` has counted the plugins on a Mac that is used for music.
