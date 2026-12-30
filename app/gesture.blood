@@ -39,7 +39,8 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
     if !folded && !m.has_notes(c) && wide >= 4.0 * CORNER_PX && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + 12.0 {
-        let (a, b) = fade_ends(m, c)
+        let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
+        let (a, b) = fade_ends(m, c, blends)
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
     }
@@ -49,10 +50,48 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     if folded || y < CLIP_HEAD_H { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
 
-/// The x where a clip's fade in ends and where its fade out begins.
-pub fn fade_ends(m: Model, c: session.Clip) -> (f64, f64) {
+/// The x where a clip's fade in ends and where its fade out begins, with the song's crossfades.
+pub fn fade_ends(m: Model, c: session.Clip, blends: [session.Crossfade]) -> (f64, f64) {
     let bpm = m.bpm()
-    (m.x_of(c.beat_at(c.fade_in, bpm)), m.x_of(c.beat_at(c.dur - c.fade_out, bpm)))
+    let into = c.beat_at(c.fade_in, bpm)
+    let out = c.beat_at(c.dur - c.fade_out, bpm)
+    // Fades count in the recording, crossfades in the song.
+    if c.cross_in > 0.0 { for x in blends { if x.right == c.id { into = c.start + session.seconds_to_beats(x.after, bpm) } } }
+    if c.cross_out > 0.0 { for x in blends { if x.left == c.id { out = c.end(bpm) - session.seconds_to_beats(x.before, bpm) } } }
+    (m.x_of(into), m.x_of(out))
+}
+
+// A fade handle dragged over the edge into the clip next to it makes a crossfade that ends under the pointer. The handles
+// of a crossfade are at its ends, so there the way outwards shortens it. False if it is an ordinary fade.
+priv fn drag_blend(mut m: Model, c: session.Clip, right: bool, seconds: f64) -> bool {
+    let outwards = if right { seconds } else { -seconds }
+    let had = if right { c.cross_out } else { c.cross_in }
+    let length = if had > 0.0 { std.f64.max(0.0, had - 2.0 * outwards) } else { 2.0 * (outwards - (if right { c.fade_out } else { c.fade_in }) / c.speed(m.bpm())) }
+    if had == 0.0 && length <= 0.0 { return false }
+    let .Some(other) = m.song.neighbour(c.id, right) else { return false }
+    m.notice = blend_notice(m.song.crossfade(c.id, other, length))
+    true
+}
+
+/// What to tell about a crossfade that could not be made.
+pub fn blend_notice(done: session.Blend) -> str {
+    match done {
+        // A frozen track says so itself.
+        .Done | .Locked => ""
+        .Apart => "Select two audio clips that touch on the same track."
+        .NoSound => "There is no crossfade: neither recording has sound beyond this edge. Trim one of the clips first."
+    }
+}
+
+/// Whether exactly two clips are selected, and they are audio and touch.
+pub fn Model.touch_picked(m: Model) -> bool {
+    if m.picked.len() != 2 { return false }
+    m.song.neighbour(m.picked[0], true) == .Some(m.picked[1]) || m.song.neighbour(m.picked[1], true) == .Some(m.picked[0])
+}
+
+/// Whether the two selected clips blend into each other.
+pub fn Model.blends_picked(m: Model) -> bool {
+    m.touch_picked() && m.song.crossfades().view_of().any({ x => m.is_picked(x.left) && m.is_picked(x.right) })
 }
 
 /// What is under a point of the ruler.
@@ -202,6 +241,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
+            if drag_blend(mut m, c, right, session.beats_to_seconds(by, d.bpm)) { return }
             let s = c.inside(c.start + by, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }

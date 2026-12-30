@@ -178,7 +178,7 @@ priv fn move_tone(mut t: Tone, n: Note, v: Values, sweep: Rates, turn: f64, rate
 
 priv fn aim_tone(mut t: Tone, n: Note, v: Values, rate: f64) {
     let lfo = audio.fast_sin01(t.lfo.to_f32()).to_f64()
-    let key = n.pitch.to_f64() + t.slide + lfo * v.now(SYNTH_LFO_PITCH) / 100.0
+    let key = n.pitch.to_f64() + n.bend(v) + t.slide + lfo * v.now(SYNTH_LFO_PITCH) / 100.0
     t.speed[0] = cycle_speed(key, rate)
     t.speed[1] = cycle_speed(key + v.now(SYNTH_DETUNE) / 100.0, rate)
     let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + lfo * v.now(SYNTH_LFO_FILTER)

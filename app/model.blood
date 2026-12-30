@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -158,6 +158,8 @@ pub enum Msg {
     SelectAll
     MoveSelection { direction: ui.KeyIn, fine: bool }
     Join
+    /// Blends the two selected clips, or takes their crossfade away.
+    Crossfade
     Rename
     Context { area: Area, x: f64, y: f64 }
     MenuKey
@@ -179,6 +181,7 @@ pub enum Msg {
     AddFile { sample: u32 }
     StepFile { down: bool }
     TogglePreview
+    Listen { action: ListenAction }
     Tool { action: ToolAction }
     OpenTempoPitch { fit: bool }
     TempoPitch { index: u64, change: ui.FieldChange }
@@ -205,7 +208,10 @@ pub enum Msg {
     ResetKnob { knob: Knob }
     Import
     Export
+    ExportAct { act: ExportAct }
     NewProject
+    /// Starts a song from a template; see `on_template`.
+    Template { msg: TemplateMsg }
     Demo
     OpenLiveSet
     Reaper { msg: ReaperMsg }
@@ -227,6 +233,9 @@ pub enum Msg {
     ChooseChannel { channel: u32 }
     CountIn { bars: u32 }
     MeasureDelay
+    /// Turns hearing the input through the armed track on or off.
+    HearInput
+    LeaveLate
     /// Opens or closes the loudness panel.
     ToggleLoudness
     RestartLoudness
@@ -374,6 +383,7 @@ pub struct Model {
     /// The note editor, when it is open. It takes the place of the other panels.
     pub notes: Option<NotesPanel> = .None
     pub menu: Menu
+    pub listening: Listening = Listening {}
     pub tool: ToolPanel = ToolPanel {}
     pub tempo_pitch: TempoPitch = TempoPitch {}
     pub hearing: HearPanel = HearPanel {}
@@ -395,6 +405,8 @@ pub struct Model {
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
     pub swap: Swap = Swap {}
+    /// The export dialog choices and progress.
+    pub export_ui: ExportState
     pub dropped: Option<Dropped>
     pub loudness: Option<Loudness> = .None
     pub ideas: Ideas = Ideas {}
@@ -416,7 +428,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
 }
 
@@ -432,6 +444,7 @@ pub fn Model.reset_view(mut m: Model) {
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     m.disarm()
     m.capture = Capture {}
+    close_listen(mut m)
     cancel_tool(mut m)
     close_ideas(mut m)
     m.drop_finish()
