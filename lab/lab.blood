@@ -1,0 +1,2 @@
+/// Turns notes into audio away from the audio thread. Builds `lab.wasm`.
+namespace lab

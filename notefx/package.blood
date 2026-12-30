@@ -1,0 +1,4 @@
+/// Changes notes while they are played, before the instrument.
+Package {
+    name: "notefx"
+}

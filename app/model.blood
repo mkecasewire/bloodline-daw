@@ -95,10 +95,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Track { id: u32 }, Clip { id: u32, field: ClipField } }
+pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -133,6 +133,14 @@ pub enum Msg {
     Undo
     Redo
     Split
+    Copy { cut: bool }
+    Paste
+    SelectAll
+    MoveSelection { direction: ui.KeyIn, fine: bool }
+    Join
+    Rename
+    Context { area: Area, x: f64, y: f64 }
+    MenuKey
     Duplicate
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
@@ -204,6 +212,8 @@ pub struct Model {
     pub snapping: bool
     /// The start marker, in beats.
     pub marker: f64
+    /// Local to this project and independent of undo.
+    pub clipboard: Option<session.Clipboard> = .None
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
@@ -251,6 +261,7 @@ pub fn Model.is_picked(m: Model, clip: u32) -> bool { m.picked.view_of().any({ x
 /// Forgets the selection and view after the project was replaced.
 pub fn Model.reset_view(mut m: Model) {
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
+    m.clipboard = .None
     m.picked.clear()
     m.range = .None
     m.track = .None

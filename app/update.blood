@@ -59,7 +59,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 priv fn command(mut m: Model, move msg: Msg) {
     match move msg {
         .Edit { what } => m.start_edit(what)
-        .Open { menu } => m.menu = menu
+        .Open { menu } => {
+            if menu is .Track { id } { choose_track(mut m, id) }
+            m.menu = menu
+        }
         .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
         .Continue => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, m.position()) }
         .Stop => {
@@ -93,6 +96,30 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Undo => { let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
+        .Copy { cut } => copy_selection(mut m, cut)
+        .Paste => paste(mut m)
+        .SelectAll => {
+            if m.song.project().clips.is_empty() { m.notice = "There are no clips to select."; return }
+            m.picked = [c.id for c in m.song.project().clips]
+            m.on_track = false
+        }
+        .MoveSelection { direction, fine } => move_selection(mut m, direction, fine)
+        .Join => {
+            if m.picked.len() == 2 && m.song.join_clips(m.picked[0], m.picked[1]) is .Some(id) {
+                m.picked = [id]
+            } else {
+                m.notice = "Select two continuous pieces of one file on the same track, with matching gain and no fades at the join."
+            }
+        }
+        .Rename => {
+            if m.picked.len() == 1 {
+                m.start_edit(.ClipName { id: m.picked[0] })
+            } else if m.picked.is_empty() && m.range.is_none() && m.track is .Some(id) {
+                m.start_edit(.Track { id })
+            } else { m.notice = "Select one clip or a track to rename." }
+        }
+        .Context { area, x, y } => context(mut m, area, x, y)
+        .MenuKey => menu_key(mut m)
         .UseTempo { bpm } => m.use_tempo(bpm)
         .ScaleTempo { sample, by } => m.scale_tempo(sample, by)
         .Duplicate => {
@@ -261,6 +288,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     let text = match what {
         .Name => m.song.project().name.clone()
         .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
     }
@@ -277,7 +305,8 @@ pub fn Model.finish_edit(mut m: Model) {
     let text = e.field.value
     match e.what {
         .Name => { let _ = m.song.set_name(text) }
-        .Track { id } => { let _ = m.song.rename_track(id, text) }
+        .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
+        .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Tempo => {
             let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
@@ -287,4 +316,90 @@ pub fn Model.finish_edit(mut m: Model) {
             let _ = m.song.set_bpm(bpm)
         }
     }
+}
+
+priv fn copy_selection(mut m: Model, cut: bool) {
+    let copy = if m.range is .Some(r) {
+        m.song.copy_range(r.tracks, r.from, r.to)
+    } else { m.song.copy_selection(m.picked) }
+    if copy.is_none() {
+        m.notice = "Select clips or drag across audio to copy or cut it."
+        return
+    }
+    if cut {
+        let rev = m.song.revision()
+        command(mut m, .Delete)
+        if rev == m.song.revision() { m.notice = "There is no room to cut this range."; return }
+    }
+    m.clipboard = move copy
+}
+
+priv fn paste(mut m: Model) {
+    let .Some(copy) = m.clipboard else { m.notice = "Copy or cut some clips first."; return }
+    let (made, end) = m.song.paste(copy, m.track, m.marker)
+    if made.is_empty() {
+        m.notice = "Cannot paste here. Check that the files are still in this project and there is room."
+        return
+    }
+    m.marker = std.f64.min(end, session.MAX_BEATS)
+    m.picked = made
+    m.on_track = false
+    m.reveal_picked()
+}
+
+priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
+    if m.picked.is_empty() { m.notice = "Select clips to move them."; return }
+    let step = if m.step() > 0.0 { m.step() } else { 0.25 }
+    if fine { step /= 10.0 }
+    let beats = match direction { .Left => -step, .Right => step, _ => 0.0 }
+    let rows: i64 = match direction { .Up => -1, .Down => 1, _ => 0 }
+    let rev = m.song.revision()
+    if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
+        m.notice = "There is no room to move the selection that way."
+        return
+    }
+    if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
+        m.track = .Some(c.track)
+        let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
+        m.top = std.f64.max(0.0, m.top + std.f64.min(0.0, m.row_y(row)))
+        m.reveal_picked()
+    }
+}
+
+// A right click inside a selection keeps it. On an empty lane it sets a paste destination.
+priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
+    if area is .Head { id } {
+        choose_track(mut m, id)
+        m.menu = .Track { id }
+        return
+    }
+    if !(area is .Lanes) { return }
+    m.menu = .Lane { x, y }
+    let track = m.track_at(y)
+    if m.range is .Some(r) && track is .Some(id) && r.tracks.contains(id)
+        && m.beat_at(x) >= r.from && m.beat_at(x) < r.to { return }
+    m.track = track
+    m.on_track = false
+    m.range = .None
+    if m.grab_lane(x, y).clip() is .Some(id) {
+        if !m.is_picked(id) { m.picked = [id] }
+    } else {
+        m.picked.clear()
+        m.marker = std.f64.min(session.MAX_BEATS, m.snapped(m.beat_at(x), false))
+    }
+}
+
+priv fn menu_key(mut m: Model) {
+    if m.on_track && m.track is .Some(id) { m.menu = .Track { id }; return }
+    let beat = m.marker
+    let track = m.track
+    if !m.picked.is_empty() && m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {
+        beat = c.start
+        track = .Some(c.track)
+    } else if m.range is .Some(r) {
+        beat = r.from
+        track = .Some(r.tracks[0])
+    }
+    let row = m.song.project().tracks.find_index({ t => track == .Some(t.id) }) ?? 0
+    m.menu = .Lane { x: TIMELINE_X + std.f64.max(0.0, m.x_of(beat)), y: LANES_Y + std.f64.max(0.0, m.row_y(row)) }
 }
