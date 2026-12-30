@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear your own loops in the key of the song.** Bloodline reads the key of a loop from its name or finds it in the sound, and moves the
+  loop to the key of the song when you listen and when you place it. [Built-in sounds](app) Read more in [Files](files.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).

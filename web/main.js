@@ -5,6 +5,7 @@ import { keyText, start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
+import { harmony } from './listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { createSampleFolders } from './sample-folders.js'
 import { connectClipJobs } from './clip-job.js'
@@ -428,6 +429,9 @@ const sampleFolders = createSampleFolders({
     loadMarks: (json) => lend(ui.exports, [json], (ptr, length) => ui.exports.app_samples_marks_load(ui.handle, ptr, length)),
     heard: (file, bpm, seconds) => ui.exports.app_samples_heard(ui.handle, file, bpm, seconds),
     beat: (seconds) => ui.exports.app_samples_beat(ui.handle, seconds),
+    unkeyed: (file, seconds) => ui.exports.app_samples_unkeyed(ui.handle, file, seconds),
+    key: (file, tonic, minor, clear, next) => ui.exports.app_samples_key(ui.handle, file, tonic, minor ? 1 : 0, clear, next),
+    shift: (file) => ui.exports.app_samples_shift(ui.handle, file),
   },
   pickFolder: window.showDirectoryPicker && (() => window.showDirectoryPicker({ id: 'samples' }).catch((error) => {
     if (error.name !== 'AbortError') throw error
@@ -442,6 +446,7 @@ const sampleFolders = createSampleFolders({
   connect: async () => plugins.known() && plugins.find(),
   decode: (file) => audio.decode(file),
   findTempo,
+  findKey: harmony,
   playhead: () => audio.playhead(),
   report: show,
   inform,
