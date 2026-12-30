@@ -103,7 +103,7 @@ priv const MAX_SPEED: f64 = 16.0
 
 /// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
 /// On a group, a return or the main track it stands in for all that reaches it.
-@derive(Copy, Eq)
+@derive(Eq)
 priv struct Clip {
     track: u64
     sample: u32
@@ -121,6 +121,9 @@ priv struct Clip {
     joined_out: bool = false
     /// Frames of the sample in one frame of the song. Ten minutes on, rounding has moved it by two frames at most.
     speed: f32 = 1.0
+    /// The points of the line that shapes its level, if it has one.
+    first: u64 = 0
+    count: u64 = 0
 }
 
 priv struct Plan {
@@ -199,8 +202,9 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
     let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
     let .Some(note_count) = whole(words[16], MAX_NOTES) else { return .Err(PLAN_NOTE) }
-    let .Some(lane_count) = whole(words[17], MAX_LANES) else { return .Err(PLAN_AUTOMATION) }
-    let .Some(point_count) = whole(words[18], MAX_POINTS) else { return .Err(PLAN_AUTOMATION) }
+    // Each clip may have a line, with a point more at both ends than the project counts.
+    let .Some(lane_count) = whole(words[17], MAX_LANES + MAX_CLIPS) else { return .Err(PLAN_AUTOMATION) }
+    let .Some(point_count) = whole(words[18], MAX_POINTS + 2 * MAX_CLIPS) else { return .Err(PLAN_AUTOMATION) }
     if point_count < lane_count || (lane_count == 0 && point_count != 0) { return .Err(PLAN_AUTOMATION) }
     let .Some(cell_count) = whole(words[19], MAX_CELLS) else { return .Err(PLAN_CELL) }
     let material_rows = clip_count + note_count + lane_count + point_count + cell_count
@@ -355,14 +359,22 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
             speed: c[8].to_f32()
         })
     }
+    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends, clip_count)
+        else { return .Err(PLAN_AUTOMATION) }
+    // The lines over clips come last. From here on their points count in frames.
+    while !lanes.is_empty() && lanes[lanes.len() - 1].what == 3 {
+        let row = lanes[lanes.len() - 1]
+        lanes.truncate(lanes.len() - 1)
+        clips[row.index].first = row.first
+        clips[row.index].count = row.count
+        for k in row.first..row.first + row.count { points[k].at *= rate }
+    }
+    if lanes.len() > MAX_LANES { return .Err(PLAN_AUTOMATION) }
     clips.sort_by { a, b => if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) } }
-    join_clips(mut clips)
+    join_clips(mut clips, points)
     let .Some((notes, note_rows)) = read_notes(words[counts_at..notes_at], words[notes_at..lanes_at], tracks, rate) else {
         return .Err(PLAN_NOTE)
     }
-
-    let .Some((lanes, points)) = read_automation(words[lanes_at..points_at], words[points_at..motions_at], track_count, devices, sends)
-        else { return .Err(PLAN_AUTOMATION) }
 
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
@@ -397,7 +409,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
 priv fn played(frames: u64, speed: f32) -> u64 { if speed == 1.0 { frames } else { std.f64.round(frames.to_f64() * speed.to_f64()).to_u64() } }
 
 /// Marks clips that carry straight on from one another, so cutting a clip in two stays inaudible.
-priv fn join_clips(mut clips: Vec<Clip>) {
+priv fn join_clips(mut clips: Vec<Clip>, points: [Point]) {
     for i in 0..clips.len() {
         let a = clips[i]
         if a.fade_out > 0 || a.end == a.start { continue }
@@ -408,11 +420,19 @@ priv fn join_clips(mut clips: Vec<Clip>) {
             if b.track != a.track || b.start > a.end { break }
             // Seconds round to frames separately, so the halves may disagree by one frame of the song.
             let meets = b.offset <= next + slack && next <= b.offset + slack
-            if b.start == a.end && b.sample == a.sample && b.speed == a.speed && b.gain == a.gain && meets && b.fade_in == 0 && !b.joined_in {
+            if b.start == a.end && b.sample == a.sample && b.speed == a.speed && b.gain == a.gain && meets && same_edge(points, a, b) && b.fade_in == 0 && !b.joined_in {
                 clips[i].joined_out = true
                 clips[j].joined_in = true
                 break
             }
         }
     }
+}
+
+/// Whether the lines over two clips meet at the same level.
+priv fn same_edge(points: [Point], a: Clip, b: Clip) -> bool {
+    if a.count == 0 && b.count == 0 { return true }
+    let x = if a.count > 0 { points[a.first + a.count - 1].value } else { 1.0 }
+    let y = if b.count > 0 { points[b.first].value } else { 1.0 }
+    (x - y).abs() < 0.001
 }

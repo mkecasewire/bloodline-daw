@@ -74,6 +74,19 @@ The part lasts until the next name. The song map at the top shows where each one
 Clips and time selections snap to the beginning of a part. The names stay on their bars when
 you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
+## Shape the level inside a clip
+
+For a word that is too loud, or a swell that belongs to one clip, select the clip and turn on **Level line** in its details at
+the bottom. A blue line appears over the waveform.
+
+- Click the line to add a point, up to 32 in a clip. Drag a point up for louder or down for quieter.
+- The middle is the level the clip had, the top is twice that (+6 dB) and the bottom is silence. A point stops for a moment
+  at the middle; hold **Alt** to place it close by.
+- Double-click a point to remove it.
+
+The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
+or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
+
 ## Repeat a clip
 
 Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.

@@ -1,0 +1,111 @@
+/// Tests for the lines that shape the level of clips.
+namespace session
+
+// At 60 bpm: beats 2 to 6, from second 1 of 8, with a line from 0 dB at second 1 down to nothing at 3 and up to 2 at 5.
+priv fn shaped() -> (Session, u32) {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 2.0, 6.0)
+    for (at, level) in [(1.0f64, 1.0f64), (5.0, 2.0), (3.0, 0.0)] { assert s.add_level_point(id, at, level).is_some() }
+    (s, id)
+}
+
+priv fn line_of(s: Session, id: u32) -> str { if s.clip(id) is .Some(c) { std.text.join(["${p.at}:${p.level}" for p in c.line], " ") } else { "none" } }
+
+// The lines of a plan as `clip time:level ...`.
+priv fn plan_lines(s: Session) -> Vec<str> {
+    let w = read_words(s, 0.0)
+    let n = w[17].to_u64()
+    let points = w.len() - 2 * w[18].to_u64() - 10 * w[19].to_u64()
+    let out: Vec<str> = []
+    let at = points
+    for i in 0..n {
+        let row = points - 4 * (n - i)
+        let count = w[row + 3].to_u64()
+        if w[row] == 3.0 { out.push("${w[row + 1]} ${std.text.join(["${fixed(w[at + 2 * k])}:${fixed(w[at + 2 * k + 1])}" for k in 0..count], " ")}") }
+        at += 2 * count
+    }
+    out
+}
+
+test "points are added in order, stop at their neighbours, and go one undo step at a time" {
+    let (s, id) = shaped()
+    assert line_of(s, id) == "1.0:1.0 3.0:0.0 5.0:2.0"
+    assert s.move_level_point(id, 1, 9.0, 0.5) && line_of(s, id) == "1.0:1.0 4.999:0.5 5.0:2.0" && s.undo()
+    assert s.move_level_point(id, 2, 9.0, 9.0) && line_of(s, id) == "1.0:1.0 3.0:0.0 5.0:2.0"
+    assert s.move_level_point(id, 0, 0.0, -1.0) && line_of(s, id) == "1.0:0.0 3.0:0.0 5.0:2.0" && s.undo()
+    assert s.remove_level_point(id, 1) && line_of(s, id) == "1.0:1.0 5.0:2.0" && s.undo()
+    let old = s.project().to_owned()
+    assert s.add_level_point(id, 3.0, 1.0).is_none() && s.add_level_point(id, 99.0, 1.0).is_none()
+    for x in [std.f64.NAN, std.f64.INFINITY] {
+        assert s.add_level_point(id, x, 1.0).is_none() && s.add_level_point(id, 2.0, x).is_none()
+        assert !s.move_level_point(id, 0, x, 1.0) && !s.move_level_point(id, 0, 1.0, x)
+    }
+    assert !s.move_level_point(id, 3, 1.0, 1.0) && !s.remove_level_point(id, 3) && !s.remove_level_point(99, 0)
+    let notes = s.add_note_clip(2, "", 0.0, 4.0, []) ?? 0
+    assert s.add_level_point(notes, 1.0, 1.0).is_none() && s.undo() && s.project() == old
+    for i in 0..29u64 { assert s.add_level_point(id, 1.1 + i.to_f64() / 20.0, 1.0).is_some() }
+    assert s.add_level_point(id, 4.0, 1.0).is_none()
+}
+
+test "every edit keeps the line at its place of the sound" {
+    let (s, id) = shaped()
+    let line = "1.0:1.0 3.0:0.0 5.0:2.0"
+    assert plan_lines(s) == ["0.0 2.000:1.000 4.000:0.000 6.000:2.000"]
+    // Moved, copied, repeated and pasted, it is the same line.
+    assert s.move_clips([id], 1.0, 0) && plan_lines(s) == ["0.0 3.000:1.000 5.000:0.000 7.000:2.000"] && s.undo()
+    let copies = s.copy_clips([id], 10.0, 1)
+    copies.append_move(s.duplicate_clips([id]))
+    let board = s.copy_selection([id])
+    if board is .Some(x) { copies.append_move(s.paste(x, .Some(3), 0.0).0.clone()) }
+    assert copies.len() == 3
+    for c in copies { assert line_of(s, c) == line }
+    let again = s.repeat_clips([id], .Copies { count: 1 })
+    assert again.len() == 1 && line_of(s, again[0]) == line
+    // Cut and joined again.
+    let (s, id) = shaped()
+    let right = s.split(id, 3.0) ?? 0
+    assert plan_lines(s) == ["0.0 2.000:1.000 3.000:0.500", "1.0 3.000:0.500 4.000:0.000 6.000:2.000"]
+    assert s.join_clips(id, right) == .Some(id) && line_of(s, id) == line
+    // Trimmed and pulled out again. Before the first point the level holds.
+    assert s.trim_start(id, 3.0) && s.trim_end(id, 5.0) && plan_lines(s) == ["0.0 3.000:0.500 4.000:0.000 5.000:1.000"]
+    assert s.trim_start(id, 1.0) && s.trim_end(id, 6.0) && plan_lines(s) == ["0.0 1.000:1.000 2.000:1.000 4.000:0.000 6.000:2.000"]
+    // At another tempo, for a clip that keeps its speed and one that follows.
+    let (s, id) = shaped()
+    assert s.set_bpm(120.0) && plan_lines(s) == ["0.0 1.000:1.000 3.000:0.000 5.000:2.000"]
+    assert s.set_clip_tempo(id, 60.0) && plan_lines(s) == ["0.0 1.000:1.000 2.000:0.000 3.000:2.000"]
+}
+
+test "new audio takes the line along, and backwards it is turned" {
+    let (s, id) = shaped()
+    assert s.trim_end(id, 5.0)
+    let made = add_sample(mut s, 24000)
+    assert s.replace_audio(id, made, 0.0, 3.0) && line_of(s, id) == "0.0:1.0 2.0:0.0 3.0:1.0"
+    assert s.turn_line(id) && line_of(s, id) == "0.0:1.0 1.0:0.0 3.0:1.0"
+    // Twice as fast, the points come twice as soon.
+    let short = add_sample(mut s, 12000)
+    assert s.replace_audio(id, short, 0.0, 1.5) && line_of(s, id) == "0.0:1.0 0.5:0.0 1.5:1.0"
+}
+
+test "in a crossfade the line goes on beyond the edge" {
+    let s = pair()
+    assert s.crossfade(4, 5, 1.0) == .Done
+    // The left clip plays seconds 1 to 3 of its recording, and half a second more for the crossfade.
+    assert s.add_level_point(4, 1.0, 1.0).is_some() && s.add_level_point(4, 3.0, 0.0).is_some() && s.add_level_point(4, 5.0, 2.0).is_some()
+    assert plan_lines(s) == ["0.0 2.000:1.000 4.000:0.000 4.500:0.500"]
+}
+
+test "lines are saved and opened, and damaged ones are refused" {
+    let (s, id) = shaped()
+    let saved = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.project() == s.project() && line_of(copy, id) == "1.0:1.0 3.0:0.0 5.0:2.0"
+    for (a, b) in [("\"at\":3.0", "\"at\":0.5"), ("\"at\":3.0", "\"at\":1.0"), ("\"at\":5.0", "\"at\":9.0"), ("\"at\":1.0", "\"at\":-1.0"),
+                   ("\"level\":2.0", "\"level\":2.5"), ("\"level\":0.0", "\"level\":-0.5"), ("\"level\":0.0", "\"level\":1e999")] {
+        let bad = saved.replace(a, b)
+        assert bad != saved
+        let refused = false
+        copy.load(std.bytes.of_str(bad)) catch { LoadError { .. } => refused = true }
+        assert refused && copy.project() == s.project()
+    }
+}

@@ -123,6 +123,9 @@ priv struct Voice {
     curved_in: bool = false
     curved_out: bool = false
     speed: f64
+    /// The points of its line in the plan.
+    first: u64 = 0
+    count: u64 = 0
 }
 
 /// Where playback goes once the current fade-out is over.
@@ -553,6 +556,8 @@ priv fn voice_of(c: Clip, samples: [Sample], declick: u64) -> Option<Voice> {
             curved_in: c.curved_in
             curved_out: c.curved_out
             speed: c.speed.to_f64()
+            first: c.first
+            count: c.count
         })
     }
     .None
@@ -1024,7 +1029,7 @@ priv struct Edge {
 }
 
 priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
-    mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], samples, edge, mut left, mut right)
+    mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], m.plan.points, samples, edge, mut left, mut right)
 }
 
 /// Neither a cell nor a key played by hand is in the sounds made ahead of playback, so with one, everything is mixed live.
@@ -1058,6 +1063,7 @@ priv fn stands_later(m: Mix, old: Mix) -> bool {
 /// Adds voices as late as what they stand in for: the timeline of `wait` frames ago, perhaps before a loop went round.
 priv fn Engine.mix_late(mut e: Engine, s: Stand, edge: Edge, n: u64) {
     let voices = if edge.leaving { e.old.voices[s.first..s.limit] } else { e.current.voices[s.first..s.limit] }
+    let points = if edge.leaving { e.old.plan.points.view_of() } else { e.current.plan.points.view_of() }
     let done: u64 = 0
     while done < n {
         let since = edge.since + done
@@ -1078,7 +1084,7 @@ priv fn Engine.mix_late(mut e: Engine, s: Stand, edge: Edge, n: u64) {
             then.loop_end = e.wrapped_at
             take = std.num.min(take, before)
         }
-        mix_voices(voices, e.samples, then, mut e.mix_l[done..done + take], mut e.mix_r[done..done + take])
+        mix_voices(voices, points, e.samples, then, mut e.mix_l[done..done + take], mut e.mix_r[done..done + take])
         done += take
     }
 }
@@ -1107,13 +1113,13 @@ priv fn Engine.stand_in(mut e: Engine, slot: u64, now: Stand, was: Stand, coming
     }
 }
 
-priv fn mix_voices(voices: [Voice], samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
+priv fn mix_voices(voices: [Voice], points: [Point], samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
     for v in voices {
         if v.start >= edge.pos + left.len() { break }
         if v.stop <= edge.pos { continue }
         let channels = samples[v.slot].channels.len()
-        mix_channel(v, samples[v.slot].channels[0], edge, mut left)
-        mix_channel(v, samples[v.slot].channels[channels - 1], edge, mut right)
+        mix_channel(v, points, samples[v.slot].channels[0], edge, mut left)
+        mix_channel(v, points, samples[v.slot].channels[channels - 1], edge, mut right)
     }
 }
 
@@ -1121,7 +1127,7 @@ priv fn mix_voices(voices: [Voice], samples: [Sample], edge: Edge, mut left: [f3
 priv fn fade_level(x: f32, curved: bool) -> f32 { if curved { audio.fast_sin01(0.25 * x) } else { x } }
 
 /// Adds the part of a clip that lies in `out`, whose first frame is `edge.pos`.
-priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
+priv fn mix_channel(v: Voice, points: [Point], source: [f32], edge: Edge, mut out: [f32]) {
     if v.offset >= source.len() { return }
     let from = std.num.max(edge.pos, v.start)
     let stop = if v.speed == 1.0 { std.num.min(v.stop, v.start + (source.len() - v.offset)) } else { v.stop }
@@ -1134,7 +1140,11 @@ priv fn mix_channel(v: Voice, source: [f32], edge: Edge, mut out: [f32]) {
     if v.speed != 1.0 {
         for i in 0..n { bent[i] = between(source, v.offset.to_f64() + (from - v.start + i).to_f64() * v.speed) }
     }
-    let src = if v.speed == 1.0 { source[v.offset + (from - v.start)..][0..n] } else { bent[0..n] }
+    if v.count > 0 {
+        if v.speed == 1.0 { std.slice.copy_from(mut bent[0..n], source[v.offset + (from - v.start)..][0..n]) }
+        shape(points[v.first..v.first + v.count], from, mut bent[0..n])
+    }
+    let src = if v.speed == 1.0 && v.count == 0 { source[v.offset + (from - v.start)..][0..n] } else { bent[0..n] }
     let late = v.start < edge.origin && edge.since < edge.jump
     let wrap_in = v.start < edge.loop_start && from >= edge.loop_start && from < edge.loop_start + edge.fade
     let wrap_out = to <= edge.loop_end && stop > edge.loop_end && to + edge.fade > edge.loop_end

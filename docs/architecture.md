@@ -104,7 +104,10 @@ Other speeds than 1 read between the frames of the sample, so the sound is highe
 Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
 For `what = 1`, `index` names a device row and `param` its catalog parameter. For `what = 2`, `index` names a send
-row in the original send order and `param` is 0 for level. Lane edits require a whole plan with a new material number.
+row in the original send order and `param` is 0 for level.
+For `what = 3`, `index` names a clip row and `param` is 0: a line that is multiplied with the clip, frame by frame, with
+values from 0 to 2 in the session's plans. These lines count apart from the 2,048 lanes. Songs without them have the plan they
+always had. Lane edits require a whole plan with a new material number.
 A device that is switched off has no lanes. Every lane has at least one point. Times increase, with two equal times allowed for a jump. The first value
 ends the incoming line and the second applies from that time on. Outside the points the endpoint values hold.
 
@@ -157,7 +160,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 18, and versions 1 to 17 still open. The number must rise with every new stored field, because
+- Saved files have version 19, and versions 1 to 18 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -219,6 +222,14 @@ session edit, so undo and save need no separate preset field.
 as far as each can. Notes have nothing before the first beat of their list: to slide later than that, the clip takes a new
 list with all notes moved, which copies slid with it share. In the app, Ctrl+Alt on the body of a clip makes the press a
 `Grab.Slip`; Alt does not mean "no snapping" there, and Shift brings the grid in.
+
+## Level lines over clips
+
+`Clip.line` holds up to 32 points (`session/level.blood`). They count in seconds of the recording, so cutting, trimming, copying
+and tempo changes need not touch them, and points outside the window stay. `replace_audio` moves the line to the new recording;
+after Reverse the app calls `turn_line`. Two clips only join if they have the same line. The points count towards the
+project's 100,000 points of automation. The plan carries the part that is heard, with a point at both ends. Cells of the
+launcher have no line. In the app, `app/level.blood` finds, drags and draws it, over selected clips while `level_lines` is on.
 
 ## Note clips in `session`
 

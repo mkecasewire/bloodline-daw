@@ -209,6 +209,8 @@ pub fn status_text(m: Model) -> str {
         .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
         .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time, or with Ctrl+Alt to slide the sound."
         .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
+        .Level { clip, point } => m.level_hint(clip, point)
+        .AddLevel { .. } => "Click or drag to add a point to the level line."
         .Lane => "Click to set the start marker. Drag to select time."
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom. Right-click to name a part."
         .Part { id } => m.part_hint(id)
@@ -239,6 +241,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Header { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Slip { .. } | .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
+        .Level { .. } | .AddLevel { .. } => 1
         .HeadEdge { .. } => 4
         .Body { .. } | .Lane | .Detail { .. } => 5
         .Ruler | .MapBox => 6

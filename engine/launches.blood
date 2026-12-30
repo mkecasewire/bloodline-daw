@@ -374,8 +374,8 @@ fn Engine.play_deck(mut e: Engine, i: u64, n: u64) {
 priv fn mix_voice(v: Voice, samples: [Sample], edge: Edge, mut left: [f32], mut right: [f32]) {
     if v.start >= edge.pos + left.len() || v.stop <= edge.pos { return }
     let channels = samples[v.slot].channels.len()
-    mix_channel(v, samples[v.slot].channels[0], edge, mut left)
-    mix_channel(v, samples[v.slot].channels[channels - 1], edge, mut right)
+    mix_channel(v, [], samples[v.slot].channels[0], edge, mut left)
+    mix_channel(v, [], samples[v.slot].channels[channels - 1], edge, mut right)
 }
 
 /// Accepts or refuses one action of the clip launcher as a whole; see `bl_launch` in docs/architecture.md.
