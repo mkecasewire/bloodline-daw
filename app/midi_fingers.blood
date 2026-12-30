@@ -1,0 +1,141 @@
+/// Notes that bend on their own in MIDI files, in the form of MPE: a source track with a channel for each finger, which begins with the
+/// announcement of its zone. Its first channel has the wheels and the pedal for all of them.
+namespace app;
+
+priv const BRIGHTNESS: u8 = 74
+// How far a finger bends in a file that does not say.
+priv const FINGER_RANGE: f64 = 48.0
+priv const FINGERS: u64 = 15
+
+// The value of a registered parameter below 128 in a track.
+priv fn parameter(t: midi.Track, wanted: u8) -> Option<u8> {
+    let (high, low) = (127u8, 127u8)
+    let found: Option<u8> = .None
+    for c in t.controls {
+        if c.number == 101 { high = c.value }
+        if c.number == 100 { low = c.value }
+        if c.number == 6 && high == 0 && low == wanted { found = .Some(c.value) }
+    }
+    found
+}
+
+// Whether a channel belongs to a finger of the zone that `master` announces.
+priv fn in_zone(master: midi.Track, channel: u8) -> bool {
+    let count = parameter(master, 6) ?? 0
+    if master.channel == 0 { channel >= 1 && channel <= count } else { master.channel == 15 && channel < 15 && channel + count >= 15 }
+}
+
+/// Joins the channels of each zone into one track, that of its wheels. The notes get a `mark`, one more than the place of their curves in
+/// the list, or 0.
+fn join_fingers(move song: midi.Song) -> (midi.Song, Vec<session.NoteCurves>) {
+    let curves: Vec<session.NoteCurves> = []
+    let from = std.mem.replace(mut song.tracks, [])
+    let at: u64 = 0
+    while at < from.len() {
+        let end = at + 1
+        while end < from.len() && from[end].joined { end += 1 }
+        let used = Vec.filled(end - at, false)
+        let made: Vec<midi.Track> = []
+        for k in at..end {
+            let master = from[k].clone()
+            let members = [i for i in at..end if in_zone(master, from[i].channel) && !used[i - at]]
+            if members.is_empty() { continue }
+            let range = FINGER_RANGE
+            for i in members { if parameter(from[i], 0) is .Some(x) { range = x.to_f64(); break } }
+            for i in members {
+                used[i - at] = true
+                if master.program is .None { master.program = from[i].program }
+                add_fingers(from[i], range, mut master.notes, mut curves)
+            }
+            used[k - at] = true
+            master.notes.sort_by { a, b => a.start.cmp(b.start) }
+            made.push(move master)
+        }
+        for i in at..end { if !used[i - at] { made.push(from[i].clone()) } }
+        song.tracks.append_move(made)
+        at = end
+    }
+    (move song, curves)
+}
+
+// The positions between two beats, from the first one on. The last one before counts at the start.
+priv fn moves_within(xs: [session.Point], from: f64, to: f64) -> Vec<session.Point> {
+    let k = std.slice.partition_point(xs) { x => x.beat <= from }
+    let out: Vec<session.Point> = if k > 0 { [session.Point { beat: 0.0, value: xs[k - 1].value }] } else { [] }
+    while k < xs.len && xs[k].beat < to { out.push(session.Point { beat: xs[k].beat - from, value: xs[k].value }); k += 1 }
+    out
+}
+
+priv fn add_fingers(t: midi.Track, range: f64, mut out: Vec<midi.Note>, mut curves: Vec<session.NoteCurves>) {
+    let bends = [session.Point { beat: x.beat, value: std.f64.clamp(x.value, -session.MAX_NOTE_BEND, session.MAX_NOTE_BEND) } for x in bend_moves(t, range)]
+    let brightness = [session.Point { beat: c.beat, value: std.f64.clamp((c.value.to_f64() - 64.0) / 63.0, -1.0, 1.0) } for c in t.controls if c.number == BRIGHTNESS]
+    let pressure = [session.Point { beat: p.beat, value: p.value.to_f64() / 127.0 } for p in t.pressures]
+    for n in t.notes {
+        let end = n.start + n.length
+        let c = session.finger_curves(moves_within(bends, n.start, end), moves_within(brightness, n.start, end), moves_within(pressure, n.start, end))
+        let mark: u32 = 0
+        if !c.is_empty() { curves.push(move c); mark = curves.len().to_u32() }
+        out.push(midi.Note { mark, ..n })
+    }
+}
+
+/// Gives each track that has notes with curves, named by their `mark`, a zone with channels for its fingers.
+fn spread_fingers(s: session.Session, move song: midi.Song) -> midi.Song {
+    let tracks: Vec<midi.Track> = []
+    for t in std.mem.replace(mut song.tracks, []) {
+        if t.notes.any({ n => curves_of_mark(s, n.mark).is_some() }) { tracks.append_move(spread_track(s, t)) } else { tracks.push(t.clone()) }
+    }
+    song.tracks = move tracks
+    song
+}
+
+priv fn curves_of_mark(s: session.Session, mark: u32) -> Option<view session.NoteCurves> { s.curves_of(notes.Note { start: 0.0, length: 1.0, pitch: 0, curve: mark }) }
+
+priv fn spread_track(s: session.Session, t: midi.Track) -> Vec<midi.Track> {
+    let out: Vec<midi.Track> = [midi.Track { channel: 0, controls: chosen_parameter(6, FINGERS.to_u8()), ..t.clone() }]
+    out[0].controls.append_copy(t.controls)
+    let list = std.mem.replace(mut out[0].notes, [])
+    list.sort_by { a, b => a.start.cmp(b.start) }
+    for i in 0..FINGERS {
+        out.push(midi.Track { name: t.name.clone(), channel: i.to_u8() + 1, controls: chosen_parameter(0, FINGER_RANGE.to_u8()), joined: true })
+    }
+    // When each channel is free, and where its finger is: bend, brightness and pressure.
+    let free = Vec.filled(FINGERS, 0.0f64)
+    let now = Vec.filled(FINGERS, (8192u16, 64u8, 0u8))
+    for n in list {
+        // The one that has been free the longest, so that a note can fade out before its channel moves again.
+        let k: u64 = 0
+        for i in 1..FINGERS { if free[i] < free[k] { k = i } }
+        free[k] = std.f64.max(free[k], n.start + n.length)
+        let c = session.NoteCurves {}
+        if curves_of_mark(s, n.mark) is .Some(x) { c.bend = x.bend.clone(); c.brightness = x.brightness.clone(); c.pressure = x.pressure.clone() }
+        for x in steps_within(c.bend, n.length) {
+            let value = std.f64.round(8192.0 + x.value / FINGER_RANGE * if x.value > 0.0 { 8191.0 } else { 8192.0 }).to_u16()
+            if value == now[k].0 { continue }
+            now[k].0 = value
+            out[k + 1].bends.push(midi.Bend { beat: n.start + x.beat, value })
+        }
+        for x in steps_within(c.brightness, n.length) {
+            let value = std.f64.round(64.0 + x.value * if x.value > 0.0 { 63.0 } else { 64.0 }).to_u8()
+            if value == now[k].1 { continue }
+            now[k].1 = value
+            out[k + 1].controls.push(midi.Control { beat: n.start + x.beat, number: BRIGHTNESS, value })
+        }
+        for x in steps_within(c.pressure, n.length) {
+            let value = std.f64.round(x.value * 127.0).to_u8()
+            if value == now[k].2 { continue }
+            now[k].2 = value
+            out[k + 1].pressures.push(midi.Pressure { beat: n.start + x.beat, value })
+        }
+        out[k + 1].notes.push(midi.Note { mark: 0, ..n })
+    }
+    [x.clone() for x in out if x.channel == 0 || !x.notes.is_empty()]
+}
+
+// The messages that set a registered parameter below 128.
+priv fn chosen_parameter(number: u8, value: u8) -> Vec<midi.Control> {
+    [midi.Control { beat: 0.0, number: 101, value: 0 }, midi.Control { beat: 0.0, number: 100, value: number }, midi.Control { beat: 0.0, number: 6, value }]
+}
+
+// A curve as positions while its note lasts; at rest without one.
+priv fn steps_within(xs: [session.Point], length: f64) -> Vec<session.Point> { [x for x in steps_of(xs, 0.0) if x.beat < length] }

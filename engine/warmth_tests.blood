@@ -1,0 +1,66 @@
+namespace engine
+
+/// The integrated loudness of a stereo sound.
+priv fn warmth_loudness(left: [f32], right: [f32], rate: f32) -> f64 {
+    let m = meter.Meter.new(rate) ?? panic_meter()
+    let at = 0u64
+    while at < left.len() {
+        let to = std.num.min(at + 4096, left.len())
+        assert m.feed(left[at..to], right[at..to])
+        at = to
+    }
+    m.read().integrated_lufs.to_f64()
+}
+
+test "bass and air leaves five built-in sounds as loud as they were" {
+    for id in ["harbour-drums", "undertow-bass", "attic-chords", "boulevard-texture", "slipstream-drums"] {
+        let .Some(sound) = sounds.render(id, 120.0, 48_000.0) else { assert false; return }
+        // A mono sound has one channel.
+        let other = if sound.right.is_empty() { sound.left.clone() } else { sound.right.clone() }
+        let was = warmth_loudness(sound.left, other, 48_000.0)
+        for index in 0..catalog.preset_count(catalog.WARMTH) {
+            let .Some(d) = move fx.Device.new(catalog.WARMTH, 48_000.0) else { assert false; return }
+            let .Some(p) = catalog.preset(catalog.WARMTH, index) else { assert false; return }
+            for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+            let left = sound.left.clone()
+            let right = other.clone()
+            let at = 0u64
+            while at < left.len() {
+                let to = std.num.min(at + 512, left.len())
+                d.process(mut left[at..to], mut right[at..to])
+                at = to
+            }
+            assert left != sound.left
+            assert (warmth_loudness(left, right, 48_000.0) - was).abs() < 0.8
+        }
+    }
+}
+
+test "a lane turns the bass overtones up in a song, the same in any block size" {
+    // Two seconds of 50 Hz. The amount goes from nothing to all in the second half.
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.WARMTH)])
+    words[17] = 1.0
+    words[18] = 2.0
+    words.append_copy([1.0, 0.0, catalog.WARMTH_BASS.to_f64(), 2.0, 1.0, 0.0, 1.5, 100.0])
+    let whole: Vec<f32> = []
+    for block in [128u64, 37, 4096] {
+        let e = open()
+        assert e.begin_sample(1, 1, 16_000)
+        assert e.write_sample(1, 0, 0, Vec.from_fn(16_000) { i => (0.4 * std.f64.sin(std.f64.TAU * 50.0 * i.to_f64() / 8000.0)).to_f32() })
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 16_000, block)
+        // The third overtone, over 40 whole cycles of the tone.
+        assert warmth_third(l[1600..8000]) < 0.001 && warmth_third(l[13_600..16_000]) > 0.05
+        if block == 128 { whole = l.clone() } else if block == 4096 { for i in 0..l.len() { assert (l[i] - whole[i]).abs() < 0.001 } }
+    }
+}
+
+priv fn warmth_third(xs: [f32]) -> f64 {
+    let (re, im) = (0.0f64, 0.0f64)
+    for i in 0..xs.len() {
+        let (s, c) = std.f64.sin_cos(std.f64.TAU * 150.0 * i.to_f64() / 8000.0)
+        re += xs[i].to_f64() * c
+        im += xs[i].to_f64() * s
+    }
+    2.0 * std.f64.hypot(re, im) / xs.len().to_f64()
+}
