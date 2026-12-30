@@ -3,7 +3,7 @@
 // It needs a screen, such as that of xvfb-run, and the programs xdotool and xdg-open.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -90,7 +90,12 @@ export async function press(exe, what) {
 export const quit = (exe) =>
   new Promise((done) => spawn('pkill', ['-KILL', '-f', `^${resolve(exe).replace(/[^\w/]/g, '\\$&')}`], { stdio: 'ignore' }).on('exit', done))
 /** Opens an address as the page does. On some desktops xdg-open lasts as long as the program, and then would try browsers. */
-export const visit = async (address) => void spawn('xdg-open', [address], { stdio: 'ignore', env: { ...surroundings(), BROWSER: 'true' } })
+export const visit = async (address) => {
+  const entry = readFileSync(join(home, '.local/share/applications/bloodline-companion.desktop'), 'utf8')
+  const picture = join(dirname(entry.match(/^Exec="?([^"\n]+?)"? %u$/m)[1]), 'bloodline-companion.png')
+  assert.equal(entry.match(/^Icon=(.*)$/m)?.[1], existsSync(picture) ? picture : undefined, 'the picture beside the program is its icon')
+  spawn('xdg-open', [address], { stdio: 'ignore', env: { ...surroundings(), BROWSER: 'true' } })
+}
 
 /** Compiles and runs companion/test/linux_files.cpp against companion/src/linux/files.cpp. */
 export function runFilesTest() {
