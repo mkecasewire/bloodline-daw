@@ -223,6 +223,10 @@ Rows that a zone does not need are left out, so an instrument from before versio
   other audio in the clip ends its takes.
 - `Clip.colour` and `CellClip.colour` are `.None` for clips that look like their track, and then not in the file, because a song
   can hold thousands. `set_clip_colour` sets it for clips and cells alike. Whatever draws a clip uses `c.colour ?? t.colour`.
+- Clips and cells with the same `link` share their contents (`session/linked.blood`). An edit changes one clip as ever; `finish`
+  compares the song with the one before and gives the other copies the same source, gain, level line, pitch and tempo. Code that
+  copies a clip sets `link: .None`; only pieces of a split clip keep it. An edit that moves the window of a clip together with
+  its notes must do so for all copies, as `make_room` does. A file whose links are wrong opens with independent clips.
 - `session/takes.blood` builds one take from several. Pieces belong together if they touch and have the same takes, so
   nothing more is saved. `play_take(track, take, from, to)` cuts, joins equal neighbours and sets crossfades of `TAKE_FADE_S`;
   `move_seam` lets one piece grow over the next ones; `choose_take` never joins, so that one can go through the takes of a

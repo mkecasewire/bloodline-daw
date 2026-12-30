@@ -61,6 +61,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
     let levels: Vec<(f64, f64, f64, f64)> = []
     let blends = m.song.crossfades()
+    let (links, chosen) = (p.links(), m.picked_links())
     for row in rows {
         if !row_visible(row, h) { continue }
         let y = row.y
@@ -84,9 +85,11 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 let held = picked && is_dragging(m)
                 if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
                 paint_clip(mut v, m, c, own, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
-                if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) }
+                if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) } else if c.link is .Some(k) && chosen.contains(k) { faint_outline(mut v, x0, y, x1 - x0, tall) }
                 let from = std.f64.max(x0, 0.0) + 5.0
-                names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
+                let marked = c.link is .Some(k) && links.contains(k) && x1 - x0 >= 2.0 * MARK_W && x1 <= w
+                if marked { link_mark(mut v, x1 - MARK_W, y + 4.0, if quiet { rgb(DARK) } else { rgb(TEXT) }) }
+                names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - if marked { MARK_W + 2.0 } else { 2.0 }, picked, quiet))
                 let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c, blends)
                 // Each clip of a crossfade is heard beyond the edge, so the two lines cross.

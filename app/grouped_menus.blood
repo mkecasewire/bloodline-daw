@@ -84,12 +84,15 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "", "Delete", "Delete the selection")
     (.Clip, "", "Split", "Split clips")
     (.Clip, "Edit", "Rename", "Rename clip")
+    (.Clip, "Edit", "Duplicate linked", "Duplicate linked")
+    (.Clip, "Edit", "Make independent", "Make linked clips independent")
     (.Clip, "Edit", "Repeat…", "Repeat the selection…")
     (.Clip, "Edit", "Join", "Join clips")
     (.Clip, "Edit", "Crossfade", "Crossfade, or remove the crossfade")
     (.Clip, "Edit", "Bounce in place", "Bounce in place")
     (.Clip, "Edit", "Colour…", "Colour of the clips…")
     (.Clip, "Edit", "Copy to launcher", "Copy to launcher")
+    (.Clip, "Edit", "Copy linked to launcher", "Copy linked to launcher")
     (.Clip, "Edit", "Loop selection", "Loop selection")
     (.Clip, "Edit", "Select all clips", "Select all clips")
     (.Clip, "Sound", "Effect…", "Effect on the clip…")
@@ -173,6 +176,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Cell, "Edit", "Groove…", "Launcher: Groove of the cell…")
     (.Cell, "Edit", "Insert stop", "Launcher: Insert stop")
     (.Cell, "Edit", "Colour…", "Launcher: Colour of the cell…")
+    (.Cell, "Edit", "Make independent", "Launcher: Make the cell independent")
     (.Cell, "", "Assign to a controller…", "Launcher: Assign to a controller…")
     (.Cell, "", "Stop grid", "Launcher: Stop grid")
 ] }
@@ -236,6 +240,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
     let count = m.picked.len()
     match e.label {
         "Rename" => if count != 1 { e.why = "Select one clip first." }
+        "Make independent" => if e.why.is_empty() && !m.has_link(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() }) { e.why = "Select a clip with linked copies first." }
         "Join" => if count != 2 { e.why = "Select two clips first." }
         "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
         "Show takes" => if m.takes_track() is .Some(id) { e.msg = .Takes { msg: .Show { track: id } }; if m.shows_takes(id) { e.label = "Hide takes" } } else { e.why = "Select a clip with several takes first." }
@@ -289,6 +294,7 @@ priv fn cell_entry(m: Model, mut e: Entry) {
     if e.label == "Colour…" { let (x, y, _, _) = menu_place(m, .Cell); e.msg = .Open { menu: .ClipColour { x, y } } }
     match e.label {
         "Launch" | "Details…" | "What follows…" | "Rename" | "Colour…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Make independent" => if !(clip is .Some(id) && m.has_link([id])) { e.why = "This cell has no linked copies." }
         "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
         "Record" => e.label = if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }
         "Edit notes" | "Groove…" => if !noted { e.why = "There are no notes in this cell." }

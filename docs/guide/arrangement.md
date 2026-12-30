@@ -137,6 +137,21 @@ For one clip, hold **Alt+Shift** and drag its right edge. Pull back to remove
 copies before you let go. The edge still snaps. Turn **Snap** off to finish
 between grid lines.
 
+## Copies that change together
+
+Press **Ctrl+Shift+D**, or right-click a clip and choose **Edit › Duplicate linked**. The copy shares what is in the clip: change
+a note in one and it changes in all, in one step for **Undo**. For audio that is the gain, the level line, the pitch and the
+tempo, and the fades of copies that show the same part. Linked clips have a mark of two squares beside the name. Select one and
+the others get a faint outline.
+
+- Each copy keeps its own place, length, name and colour. If you split one, both pieces stay linked.
+- **Edit › Make independent** lets the selected copies change on their own again. The others stay linked.
+- **Edit › Copy linked to launcher** does the same with a cell of the [clip launcher](launcher.md).
+- **Duplicate**, **Copy** and **Repeat…** make independent copies, as before.
+- An effect or another tool that makes a new sound for the clip reaches the copies that show the same part. The
+  others keep the old sound and become independent.
+- If a copy is on a frozen track, unfreeze that track before you change any of them.
+
 ## Move a section of the song
 
 Drag across a waveform, then right-click inside the range. These three commands

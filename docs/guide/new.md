@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
+  another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
+  [The arrangement](arrangement.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
