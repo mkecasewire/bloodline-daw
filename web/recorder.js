@@ -1,0 +1,642 @@
+// Recording from a microphone or line input. Uses the app's AudioContext, whose clock numbers every recorded frame.
+import { breathe } from './wasm.js'
+
+// Frames per block of a recording in progress: 2 MB a channel, about 11 seconds.
+const BLOCK = 1 << 19
+// Blocks copied between pauses when a recording is put together.
+const BLOCKS_PER_SLICE = 4
+// The page goes on without the end of a recording once this many checks in a row, this far apart, saw nothing arrive.
+// One long wait would not do: after a freeze its timer can run before the sound that is waiting for the page.
+const QUIET_CHECKS = 4
+const QUIET_MS = 250
+
+// A dropout is at least this many exactly silent frames directly after sound of at least this level. Real inputs
+// always carry some noise, and a noise gate fades out first.
+const DROPOUT_FRAMES = 64
+const DROPOUT_LEVEL = 0.003
+// How much of the level of a frame still counts one frame later: next to nothing after 2 ms.
+const LEVEL_DECAY = 0.95
+// Audio time that falls behind the clock by more than this within one window means lost sound.
+const SLIP_MS = 20
+const SLIPS_PER_SECOND = 2
+
+// The latency test: sweeps at uneven distances, so that no echo, rhythm or late sweep fits all of them.
+const SWEEP_SECONDS = 0.15
+const SWEEP_HZ = [500, 5000]
+const SWEEP_LEVEL = 0.05
+const SWEEP_STARTS = [0, 0.8, 1.75]
+const MAX_DELAY_SECONDS = 0.6
+// How far the match must stand out from the rest, and how closely the sweeps must agree.
+const MATCH_RATIO = 8
+const AGREE_SECONDS = 0.001
+
+const NOT_SECURE = 'Recording needs a secure address: use https or localhost.'
+const NOT_LOADED = 'The recorder could not be loaded. Check your internet connection, then try again.'
+const MUTED = 'The system muted the input. Until it comes back, you are recording silence.'
+const NOT_HEARD =
+  'The test sound was not heard clearly, so the delay is still unknown. Turn the speakers up, or connect the output ' +
+  'to the input with a cable, and try again when it is quiet.'
+
+/** What went wrong when an input was opened, in plain words. */
+export function explain(error) {
+  switch (error?.name) {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return /system/i.test(error.message)
+        ? "Your system does not let this browser use the microphone. Allow it in its privacy settings, then try again."
+        : "Bloodline may not use the microphone. Allow it in the browser's settings for this site, then try again."
+    case 'NotFoundError':
+      return 'No microphone or line input was found. Connect one, then try again.'
+    case 'OverconstrainedError':
+      return 'That input is no longer there. Connect it again or choose another one.'
+    case 'NotReadableError':
+    case 'AbortError':
+      return 'The input could not be started. Another program may be using it: close that program, then try again.'
+    default:
+      return `The input could not be opened: ${error?.message ?? error}`
+  }
+}
+
+function seconds(value) {
+  if (value < 0.1) return `${Math.max(1, Math.round(value * 1000))} milliseconds`
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} seconds`
+}
+
+/** One recording: puts chunks in place by their frame numbers and notices lost sound. */
+export class Take {
+  constructor(from, channels, rate) {
+    this.rate = rate
+    this.from = from
+    this.next = from
+    this.begun = false
+    // A list of blocks for each channel, or its finished array once `join` has made it. Skipped blocks are silent.
+    this.channels = Array.from({ length: channels }, () => [])
+    this.level = 0
+    this.silent = 0
+    this.warned = false
+    this.window = { until: 0, lag: Infinity }
+    this.lag = Infinity
+  }
+
+  /** The audio thread has begun, at this frame. Until then, nothing is missing. */
+  begin(from) {
+    this.begun = true
+    this.from = from
+    // The frame after the last one so far.
+    this.next = from
+  }
+
+  /**
+   * Adds a chunk that starts at frame `at` and was finished at `clock` milliseconds. Returns what was lost before or in
+   * it as `{ at, frames, silent }`, counted from the start of the recording. `silent` means that the input went exactly
+   * silent, which can be intended when it is not a microphone; `frames` is Infinity while that goes on.
+   */
+  add(at, parts, clock) {
+    this.begun = true
+    const lost = this.skip(at)
+    let done = 0
+    while (done < parts[0].length) {
+      const to = this.next - this.from
+      const index = Math.floor(to / BLOCK)
+      const count = Math.min(parts[0].length - done, BLOCK - (to % BLOCK))
+      parts.forEach((part, i) => {
+        const block = (this.channels[i][index] ??= new Float32Array(BLOCK))
+        block.set(part.subarray(done, done + count), to % BLOCK)
+      })
+      done += count
+      this.next += count
+    }
+    return [...lost, ...this.dropouts(at - this.from, parts), ...this.slip(clock)]
+  }
+
+  /** Ends the recording exactly at `frame`, with silence for whatever is missing there. */
+  end(frame) {
+    const lost = this.begun ? this.skip(frame) : []
+    this.next = Math.max(this.from, Math.min(this.next, frame))
+    return lost
+  }
+
+  /** Leaves silence up to `frame` if that has not been reached. */
+  skip(frame) {
+    if (frame <= this.next) return []
+    const lost = { at: this.next - this.from, frames: frame - this.next }
+    this.next = frame
+    return [lost]
+  }
+
+  /** Sound that was cut to exact silence: what some browsers deliver when their input runs dry. */
+  dropouts(at, parts) {
+    const lost = []
+    for (let i = 0; i < parts[0].length; i++) {
+      let level = 0
+      for (const part of parts) level = Math.max(level, Math.abs(part[i]))
+      if (level > 0) {
+        if (this.silent >= DROPOUT_FRAMES && this.level >= DROPOUT_LEVEL && !this.warned) {
+          lost.push({ at: at + i - this.silent, frames: this.silent, silent: true })
+        }
+        this.level = Math.max(level, this.level * LEVEL_DECAY)
+        this.silent = 0
+        this.warned = false
+      } else if (++this.silent === this.rate && this.level >= DROPOUT_LEVEL) {
+        lost.push({ at: at + i + 1 - this.silent, frames: Infinity, silent: true })
+        this.warned = true
+      }
+    }
+    return lost
+  }
+
+  /**
+   * Audio time that fell behind the clock: other browsers skip input without a trace when the computer is too slow.
+   * Chunks can arrive late but never early, so the smallest lag in each window is the true one.
+   */
+  slip(clock) {
+    const { window } = this
+    window.lag = Math.min(window.lag, clock - (this.next / this.rate) * 1000)
+    if (this.next < window.until) return []
+    const late = window.lag - this.lag
+    this.lag = window.lag
+    this.window = { until: this.next + this.rate / SLIPS_PER_SECOND, lag: Infinity }
+    return late > SLIP_MS ? [{ at: this.next - this.from, frames: Math.round((late / 1000) * this.rate) }] : []
+  }
+
+  /** One array per channel. Every block is let go once copied; if memory runs out, call it again to carry on. */
+  async join() {
+    const frames = this.next - this.from
+    for (const [i, blocks] of this.channels.entries()) {
+      if (!Array.isArray(blocks)) continue
+      let whole
+      try {
+        whole = new Float32Array(frames)
+      } catch {
+        throw Error(
+          'There is not enough memory to finish the recording. It is not lost: close other tabs, then stop it again.',
+        )
+      }
+      for (let index = 0; index * BLOCK < frames; index++) {
+        const at = index * BLOCK
+        if (blocks[index]) {
+          whole.set(blocks[index].subarray(0, frames - at), at)
+          // Frees the memory now; left to the browser, a long recording would for a while be there twice.
+          blocks[index].buffer.transfer?.(0)
+          blocks[index] = undefined
+        }
+        if (index % BLOCKS_PER_SLICE === BLOCKS_PER_SLICE - 1) await breathe()
+      }
+      this.channels[i] = whole
+    }
+    return this.channels
+  }
+}
+
+function sweep(rate) {
+  const data = new Float32Array(Math.round(SWEEP_SECONDS * rate))
+  const [low, high] = SWEEP_HZ
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate
+    const phase = 2 * Math.PI * (low * t + ((high - low) * t * t) / (2 * SWEEP_SECONDS))
+    data[i] = Math.sin(phase) * Math.sin((Math.PI * i) / data.length)
+  }
+  return data
+}
+
+/** The quiet sound the latency test plays. */
+export function testSound(rate) {
+  const part = sweep(rate).map((value) => value * SWEEP_LEVEL)
+  const sound = new Float32Array(Math.round(SWEEP_STARTS.at(-1) * rate) + part.length)
+  for (const start of SWEEP_STARTS) sound.set(part, Math.round(start * rate))
+  return sound
+}
+
+/** In place, for a power of two. */
+function fourier(re, im) {
+  const size = re.length
+  for (let i = 1, j = 0; i < size; i++) {
+    let bit = size >> 1
+    for (; j & bit; bit >>= 1) j ^= bit
+    j ^= bit
+    if (i < j) {
+      ;[re[i], re[j]] = [re[j], re[i]]
+      ;[im[i], im[j]] = [im[j], im[i]]
+    }
+  }
+  for (let half = 1; half < size; half *= 2) {
+    for (let k = 0; k < half; k++) {
+      const cos = Math.cos((Math.PI * k) / half)
+      const sin = -Math.sin((Math.PI * k) / half)
+      for (let a = k; a < size; a += 2 * half) {
+        const b = a + half
+        const x = re[b] * cos - im[b] * sin
+        const y = re[b] * sin + im[b] * cos
+        re[b] = re[a] - x
+        im[b] = im[a] - y
+        re[a] += x
+        im[a] += y
+      }
+    }
+  }
+}
+
+/** Where `part` fits best in `data`, and how far that stands out from everywhere else. */
+function match(data, part) {
+  const size = 2 ** Math.ceil(Math.log2(data.length))
+  const spectrum = (values) => {
+    const re = new Float64Array(size)
+    const im = new Float64Array(size)
+    re.set(values)
+    fourier(re, im)
+    return [re, im]
+  }
+  const [a, b] = spectrum(data)
+  const [c, d] = spectrum(part)
+  // The product with the conjugate, conjugated again so that a forward transform inverts it.
+  const re = a.map((_, i) => a[i] * c[i] + b[i] * d[i])
+  const im = a.map((_, i) => a[i] * d[i] - b[i] * c[i])
+  fourier(re, im)
+  let at = 0
+  let power = 0
+  const places = data.length - part.length + 1
+  for (let i = 0; i < places; i++) {
+    power += re[i] ** 2
+    if (Math.abs(re[i]) > Math.abs(re[at])) at = i
+  }
+  return { at, ratio: power ? Math.abs(re[at]) / Math.sqrt(power / places) : 0 }
+}
+
+/**
+ * How many frames after it was played the test sound appears in a recording whose first frame is the sound's first, or
+ * null unless every sweep is found clearly and at the same distance.
+ */
+export function findDelay(channels, rate) {
+  const part = sweep(rate)
+  const length = part.length + Math.round(MAX_DELAY_SECONDS * rate)
+  let best = null
+  for (const data of channels) {
+    const found = SWEEP_STARTS.map((start) => {
+      const from = Math.round(start * rate)
+      return match(data.subarray(from, from + length), part)
+    })
+    const places = found.map(({ at }) => at).sort((a, b) => a - b)
+    const ratio = Math.min(...found.map((one) => one.ratio))
+    if (ratio < MATCH_RATIO || places.at(-1) - places[0] > AGREE_SECONDS * rate) continue
+    if (!best || ratio > best.ratio) best = { ratio, delay: places[1] }
+  }
+  return best && best.delay
+}
+
+/**
+ * `context` is the running AudioContext; all times are in its `currentTime`. `onLevel(peaks)` hears the peak of each
+ * channel about 30 times a second while an input is open. `onProblem(text, ended)` tells the user about problems; when
+ * `ended` is true, the recording is over and `stop()` returns what there is. Methods that fail throw an Error to show.
+ */
+export function createRecorder({ context, onLevel, onProblem }) {
+  const rate = context.sampleRate
+  let worklet = null
+  // Identifies the last call of `open` or `close`; an older one that is still waiting for the user gives up.
+  let request = null
+  let input = null
+  let take = null
+  let takes = 0
+  let measuring = false
+  let monitoring = false
+
+  context.addEventListener('statechange', () => {
+    if (context.state !== 'running') interrupt('Recording stopped because the browser or the system paused the sound.')
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || !recording() || measuring) return
+    onProblem('Recording goes on in the background, but some browsers pause it there. Keep this page in view.', false)
+  })
+
+  function frameOf(time) {
+    if (!Number.isFinite(time)) throw TypeError(`Not a time: ${time}`)
+    return Math.round(time * rate)
+  }
+
+  const recording = () => !!take && !take.over
+
+  function loadWorklet() {
+    worklet ??= context.audioWorklet.addModule(new URL('./recorder-worklet.js', import.meta.url)).catch((error) => {
+      worklet = null
+      throw Error(NOT_LOADED, { cause: error })
+    })
+    return worklet
+  }
+
+  async function open(deviceId, use) {
+    if (take) throw Error('Stop recording before you change the input.')
+    close()
+    const mine = (request = {})
+    if (!navigator.mediaDevices || !context.audioWorklet) throw Error(NOT_SECURE)
+    await loadWorklet()
+    let stream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(deviceId && { deviceId: { exact: deviceId } }),
+          // Mono is mixed from both sides here, because browsers differ in how they do it.
+          channelCount: { ideal: Math.max(2, Number(use) || 0) },
+          sampleRate: { ideal: rate },
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          voiceIsolation: false,
+        },
+      })
+      if (request === mine) input = connect(stream, use)
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop())
+      throw Error(explain(error), { cause: error })
+    }
+    if (request !== mine) {
+      stream.getTracks().forEach((track) => track.stop())
+      throw Error('Another input was chosen, or the input was closed.')
+    }
+    const { label } = input.track
+    const { echoCancellation, noiseSuppression, autoGainControl } = input.track.getSettings()
+    if (echoCancellation || noiseSuppression || autoGainControl) {
+      onProblem('The browser still changes the sound of this input, so recordings may sound thin or uneven.', false)
+    }
+    return { label, channels: input.channels }
+  }
+
+  function connect(stream, use) {
+    const [track] = stream.getAudioTracks()
+    const { channelCount } = track.getSettings()
+    if (use > channelCount) throw Error(`it has no channel ${use}, only ${channelCount}.`)
+    const channels = use === 'stereo' && channelCount !== 1 ? 2 : 1
+    const source = context.createMediaStreamSource(stream)
+    const node = new AudioWorkletNode(context, 'bloodline-recorder', {
+      channelCount: channels,
+      channelCountMode: 'explicit',
+      outputChannelCount: [1],
+      processorOptions: { channels },
+    })
+    const monitor = new GainNode(context, { gain: monitoring ? 1 : 0 })
+    const splitter = use >= 1 ? new ChannelSplitterNode(context, { numberOfOutputs: use }) : null
+    if (splitter) source.connect(splitter)
+    for (const target of [node, monitor]) {
+      if (splitter) splitter.connect(target, use - 1)
+      else source.connect(target)
+      target.connect(context.destination)
+    }
+    const nodes = [source, node, monitor, ...(splitter ? [splitter] : [])]
+    const opened = { track, node, monitor, nodes, channels }
+    node.port.onmessage = ({ data }) => receive(opened, data)
+    node.onprocessorerror = () => lose(opened, 'Recording stopped because of an unexpected error.')
+    track.onended = () =>
+      lose(opened, 'The input stopped: it was unplugged, or permission to use it was withdrawn.')
+    track.onmute = () => {
+      if (recording()) onProblem(MUTED, false)
+    }
+    return opened
+  }
+
+  /** The input is gone for good. */
+  function lose(from, text) {
+    if (from !== input) return
+    if (recording() && !measuring) interrupt(text)
+    else onProblem(text, false)
+    close()
+  }
+
+  function close() {
+    request = null
+    if (!input) return
+    const { track, node, nodes } = input
+    input = null
+    track.stop()
+    if (recording()) cut()
+    node.port.postMessage({ type: 'close' })
+    for (const part of nodes) part.disconnect()
+    onLevel(new Float32Array(0))
+  }
+
+  function receive(from, message) {
+    if (message.type === 'level') {
+      if (from === input) onLevel(message.peaks)
+      return
+    }
+    if (message.id !== take?.id || take.over) return
+    take.quiet = 0
+    if (message.type === 'begin') {
+      take.audio.begin(message.at)
+    } else if (message.type === 'audio') {
+      // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
+      const clock = performance.now() - (Date.now() - message.clock)
+      for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
+    } else {
+      finish(take, true)
+    }
+  }
+
+  function reportLoss({ at, frames, silent }) {
+    if (measuring) return
+    const place = at < rate / 10 ? 'at the start of the recording' : `${seconds(at / rate)} into the recording`
+    if (frames === Infinity) {
+      onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
+      return
+    }
+    take.losses++
+    take.lost += frames
+    // The first and any longer one at once, the total when the recording is stopped.
+    if (frames <= take.longest) return
+    take.longest = frames
+    const length = `about ${seconds(frames / rate)}`
+    onProblem(
+      silent
+        ? `The input went completely silent for ${length} ${place}. If that was not you, the computer was too busy.`
+        : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`,
+      false,
+    )
+  }
+
+  function begin(from) {
+    take = {
+      id: ++takes,
+      audio: new Take(from, input.channels, rate),
+      port: input.node.port,
+      to: Infinity,
+      interrupted: false,
+      over: false,
+      losses: 0,
+      lost: 0,
+      longest: 0,
+      quiet: 0,
+      timer: 0,
+      result: null,
+    }
+    const mine = take
+    mine.ended = new Promise((resolve) => (mine.resolve = resolve))
+    mine.port.postMessage({ type: 'start', id: mine.id, at: from })
+  }
+
+  /** Ends the recording at a frame, or sooner if that was asked before. */
+  function end(frame) {
+    const mine = take
+    mine.to = Math.min(mine.to, frame)
+    expectEnd(mine)
+    // At frame 0, it hands over what it has without waiting for more.
+    mine.port.postMessage({ type: 'stop', id: mine.id, at: mine.interrupted ? 0 : mine.to })
+  }
+
+  /** Goes on without the audio thread if it does not answer, for example because the sound is paused. */
+  function expectEnd(mine) {
+    clearTimeout(mine.timer)
+    const wait = Math.max(0, mine.to / rate - context.currentTime) * 1000
+    mine.timer = setTimeout(() => {
+      // Audio time can stand still for seconds, for example while Firefox opens an input.
+      if (frameOf(context.currentTime) >= mine.to) mine.quiet++
+      if (mine.quiet < QUIET_CHECKS) expectEnd(mine)
+      else finish(mine, false)
+    }, wait + QUIET_MS)
+  }
+
+  /** Ends the recording with what the audio thread has now. */
+  function cut() {
+    take.interrupted = true
+    end(frameOf(context.currentTime))
+  }
+
+  function interrupt(text) {
+    // Nothing is lost if it was just about to end anyway.
+    if (!recording() || take.interrupted || take.to <= frameOf(context.currentTime)) return
+    cut()
+    if (!measuring) onProblem(`${text} What was recorded until then is kept.`, true)
+  }
+
+  function finish(mine, answered) {
+    if (mine.over) return
+    mine.over = true
+    clearTimeout(mine.timer)
+    // Only an ordinary end is filled up to the time asked for.
+    const whole = answered && !mine.interrupted
+    const missing = mine.to - mine.audio.next
+    if (!answered && !mine.interrupted && !measuring && missing > 0) {
+      const part = mine.audio.begun ? `The last ${seconds(missing / rate)} of the recording` : 'The recording'
+      onProblem(`${part} did not arrive.`, false)
+    }
+    for (const lost of mine.audio.end(whole ? mine.to : Math.min(mine.to, mine.audio.next))) reportLoss(lost)
+    mine.resolve()
+  }
+
+  async function collect(mine) {
+    await mine.ended
+    try {
+      const channels = await mine.audio.join()
+      if (mine.losses > 1) {
+        const total = seconds(mine.lost / rate)
+        onProblem(`This recording has ${mine.losses} gaps, about ${total} in all.`, false)
+      }
+      take = null
+      return { rate, channels, startTime: mine.audio.from / rate }
+    } catch (error) {
+      mine.result = null
+      throw error
+    }
+  }
+
+  function requireReady() {
+    if (!input) throw Error('Choose an input before you record.')
+    if (measuring) throw Error('Wait until the delay is measured.')
+    if (take) throw Error('Stop the last recording first.')
+    if (context.state !== 'running') throw Error('The browser has paused the sound. Click the page, then try again.')
+  }
+
+  function setMonitor(on) {
+    input?.monitor.gain.setTargetAtTime(on ? 1 : 0, context.currentTime, 0.01)
+  }
+
+  async function playTest() {
+    const sound = testSound(rate)
+    const buffer = new AudioBuffer({ length: sound.length, sampleRate: rate })
+    buffer.copyToChannel(sound, 0)
+    const from = frameOf(context.currentTime + 0.2)
+    const source = new AudioBufferSourceNode(context, { buffer })
+    source.connect(context.destination)
+    source.start(from / rate)
+    begin(from)
+    const mine = take
+    end(from + sound.length + Math.ceil(MAX_DELAY_SECONDS * rate))
+    const { channels } = await collect(mine)
+    source.disconnect()
+    if (mine.interrupted || mine.audio.from !== from) return null
+    return findDelay(channels, rate)
+  }
+
+  return {
+    /** The inputs as `{ id, label }`. Browsers hide the names until an input has been opened once. */
+    async inputs() {
+      if (!navigator.mediaDevices) throw Error(NOT_SECURE)
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      return devices
+        .filter(({ kind }) => kind === 'audioinput')
+        .map(({ deviceId, label }, i) => ({ id: deviceId, label: label || `Input ${i + 1}` }))
+    },
+
+    /**
+     * Opens an input by id, or the system's default for an empty one, asking for permission if needed. `use` is 'mono',
+     * 'stereo' or the number of one channel, counted from 1. Resolves to `{ label, channels }`: a mono input gives one
+     * channel even for 'stereo'.
+     */
+    open: (deviceId = '', use = 'mono') => open(deviceId, use),
+
+    /** Lets go of the input. A recording in progress ends, and `stop` still returns it. */
+    close,
+
+    /** Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. */
+    start(at = context.currentTime) {
+      requireReady()
+      begin(frameOf(at))
+      if (input.track.muted) onProblem(MUTED, false)
+    },
+
+    /**
+     * Ends the recording exactly at `at`, which may be in the future; a second call can end it sooner. Resolves to
+     * `{ rate, channels, startTime }`, with empty channels if it was stopped before it began.
+     */
+    async stop(at = context.currentTime) {
+      if (!take || measuring) throw Error('Nothing is being recorded.')
+      if (recording() && !take.interrupted) end(frameOf(at))
+      take.result ??= collect(take)
+      return take.result
+    },
+
+    /** Whether sound is being recorded or waiting for its start time. */
+    recording,
+
+    /** Plays the input through the speakers. Off at first: a microphone near speakers howls. */
+    monitor(on) {
+      monitoring = on
+      if (!measuring) setMonitor(on)
+    },
+
+    /**
+     * The browser's own estimate of the delay in seconds, from playing a sound to having it recorded. `input` is null
+     * when the browser does not say, and `total` is then too small.
+     */
+    latency() {
+      const output = (context.baseLatency || 0) + (context.outputLatency || 0)
+      const from = input?.track.getSettings().latency ?? null
+      return { total: output + (from ?? 0), output, input: from }
+    },
+
+    /**
+     * Measures that delay with a quiet test sound of about two seconds, through a cable or the air. Resolves to
+     * seconds, or throws if the sound was not clearly heard. Move recordings earlier by this much. Through the air, it
+     * includes about 3 ms for each metre between speaker and microphone.
+     */
+    async measureLatency() {
+      requireReady()
+      measuring = true
+      setMonitor(false)
+      try {
+        const frames = await playTest()
+        if (frames === null) throw Error(NOT_HEARD)
+        return frames / rate
+      } finally {
+        measuring = false
+        setMonitor(monitoring)
+      }
+    },
+  }
+}

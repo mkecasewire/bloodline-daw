@@ -633,6 +633,65 @@ priv fn range_fixture() -> Session {
     s
 }
 
+test "joining restores outer fades and keeps the earlier clip's id and name" {
+    let s = fixture()
+    let id = s.add_clip(2, 1, 1.0) ?? 0
+    assert s.rename_clip(id, "  Take 1 ")
+    assert !s.rename_clip(id, "   ")
+    s.set_fade_in(id, 0.2)
+    s.set_fade_out(id, 0.5)
+    let before = s.p.clone()
+    let right = s.split(id, 3.0) ?? 0
+    let split = s.p.clone()
+    assert s.join_clips(right, id) == .Some(id)
+    assert s.project().clips == before.clips
+    assert s.project().clips[0].name == "Take 1"
+    assert s.undo() && s.project() == split
+}
+
+test "joining needs a continuous source on one track with matching gain and no inner fades" {
+    for kind in 0..8u64 {
+        let s = fixture()
+        let a = s.add_clip(1, 1, 0.0) ?? 0
+        let b = s.split(a, 4.0) ?? 0
+        let other = if kind == 0 { a } else { b }
+        match kind {
+            1 => { s.move_clips([b], 0.0, 1) }
+            2 => { s.move_clips([b], 1.0, 0) }
+            3 => { s.set_clip_gain(b, 0.5) }
+            4 => { s.set_fade_out(a, 0.1) }
+            5 => { s.set_fade_in(b, 0.1) }
+            6 => { s.trim_start(b, 5.0); s.move_clips([b], -1.0, 0) }
+            7 => { s.p.clips[1].sample = add_sample(mut s, 64_000) }
+            _ => ()
+        }
+        let rev = s.revision()
+        assert s.join_clips(a, other).is_none()
+        assert s.revision() == rev
+    }
+}
+
+test "paste ignores deleted samples and keeps distances after the source tracks are removed" {
+    let s = fixture()
+    let other = add_sample(mut s, 64000)
+    let a = s.add_clip(1, 1, 0.0) ?? 0
+    let b = s.add_clip(2, other, 2.0) ?? 0
+    let c = s.add_clip(3, 1, 5.0) ?? 0
+    let .Some(copy) = move s.copy_selection([c, b, a]) else { assert false; return }
+    s.reset([1])
+    assert s.set_bpm(60.0)
+    let (made, end) = s.paste(copy, .None, 10.0)
+    assert made.len() == 2 && end == 23.0
+    assert s.project().tracks.len() == 3
+    assert layout(s, s.project().tracks[1].id).is_empty()
+    assert layout(s, s.project().tracks[2].id) == "${made[1]}:15.0-23.0@0.0"
+    assert s.undo() && s.project().tracks.is_empty()
+    let rev = s.revision()
+    assert s.paste(copy, .None, MAX_BEATS).0.is_empty()
+    assert s.revision() == rev
+    assert s.project().tracks.is_empty()
+}
+
 priv fn read_words(s: Session, posted: f64) -> Vec<f64> {
     let words: Vec<f64> = []
     let size = s.plan(posted, mut words)
