@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { needsConversion, planSender } from './audio.js'
 import { Engine } from './engine.js'
 import { savedSampleIds } from './store.js'
-import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull, warp } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 const RATE = 48000
@@ -37,6 +37,26 @@ test('a plan tells which samples it uses and where it ends', () => {
   assert.deepEqual(planSamples(words), [7, 3])
   assert.equal(planSeconds(words), 3.5)
   assert.deepEqual([planSamples(plan()), planSeconds(plan())], [[], 0])
+})
+
+/** `plan` with device rows of `[id, owner, role, kind]`, their settings and their samples. */
+function withDevices(words, rows, settings, samples = []) {
+  const at = 20 + 6 * words[8]
+  const each = rows.map((row, i) => [...row, settings[i].length, samples[i]?.length ?? 0])
+  const all = [...words.slice(0, at), ...each.flat(), ...settings.flat(), ...samples.flat(), ...words.slice(at)]
+  all[9] = rows.length
+  all[10] = settings.flat().length
+  all[11] = samples.flat().length
+  return Float64Array.from(all)
+}
+
+test('devices and sends do not hide the clips, and the samples of devices count', () => {
+  const words = withDevices(plan(clip(7, 2, 1.5)), [[5, 0, 1, 102], [6, 0, 0, 3]], [[1, 2, 3], [4]], [[9, 0], []])
+  assert.deepEqual(planSamples(words), [9, 7])
+  assert.equal(planSeconds(words), 3.5)
+  const sends = Float64Array.from([...words.slice(0, 44), 8, 0, 0, 1, ...words.slice(44)])
+  sends[12] = 1
+  assert.deepEqual([planSamples(sends), planSeconds(sends)], [[9, 7], 3.5])
 })
 
 test('effects are drained in order with their arguments', () => {
@@ -117,6 +137,34 @@ test('an export is the clips alone, from 0 to the end of the last one', async ()
   assert.equal(wrong, -1)
 })
 
+test('an export holds the echoes after the last clip, cuts the silence and equals playback', async () => {
+  const load = () => {
+    const engine = new Engine(module, RATE)
+    engine.begin(1, 1, 4800)
+    engine.write(1, 0, [new Float32Array(4800).fill(0.5)])
+    return engine
+  }
+  // One echo after half a second and none after it: time, feedback, low cut, high cut, ping-pong, mix.
+  const words = withDevices(plan(clip(1, 0, 0.1)), [[5, 0, 0, 3]], [[0.5, 0, 20, 20000, 0, 50]])
+  const mix = await renderMix(load(), words, RATE)
+  assert.equal(mix.frames, RATE * 0.6)
+  assert.equal(mix.blocks.reduce((sum, [left]) => sum + left.length, 0), mix.frames)
+  const heard = mix.blocks.flatMap(([left]) => [...left])
+  assert.ok(Math.abs(heard.at(-1) - 0.25) < 1e-6)
+
+  words[3] = words[4] = 0
+  const live = load()
+  assert.equal(live.plan(words), 0)
+  live.x.bl_play(live.handle, 0)
+  for (let at = 0; at < mix.frames; at += 128) {
+    live.render(128)
+    assert.deepEqual([...live.left], heard.slice(at, at + 128))
+  }
+  // Silence at the end is kept up to the end of the last clip.
+  const quiet = withDevices(plan(clip(1, 0, 0.1), clip(2, 0, 1)), [[5, 0, 0, 3]], [[0.5, 0, 20, 20000, 0, 50]])
+  assert.equal((await renderMix(load(), quiet, RATE)).frames, RATE)
+})
+
 test('a mix is scaled only when it would clip', async () => {
   for (const [level, peak, highest] of [
     [2, 2, 1],
@@ -146,6 +194,17 @@ test('a demo loop is stereo and audible', () => {
   assert.deepEqual([left.length, right.length], [205714, 205714])
   assert.ok(left.some((value) => Math.abs(value) > 0.05))
   assert.throws(() => demoLoop(x, 9, 112, RATE), /no demo loop/)
+})
+
+test('audio is stretched and transposed to its map', () => {
+  const x = instantiate(module)
+  const tone = Float32Array.from({ length: RATE }, (_, i) => Math.sin((i * 2 * Math.PI * 440) / RATE) / 2)
+  const [left, right] = warp(x, { map: [0, 0, 1, 0.8], semitones: 0 }, { rate: RATE, channels: [tone] })
+  assert.deepEqual([left.length, right.length], [38400, 38400])
+  let crossings = 0
+  for (let i = 9600; i < 28800; i++) if (left[i] < 0 && left[i + 1] >= 0) crossings++
+  assert(Math.abs(crossings - 440 * 0.4) <= 1)
+  assert.throws(() => warp(x, { map: [0, 0, 1, 90], semitones: 0 }, { rate: RATE, channels: [tone] }), /beyond/)
 })
 
 test('a whole plan paces the next read, keeping only the newest edit', () => {
