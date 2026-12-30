@@ -100,9 +100,14 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
+        .Device { id } => .Device { id }
+        .Setting { id, index, strip } => .Setting { id, index, strip }
+        .Curve => m.grab_band(t.x, t.y)
     }
     if t.clicks == 2 {
         if grab is .Head { id } { m.start_edit(.Track { id }); return }
+        if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
+        if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }
         if grab is .File { sample } { m.add_file(sample); return }
         if grab is .Knob { knob } { m.set_knob(knob, reset_value(knob)); return }
@@ -128,7 +133,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
             m.track = .Some(id)
             m.on_track = true
         }
-        .Knob { .. } => drag_to(mut m, t)
+        .Knob { .. } | .Setting { .. } => drag_to(mut m, t)
+        .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
     }
 }
@@ -149,7 +155,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.at = t
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. }) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Setting { .. }) {
         m.drag = .Some(move d)
         return
     }
@@ -238,6 +244,9 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             })
         }
+        .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
+        .Band { id, band } => m.drag_band(id, band, d, t)
+        .Device { .. } => m.drag_device(t.y)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => { let _ = m.song.set_bpm(d.bpm + std.f64.round((d.y - t.y) / 2.0)) }
@@ -389,6 +398,7 @@ priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     if d.moved {
+        if d.grab is .Device { id } { m.drop_device(id) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -415,6 +425,9 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
         .Fold { id } => m.fold(id, t.alt)
+        // An open panel follows the track that is clicked.
+        .Head { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
+        .Device { id } => m.pick_device(id)
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -444,6 +457,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     m.song.cancel()
     m.picked = d.picked
     m.heights = d.heights
+    if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
     if d.grab is .Lane | .Body { .. } { m.range = .None }
     m.prune()
     m.clamp_view()
