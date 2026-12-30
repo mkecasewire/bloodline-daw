@@ -294,10 +294,12 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     // These tracks have effects on notes, which count in beats.
     let turned = [changes_notes(t.effects) for t in p.tracks]
     let fixed = [throws_once(t) for t in p.tracks]
+    let last_clip = [0.0f64 for _ in p.tracks]
     for i in clips {
         let c: view Clip = p.clips[i]
         let .Some(k) = list_index(lists, c.sample) else { continue }
         let .Some(t) = track_index(p, c.track) else { continue }
+        last_clip[t] = std.f64.max(last_clip[t], ends[i])
         let xs: view Vec<notes.Note> = lists[k].notes
         let (from, to) = window(xs, c)
         let words = odds_of(p, c.id, xs[from..to])
@@ -324,7 +326,7 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     }
     for t in 0..rows.len() {
         if !turned[t] { continue }
-        let end = 0.0
+        let end = if holds_notes(p.tracks[t]) { last_clip[t] } else { 0.0 }
         for r in rows[t] { end = std.f64.max(end, r[1]) }
         rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)]
     }
