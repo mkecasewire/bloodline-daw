@@ -329,6 +329,11 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }
     }
+    if kind == catalog.SPACE {
+        if index.to_u64() == catalog.SPACE_INTERVAL { return catalog.SPACE_INTERVALS[value.to_u64()].clone() }
+        if index.to_u64() == catalog.SPACE_SHAPE { return catalog.SPACE_SHAPES[value.to_u64()].clone() }
+        if index.to_u64() == catalog.SPACE_START_IN { return catalog.SPACE_STARTS[value.to_u64()].clone() }
+    }
     if catalog.pressure_setting(kind) == .Some(index) {
         let names = ["Vibrato", if kind == catalog.FM { "Brightness" } else { "Filter" }, "Level", "Nothing"]
         return names[value.to_u64()].clone()

@@ -31,6 +31,17 @@ const songs = [
   } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // Effect 24 with its shimmer. Lanes move the decay and the size, freeze the space and make its tail swell.
+  { name: 'Space', live: true, project: { next_id: 100 }, tracks: [{
+    clips: [{ dur: 0.2 }, { start: 1, dur: 0.3 }],
+    effects: [{ id: 50, kind: 24, on: true, params: [2, 150, 5, 60, 1, 0, 0, 80, 40, 60, 20, 100, 30, 85, 60, 0, 40, 0] }],
+    lanes: [
+      { target: 50, param: 0, points: [{ beat: 0, value: 2 }, { beat: 1, value: 0.5 }] },
+      { target: 50, param: 1, points: [{ beat: 0, value: 150 }, { beat: 0.3, value: 60 }] },
+      { target: 50, param: 5, points: [{ beat: 0.4, value: 0 }, { beat: 0.4, value: 1 }, { beat: 0.7, value: 1 }, { beat: 0.7, value: 0 }] },
+      { target: 50, param: 6, points: [{ beat: 0.9, value: 0 }, { beat: 0.9, value: 2 }] },
+    ],
+  }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
