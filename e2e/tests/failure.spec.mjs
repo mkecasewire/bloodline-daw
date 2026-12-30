@@ -83,14 +83,10 @@ test('a missing sample is reported and the rest plays', async ({ page }) => {
   expect(result).toEqual([expect.stringMatching(/missing from storage/)])
 })
 
-test('an engine that cannot be loaded is reported, and the next click tries again', async ({ page, context }) => {
-  const other = await context.newPage()
-  await other.route('**/engine.wasm', (route) => route.fulfill({ status: 503 }), { times: 1 })
-  await visit(other)
-  await other.getByRole('button').click()
-  await other.evaluate(() => bl.until(() => bl.reports.length))
-  expect(await other.evaluate(() => bl.reports)).toEqual(
-    expect.arrayContaining([expect.stringMatching(/could not be loaded \(HTTP 503\)/)]),
-  )
-  await click(other)
+test('an engine that cannot be loaded is reported, and the next click tries again', async ({ page }) => {
+  await page.route('**/engine.wasm', (route) => route.fulfill({ status: 503 }), { times: 1 })
+  await visit(page)
+  await page.getByRole('button').click()
+  await page.evaluate(() => bl.until(() => bl.reports.some((text) => text.includes('could not be loaded (HTTP 503)'))))
+  await click(page)
 })
