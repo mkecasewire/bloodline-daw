@@ -845,6 +845,10 @@ Chrome offers two channels at most, and Firefox what the system gives it. When a
 take does not start and the app says so. Eight channels for ten minutes are 922 MB, held once by the recorder and once by
 the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
 
+Request `271` opens the microphone check for the armed track named by its argument, or shows how to arm one for 0.
+It uses the same input and test sweeps as delay measurement. The ten seconds stay in memory for one playback and
+never go to recovery storage. The dialog uses `app_run` for changes to the recording setup and the track.
+
 ### Recording the song itself
 
 An armed track can record Main, a group, a return or another track instead of an input. The engine hands that sound out

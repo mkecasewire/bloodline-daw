@@ -42,6 +42,7 @@ export const PANELS = [
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
   panel('tuner', 'Tuner'),
+  panel('microphone check', 'Check microphone'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),

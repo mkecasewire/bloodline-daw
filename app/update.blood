@@ -511,6 +511,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ScrollReport { by } => m.scroll_report(by)
         .Imported { msg: asked } => m.on_imported(asked)
+        .Mic { action } => m.mic_action(action)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Video => m.ask(SHOW_VIDEO, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)

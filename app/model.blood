@@ -346,6 +346,7 @@ pub enum Msg {
     /// Moves the report of an import by lines.
     ScrollReport { by: i64 }
     Tuner
+    Mic { action: MicAction }
     Video
     DrumSteps
     Arm { id: u32 }
