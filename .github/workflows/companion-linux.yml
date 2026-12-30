@@ -73,6 +73,7 @@ jobs:
 
           const exe = 'out/companion/BloodlineCompanion'
           const app = spawn(exe, ['--log'], { stdio: ['ignore', 'pipe', 'ignore'] })
+          try {
           let codes = []
           app.stdout.on('data', (text) => codes.push(...String(text).matchAll(/code (\d{6})/g)))
           const pause = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -124,8 +125,14 @@ jobs:
           await companion.close(hang.plugin)
           await never
 
-          // Verify fd isolation across open helpers (2 pipe fds, 0 socket fds).
-          const helperPids = execSync(`pgrep -P ${app.pid}`, { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean)
+          // Wait for the closed hung helper to be killed after its 3 s grace timeout.
+          const helperCount = () => {
+            try { return execSync(`pgrep -P ${app.pid}`, { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean) } catch { return [] }
+          }
+          await until(() => helperCount().length === 1, 6_000)
+
+          // Verify fd isolation across open helper (2 pipe fds, 0 socket fds).
+          const helperPids = helperCount()
           assert.ok(helperPids.length >= 1, 'expected open helper process')
           for (const pid of helperPids) {
             const fds = readdirSync(`/proc/${pid}/fd`).map((fd) => {
@@ -154,7 +161,7 @@ jobs:
           await companion.setState(hung.plugin, new TextEncoder().encode('hang'))
           companion.process(hung.plugin, { left: noise.subarray(0, 512), right: noise.subarray(0, 512), at: 0, bpm: 120, beatsPerBar: 4 }).catch(() => {})
           await pause(100)
-          const liveHelpers = execSync(`pgrep -P ${app.pid}`, { encoding: 'utf8' }).trim().split(/\s+/).filter(Boolean)
+          const liveHelpers = helperCount()
           assert.equal(liveHelpers.length, 2, `expected 2 open helpers, got ${liveHelpers.length}`)
           process.kill(app.pid, 'SIGKILL')
           await pause(500)
@@ -164,4 +171,7 @@ jobs:
             assert.equal(alive, false, `orphan helper ${pid} left after kill -9`)
           }
           console.log('ok  core checks, fd isolation, bundle stamp, and kill -9 orphan safety passed')
+          } finally {
+            try { process.kill(app.pid, 'SIGKILL') } catch {}
+          }
           EOF

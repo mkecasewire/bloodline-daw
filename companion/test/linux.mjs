@@ -23,7 +23,7 @@ export const press = async () => {
   throw new Error('The Linux companion window is not implemented yet (PR #374)')
 }
 export const quit = (exe) =>
-  new Promise((resolve) => spawn('pkill', ['-KILL', '-x', exe.split('/').pop()], { stdio: 'ignore' }).on('exit', resolve))
+  new Promise((resolve) => spawn('pkill', ['-KILL', '-x', exe.split('/').pop().slice(0, 15)], { stdio: 'ignore' }).on('exit', resolve))
 /** Opens an address as the page does (PR #374). */
 export async function visit () {
   throw new Error('The Linux protocol handler is not implemented yet (PR #374)')
