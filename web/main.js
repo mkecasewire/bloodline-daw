@@ -10,9 +10,8 @@ import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createRecorder, startTake } from './recorder.js'
 import { openSettings } from './settings.js'
-import { openStore } from './store.js'
-import { openTuner } from './tuner-panel.js'
 import { openStore, savedSampleIds } from './store.js'
+import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = {
@@ -41,10 +40,10 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
-  tuner: 90,
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
+  tuner: 90,
   scanPlugins: 47,
   chooseInput: 85,
   countIn: 86,
@@ -113,8 +112,6 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
-const audio = createAudio({ store, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
-const settings = openSettings()
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 const settings = openSettings()
