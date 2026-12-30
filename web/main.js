@@ -400,12 +400,12 @@ async function startCheck() {
     if (runningCheck !== check) return
     const { exports, handle } = ui
     const accepted = lend(exports, [bytes], (p, n) => exports.app_mix_check(handle, progress, p, n))
+    if (!accepted && progress >= 0) return fail(Error('The mix report could not be displayed.'))
     if (progress === 1 || progress < 0) stopCheck()
-    if (!accepted) show('The mix report could not be displayed.')
     ui.wake()
   }
   function fail(error) {
-    update(-1, new TextEncoder().encode(error.message || 'The mix check failed.'))
+    update(-1, new TextEncoder().encode(error.message?.slice(0, 512) || 'The mix check failed.'))
   }
   try {
     const [plan, wasm] = await Promise.all([finishedPlan(), loadEngine()])

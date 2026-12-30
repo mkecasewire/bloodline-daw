@@ -29,7 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
-| `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
+| `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, REAPER files, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
@@ -378,6 +378,20 @@ changes, the host loads the project into a second, hidden surface.
 otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
 project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
 samples and loads them again. Autosave waits meanwhile.
+
+## Check the mix
+
+Project → Check the mix requests an offline check (effect 130). The host takes a whole plan, waits for plugin
+renders as it does on export, and starts `web/advice-worker.js`. The worker uses a separate engine to render the
+arrangement, then each audible track with clips or notes. The mix includes buses and main effects. Tracks include
+their own devices, pan and fader, before buses. Each pass stops at the last clip or note. The worker requests
+recordings as it reaches them, releases them after their last use and feeds at most 4096 frames at a time to
+`advice.wasm`. Only compact measurements and findings survive a pass. The mix loudness target is −16 LUFS.
+
+`app_mix_check` receives progress below 1, UTF-8 JSON findings at 1 or an error at −1. Stop (131) terminates
+the worker and discards pending replies. Closing the panel leaves the check running. The report lives in the
+view with the song revision it represents, so edits mark it out of date. Visiting a finding uses its time in
+seconds and stable track id. Ignore only removes a row from this report.
 
 ## Clip tools
 
