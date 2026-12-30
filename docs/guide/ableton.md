@@ -20,9 +20,11 @@ project first, so that one folder is enough.
 | Warped clips | Follow the tempo, also when you change it later |
 | Clips that are not warped | Keep their speed |
 | Looped clips | One clip for each time round |
-| Note clips | Note clips, played by a Synth |
-| Notes of a Simpler with one recording | Audio clips with that recording |
-| Automation of volume, pan and sends | The same, with straight lines instead of curves |
+| Note clips | Note clips |
+| Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| Automation of volume, pan, sends and those devices | The same, with straight lines instead of curves |
 
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
@@ -31,6 +33,6 @@ different. After the import, clips with dashes under their name are still being 
 ## What stays behind
 
 - The Session View.
-- Instruments, effects and plugins, and their automation.
+- Plugins, and devices that have no counterpart here. The list after the import names them.
 - Envelopes inside clips, and changes of tempo during the song.
 - Notes and clips that are switched off.

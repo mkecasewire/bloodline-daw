@@ -153,20 +153,6 @@ priv fn note_track(device: str) -> str {
     "<MidiTrack Id=\"2\"><Name>${v("UserName", "Hats")}</Name><DeviceChain>${mixer("1", "true", "")}<MainSequencer><ClipTimeable><ArrangerAutomation><Events>$c</Events></ArrangerAutomation></ClipTimeable></MainSequencer><DeviceChain><Devices>$device</Devices></DeviceChain></DeviceChain></MidiTrack>"
 }
 
-test "notes of a Simpler with one recording become clips" {
-    let part = "<MultiSamplePart>${v("RootKey", "60")}${v("Volume", "1")}${v("SampleStart", "441")}${v("SampleEnd", "44100")}${sample("hat.wav", "44100")}</MultiSamplePart>"
-    let sound = "<VolumeAndPan><Volume>${v("Manual", "6.0206")}</Volume><VolumeVelScale>${v("Manual", "0.5")}</VolumeVelScale><Envelope><ReleaseTime>${v("Manual", "50")}</ReleaseTime></Envelope></VolumeAndPan>"
-    let s = set_of(note_track("<OriginalSimpler><Player><MultiSampleMap><SampleParts>$part</SampleParts></MultiSampleMap></Player>$sound</OriginalSimpler>"))
-    // The note at 9 lies outside the clip.
-    let clips = s.tracks[0].clips
-    assert clips.len() == 2 && s.sources.len() == 2
-    assert clips[0].start == 4.5 && near(clips[0].offset, 0.01) && near(clips[0].dur, 0.175) && near(clips[0].fade_out, 0.05)
-    assert (clips[0].gain - 2.0).abs() < 0.0001
-    // An octave up is twice as fast; no velocity is half as loud here.
-    assert clips[1].start == 5.0 && s.sources[1].semitones == 12.0 && near(clips[1].offset, 0.005) && (clips[1].gain - 1.0).abs() < 0.0001
-    assert s.tracks[0].note_clips.len() == 1
-}
-
 // An envelope of two points for the target with this id.
 priv fn moves(id: str) -> str {
     let events = "<FloatEvent Time=\"0\" Value=\"1\" /><FloatEvent Time=\"4\" Value=\"0\" />"
@@ -179,7 +165,7 @@ test "what cannot come across is listed" {
     let track = audio_track("<AudioClip />", moves("1")).replace("<MainSequencer>", "<DeviceChain><Devices>$plugin</Devices></DeviceChain><MainSequencer>$slot")
     let xml = live("$track${note_track("<DrumGroupDevice />")}", moves("8"), "<Locators><Locators><Locator /></Locators></Locators>")
     let s = read(std.bytes.of_str(xml))?
-    for text in ["The tempo changes", "1 marker ", "Automation of 1 other setting on 1 track,", "1 clip in the Session", "1 clip whose"] {
+    for text in ["The tempo changes", "1 marker ", "1 clip in the Session", "1 clip whose"] {
         assert says(s, text)
     }
     assert s.tracks.len() == 2 && s.tracks[1].clips.is_empty() && s.tracks[1].note_clips[0].notes.len() == 3

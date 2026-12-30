@@ -109,28 +109,6 @@ pub fn Reader.moves(mut r: Reader, track: u32, setting: u32, low: f64, high: f64
     []
 }
 
-// Counts the envelopes with more than their starting value that no `Strip` holds. The song's tempo and time signature are
-// told apart elsewhere.
-pub fn Reader.lost_moves(mut r: Reader, track: u32, mixer: u32) {
-    let known: Vec<str> = []
-    for name in ["Volume", "Pan", "Tempo", "TimeSignature"] { known.push(r.doc.attr(r.doc.find(mixer, "$name/AutomationTarget"), "Id")) }
-    for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
-        if known.len() == 36 { break }
-        known.push(r.doc.attr(r.doc.find(s, "Send/AutomationTarget"), "Id"))
-    }
-    let lost: u64 = 0
-    for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
-        let events = r.doc.find(e, "Automation/Events")
-        if events == 0 || r.doc.first(events) == 0 || r.doc.next(r.doc.first(events)) == 0 { continue }
-        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
-        if id.is_empty() || !known.view_of().any({ k => k == id }) { lost += 1 }
-    }
-    if lost > 0 {
-        r.automated += 1
-        r.moves_lost += lost
-    }
-}
-
 // What the envelopes of a track's clips can control, as far as it has a name here.
 pub fn Reader.targets(r: Reader, track: u32) -> Vec<Target> {
     let found: Vec<Target> = []

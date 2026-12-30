@@ -16,7 +16,7 @@ priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
 // Lines of each part of the report.
-priv const SHOWN_LINES: u64 = 8
+priv const SHOWN_LINES: u64 = 10
 
 /// Reads a set and opens the window that asks for its audio.
 pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
@@ -27,6 +27,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
         m.notice = "$name was not imported: $reason."
         return false
     } }
+    add_live_recordings(mut set)
     let found = [false for _ in set.files]
     m.live = .Some(LiveImport { name: name.clone(), set, found })
     m.menu = .LiveSet
@@ -121,7 +122,7 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
         v.stack("live", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
             let clips: u64 = 0
-            for t in x.set.tracks { clips += if t.clips.is_empty() { t.note_clips.len() } else { t.clips.len() } }
+            for t in x.set.tracks { clips += t.clips.len() + t.note_clips.len() }
             write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {

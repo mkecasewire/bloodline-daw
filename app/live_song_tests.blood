@@ -53,7 +53,8 @@ test "nested groups, returns and sends of a Live set" {
     assert !t.view_of().any({ x => x.gain != 0.5 || x.pan != 0.25 || x.colour != 1 })
     assert t[0].sends.is_empty() && t[2].sends.is_empty() && t[1].sends[0].to == t[4].id && t[3].sends[0].gain == 0.25
     assert says(report.came, "2 tracks, 2 groups, 1 return,") && says(report.came, "2 sends")
-    assert says(report.left_out, "Reverb, on 2 tracks: Keys, Vox.") && says(report.left_out, "1 send from one return") && !says(report.left_out, "Delay")
+    assert t[2].effects.len() == 1 && t[3].effects.len() == 2 && t[3].effects[0].on && !t[3].effects[1].on
+    assert says(report.changed, "Keys, Vox: Reverb") && says(report.left_out, "1 send from one return")
 }
 
 test "looped note clips are written out and share their notes" {
@@ -65,7 +66,7 @@ test "looped note clips are written out and share their notes" {
     assert [(c.start, c.offset, c.dur) for c in p.clips] == [(8.0, 1.0, 3.0), (11.0, 0.0, 4.0), (15.0, 0.0, 3.0)]
     assert p.clips[0].sample == p.clips[2].sample && p.tracks[0].instrument is .Some(d) && d.kind == catalog.SYNTH
     assert [n.start for n in s.placed_notes(p.clips[0])] == [10.0] && [n.start for n in s.placed_notes(p.clips[1])] == [11.0, 14.0]
-    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "now a Synth: Keys.") && says(report.changed, "1 note that Live plays only sometimes")
+    assert says(report.came, "3 note clips with 2 notes") && says(report.changed, "Keys: The instrument is replaced by our Synth") && says(report.changed, "1 note that Live plays only sometimes")
     assert says(report.left_out, "1 note that is switched off") && says(report.left_out, "1 note clip that is switched off")
 }
 
@@ -78,7 +79,7 @@ test "automation of a Live set becomes lanes, with its jumps" {
     assert t[0].lanes.len() == 2 && t[1].lanes.len() == 1 && t[0].pan == -1.0
     assert [(p.beat, p.value) for p in t[0].lanes[0].points] == [(0.0, 1.0), (4.0, 1.0), (4.0, 0.5), (8.0, 0.0)]
     assert t[0].lanes[1].target == t[0].sends[0].id && t[0].lanes[1].points[0].value == 0.0
-    assert says(report.came, "3 lanes on 2 tracks") && report.left_out.is_empty() && report.changed.is_empty()
+    assert says(report.came, "3 lanes of automation") && report.left_out.is_empty() && report.changed.is_empty()
 }
 
 test "a Live set over each limit still fits in a project" {
@@ -111,4 +112,27 @@ test "odd places of note clips never stop the program" {
         let (s, _) = imported(set_from(live_strip("MidiTrack", 3, -1, "Keys", [], "", riff(start, end, loop_end, event("0", "")), "")))?
         assert s.project().tracks.len() == 1
     }
+}
+
+test "instruments, effects and their automation land on their tracks" {
+    let sound = "<SampleRef><FileRef>${val("Path", "D:/hat.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
+    let simpler = "<OriginalSimpler><Player><MultiSampleMap><SampleParts><MultiSamplePart>${val("RootKey", "60")}${val("SampleStart", "0")}${val("SampleEnd", "8000")}$sound</MultiSamplePart></SampleParts></MultiSampleMap></Player></OriginalSimpler>"
+    let delay = "<Delay><Feedback>${val("Manual", "0.5")}<AutomationTarget Id=\"70\" /></Feedback></Delay>"
+    let plugin = "<PluginDevice><PluginDesc><Vst3PluginInfo>${val("Name", "Pro-Q 3")}</Vst3PluginInfo></PluginDesc></PluginDevice>"
+    let moving = curve("70", [("0", "0.1"), ("4", "0.6")])
+    let set = set_from("${live_strip("MidiTrack", 3, -1, "Hats", [], moving, riff("0", "8", "4", event("0", "")), "$simpler$delay$plugin")}${live_strip("ReturnTrack", 5, -1, "Echo", [], "", "", delay)}")
+    add_live_recordings(mut set)
+    // Its recording is asked for once, and its notes stay notes.
+    assert set.files.len() == 1 && set.sources.len() == 1
+    let s = session.Session.new()
+    let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
+    let (song, report) = live_song("Song", set, [id])
+    assert s.arrange(move song)
+    let t = s.project().tracks.clone()
+    assert s.project().clips.len() == 3 && t[0].effects.len() == 1 && t[1].effects.len() == 1 && t[1].lanes.is_empty()
+    let .Some(d) = t[0].instrument.clone() else { assert false; return }
+    assert d.kind == catalog.SAMPLER && d.samples[0] == id && d.id != t[0].effects[0].id
+    assert t[0].lanes.len() == 1 && t[0].lanes[0].target == t[0].effects[0].id && t[0].lanes[0].points.len() == 2
+    assert says(report.left_out, "The plugin Pro-Q 3, on Hats.")
 }

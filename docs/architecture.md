@@ -710,10 +710,24 @@ opened or the page closes. For comparing, it turns down the louder one and plays
    `start_over` forgets the old song, and the app shows what came in, what changed and what was left out.
 
 Groups, returns, sends, notes, and the automation of volume, pan and sends come in. Each group keeps its own level, so use
-`Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. A track
-of notes gets a Synth. If its instrument is a Simpler or Sampler with one recording, its notes become audio clips instead,
-which sound as in Live. Fade lengths are read as beats, a Simpler's velocity and a send's level as linear, and automation as
-straight lines; these are guesses, because the format is not documented.
+`Strip.gain` and not `Track.gain`. A looped clip becomes one clip for each time round; those of notes share one list. Fade
+lengths are read as beats, a send's level as linear, and automation as straight lines; these are guesses, because the format
+is not documented. `Builder.devices` places what `live_devices` makes of a strip, as below.
+
+### Instruments and effects of a set
+
+`app/live_devices.blood` turns one `ableton.Strip` into devices of ours and changes no project. `add_live_recordings` first
+adds the recordings of the instruments to the files and sources of the set. `live_devices` then answers the instrument, the
+effects in order, lanes in units of `catalog`, sidechains, the plugins it met with their place, and two lists of sentences:
+what changed and what was left out. All devices have the id 0; the caller numbers them. `LiveDevices.key` gives the key that a
+note plays now, because pads of a drum rack outside our sixteen keys move to free ones.
+
+- The reader keeps every setting of Live's own devices by its name in the file, with the range written beside it and its
+  automation. The range tells the unit: a level whose range goes below 0 is in decibels, any other is a plain factor. A
+  setting without a value in the set keeps our default, and the report says so.
+- A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
+- An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
+- A line of automation that our units bend, such as a factor in decibels, is cut into eight.
 
 ## Plugins on tracks
 

@@ -41,8 +41,19 @@ pub struct File { pub path: str, pub size: u64, pub seconds: f64 }
 @derive(Eq, std.Json)
 pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
 
-/// A track with its clips. `colour` is Live's palette index. A track of notes has `clips` only if its instrument plays a
-/// single recording; they are then its notes.
+/// The number among `sources` of a file played as it is, which is added with its file if it is new. `.None` when there
+/// is no room.
+pub fn Set.recording(mut s: Set, file: File) -> Option<u64> {
+    let n = s.files.find_index({ f => f.path == file.path }) ?? s.files.len()
+    let plain = Source { file: n, map: [], semitones: 0.0 }
+    if s.sources.find_index({ x => x == plain }) is .Some(i) { return .Some(i) }
+    if s.sources.len() >= MAX_SOURCES { return .None }
+    if n == s.files.len() { s.files.push(file.clone()) }
+    s.sources.push(move plain)
+    .Some(s.sources.len() - 1)
+}
+
+/// A track with its clips. `colour` is Live's palette index.
 pub struct Track {
     pub name: str
     pub colour: u32
@@ -80,14 +91,11 @@ struct Reader {
     broken: u64 = 0
     too_many: u64 = 0
     session: u64 = 0
-    // Tracks with automation that no `Strip` holds, and its envelopes.
-    automated: u64 = 0
-    moves_lost: u64 = 0
+    // Tracks that automation switches on and off.
+    switched: u64 = 0
     curved: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
-    // Notes that start together with another on a track whose notes are clips.
-    hidden: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
     beats_warp: u64 = 0
     tones_warp: u64 = 0
@@ -99,6 +107,8 @@ struct Reader {
     points_read: u64 = 0
     zones_read: u64 = 0
     devices_read: u64 = 0
+    // The envelopes of the track being read, by the id of the setting that they control.
+    curves: Map<str, u32> = Map.new<str, u32>()
 }
 
 // A group's own state together with that of the groups around it.
@@ -230,10 +240,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
             clips: [], strip: r.strip(node, inside)
         }
         r.contents(mut track, node)
-        if notes {
-            let events = r.doc.find(node, "DeviceChain/MainSequencer/ClipTimeable/ArrangerAutomation/Events")
-            r.note_track(mut track, node, events)
-        } else {
+        if !notes {
             for c in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/Sample/ArrangerAutomation/Events"), "AudioClip") {
                 r.audio_clip(mut track, c)
             }
@@ -259,9 +266,8 @@ pub fn Reader.report(mut r: Reader) {
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
     if r.curved > 0 { r.change("${count(r.curved, "curve")} in the automation: now straight lines.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
-    if r.moves_lost > 0 { r.leave("Automation of ${count(r.moves_lost, "other setting")} on ${count(r.automated, "track")}, such as those of devices.") }
+    if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
-    if r.hidden > 0 { r.leave("${count(r.hidden, "note")} that ${if r.hidden == 1 { "starts" } else { "start" }} together with another on a track that plays a single recording.") }
     if r.session > 0 { r.leave("${count(r.session, "clip")} in the Session View. Only the arrangement is imported.") }
     if r.broken > 0 { r.leave("${count(r.broken, "clip")} whose audio or timing could not be read.") }
     if r.too_many > 0 { r.leave("${count(r.too_many, "clip")}, because the project is full.") }
