@@ -122,7 +122,7 @@ priv fn alone(p: Project, t: Track, move clips: Vec<Clip>, move effects: Vec<Dev
     made.clips = clips
     made.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in t.lanes if l.target != 0]
+        instrument: t.instrument.clone(), effects, lanes: [l.clone() for l in track_heard_lanes(t) if l.target != 0]
     }]
     prune_lanes(mut made)
     made
@@ -145,16 +145,22 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         // Whatever sounds after the tail of the part would only make the render longer.
         let until = std.f64.min(end + seconds_to_beats(KEY_TAIL_S, s.p.bpm), MAX_BEATS)
         made.clips.append_move(pieces(keys, ids, 0.0, until))
-        // A group at level 0 keeps them out of the render.
-        made.tracks.push(Track { gain: 0.0, ..plain_track(FIRST_RENDER, GROUP, []) })
-        for x in keys.tracks { made.tracks.push(Track { group: if x.group == 0 { FIRST_RENDER } else { x.group }, ..x.clone() }) }
+        add_unheard(mut made, FIRST_RENDER, keys.tracks)
     }
     write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
 }
 
+// Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.
+priv fn add_unheard(mut made: Project, id: u32, tracks: Vec<Track>) {
+    made.tracks.push(Track { gain: 0.0, ..plain_track(id, GROUP, []) })
+    for x in tracks {
+        made.tracks.push(Track { group: if x.group == 0 { id } else { x.group }, ..x.clone() })
+    }
+}
+
 // Automation of volume, pan and sends is not among them. It stays live.
 priv fn device_lanes(t: Track) -> Vec<Lane> {
-    [l.clone() for l in t.lanes if l.target != 0 && !t.sends.view_of().any({ x => x.id == l.target })]
+    [l.clone() for l in track_heard_lanes(t) if l.target != 0 && !t.sends.view_of().any({ x => x.id == l.target })]
 }
 
 // Whether a track holds the same clips, cells, devices and automation of devices in two projects.
@@ -309,25 +315,35 @@ priv fn thaw_changed(mut p: Project, before: Project) {
 pub fn Session.followed(s: Session, track: u32) -> Vec<u32> { followed(s.p, track) }
 
 priv fn followed(p: Project, track: u32) -> Vec<u32> {
-    let found: Vec<u32> = [track]
+    // The level of the track itself, which may move with others, is not in its render.
+    if track_index(p, track) is .Some(i) { trail_of(p, track, device_keys(track_devices(p.tracks[i]))) } else { [] }
+}
+
+// The tracks that the devices in use follow.
+priv fn device_keys(chain: Vec<Device>) -> Vec<u32> {
+    let keys = [d.key for d in chain if d.on && d.key != 0]
+    for d in chain { if d.on { add_followed(mut keys, d.motions) } }
+    keys
+}
+
+// These tracks and all whose sound or key gets there, without `own`.
+priv fn trail_of(p: Project, own: u32, keys: Vec<u32>) -> Vec<u32> {
+    let found: Vec<u32> = []
+    let more = keys.clone()
     let next: u64 = 0
-    while next < found.len() {
-        let .Some(i) = track_index(p, found[next]) else { break }
-        let keys = [d.key for d in p.tracks[i].effects if d.on && d.key != 0]
-        for d in track_devices(p.tracks[i]) { if d.on { add_followed(mut keys, d.motions) } }
-        if next > 0 {
-            // The level of what is followed may move with others. That of the track itself is not in its render.
-            add_followed(mut keys, p.tracks[i].motions)
-            for x in p.tracks[i].sends { add_followed(mut keys, x.motions) }
-        }
+    while next < more.len() {
+        let key = more[next]
         next += 1
-        for key in keys {
-            if has(found, key) { continue }
-            found.push(key)
-            for id in sources(p, key) { if !has(found, id) { found.push(id) } }
-        }
+        if key == own || has(found, key) { continue }
+        found.push(key)
+        for id in sources(p, key) { more.push(id) }
+        let .Some(i) = track_index(p, key) else { continue }
+        let t: view Track = p.tracks[i]
+        more.append_move(device_keys(track_devices(t)))
+        // The level of what is followed may move with others.
+        add_followed(mut more, t.motions)
+        for x in t.sends { add_followed(mut more, x.motions) }
     }
-    found.drop_front(1)
     found
 }
 
@@ -339,14 +355,21 @@ priv fn whole_delay(p: Project, id: u32) -> f64 {
     sum
 }
 
+// How much later a track is heard than another one. To a microsecond, so that equal sums are equal, and never minus zero.
+priv fn later_than(p: Project, id: u32, other: u32) -> f64 {
+    std.f64.round((whole_delay(p, id) - whole_delay(p, other)) * 1000000.0) / 1000000.0 + 0.0
+}
+
 // The tracks that a track follows, as they sound in the keys and in the order of the song. The level of a track counts only on
 // its way into a group or return among them.
-priv fn key_song(p: Project, track: u32) -> Project {
+priv fn key_song(p: Project, track: u32) -> Project { song_of(p, track, followed(p, track)) }
+
+// The same for some tracks that `track` follows.
+priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
     let made = empty_project()
     made.bpm = p.bpm.clone()
     made.beats_per_bar = p.beats_per_bar.clone()
     made.tuning = p.tuning.clone()
-    let ids = followed(p, track)
     if ids.is_empty() { return made }
     let song = p.clone()
     for t in mut song.tracks { t.solo = false }
@@ -354,13 +377,13 @@ priv fn key_song(p: Project, track: u32) -> Project {
     for i in 0..song.tracks.len() {
         let t = song.tracks[i].clone()
         if !has(ids, t.id) { continue }
+        t.lanes = track_heard_lanes(t)
+        t.macros = []
         t.effects.retain { d => d.on }
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }
         // As much later or earlier than the track itself as in the song, with the groups around both.
-        let ahead = if has(ids, t.group) { whole_delay(p, t.group) } else { whole_delay(p, track) }
-        // To a microsecond, so that equal sums are equal, and never minus zero.
-        t.delay = std.f64.round((whole_delay(p, t.id) - ahead) * 1000000.0) / 1000000.0 + 0.0
+        t.delay = later_than(p, t.id, if has(ids, t.group) { t.group } else { track })
         if !has(ids, t.group) { t.group = 0 }
         let level = t.group != 0 || !t.sends.is_empty()
         t.mute = !audible[i] && (level || t.kind != TRACK)
@@ -394,7 +417,8 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.colour = 0
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
-        for d in mut x.effects { d.key = renamed(rows, d.key) }
+        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None }
+        if x.instrument is .Some(d) { x.instrument = .Some(Device { original: .None, ..d.clone() }) }
         rename_followed(mut x, rows)
         renew_parts(mut song, mut x)
         tracks.push(move x)
@@ -405,7 +429,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.video = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
-    for unused in [",\"delay\":0.0", ",\"before\":false", ",\"throws\":0"] { text = std.text.replace(text, unused, "") }
+    for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }
     // JavaScript keeps numbers up to here exactly.
     std.num.max(std.hash.xxh64(std.bytes.of_str(text), 0) % 9_007_199_254_740_992, 1)
 }

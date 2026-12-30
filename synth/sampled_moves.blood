@@ -1,0 +1,146 @@
+/// What moves a voice of a sampled instrument beyond its level and loop: LFOs, controllers and the envelope of its pitch,
+/// and the filters that need more than one stage. Worked out once per tick.
+namespace synth
+
+/// The state of those movements in a voice.
+struct ZoneMotion {
+    lift: Contour = Contour {}
+    /// Of each LFO, in cycles.
+    phase: [f64; 3] = [0.0; 3]
+    /// Cents that the key and its loudness add to the cutoff.
+    tilt: f64 = 0.0
+    /// Factors for both sides, and how they change in each frame.
+    side: [f64; 2] = [1.0; 2]
+    step: [f64; 2] = [0.0; 2]
+}
+
+/// Where the movements are now.
+@derive(Copy)
+struct Moved { cents: f64 = 0.0, cutoff: f64 = 0.0, db: f64 = 0.0, factor: f64 = 1.0, pan: f64 = 0.0 }
+
+/// An envelope at its first moment, without the tick that an attack of no time would take.
+priv fn opened(e: multisample.Envelope, rate: f64) -> Contour {
+    if e.delay > 0.0 { return Contour { wait: e.delay * rate } }
+    if e.attack > 0.0 { return Contour { phase: .Attack } }
+    Contour { phase: .Hold, level: 1.0, wait: e.hold * rate }
+}
+
+priv fn wave_of(shape: multisample.Shape, phase: f64) -> f64 {
+    match shape {
+        .Sine => std.f64.sin(std.f64.TAU * phase)
+        // It starts at the middle and rises.
+        .Triangle => if phase < 0.25 { 4.0 * phase } else if phase < 0.75 { 2.0 - 4.0 * phase } else { 4.0 * phase - 4.0 }
+        .Square => if phase < 0.5 { 1.0 } else { -1.0 }
+        .Rise => 2.0 * phase - 1.0
+        .Fall => 1.0 - 2.0 * phase
+    }
+}
+
+/// Moves the LFOs of a voice on by one tick and adds everything up. `age` is in seconds.
+fn ZoneMotion.follow(mut m: ZoneMotion, z: multisample.Zone, controls: [f64; 9], age: f64, tick: f64) -> Moved {
+    let out = Moved { cents: z.pitch_depth * m.lift.level, cutoff: m.tilt }
+    let depths = [[0.0f64; 4]; 3]
+    let count = std.num.min(z.lfos.len(), 3)
+    for i in 0..count { depths[i] = [z.lfos[i].pitch, z.lfos[i].cutoff, z.lfos[i].volume, z.lfos[i].rate] }
+    for r in z.routes {
+        let x = controls[std.num.min(r.source, 8).to_u64()] * r.amount
+        let k = std.num.min(r.lfo, 2).to_u64()
+        match r.target {
+            .Pitch => { out.cents += x }
+            .Volume => { out.db += x }
+            .Amplitude => { out.factor *= x }
+            .Pan => { out.pan += x }
+            .Cutoff => { out.cutoff += x }
+            .LfoPitch => { depths[k][0] += x }
+            .LfoCutoff => { depths[k][1] += x }
+            .LfoVolume => { depths[k][2] += x }
+            .LfoRate => { depths[k][3] += x }
+            .Attack | .Decay | .Release => {}
+        }
+    }
+    for g in z.gates { out.factor *= g.level(controls[std.num.min(g.source, 8).to_u64()]) }
+    for i in 0..count {
+        let since = age - z.lfos[i].delay
+        if since < 0.0 { continue }
+        let d = depths[i]
+        if d[0] != 0.0 || d[1] != 0.0 || d[2] != 0.0 {
+            let x = wave_of(z.lfos[i].shape, m.phase[i]) * if z.lfos[i].fade > since { since / z.lfos[i].fade } else { 1.0 }
+            out.cents += x * d[0]
+            out.cutoff += x * d[1]
+            out.db += x * d[2]
+        }
+        m.phase[i] = std.f64.fract(m.phase[i] + std.f64.clamp(d[3], 0.0, 1000.0) * tick)
+    }
+    out
+}
+
+/// Has the level and the place between the sides move to what was worked out, over one tick or at once.
+fn ZoneMotion.steer(mut m: ZoneMotion, to: Moved, at_once: bool) {
+    // Up to 48 dB louder, as a file may be itself.
+    let gain = if to.db == 0.0 { to.factor } else { to.factor * std.f64.pow(10.0, std.f64.clamp(to.db, -200.0, 48.0) / 20.0) }
+    gain = std.f64.clamp(gain, 0.0, 1000.0)
+    let want = [gain * std.f64.clamp(1.0 - to.pan, 0.0, 1.0), gain * std.f64.clamp(1.0 + to.pan, 0.0, 1.0)]
+    for i in 0..2u64 {
+        m.side[i] = if at_once { want[i] } else { m.side[i] + m.step[i] * TICK.to_f64() }
+        m.step[i] = if at_once { 0.0 } else { (want[i] - m.side[i]) / TICK.to_f64() }
+    }
+}
+
+/// The seconds that controllers add to one of the times of the level's envelope.
+priv fn time_of(z: multisample.Zone, target: multisample.Target, controls: [f64; 9], seconds: f64) -> f64 {
+    let out = seconds
+    for r in z.routes { if r.target == target { out += controls[std.num.min(r.source, 8).to_u64()] * r.amount } }
+    std.f64.clamp(out, 0.0, 1000.0)
+}
+
+/// Any of the filters, as up to three stages in a row.
+struct Stages {
+    a: [[f32; 3]; 3] = [[0.0; 3]; 3]
+    k: [f32; 3] = [0.0; 3]
+    left: [[f32; 2]; 3] = [[0.0; 2]; 3]
+    right: [[f32; 2]; 3] = [[0.0; 2]; 3]
+}
+
+priv fn stage_count(kind: multisample.FilterKind) -> u64 {
+    match kind { .Low4 | .High4 => 2, .Low6 | .High6 => 3, _ => 1 }
+}
+
+/// `g` is the tangent of the cutoff, and `peak` makes the damping of the last stage smaller.
+fn Stages.tune(mut s: Stages, kind: multisample.FilterKind, g: f64, peak: f64) {
+    if kind is .Low1 | .High1 { s.a[0] = [(g / (1.0 + g)).to_f32(), 0.0, 0.0]; return }
+    // Together the stages are a Butterworth filter.
+    let damping: [f64; 3] = match stage_count(kind) { 1 => [1.4142135623730951, 0.0, 0.0], 2 => [1.8477590650225735, 0.7653668647301796, 0.0], _ => [1.9318516525781366, 1.4142135623730951, 0.5176380902050415] }
+    let count = stage_count(kind)
+    for i in 0..count {
+        let k = if i + 1 == count { damping[i] * peak } else { damping[i] }
+        let a = 1.0 / (1.0 + g * (g + k))
+        s.a[i] = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
+        s.k[i] = k.to_f32()
+    }
+}
+
+@inline
+priv fn colour(kind: multisample.FilterKind, a: [[f32; 3]; 3], k: [f32; 3], mut z: [[f32; 2]; 3], x: f32) -> f32 {
+    if kind is .Low1 | .High1 {
+        let v = (x - z[0][0]) * a[0][0]
+        let low = v + z[0][0]
+        z[0][0] = low + v
+        return if kind == .Low1 { low } else { x - low }
+    }
+    let y = x
+    for i in 0..stage_count(kind) {
+        let v3 = y - z[i][1]
+        let v1 = a[i][0] * z[i][0] + a[i][1] * v3
+        let v2 = z[i][1] + a[i][1] * z[i][0] + a[i][2] * v3
+        z[i][0] = 2.0 * v1 - z[i][0]
+        z[i][1] = 2.0 * v2 - z[i][1]
+        y = match kind {
+            .High2 | .High4 | .High6 => y - k[i] * v1 - v2
+            // As loud at its middle as what goes in.
+            .Band2 => k[i] * v1
+            .Notch2 => y - k[i] * v1
+            _ => v2
+        }
+    }
+    y
+}

@@ -2,6 +2,7 @@
 // with many channels apart.
 import { encode } from './encode.js'
 import { Engine } from './engine.js'
+import { flacTags, wavTags } from './file-tags.js'
 import { alloc, breathe, chunks, lend, mixPlan, planLanesEnd, planSamples, planSeconds, pull } from './wasm.js'
 
 const BLOCK = 4096
@@ -184,8 +185,9 @@ export async function renderMix(engine, plan, rate, options = {}) {
   }
 
   if (ringOut && !foldTail) {
-    // Automation stands still once the song stops, so it plays on while there is some left for what still rings.
-    const played = Math.max(frames, Math.min(maxFrames, Math.round(Math.min(planLanesEnd(plan), planSeconds(plan) + LANES_TAIL_S) * rate) - startFrame))
+    // Automation stands still once the song stops, so it plays on while there is some left for what still rings. A part
+    // of the song stops where the next one begins.
+    const played = endSec < songEnd ? frames : Math.max(frames, Math.min(maxFrames, Math.round(Math.min(planLanesEnd(plan), planSeconds(plan) + LANES_TAIL_S) * rate) - startFrame))
     for (let left = played; left > 0; left -= BLOCK) await add(Math.min(BLOCK, left))
     engine.x.bl_stop(engine.handle)
     while ((engine.x.bl_ringing(engine.handle) || length < frames) && length < maxFrames) await add(Math.min(BLOCK, maxFrames - length))
@@ -789,32 +791,80 @@ export function saveExportPrefs(json, storage = globalThis.localStorage) {
   }
 }
 
+/** The rate a format is written at if `wanted` is asked for. */
+function rateOf(format, wanted) {
+  if (format === 'opus') return 48000
+  if (format === 'aac') return wanted === 44100 ? 44100 : 48000
+  return wanted
+}
+
+/** Frames `from` to `to` of a mix, without a copy. Its peak stays that of the whole, so that all pieces are as loud. */
+function pieceOf({ blocks, peak }, from, to) {
+  const found = []
+  let start = 0
+  for (const [left, right] of blocks) {
+    const a = Math.max(0, from - start)
+    const b = Math.min(left.length, to - start)
+    if (a < b) found.push([left.subarray(a, b), right.subarray(a, b)])
+    start += left.length
+  }
+  return { blocks: found, frames: to - from, peak }
+}
+
+/** The details of one file: those of the song, and for a part its name, its place in the row and its own tempo. */
+export function tagsOf(settings, picture, piece, track, tracks) {
+  const song = settings.title?.trim() || (settings.name === 'Untitled' ? '' : settings.name)
+  return {
+    title: piece ? (song ? `${song} - ${piece.name}` : piece.name) : song,
+    artist: settings.artist, album: settings.album || (piece && song), year: settings.year, key: settings.key,
+    bpm: piece ? piece.bpm : settings.bpm, picture, ...(piece && { track, tracks }),
+  }
+}
+
 /**
  * Full export pipeline: instantiates `engine.wasm`, loads samples, renders the requested range (with optional loop
  * tail fold-back), resamples if needed, measures final peak and LUFS, and encodes WAV, FLAC, Opus or AAC.
+ *
+ * `settings.also` names more formats, made from the same mix. For the range `parts` every one of `settings.parts`,
+ * { name, start_s, end_s, bpm }, becomes a file of its own: cut from the mix of the whole song where they meet, or with
+ * `settings.rings` played on its own until its effects have died away.
+ *
+ * Resolves to the `files`, each { format, mime, rate, frames, parts, bytes }, with `part` and `track` for a part of the
+ * song. With `deferCompressed` a format that only the page can encode comes as { deferred, mix, bitrate, tags } instead.
  */
-export async function exportMix({
+export async function exportFiles({
   module,
   plan,
   samples,
   projectRate,
   settings = {},
+  picture,
   onProgress = () => {},
   signal,
   deferCompressed = false,
 }) {
   signal?.throwIfAborted()
-  const format = settings.format ?? 'wav'
+  const formats = [...new Set([settings.format ?? 'wav', ...(settings.also ?? [])])]
   const bits = settings.bits ?? 24
   const bitrate = settings.bitrate ?? 128000
   const range = settings.range ?? 'song'
   const normalize = !!settings.normalize
   const targetDb = Number.isFinite(settings.target_db) ? settings.target_db : -1
   const foldTail = range === 'loop' && !!settings.fold_tail
-  const startSec = range === 'song' ? 0 : (settings.start_s ?? (range === 'loop' ? plan[5] : 0))
-  const endSec = range === 'song' ? planSeconds(plan) : (settings.end_s ?? (range === 'loop' ? plan[6] : planSeconds(plan)))
+  const songEnd = planSeconds(plan)
+  const pieces = range === 'parts' ? (settings.parts ?? []).filter((piece) => piece.start_s < Math.min(piece.end_s, songEnd)) : [null]
+  if (!pieces.length) throw Error('The song has no named part to export')
+  const whole = range === 'song' || range === 'parts'
+  const startSec = whole ? 0 : (settings.start_s ?? (range === 'loop' ? plan[5] : 0))
+  const endSec = whole ? songEnd : (settings.end_s ?? (range === 'loop' ? plan[6] : songEnd))
   const requestedRate = settings.rate >= 8000 && settings.rate <= 192000 ? Math.round(settings.rate) : projectRate
-  const targetRate = format === 'opus' ? 48000 : format === 'aac' ? (requestedRate === 44100 ? 44100 : 48000) : requestedRate
+  // What is played: the range at once, or every part by itself. The last part ends as the song does.
+  const rings = range === 'parts' && !!settings.rings
+  const spans = rings
+    ? pieces.map(({ start_s, end_s }, i) => [start_s, i === pieces.length - 1 ? songEnd : Math.min(end_s, songEnd)])
+    : [[startSec, endSec]]
+  const seconds = spans.reduce((sum, [from, to]) => sum + to - from, 0)
+  const tags = pieces.map((piece, i) => tagsOf(settings, picture, piece, i + 1, pieces.length))
 
   const engine = new Engine(module, projectRate)
   try {
@@ -839,109 +889,117 @@ export async function exportMix({
     }
 
     onProgress(0.05, 'Rendering…')
-    const maxFrames = format === 'wav' ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES)) / (2 * (bits / 8))) : MAX_EXPORT_FRAMES
-    const baseTargetFrames = Math.max(1, Math.round((endSec - startSec) * targetRate))
-    if (baseTargetFrames > maxFrames) throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
-    const rendered = await renderMix(engine, plan, projectRate, {
-      startSec,
-      endSec,
-      ringOut: range === 'song',
-      foldTail,
-      maxFrames: Math.max(maxFrames, Math.ceil((maxFrames * projectRate) / targetRate) + 1),
-      onProgress: (p) => onProgress(0.05 + p * 0.45, 'Rendering…'),
-      signal,
-    })
-
-    const targetFrames = range === 'song' ? Math.max(1, Math.round((rendered.frames * targetRate) / projectRate)) : baseTargetFrames
-    let prepared = rendered
-    if (projectRate !== targetRate || (foldTail && rendered.frames !== targetFrames)) {
-      onProgress(0.5, 'Resampling…')
-      prepared = await resampleMix(rendered, projectRate, targetRate, {
-        periodic: foldTail,
-        targetFrames,
-        onProgress: (p) => onProgress(0.5 + p * 0.15, 'Resampling…'),
+    let maxSeconds = Infinity
+    for (const format of formats) {
+      const rate = rateOf(format, requestedRate)
+      const most = format === 'wav'
+        ? Math.floor((MAX_WAV_BYTES - (bits === 32 ? HEADER_FLOAT_BYTES : HEADER_PCM_BYTES) - wavTags(tags[0]).length) / (2 * (bits / 8)))
+        : MAX_EXPORT_FRAMES
+      if (spans.some(([from, to]) => Math.max(1, Math.round((to - from) * rate)) > most)) {
+        throw Error(format === 'wav' ? 'The arrangement is too long for a WAV file' : 'The arrangement is too long to export')
+      }
+      maxSeconds = Math.min(maxSeconds, most / rate)
+    }
+    const rendered = []
+    let played = 0
+    for (const [from, to] of spans) {
+      rendered.push(await renderMix(engine, plan, projectRate, {
+        startSec: from,
+        endSec: to,
+        ringOut: whole,
+        foldTail,
+        maxFrames: Math.ceil(maxSeconds * projectRate) + 1,
+        onProgress: (p) => onProgress(0.05 + ((played + p * (to - from)) / seconds) * 0.45, 'Rendering…'),
         signal,
-      })
+      }))
+      played += to - from
     }
 
-    const gain = exportGain(prepared.peak, { format, bits, normalize, targetDb })
-    const measured = measureAudio(prepared, targetRate, gain)
-    const clippedDb = !normalize && !(format === 'wav' && bits === 32) && prepared.peak > 1 ? 20 * Math.log10(prepared.peak) : 0
-
-    if (format === 'wav') {
-      onProgress(0.65, 'Encoding WAV…')
-      const parts = await encodeWav(prepared, targetRate, {
-        bits,
-        normalize,
-        targetDb,
-        wasm: engine.x,
-        onProgress: (p) => onProgress(0.65 + p * 0.35, 'Encoding WAV…'),
-        signal,
-      })
-      const bytes = parts.reduce((sum, part) => sum + part.byteLength, 0)
-      onProgress(1, 'Done')
-      return { parts, mime: 'audio/wav', format, rate: targetRate, frames: prepared.frames, bytes, ...measured, clippedDb, missing }
+    // The files at one rate. Formats that share it share the audio.
+    const rates = [...new Set(formats.map((format) => rateOf(format, requestedRate)))]
+    const mixes = new Map()
+    for (const [r, rate] of rates.entries()) {
+      const made = []
+      for (const [i, mix] of rendered.entries()) {
+        const targetFrames = Math.max(1, Math.round(whole ? (mix.frames * rate) / projectRate : (endSec - startSec) * rate))
+        if (projectRate === rate && !(foldTail && mix.frames !== targetFrames)) {
+          made.push(mix)
+          continue
+        }
+        const report = (p) => onProgress(0.5 + ((r + (i + p) / rendered.length) / rates.length) * 0.15, 'Resampling…')
+        report(0)
+        made.push(await resampleMix(mix, projectRate, rate, { periodic: foldTail, targetFrames, onProgress: report, signal }))
+      }
+      // One gain for all, or the parts of a song would not be as loud as in it.
+      const peak = made.reduce((high, mix) => Math.max(high, mix.peak), 0)
+      mixes.set(rate, { peak, made: made.map((mix) => ({ ...mix, peak })) })
     }
 
-    if (format === 'flac') {
-      onProgress(0.65, 'Encoding FLAC…')
-      const parts = await encodeFlac(engine.x, prepared, targetRate, {
-        bits,
-        normalize,
-        targetDb,
-        onProgress: (p) => onProgress(0.65 + p * 0.35, 'Encoding FLAC…'),
-        signal,
-      })
-      const bytes = parts.reduce((sum, part) => sum + part.byteLength, 0)
-      onProgress(1, 'Done')
-      return { parts, mime: 'audio/flac', format, rate: targetRate, frames: prepared.frames, bytes, ...measured, clippedDb, missing }
-    }
+    const mainRate = rateOf(formats[0], requestedRate)
+    const main = mixes.get(mainRate)
+    const loudest = Math.max(...[...mixes.values()].map(({ peak }) => peak))
+    const clips = formats.some((format) => format !== 'wav' || bits !== 32)
+    const all = { blocks: main.made.flatMap(({ blocks }) => blocks), frames: main.made.reduce((sum, { frames }) => sum + frames, 0), peak: main.peak }
+    const measured = measureAudio(all, mainRate, exportGain(main.peak, { format: formats[0], bits, normalize, targetDb }))
+    const clippedDb = !normalize && clips && loudest > 1 ? 20 * Math.log10(loudest) : 0
 
-    if (format === 'opus' || format === 'aac') {
-      const scaled = normalize ? scaleMix(prepared, gain) : prepared
-      if (deferCompressed && typeof AudioEncoder === 'undefined') {
-        return {
-          deferred: true,
-          mix: scaled,
-          format,
-          bitrate,
-          rate: targetRate,
-          frames: prepared.frames,
-          title: settings.name || 'Bloodline mix',
-          ...measured,
-          clippedDb,
-          missing,
+    const files = []
+    const count = formats.length * pieces.length
+    for (const format of formats) {
+      const rate = rateOf(format, requestedRate)
+      const { made, peak } = mixes.get(rate)
+      for (const [i, piece] of pieces.entries()) {
+        let mix = made[rings ? i : 0]
+        if (piece && !rings) {
+          // Each ends on the very frame where the next begins.
+          const to = i === pieces.length - 1 ? mix.frames : Math.min(mix.frames, toFrame(pieces[i + 1].start_s, rate))
+          mix = pieceOf(mix, Math.min(to, toFrame(piece.start_s, rate)), to)
+          if (!mix.frames) continue
+        }
+        const label = { wav: 'Encoding WAV…', flac: 'Encoding FLAC…', opus: 'Encoding Opus…', aac: 'Encoding AAC…' }[format]
+        const report = (p) => onProgress(0.65 + (Math.min(count, files.length + p) / count) * 0.35, label)
+        report(0)
+        const file = { format, rate, frames: mix.frames, ...(piece && { part: piece.name, track: i + 1 }) }
+        const options = { normalize, targetDb, onProgress: report, signal }
+        if (format === 'wav') {
+          const parts = await encodeWav(mix, rate, { ...options, bits, wasm: engine.x })
+          const extra = wavTags(tags[i])
+          if (extra.length) {
+            const head = new DataView(parts[0].buffer)
+            head.setUint32(4, head.getUint32(4, true) + extra.length, true)
+            parts.push(extra)
+          }
+          files.push({ ...file, mime: 'audio/wav', parts })
+        } else if (format === 'flac') {
+          const parts = await encodeFlac(engine.x, mix, rate, { ...options, bits: Math.min(24, bits) })
+          parts[0][4] &= 0x7f // no longer the last block of metadata
+          parts.splice(1, 0, flacTags(tags[i]))
+          files.push({ ...file, mime: 'audio/flac', parts })
+        } else if (format === 'opus' || format === 'aac') {
+          const scaled = normalize ? scaleMix(mix, exportGain(peak, { format, normalize, targetDb })) : mix
+          if (deferCompressed && typeof AudioEncoder === 'undefined') {
+            files.push({ ...file, deferred: true, mix: scaled, bitrate, tags: tags[i] })
+            continue
+          }
+          const blob = await encode(scaled, rate, { format, bitrate, tags: tags[i] }, report, signal)
+          files.push({ ...file, mime: blob.type, blob, parts: [new Uint8Array(await blob.arrayBuffer())] })
+        } else {
+          throw Error(`Unsupported export format: ${format}`)
         }
       }
-      const label = format === 'opus' ? 'Encoding Opus…' : 'Encoding AAC…'
-      onProgress(0.65, label)
-      const blob = await encode(
-        scaled,
-        targetRate,
-        { format, bitrate, title: settings.name || 'Bloodline mix' },
-        (p) => onProgress(0.65 + p * 0.35, label),
-        signal,
-      )
-      const data = new Uint8Array(await blob.arrayBuffer())
-      onProgress(1, 'Done')
-      return {
-        parts: [data],
-        blob,
-        mime: format === 'opus' ? 'audio/ogg' : 'audio/mp4',
-        format,
-        rate: targetRate,
-        frames: prepared.frames,
-        bytes: data.byteLength,
-        ...measured,
-        clippedDb,
-        missing,
-      }
     }
-
-    throw Error(`Unsupported export format: ${format}`)
+    for (const file of files) if (file.parts) file.bytes = file.parts.reduce((sum, part) => sum + part.byteLength, 0)
+    onProgress(1, 'Done')
+    return { files, ...measured, clippedDb, missing }
   } finally {
     engine.x.bl_close(engine.handle)
   }
+}
+
+/** `exportFiles` for a single file. */
+export async function exportMix(options) {
+  const { files: [file], ...result } = await exportFiles(options)
+  return { ...file, ...result }
 }
 
 /** Where the audio of an uncompressed WAV file is and what it looks like, or null for any other file. */

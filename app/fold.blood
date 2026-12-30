@@ -1,0 +1,234 @@
+/// Fold: the note editor shows rows only for the keys that are used, or for those of the scale. The rows of all its keys
+/// are in `Roll.rows_shown`, folded or not, and every height in the grid goes through them.
+namespace app;
+
+/// Which keys have a row in the note editor.
+@derive(Copy, Eq)
+pub enum Fold { Off, Used, Scale }
+
+// A sampled instrument with more keys than this is no drum kit.
+priv const KIT_KEYS: u64 = 64
+
+/// What is remembered for a track: the rows, and the key and scale they came from.
+@derive(Copy)
+pub struct Folded { pub fold: Fold, pub tonic: i32, pub scale: u64 }
+
+/// The rows of an editor that is not folded.
+pub fn all_rows() -> Vec<i32> { [p for p in 0..PITCHES] }
+
+/// For each pitch of such an editor how many rows are below it, and that it has one.
+pub fn all_slots() -> Vec<(i32, bool)> { [(p, true) for p in 0..PITCHES] }
+
+/// The height of all rows together.
+pub fn Roll.rows_h(r: Roll) -> f64 { r.rows_shown.len().to_f64() * PITCH_H }
+
+/// The least and the greatest `top`. Folded rows that all fit may lie anywhere in the grid, so that a new one moves none
+/// of the others.
+pub fn Roll.tops(r: Roll) -> (f64, f64) {
+    let over = r.rows_h() - r.grid_h()
+    (if r.fold is .Off { 0.0 } else { std.f64.min(0.0, over) }, std.f64.max(0.0, over))
+}
+
+/// Whether there are rows to scroll to.
+pub fn Roll.scrolls(r: Roll) -> bool { r.rows_h() > r.grid_h() }
+
+/// The top of a pitch, from that of the grid. One without a row has the place of the row above it.
+pub fn Roll.y_of(r: Roll, pitch: i32) -> f64 { (r.rows_shown.len().to_i32() - 1 - r.slots[pitch.to_u64()].0).to_f64() * PITCH_H - r.top }
+
+/// Whether a pitch has no row.
+pub fn Roll.hides(r: Roll, pitch: i32) -> bool { !r.slots[pitch.to_u64()].1 }
+
+/// The pitch of the row at a height in the grid, or of the nearest one.
+pub fn Roll.pitch_at(r: Roll, y: f64) -> i32 { r.rows_shown[r.slot_at(y)] }
+
+priv fn Roll.slot_at(r: Roll, y: f64) -> u64 {
+    let last = r.rows_shown.len() - 1
+    last - std.f64.clamp(std.f64.floor((y + r.top) / PITCH_H), 0.0, last.to_f64()).to_u64()
+}
+
+/// Whether there is a row at this height.
+pub fn Roll.on_row(r: Roll, y: f64) -> bool { y + r.top >= 0.0 && y + r.top < r.rows_h() }
+
+/// The pitches whose rows are in view, from the lowest on.
+pub fn Roll.in_view(r: Roll) -> [i32] { r.rows_shown[r.slot_at(r.grid_h())..r.slot_at(0.0) + 1] }
+
+/// The name of a key of a drum machine or a sampled kit; empty for the others.
+pub fn Roll.key_name(r: Roll, pitch: i32) -> str {
+    let i = pitch - r.first_key
+    if i >= 0 && i.to_u64() < r.drums.len() { r.drums[i.to_u64()].clone() } else { "" }
+}
+
+/// Chooses which keys have a row. `refit` follows.
+pub fn Roll.fold_to(mut r: Roll, to: Fold) {
+    r.fold = to
+    if to is .Scale { r.lock = true }
+    r.fresh = true
+}
+
+// The keys that should have a row: all of them if there is no reason for any.
+priv fn Roll.wanted(r: Roll) -> Vec<bool> {
+    if r.fold is .Off { return Vec.filled(PITCHES.to_u64(), true) }
+    let out = Vec.filled(PITCHES.to_u64(), false)
+    for n in r.list { out[n.pitch.to_u64()] = true }
+    for c in r.clips { if c.id != r.clip { for n in c.list { out[n.pitch.to_u64()] = true } } }
+    let tones = r.in_scale()
+    for p in 0..PITCHES {
+        let name = r.key_name(p)
+        if (!name.is_empty() && name != "Empty") || (r.fold is .Scale && tones[(p % 12).to_u64()]) { out[p.to_u64()] = true }
+    }
+    if out.any({ x => x }) { out } else { Vec.filled(PITCHES.to_u64(), true) }
+}
+
+/// Brings the rows up to date with the notes. New ones come in without moving what is in the middle. Those that are no
+/// longer used stay, unless the choice or the clips are others.
+pub fn Roll.refit(mut r: Roll) {
+    let fresh = std.mem.replace(mut r.fresh, false)
+    if r.fold is .Off && !fresh { return }
+    let want = r.wanted()
+    if !fresh { for p in r.rows_shown { want[p.to_u64()] = true } }
+    let before = r.rows_shown.clone()
+    r.set_rows(want, r.grid_h() / 2.0)
+    if fresh && !(r.fold is .Off) && r.rows_shown != before { r.centre() }
+}
+
+/// A press begins, at height `y` if it is in the grid: finds the rows that `drop_spare` takes away.
+pub fn Roll.find_spare(mut r: Roll, y: Option<f64>) {
+    r.spare = []
+    if r.fold is .Off { return }
+    let want = r.wanted()
+    let held = if y is .Some(at) { r.pitch_at(at) } else { -1 }
+    r.spare = [p for p in r.rows_shown if !want[p.to_u64()] && p != held]
+}
+
+/// The press is over: takes away the rows that were not used when it began and still are not.
+pub fn Roll.drop_spare(mut r: Roll, y: f64) {
+    let spare = std.mem.replace(mut r.spare, [])
+    if spare.is_empty() { return }
+    let want = r.wanted()
+    for p in r.rows_shown { want[p.to_u64()] = true }
+    let used = r.wanted()
+    for p in spare { if !used[p.to_u64()] { want[p.to_u64()] = false } }
+    r.set_rows(want, y)
+}
+
+// Gives rows to these pitches. The row nearest to height `y` that stays keeps its place, as far as the grid allows it.
+priv fn Roll.set_rows(mut r: Roll, want: Vec<bool>, y: f64) {
+    let rows = [p for p in 0..PITCHES if want[p.to_u64()]]
+    if rows == r.rows_shown { return }
+    let gap = std.f64.INFINITY
+    let still: Option<i32> = .None
+    for p in r.rows_shown {
+        let off = std.f64.abs(r.y_of(p) + PITCH_H / 2.0 - y)
+        if want[p.to_u64()] && off < gap {
+            gap = off
+            still = .Some(p)
+        }
+    }
+    let before = if still is .Some(p) { r.y_of(p) } else { 0.0 }
+    r.rows_shown = rows
+    let below: i32 = 0
+    for p in 0..PITCHES {
+        r.slots[p.to_u64()] = (std.num.min(below, r.rows_shown.len().to_i32() - 1), want[p.to_u64()])
+        if want[p.to_u64()] { below += 1 }
+    }
+    if still is .Some(p) { r.top += r.y_of(p) - before }
+    if r.zoom > 0.0 { r.clamp() }
+    r.revision += 1
+    r.laid += 1
+}
+
+// The pitches that notes go to when they move up or down: the rows, and with Scale on only those of the scale.
+priv fn Roll.stairs(r: Roll) -> Vec<i32> {
+    let tones = r.in_scale()
+    let out = [p for p in r.rows_shown if !r.lock || tones[(p % 12).to_u64()]]
+    if out.is_empty() { r.rows_shown.clone() } else { out }
+}
+
+/// Moves notes up or down by rows, all by the same number, as far as each has a row to go to.
+pub fn Roll.moved_rows(r: Roll, xs: [notes.Note], by: i32) -> Vec<notes.Note> {
+    let stairs = r.stairs()
+    let steps = by
+    for n in xs {
+        let (under, over) = (stairs.count({ p => p < n.pitch }).to_i32(), stairs.count({ p => p > n.pitch }).to_i32())
+        steps = std.num.clamp(steps, -under, over)
+    }
+    if steps == 0 { return xs.to_vec() }
+    let out: Vec<notes.Note> = []
+    for n in xs {
+        let i = if steps > 0 { stairs.count({ p => p <= n.pitch }).to_i32() + steps - 1 } else { stairs.count({ p => p < n.pitch }).to_i32() + steps }
+        out.push(notes.Note { pitch: stairs[i.to_u64()], ..n })
+    }
+    out
+}
+
+/// How many rows a drag from one pitch to another moves notes.
+pub fn Roll.climb_rows(r: Roll, from: i32, to: i32) -> i32 {
+    let stairs = r.stairs()
+    let goal = nearest(stairs, to)
+    if goal > from { stairs.count({ p => p > from && p <= goal }).to_i32() } else { -(stairs.count({ p => p >= goal && p < from }).to_i32()) }
+}
+
+/// The pitch of the row that a note drawn at this one lands on.
+pub fn Roll.landing(r: Roll, pitch: i32) -> i32 { nearest(r.stairs(), pitch) }
+
+priv fn nearest(stairs: Vec<i32>, pitch: i32) -> i32 {
+    let best = stairs[0]
+    for p in stairs { if away(p, pitch) < away(best, pitch) { best = p } }
+    best
+}
+
+priv fn away(a: i32, b: i32) -> i32 { std.num.max(a - b, b - a) }
+
+/// The button: off, the keys used, and with Scale on the keys of the scale.
+pub fn draw_fold_button(mut v: ui.View<Msg>, r: Roll) {
+    let to: Fold = if r.fold is .Scale || (r.fold is .Used && r.lock) { .Scale } else { .Used }
+    let text = if r.fold is .Scale { "In scale" } else { "Fold" }
+    value_button(mut v, "fold", "Fold the keys", text, if r.fold is .Off { .Plain } else { .On }, FOLD_W, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Roll { msg: .Fold { to } })
+}
+
+/// Width of the button.
+priv const FOLD_W: f64 = 50.0
+
+/// Gives the editor the names of the keys of a track's instrument, and the rows chosen for that track. A drum machine
+/// begins folded.
+pub fn Model.name_keys(m: Model, mut r: Roll, track: u32) {
+    r.drums = []
+    r.first_key = catalog.DRUM_FIRST.to_i32()
+    let machine = false
+    if m.song.track(track) is .Some(t) && t.instrument is .Some(x) {
+        machine = x.kind == catalog.DRUMS
+        if machine { r.drums = m.pad_names(x) } else if x.kind == catalog.SAMPLED {
+            let (first, names) = m.kit_names(x)
+            r.first_key = first
+            r.drums = names
+        }
+    }
+    let had: Option<Folded> = m.folds.get_cloned(track)
+    let to: Fold = if had is .Some(f) { f.fold } else if machine { .Used } else { .Off }
+    if to == r.fold { return }
+    if to is .Scale && had is .Some(f) {
+        r.tonic = f.tonic
+        r.scale = f.scale
+    }
+    r.fold_to(to)
+}
+
+// The first key of a sampled kit and the names from there on. An instrument with a zone over several keys is none.
+priv fn Model.kit_names(m: Model, x: session.Device) -> (i32, Vec<str>) {
+    let names = Vec.filled(PITCHES.to_u64(), "")
+    let zones = x.zones()
+    for i in 0..zones.len() / multisample.ZONE_WORDS {
+        let .Some(z) = multisample.read_zone(zones[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]) else { return (0, []) }
+        if z.zone.key_low != z.zone.key_high { return (0, []) }
+        let key = z.zone.key_low.to_u64()
+        if names[key].is_empty() && m.song.sample(x.samples[z.zone.recording]) is .Some(s) { names[key] = s.name.clone() }
+    }
+    let count = names.count({ n => !n.is_empty() })
+    if count == 0 || count > KIT_KEYS { (0, []) } else { (0, names) }
+}
+
+/// Remembers the rows of the track whose notes are open.
+pub fn Model.keep_fold(mut m: Model, r: Roll, clip: u32) {
+    let track = if m.song.clip(clip) is .Some(c) { c.track } else if m.song.cell_of(clip) is .Some(c) { c.track } else { return }
+    m.folds.insert(track, Folded { fold: r.fold, tonic: r.tonic, scale: r.scale })
+}
