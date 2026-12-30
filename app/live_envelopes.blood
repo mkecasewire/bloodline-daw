@@ -40,6 +40,8 @@ fn Builder.drawn(mut b: Builder, t: ableton.Track) -> Drawn {
         for e in envelopes {
             // One that never moves counts only for a setting that we know.
             if e.points.is_empty() || (!e.moves() && (!is_clear(e) || e.points[0].value == neutral_of(e.target))) { continue }
+            // Controller 88 is the finer part of velocities that some keyboards send with each note.
+            if e.target == "controller 90" { continue }
             if is_clear(e) && made.take(t, place, in_factors(e)) { some = true } else { lost = true }
         }
         if lost { b.envelopes += 1 } else if some { b.drawn_clips += 1 }
