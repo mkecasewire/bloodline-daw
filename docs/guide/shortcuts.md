@@ -82,7 +82,7 @@ act on the selected track. With a mixer strip in focus, use **Left** or
 | W or double-click the song map | Fit the song in the window. |
 | Z | Fit the selected clips or time range. With neither selected, fit the loop. |
 | Shift+Z | Return to the zoom and position you had before pressing Z. |
-| `+` or `-` | Zoom in or out around the start marker, or the playhead during playback. |
+| `+` or `-`, also with Ctrl | Zoom in or out around the start marker, or the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
 | Shift+M | Name the part of the song that begins at the start marker. |
 | Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
