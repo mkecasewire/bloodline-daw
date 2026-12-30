@@ -91,7 +91,7 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, c) => {
 })
 
 function check(ok) {
-  if (!ok) throw Error('The REAPER ZIP is damaged or unsupported.')
+  if (!ok) throw Error('The ZIP is damaged or unsupported.')
 }
 
 async function read(blob, offset, length) {
@@ -123,7 +123,7 @@ async function unpack(blob, entry) {
   let sum = -1
   for (;;) {
     const { value, done } = await reader.read().catch(() => {
-      throw Error('The REAPER ZIP is damaged.')
+      throw Error('The ZIP is damaged.')
     })
     if (done) break
     length += value.length
@@ -138,7 +138,8 @@ async function unpack(blob, entry) {
   return located(new File(method === 8 ? chunks : [blob], path.split('/').at(-1)), path)
 }
 
-async function unzip(blob) {
+/** The files of a ZIP, with their paths. Nothing is written to a disk. */
+export async function unzip(blob) {
   // Find the end record before the optional comment. Only a single disk and 32-bit offsets are supported.
   const tailSize = Math.min(blob.size, 22 + 65535)
   const tail = await read(blob, blob.size - tailSize, tailSize)

@@ -56,7 +56,7 @@ test "effects that look ahead are named and can be left out, but not in the midd
     assert asked(mut r) == "190:0"
     r.m.finish_take()
     let _ = asked(mut r)
-    assert !r.m.take(0, 0.0, 0.0, 1) && asked(mut r) == "191:0"
+    assert !r.m.take(0, 0.0, 0.0, 1, 0) && asked(mut r) == "191:0"
 }
 
 test "the delay says whether it was measured and what effects add, and bad values are refused" {
