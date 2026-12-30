@@ -1,11 +1,13 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 113, 115, 112]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107, 108, 109, 110, 113, 115, 112, 114]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert ACID == 112 && kind_name(ACID) == .Some("Bass line") && sample_count(ACID) == 0
     assert param_count(ACID) == 12 && preset_count(ACID) == 18
+    assert DRUM_SYNTH == 114 && kind_name(DRUM_SYNTH) == .Some("Drum synth") && sample_count(DRUM_SYNTH) == 0
+    assert param_count(DRUM_SYNTH) == 192 && param(DRUM_SYNTH, 192) is .None && preset_count(DRUM_SYNTH) == 16
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
     assert param_count(DRUMS) == 208 && param_count(FM) == 60
@@ -18,6 +20,21 @@ test "instrument names and recording slots follow the saved codes" {
     // 111 and 112 are not free: songs keep these numbers.
     assert CHOIR == 113 && kind_name(CHOIR) == .Some("Voices") && sample_count(CHOIR) == 0
     assert param_count(CHOIR) == 36 && param(CHOIR, 36) is .None && preset_count(CHOIR) == 20
+}
+
+test "the pads of the drum synth start as its first kit, with hats that cut each other off" {
+    let .Some(kit) = preset(DRUM_SYNTH, 0) else { assert false; return }
+    assert [p.default for p in params(DRUM_SYNTH)] == kit.values
+    for index in 0..preset_count(DRUM_SYNTH) {
+        let .Some(x) = preset(DRUM_SYNTH, index) else { assert false; return }
+        for pad in 0..DRUM_PADS {
+            let at = (pad * SYNTH_PAD_PARAMS).to_u64()
+            assert x.values[at + PAD_CHOKE.to_u64()] == (if pad == 6 || pad == 8 || pad == 10 { 1.0 } else { 0.0 })
+            assert x.values[at + PAD_LEVEL.to_u64()] > 0.0 && x.values[at].to_u64() < DRUM_MODELS.len()
+        }
+        for other in 0..index { assert preset(DRUM_SYNTH, other) is .Some(y) && y.name != x.name && y.values != x.values }
+    }
+    for kind in INSTRUMENTS { assert is_drums(kind) == (kind == DRUMS || kind == DRUM_SYNTH) }
 }
 
 test "factory patches have one accepted value per setting" {

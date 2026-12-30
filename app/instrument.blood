@@ -237,17 +237,17 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         return synth_page(d.page).to_vec()
     }
     if x.kind == catalog.SAMPLED { return sampled_settings(x) }
-    let drums = x.kind == catalog.DRUMS
+    let drums = catalog.is_drums(x.kind)
     let size = page_size(m, x.kind)
-    let count = if drums { catalog.PAD_PARAMS.to_u64() } else { catalog.param_count(x.kind).to_u64() }
+    let count = if drums { catalog.pad_params(x.kind).to_u64() } else { catalog.param_count(x.kind).to_u64() }
     let first = std.num.min(d.page.to_u64(), (count - 1) / size) * size
     let last = std.num.min(count, first + size)
-    if drums { return [d.pad * catalog.PAD_PARAMS + i.to_u32() for i in first..last] }
+    if drums { return [d.pad * catalog.pad_params(x.kind) + i.to_u32() for i in first..last] }
     paged_settings(x.kind)[first..last].to_vec()
 }
 
 priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
-    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || x.kind == catalog.DRUMS) {
+    if m.song.device(d.device) is .Some(x) && ((x.kind == catalog.SAMPLER && !voice_grid(m, x.kind)) || catalog.is_drums(x.kind)) {
         draw_samples(mut v, m, d, x.to_owned())
         return
     }
@@ -300,7 +300,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let count = m.sound_total(x)
     let here = m.sound_place(x) ?? 0
     let name = m.sound_label(x)
-    let total = if x.kind == catalog.DRUMS { catalog.PAD_PARAMS.to_u64() } else { x.params.len() }
+    let total = if catalog.is_drums(x.kind) { catalog.pad_params(x.kind).to_u64() } else { x.params.len() }
     let pages = rows_of(total, page_size(m, x.kind))
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
@@ -608,7 +608,8 @@ priv fn draw_samples(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
-        if dev.kind == catalog.DRUMS { draw_pads(mut v, d, m.pad_names(dev)) } else { sample_wave(mut v, m, dev, dev.samples[0]) }
+        if dev.kind == catalog.DRUM_SYNTH { draw_pads(mut v, d, m.pad_names(dev), false); return }
+        if dev.kind == catalog.DRUMS { draw_pads(mut v, d, m.pad_names(dev), true) } else { sample_wave(mut v, m, dev, dev.samples[0]) }
         sample_file(mut v, m, d, dev)
     }
 }
@@ -634,6 +635,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
 /// A short name for each pad of a drum machine: its drum, or its recording. Drums that come again are numbered. One without any
 /// level is silent, as are the pads that a rack of Ableton did not have.
 pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
+    if x.kind == catalog.DRUM_SYNTH { return synth_pad_names(x) }
     let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
     let out: Vec<str> = []
     let seen: Vec<str> = []
@@ -652,7 +654,8 @@ pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
     out
 }
 
-priv fn draw_pads(mut v: ui.View<Msg>, d: Dock, names: Vec<str>) {
+// The drum synth has no layers.
+priv fn draw_pads(mut v: ui.View<Msg>, d: Dock, names: Vec<str>, layers: bool) {
     let pad = ui.Insets { left: 8.0, top: PAD_TOP.to_f32(), right: 8.0, bottom: 0.0 }
     v.col("pads", ui.Box { h: .Fill, pad }) { mut v =>
         for row in 0..4u64 {
@@ -675,19 +678,20 @@ priv fn draw_pads(mut v: ui.View<Msg>, d: Dock, names: Vec<str>) {
         }
         v.row("title", ui.Box { h: px(21.0) }) { mut v =>
             v.stack("text", ui.Box { w: px(FILES_W - 82.0), h: .Fill }) { mut v =>
-                write(mut v, "Key ${catalog.DRUM_FIRST + d.pad} · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}", 0.0, 3.0, FILES_W - 82.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                let layer = if layers { " · Layer ${d.layer + 1} of ${catalog.PAD_LAYERS}" } else { "" }
+                write(mut v, "Key ${catalog.DRUM_FIRST + d.pad}$layer", 0.0, 3.0, FILES_W - 82.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
             button(mut v, "own", "Own track", .Plain, 64.0, 19.0, false, Msg.SplitDrums { track: d.track, only: .Some(d.pad) })
             v.describe(0, "Give this drum its own track")
         }
-        v.row("layers", ui.Box { h: px(23.0), gap: 1.0 }) { mut v =>
+        if layers { v.row("layers", ui.Box { h: px(23.0), gap: 1.0 }) { mut v =>
             for layer in 0..catalog.PAD_LAYERS {
                 let selected = d.layer == layer
                 button(mut v, "layer$layer", "${layer + 1}", if selected { .On } else { .Plain }, 23.0, 23.0, false,
                     Msg.Instrument { msg: .Layer { layer } })
                 v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Layer ${layer + 1}")
             }
-        }
+        } }
     }
 }
 

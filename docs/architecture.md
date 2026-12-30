@@ -257,7 +257,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
 
 - A track, group, return and the main track (track 0 in calls) each have a chain of `effects`. Only an ordinary track has
   an `instrument`. A new device has the default settings of `catalog/`, and `set_device_param` keeps them in range.
-- `split_drums(track, only, names)` gives the pads of a drum machine tracks of their own, as one undo step. The track keeps its id and
+- `split_drums(track, only, names)` gives the pads of a drum machine or drum synth tracks of their own, as one undo step. The track keeps its id and
   becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
   the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
@@ -313,6 +313,7 @@ without new project fields or a new plan version.
 | 113 | Voices | Vowel, deep to high, singers, natural to robotic, breath, brightness, vibrato, attack, release, level, detune, timing, timbre, width, vibrato rate and delay, drift, start, one voice, glide, decay, sustain, velocity, velocity and wheel to vowel, vowel slide, steps, number of steps, eight vowels |
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
+| 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -352,7 +353,11 @@ and supplies ten factory presets across plucked strings, struck bars and electri
 takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
 factory presets. The Bass line (112) has one voice: a note that begins while another is held slides there and keeps the envelope,
 and a velocity over its setting is an accent. `app/bass_line.blood` shows the selected note clip as up to 16 steps. They are read from
-its notes each time and written back as notes, so nothing more is saved; a clip that steps cannot say in full is refused and stays. The engine prepares device memory
+its notes each time and written back as notes, so nothing more is saved; a clip that steps cannot say in full is refused and stays.
+The drum synth (114) shares the keys, choke groups and rules for hits with the drum machine: `catalog.is_drums` is true for both.
+Each pad has one voice, worked out by one recipe per model (`synth/drum_synth.blood`), and its presets are kits. What differs between
+two equal hits comes from how often that pad was hit, so exports, frozen tracks and split drums repeat it.
+ The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
 A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
