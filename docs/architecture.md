@@ -1417,6 +1417,10 @@ arrangement, by its button or the G key, and closes the mixer.
 
 ## Several songs
 
+Request `272` opens the set list. The browser stores the order, transitions and notes in settings. A hidden app loads each saved
+arrangement, then the render worker makes a stereo mix. The stage keeps the current mix and prepares one more.
+It schedules switches on the audio clock and leaves the song in the editor alone.
+
 `web/store.js` keeps every song in the database `bloodline`: its JSON, its history with the links to its audio, and its
 versions. The first song has the keys from before there were several (`current`, `history` and plain version numbers), so
 nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was

@@ -41,6 +41,7 @@ export const PANELS = [
   toggled('play an instrument', 'Play an instrument'),
   panel('drum steps', 'Drum steps', { click: 'Stop loop' }),
   panel('check the mix', 'Check the mix'),
+  panel('set list', 'Set list…'),
   panel('tuner', 'Tuner'),
   panel('metronome', 'Metronome sound and level…'),
   panel('time changes', 'Tempo and time signature changes…'),

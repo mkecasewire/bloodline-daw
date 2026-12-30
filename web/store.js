@@ -1015,14 +1015,15 @@ export async function openStore(report, now = Date.now, wanted, { flac } = {}) {
      * Any song as it was last saved, `{ json, samples, missing }` with the number of recordings that are not there. Read at
      * once, so that another tab cannot change it halfway. Undefined if there is no such song.
      */
-    wholeSong: (id) => enqueue(async () => {
+    wholeSong: (id, { includeRenders = false } = {}) => enqueue(async () => {
       let json, history
       const reads = new Map()
       await transaction(db, 'readonly', (projects, samples) => {
         projects.get(songKey(PROJECT_KEY, id)).onsuccess = ({ target }) => (json = target.result)
         projects.get(songKey(HISTORY_KEY, id)).onsuccess = ({ target }) => {
           if (!json) return
-          for (const sample of savedSampleIds(json) ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
+          const ids = includeRenders ? savedAudioIds(json) : savedSampleIds(json)
+          for (const sample of ids ?? []) reads.set(sample, getSample(samples, target.result?.links.get(sample) ?? sample))
         }
       })
       if (!json) return

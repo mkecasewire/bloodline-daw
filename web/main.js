@@ -67,6 +67,7 @@ import { openStore, savedSampleIds, whyRefused } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
+import { openSetList, onStage } from './setlist.js'
 import { openTuner } from './tuner-panel.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
@@ -190,6 +191,7 @@ const EFFECT = {
   exportPicture: 226,
   keepStandIns: 220,
   launch: 154,
+  setList: 272,
   chooseMidi: 138,
   saveMidi: 139,
   saveSheet: 168,
@@ -295,7 +297,7 @@ reload.onclick = () => perform(EFFECT.reload)
 notice.after(reload)
 
 function canReload() {
-  return !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
+  return !onStage() && !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
 }
 
 function refreshReload() {
@@ -792,7 +794,7 @@ const controls = createControls({
     return bytes.length ? new TextDecoder().decode(bytes) : ''
   },
   gesture: (op, kind, trackId, value) => {
-    if (!ui || appFailed) return false
+    if (!ui || appFailed || onStage()) return false
     const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
     // A launch goes to the engine now, before anything is drawn.
     for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
@@ -865,7 +867,7 @@ const livePlay = createLivePlay({
     liveTake.finger(finger)
     lastPlayed.finger(finger)
   },
-  taken: controls.takes,
+  taken: (device, data) => onStage() || controls.takes(device, data),
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -1129,7 +1131,7 @@ function update() {
   for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   const track = ui.exports.app_live_track(ui.handle)
   // The notes on the track before end first, through its own effects.
-  livePlay.setTrack(track, ui.exports.app_live_fingers(ui.handle))
+  livePlay.setTrack(onStage() ? 0 : track, ui.exports.app_live_fingers(ui.handle))
   const now = ui.exports.app_revision(ui.handle)
   // Their lanes can be long, so they are read only when they may have changed.
   if (notesSeen !== `${track}:${now}`) changeNotes(track)
@@ -1399,6 +1401,19 @@ function perform(effect, argument) {
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
+    case EFFECT.setList:
+      return settle(openSetList({
+        settings, store, context: audio.context, loadEngine,
+        closed() { refreshReload(); ui.wake() },
+        save: () => store.writable() && saveCurrent(),
+        plan: json => withHiddenApp(handle => {
+          if (!loadInto(handle, json)) throw Error('This song cannot be opened.')
+          const plugins = pull(ui.exports, Uint8Array, (...out) => ui.exports.app_plugin_list(handle, ...out))
+          if (JSON.parse(new TextDecoder().decode(plugins) || '[]').some(x => !x.frozen)) throw Error('Freeze tracks with plugins or export a stereo mix first.')
+          if (ui.exports.app_hardware(handle, 0, 0)) throw Error('Record the hardware synths as audio first.')
+          return pull(ui.exports, Float64Array, (...out) => ui.exports.app_plan(handle, 0, ...out))
+        }),
+      }))
     case EFFECT.launch:
       return settle(launch())
     case EFFECT.alignStart: return startAlign()
