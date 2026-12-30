@@ -1,0 +1,635 @@
+/// ITU-R BS.1770-4/5, EBU Tech 3341, EBU Tech 3342, multi-rate, and histogram accuracy tests.
+namespace meter
+
+priv fn loud_test_open(rate: f32) -> Meter {
+    Meter.new(rate) ?? loud_test_panic_meter()
+}
+
+priv fn loud_test_panic_meter() -> Meter {
+    assert false
+    loud_test_open(48_000.0)
+}
+
+priv fn loud_test_near(got: f32, want: f32, tol: f32) -> bool {
+    std.f32.is_finite(got) && std.f32.abs(got - want) <= tol
+}
+
+priv fn loud_test_unit_48k() -> [f64; 48] {
+    let tab: [f64; 48] = [0.0; 48]
+    for i in 0..48u64 {
+        tab[i] = std.f64.sin(2.0 * std.f64.PI * i.to_f64() / 48.0)
+    }
+    tab
+}
+
+/// Feeds `frames` of zero stereo audio in blocks up to `MAX_BLOCK`.
+priv fn loud_test_feed_silence(mut m: Meter, frames: u64) {
+    if frames == 0 { return }
+    let chunk = std.num.min(frames, MAX_BLOCK)
+    let zero: Vec<f32> = Vec.filled(chunk, 0.0)
+    let rem = frames
+    while rem > 0 {
+        let n = std.num.min(rem, chunk)
+        assert m.feed(zero[0..n], zero[0..n])
+        rem -= n
+    }
+}
+
+/// Feeds `frames` of phase-continuous 1 kHz stereo sine at 48 kHz and `dbfs` peak per channel.
+priv fn loud_test_feed_48k(mut m: Meter, tab: [f64; 48], frames: u64, dbfs: f64, mut phase: u64) {
+    if frames == 0 { return }
+    // 4080 = 85 * 48 samples <= MAX_BLOCK, so repeating this block keeps exact phase continuity.
+    let block: u64 = 4080
+    let fill = std.num.min(frames, block)
+    let amp = std.f64.pow(10.0, dbfs / 20.0)
+    let buf: Vec<f32> = Vec.with_capacity(fill)
+    for i in 0..fill {
+        buf.push((amp * tab[(phase + i) % 48]).to_f32())
+    }
+    let rem = frames
+    while rem > 0 {
+        let n = std.num.min(rem, fill)
+        assert m.feed(buf[0..n], buf[0..n])
+        rem -= n
+    }
+    phase = (phase + frames) % 48
+}
+
+/// Feeds `frames` of stereo sine at arbitrary `rate` and `freq` in `MAX_BLOCK` chunks.
+priv fn loud_test_feed_sine(mut m: Meter, rate: f64, frames: u64, freq: f64, dbfs: f64) {
+    if frames == 0 { return }
+    let amp = std.f64.pow(10.0, dbfs / 20.0)
+    let w = 2.0 * std.f64.PI * freq / rate
+    let buf: Vec<f32> = Vec.filled(std.num.min(frames, MAX_BLOCK), 0.0)
+    let at: u64 = 0
+    while at < frames {
+        let n = std.num.min(MAX_BLOCK, frames - at)
+        for i in 0..n {
+            buf[i] = (amp * std.f64.sin(w * (at + i).to_f64())).to_f32()
+        }
+        assert m.feed(buf[0..n], buf[0..n])
+        at += n
+    }
+}
+
+/// Unbounded reference accumulator using the exact same K-weighting and 10 ms sub-blocks,
+/// keeping every 100 ms integrated and LRA block in growable lists for ground-truth comparison.
+priv struct LoudTestExactRef {
+    rate: f64
+    s1: LoudBiquad
+    s2: LoudBiquad
+    s1l_z1: f64
+    s1l_z2: f64
+    s2l_z1: f64
+    s2l_z2: f64
+    s1r_z1: f64
+    s1r_z2: f64
+    s2r_z1: f64
+    s2r_z2: f64
+    sub_eng: [f64; 300]
+    sub_len: [u64; 300]
+    sub_pos: u64
+    sub_count: u64
+    cur_eng: f64
+    cur_len: u64
+    frame_count: u64
+    next_sub: u64
+    int_lufs: Vec<f64>
+    int_eng: Vec<f64>
+    lra_lufs: Vec<f64>
+    lra_eng: Vec<f64>
+}
+
+priv fn loud_test_ref_new(rate: f64) -> LoudTestExactRef {
+    LoudTestExactRef {
+        rate
+        s1: loud_stage1(rate)
+        s2: loud_stage2(rate)
+        s1l_z1: 0.0
+        s1l_z2: 0.0
+        s2l_z1: 0.0
+        s2l_z2: 0.0
+        s1r_z1: 0.0
+        s1r_z2: 0.0
+        s2r_z1: 0.0
+        s2r_z2: 0.0
+        sub_eng: [0.0; 300]
+        sub_len: [0; 300]
+        sub_pos: 0
+        sub_count: 0
+        cur_eng: 0.0
+        cur_len: 0
+        frame_count: 0
+        next_sub: loud_sub_end(1, rate)
+        int_lufs: []
+        int_eng: []
+        lra_lufs: []
+        lra_eng: []
+    }
+}
+
+priv fn loud_test_ref_feed(mut r: LoudTestExactRef, left: [f32], right: [f32]) {
+    for i in 0..left.len() {
+        let xl = left[i].to_f64()
+        let xr = right[i].to_f64()
+
+        let y1l = r.s1.b0 * xl + r.s1l_z1
+        r.s1l_z1 = r.s1.b1 * xl - r.s1.a1 * y1l + r.s1l_z2
+        r.s1l_z2 = r.s1.b2 * xl - r.s1.a2 * y1l
+        let kl = r.s2.b0 * y1l + r.s2l_z1
+        r.s2l_z1 = r.s2.b1 * y1l - r.s2.a1 * kl + r.s2l_z2
+        r.s2l_z2 = r.s2.b2 * y1l - r.s2.a2 * kl
+
+        let y1r = r.s1.b0 * xr + r.s1r_z1
+        r.s1r_z1 = r.s1.b1 * xr - r.s1.a1 * y1r + r.s1r_z2
+        r.s1r_z2 = r.s1.b2 * xr - r.s1.a2 * y1r
+        let kr = r.s2.b0 * y1r + r.s2r_z1
+        r.s2r_z1 = r.s2.b1 * y1r - r.s2.a1 * kr + r.s2r_z2
+        r.s2r_z2 = r.s2.b2 * y1r - r.s2.a2 * kr
+
+        r.cur_eng = r.cur_eng + kl * kl + kr * kr
+        r.cur_len += 1
+        r.frame_count += 1
+        if r.frame_count >= r.next_sub {
+            r.sub_eng[r.sub_pos] = r.cur_eng
+            r.sub_len[r.sub_pos] = r.cur_len
+            r.sub_pos = if r.sub_pos + 1 == LOUD_SUB_RING { 0 } else { r.sub_pos + 1 }
+            r.sub_count += 1
+            r.cur_eng = 0.0
+            r.cur_len = 0
+            r.next_sub = loud_sub_end(r.sub_count + 1, r.rate)
+
+            if r.sub_count >= LOUD_MOM_SUBS && (r.sub_count - LOUD_MOM_SUBS) % LOUD_HOP_SUBS == 0 {
+                let m_eng: f64 = 0.0
+                let m_frames: u64 = 0
+                if r.sub_pos >= LOUD_MOM_SUBS {
+                    for k in (r.sub_pos - LOUD_MOM_SUBS)..r.sub_pos {
+                        m_eng = m_eng + r.sub_eng[k]
+                        m_frames += r.sub_len[k]
+                    }
+                } else {
+                    for k in (r.sub_pos + (LOUD_SUB_RING - LOUD_MOM_SUBS))..LOUD_SUB_RING {
+                        m_eng = m_eng + r.sub_eng[k]
+                        m_frames += r.sub_len[k]
+                    }
+                    for k in 0..r.sub_pos {
+                        m_eng = m_eng + r.sub_eng[k]
+                        m_frames += r.sub_len[k]
+                    }
+                }
+                let mean_m = m_eng / m_frames.to_f64()
+                let l_m = loud_energy_to_lufs(mean_m)
+                if l_m > LOUD_ABS_GATE {
+                    r.int_lufs.push(l_m)
+                    r.int_eng.push(mean_m)
+                }
+            }
+
+            if r.sub_count >= LOUD_SUB_RING && (r.sub_count - LOUD_SUB_RING) % LOUD_HOP_SUBS == 0 {
+                let s_eng: f64 = 0.0
+                let s_frames: u64 = 0
+                for k in 0..LOUD_SUB_RING {
+                    s_eng = s_eng + r.sub_eng[k]
+                    s_frames += r.sub_len[k]
+                }
+                let mean_s = s_eng / s_frames.to_f64()
+                let l_s = loud_energy_to_lufs(mean_s)
+                if l_s >= LOUD_ABS_GATE {
+                    r.lra_lufs.push(l_s)
+                    r.lra_eng.push(mean_s)
+                }
+            }
+        }
+    }
+}
+
+priv fn loud_test_ref_integrated(r: LoudTestExactRef) -> f32 {
+    if r.int_eng.len() == 0 { return FLOOR_DB }
+    let abs_sum: f64 = 0.0
+    for e in r.int_eng { abs_sum = abs_sum + e }
+    let l_abs = LOUD_OFFSET + 10.0 * std.f64.log10(abs_sum / r.int_eng.len().to_f64())
+    let thresh = l_abs - 10.0
+    let rel_sum: f64 = 0.0
+    let rel_cnt: u64 = 0
+    for i in 0..r.int_lufs.len() {
+        if r.int_lufs[i] > thresh {
+            rel_sum = rel_sum + r.int_eng[i]
+            rel_cnt += 1
+        }
+    }
+    if rel_cnt == 0 { return FLOOR_DB }
+    loud_energy_to_lufs(rel_sum / rel_cnt.to_f64()).to_f32()
+}
+
+priv fn loud_test_ref_lra(r: LoudTestExactRef) -> f32 {
+    if r.lra_eng.len() < 2 { return 0.0 }
+    let abs_sum: f64 = 0.0
+    for e in r.lra_eng { abs_sum = abs_sum + e }
+    let l_abs = LOUD_OFFSET + 10.0 * std.f64.log10(abs_sum / r.lra_eng.len().to_f64())
+    let thresh = l_abs - 20.0
+    let kept: Vec<f64> = []
+    for i in 0..r.lra_lufs.len() {
+        if r.lra_lufs[i] >= thresh { kept.push(r.lra_lufs[i]) }
+    }
+    if kept.len() < 2 { return 0.0 }
+    std.slice.sort_f64(mut kept[0..kept.len()])
+    let nm1 = kept.len() - 1
+    let idx10 = (nm1 / 100) * 10 + ((nm1 % 100) * 10 + 50) / 100
+    let idx95 = (nm1 / 100) * 95 + ((nm1 % 100) * 95 + 50) / 100
+    (kept[idx95] - kept[idx10]).to_f32()
+}
+
+test "EBU Tech 3341 Cases 1 and 2 measure steady -23 and -33 LUFS tones" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+
+    // Case 1: 20 s stereo 1 kHz sine at -23.0 dBFS -> M, S, I = -23.0 +/- 0.1 LUFS.
+    loud_test_feed_48k(mut m, tab, 960_000, -23.0, mut phase)
+    let r1 = m.read()
+    assert loud_test_near(r1.momentary_lufs, -23.0, 0.1)
+    assert loud_test_near(r1.short_term_lufs, -23.0, 0.1)
+    assert loud_test_near(r1.integrated_lufs, -23.0, 0.1)
+
+    // Case 2: 20 s stereo 1 kHz sine at -33.0 dBFS -> M, S, I = -33.0 +/- 0.1 LUFS.
+    m.reset()
+    phase = 0
+    loud_test_feed_48k(mut m, tab, 960_000, -33.0, mut phase)
+    let r2 = m.read()
+    assert loud_test_near(r2.momentary_lufs, -33.0, 0.1)
+    assert loud_test_near(r2.short_term_lufs, -33.0, 0.1)
+    assert loud_test_near(r2.integrated_lufs, -33.0, 0.1)
+}
+
+test "EBU Tech 3341 Case 3 gates out -36 LUFS passages around -23 LUFS" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+    loud_test_feed_48k(mut m, tab, 480_000, -36.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 2_880_000, -23.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 480_000, -36.0, mut phase)
+    assert loud_test_near(m.read().integrated_lufs, -23.0, 0.1)
+}
+
+test "EBU Tech 3341 Case 4 gates out both -72 and -36 LUFS passages" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+    loud_test_feed_48k(mut m, tab, 480_000, -72.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 480_000, -36.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 2_880_000, -23.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 480_000, -36.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 480_000, -72.0, mut phase)
+    assert loud_test_near(m.read().integrated_lufs, -23.0, 0.1)
+}
+
+test "EBU Tech 3341 Case 5 integrates -26 and -20 LUFS segments to -23 LUFS" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+    loud_test_feed_48k(mut m, tab, 960_000, -26.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 964_800, -20.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -26.0, mut phase)
+    assert loud_test_near(m.read().integrated_lufs, -23.0, 0.1)
+}
+
+test "EBU Tech 3341 Case 9 holds short-term loudness constant at -23 LUFS after 3 s" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let step: u64 = 960
+    let amp20 = std.f64.pow(10.0, -20.0 / 20.0)
+    let amp30 = std.f64.pow(10.0, -30.0 / 20.0)
+    let b20: Vec<f32> = Vec.with_capacity(step)
+    let b30: Vec<f32> = Vec.with_capacity(step)
+    for i in 0..step {
+        let s = tab[i % 48]
+        b20.push((amp20 * s).to_f32())
+        b30.push((amp30 * s).to_f32())
+    }
+    let fed: u64 = 0
+    for _ in 0..5u64 {
+        // 1.34 s = 64320 samples = 67 * 960
+        for _ in 0..67u64 {
+            assert m.feed(b20, b20)
+            fed += step
+            if fed >= 144_000 {
+                assert loud_test_near(m.read().short_term_lufs, -23.0, 0.1)
+            }
+        }
+        // 1.66 s = 79680 samples = 83 * 960
+        for _ in 0..83u64 {
+            assert m.feed(b30, b30)
+            fed += step
+            if fed >= 144_000 {
+                assert loud_test_near(m.read().short_term_lufs, -23.0, 0.1)
+            }
+        }
+    }
+}
+
+test "EBU Tech 3341 Case 10 hits -23 LUFS Max S across all 20 burst offsets" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    for i in 0..20u64 {
+        m.reset()
+        let phase: u64 = 0
+        loud_test_feed_silence(mut m, i * 7_200)
+        loud_test_feed_48k(mut m, tab, 144_000, -23.0, mut phase)
+        loud_test_feed_silence(mut m, 48_000)
+        assert loud_test_near(m.read().max_short_term_lufs, -23.0, 0.1)
+    }
+}
+
+test "EBU Tech 3341 Case 11 tracks 20 ascending Max S bursts in one stream" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    for i in 0..20u64 {
+        let phase: u64 = 0
+        let lead = i * 7_200
+        let level = -38.0 + i.to_f64()
+        loud_test_feed_silence(mut m, lead)
+        loud_test_feed_48k(mut m, tab, 144_000, level, mut phase)
+        loud_test_feed_silence(mut m, 144_000 - lead)
+        assert loud_test_near(m.read().max_short_term_lufs, level.to_f32(), 0.1)
+    }
+}
+
+test "EBU Tech 3341 Case 12 holds momentary loudness constant at -23 LUFS after 1 s" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let step: u64 = 960
+    let amp20 = std.f64.pow(10.0, -20.0 / 20.0)
+    let amp30 = std.f64.pow(10.0, -30.0 / 20.0)
+    let b20: Vec<f32> = Vec.with_capacity(step)
+    let b30: Vec<f32> = Vec.with_capacity(step)
+    for i in 0..step {
+        let s = tab[i % 48]
+        b20.push((amp20 * s).to_f32())
+        b30.push((amp30 * s).to_f32())
+    }
+    let fed: u64 = 0
+    for _ in 0..25u64 {
+        // 0.18 s = 8640 samples = 9 * 960
+        for _ in 0..9u64 {
+            assert m.feed(b20, b20)
+            fed += step
+            if fed >= 48_000 {
+                assert loud_test_near(m.read().momentary_lufs, -23.0, 0.1)
+            }
+        }
+        // 0.22 s = 10560 samples = 11 * 960
+        for _ in 0..11u64 {
+            assert m.feed(b30, b30)
+            fed += step
+            if fed >= 48_000 {
+                assert loud_test_near(m.read().momentary_lufs, -23.0, 0.1)
+            }
+        }
+    }
+}
+
+test "EBU Tech 3341 Case 13 hits -23 LUFS Max M across all 20 burst offsets" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    for i in 0..20u64 {
+        m.reset()
+        let phase: u64 = 0
+        loud_test_feed_silence(mut m, i * 960)
+        loud_test_feed_48k(mut m, tab, 19_200, -23.0, mut phase)
+        loud_test_feed_silence(mut m, 48_000)
+        assert loud_test_near(m.read().max_momentary_lufs, -23.0, 0.1)
+    }
+}
+
+test "EBU Tech 3341 Case 14 tracks 20 ascending Max M bursts in one stream" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    for i in 0..20u64 {
+        let phase: u64 = 0
+        let lead = i * 960
+        let level = -38.0 + i.to_f64()
+        loud_test_feed_silence(mut m, lead)
+        loud_test_feed_48k(mut m, tab, 19_200, level, mut phase)
+        loud_test_feed_silence(mut m, 19_200 - lead)
+        assert loud_test_near(m.read().max_momentary_lufs, level.to_f32(), 0.1)
+    }
+}
+
+test "EBU Tech 3342 Cases 1 and 2 measure 10 LU and 5 LU loudness range" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+
+    // Case 1: 20 s @ -20.0, 20 s @ -30.0 -> LRA = 10 +/- 1 LU.
+    loud_test_feed_48k(mut m, tab, 960_000, -20.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -30.0, mut phase)
+    assert loud_test_near(m.read().loudness_range_lu, 10.0, 1.0)
+
+    // Case 2: 20 s @ -20.0, 20 s @ -15.0 -> LRA = 5 +/- 1 LU.
+    m.reset()
+    phase = 0
+    loud_test_feed_48k(mut m, tab, 960_000, -20.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -15.0, mut phase)
+    assert loud_test_near(m.read().loudness_range_lu, 5.0, 1.0)
+}
+
+test "EBU Tech 3342 Cases 3 and 4 measure 20 LU and 15 LU loudness range" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+    let phase: u64 = 0
+
+    // Case 3: 20 s @ -40.0, 20 s @ -20.0 -> LRA = 20 +/- 1 LU.
+    loud_test_feed_48k(mut m, tab, 960_000, -40.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -20.0, mut phase)
+    assert loud_test_near(m.read().loudness_range_lu, 20.0, 1.0)
+
+    // Case 4: 20 s each @ -50, -35, -20, -35, -50 -> LRA = 15 +/- 1 LU (-50 gated out).
+    m.reset()
+    phase = 0
+    loud_test_feed_48k(mut m, tab, 960_000, -50.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -35.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -20.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -35.0, mut phase)
+    loud_test_feed_48k(mut m, tab, 960_000, -50.0, mut phase)
+    assert loud_test_near(m.read().loudness_range_lu, 15.0, 1.0)
+}
+
+test "loudness stays accurate across sample rates from 8 kHz to 192 kHz" {
+    // 16 kHz through 192 kHz (including non-divisible 11025 Hz sub-block rounding):
+    // 1 kHz stereo sine at -23 dBFS reads M, S, I within +/-0.1 LUFS of -23.0.
+    for rate in [16_000.0f64, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+        let m = loud_test_open(rate.to_f32())
+        let frames = (rate * 4.0).to_u64()
+        loud_test_feed_sine(mut m, rate, frames, 1000.0, -23.0)
+        let r = m.read()
+        assert loud_test_near(r.momentary_lufs, -23.0, 0.1)
+        assert loud_test_near(r.short_term_lufs, -23.0, 0.1)
+        assert loud_test_near(r.integrated_lufs, -23.0, 0.1)
+    }
+
+    // At 8 kHz (4 kHz Nyquist), the exact BS.1770 bilinear Stage 1 shelf warps 1 kHz by -0.20 dB
+    // (theoretical -23.195 LUFS), while 500 Hz matches 48 kHz within +/-0.05 LUFS.
+    let m8 = loud_test_open(8_000.0)
+    loud_test_feed_sine(mut m8, 8_000.0, 32_000, 1000.0, -23.0)
+    let r8 = m8.read()
+    assert loud_test_near(r8.momentary_lufs, -23.195, 0.05)
+    assert loud_test_near(r8.short_term_lufs, -23.195, 0.05)
+    assert loud_test_near(r8.integrated_lufs, -23.195, 0.05)
+
+    let m8_500 = loud_test_open(8_000.0)
+    let m48_500 = loud_test_open(48_000.0)
+    loud_test_feed_sine(mut m8_500, 8_000.0, 32_000, 500.0, -23.0)
+    loud_test_feed_sine(mut m48_500, 48_000.0, 192_000, 500.0, -23.0)
+    assert loud_test_near(m8_500.read().integrated_lufs, m48_500.read().integrated_lufs, 0.05)
+
+    // Non-integer 10 ms sub-block length (110.25 frames/sub-block) stays exact without drift.
+    let m11 = loud_test_open(11_025.0)
+    loud_test_feed_sine(mut m11, 11_025.0, 44_100, 500.0, -23.0)
+    assert loud_test_near(m11.read().integrated_lufs, m48_500.read().integrated_lufs, 0.05)
+}
+
+test "histogram integrated loudness and LRA match unbounded reference within stated bound" {
+    // Feed 36 varied 1.0 s segments spanning -75 dBFS (below gate) to -14 dBFS plus silence.
+    let levels: [f64; 36] = [
+        -24.3, -18.7, -31.2, -45.6, -21.4, -15.9, -28.5, -75.0,
+        -22.1, -19.8, -33.4, -27.0, -14.2, -25.6, -38.9, -20.5,
+        -29.7, -17.3, -23.8, -42.1, -16.4, -26.2, -34.5, -22.9,
+        -19.1, -30.8, -24.7, -15.0, -27.6, -36.2, -21.0, -18.4,
+        -25.1, -32.0, -20.2, -23.4,
+    ]
+    let rate = 16_000.0
+    let m = loud_test_open(16_000.0)
+    let exact = loud_test_ref_new(rate)
+    let w = 2.0 * std.f64.PI * 1000.0 / rate
+    let buf: Vec<f32> = Vec.filled(4000, 0.0)
+    let frame_idx: u64 = 0
+
+    for seg in 0..36u64 {
+        let amp = std.f64.pow(10.0, levels[seg] / 20.0)
+        // 1.0 s = 16000 frames = 4 * 4000.
+        for _ in 0..4u64 {
+            for i in 0..4000u64 {
+                buf[i] = (amp * std.f64.sin(w * (frame_idx + i).to_f64())).to_f32()
+            }
+            assert m.feed(buf, buf)
+            loud_test_ref_feed(mut exact, buf, buf)
+            frame_idx += 4000
+        }
+    }
+
+    let got = m.read()
+    let want_i = loud_test_ref_integrated(exact)
+    let want_lra = loud_test_ref_lra(exact)
+    // Integrated error is 0.000 LU outside the single 0.01 LU bin straddling Gamma_r.
+    assert loud_test_near(got.integrated_lufs, want_i, 0.01)
+    // LRA quantization error is <= +/-0.01 LU from bin centers plus at most one 0.01 LU gate bin.
+    assert loud_test_near(got.loudness_range_lu, want_lra, 0.02)
+}
+
+test "loudness memory stays fixed with zero allocations over long continuous streams" {
+    // 10 minutes (600 s) at 8 kHz = 4,800,000 frames = 60,000 sub-blocks = 6,000 gating blocks.
+    let rate = 8_000.0
+    let m = loud_new(rate)
+    let block: u64 = 4000
+    let amp = std.f64.pow(10.0, -23.0 / 20.0)
+    let buf: Vec<f32> = Vec.with_capacity(block)
+    // 500 Hz has exact 16-sample period at 8 kHz; 4000 = 250 * 16 is phase-continuous.
+    for i in 0..block {
+        buf.push((amp * std.f64.sin(2.0 * std.f64.PI * 500.0 * i.to_f64() / rate)).to_f32())
+    }
+
+    let before_allocs = std.perf.heap_allocs()
+    for _ in 0..1200u64 {
+        loud_feed(mut m, buf, buf)
+    }
+    let mom = loud_momentary_lufs(m)
+    let st = loud_short_term_lufs(m)
+    let integ = loud_integrated_lufs(m)
+    let lra = loud_loudness_range_lu(m)
+    let after_allocs = std.perf.heap_allocs()
+
+    assert after_allocs == before_allocs
+    assert m.int_cnt.len() == LOUD_HIST_BINS
+    assert m.int_eng.len() == LOUD_HIST_BINS
+    assert m.lra_cnt.len() == LOUD_HIST_BINS
+    // Steady tone must show zero drift between M, S, and I after 60,000 sub-blocks.
+    assert loud_test_near(mom, st, 0.01)
+    assert loud_test_near(integ, st, 0.01)
+    assert loud_test_near(lra, 0.0, 0.02)
+}
+
+test "silence, incomplete windows, below-gate audio, reset, and extreme finite inputs behave safely" {
+    let tab = loud_test_unit_48k()
+    let m = loud_test_open(48_000.0)
+
+    // Before any audio arrives: all loudness readings are FLOOR_DB and LRA is 0.0.
+    let r0 = m.read()
+    assert r0.momentary_lufs == FLOOR_DB
+    assert r0.max_momentary_lufs == FLOOR_DB
+    assert r0.short_term_lufs == FLOOR_DB
+    assert r0.max_short_term_lufs == FLOOR_DB
+    assert r0.integrated_lufs == FLOOR_DB
+    assert r0.loudness_range_lu == 0.0
+
+    // Incomplete 200 ms burst (< 400 ms) must not produce premature M/S/I readings.
+    let phase: u64 = 0
+    loud_test_feed_48k(mut m, tab, 9_600, -23.0, mut phase)
+    let r_short = m.read()
+    assert r_short.momentary_lufs == FLOOR_DB
+    assert r_short.integrated_lufs == FLOOR_DB
+    assert r_short.short_term_lufs == FLOOR_DB
+    assert r_short.loudness_range_lu == 0.0
+
+    // After 1.0 s total (>= 400 ms, < 3.0 s): M and I are active, S and LRA still wait for 3.0 s.
+    loud_test_feed_48k(mut m, tab, 38_400, -23.0, mut phase)
+    let r_1s = m.read()
+    assert loud_test_near(r_1s.momentary_lufs, -23.0, 0.1)
+    assert loud_test_near(r_1s.integrated_lufs, -23.0, 0.1)
+    assert r_1s.short_term_lufs == FLOOR_DB
+    assert r_1s.max_short_term_lufs == FLOOR_DB
+    assert r_1s.loudness_range_lu == 0.0
+
+    // Reset clears everything cleanly back to FLOOR_DB / 0.0.
+    m.reset()
+    let r_rst = m.read()
+    assert r_rst.momentary_lufs == FLOOR_DB
+    assert r_rst.max_momentary_lufs == FLOOR_DB
+    assert r_rst.short_term_lufs == FLOOR_DB
+    assert r_rst.max_short_term_lufs == FLOOR_DB
+    assert r_rst.integrated_lufs == FLOOR_DB
+    assert r_rst.loudness_range_lu == 0.0
+
+    // 5.0 s of pure silence produces FLOOR_DB everywhere and 0.0 LRA.
+    loud_test_feed_silence(mut m, 240_000)
+    let r_sil = m.read()
+    assert r_sil.momentary_lufs == FLOOR_DB
+    assert r_sil.max_momentary_lufs == FLOOR_DB
+    assert r_sil.short_term_lufs == FLOOR_DB
+    assert r_sil.max_short_term_lufs == FLOOR_DB
+    assert r_sil.integrated_lufs == FLOOR_DB
+    assert r_sil.loudness_range_lu == 0.0
+
+    // 5.0 s of -75 dBFS tone (below the -70 LUFS absolute gate): M and S read -75, while I and LRA stay gated.
+    m.reset()
+    phase = 0
+    loud_test_feed_48k(mut m, tab, 240_000, -75.0, mut phase)
+    let r_quiet = m.read()
+    assert loud_test_near(r_quiet.momentary_lufs, -75.0, 0.15)
+    assert loud_test_near(r_quiet.short_term_lufs, -75.0, 0.15)
+    assert r_quiet.integrated_lufs == FLOOR_DB
+    assert r_quiet.loudness_range_lu == 0.0
+
+    // Extreme finite inputs (1.0e30) must never trap or produce NaN/Inf.
+    m.reset()
+    let huge: Vec<f32> = Vec.filled(4000, 1.0e30)
+    for _ in 0..40u64 {
+        assert m.feed(huge, huge)
+    }
+    let r_huge = m.read()
+    assert std.f32.is_finite(r_huge.momentary_lufs)
+    assert std.f32.is_finite(r_huge.max_momentary_lufs)
+    assert std.f32.is_finite(r_huge.short_term_lufs)
+    assert std.f32.is_finite(r_huge.max_short_term_lufs)
+    assert std.f32.is_finite(r_huge.integrated_lufs)
+    assert std.f32.is_finite(r_huge.loudness_range_lu)
+}
