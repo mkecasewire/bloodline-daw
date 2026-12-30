@@ -68,12 +68,18 @@ pub fn Engine.give_key(mut e: Engine, key: u32, velocity: f64, on: bool) -> bool
 pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let n = frames.to_u64()
     if n == 0 || n > notefx.MAX_BLOCK || out.len < HAND_WORDS { return 0 }
-    // The effects so far do not depend on the time.
-    let time = notefx.Time {}
-    for x in mut e.hand.chain {
-        x.process(e.hand.waiting.view_of(), time, n)
+    let from = e.pos.to_f64()
+    let (beat, _) = beat_at(e.current.plan.paces, from, e.rate)
+    let (end, _) = beat_at(e.current.plan.paces, from + n.to_f64(), e.rate)
+    // The mean tempo of the block, so that the next one begins where this one ends, also behind a change.
+    let bpm = (end - beat) * 60.0 * e.rate / n.to_f64()
+    let time = notefx.Time { beat, bpm, playing: e.playing }
+    for i in 0..e.hand.chain.len() {
+        // Only a pattern follows the song. Without that, the keys of the others stay down through a start and a stop.
+        let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR { time } else { notefx.Time { bpm } }
+        e.hand.chain[i].process(e.hand.waiting.view_of(), at, n)
         e.hand.waiting.clear()
-        for y in x.events() { e.hand.waiting.push(y) }
+        for y in e.hand.chain[i].events() { e.hand.waiting.push(y) }
     }
     let count: u64 = 0
     for y in e.hand.waiting {

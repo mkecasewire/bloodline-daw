@@ -16,6 +16,7 @@ priv struct Region {
     loop_start: f64 = 0.0
     /// In frames.
     crossfade: f64 = 0.0
+    backwards: bool = false
 }
 
 /// A region of a recording of known length, in frames.
@@ -27,13 +28,22 @@ priv struct Span {
     cycle: i64
     /// Where the crossfade into the next round starts.
     seam: i64
+    /// The recording is read from its last frame. The places here count from there too.
+    backwards: bool
 }
 
 priv fn Region.span(r: Region, frames: u64) -> Span {
+    let start = frame_at(r.start, frames)
     let end = frame_at(r.end, frames)
     let cycle = if r.loop_on { std.num.max(0, end - frame_at(r.loop_start, frames)) } else { 0 }
+    if r.backwards {
+        let from = frames.to_i64() - end
+        end = frames.to_i64() - start
+        start = from
+        cycle = std.num.min(cycle, end)
+    }
     let fade = std.num.min(r.crossfade.to_i64(), cycle)
-    Span { start: frame_at(r.start, frames), end, cycle, seam: end - fade }
+    Span { start, end, cycle, seam: end - fade, backwards: r.backwards }
 }
 
 priv fn frame_at(fraction: f64, frames: u64) -> i64 { (fraction * frames.to_f64() + 0.5).to_i64() }
@@ -52,12 +62,32 @@ priv struct Reader {
     /// Frames of the recording per frame of output.
     speed: f64 = 1.0
     filter: u64 = 0
+    /// It plays to the end, whatever its key does.
+    whole: bool = false
+    /// The envelopes of the filter and the pitch.
+    sweep: Envelope = Envelope {}
+    bend: Envelope = Envelope {}
+    /// Semitones left to slide, and how many per tick.
+    slide: f64 = 0.0
+    slide_step: f64 = 0.0
+    /// Two filters in a row for the left side, then the same for the right.
+    tone: [audio.CytomicSvf; 4] = [audio.CytomicSvf {}; 4]
 }
 
 struct Sampler {
     readers: Vec<Reader>
     rate: f64
     amp: Rates
+    sweep: Rates
+    bend: Rates
+    last_pitch: Option<u32> = .None
+    /// The keys that are down while one voice slides between them, the latest last.
+    keys: [u32; 16] = [0; 16]
+    key_count: u64 = 0
+    /// The filter that is heard, as `tone_of` says, and how much of it: another one waits until this has faded.
+    tone: u32 = 0
+    wet: f32 = 0.0
+    wet_step: f32 = 0.0
     kernel: Kernel
     /// Weights and frames of one output frame.
     weights: Vec<f32>
@@ -69,6 +99,8 @@ fn Sampler.new(rate: f64, v: Values) -> Sampler {
         readers: Vec.filled(SAMPLER_VOICES * 2, Reader {})
         rate
         amp: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        sweep: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
+        bend: Rates { attack: 1.0, decay: 0.0, release: 0.0 }
         kernel: Kernel.new()
         weights: Vec.filled(MAX_TAPS, 0.0)
         window: Vec.filled(MAX_TAPS, 0.0)
@@ -79,33 +111,156 @@ fn Sampler.new(rate: f64, v: Values) -> Sampler {
 
 fn Sampler.set_times(mut s: Sampler, v: Values) {
     s.amp = Rates.new(v.target(SAMPLER_ATTACK), v.target(SAMPLER_DECAY), v.target(SAMPLER_RELEASE), s.rate)
+    let ticks = s.rate / TICK.to_f64()
+    s.sweep = Rates.new(v.target(catalog.SAMPLER_FILTER_ATTACK), v.target(catalog.SAMPLER_FILTER_DECAY), v.target(catalog.SAMPLER_FILTER_RELEASE), ticks)
+    s.bend = Rates.new(v.target(catalog.SAMPLER_PITCH_ATTACK), v.target(catalog.SAMPLER_PITCH_DECAY), v.target(catalog.SAMPLER_PITCH_RELEASE), ticks)
+}
+
+// The kind of filter, and 8 more for a steep one. 0 is none.
+priv fn tone_of(v: Values) -> u32 {
+    let kind = v.target(catalog.SAMPLER_FILTER).to_u32()
+    if kind == 0 { 0 } else { kind + 8 * v.target(catalog.SAMPLER_STEEP).to_u32() }
+}
+
+/// Takes the chosen filter at once, for when nothing sounds.
+fn Sampler.settle(mut s: Sampler, v: Values) {
+    s.tone = tone_of(v)
+    s.wet = if s.tone == 0 { 0.0 } else { 1.0 }
+    s.wet_step = 0.0
+}
+
+// Moves on to the tick that begins now.
+priv fn Sampler.fade_tone(mut s: Sampler, v: Values) {
+    s.wet += s.wet_step * TICK.to_f32()
+    let want = tone_of(v)
+    if s.tone != want && s.wet < 0.001 {
+        s.wet = 0.0
+        s.tone = want
+        for r in mut s.readers { r.tone = [audio.CytomicSvf {}; 4] }
+    }
+    let to: f32 = if s.tone != want || want == 0 { 0.0 } else { 1.0 }
+    let step = 1.0 / (v.ticks * TICK.to_u32()).to_f32()
+    s.wet_step = std.num.clamp((to - s.wet) / TICK.to_f32(), -step, step)
 }
 
 fn Sampler.start(mut s: Sampler, slot: u64, n: Note, v: Values) {
+    let whole = v.target(catalog.SAMPLER_ONE_SHOT) == 1.0
+    let glide = v.target(catalog.SAMPLER_GLIDE)
+    s.keys[0] = n.pitch
+    s.key_count = 1
+    let slide = if glide > 0.0 && v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 && s.last_pitch is .Some(last) { last.to_f64() - n.pitch.to_f64() } else { 0.0 }
+    s.last_pitch = .Some(n.pitch)
     let r = Reader {
+        whole
+        slide
+        slide_step: slide / std.num.max(1.0, glide * s.rate / TICK.to_f64())
         part: Region {
             start: v.target(SAMPLER_START)
             end: v.target(SAMPLER_END)
-            loop_on: v.target(SAMPLER_LOOP) == 1.0
+            loop_on: v.target(SAMPLER_LOOP) == 1.0 && !whole
             loop_start: v.target(SAMPLER_LOOP_START)
             crossfade: std.f64.round(v.target(SAMPLER_CROSSFADE) * s.rate)
+            backwards: v.target(catalog.SAMPLER_REVERSE) == 1.0
         }
         root: v.target(SAMPLER_ROOT)
     }
-    r.aim(n, v)
+    // An attack of no time is over at the first frame.
+    let _ = r.sweep.step(s.sweep, v.now(catalog.SAMPLER_FILTER_SUSTAIN))
+    let _ = r.bend.step(s.bend, v.now(catalog.SAMPLER_PITCH_SUSTAIN))
+    r.aim(n, v, s.rate, s.tone)
     s.readers[slot] = move r
 }
 
-priv fn Reader.aim(mut r: Reader, n: Note, v: Values) {
-    r.speed = std.f64.exp2((n.pitch.to_f64() + n.bend(v) - r.root + v.now(SAMPLER_TUNE) / 100.0) / 12.0)
+/// Has the one voice slide to a key that is pressed while another is down. False if the key starts a note of its own.
+fn Sampler.slide_to(mut s: Sampler, mut notes: Notes, pitch: u32, v: Values) -> bool {
+    if v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 || v.target(catalog.SAMPLER_GLIDE) == 0.0 { return false }
+    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading }) else { return false }
+    if notes.slots[slot].pitch == pitch { return false }
+    s.forget(pitch)
+    if s.key_count == 16 { s.forget(s.keys[0]) }
+    s.keys[s.key_count] = pitch
+    s.key_count += 1
+    s.move_to(mut notes, slot, pitch, v)
+    true
+}
+
+/// Has it slide back when that key is let go. False if no other key is down.
+fn Sampler.slide_back(mut s: Sampler, mut notes: Notes, pitch: u32, v: Values) -> bool {
+    if v.target(catalog.SAMPLER_ONE_VOICE) == 0.0 || v.target(catalog.SAMPLER_GLIDE) == 0.0 { return false }
+    s.forget(pitch)
+    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading && n.pitch == pitch }) else { return false }
+    if s.key_count == 0 { return false }
+    s.move_to(mut notes, slot, s.keys[s.key_count - 1], v)
+    true
+}
+
+priv fn Sampler.forget(mut s: Sampler, pitch: u32) {
+    let kept: u64 = 0
+    for i in 0..s.key_count {
+        if s.keys[i] != pitch {
+            s.keys[kept] = s.keys[i]
+            kept += 1
+        }
+    }
+    s.key_count = kept
+}
+
+priv fn Sampler.move_to(mut s: Sampler, mut notes: Notes, slot: u64, pitch: u32, v: Values) {
+    let slide = s.readers[slot].slide + notes.slots[slot].pitch.to_f64() - pitch.to_f64()
+    s.readers[slot].slide = slide
+    s.readers[slot].slide_step = slide / std.num.max(1.0, v.target(catalog.SAMPLER_GLIDE) * s.rate / TICK.to_f64())
+    notes.slots[slot].pitch = pitch
+    s.last_pitch = .Some(pitch)
+}
+
+/// The notes of a key that play to the end go on without it.
+fn Sampler.let_ring(s: Sampler, mut notes: Notes, pitch: u32) {
+    for i in 0..s.readers.len() { if s.readers[i].whole && notes.slots[i].pitch == pitch { notes.slots[i].held = false } }
+}
+
+priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
+    let moved = n.bend(v) + r.slide
+    let lift = r.bend.level * v.now(catalog.SAMPLER_PITCH_AMOUNT)
+    r.speed = std.f64.exp2((n.pitch.to_f64() + moved - r.root + v.now(SAMPLER_TUNE) / 100.0 + lift) / 12.0)
     r.filter = filter_for(r.speed)
+    if tone == 0 { return }
+    let octaves = v.now(catalog.SAMPLER_CUTOFF) + r.sweep.level * v.now(catalog.SAMPLER_FILTER_AMOUNT)
+        + (n.pitch.to_f64() + moved - 60.0) / 12.0 * v.now(catalog.SAMPLER_FILTER_KEY)
+    let hz = audio.fast_exp2(octaves.to_f32())
+    // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
+    let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())
+    let steep = tone > 8
+    r.tone[0].set_params_at_sr(hz, if steep { q * 0.7654 } else { q }, rate.to_f32())
+    r.tone[1].set_params_at_sr(hz, 1.3066, rate.to_f32())
+    for i in 0..2 {
+        let t = r.tone[i]
+        r.tone[i + 2] = audio.CytomicSvf { ic1eq: r.tone[i + 2].ic1eq, ic2eq: r.tone[i + 2].ic2eq, ..t }
+    }
+}
+
+/// One value through the filter of one side.
+@inline
+priv fn Reader.colour(mut r: Reader, side: u64, mode: audio.SvfMode, steep: bool, x: f32) -> f32 {
+    let y = r.tone[side * 2].step(mode, x)
+    if steep { y = r.tone[side * 2 + 1].step(mode, y) }
+    clamp_sample(y)
 }
 
 fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
+    s.fade_tone(v)
     for i in 0..s.readers.len() {
         if !notes.slots[i].used { continue }
         v.enter(SAMPLER, notes.slots[i].pitch, notes.ages[i])
-        s.readers[i].aim(notes.slots[i], v)
+        let r = s.readers[i]
+        if !notes.slots[i].held && !r.whole {
+            r.sweep.release()
+            r.bend.release()
+        }
+        let _ = r.sweep.step(s.sweep, v.now(catalog.SAMPLER_FILTER_SUSTAIN))
+        let _ = r.bend.step(s.bend, v.now(catalog.SAMPLER_PITCH_SUSTAIN))
+        r.slide = if r.slide.abs() <= r.slide_step.abs() { 0.0 } else { r.slide - r.slide_step }
+        r.aim(notes.slots[i], v, s.rate, s.tone)
+        s.readers[i] = move r
         v.leave()
     }
 }
@@ -123,6 +278,10 @@ fn Sampler.render(
 ) {
     let sustain = v.now(SAMPLER_SUSTAIN)
     let cut = std.num.max(1.0, CUT_S * s.rate)
+    let tone: Option<audio.SvfMode> = match s.tone % 8 {
+        1 => .Some(.LowPass), 2 => .Some(.BandPass), 3 => .Some(.HighPass), 4 => .Some(.Notch), _ => .None
+    }
+    let steep = s.tone > 8
     for i in 0..s.readers.len() {
         if !notes.slots[i].used { continue }
         let n = notes.slots[i]
@@ -130,6 +289,7 @@ fn Sampler.render(
         let speed = s.readers[i].speed
         let looped = s.readers[i].looped
         let opening = s.readers[i].opening
+        let last_fade = if s.readers[i].whole { std.num.max(cut, v.target(SAMPLER_RELEASE) * s.rate) } else { cut }
         let pos = span.start.to_f64()
         if s.readers[i].at is .Some(p) { pos = p } else if span.start == 0 { opening = 1.0 }
         for k in 0..left.len() {
@@ -144,16 +304,18 @@ fn Sampler.render(
             }
             let g = n.step(s.amp, sustain, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64()) * opening
             opening = std.num.min(1.0, opening + 1.0 / cut)
-            if span.cycle == 0 { g *= std.num.min(1.0, (span.end.to_f64() - pos) / speed / cut) }
-            if g != 0.0 {
+            if span.cycle == 0 { g *= std.num.min(1.0, (span.end.to_f64() - pos) / speed / last_fade) }
+            if g != 0.0 || tone.is_some() {
                 let taps = s.kernel.weigh(s.readers[i].filter, speed, pos, mut s.weights)
-                let x = read(sample_l, span, looped, taps, s.weights, mut s.window) * g.to_f32()
-                left[k] += x
-                right[k] += if sample_r.len() == 0 {
-                    x
-                } else {
-                    read(sample_r, span, looped, taps, s.weights, mut s.window) * g.to_f32()
+                let x = read(sample_l, span, looped, taps, s.weights, mut s.window)
+                let y = if sample_r.len() == 0 { x } else { read(sample_r, span, looped, taps, s.weights, mut s.window) }
+                if tone is .Some(mode) {
+                    let wet = s.wet + s.wet_step * (at + k).to_f32()
+                    x += (s.readers[i].colour(0, mode, steep, x) - x) * wet
+                    y = if sample_r.len() == 0 { x } else { y + (s.readers[i].colour(1, mode, steep, y) - y) * wet }
                 }
+                left[k] += x * g.to_f32()
+                right[k] += y * g.to_f32()
             }
             pos += speed
             if !n.used { break }
@@ -178,13 +340,18 @@ priv fn read(sample: [f32], span: Span, looped: bool, taps: Taps, weights: [f32]
     let last = taps.first + taps.count.to_i64()
     let clear_from: i64 = if looped { span.end - span.cycle } else { 0 }
     let clear_to = if span.cycle > 0 { span.seam } else { sample.len().to_i64() }
-    let x = if taps.first >= clear_from && last <= clear_to {
+    let x = if taps.first >= clear_from && last <= clear_to && !span.backwards {
         dot(sample[taps.first.to_u64()..][0..taps.count], weights)
     } else {
         gather(sample, span, looped, taps.first, mut window[0..taps.count])
         dot(window[0..taps.count], weights)
     }
-    // Also catches a recording that holds NaN.
+    clamp_sample(x)
+}
+
+/// Also catches a recording that holds NaN.
+@inline
+priv fn clamp_sample(x: f32) -> f32 {
     if x.abs() <= MAX_SAMPLE { x } else if x > 0.0 { MAX_SAMPLE } else if x < 0.0 { -MAX_SAMPLE } else { 0.0 }
 }
 
@@ -198,10 +365,10 @@ priv fn gather(sample: [f32], span: Span, looped: bool, first: i64, mut out: [f3
         if i >= span.end { i = loop_start + (i - loop_start) % span.cycle }
     }
     for k in 0..out.len() {
-        let x = frame_or_zero(sample, i)
+        let x = frame_or_zero(sample, i, span.backwards)
         if span.cycle > 0 && i >= span.seam {
             let part = (i - span.seam).to_f32() / (span.end - span.seam).to_f32()
-            x += (frame_or_zero(sample, i - span.cycle) - x) * part
+            x += (frame_or_zero(sample, i - span.cycle, span.backwards) - x) * part
         }
         out[k] = x
         i += 1
@@ -210,7 +377,8 @@ priv fn gather(sample: [f32], span: Span, looped: bool, first: i64, mut out: [f3
 }
 
 @inline
-priv fn frame_or_zero(sample: [f32], i: i64) -> f32 {
+priv fn frame_or_zero(sample: [f32], place: i64, backwards: bool) -> f32 {
+    let i = if backwards { sample.len().to_i64() - 1 - place } else { place }
     if i >= 0 && i < sample.len().to_i64() { sample[i.to_u64()] } else { 0.0 }
 }
 

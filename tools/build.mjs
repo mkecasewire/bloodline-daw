@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { delimiter, join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -53,6 +53,8 @@ function guidePage(folder, file, pages) {
       else if (strong) html += `<strong>${plain(strong)}</strong>`
       else if (code) html += `<code>${escape(code)}</code>`
       else if (pages.includes(href)) html += `<a href="#guide-${href.slice(0, -3)}">${plain(label)}</a>`
+      // Runs the command of this name in the app. tools/guide.test.mjs checks that there is one.
+      else if (href === 'app') html += `<button type="button" class="command">${plain(label)}</button>`
       else if (/^https?:\/\/[^<>"\\]+$/.test(href) && URL.canParse(href)) {
         html += `<a href="${escape(href)}" target="_blank" rel="noopener noreferrer">${plain(label)}</a>`
       } else invalid(href)

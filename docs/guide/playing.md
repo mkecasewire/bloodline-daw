@@ -74,8 +74,8 @@ Select a track with a VST3 instrument and play. The Bloodline Companion app must
 sound comes about 15 to 20 ms later than that of a built-in instrument, and the first note a little later still. Each VST3
 effect on the track adds a little more.
 
-- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track are
-  left out while you play, and come back when you start the song again.
+- Effects on the track work as usual, VST3 effects too. VST3 effects on a group, a return or the main track add
+  about 20 ms each time the sound goes through one of these. For the least delay, switch them off while you play.
 - The pitch and modulation wheels reach the instrument, both while you play and from the notes in the song. How far a bend goes
   is set in the instrument itself: choose two semitones there to match the rest of Bloodline. What the modulation wheel does
   is up to the instrument, and some ignore the wheels.
@@ -103,6 +103,19 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 - **Transpose** moves everything that comes out.
 - **Lowest key** and **Highest key** limit it to a part of the keyboard. Other keys play as they are.
 - **Own notes**, the last scale in the list, lets you choose what each of the twelve keys plays.
+
+## Arpeggios, chords and other changes
+
+The same menu has more effects that change notes on their way to the instrument. They work one after the other, from
+top to bottom, and always before the effects on the sound.
+
+- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher.
+- **Chord** adds up to six notes to each key. With **Follow scale** they stay in the scale you choose.
+- **Note echo** repeats each note, softer every time.
+- **Velocity** makes notes softer, louder or all the same. **Softest out** and **Loudest out** set the range.
+- **Note length** gives every note the same length.
+- **Pitch** moves all notes and leaves out those beyond **Lowest key** and **Highest key**.
+- **Random** moves some notes by chance. **Chance** says how many.
 
 ## When a device goes away
 

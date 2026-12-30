@@ -42,3 +42,60 @@ test "bad words, keys and buffers change nothing" {
     assert e.give_key(61, 0.5, true) && e.take_keys(0, mut out) == 0 && e.take_keys(128, mut out[0..10]) == 0
     assert taken(mut e) == [60.0, 0.5]
 }
+
+test "an arpeggio follows the song, and a chord outlives a stop" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_ARPEGGIATOR.to_f64(), catalog.param_count(catalog.NOTE_ARPEGGIATOR).to_f64()]
+    for p in catalog.params(catalog.NOTE_ARPEGGIATOR) { words.push(p.default) }
+    assert e.set_note_effects(words, mut out) == .Some(0) && e.give_key(60, 0.5, true) && e.give_key(64, 0.5, true)
+    let starts: Vec<f64> = []
+    e.play(0.0)
+    for _ in 0..200u64 {
+        let got = taken(mut e)
+        for i in 0..got.len() / 2 { if got[2 * i + 1] > 0.0 { starts.push(got[2 * i]) } }
+        let _ = render(mut e, 128, 128)
+    }
+    // At least four sixteenths at any tempo of the fixture, by turns.
+    assert starts.len() >= 4 && starts[0..4] == [60.0, 64.0, 60.0, 64.0]
+    e.stop()
+    let last = taken(mut e)
+    assert taken(mut e).is_empty() && (last.is_empty() || last[last.len() - 1] == 0.0)
+    let chord: Vec<f64> = [catalog.NOTE_CHORD.to_f64(), catalog.param_count(catalog.NOTE_CHORD).to_f64()]
+    for p in catalog.params(catalog.NOTE_CHORD) { chord.push(p.default) }
+    assert e.set_note_effects(chord, mut out).is_some()
+    e.play(0.0)
+    assert e.give_key(60, 0.5, true) && taken(mut e) == [60.0, 0.5, 64.0, 0.5, 67.0, 0.5]
+    e.stop()
+    assert taken(mut e).is_empty() && e.give_key(60, 0.0, false) && taken(mut e).len() == 6
+}
+
+test "an arpeggio stays on the beat and in its order when the tempo changes" {
+    let e = open()
+    let rate = e.rate
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(changing([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_ARPEGGIATOR.to_f64(), catalog.param_count(catalog.NOTE_ARPEGGIATOR).to_f64()]
+    for p in catalog.params(catalog.NOTE_ARPEGGIATOR) { words.push(p.default) }
+    // One key each beat.
+    words[2 + notefx.ARP_STEP.to_u64()] = 2.0
+    assert e.set_note_effects(words, mut out) == .Some(0) && e.give_key(60, 0.5, true) && e.give_key(64, 0.5, true)
+    e.play(0.0)
+    let starts: Vec<(u64, f64)> = []
+    for block in 0..(15.8 * rate / 128.0).to_u64() {
+        let got = taken(mut e)
+        for i in 0..got.len() / 2 { if got[2 * i + 1] > 0.0 { starts.push((block, got[2 * i])) } }
+        let _ = render(mut e, 128, 128)
+    }
+    // 120 to beat 8, then 60 that climbs to 120 at beat 16, and 90 from beat 24, as in `tempo_tests.blood`.
+    let want: Vec<(u64, f64)> = []
+    for beat in 0..28u64 {
+        let b = beat.to_f64()
+        let second = if beat <= 8 { b / 2.0 } else if beat <= 16 { 4.0 + 8.0 * std.f64.ln(1.0 + (b - 8.0) / 8.0) } else if beat <= 24 {
+            4.0 + 8.0 * std.f64.ln(2.0) + (b - 16.0) / 2.0
+        } else { 8.0 + 8.0 * std.f64.ln(2.0) + (b - 24.0) / 1.5 }
+        want.push((((second * rate + 0.001).to_u64() / 128), if beat % 2 == 0 { 60.0 } else { 64.0 }))
+    }
+    assert starts == want
+}

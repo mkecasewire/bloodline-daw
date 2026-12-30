@@ -225,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":25", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":26", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -257,19 +257,20 @@ test "a take of notes keeps the loop, and lands in one undo step together with t
     let s = fixture()
     s.set_loop_on(true)
     let before = s.project().to_owned()
-    for (audio, keys) in [(0u32, 0u32), (2, 2), (4, 1), (1, 4), (0, 99)] { assert !s.begin_takes(audio, keys, 0.0) }
-    assert s.begin_takes(0, 1, 4.0) && s.recording().is_none() && !s.undo() && !s.delete_track(1)
+    let bad: Vec<(Vec<u32>, u32)> = [([0], 0), ([], 0), ([2], 2), ([4], 1), ([1], 4), ([], 99), ([2, 2], 1)]
+    for (audio, keys) in bad { assert !s.begin_takes(audio, keys, 0.0) }
+    assert s.begin_takes([], 1, 4.0) && s.recording().is_empty() && !s.undo() && !s.delete_track(1)
     assert read_words(s, 0.0)[4] == 1.0
     let played = PlayedNotes { start: 4.0, dur: 4.0, notes: tune([(0.5, 1.0, 60)]) }
-    let made = s.end_takes(0, 0.0, played)
+    let made = s.end_takes([], 0.0, played)
     assert made.len() == 1 && s.clip_notes(made[0]) is .Some(xs) && xs == played.notes[..]
     assert s.undo() && s.project() == before
     let sample = add_sample(mut s, 24000)
-    assert s.begin_takes(2, 1, 4.0) && s.recording() == .Some(2) && read_words(s, 0.0)[4] == 1.0
-    assert s.end_takes(sample, 0.5, played).len() == 2
+    assert s.begin_takes([2], 1, 4.0) && s.recording()[..] == [2] && read_words(s, 0.0)[4] == 1.0
+    assert s.end_takes([sample], 0.5, played).len() == 2
     assert s.undo() && s.project() == before
     // Nothing was played and nothing recorded.
-    assert s.begin_takes(2, 1, 4.0) && s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [] }).is_empty()
+    assert s.begin_takes([2], 1, 4.0) && s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [] }).is_empty()
     assert s.project() == before && s.set_bpm(100.0)
 }
 

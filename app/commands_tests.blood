@@ -4,7 +4,7 @@ namespace app;
 priv const DOWN_KEY: f64 = 63233.0
 priv const UP_KEY: f64 = 63232.0
 
-priv fn Rig.find(mut r: Rig, text: str) {
+fn Rig.find(mut r: Rig, text: str) {
     if !(r.m.menu is .Find) { r.key(CTRL, 107.0) }
     assert r.m.menu is .Find
     r.m.find.field.set(text)
@@ -12,7 +12,7 @@ priv fn Rig.find(mut r: Rig, text: str) {
     r.redraw()
 }
 
-priv fn Rig.run(mut r: Rig, text: str) {
+fn Rig.run(mut r: Rig, text: str) {
     r.find(text)
     r.key(0, 13.0)
     assert !(r.m.menu is .Find)

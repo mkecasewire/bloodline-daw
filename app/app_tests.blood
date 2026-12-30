@@ -1724,6 +1724,14 @@ test "row positions stay invertible below the last track after folding" {
     }
 }
 
+test "the window asks for the folder of the project, not for one that every project has" {
+    let paths = ["K:/Sets/A Project/Samples/Imported/kick.wav", "K:/Sets/A Project/Samples/Recorded/vox.wav", "D:/Samples/clap.wav"]
+    let set = ableton.Set { files: [ableton.File { path: path.clone(), size: 0, seconds: 1.0 } for path in paths] }
+    let x = LiveImport { name: "A", set, found: [false, false, false] }
+    let asked = [f.0.clone() for f in x.folders()]
+    assert std.text.join(asked, " ") == "K:\\Sets\\A Project D:\\Samples"
+}
+
 test "a Live set replaces the project once its audio is there" {
     let clip = "<AudioClip><CurrentStart Value=\"4\" /><CurrentEnd Value=\"6\" /><Loop><LoopStart Value=\"0\" /><LoopEnd Value=\"1\" /><LoopOn Value=\"false\" /></Loop><Name Value=\"clap\" /><SampleRef><FileRef><Path Value=\"D:/kit/clap.wav\" /></FileRef><DefaultDuration Value=\"8000\" /><DefaultSampleRate Value=\"8000\" /></SampleRef></AudioClip>"
     let track = "<AudioTrack><Name><UserName Value=\"Claps\" /></Name><DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>$clip</Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>"
@@ -1750,6 +1758,26 @@ test "a Live set replaces the project once its audio is there" {
     assert r.m.open_live("Song", set) && r.m.build_live([0]) && r.m.menu is .LeftOut
     assert r.m.song.project().clips.is_empty()
     if r.m.live is .Some(x) { assert x.report.left_out[0].contains("clap.wav") }
+    r.redraw()
+
+    // Another file has only its name.
+    assert r.m.open_live("Song", set)
+    for bad in ["", "{}", "[]", "[\"a\",\"b\"]"] { assert !r.m.live_unsure(std.bytes.of_str(bad)) }
+    assert r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    assert r.m.build_live([0])
+    if r.m.live is .Some(x) { assert x.report.left_out[1].contains("clap.wav: there is one in Other Project/Samples") }
+
+    // The user takes it all the same.
+    assert r.m.open_live("Song", set) && r.m.live_unsure(std.bytes.of_str("[\"Other Project/Samples\"]"))
+    r.redraw()
+    r.m.effects.clear()
+    r.pick("Use it anyway")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (12, 1.0) && r.m.menu is .LiveSet
+    assert r.m.live_found([1])
+    r.redraw()
+    assert r.controls("Use it anyway").is_empty() && r.m.build_live([sample(mut r.m, "clap", 1.0)])
+    if r.m.live is .Some(x) { assert x.report.left_out.is_empty() && says(x.report.changed, "1 audio file, taken by the name alone: clap.wav") }
     r.redraw()
 }
 
@@ -2164,6 +2192,26 @@ pub fn Rig.press_button(mut r: Rig, name: str) {
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
 
+test "the project menu can import a folder and stop it from the status bar" {
+    let r = Rig.empty()
+    r.press_button("Project menu")
+    assert r.controls("Import a folder…").len() == 1
+    r.press_button("Import a folder…")
+    assert r.m.effects == [(65u32, 0.0f64)]
+    r.m.host_notice("\u{1f}Importing 1 of 4")
+    let id = sample(mut r.m, "From a folder", 1.0)
+    r.redraw()
+    assert r.m.files == [id] && r.m.song.project().tracks.is_empty()
+    assert r.controls("Stop import").len() == 1
+    r.press_button("Stop import")
+    assert r.m.effects[1] == (66, 0.0)
+    r.m.host_notice("\u{1f}")
+    r.redraw()
+    assert r.controls("Stop import").is_empty()
+    r.m.host_notice("Exporting the mix…")
+    assert r.m.notice == "Exporting the mix…"
+}
+
 test "the loudness panel asks for measurements, shows them and drops those of an older song" {
     let r = Rig.new()
     let values: Vec<f32> = [-14.0f32 for _ in 0..43]
@@ -2377,7 +2425,7 @@ priv fn ready() -> Rig {
     r.click(0, x + 5.0, y + 5.0)
     assert r.m.rec.open && asked(mut r) == "8:1"
     r.m.input_names("Interface\nWebcam", 0)
-    r.m.input_state(INPUT_OPEN)
+    r.m.input_state(INPUT_OPEN, 2)
     r.redraw()
     r
 }
@@ -2390,17 +2438,17 @@ test "a take is armed, counted in, recorded and placed as one undo step" {
     r.m.transport(1.0, true)
     r.redraw()
     assert r.m.playhead() == 2.0 && status_text(r.m).contains("beats. Escape cancels")
-    r.m.input_level(0.5)
+    r.m.input_levels([0.5, 0.25])
     r.m.transport(1.5, true)
-    r.m.input_level(0.5)
-    assert r.m.playhead() == 3.0 && r.m.rec.wave.len() == 1
+    r.m.input_levels([0.5, 0.25])
+    assert r.m.playhead() == 3.0 && r.m.rec.armed[0].wave.len() == 1
     r.redraw()
     r.key(0, 32.0)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving && !r.m.clock.playing
     // Half a second was recorded before the song began, and one second after that.
     let id = sample(mut r.m, "take", 1.5)
-    assert !r.m.take(id, 0.5, 0.0, 1000, 0) && r.m.taking()
-    assert r.m.take(id, 0.5, 0.0, 1, 0) && !r.m.taking()
+    assert !r.m.take([id], 0.5, 0.0, 1000, 0) && r.m.taking()
+    assert r.m.take([id], 0.5, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     assert r.m.picked.len() == 1 && r.m.song.clip(r.m.picked[0]) is .Some(c) && c.offset == 0.5
     r.key(CTRL, 122.0)
@@ -2423,14 +2471,14 @@ test "what a take does not allow is refused with the reason" {
     assert !r.m.import_midi("song", file_of(midi.Song { tracks: [part("One", 0, run(4))] }), -1.0, -1.0)
     assert r.m.notice == "Stop recording before you import MIDI." && clips(r) == START
     r.refuses(.DeleteTrack { id }, "delete this track")
-    r.refuses(.ChooseChannel { channel: 2 }, "change the input or the count-in")
+    r.refuses(.PickInput { track: 1, pick: Pick { first: 2 } }, "change the input or the count-in")
     r.drag(0, (at(6.0), RULER_Y + 5.0), (at(9.0), RULER_Y + 5.0))
     assert r.m.song.project().loop_start == 0.0 && r.m.notice == "Stop recording before you change the loop."
     r.click(0, at(6.0), RULER_Y + 22.0)
     assert asked(mut r) == "" && r.m.notice == "Stop recording before you move the playhead."
     // Escape in the count-in ends the take without a clip.
     r.key(0, 27.0)
-    assert asked(mut r) == "2:0" && !r.m.take(0, 0.0, 0.0, 1, 0) && !r.m.taking()
+    assert asked(mut r) == "2:0" && !r.m.take([], 0.0, 0.0, 1, 0) && !r.m.taking()
     assert clips(r) == START && r.m.song.can_undo()
 }
 
@@ -2439,18 +2487,18 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     r.push("Record")
     r.m.transport(1.5, true)
     let _ = asked(mut r)
-    r.m.input_state(INPUT_CLOSED)
+    r.m.input_state(INPUT_CLOSED, 0)
     r.m.transport(1.75, false)
     assert asked(mut r) == "2:0" && r.m.rec.stage is .Saving
     let id = sample(mut r.m, "take", 1.0)
-    assert r.m.take(id, 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
+    assert r.m.take([id], 0.0, 0.0, 1, 0) && clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4"
     r.redraw()
     r.push("Record")
     assert !r.m.taking() && r.m.notice.contains("Try again") && asked(mut r) == ""
     r.push("Try again")
     assert asked(mut r) == "8:1"
     r.push("A is armed")
-    assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_none()
+    assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_empty()
     r.push("Record")
     assert r.m.rec.open && !r.m.taking() && r.m.notice.contains("Press R")
     // The effects and the recording panel take each other's place, and the panel also shows under the mixer.

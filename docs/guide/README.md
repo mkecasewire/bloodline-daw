@@ -78,6 +78,7 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 
 | I want to… | Read |
 | --- | --- |
+| See what the last updates added | [What is new](new.md) |
 | Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
 | Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
 | Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
