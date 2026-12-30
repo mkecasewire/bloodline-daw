@@ -36,6 +36,7 @@ import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
 import { lastBackup, openBackup } from './backup-panel.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
+import { createLoading } from './loading.js'
 import { createMySounds } from './my-sounds.js'
 import { createCellTake } from './cell-take.js'
 import { createLastPlayed } from './last-played.js'
@@ -243,6 +244,7 @@ const guide = document.getElementById('guide')
 const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
+const trackCard = createLoading(document.getElementById('loading'), document.getElementById('loading-detail'))
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
@@ -351,6 +353,7 @@ function drawNotice() {
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
   if (appFailed) return
+  trackCard.tell(text.replace('\x1f', ''))
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
@@ -1302,14 +1305,14 @@ function perform(effect, argument) {
     case EFFECT.stopSets:
       return settle(liveSets.stop(!!argument))
     case EFFECT.openFoundSet:
-      return enqueue(async () => {
+      return enqueue(trackCard.around(async () => {
         const found = await liveSets.open(argument)
         if (found) await openLiveSet(found.file, found.search)
-      })
+      }))
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
     case EFFECT.buildLiveSet:
-      return enqueue(buildLiveSet)
+      return enqueue(trackCard.around(buildLiveSet))
     case EFFECT.measure:
       return audio.measure(argument)
     case EFFECT.watch:
@@ -1908,7 +1911,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, loading: trackCard, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2885,6 +2888,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    trackCard.tell('Opening the song…')
     if (cancelled() || handle !== ui.handle || !(await buildSong(samples, () => lend(exports, [ids], (ptr, length) => build(handle, ptr, length))))) {
       throw Error(problem)
     }
@@ -3444,7 +3448,7 @@ picturePicker.addEventListener('change', async () => {
 setPicker.addEventListener('change', () => {
   const [file] = setPicker.files
   setPicker.value = ''
-  if (file) enqueue(() => openLiveSet(file))
+  if (file) enqueue(trackCard.around(() => openLiveSet(file)))
 })
 
 projectPicker.addEventListener('change', () => {
