@@ -1,0 +1,173 @@
+namespace fx
+
+/// Only the parts that are named are on, without a guard for S sounds.
+priv fn warm(rate: f32, settings: [(u64, f64)]) -> Device {
+    let d = device(WARMTH, rate, [(WARM_BASS, 0.0), (WARM_OCTAVE, 0.0), (WARM_AIR, 0.0), (WARM_SPARE, 0.0)])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+/// The level of one partial, for a window that holds whole cycles of it.
+priv fn partial(xs: [f32], hz: f64, rate: f64) -> f64 { 2.0 * spectrum_at(xs, hz, rate) / xs.len().to_f64() }
+
+/// The last half second of what is added to a sine.
+priv fn added(rate: f64, hz: f64, level: f64, settings: [(u64, f64)]) -> Vec<f32> {
+    let d = warm(rate.to_f32(), settings)
+    assert d.set(WARM_LISTEN.to_u32(), 1.0)
+    let half = (rate / 2.0).to_u64()
+    let (l, r) = both(mut d, sine(3 * half, hz, level, rate))
+    assert l == r
+    l[2 * half..].to_vec()
+}
+
+test "the bass gets its overtones, as strong as the setting says at any level" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for level in [0.5f64, 0.01] {
+            let full = added(rate, 50.0, level, [(WARM_BASS, 100.0)])
+            // Taking the loudness back turns all of them down alike, so compare them with each other.
+            let third = partial(full, 150.0, rate)
+            for n in 2..=6u64 {
+                let want = db(WARM_BASS_PARTS[n - 2] / WARM_BASS_PARTS[1])
+                assert (db(partial(full, 50.0 * n.to_f64(), rate) / third) - want).abs() < 2.0
+            }
+            // The fundamental is in the sound already.
+            assert partial(full, 50.0, rate) < 0.15 * third
+            assert third > 0.05 * level
+        }
+    }
+    let off = added(48_000.0, 50.0, 0.5, [])
+    assert peak(off) == 0.0
+    // Above the chosen frequency there is nothing to work on.
+    let high = added(48_000.0, 1000.0, 0.5, [(WARM_BASS, 100.0)])
+    assert peak(high) < 0.001
+}
+
+test "twice the bass setting gives twice the overtones beside the sound" {
+    // Before the loudness is taken back: the share of the third overtone in the fundamental.
+    let share: Vec<f64> = []
+    for amount in [50.0f64, 100.0] {
+        let d = warm(RATE, [(WARM_BASS, amount)])
+        let (l, _) = both(mut d, sine(72_000, 50.0, 0.5, 48_000.0))
+        share.push(partial(l[48_000..], 150.0, 48_000.0) / partial(l[48_000..], 50.0, 48_000.0))
+    }
+    assert (share[1] / share[0] - 2.0).abs() < 0.2
+    assert (share[1] - WARM_BASS_PARTS[1]).abs() < 0.06
+}
+
+test "the octave below is half the pitch of the bass and nothing else stands out" {
+    for hz in [60.0f64, 100.0] {
+        let xs = added(48_000.0, hz, 0.5, [(WARM_OCTAVE, 100.0), (WARM_BASS_HZ, 150.0)])
+        let low = partial(xs, hz / 2.0, 48_000.0)
+        assert low > 0.25
+        for n in [2.0f64, 3.0, 4.0, 5.0] { assert partial(xs, hz / 2.0 * n, 48_000.0) < 0.5 * low }
+    }
+    // Channels that are each other's opposite get one as well.
+    let d = warm(RATE, [(WARM_OCTAVE, 100.0), (WARM_LISTEN, 1.0)])
+    let left = sine(48_000, 60.0, 0.5, 48_000.0)
+    let right = Vec.from_fn(48_000) { i => -left[i] }
+    play(mut d, mut left, mut right, 512)
+    assert partial(left[24_000..], 30.0, 48_000.0) > 0.25
+}
+
+test "the air has its overtones above the chosen frequency, and the edge brings the far ones" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for edge in [0.0f64, 50.0, 100.0] {
+            let parts = warm_air_parts(edge / 100.0)
+            let xs = added(rate, 3000.0, 0.25, [(WARM_AIR, 100.0), (WARM_AIR_HZ, 3000.0), (WARM_EDGE, edge)])
+            let second = partial(xs, 6000.0, rate)
+            assert second > 0.02
+            for n in 3..=5u64 {
+                let got = partial(xs, 3000.0 * n.to_f64(), rate) / second
+                let want = parts[n - 2] / parts[0]
+                assert (got - want).abs() < 0.03 + 0.08 * want
+            }
+        }
+        // From 2 kHz with air from 8 kHz: the second overtone stays out, the fourth is in.
+        let far = added(rate, 3000.0, 0.25, [(WARM_AIR, 100.0), (WARM_AIR_HZ, 9000.0), (WARM_EDGE, 100.0)])
+        assert partial(far, 6000.0, rate) < 0.25 * partial(far, 12_000.0, rate)
+    }
+}
+
+test "what folds back lies more than 80 dB below the sound" {
+    for rate in [44_100.0f64, 48_000.0] {
+        // Frequencies whose overtones pass half the rate and land beside it.
+        for hz in [5100.0f64, 7300.0, 9100.0, 11_300.0] {
+            let xs = added(rate, hz, 0.5, [(WARM_AIR, 100.0), (WARM_AIR_HZ, 12_000.0), (WARM_EDGE, 100.0)])
+            let worst: f64 = 0.0
+            for k in 1..190u64 {
+                let at = 100.0 * k.to_f64()
+                // Up to 0.4 of the rate, where the last filter lets everything through.
+                if at > 0.4 * rate || k * 100 % hz.to_u64() == 0 { continue }
+                worst = std.num.max(worst, partial(xs, at, rate))
+            }
+            assert db(worst / 0.5) < -80.0
+        }
+    }
+    let bass = added(48_000.0, 230.0, 0.5, [(WARM_BASS, 100.0), (WARM_BASS_HZ, 250.0)])
+    for k in 50..200u64 { if k * 100 % 230 != 0 { assert db(partial(bass, 100.0 * k.to_f64(), 48_000.0) / 0.5) < -80.0 } }
+}
+
+test "S sounds get less air than vowels" {
+    let ess = de_ess_test_sibilant(24_000, 48_000.0, 42)
+    let air: [(u64, f64); 3] = [(WARM_AIR, 100.0), (WARM_AIR_HZ, 6000.0), (WARM_LISTEN, 1.0)]
+    let open = warm(RATE, air)
+    let spared = warm(RATE, air)
+    assert spared.set(WARM_SPARE.to_u32(), 90.0)
+    let (a, _) = both(mut open, ess)
+    let (b, _) = both(mut spared, ess)
+    assert power(b[4000..]) < 0.05 * power(a[4000..])
+    // A dull sound keeps all of it.
+    let dull = sine(24_000, 2500.0, 0.3, 48_000.0)
+    let whole = warm(RATE, air)
+    let same = warm(RATE, air)
+    assert same.set(WARM_SPARE.to_u32(), 90.0)
+    let (c, _) = both(mut whole, dull)
+    let (e, _) = both(mut same, dull)
+    assert power(e[4000..]) > 0.9 * power(c[4000..]) && power(c[4000..]) > 0.0
+}
+
+test "a silent channel stays silent, and the sound is not delayed" {
+    let d = warm(RATE, [(WARM_BASS, 100.0), (WARM_OCTAVE, 100.0), (WARM_AIR, 100.0)])
+    let left = noise(20_000, 0.5, 8)
+    let right = silence(20_000)
+    play(mut d, mut left, mut right, 300)
+    assert peak(left) > 0.1 && peak(right) == 0.0
+    assert d.latency() == 0
+}
+
+test "with every part at 0 the sound passes unchanged" {
+    let d = warm(RATE, [])
+    let input = noise(8000, 0.9, 6)
+    let (l, r) = both(mut d, input)
+    assert l == input && r == input
+}
+
+test "ten seconds of noise at full level stay bounded with every setting of bass and air at its ends" {
+    let list = params(WARMTH)
+    for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+        let d = device(WARMTH, rate, [])
+        let state = 12u64
+        let n = (rate / 4.0).to_u64()
+        // Forty pieces of a quarter of a second. Their settings go through many pairs of ends.
+        for round in 0..40u64 {
+            for i in 0..list.len() { assert d.set(i.to_u32(), if (round * (2 * i + 1) / 3 + i) % 2 == 0 { list[i].max } else { list[i].min }) }
+            let left = noise(n, 1.0, round + 1)
+            let right = noise(n, 1.0, round + 100)
+            play(mut d, mut left, mut right, 1 + (audio.rng_u01(mut state) * 4095.0).to_u64())
+            assert peak(left) < 6.0 && peak(right) < 6.0
+        }
+    }
+}
+
+test "each starting point is complete and changes the sound" {
+    assert catalog.preset_count(WARMTH) == 6
+    let input = noise(6000, 0.5, 3)
+    for index in 0..6u32 {
+        let .Some(p) = catalog.preset(WARMTH, index) else { assert false; return }
+        assert p.values.len() == params(WARMTH).len()
+        let d = device(WARMTH, RATE, [])
+        for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+        let (l, _) = both(mut d, input)
+        assert l != input && peak(l) < 2.0
+    }
+}

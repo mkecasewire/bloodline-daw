@@ -1,0 +1,193 @@
+/// Backing voices from one sung line: each note goes to another one of the key, or of the chord under it, and every voice gets
+/// a movement of its own in pitch and time, so that they do not sound like one machine.
+namespace tune
+
+/// What makes a voice differ from the others. The same voice comes out the same every time.
+@derive(Copy)
+priv struct Singer {
+    /// Seconds behind the melody, and how far that wanders to both sides.
+    late: f64
+    /// How much of the melody's own vibrato stays, and the speed of the voice's own, in hertz.
+    vibrato: f64
+    hz: f64
+    /// How the throat differs, in semitones.
+    formant: f64
+    /// Where its slow movements begin, as a part of a turn.
+    phase: f64
+}
+
+/// Most voices at once.
+pub const MAX_VOICES: u64 = 4
+priv const SINGERS: [Singer; 4] = [
+    Singer { late: 0.014, vibrato: 0.7, hz: 5.1, formant: 0.5, phase: 0.0 }
+    Singer { late: 0.022, vibrato: 0.5, hz: 5.7, formant: -0.6, phase: 0.37 }
+    Singer { late: 0.018, vibrato: 0.6, hz: 4.7, formant: 0.9, phase: 0.61 }
+    Singer { late: 0.027, vibrato: 0.4, hz: 5.4, formant: -0.9, phase: 0.83 }
+]
+/// How far the time of a voice wanders, in seconds, and how often.
+priv const WANDER_S: f64 = 0.006
+priv const WANDER_HZ: f64 = 0.13
+/// How far its pitch wanders and its own vibrato goes, in semitones.
+priv const DRIFT: f64 = 0.04
+priv const OWN_VIBRATO: f64 = 0.08
+/// How long most of the way to a new note takes, in seconds.
+priv const GLIDE_S: f64 = 0.04
+/// Level of breath and consonants. Several voices would otherwise hiss together.
+priv const BREATH: f64 = 0.5
+priv const EDGE_S: f64 = 0.005
+/// The notes above the root of each kind of chord from `listen_finish`, as bits.
+priv const CHORDS: [u32; 7] = [0b10010001, 0b10001001, 0b10010010001, 0b10010001001, 0b10000101, 0b10100001, 0b10000001]
+/// Nearest a chord note comes to the melody, in semitones.
+priv const LEAST_APART: f64 = 3.0
+
+/// A note this many steps of a scale of seven notes away: 2 is a third above, -7 an octave below. In other scales it is the note
+/// nearest to where that lies on average.
+priv fn step_from(scale: stretch.Scale, heard: f64, steps: i32) -> f64 {
+    let near = std.f64.round(heard)
+    if steps == 0 { return heard }
+    let up = if steps > 0 { 1.0 } else { -1.0 }
+    if steps.abs() >= 7 { return near + 12.0 * up }
+    let count: u64 = 0
+    for on in scale.steps { if on { count += 1 } }
+    let to = scale.nearest(heard)
+    if count != 7 { return scale.nearest(std.f64.clamp(to + steps.to_f64() * 12.0 / 7.0, 0.0, 127.0)) }
+    let left = steps.abs()
+    while left > 0 {
+        to += up
+        while !holds(scale, to) { to += up }
+        left -= 1
+    }
+    to
+}
+
+priv fn holds(s: stretch.Scale, note: f64) -> bool { s.steps[std.i64.rem_floor(note.to_i64() - s.root.to_i64(), 12).to_u64()] }
+
+// The notes of the chord that lies under most of a stretch of time. `rows` holds start, end, root and kind of each chord.
+priv fn chord_under(rows: [f64], from: f64, to: f64) -> Option<stretch.Scale> {
+    let best: Option<stretch.Scale> = .None
+    let most = 0.5 * (to - from)
+    for i in 0..rows.len() / 4 {
+        let (start, end, root, kind) = (rows[4 * i], rows[4 * i + 1], rows[4 * i + 2], rows[4 * i + 3])
+        let under = std.f64.min(end, to) - std.f64.max(start, from)
+        if !(under > most && root >= 0.0 && root < 12.0 && kind >= 0.0 && kind < 7.0) { continue }
+        most = under
+        let s = stretch.Scale { root: root.to_u64(), steps: [false; 12] }
+        for k in 0u32..12 { s.steps[k.to_u64()] = (CHORDS[kind.to_u64()] >> k) & 1 == 1 }
+        best = .Some(s)
+    }
+    best
+}
+
+// The note of a chord nearest to `to`, on its side of the melody and not one of `taken`.
+priv fn chord_note(chord: stretch.Scale, melody: f64, to: f64, taken: [f64]) -> f64 {
+    let up = if to > melody { 1.0 } else { -1.0 }
+    let best = to
+    let least = std.f64.INFINITY
+    for k in 0u32..13 {
+        let note = std.f64.round(melody) + k.to_f64() * up
+        let away = (note - to).abs()
+        if (note - melody).abs() < LEAST_APART - 0.5 || away >= least || !holds(chord, note) || taken.any({ x => x == note }) { continue }
+        least = away
+        best = note
+    }
+    best
+}
+
+/// Where each voice sings each note, as MIDI pitches: a row for every voice. `steps` says how far each voice is from the
+/// melody, as in `tune_voice`. A double stays as sung. `higher` is how much higher the recording is heard than it is.
+priv fn harmonise(notes: [stretch.Note], scale: stretch.Scale, higher: f64, chords: [f64], steps: [i32]) -> Vec<Vec<f64>> {
+    let out: Vec<Vec<f64>> = [[] for _ in steps]
+    for n in notes {
+        let heard = n.pitch + higher
+        let chord = chord_under(chords, n.start, n.end)
+        let row: Vec<f64> = []
+        for i in 0..steps.len() {
+            let to = step_from(scale, heard, steps[i])
+            // Two voices of the same kind sing the same.
+            let twin = steps[0..i].find_index({ s => s == steps[i] })
+            if twin is .Some(k) { to = row[k] }
+            else if chord is .Some(c) && steps[i] != 0 && steps[i].abs() < 7 { to = chord_note(c, heard, to, row) }
+            row.push(to)
+            out[i].push(if steps[i] == 0 { stretch.AS_SUNG } else { std.f64.clamp(to - higher, n.pitch - 14.0, n.pitch + 14.0) })
+        }
+    }
+    out
+}
+
+// How late a voice is at a moment of the melody, and how fast that grows.
+fn Singer.lateness(s: Singer, t: f64) -> (f64, f64) {
+    let turn = std.f64.TAU * (WANDER_HZ * t + s.phase)
+    (s.late + WANDER_S * std.f64.sin(turn), WANDER_S * std.f64.TAU * WANDER_HZ * std.f64.cos(turn))
+}
+
+/// Sings the notes at `targets` with one of the voices, in mono. False if anything does not fit.
+priv fn sing_along(voice: stretch.Voice, targets: [f64], s: Singer, rate: f64, x: [f32], mut out: [f32]) -> bool {
+    let step = voice.step()
+    let change = stretch.changes(voice, targets, stretch.Tuning { glide: GLIDE_S, vibrato: s.vibrato })
+    for n in voice.notes() {
+        for i in std.f64.round(n.start / step).to_u64()..std.num.min(change.len(), std.f64.round(n.end / step).to_u64()) {
+            let t = i.to_f64() * step
+            // Singers let a note ring before they bend it.
+            let grown = std.f64.clamp((t - n.start - 0.25) / 0.35, 0.0, 1.0)
+            change[i] += DRIFT * std.f64.sin(std.f64.TAU * (0.31 * t + 2.0 * s.phase))
+                + grown * OWN_VIBRATO * std.f64.sin(std.f64.TAU * (s.hz * t + s.phase))
+                // Falling behind lowers the pitch a little, which this takes back.
+                - 12.0 * std.f64.log2(1.0 - s.lateness(t).1)
+        }
+    }
+    let .Some(t) = stretch.Tuner.with_changes(voice, move change, s.formant) else { return false }
+    let wet: Vec<f32> = Vec.filled(x.len(), 0.0)
+    let none: Vec<f32> = []
+    t.feed(x, [])
+    if t.read(mut wet, mut none) != x.len() { return false }
+
+    let readings = voice.readings()
+    let soft = 1.0 - std.f64.exp(-1.0 / (EDGE_S * rate))
+    let edge = EDGE_S * rate
+    let level = BREATH
+    for i in 0..out.len() {
+        let at = i.to_f64() - rate * s.lateness(i.to_f64() / rate).0
+        if at < 0.0 { out[i] = 0.0; continue }
+        let k = std.num.min((at / rate / step).to_u64(), std.u64.saturating_sub(readings.len(), 1))
+        let sung = k < readings.len() && readings[k].hz > 0.0
+        level += soft * ((if sung { 1.0 } else { BREATH }) - level)
+        // The voice begins and ends within the clip, wherever that was cut.
+        let ends = std.f64.min(1.0, std.f64.min(at, (out.len() - 1 - i).to_f64()) / edge)
+        out[i] = between(wet, at) * (level * ends).to_f32()
+    }
+    true
+}
+
+/// The sound at a place between two frames, on a cubic curve through the four around it.
+priv fn between(x: [f32], at: f64) -> f32 {
+    let i = at.to_u64()
+    let last = x.len() - 1
+    if i >= last { return x[last] }
+    let f = (at - i.to_f64()).to_f32()
+    let (a, b, c, d) = (x[std.u64.saturating_sub(i, 1)], x[i], x[i + 1], x[std.num.min(i + 2, last)])
+    b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))
+}
+
+/// Writes one backing voice in mono, given the same audio again, after `tune_find` has found notes. `root` and `scale` are as
+/// there, for the pitch heard, which is `higher` semitones above the recording. `chords` holds rows of start and end in
+/// seconds, root and kind as in `listen_finish`, or nothing. `steps` has how far each of up to four voices is from the melody:
+/// 0 for a double, 2 a third above, -4 a fifth below, up to 7 for an octave; `index` is the one to write. False if anything
+/// does not fit.
+@export("tune_voice")
+pub fn tune_voice(h: u64, index: u32, root: u32, scale: u32, higher: f64, chords: [f64], steps: [f64], left: [f32], right: [f32], mut out: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move j) }
+    sing(j, index, root, scale, higher, chords, steps, left, right, mut out)
+}
+
+priv fn sing(j: Job, index: u32, root: u32, scale: u32, higher: f64, chords: [f64], steps: [f64], left: [f32], right: [f32], mut out: [f32]) -> bool {
+    let .Some(voice) = j.voice else { return false }
+    let ok = index.to_u64() < steps.len() && steps.len() <= MAX_VOICES && chords.len() % 4 == 0 && higher.abs() <= 48.0
+        && !voice.notes().is_empty() && left.len() == j.frames && out.len() == left.len() && (right.is_empty() || right.len() == left.len())
+        && steps.all({ s => s.abs() <= 7.0 && s == std.f64.round(s) }) && scale & 4095 != 0
+    if !ok { return false }
+    let from = scale_of(root, scale)
+    let targets = harmonise(voice.notes(), from, higher, chords, [s.to_i32() for s in steps])
+    let mono: Vec<f32> = if right.is_empty() { left.to_vec() } else { Vec.from_fn(left.len()) { i => 0.5 * left[i] + 0.5 * right[i] } }
+    sing_along(voice, targets[index.to_u64()], SINGERS[index.to_u64()], j.rate, mono, mut out)
+}

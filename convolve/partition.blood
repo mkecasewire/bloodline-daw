@@ -2,56 +2,126 @@
 namespace convolve
 
 priv struct Spectrum {
-    direct: Vec<Pair>
-    mirror: Vec<Pair>
+    dir_re: Vec<f32>
+    dir_im: Vec<f32>
+    mir_re: Vec<f32>
+    mir_im: Vec<f32>
 }
 
 priv struct Tier {
     hop: u64
+    hop_shift: u64
+    hop_mask: u64
     stages: u64
-    twiddles: Vec<Pair>
+    mono: bool = false
+    twiddles_re: Vec<f32>
+    twiddles_im: Vec<f32>
     opposite: Vec<u64>
     filters: Vec<Spectrum>
-    history: Vec<Vec<Pair>>
+    history_re: Vec<Vec<f32>>
+    history_im: Vec<Vec<f32>>
     head: u64 = 0
     valid: u64 = 0
     pos: u64 = 0
-    sum: Vec<Pair>
-    ready: Vec<Pair>
-}
-
-@inline
-priv fn times(a: Pair, b: Pair) -> Pair {
-    Pair { x: a.x * b.x - a.y * b.y, y: a.y * b.x + a.x * b.y }
+    sum_re: Vec<f32>
+    sum_im: Vec<f32>
+    ready_re: Vec<f32>
+    ready_im: Vec<f32>
 }
 
 // Unlike a whole-buffer FFT, a stage can pause after any butterfly. Forward
 // decimation in frequency leaves bins in bit-reversed order. The inverse reads
 // that order directly, so neither pass needs a separate permutation.
-priv fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, end: u64, inverse: bool) {
+priv fn butterflies_fwd(mut re: [f32], mut im: [f32], w_re: [f32], w_im: [f32], half: u64, first: u64, end: u64) {
     let i = first
+    if half == 1 {
+        while i < end {
+            let idx = 2 * i
+            let ar = re[idx]
+            let ai = im[idx]
+            let br = re[idx + 1]
+            let bi = im[idx + 1]
+            re[idx] = ar + br
+            im[idx] = ai + bi
+            re[idx + 1] = ar - br
+            im[idx + 1] = ai - bi
+            i += 1
+        }
+        return
+    }
+    let mask = half - 1
     while i < end {
-        let k = i % half
+        let k = i & mask
         let stop = std.num.min(end, i + half - k)
         let base = i - k
+        let idx = base + i
+        let w_idx = half + k
         while i < stop {
-            let a = buf[base + i]
-            let b = buf[base + i + half]
-            let w = roots[half + i - base]
-            if inverse {
-                let v = times(b, Pair { x: w.x, y: -w.y })
-                buf[base + i] = Pair { x: a.x + v.x, y: a.y + v.y }
-                buf[base + i + half] = Pair { x: a.x - v.x, y: a.y - v.y }
-            } else {
-                buf[base + i] = Pair { x: a.x + b.x, y: a.y + b.y }
-                buf[base + i + half] = times(Pair { x: a.x - b.x, y: a.y - b.y }, w)
-            }
+            let ar = re[idx]
+            let ai = im[idx]
+            let br = re[idx + half]
+            let bi = im[idx + half]
+            let wr = w_re[w_idx]
+            let wi = w_im[w_idx]
+            let dr = ar - br
+            let di = ai - bi
+            re[idx] = ar + br
+            im[idx] = ai + bi
+            re[idx + half] = dr * wr - di * wi
+            im[idx + half] = di * wr + dr * wi
+            idx += 1
+            w_idx += 1
             i += 1
         }
     }
 }
 
-priv fn reverse_bits(value: u64, bits: u64) -> u64 {
+priv fn butterflies_inv(mut re: [f32], mut im: [f32], w_re: [f32], w_im: [f32], half: u64, first: u64, end: u64) {
+    let i = first
+    if half == 1 {
+        while i < end {
+            let idx = 2 * i
+            let ar = re[idx]
+            let ai = im[idx]
+            let br = re[idx + 1]
+            let bi = im[idx + 1]
+            re[idx] = ar + br
+            im[idx] = ai + bi
+            re[idx + 1] = ar - br
+            im[idx + 1] = ai - bi
+            i += 1
+        }
+        return
+    }
+    let mask = half - 1
+    while i < end {
+        let k = i & mask
+        let stop = std.num.min(end, i + half - k)
+        let base = i - k
+        let idx = base + i
+        let w_idx = half + k
+        while i < stop {
+            let ar = re[idx]
+            let ai = im[idx]
+            let br = re[idx + half]
+            let bi = im[idx + half]
+            let wr = w_re[w_idx]
+            let wi = w_im[w_idx]
+            let vr = br * wr + bi * wi
+            let vi = bi * wr - br * wi
+            re[idx] = ar + vr
+            im[idx] = ai + vi
+            re[idx + half] = ar - vr
+            im[idx + half] = ai - vi
+            idx += 1
+            w_idx += 1
+            i += 1
+        }
+    }
+}
+
+/// The lowest `bits` bits of a number in reverse order.
+pub fn reverse_bits(value: u64, bits: u64) -> u64 {
     let out: u64 = 0
     for i in 0..bits { out = (out << 1) | ((value >> i) & 1) }
     out
@@ -60,18 +130,23 @@ priv fn reverse_bits(value: u64, bits: u64) -> u64 {
 // Generate a slice of the lookup tables. A large tier has up to 32768 entries.
 priv fn add_roots(mut t: Tier) {
     let n = t.hop * 2
-    let stop = std.num.min(t.twiddles.len() + 4096, n)
+    let stop = std.num.min(t.twiddles_re.len() + 4096, n)
     let half = 1u64
-    for i in t.twiddles.len()..stop {
+    let need_opp = !t.mono
+    for i in t.twiddles_re.len()..stop {
         if i == 0 {
-            t.twiddles.push(Pair {})
+            t.twiddles_re.push(0.0)
+            t.twiddles_im.push(0.0)
         } else {
             while 2 * half <= i { half *= 2 }
             let angle = -3.141592653589793 * (i - half).to_f64() / half.to_f64()
-            t.twiddles.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
+            t.twiddles_re.push(std.f64.cos(angle).to_f32())
+            t.twiddles_im.push(std.f64.sin(angle).to_f32())
         }
-        let bin = reverse_bits(i, t.stages)
-        t.opposite.push(reverse_bits((n - bin) % n, t.stages))
+        if need_opp {
+            let bin = reverse_bits(i, t.stages)
+            t.opposite.push(reverse_bits((n - bin) % n, t.stages))
+        }
     }
 }
 
@@ -81,26 +156,38 @@ priv fn add_roots(mut t: Tier) {
 priv fn spectrum(ir: [Vec<f32>], start: u64, hop: u64) -> Spectrum {
     let n = 2 * hop
     let scale = 0.5f32 / n.to_f32()
-    let a = Vec.filled(n, Pair {})
-    let b: Vec<Pair> = if ir.len() == 1 { [] } else { Vec.filled(n, Pair {}) }
+    let dr = Vec.filled(n, 0.0f32)
+    let di = Vec.filled(n, 0.0f32)
+    let mono = ir.len() == 1
+    let mr: Vec<f32> = if mono { [] } else { Vec.filled(n, 0.0f32) }
+    let mi: Vec<f32> = if mono { [] } else { Vec.filled(n, 0.0f32) }
     for j in 0..std.num.min(hop, ir[0].len() - start) {
         let h = tap(ir, start + j)
-        a[j] = Pair { x: (h.ll + h.rr) * scale, y: (h.lr - h.rl) * scale }
-        if !b.is_empty() { b[j] = Pair { x: (h.ll - h.rr) * scale, y: (h.lr + h.rl) * scale } }
+        dr[j] = (h.ll + h.rr) * scale
+        di[j] = (h.lr - h.rl) * scale
+        if !mono {
+            mr[j] = (h.ll - h.rr) * scale
+            mi[j] = (h.lr + h.rl) * scale
+        }
     }
-    Spectrum { direct: move a, mirror: move b }
+    Spectrum { dir_re: move dr, dir_im: move di, mir_re: move mr, mir_im: move mi }
 }
 
 // Stop at a stage boundary. Each step visits at most 16384 pairs of butterflies,
 // or creates a partition of at most 16384 taps, regardless of response length.
 priv fn build_tier(mut t: Tier, ir: [Vec<f32>], limit: u64, mut half: u64) -> bool {
     let n = 2 * t.hop
-    if t.twiddles.len() < n { add_roots(mut t); return false }
-    if t.sum.is_empty() {
-        t.sum = Vec.filled(n, Pair {})
-        t.ready = Vec.filled(n, Pair {})
+    if t.twiddles_re.len() < n { add_roots(mut t); return false }
+    if t.sum_re.is_empty() {
+        t.sum_re = Vec.filled(n, 0.0f32)
+        t.sum_im = Vec.filled(n, 0.0f32)
+        t.ready_re = Vec.filled(n, 0.0f32)
+        t.ready_im = Vec.filled(n, 0.0f32)
         // Two extra slots collect this hop and the first half of the next one.
-        for _ in 0..2 { t.history.push(Vec.filled(n, Pair {})) }
+        for _ in 0..2 {
+            t.history_re.push(Vec.filled(n, 0.0f32))
+            t.history_im.push(Vec.filled(n, 0.0f32))
+        }
         return false
     }
     for _ in 0..16384 / t.hop {
@@ -108,13 +195,14 @@ priv fn build_tier(mut t: Tier, ir: [Vec<f32>], limit: u64, mut half: u64) -> bo
             let start = n + t.filters.len() * t.hop
             if start >= limit { return true }
             t.filters.push(spectrum(ir, start, t.hop))
-            t.history.push(Vec.filled(n, Pair {}))
+            t.history_re.push(Vec.filled(n, 0.0f32))
+            t.history_im.push(Vec.filled(n, 0.0f32))
             half = t.hop
         } else {
             let k = t.filters.len() - 1
-            butterflies(mut t.filters[k].direct, t.twiddles, half, 0, t.hop, false)
-            if !t.filters[k].mirror.is_empty() {
-                butterflies(mut t.filters[k].mirror, t.twiddles, half, 0, t.hop, false)
+            butterflies_fwd(mut t.filters[k].dir_re, mut t.filters[k].dir_im, t.twiddles_re, t.twiddles_im, half, 0, t.hop)
+            if !t.filters[k].mir_re.is_empty() {
+                butterflies_fwd(mut t.filters[k].mir_re, mut t.filters[k].mir_im, t.twiddles_re, t.twiddles_im, half, 0, t.hop)
             }
             half /= 2
         }
@@ -122,20 +210,66 @@ priv fn build_tier(mut t: Tier, ir: [Vec<f32>], limit: u64, mut half: u64) -> bo
     false
 }
 
-priv fn accumulate(mut sum: Vec<Pair>, input: [Pair], h: Spectrum, opposite: [u64], first: u64, end: u64, clear: bool) {
-    for i in first..end {
-        let p = times(input[i], h.direct[i])
-        if !h.mirror.is_empty() {
-            let v = input[opposite[i]]
-            let q = times(Pair { x: v.x, y: -v.y }, h.mirror[i])
-            p.x += q.x
-            p.y += q.y
+priv fn accumulate(
+    mut sum_re: [f32], mut sum_im: [f32],
+    in_re: [f32], in_im: [f32],
+    h: Spectrum, opposite: [u64],
+    first: u64, end: u64, clear: bool
+) {
+    let dr: [f32] = h.dir_re
+    let di: [f32] = h.dir_im
+    let mr: [f32] = h.mir_re
+    let mi: [f32] = h.mir_im
+    if mr.is_empty() {
+        if clear {
+            for i in first..end {
+                let xr = in_re[i]
+                let xi = in_im[i]
+                let hr = dr[i]
+                let hi = di[i]
+                sum_re[i] = xr * hr - xi * hi
+                sum_im[i] = xi * hr + xr * hi
+            }
+        } else {
+            for i in first..end {
+                let xr = in_re[i]
+                let xi = in_im[i]
+                let hr = dr[i]
+                let hi = di[i]
+                sum_re[i] += xr * hr - xi * hi
+                sum_im[i] += xi * hr + xr * hi
+            }
         }
-        if !clear {
-            p.x += sum[i].x
-            p.y += sum[i].y
+        return
+    }
+    if clear {
+        for i in first..end {
+            let xr = in_re[i]
+            let xi = in_im[i]
+            let hr = dr[i]
+            let hi = di[i]
+            let o = opposite[i]
+            let vr = in_re[o]
+            let vi = in_im[o]
+            let br = mr[i]
+            let bi = mi[i]
+            sum_re[i] = (xr * hr - xi * hi) + (vr * br + vi * bi)
+            sum_im[i] = (xi * hr + xr * hi) + (vr * bi - vi * br)
         }
-        sum[i] = p
+    } else {
+        for i in first..end {
+            let xr = in_re[i]
+            let xi = in_im[i]
+            let hr = dr[i]
+            let hi = di[i]
+            let o = opposite[i]
+            let vr = in_re[o]
+            let vi = in_im[o]
+            let br = mr[i]
+            let bi = mi[i]
+            sum_re[i] += (xr * hr - xi * hi) + (vr * br + vi * bi)
+            sum_im[i] += (xi * hr + xr * hi) + (vr * bi - vi * br)
+        }
     }
 }
 
@@ -145,49 +279,74 @@ priv fn work(mut t: Tier) {
     let units = 2 * (t.stages + t.filters.len())
     let cursor = (t.pos - QUANTUM) * units
     let end = t.pos * units
-    let size = t.history.len()
+    let size = t.history_re.len()
     let current = t.head + size - 1
+    let inv_start = units - t.stages
     while cursor < end {
-        let stage = cursor / t.hop
-        let first = cursor % t.hop
+        let stage = cursor >> t.hop_shift
+        let first = cursor & t.hop_mask
         let count = std.num.min(end - cursor, t.hop - first)
         if stage < t.stages {
-            butterflies(mut t.history[current % size], t.twiddles, t.hop >> stage, first, first + count, false)
-        } else if stage < units - t.stages {
-            let part = (stage - t.stages) / 2
-            let from = first + (stage - t.stages) % 2 * t.hop
+            let slot = current % size
+            butterflies_fwd(mut t.history_re[slot], mut t.history_im[slot], t.twiddles_re, t.twiddles_im, t.hop >> stage, first, first + count)
+        } else if stage < inv_start {
+            let rel = stage - t.stages
+            let part = rel >> 1
+            let from = first + (rel & 1) * t.hop
             if part < t.valid {
-                accumulate(mut t.sum, t.history[(current - part) % size], t.filters[part], t.opposite, from, from + count, part == 0)
+                let slot = (current - part) % size
+                accumulate(mut t.sum_re, mut t.sum_im, t.history_re[slot], t.history_im[slot], t.filters[part], t.opposite, from, from + count, part == 0)
             }
         } else {
-            let half = 1u64 << (stage - (units - t.stages))
-            butterflies(mut t.sum, t.twiddles, half, first, first + count, true)
+            let half = 1u64 << (stage - inv_start)
+            butterflies_inv(mut t.sum_re, mut t.sum_im, t.twiddles_re, t.twiddles_im, half, first, first + count)
         }
         cursor += count
     }
 }
 
-priv fn advance(mut t: Tier, input: [Pair], mut left: [f32], mut right: [f32]) {
-    let next = (t.head + 1) % t.history.len()
-    for i in 0..input.len() {
-        let at = t.pos + i
-        // After reset the overlap of the first hop is silence. All later overlaps are written below.
-        if t.valid == 0 { t.history[t.head][at] = Pair {} }
-        t.history[t.head][t.hop + at] = input[i]
-        t.history[next][at] = input[i]
-        // The first half is the circular overlap. Only the second is valid.
-        if t.valid >= 2 {
-            let out = t.ready[t.hop + at]
-            left[i] += out.x
-            right[i] += out.y
+priv fn advance(mut t: Tier, in_x: [f32], in_y: [f32], mut left: [f32], mut right: [f32]) {
+    let size = t.history_re.len()
+    let next = if t.head + 1 == size { 0 } else { t.head + 1 }
+    let pos = t.pos
+    let hop = t.hop
+    let n = in_x.len()
+    if t.valid == 0 {
+        for i in 0..n {
+            let at = pos + i
+            t.history_re[t.head][at] = 0.0
+            t.history_im[t.head][at] = 0.0
+            t.history_re[t.head][hop + at] = in_x[i]
+            t.history_im[t.head][hop + at] = in_y[i]
+            t.history_re[next][at] = in_x[i]
+            t.history_im[next][at] = in_y[i]
+        }
+    } else if t.valid == 1 {
+        for i in 0..n {
+            let at = pos + i
+            t.history_re[t.head][hop + at] = in_x[i]
+            t.history_im[t.head][hop + at] = in_y[i]
+            t.history_re[next][at] = in_x[i]
+            t.history_im[next][at] = in_y[i]
+        }
+    } else {
+        for i in 0..n {
+            let at = pos + i
+            t.history_re[t.head][hop + at] = in_x[i]
+            t.history_im[t.head][hop + at] = in_y[i]
+            t.history_re[next][at] = in_x[i]
+            t.history_im[next][at] = in_y[i]
+            left[i] += t.ready_re[hop + at]
+            right[i] += t.ready_im[hop + at]
         }
     }
-    t.pos += input.len()
-    if t.valid > 0 && t.pos % QUANTUM == 0 { work(mut t) }
-    if t.pos == t.hop {
+    t.pos = pos + n
+    if t.valid > 0 && (t.pos & (QUANTUM - 1)) == 0 { work(mut t) }
+    if t.pos == hop {
         t.pos = 0
         t.head = next
-        t.valid = std.num.min(t.valid + 1, t.history.len())
-        std.mem.swap(mut t.sum, mut t.ready)
+        t.valid = std.num.min(t.valid + 1, size)
+        std.mem.swap(mut t.sum_re, mut t.ready_re)
+        std.mem.swap(mut t.sum_im, mut t.ready_im)
     }
 }
