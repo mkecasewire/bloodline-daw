@@ -1095,7 +1095,7 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
     v.stack("auto", ui.Box { w: px(l.w), h: px(l.h), style: bg }) { mut v =>
         let stamp = l.revision
         for x in [l.w, l.h, l.zoom, l.left, l.lines.step(l.left), l.base] { stamp = mix(stamp, x.to_bits()) }
-        for x in l.lines.meter.signatures() { stamp = mix(mix(stamp, x.bar.to_u64()), x.beats.to_u64()) }
+        for x in l.lines.meter.signatures() { stamp = mix(mix(stamp, x.bar.to_u64()), (x.beats * 32 + x.value).to_u64()) }
         if v.begin_memo("curve", stamp) is .Some(memo) {
             v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_curve(mut v, l) }
             v.end_memo(move memo)

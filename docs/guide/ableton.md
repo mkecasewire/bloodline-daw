@@ -115,7 +115,7 @@ instead, with every beat within 5 ms of its place. The list after the import say
 
 - The Session View comes in too, and its clips follow the tempo of the song as they do in Live. One that would play more
   than four times faster or slower than its recording somewhere in the song is left out.
-- Bars here hold whole quarter notes. In place of 7/8 the signature before it goes on.
+- A bar here holds up to 16 notes. In place of 17/8 the signature before it goes on.
 - A part of a warped clip more than four times faster or slower than its recording is left out.
 
 ## Racks
