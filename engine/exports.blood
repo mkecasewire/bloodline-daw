@@ -1,0 +1,113 @@
+/// The `bl_*` WebAssembly exports: handles and argument checks around `Engine`.
+namespace engine;
+
+/// Opens an engine; 0 if the rate is not in 8000..=192000.
+@export("bl_open")
+pub fn bl_open(sample_rate: f32) -> u64 {
+    let .Some(e) = Engine.new(sample_rate) else { return 0 }
+    std.hot.box_new<Engine>(move e)
+}
+
+/// Frees an engine and its samples.
+@export("bl_close")
+pub fn bl_close(handle: u64) -> bool { std.hot.try_box_drop<Engine>(handle) }
+
+/// Replaces the arrangement; 0 or a `PLAN_*` error code.
+@export("bl_plan")
+pub fn bl_plan(handle: u64, words: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return PLAN_NO_ENGINE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_plan(words)
+}
+
+/// Adds or replaces a sample, silent until written.
+@export("bl_sample_begin")
+pub fn bl_sample_begin(handle: u64, id: u32, channels: u32, frames: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.begin_sample(id, channels, frames)
+}
+
+/// Writes part of one channel of a sample.
+@export("bl_sample_write")
+pub fn bl_sample_write(handle: u64, id: u32, channel: u32, at: u32, data: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.write_sample(id, channel, at, data)
+}
+
+/// Forgets a sample.
+@export("bl_sample_drop")
+pub fn bl_sample_drop(handle: u64, id: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.drop_sample(id)
+}
+
+/// Plays from a time in seconds.
+@export("bl_play")
+pub fn bl_play(handle: u64, at_s: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.play(at_s)
+}
+
+/// Stops after a short fade.
+@export("bl_stop")
+pub fn bl_stop(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.stop()
+    true
+}
+
+/// Moves the playhead to a time in seconds.
+@export("bl_seek")
+pub fn bl_seek(handle: u64, at_s: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.seek(at_s)
+}
+
+/// Renders the next block; returns the frames written.
+@export("bl_render")
+pub fn bl_render(handle: u64, mut left: [f32], mut right: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.render(mut left, mut right).to_u32()
+}
+
+/// The playhead in seconds.
+@export("bl_position")
+pub fn bl_position(handle: u64) -> f64 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0.0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.position()
+}
+
+/// Whether the transport runs.
+@export("bl_playing")
+pub fn bl_playing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_playing()
+}
+
+/// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.
+@export("bl_meters")
+pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_meters(mut out)
+    e.meter_count().to_u32()
+}
+
+/// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.
+@export("bl_demo_sample")
+pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32 {
+    let frames = demo_frames(index, bpm, sample_rate)
+    if frames > 0 && left.len() >= frames && right.len() >= frames {
+        render_demo(index, bpm, mut left[0..frames], mut right[0..frames])
+    }
+    frames.to_u32()
+}

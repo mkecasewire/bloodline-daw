@@ -1,0 +1,295 @@
+// Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
+import { createAudio, loadEngine } from './audio.js'
+import { start } from './blood-ui/host.js'
+import { openStore } from './store.js'
+import { breathe, chunks, drainEffects, lend, pull } from './wasm.js'
+
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7 }
+const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
+// The tempo of the arrangement `app_demo` makes.
+const DEMO_BPM = 112
+const SAVE_DELAY_MS = 500
+const LINE_PIXELS = 24
+
+const surface = document.getElementById('surface')
+const overlay = document.getElementById('drop')
+const notice = document.getElementById('error')
+const picker = document.getElementById('files')
+
+let ui = null
+let revision = 0n
+let planFrame = 0
+let saveTimer = 0
+let jobs = Promise.resolve()
+
+const lines = new Set()
+function show(text) {
+  lines.add(text)
+  drawNotice()
+}
+function hide(text) {
+  lines.delete(text)
+  drawNotice()
+}
+function drawNotice() {
+  notice.textContent = [...lines].join('\n')
+  notice.hidden = !lines.size
+}
+document.getElementById('dismiss').addEventListener('click', () => {
+  lines.clear()
+  drawNotice()
+})
+
+const store = await openStore(show)
+const audio = createAudio({ store, onState, report: show })
+// Added before the UI host's own listener, which closes the app when the page goes away.
+addEventListener('pagehide', saveNow)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveNow()
+  else audio.resume()
+})
+for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, audio.gesture, { capture: true })
+
+const saved = await store.project().catch((error) => {
+  store.protect()
+  show(`The saved project could not be read: ${error.message}. Changes are not saved until you start a new project.`)
+})
+try {
+  const opened = await start({ wasmUrl: './app.wasm', onFrame })
+  if (saved && !lend(opened.exports, [saved], (ptr, length) => opened.exports.app_load(opened.handle, ptr, length))) {
+    store.protect()
+    show('The saved project could not be opened. It is kept, but changes are not saved until you start a new project.')
+  }
+  ui = opened
+  ui.wake()
+} catch (error) {
+  show(`Bloodline could not start: ${error.message}`)
+}
+
+/** Runs after every step of the interface. */
+function onFrame() {
+  if (!ui) return
+  try {
+    update()
+  } catch (error) {
+    show(`Something went wrong: ${error.message}`)
+  }
+}
+
+function update() {
+  for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
+  const now = ui.exports.app_revision(ui.handle)
+  if (now === revision) return
+  revision = now
+  // The engine crossfades from plan to plan, so it gets at most one per frame.
+  planFrame ||= requestAnimationFrame(() => {
+    planFrame = 0
+    audio.setPlan(readPlan())
+  })
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(saveNow, SAVE_DELAY_MS)
+}
+
+function perform(effect, argument) {
+  switch (effect) {
+    case EFFECT.play:
+      return audio.play(argument)
+    case EFFECT.stop:
+      return audio.stop()
+    case EFFECT.seek:
+      return audio.seek(argument)
+    case EFFECT.chooseFiles:
+      return picker.click()
+    case EFFECT.exportWav: {
+      const plan = readPlan()
+      return enqueue(() => exportWav(plan))
+    }
+    case EFFECT.demo:
+      return enqueue(loadDemo)
+    case EFFECT.newProject:
+      audio.dropSamples()
+      return store.clear()
+  }
+}
+
+/** Imports, exports and the demo take a while and run one after another. */
+function enqueue(job) {
+  jobs = jobs.then(job).catch((error) => show(error.message))
+}
+
+function readPlan() {
+  const { exports, handle } = ui
+  return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, ptr, length))
+}
+
+function saveNow() {
+  if (!saveTimer) return
+  clearTimeout(saveTimer)
+  saveTimer = 0
+  const { exports, handle } = ui
+  const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save(handle, ptr, length))
+  // Empty when the app is already closed.
+  if (json.length) store.saveProject(json)
+}
+
+function onState({ position, playing, peaks }) {
+  if (!ui) return
+  const { exports, handle } = ui
+  exports.app_transport(handle, position, playing)
+  lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  ui.wake()
+}
+
+/** Hands audio to the app and returns its sample id. The app keeps only the waveform. */
+async function importSample(name, { rate, channels }) {
+  const { exports, handle } = ui
+  const id = lend(exports, [new TextEncoder().encode(name)], (ptr, length) =>
+    exports.app_import_begin(handle, ptr, length, rate, channels.length, channels[0].length),
+  )
+  if (!id) throw Error('it is empty or too short, or the project is full')
+  try {
+    for (const { parts } of chunks(channels)) {
+      // Mono goes in twice, so both slices always have the same length.
+      const fed = lend(exports, [parts[0], parts[1] ?? parts[0]], (left, n, right, m) =>
+        exports.app_import_feed(handle, id, left, n, right, m),
+      )
+      if (!fed) throw Error('the import was interrupted')
+      await breathe()
+    }
+  } catch (error) {
+    exports.app_import_cancel(handle, id)
+    throw error
+  }
+  return id
+}
+
+/** Imports files and places them at a point of the surface; a negative x means at the playhead. */
+async function importFiles(files, x, y) {
+  for (const file of files) {
+    const progress = `Importing ${file.name}…`
+    show(progress)
+    try {
+      const sample = await audio.decode(file).catch(() => {
+        throw Error('the browser cannot read this kind of file')
+      })
+      const id = await importSample(file.name.replace(/\.[^.]+$/, '') || file.name, sample)
+      if (!ui.exports.app_import_end(ui.handle, id, x, y)) {
+        ui.exports.app_import_cancel(ui.handle, id)
+        throw Error('there is no room for it in the project')
+      }
+      store.putSample(id, sample)
+      ui.wake()
+    } catch (error) {
+      show(`${file.name} was not imported: ${error.message}.`)
+    } finally {
+      hide(progress)
+    }
+  }
+}
+
+async function loadDemo() {
+  const progress = 'Making the demo song…'
+  show(progress)
+  const { exports, handle } = ui
+  const ids = []
+  try {
+    const rate = audio.sampleRate()
+    const loops = await synthesise(rate)
+    for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
+    if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
+      throw Error('the app refused it')
+    }
+    loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
+    const bpm = readPlan()[1]
+    if (bpm !== DEMO_BPM) show(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
+    ui.wake()
+  } catch (error) {
+    for (const id of ids) exports.app_import_cancel(handle, id)
+    throw Error(`The demo song did not load: ${error.message}.`)
+  } finally {
+    hide(progress)
+  }
+}
+
+async function synthesise(rate) {
+  const wasm = await loadEngine()
+  const worker = new Worker(new URL('./demo-worker.js', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessage = ({ data }) => resolve(data)
+      worker.onerror = (event) => reject(Error(event.message || 'its loops could not be made'))
+      worker.postMessage({ wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
+    })
+  } finally {
+    worker.terminate()
+  }
+}
+
+async function exportWav(plan) {
+  const progress = 'Exporting the mix…'
+  show(progress)
+  try {
+    const { wav, peak, missing } = await audio.bounce(plan)
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(wav)
+    link.download = 'Bloodline mix.wav'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    if (peak > 1) {
+      const over = (20 * Math.log10(peak)).toFixed(1)
+      show(`The mix was ${over} dB too loud, so the exported file was turned down by that much to avoid distortion.`)
+    }
+    if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
+  } finally {
+    hide(progress)
+  }
+}
+
+picker.addEventListener('change', () => {
+  const files = [...picker.files]
+  picker.value = ''
+  enqueue(() => importFiles(files, -1, -1))
+})
+
+/** A pointer position in the surface's own coordinates. */
+function surfacePoint(event) {
+  const box = surface.getBoundingClientRect()
+  return [event.clientX - box.left, event.clientY - box.top]
+}
+
+const bringsFiles = (event) => event.dataTransfer?.types.includes('Files')
+addEventListener('dragover', (event) => {
+  if (!bringsFiles(event)) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = ui ? 'copy' : 'none'
+  overlay.hidden = !ui
+})
+addEventListener('dragleave', (event) => {
+  // Null only when the pointer leaves the window, not when it crosses elements.
+  if (!event.relatedTarget) overlay.hidden = true
+})
+addEventListener('drop', (event) => {
+  if (!bringsFiles(event)) return
+  event.preventDefault()
+  overlay.hidden = true
+  const files = [...event.dataTransfer.files]
+  const point = surfacePoint(event)
+  if (ui) enqueue(() => importFiles(files, ...point))
+})
+
+// Captured on the window, so the app decides before the UI host scrolls or the browser zooms.
+addEventListener(
+  'wheel',
+  (event) => {
+    if (!ui || !surface.contains(event.target)) return
+    const unit = event.deltaMode === 1 ? LINE_PIXELS : event.deltaMode === 2 ? surface.clientHeight : 1
+    // The bits of `ui.engine.mac_mods`.
+    const mods = event.metaKey | (event.shiftKey << 1) | (event.altKey << 2) | (event.ctrlKey << 3)
+    const [x, y] = surfacePoint(event)
+    if (!ui.exports.app_wheel(ui.handle, x, y, event.deltaX * unit, event.deltaY * unit, mods)) return
+    event.preventDefault()
+    event.stopPropagation()
+    ui.wake()
+  },
+  { capture: true, passive: false },
+)

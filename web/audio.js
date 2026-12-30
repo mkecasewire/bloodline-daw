@@ -1,0 +1,240 @@
+// Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
+import { Engine } from './engine.js'
+import { breathe, chunks, planSamples } from './wasm.js'
+import { encodeWav, renderMix } from './wav.js'
+
+// Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
+const CHUNKS_IN_FLIGHT = 8
+
+let engineBytes
+/** The bytes of engine.wasm, fetched once. */
+export function loadEngine() {
+  engineBytes ??= fetch(new URL('./engine.wasm', import.meta.url)).then((response) => {
+    if (!response.ok) throw Error(`The audio engine could not be loaded (HTTP ${response.status})`)
+    return response.arrayBuffer()
+  })
+  engineBytes.catch(() => (engineBytes = undefined))
+  return engineBytes
+}
+
+/** Whether a sample must be converted before an engine running at `rate` can play it. */
+export function needsConversion(sample, rate) {
+  return sample.rate !== rate || sample.channels.length > 2
+}
+
+/** The sample at another rate and with at most two channels. */
+async function convert(sample, rate) {
+  if (!needsConversion(sample, rate)) return sample
+  const { channels } = sample
+  const frames = Math.max(1, Math.round((channels[0].length * rate) / sample.rate))
+  const offline = new OfflineAudioContext(Math.min(2, channels.length), frames, rate)
+  const buffer = offline.createBuffer(channels.length, channels[0].length, sample.rate)
+  channels.forEach((data, channel) => buffer.copyToChannel(data, channel))
+  const source = new AudioBufferSourceNode(offline, { buffer })
+  source.connect(offline.destination)
+  source.start()
+  return fromBuffer(await offline.startRendering())
+}
+
+function fromBuffer(buffer) {
+  return {
+    rate: buffer.sampleRate,
+    channels: Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)),
+  }
+}
+
+/**
+ * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine and `report(text)` tells
+ * the user about problems.
+ */
+export function createAudio({ store, onState, report }) {
+  let context = null
+  let opening = null
+  let port = null
+  let failed = false
+  let plan = null
+  let seq = 0
+  let position = 0
+  // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
+  const sent = new Map()
+  let uploads = Promise.resolve()
+  const waiting = []
+
+  function ensureContext() {
+    if (context) return context
+    context = new AudioContext({ latencyHint: 'interactive' })
+    context.addEventListener('statechange', resume)
+    return context
+  }
+
+  /** Starts output again after autoplay blocking, a phone call or a device change. Harmless when it runs. */
+  function resume() {
+    if (context && context.state !== 'running' && context.state !== 'closed' && !document.hidden) {
+      // Refused until the next gesture or the end of the interruption; both call this again.
+      context.resume().catch((error) => console.info('Sound is waiting:', error.message))
+    }
+  }
+
+  function open() {
+    opening ??= start().catch((error) => {
+      opening = null
+      throw error
+    })
+    return opening
+  }
+
+  async function start() {
+    const target = ensureContext()
+    if (!target.audioWorklet) throw Error('Audio needs a secure address: use https or localhost')
+    const [wasm] = await Promise.all([
+      loadEngine(),
+      target.audioWorklet.addModule(new URL('./worklet.js', import.meta.url)),
+    ])
+    const node = new AudioWorkletNode(target, 'bloodline-engine', {
+      numberOfInputs: 0,
+      outputChannelCount: [2],
+      processorOptions: { wasm },
+    })
+    node.onprocessorerror = () => fail('unexpected error')
+    node.port.onmessage = ({ data }) => receive(data)
+    node.connect(target.destination)
+    port = node.port
+    if (plan) sendPlan()
+  }
+
+  function receive(message) {
+    if (message.type === 'answer') waiting.shift()?.(message.ok)
+    else if (message.type === 'failed') fail(message.message)
+    else if (message.type === 'refused') {
+      report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
+    } else if (message.seq === seq) {
+      position = message.position
+      onState(message)
+    }
+  }
+
+  function fail(reason) {
+    if (failed) return
+    failed = true
+    for (const resolve of waiting.splice(0)) resolve(false)
+    report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
+    silence()
+  }
+
+  function silence() {
+    onState({ position, playing: false, peaks: new Float32Array(0) })
+  }
+
+  function command(type, at) {
+    const mine = ++seq
+    if (at !== undefined) position = at
+    open()
+      .then(() => {
+        resume()
+        if (failed) silence()
+        else port.postMessage({ type, at, seq: mine })
+      })
+      .catch((error) => {
+        report(error.message)
+        silence()
+      })
+  }
+
+  function request(message, transfer = []) {
+    if (failed) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      waiting.push(resolve)
+      port.postMessage(message, transfer)
+    })
+  }
+
+  function sendPlan() {
+    port.postMessage({ type: 'plan', words: plan })
+    for (const id of planSamples(plan)) {
+      if (sent.has(id)) continue
+      const token = {}
+      sent.set(id, token)
+      uploads = uploads
+        .then(() => upload(id, () => sent.get(id) === token && !failed))
+        .catch((error) => report(`An audio file could not be loaded: ${error.message}`))
+    }
+  }
+
+  async function upload(id, current) {
+    if (!current()) return
+    const sample = await load(id, context.sampleRate)
+    if (!current()) return
+    if (!sample) throw Error('it is missing from storage, so its clips are silent')
+    const { channels } = sample
+    const accepted = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    if (!accepted && current()) throw Error('the project holds too much audio')
+    const flying = []
+    for (const { at, parts } of chunks(channels)) {
+      if (!current()) return
+      const copies = parts.map((data) => data.slice())
+      flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
+      if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
+    }
+  }
+
+  async function load(id, rate) {
+    const sample = await store.sample(id)
+    return sample && convert(sample, rate)
+  }
+
+  return {
+    /** Call on every user gesture: browsers allow sound only after one. */
+    gesture() {
+      open().catch((error) => report(error.message))
+      resume()
+    },
+    resume,
+
+    play: (at) => command('play', at),
+    stop: () => command('stop'),
+    seek: (at) => command('seek', at),
+
+    /** Replaces the arrangement and loads the samples it is the first to use. */
+    setPlan(words) {
+      plan = words
+      if (port && !failed) sendPlan()
+    },
+
+    /** Forgets every sample, for a new project. */
+    dropSamples() {
+      for (const id of sent.keys()) port.postMessage({ type: 'drop', id })
+      sent.clear()
+    },
+
+    sampleRate: () => ensureContext().sampleRate,
+
+    /** Decodes an audio file to the output's sample rate and at most two channels. */
+    async decode(file) {
+      const buffer = await ensureContext().decodeAudioData(await file.arrayBuffer())
+      return convert(fromBuffer(buffer), buffer.sampleRate)
+    },
+
+    /** Renders the arrangement as fast as it can. `missing` counts samples that could not be found. */
+    async bounce(words) {
+      const rate = ensureContext().sampleRate
+      const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+      let missing = 0
+      for (const id of planSamples(words)) {
+        const sample = await load(id, rate)
+        if (!sample) {
+          missing++
+          continue
+        }
+        if (!engine.begin(id, sample.channels.length, sample.channels[0].length)) {
+          throw Error('The project holds too much audio to export')
+        }
+        for (const { at, parts } of chunks(sample.channels)) {
+          engine.write(id, at, parts)
+          await breathe()
+        }
+      }
+      const mix = await renderMix(engine, words, rate)
+      return { wav: new Blob(await encodeWav(mix, rate), { type: 'audio/wav' }), peak: mix.peak, missing }
+    },
+  }
+}

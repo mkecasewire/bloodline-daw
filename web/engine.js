@@ -1,0 +1,56 @@
+// One instance of engine.wasm. Used by the audio thread and, for exports, by the page.
+import { CHUNK, alloc, instantiate, lend } from './wasm.js'
+
+const MAX_BLOCK = 4096
+const MAX_METERS = 2 + 2 * 512
+
+export class Engine {
+  /** Audio of the last `render`. Valid until the next call on this engine. */
+  left = new Float32Array(0)
+  right = this.left
+
+  constructor(module, rate) {
+    const x = instantiate(module)
+    this.x = x
+    this.handle = x.bl_open(rate)
+    if (!this.handle) throw Error(`The audio engine does not support ${rate} Hz`)
+    this.leftPtr = alloc(x, MAX_BLOCK * 4)
+    this.rightPtr = alloc(x, MAX_BLOCK * 4)
+    this.meterPtr = alloc(x, MAX_METERS * 4)
+    this.chunkPtr = alloc(x, CHUNK * 4)
+  }
+
+  /** Returns 0, or the engine's error code. */
+  plan(words) {
+    return lend(this.x, [words], (ptr, length) => this.x.bl_plan(this.handle, ptr, length))
+  }
+
+  /** Adds a sample, silent until written. */
+  begin(id, channels, frames) {
+    return !!this.x.bl_sample_begin(this.handle, id, channels, frames)
+  }
+
+  /** Writes one chunk of every channel. */
+  write(id, at, parts) {
+    return parts.every((data, channel) => {
+      new Float32Array(this.x.memory.buffer, this.chunkPtr, data.length).set(data)
+      return !!this.x.bl_sample_write(this.handle, id, channel, at, this.chunkPtr, data.length)
+    })
+  }
+
+  /** Renders the next `frames` (up to 4096) into `left` and `right`. */
+  render(frames) {
+    this.x.bl_render(this.handle, this.leftPtr, frames, this.rightPtr, frames)
+    const { buffer } = this.x.memory
+    if (this.left.buffer !== buffer || this.left.length !== frames) {
+      this.left = new Float32Array(buffer, this.leftPtr, frames)
+      this.right = new Float32Array(buffer, this.rightPtr, frames)
+    }
+  }
+
+  /** Peaks since the last call, as a new array. */
+  meters() {
+    const count = this.x.bl_meters(this.handle, this.meterPtr, MAX_METERS)
+    return new Float32Array(this.x.memory.buffer, this.meterPtr, count).slice()
+  }
+}

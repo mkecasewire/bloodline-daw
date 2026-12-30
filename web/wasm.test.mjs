@@ -1,0 +1,149 @@
+// Run after `node tools/build.mjs engine`: node --test web/ tools/
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { needsConversion } from './audio.js'
+import { Engine } from './engine.js'
+import { savedSampleIds } from './store.js'
+import { CHUNK, chunks, demoLoop, drainEffects, instantiate, lend, planSamples, planSeconds, pull } from './wasm.js'
+import { encodeWav, renderMix } from './wav.js'
+
+const RATE = 48000
+const module = new WebAssembly.Module(await readFile(new URL('../dist/engine.wasm', import.meta.url)))
+
+const track = (id) => [id, 1, 0, 1, 0, 0]
+const clip = (sample, start, seconds, gain = 1) => [0, sample, start, 0, seconds, gain, 0, 0, 0]
+/** One track, with the metronome and a one-second loop on. */
+const plan = (...clips) =>
+  Float64Array.from([1, 120, 4, 1, 1, 0, 1, 1, 1, clips.length, 0, 0, ...track(1), ...clips.flat()])
+
+test('chunks cover every frame once, in order', () => {
+  for (const [frames, sizes] of [
+    [1, [1]],
+    [CHUNK, [CHUNK]],
+    [CHUNK + 1, [CHUNK, 1]],
+    [CHUNK * 2 + 5, [CHUNK, CHUNK, 5]],
+  ]) {
+    const left = Float32Array.from({ length: frames }, (_, i) => i)
+    const all = [...chunks([left, left])]
+    assert.deepEqual(all.map(({ parts }) => parts[1].length), sizes)
+    assert.deepEqual(all.map(({ at }) => at), sizes.map((_, i) => i * CHUNK))
+    assert.equal(all.at(-1).parts[0].at(-1), frames - 1)
+  }
+})
+
+test('a plan tells which samples it uses and where it ends', () => {
+  const words = plan(clip(7, 2, 1.5), clip(3, 0, 1), clip(7, 0, 1))
+  assert.deepEqual(planSamples(words), [7, 3])
+  assert.equal(planSeconds(words), 3.5)
+  assert.deepEqual([planSamples(plan()), planSeconds(plan())], [[], 0])
+})
+
+test('effects are drained in order with their arguments', () => {
+  const queue = [[3, 1.5], [1, 0], [5, 0]]
+  let last
+  const x = { app_effect: () => (last = queue.shift())?.[0] ?? 0, app_effect_arg: () => last[1] }
+  assert.deepEqual(drainEffects(x, 1n), [[3, 1.5], [1, 0], [5, 0]])
+  assert.deepEqual(drainEffects(x, 1n), [])
+})
+
+test('lend and pull copy through wasm memory', () => {
+  const x = instantiate(module)
+  const seen = lend(x, [Float32Array.of(1, 2), new Uint8Array(0), Float64Array.of(3)], (a, n, b, m, c, k) => [
+    [...new Float32Array(x.memory.buffer, a, n)],
+    [b, m],
+    [...new Float64Array(x.memory.buffer, c, k)],
+  ])
+  assert.deepEqual(seen, [[1, 2], [0, 0], [3]])
+  const read = (ptr, length) => {
+    if (length >= 3) new Float64Array(x.memory.buffer, ptr, 3).set([4, 5, 6])
+    return 3
+  }
+  assert.deepEqual([...pull(x, Float64Array, read)], [4, 5, 6])
+  assert.equal(pull(x, Uint8Array, () => 0).length, 0)
+})
+
+test('samples are converted only for another rate or more than two channels', () => {
+  const channel = new Float32Array(1)
+  for (const [rate, count, expected] of [
+    [RATE, 1, false],
+    [RATE, 2, false],
+    [44100, 2, true],
+    [RATE, 6, true],
+  ]) {
+    assert.equal(needsConversion({ rate, channels: Array(count).fill(channel) }, RATE), expected)
+  }
+})
+
+test('the sample ids of a saved project', () => {
+  const ids = (value) => savedSampleIds(new TextEncoder().encode(JSON.stringify(value)))
+  assert.deepEqual(ids({ samples: [{ id: 2 }, { id: 9 }] }), new Set([2, 9]))
+  assert.deepEqual(ids({ samples: [] }), new Set())
+  assert.equal(ids({ other: 1 }), null)
+})
+
+/** Reads a 24-bit stereo WAV back as `{ rate, left, right }`. */
+async function decodeWav(parts) {
+  const bytes = Buffer.from(await new Blob(parts).arrayBuffer())
+  assert.equal(bytes.toString('latin1', 0, 4) + bytes.toString('latin1', 8, 16), 'RIFFWAVEfmt ')
+  assert.equal(bytes.readUInt32LE(4), bytes.length - 8)
+  assert.deepEqual([bytes.readUInt16LE(20), bytes.readUInt16LE(22), bytes.readUInt16LE(34)], [1, 2, 24])
+  assert.equal(bytes.readUInt32LE(28), bytes.readUInt32LE(24) * 6)
+  assert.equal(bytes.toString('latin1', 36, 40), 'data')
+  assert.equal(bytes.readUInt32LE(40), bytes.length - 44)
+  const left = []
+  const right = []
+  for (let at = 44; at < bytes.length; at += 6) {
+    left.push(bytes.readIntLE(at, 3) / 0x7fffff)
+    right.push(bytes.readIntLE(at + 3, 3) / 0x7fffff)
+  }
+  return { rate: bytes.readUInt32LE(24), left, right }
+}
+
+test('an export is the clips alone, from 0 to the end of the last one', async () => {
+  const engine = new Engine(module, RATE)
+  const wave = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin(i / 20))
+  assert.equal(engine.begin(1, 1, RATE), true)
+  for (const { at, parts } of chunks([wave])) assert.equal(engine.write(1, at, parts), true)
+  // Longer than the loop, which is on in the plan, as is the metronome.
+  const mix = await renderMix(engine, plan(clip(1, 0.5, 1)), RATE)
+  const { rate, left, right } = await decodeWav(await encodeWav(mix, RATE))
+  assert.equal(rate, RATE)
+  assert.equal(left.length, RATE * 1.5)
+  const wrong = left.findIndex((value, i) => {
+    const expected = i < RATE / 2 ? 0 : wave[i - RATE / 2]
+    return Math.abs(value - expected) > 1e-6 || Math.abs(right[i] - expected) > 1e-6
+  })
+  assert.equal(wrong, -1)
+})
+
+test('a mix is scaled only when it would clip', async () => {
+  for (const [level, peak, highest] of [
+    [2, 2, 1],
+    [0.25, 0.25, 0.25],
+  ]) {
+    const engine = new Engine(module, RATE)
+    engine.begin(1, 2, 4800)
+    engine.write(1, 0, [new Float32Array(4800).fill(level), new Float32Array(4800).fill(-level / 2)])
+    const mix = await renderMix(engine, plan(clip(1, 0, 0.1)), RATE)
+    assert.ok(Math.abs(mix.peak - peak) < 1e-6)
+    const { left, right } = await decodeWav(await encodeWav(mix, RATE))
+    assert.ok(Math.abs(Math.max(...left) - highest) < 1e-6)
+    assert.ok(Math.abs(Math.min(...right) + highest / 2) < 1e-6)
+  }
+})
+
+test('exports that cannot work are refused with a reason', async () => {
+  const engine = new Engine(module, RATE)
+  await assert.rejects(renderMix(engine, plan(), RATE), /nothing to export/)
+  await assert.rejects(renderMix(engine, plan(clip(1, 900000, 1)), RATE), /too long/)
+  await assert.rejects(renderMix(engine, plan(clip(1, -1, 2)), RATE), /refused/)
+})
+
+test('a demo loop is stereo and audible', () => {
+  const x = instantiate(module)
+  const [left, right] = demoLoop(x, 0, 112, RATE)
+  assert.deepEqual([left.length, right.length], [205714, 205714])
+  assert.ok(left.some((value) => Math.abs(value) > 0.05))
+  assert.throws(() => demoLoop(x, 9, 112, RATE), /no demo loop/)
+})
