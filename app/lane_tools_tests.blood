@@ -20,7 +20,7 @@ test "a lane goes to another control and track with its range fitted" {
     // Another range: from the lowest to the highest value, and what was there goes.
     lane_tool(mut r, .Paste { of: volume_of(b) })
     let .Some(l) = r.m.song.lane(volume_of(b)) else { assert false; return }
-    assert l.points.len() == 3 && l.points[0] == session.Point { beat: 2.0, value: 0.0, bend: 0.5 } && std.f64.abs(l.points[1].value - session.MAX_GAIN) < 0.001
+    assert l.points.len() == 3 && l.points[0] == session.Point { beat: 2.0, value: 0.0, bend: 0.5 } && std.f64.abs(l.points[1].value - fader_gain(1.0)) < 0.000001
     assert std.f64.abs(l.points[2].value - fader_gain(0.5)) < 0.000001
     r.key(CTRL, 122.0)
     r.key(CTRL, 122.0)

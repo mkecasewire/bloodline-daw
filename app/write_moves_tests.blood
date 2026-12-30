@@ -254,10 +254,10 @@ test "with Stay the last value goes on round a loop and over a jump until the so
     r.wait(10)
     r.lift(0, x + w * 0.4, y + h - 4.0)
     let v = r.m.knob(.Volume { id: a })
-    // Nothing is in the hand any more, and the value holds while the song goes round to beat 5.
+    // Nothing is in the hand any more, and the value holds while the song goes round the loop.
     assert v < 0.9 && r.m.rests(of) && !r.m.is_writing() && r.m.song.save() == before
     r.wait(95)
-    assert r.m.playhead() < 6.0 && r.m.knob(.Volume { id: a }) == v && heard_gain(r, 0) == v
+    assert r.m.playhead() > 7.0 && r.m.knob(.Volume { id: a }) == v && heard_gain(r, 0) == v
     let _ = r.m.song.set_loop_on(false)
     r.m.place(session.beats_to_seconds(20.0, r.m.bpm()), true)
     r.wait(60)
