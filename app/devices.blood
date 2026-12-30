@@ -567,19 +567,19 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     }
 }
 
-priv const KEY_W: f64 = 160.0
-priv const KEY_PLACE_W: f64 = 98.0
+priv const FOLLOW_W: f64 = 160.0
+priv const FOLLOW_PLACE_W: f64 = 98.0
 
 // What the effect follows, and whether it takes that before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Its own sound" }
     line(mut v, "follows", "Follows", 11.0, 0, TEXT)
-    value_button(mut v, "key", "Track to follow", name, .Field, KEY_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    value_button(mut v, "key", "Track to follow", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
         for before in [true, false] {
             let on = x.key_before == before
-            button(mut v, if before { "before" } else { "after" }, if before { "Before its effects" } else { "After its effects" }, if on { .On } else { .Plain }, KEY_PLACE_W, 21.0, true, Msg.Device { msg: .KeyBefore { before } })
+            button(mut v, if before { "before" } else { "after" }, if before { "Before its effects" } else { "After its effects" }, if on { .On } else { .Plain }, FOLLOW_PLACE_W, 21.0, true, Msg.Device { msg: .KeyBefore { before } })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
     }
@@ -594,13 +594,13 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
-    let left = m.w - 12.0 - KEY_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * KEY_PLACE_W }
-    panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, KEY_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
+    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
+    panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
-            for c in 0..columns { v.col_ix(c, ui.Box { w: px(KEY_W) }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
                 for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
                     let (track, name) = names[i].clone()
-                    item(mut v, "track", name, KEY_W, track == key, Msg.Device { msg: .Follow { track } })
+                    item(mut v, "track", name, FOLLOW_W, track == key, Msg.Device { msg: .Follow { track } })
                 } }
             } }
         }
