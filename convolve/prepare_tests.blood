@@ -5,7 +5,7 @@ namespace convolve
 @timeout(ms: 30000)
 test "preparing a preset in steps gives the same response as its recording" {
     let settings = Settings { length: 87.0, fade: 30.0, pre_delay: 4.0, match_level: true }
-    for index in 0..PRESET_COUNT {
+    for index in [0u32, 1, 2, 4, 19, 23] {
         let .Some(ir) = move preset(index, 48_000.0) else { assert false; return }
         let .Some(a) = move prepare(48_000.0, ir, settings) else { assert false; return }
         let .Some(job) = move Preparation.new(48_000.0, index, settings, 0, 0) else { assert false; return }
@@ -37,9 +37,9 @@ test "preparing a preset in steps gives the same response as its recording" {
 
 test "recording preparation respects the frame count and fails safely on bad or missing data" {
     let s = Settings {}
-    assert Preparation.new(8000.0, PRESET_COUNT + 1, s, 1, 1).is_none()
-    assert Preparation.new(8000.0, PRESET_COUNT, s, 0, 1).is_none()
-    let .Some(job) = move Preparation.new(8000.0, PRESET_COUNT, s, 2, 2) else { assert false; return }
+    assert Preparation.new(8000.0, RESPONSE_COUNT, s, 1, 1).is_none()
+    assert Preparation.new(8000.0, catalog.ROOM_RECORDING, s, 0, 1).is_none()
+    let .Some(job) = move Preparation.new(8000.0, catalog.ROOM_RECORDING, s, 2, 2) else { assert false; return }
     assert job.step([]) == 0 && job.step([[1.0], [1.0]]) == 0
     let ir: Vec<Vec<f32>> = [[1.0, 0.5, 0.5], [0.25, 0.0, 0.0]]
     while job.step(ir) == 1 {}
@@ -56,7 +56,7 @@ test "recording preparation respects the frame count and fails safely on bad or 
     r = l
     d.process(mut l, mut r)
     assert l == [0.5, 0.25, -0.5] && r == l
-    let .Some(mono) = move Preparation.new(8000.0, PRESET_COUNT, s, 9000, 1) else { assert false; return }
+    let .Some(mono) = move Preparation.new(8000.0, catalog.ROOM_RECORDING, s, 9000, 1) else { assert false; return }
     let broken = [Vec.filled<f32>(9000, 0.0)]
     broken[0][8999] = std.f32.NAN
     assert mono.step(broken) == 1 && mono.step(broken) == 0 && mono.take().is_none()

@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Try twenty new spaces.** In **Room**, open **Response** to put a track in a cabin, a hall or even a telephone.
+  Read more in [Mixing](mixing.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Zoom with Ctrl and + or -.** They zoom the song in and out, as **+** and **-** alone do. The browser no longer makes the whole page
@@ -66,9 +68,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
   recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
   Read more in [Choose an instrument](instruments.md).
-- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
-  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
-  [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

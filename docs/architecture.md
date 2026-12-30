@@ -322,7 +322,7 @@ without new project fields or a new plan version.
 | 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
 | 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 
-Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
+Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 and 4 to 23 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
 A chain containing Room allows up to 10.25 seconds of silence before resting, to retain late taps.
 

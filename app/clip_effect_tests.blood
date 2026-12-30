@@ -63,7 +63,7 @@ test "every effect has a page for every setting, and each fits its slider and fi
             r.redraw()
             let (from, to) = shown_range(r.m.clip_effect)
             for i in from..to {
-                let .Some(p) = clip_effect_param(kind, i.to_u32()) else { fail NotFound {} }
+                let .Some(p) = catalog.param(kind, i.to_u32()) else { fail NotFound {} }
                 assert !r.controls(p.name).is_empty()
                 seen += 1
             }
