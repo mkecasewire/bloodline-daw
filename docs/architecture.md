@@ -1118,6 +1118,7 @@ app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sou
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
+app_instrument_height(h, set: f64) -> f64        the same for the panel of an instrument
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
 app_sounds_audio(h, mut out: [u32]) -> u32       recordings that the latest change brought, as pairs of the id there and in the song or file; numbers needed
 app_sounds_load(h, json: [u8]) -> bool           takes the stored sounds in place of those here; false changes nothing
@@ -2373,6 +2374,23 @@ so each such key is ended now, once more after the last message, and again 150 m
 notes already on their way still sound for up to 90 ms.
 
 Host requests: 213 finds the outputs, which may ask the user, and 214 ends all notes. `app_midi_outputs` tells the app the names.
+
+## Parts of an instrument's panel
+
+`app/instrument_parts.blood` has what the panels of the instruments share; `draw_strings` there is the example, and `app/breath_views.blood` has two more. Pass each part `m.heard(x)`.
+
+- `draw_sections(v, m, d, all, body)` draws titled boxes, each a title and `section_w(width inside)`, and calls `body` with their numbers. They
+  break into pages where the window ends. Give `m.section_count(all)` to `pages` in `draw_instrument`, for **Earlier** and **More**.
+- `m.section_room()` is the height inside a section: 150 pixels in a low window, which is two rows of knobs, and more when the panel is taller.
+- `knob_row` puts knobs side by side, `knob` draws one. The thick arc is the value as set, the thin one what automation or a motion makes of it.
+- `envelope_box` takes the places of up to four settings. Its corners come from `envelope_line` and its shape from `envelope_height`: a straight
+  attack, then falls that are fast at first. Only Granular falls evenly, as its engine does.
+- `filter_box` shows a filter and needs a knob or slider for each of its settings beside it.
+- `wave_box` is a picture of numbers. `choice_row` has two to six choices, with words or a small wave for each.
+- Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
+- A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
+- The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
 
 ## Freezing and bouncing
 

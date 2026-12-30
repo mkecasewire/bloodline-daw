@@ -336,6 +336,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Pattern { id, ways } => .Pattern { id, ways }
                 .Steps => .Steps
                 .NotesEdge => .NotesEdge
+                .InstrumentEdge => .InstrumentEdge
+                .Handle { id, across, up } => .Handle { id, across, up }
                 .Chords => m.grab_chords(t.x)
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
