@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   sound-check:
-    if: github.event_name == 'pull_request'
+    if: needs.build.outputs.compare == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -29,44 +29,18 @@ jobs:
           path: dist
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ needs.build.outputs.base }}
           path: baseline
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: main
+          path: baseline/dist
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '20'
           package-manager-cache: false
 
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: ${{ runner.temp }}/blood-0.0.24-linux-x86_64.tar.gz
-          key: blood-0.0.24-linux-x86_64
-      - name: Install LLVM and verify Blood
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 lld-18
-          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
-          cd "$RUNNER_TEMP"
-          archive=blood-0.0.24-linux-x86_64.tar.gz
-          url=https://github.com/anomalyco/blood/releases/download/v0.0.24
-          if [[ ! -f "$archive" ]]; then
-            curl -fsSL --retry 3 "$url/$archive" -o "$archive"
-          fi
-          curl -fsSL --retry 3 "$url/SHA256SUMS.txt" | awk -v name="$archive" '$2 == name' | sha256sum -c -
-          mkdir blood
-          tar -xzf "$archive" -C blood
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-0.0.24-linux-x86_64-${{ hashFiles('baseline/package.lock') }}
-      - name: Build the base revision
-        working-directory: baseline
-        run: |
-          blood pkg fetch
-          node tools/build.mjs
       - name: Compare the sound with main
         shell: bash
         run: node tools/sound_check.mjs --compare baseline | tee -a "$GITHUB_STEP_SUMMARY"
@@ -74,9 +48,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      compare: ${{ steps.scope.outputs.compare }}
+      base: ${{ steps.scope.outputs.base }}
     steps:
-      - &check-cpu
-        name: Check CPU support
+      - name: Check CPU support
         run: |
           if ! /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported'; then
             echo "::error::Blood 0.0.24 for Linux requires an x86-64-v3 CPU."
@@ -87,28 +63,84 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          # The merge commit and main, to list what the pull request changes.
+          fetch-depth: 2
       - &node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '20'
           package-manager-cache: false
 
-      - &llvm
-        name: Install LLVM
+      # The comparisons with main run only when a change can alter what they check. A skipped job counts as passed.
+      # Workspace packages come from the `deps` in package.blood, starting at the two that build.mjs builds. Files in
+      # web/ are those the two tools name, and what those import. To watch anything else, add it to `watched`.
+      - name: Decide whether to compare with main
+        id: scope
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        shell: node {0}
+        run: |
+          const { execFileSync } = require('node:child_process')
+          const { appendFileSync, existsSync, readFileSync, readdirSync } = require('node:fs')
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
+          const read = (file) => readFileSync(file, 'utf8')
+
+          function reason() {
+            const tools = ['tools/bench.mjs', 'tools/sound_check.mjs']
+            const watched = new Set(['.github/workflows/ci.yml', 'package.lock', 'tools/build.mjs', ...tools])
+
+            const folders = new Map()
+            for (const folder of readdirSync('.').filter((name) => existsSync(`${name}/package.blood`))) {
+              folders.set(read(`${folder}/package.blood`).match(/\bname: "([^"]+)"/)[1], folder)
+            }
+            const packages = new Set(['engine', 'app'])
+            for (const name of packages) {
+              if (!folders.has(name)) throw Error(`there is no package ${name}`)
+              const text = read(`${folders.get(name)}/package.blood`)
+              const deps = [...text.matchAll(/\bDep\s*\{([^}]*)\}/g)]
+              if (deps.length !== (text.match(/\bDep\b/g) ?? []).length) throw Error(`cannot read the deps of ${name}`)
+              for (const [, dep] of deps) {
+                if (!/source: \.Blood\b/.test(dep)) packages.add(dep.match(/name: "([^"]+)"/)[1])
+              }
+            }
+
+            const scripts = new Set(tools)
+            for (const file of scripts) {
+              for (const [, name] of read(file).matchAll(/['"](?:\.\/|\.\.\/web\/)?([\w-]+\.js)['"]/g)) scripts.add(`web/${name}`)
+            }
+            for (const file of scripts) watched.add(file)
+            console.log('Packages:', ...packages, '\nFiles:', ...watched)
+
+            // A new package is listed in workspace.blood, which changes nothing that is built.
+            const workspace = (text) => text.replace(/members: \[[^\]]*\]/, '')
+            const changed = git('diff', '--name-only', '--no-renames', '-z', 'HEAD^1', 'HEAD').split('\0').filter(Boolean)
+            return changed.find((file) => watched.has(file) ||
+              [...packages].some((name) => file.startsWith(`${folders.get(name)}/`)) ||
+              (file === 'workspace.blood' && workspace(read(file)) !== workspace(git('show', `HEAD^1:${file}`))))
+          }
+
+          let why
+          try {
+            why = reason()
+          } catch (error) {
+            why = `the list could not be worked out (${error.message})`
+          }
+          console.log(why ? `Comparing with main: ${why}` : 'Nothing here can alter the comparisons with main.')
+          const base = git('rev-parse', 'HEAD^1').trim()
+          appendFileSync(process.env.GITHUB_OUTPUT, `compare=${Boolean(why)}\nbase=${base}\n`)
+
+      - name: Install LLVM
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-18 lld-18
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
 
-      - &blood-archive
-        name: Cache Blood archive
+      - name: Cache Blood archive
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/blood-0.0.24-linux-x86_64.tar.gz
           key: blood-0.0.24-linux-x86_64
 
-      - &blood
-        name: Verify and install Blood
+      - name: Verify and install Blood
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/blood"
@@ -123,8 +155,7 @@ jobs:
           tar -xzf "$archive" -C blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
-      - &blood-packages
-        name: Cache Blood packages
+      - name: Cache Blood packages
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/blood/v1/pkgs
@@ -161,19 +192,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Main is built once for each of its commits: here after a merge, or by the first pull request that needs it.
+      - name: Keep this build of main for pull requests
+        if: github.event_name == 'push'
+        run: cp -r dist main-dist
+      - name: Cache the build of main
+        id: main-dist
+        if: github.event_name == 'push' || steps.scope.outputs.compare == 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: main-dist
+          key: main-dist-${{ steps.scope.outputs.base || github.sha }}
+      - name: Check out main
+        if: steps.scope.outputs.compare == 'true' && steps.main-dist.outputs.cache-hit != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ steps.scope.outputs.base }}
+          path: baseline
+          persist-credentials: false
+      - name: Build main
+        if: steps.scope.outputs.compare == 'true' && steps.main-dist.outputs.cache-hit != 'true'
+        working-directory: baseline
+        run: |
+          blood pkg fetch
+          node tools/build.mjs
+          mv dist ../main-dist
+      - name: Hand main to the comparisons
+        if: steps.scope.outputs.compare == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: main
+          path: main-dist/
+          if-no-files-found: error
+          retention-days: 7
+
   benchmark:
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    if: needs.build.outputs.compare == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - *check-cpu
       - *checkout
       - *node
-      - *llvm
-      - *blood-archive
-      - *blood
-      - *blood-packages
 
       - name: Download the tested pull request build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -181,18 +241,11 @@ jobs:
           name: bloodline
           path: dist
 
-      - name: Check out main
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Download the build of main
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          ref: main
-          path: bench-main
-          persist-credentials: false
-
-      - name: Build main
-        working-directory: bench-main
-        run: |
-          blood pkg fetch
-          node tools/build.mjs
+          name: main
+          path: main-dist
 
       - name: Compare performance with main
-        run: node tools/bench.mjs --compare bench-main/dist
+        run: node tools/bench.mjs --compare main-dist

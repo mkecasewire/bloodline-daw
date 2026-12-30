@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Ableton MajorVersion="5"><LiveSet><Tracks><GroupTrack Id="5"><Name><EffectiveName Value="Group" /></Name><DeviceChain><Mixer><Volume><Manual Value="0.5" /></Volume><Pan><Manual Value="-0.5" /></Pan><Speaker><Manual Value="true" /></Speaker><SoloSink Value="false" /></Mixer></DeviceChain></GroupTrack>
+<AudioTrack Id="9"><Name><EffectiveName Value="3-Drums" /><UserName Value="" /></Name><Color Value="17" /><TrackGroupId Value="5" /><DeviceChain><Mixer><Volume><Manual Value="0.5" /></Volume><Pan><Manual Value="-0.5" /></Pan><Speaker><Manual Value="true" /></Speaker><SoloSink Value="false" /></Mixer>
+<MainSequencer>
+<Sample><ArrangerAutomation><Events>
+<AudioClip Id="1" Time="0"><CurrentStart Value="0" /><CurrentEnd Value="2" /><Loop><LoopStart Value="0.1" /><LoopEnd Value="0.9" /><StartRelative Value="0" /><LoopOn Value="false" /></Loop><Name Value="Kick &amp; clap" /><IsWarped Value="false" /><PitchCoarse Value="3" />
+<SampleVolume Value="0.5" />
+<SampleRef><FileRef><Path Value="D:/A/clap.wav" /><OriginalFileSize Value="777" /></FileRef><DefaultDuration Value="44100" /><DefaultSampleRate Value="44100" /></SampleRef></AudioClip>
+<AudioClip Id="2" Time="4"><CurrentStart Value="4" /><CurrentEnd Value="12" /><Loop><LoopStart Value="0" /><LoopEnd Value="2" /><StartRelative Value="0" /><LoopOn Value="true" /></Loop><Name Value="Loop" /><IsWarped Value="true" /><Fades><FadeInLength Value="0.1" /><FadeOutLength Value="0.1" /></Fades>
+<WarpMarkers>
+<WarpMarker Id="0" SecTime="0" BeatTime="0" />
+<WarpMarker Id="1" SecTime="0.4" BeatTime="1" />
+<WarpMarker Id="2" SecTime="1" BeatTime="2" /></WarpMarkers>
+<SampleRef><FileRef><Path Value="D:/A/loop.wav" /><OriginalFileSize Value="777" /></FileRef><DefaultDuration Value="44100" /><DefaultSampleRate Value="44100" /></SampleRef></AudioClip></Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain></AudioTrack>
+<MidiTrack Id="11"><Name><EffectiveName Value="4-Hits" /><UserName Value="Hits" /></Name><Color Value="3" /><TrackGroupId Value="-1" /><DeviceChain><Mixer><Volume><Manual Value="0.5" /></Volume><Pan><Manual Value="-0.5" /></Pan><Speaker><Manual Value="true" /></Speaker><SoloSink Value="false" /></Mixer>
+<MainSequencer><ClipTimeable><ArrangerAutomation><Events>
+<MidiClip Id="3" Time="0"><CurrentStart Value="0" /><CurrentEnd Value="8" /><Loop><LoopStart Value="0" /><LoopEnd Value="4" /><StartRelative Value="0" /><LoopOn Value="true" /></Loop><Notes><KeyTracks><KeyTrack><Notes>
+<MidiNoteEvent Time="0" Duration="0.5" Velocity="90" IsEnabled="true" />
+<MidiNoteEvent Time="1.5" Duration="0.5" Velocity="90" IsEnabled="true" /></Notes>
+<MidiKey Value="62" /></KeyTrack></KeyTracks></Notes></MidiClip></Events></ArrangerAutomation></ClipTimeable></MainSequencer><DeviceChain><Devices><OriginalSimpler><Player><MultiSampleMap>
+<SampleParts><MultiSamplePart><RootKey Value="60" /><Detune Value="0" />
+<SampleStart Value="0" />
+<SampleEnd Value="44100" /><Volume Value="1" />
+<SampleRef><FileRef><Path Value="D:/A/hit.wav" /><OriginalFileSize Value="777" /></FileRef><DefaultDuration Value="44100" /><DefaultSampleRate Value="44100" /></SampleRef></MultiSamplePart></SampleParts></MultiSampleMap></Player><Pitch><TransposeKey><Manual Value="0" /></TransposeKey><TransposeFine><Manual Value="0" /></TransposeFine></Pitch><VolumeAndPan><Volume><Manual Value="-6" /></Volume><VolumeVelScale><Manual Value="0.5" /></VolumeVelScale><Envelope><ReleaseTime><Manual Value="50" /></ReleaseTime></Envelope></VolumeAndPan><Globals><PlaybackMode Value="0" /></Globals></OriginalSimpler></Devices></DeviceChain></DeviceChain></MidiTrack></Tracks>
+<MasterTrack><DeviceChain><Mixer><Volume><Manual Value="0.5" /></Volume><Pan><Manual Value="-0.5" /></Pan><Speaker><Manual Value="true" /></Speaker><SoloSink Value="false" /><Tempo><Manual Value="120" /></Tempo><TimeSignature><Manual Value="201" /></TimeSignature></Mixer></DeviceChain></MasterTrack><Transport><LoopOn Value="true" /><LoopStart Value="0" /><LoopLength Value="8" /></Transport></LiveSet></Ableton>
