@@ -145,4 +145,6 @@ Bloodline is MIT licensed. Do not copy code from the AGPL or GPL projects.
 6. **Time and pitch.** Stretch clips to the tempo and change pitch.
    *Unlocks: mixing loops of different tempos, and changing tempo late in a song.*
 
-Not planned: accounts, live collaboration, desktop plugin hosting, stem separation.
+VST3 plugins run in a [companion app](design/companion.md) next to the browser.
+
+Not planned: accounts, live collaboration, stem separation.
