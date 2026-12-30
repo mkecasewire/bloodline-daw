@@ -395,6 +395,12 @@ the seed, the beat and the key, so it is the same each time; while the song stan
 A plan runs effects at 60 beats a minute whatever the tempo, so `notefx.Time.pace` says the real one, for settings in milliseconds: that
 of the song where the block begins, for a launcher cell that of its row or else the first one of the song.
 
+Step pattern (209) keeps held keys as the arpeggiator does and plays up to 32 steps (`notefx/pattern.blood`). Each step is one
+setting, a whole number that `catalog.PatternStep` packs and `catalog.pattern_step` reads; every number in range is a step. Lanes move
+only the settings before `PATTERN_STEP`, because the numbers between two steps mean something else. Step `n` lies at `n` times its length
+in the song, whichever key was pressed when, and chance and the random direction depend on `n` and the seed alone. That is why a
+clip, a cell and keys played by hand agree. `app/step_pattern.blood` draws the grid.
+
 ## Crossfades in `session`
 
 - `crossfade(a, b, seconds)` blends two audio clips that touch, and `crossfades` lists the blends. The clips keep their places

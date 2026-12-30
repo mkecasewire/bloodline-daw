@@ -18,7 +18,7 @@ pub const NOTE_PITCH: u32 = 207
 /// Moves notes by chance.
 pub const NOTE_RANDOM: u32 = 208
 /// Every kind of effect on notes.
-pub const NOTE_EFFECTS: [u32; 9] = [NOTE_ARPEGGIATOR, NOTE_CHORD, NOTE_SCALE, NOTE_ECHO, NOTE_VELOCITY, NOTE_LENGTH, NOTE_PITCH, NOTE_RANDOM, NOTE_PASS, NOTE_HUMAN]
+pub const NOTE_EFFECTS: [u32; 9] = [NOTE_ARPEGGIATOR, NOTE_CHORD, NOTE_SCALE, NOTE_ECHO, NOTE_VELOCITY, NOTE_LENGTH, NOTE_PITCH, NOTE_RANDOM, NOTE_PASS, NOTE_HUMAN, NOTE_PATTERN]
 
 /// The scale's first note, C = 0.
 pub const SCALE_TONIC: u32 = 0
@@ -133,6 +133,7 @@ priv fn note_effect_param(kind: u32, index: u32) -> Option<Param> {
         NOTE_RANDOM => at(RANDOM_PARAMS, index)
         NOTE_PASS => at(PASS_PARAMS, index)
         NOTE_HUMAN => at(HUMAN_PARAMS, index)
+        NOTE_PATTERN => pattern_param(index)
         _ => .None
     }
 }
