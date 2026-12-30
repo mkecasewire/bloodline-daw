@@ -99,7 +99,7 @@ priv fn fm_start(mut f: Fm, slot: u64, n: Note, values: Values, slide: f64) {
     }
     t.motion.slide_by(slide, values.target(catalog.FM_GLIDE) * f.rate / TICK.to_f64())
     let _ = t.motion.bend.step(f.bend, values.now(catalog.FM_PITCH_SUSTAIN))
-    let moved = t.aim(n, values, f.rate, true)
+    let moved = t.aim(n, values, FM_MOVERS.read(values, TICK.to_f64() / f.rate), f.rate, true)
     let route: audio.FmAlgo = match values.target(FM_ROUTE).to_u32() {
         0 => .TwoTwo
         1 => .ThreeToOne
@@ -152,8 +152,8 @@ priv fn fm_tuned(ratios: [f32; 4], cents: f64) -> [f32; 4] {
 }
 
 /// Aims a note at where it is at this tick. Returns the semitones from where it started and the depth of its modulation.
-fn FmTone.aim(mut t: FmTone, n: Note, values: Values, rate: f64, jump: bool) -> (f64, f64) {
-    let sway = t.motion.sway(FM_MOVERS, values)
+fn FmTone.aim(mut t: FmTone, n: Note, values: Values, course: Course, rate: f64, jump: bool) -> (f64, f64) {
+    let sway = t.motion.sway(course)
     let moved = n.bend(values) + (n.place - t.place) + t.motion.slide + sway.pitch
     let steps = TICK.to_f32()
     t.level.aim(sway.level.to_f32(), steps, jump)
@@ -163,21 +163,28 @@ fn FmTone.aim(mut t: FmTone, n: Note, values: Values, rate: f64, jump: bool) -> 
     if t.filtered {
         let octaves = values.now(catalog.FM_CUTOFF) + sway.octaves
         let q = audio.fast_exp2((4.5 * values.now(catalog.FM_RESONANCE) - 0.5).to_f32())
-        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32())
+        t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), true)
     }
     (moved, std.f64.max(0.0, 1.0 + sway.shape))
+}
+
+/// One copy as it is, without a filter or anything that moves its level.
+fn FmTone.is_plain(t: FmTone) -> bool {
+    t.copies == 1 && !t.filtered && t.level.is_one() && t.sides[0].is_one() && t.sides[1].is_one()
 }
 
 priv fn fm_tick(mut f: Fm, notes: Notes, mut values: Values) {
     let shared = fm_ratios(values, 0.0)
     let alone = !values.moves.is_empty()
+    let course = FM_MOVERS.read(values, TICK.to_f64() / f.rate)
     f.sub.aim(values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), false)
     for k in 0..f.tones.len() {
         if !notes.slots[k].used { continue }
         values.enter(FM, notes.slots[k].pitch, notes.ages[k])
         let t = f.tones[k]
-        t.motion.step(FM_MOVERS, f.bend, notes.slots[k].held, values, TICK.to_f64(), f.rate)
-        let (moved, depth) = t.aim(notes.slots[k], values, f.rate, false)
+        let own = if alone { FM_MOVERS.read(values, TICK.to_f64() / f.rate) } else { course }
+        t.motion.step(own, f.bend, notes.slots[k].held)
+        let (moved, depth) = t.aim(notes.slots[k], values, own, f.rate, false)
         f.tones[k] = t
         let ratios = if moved != 0.0 { fm_ratios(values, moved) } else if alone { fm_ratios(values, 0.0) } else { shared }
         let levels = fm_levels(notes.slots[k], values, f.rate, f.voices[k * COPIES].algo, depth)
@@ -194,6 +201,21 @@ priv fn fm_render(mut f: Fm, mut notes: Notes, at: u64, mut left: [f32], mut rig
     for k in 0..f.tones.len() {
         let n = notes.slots[k]
         if !n.used { continue }
+        if f.sub.is_silent() && f.tones[k].is_plain() {
+            let voice = f.voices[k * COPIES]
+            if !n.held && voice.gate { voice.release() }
+            for j in 0..left.len() {
+                let (l, r) = voice.step()
+                let g = (n.step(f.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + j).to_f64())).to_f32()
+                left[j] += l * g
+                right[j] += r * g
+                if !voice.is_active() { n.used = false }
+                if !n.used { break }
+            }
+            f.voices[k * COPIES] = voice
+            notes.slots[k] = n
+            continue
+        }
         // A tick is at most 8 frames.
         let bus: [[f32; 8]; 2] = [[0.0; 8]; 2]
         let t = f.tones[k]

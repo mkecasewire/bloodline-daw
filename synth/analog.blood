@@ -133,7 +133,7 @@ fn Analog.start(mut a: Analog, slot: u64, n: Note, v: Values, slide: f64) {
     }
     t.motion.slide_by(slide, a.slide_ticks(v))
     let _ = t.motion.bend.step(a.bend, v.now(catalog.SYNTH_PITCH_SUSTAIN))
-    aim_tone(mut t, n, v, a.rate, a.steps(), true)
+    aim_tone(mut t, n, v, SYNTH_MOVERS.read(v, a.steps().to_f64() / a.rate), a.rate, a.steps(), true)
     a.tones[slot] = t
     a.tail = TAIL
 }
@@ -142,22 +142,26 @@ fn Analog.start(mut a: Analog, slot: u64, n: Note, v: Values, slide: f64) {
 fn Analog.tick(mut a: Analog, notes: Notes, mut v: Values) {
     if notes.active() { a.tail = TAIL } else { a.tail -= 1 }
     a.aim_shared(v, false)
+    let seconds = a.steps().to_f64() / a.rate
+    let alone = !v.moves.is_empty()
+    let course = SYNTH_MOVERS.read(v, seconds)
     for i in 0..a.tones.len() {
         if !notes.slots[i].used { continue }
         v.enter(SYNTH, notes.slots[i].pitch, notes.ages[i])
         let t = a.tones[i]
-        t.motion.step(SYNTH_MOVERS, a.bend, notes.slots[i].held, v, a.steps().to_f64(), a.rate)
+        let own = if alone { SYNTH_MOVERS.read(v, seconds) } else { course }
+        t.motion.step(own, a.bend, notes.slots[i].held)
         if !notes.slots[i].held { t.sweep.release() }
         let _ = t.sweep.step(a.sweep, v.now(SYNTH_FILTER_SUSTAIN))
-        aim_tone(mut t, notes.slots[i], v, a.rate, a.steps(), false)
+        aim_tone(mut t, notes.slots[i], v, own, a.rate, a.steps(), false)
         a.tones[i] = t
         v.leave()
     }
 }
 
 /// Aims one voice at where it is at this tick. With `jump` it is there at once.
-priv fn aim_tone(mut t: Tone, n: Note, v: Values, rate: f64, steps: f32, jump: bool) {
-    let sway = t.motion.sway(SYNTH_MOVERS, v)
+priv fn aim_tone(mut t: Tone, n: Note, v: Values, course: Course, rate: f64, steps: f32, jump: bool) {
+    let sway = t.motion.sway(course)
     let key = n.place + n.bend(v) + t.motion.slide + sway.pitch
     t.speed[0] = cycle_speed(key, rate)
     t.speed[1] = cycle_speed(key + v.now(SYNTH_DETUNE) / 100.0, rate)
@@ -165,7 +169,7 @@ priv fn aim_tone(mut t: Tone, n: Note, v: Values, rate: f64, steps: f32, jump: b
     let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + sway.octaves
     // Q from 0.71, which has no peak, to 16.
     let q = audio.fast_exp2((4.5 * v.now(SYNTH_RESONANCE) - 0.5).to_f32())
-    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32())
+    t.filter.aim(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32(), t.wide)
     let width = v.now(SYNTH_WIDTH)
     t.width.aim((std.f64.clamp(width + sway.shape / 2.0, 0.05, 0.95) - width).to_f32(), steps, jump)
     t.level.aim(sway.level.to_f32(), steps, jump)
@@ -201,7 +205,7 @@ fn Analog.render(mut a: Analog, mut notes: Notes, v: Values, at: u64, mut left: 
         let t = a.tones[i]
         if t.copies == 1 {
             a.oscillators(mut t, 0, 1.0, first, mut x[0][0..steps])
-            x[1] = x[0]
+            if t.wide { x[1] = x[0] }
         } else { a.copies(mut t, v, first, steps, mut x) }
         if !a.noise.is_silent() || !a.sub.is_silent() {
             let middle = a.middle(mut t, first, steps)

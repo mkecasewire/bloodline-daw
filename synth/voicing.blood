@@ -24,6 +24,8 @@ fn Line.aim(mut l: Line, to: f32, steps: f32, jump: bool) {
 @inline
 fn Line.at(l: Line, i: u64) -> f32 { l.from + l.step * i.to_f32() }
 
+fn Line.is_one(l: Line) -> bool { l.from == 1.0 && l.step == 0.0 }
+
 fn Line.is_silent(l: Line) -> bool { l.from == 0.0 && l.step == 0.0 }
 
 // A key that is down, and where it sounds.
@@ -159,29 +161,54 @@ fn Motion.slide_by(mut m: Motion, semitones: f64, ticks: f64) {
     m.slide_step = m.slide / std.num.max(1.0, ticks)
 }
 
-/// One tick of `steps` at `rate`.
-fn Motion.step(mut m: Motion, movers: Movers, bend: Rates, held: bool, v: Values, steps: f64, rate: f64) {
+/// The settings of what moves a note, read once a tick for all notes that share them.
+@derive(Copy)
+struct Course {
+    /// Cycles of the LFOs in a tick.
+    turns: [f64; 2] = [0.0; 2]
+    /// How far each LFO moves the pitch in semitones, the filter, the level, the shape and the pan.
+    depths: [[f64; 5]; 2] = [[0.0; 5]; 2]
+    /// No LFO moves anything.
+    still: bool = true
+    bend: f64 = 0.0
+    sustain: f64 = 0.0
+}
+
+/// `seconds` is the length of a tick.
+fn Movers.read(m: Movers, v: Values, seconds: f64) -> Course {
+    let c = Course { bend: v.now(m.bend), sustain: v.now(m.bend + 3) }
     for k in 0..2 {
-        let sync = v.target(movers.lfos[k].sync)
-        let hz = if sync == 0.0 { v.now(movers.lfos[k].rate) } else { v.beat_rate * std.f64.exp2(4.0 - sync) }
-        m.lfo[k] += hz * steps / rate
+        let l = m.lfos[k]
+        let sync = v.target(l.sync)
+        c.turns[k] = (if sync == 0.0 { v.now(l.rate) } else { v.beat_rate * std.f64.exp2(4.0 - sync) }) * seconds
+        c.depths[k] = [v.now(l.pitch) / 100.0, v.now(l.filter), v.now(l.level), v.now(l.shape), v.now(l.pan)]
+        for x in c.depths[k] { if x != 0.0 { c.still = false } }
+    }
+    c
+}
+
+/// One tick.
+fn Motion.step(mut m: Motion, c: Course, bend: Rates, held: bool) {
+    for k in 0..2 {
+        m.lfo[k] += c.turns[k]
         if m.lfo[k] >= 1.0 { m.lfo[k] = std.f64.fract(m.lfo[k]) }
     }
     m.slide = if m.slide.abs() <= m.slide_step.abs() { 0.0 } else { m.slide - m.slide_step }
     if !held { m.bend.release() }
-    let _ = m.bend.step(bend, v.now(movers.bend + 3))
+    let _ = m.bend.step(bend, c.sustain)
 }
 
-fn Motion.sway(m: Motion, movers: Movers, v: Values) -> Sway {
-    let s = Sway { pitch: m.bend.level * v.now(movers.bend) }
+fn Motion.sway(m: Motion, c: Course) -> Sway {
+    let s = Sway { pitch: m.bend.level * c.bend }
+    if c.still { return s }
     for k in 0..2 {
         let x = audio.fast_sin01(m.lfo[k].to_f32()).to_f64()
-        let to = movers.lfos[k]
-        s.pitch += x * v.now(to.pitch) / 100.0
-        s.octaves += x * v.now(to.filter)
-        s.level *= 1.0 + (x - 1.0) * v.now(to.level) / 2.0
-        s.shape += x * v.now(to.shape)
-        s.pan += x * v.now(to.pan)
+        let depths = c.depths[k]
+        s.pitch += x * depths[0]
+        s.octaves += x * depths[1]
+        s.level *= 1.0 + (x - 1.0) * depths[2] / 2.0
+        s.shape += x * depths[3]
+        s.pan += x * depths[4]
     }
     s.pan = std.f64.clamp(s.pan, -1.0, 1.0)
     s
@@ -200,7 +227,7 @@ fn near(cents: f64) -> f64 {
 
 /// The gains of the two sides for a pan from -1 to 1: 1 in the middle, and as much power everywhere.
 @inline
-fn sides(pan: f64) -> [f32; 2] { [std.f64.sqrt(1.0 - pan).to_f32(), std.f64.sqrt(1.0 + pan).to_f32()] }
+fn sides(pan: f64) -> [f32; 2] { if pan == 0.0 { [1.0; 2] } else { [std.f64.sqrt(1.0 - pan).to_f32(), std.f64.sqrt(1.0 + pan).to_f32()] } }
 
 /// The filter of one note on both sides: two in a row for the left, then for the right.
 @derive(Copy)
@@ -215,10 +242,11 @@ fn Tone4.new(kind: f64, steep: f64) -> Tone4 {
     Tone4 { mode: match kind.to_u32() { 0 => .LowPass, 1 => .BandPass, 2 => .HighPass, _ => .Notch }, steep: steep == 1.0 }
 }
 
-/// Two filters in a row share the resonance as in a Butterworth filter of fourth order.
-fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32) {
+/// Two filters in a row share the resonance as in a Butterworth filter of fourth order. The right side is left out unless `wide`.
+fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32, wide: bool) {
     t.parts[0].set_params_at_sr(hz, if t.steep { q * 0.7654 } else { q }, rate)
     if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+    if !wide { return }
     for i in 0..2 {
         let p = t.parts[i]
         t.parts[i + 2] = audio.CytomicSvf { ic1eq: t.parts[i + 2].ic1eq, ic2eq: t.parts[i + 2].ic2eq, ..p }
