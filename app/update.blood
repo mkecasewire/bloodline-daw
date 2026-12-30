@@ -145,6 +145,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
                 || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || other is .ScrollReport { .. }
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -386,6 +387,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .ScrollReport { by } => m.scroll_report(by)
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .DrumSteps => m.ask(OPEN_STEPS, m.marker)
         .Arm { id } => m.arm(id)

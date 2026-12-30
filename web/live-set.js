@@ -111,12 +111,13 @@ async function openPath(folder, names) {
   }
 }
 
-/** The same for browsers that hand over a list of all files in the folder. */
+/** The same for browsers that hand over a list of all files in the folder, and for a dropped folder, whose files come as `{ file, path }`. */
 export function findInList(files, wanted, { set, onUnsure = () => {} } = {}) {
   const byName = new Map()
   const homes = []
-  for (const file of files) {
-    const names = split(file.webkitRelativePath || file.name)
+  for (const item of files) {
+    const file = item.file ?? item
+    const names = split(item.path || file.webkitRelativePath || file.name)
     const key = names.pop().toLowerCase()
     const place = names.join('/')
     if (!byName.has(key)) byName.set(key, [])

@@ -14,6 +14,8 @@ pub struct Arrangement {
     pub loop_start: f64 = 0.0
     pub loop_end: f64 = 16.0
     pub master_gain: f64 = 1.0
+    /// Where the parts of the song begin, and their names. Later ones on the same beat are left out, and those beyond `MAX_MARKERS`.
+    pub parts: Vec<(f64, str)> = []
     /// In display order, a group above its members.
     pub tracks: Vec<Track> = []
     pub clips: Vec<Clip> = []
@@ -54,6 +56,7 @@ pub fn Session.arrange(mut s: Session, move a: Arrangement) -> bool {
         loop_end: finite(a.loop_end, start + MIN_LOOP, MAX_BEATS), master_gain: finite(a.master_gain, 0.0, MAX_GAIN)
         metronome: before.metronome, next_id: before.next_id, ..empty_project()
     }
+    for (beat, name) in a.parts { if s.p.markers.len() < MAX_MARKERS { let _ = put_marker(mut s.p, beat, name) } }
     let old = [t.id for t in a.tracks]
     place_tracks(mut s.p, a.tracks)
     let main = Track {

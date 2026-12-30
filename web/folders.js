@@ -1,5 +1,6 @@
 // Import loose files or the contents of a folder, one batch at a time.
 import { gather, decodeAll } from './gather.js'
+import { findInList } from './live-set.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
 export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, importMidi, importFile }) {
@@ -39,6 +40,15 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           if (live) return await openLiveSet(live.file)
         }
         if (await openWhole?.()) return
+        // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
+        const sets = folder && point ? files.filter((f) => f.kind === 'live' && f.path.split('/').length === 2) : []
+        if (sets.length) {
+          const { file } = sets.reduce((a, b) => (b.file.lastModified > a.file.lastModified ? b : a))
+          progress('')
+          await openLiveSet(file, (wanted, about) => findInList(files, wanted, about))
+          if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
+          return
+        }
         const place = !folder && files.length <= 4 ? point : null
         const messages = problems.map((p) => p.message)
         if (notice) messages.push(notice)
