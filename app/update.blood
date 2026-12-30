@@ -419,7 +419,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Ungroup { id } => { let _ = m.song.ungroup(id) }
         .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
-        .Routes { msg } => m.on_routes(msg)
+        .Routes { msg: x } => m.on_routes(x)
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
         .DeleteGroup { id } => if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
         .ClearOver { id } => m.overs.retain { x => x != id }

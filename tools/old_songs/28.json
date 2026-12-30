@@ -1,6 +1,6 @@
 {
-  "version": 27,
-  "commit": "634a434136316f4d64352eaafb10d888aa995f13",
+  "version": 28,
+  "commit": "17ce7574f7cd5d99f606038ec963d4d54b62a25f",
   "date": "2026-12-30",
   "uses": "A send before the fader, a return that sends to a return, and tracks earlier and later",
   "sha256": "ab775eebf2751115254159344185460cee86d975fa594eb3d9bcef907df7c30a",

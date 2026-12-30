@@ -5,6 +5,7 @@ priv const DELAY_W: f64 = 214.0
 priv const DELAY_H: f64 = 62.0
 
 /// What moves how a track reaches the mix.
+@derive(Copy)
 pub enum RoutesMsg {
     /// Whether a send takes the sound before the fader.
     Before { track: u32, to: u32, on: bool }

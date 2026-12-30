@@ -95,7 +95,7 @@ test "wheels come back from a file, one without them still opens, and damaged on
     assert s.set_clip_wheels(id, Wheels {})
     let plain = s.save()
     assert !plain.contains("\"bend\"") && !plain.contains("\"modulation\"")
-    assert load_reason(mut other, plain.replace("\"version\":27", "\"version\":10")) == ""
+    assert load_reason(mut other, plain.replace("\"version\":28", "\"version\":10")) == ""
     assert !other.has_wheels(id)
 }
 

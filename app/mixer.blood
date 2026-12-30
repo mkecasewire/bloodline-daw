@@ -278,12 +278,11 @@ priv fn title(mut v: ui.View<Msg>, name: str, kind: str, w: f64, chosen: bool) {
     write(mut v, kind, w - 47.0, 5.0, 40.0, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
 }
 
-priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
+priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, whole: f64) {
     let id = t.id
     // A track that is heard earlier or later says so beside where it goes.
     let ms = m.delay_of(id)
-    let whole = w
-    let w = if ms == 0.0 { w } else { w - DELAY_MARK_W }
+    let w = if ms == 0.0 { whole } else { whole - DELAY_MARK_W }
     v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 6.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let name = if m.song.track(t.group) is .Some(g) { g.name.clone() } else { "Main" }
         if t.kind == session.RETURN {
