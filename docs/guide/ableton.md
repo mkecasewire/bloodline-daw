@@ -26,6 +26,9 @@ project first, so that one folder is enough.
 | Looped clips | One clip for each time round |
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A Simpler that plays slices | Drum machine with a pad for each slice that is played |
+| A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | The MIDI effect Scale | The same, in front of the instrument |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay and Auto Pan | The closest effect, with its settings |
@@ -75,6 +78,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
+- The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
   moving gain on a track with effects.
 - Sends from one return to another.
