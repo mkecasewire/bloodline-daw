@@ -16,7 +16,7 @@ Click **Listen** beside a template to hear its main part before you choose. Your
 | **Loops** | Five tracks and five rows in the clip launcher, all empty |
 | **House** | A steady kick, chord stabs that open up, an offbeat bass, a break and a melody, at 122 BPM |
 | **Techno** | A hard kick, a rumbling bass, an acid line and a stab with echoes, at 134 BPM |
-| **Trap** | A deep 808, hats with rolls, dark bells and a choir, at 140 BPM |
+| **Trap** | A deep gliding bass, hats with rolls, dark bells and a choir, at 140 BPM |
 | **Drum and bass** | A fast broken beat, a sub bass, a growl and wide pads, at 174 BPM |
 | **Lo-fi** | Swinging drums, jazzy electric piano and a nylon guitar on a worn tape, at 76 BPM |
 | **Ambient** | Pads, a choir, a low drone and glass in a very large hall, without drums, at 72 BPM |

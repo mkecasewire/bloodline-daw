@@ -1,7 +1,7 @@
 // How long a template takes until it plays, in Chrome on a computer that is made slower.
 // node tools/template_speed.mjs [--dist folder] [--slower n]     needs Chrome or Chromium, as tools/page_check.mjs does.
 // `--slower 6` is the default: the page gets a sixth of its processor. Chrome cannot slow down the threads for audio, so
-// what the engine needs is measured alone in Node: the busiest second of each template, in percent of the time there is.
+// what the engine needs is measured alone in Node: the processor time of the busiest second of each template, in percent.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
@@ -26,7 +26,7 @@ const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist
 const names = ['Beat', 'Song', 'Voice', 'Loops', 'House', 'Techno', 'Trap', 'Drum and bass', 'Lo-fi', 'Ambient', 'Band', 'Podcast']
 const silent = ['Voice', 'Loops']
 
-/** The busiest second of a template in the engine, as a share of real time in percent. */
+/** The busiest second of a template in the engine, in percent of real time. */
 async function work(which) {
   const [app, engineFile] = await Promise.all(['app', 'engine'].map((name) => readFile(join(values.dist, name + '.wasm'))))
   const ui = await openWindow(app, 1280, 720, false)
@@ -39,10 +39,11 @@ async function work(which) {
   engine.x.bl_play(engine.handle, 0)
   let worst = 0
   for (let second = 0; second < 30; second++) {
-    const from = performance.now()
+    const from = process.cpuUsage()
     for (let i = 0; i < RATE / BLOCK; i++) engine.render(BLOCK, true)
+    const { user, system } = process.cpuUsage(from)
     // The first second warms up the code.
-    if (second) worst = Math.max(worst, performance.now() - from)
+    if (second) worst = Math.max(worst, (user + system) / 1000)
   }
   return worst / 10
 }
@@ -76,6 +77,7 @@ const sound = (what) => until(what, 'window.heardAt && Math.max(1, window.heardA
 
 async function gallery() {
   await click('Project menu')
+  await click('Project')
   await click('New from template…')
 }
 

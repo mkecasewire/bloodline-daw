@@ -28,7 +28,7 @@ priv fn about(t: Template) -> (str, f64, str) {
         .Loops => ("Loops", 120.0, "Rows of the clip launcher for your own loops")
         .House => ("House", 122.0, "A steady kick, chord stabs and offbeat bass")
         .Techno => ("Techno", 134.0, "A hard kick, rumbling bass and an acid line")
-        .Trap => ("Trap", 140.0, "Deep 808, rolling hats and dark bells")
+        .Trap => ("Trap", 140.0, "A deep gliding bass, rolling hats and dark bells")
         .DrumAndBass => ("Drum and bass", 174.0, "A fast broken beat over a heavy low end")
         .LoFi => ("Lo-fi", 76.0, "Dusty swinging drums and warm jazzy chords")
         .Ambient => ("Ambient", 72.0, "Slow pads, a deep drone and drops of glass")

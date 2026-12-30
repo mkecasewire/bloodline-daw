@@ -253,7 +253,7 @@ priv fn trap_song(mut m: Model) {
     let kick = add_member(mut m, rhythm, "Kick", 0, 0.8, catalog.DRUMS, 0)
     let snare = add_member(mut m, rhythm, "Snare", 1, 0.9, catalog.DRUMS, 0)
     let hats = add_member(mut m, rhythm, "Hats", 10, 0.65, catalog.DRUMS, 0)
-    let sub = add_part(mut m, "808", 5, 0.52, catalog.SYNTH, SYNTH_DROP)
+    let sub = add_part(mut m, "Deep bass", 5, 0.52, catalog.SYNTH, SYNTH_DROP)
     let melody = add_bus(mut m, "Melody", 7)
     let bells = add_member(mut m, melody, "Bells", 3, 0.28, catalog.FM, FM_BELL)
     let pad = add_member(mut m, melody, "Choir", 7, 0.34, catalog.WAVETABLE, WT_CHOIR)
@@ -290,7 +290,7 @@ priv fn trap_song(mut m: Model) {
         (0, 6, 31), (6, 4, 31), (10, 4, 31), (16, 10, 31), (30, 2, 43),
         (32, 6, 39), (38, 4, 39), (42, 6, 36), (48, 3, 38), (51, 7, 38), (58, 6, 38),
     ], 0.9)
-    put_clips(mut m, sub, "808", 4, 4, 4, low)
+    put_clips(mut m, sub, "Deep bass", 4, 4, 4, low)
     let bell_line = in_steps([
         (0, 6, 74), (6, 6, 75), (12, 4, 74), (16, 6, 70), (22, 6, 67), (28, 4, 66),
         (32, 6, 67), (38, 6, 75), (44, 4, 74), (48, 6, 72), (54, 6, 69), (60, 4, 66),
