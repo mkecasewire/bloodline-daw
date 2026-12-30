@@ -222,7 +222,10 @@ public:
 	}
 	tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override {
 		if (id == 1 && !strcmp (word, "shared")) knob.value = value;
-		if (id == 2 && !strcmp (word, "meters")) std::this_thread::sleep_for (std::chrono::milliseconds (8));
+		if (id == 2 && !strcmp (word, "meters")) {
+			SingleComponentEffect::setParamNormalized (5, ++shown / 1000.0);
+			std::this_thread::sleep_for (std::chrono::milliseconds (8));
+		}
 		return SingleComponentEffect::setParamNormalized (id, value);
 	}
 	tresult PLUGIN_API setActive (TBool on) override {
@@ -264,7 +267,7 @@ public:
 
 private:
 	char word[8] {"polite"};
-	int count {0}, ticks {0};
+	int count {0}, ticks {0}, shown {0};
 	static inline Rude* hand {nullptr};
 	Course knob {1, 0.5};
 };
