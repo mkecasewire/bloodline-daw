@@ -85,9 +85,13 @@ function stored(expected, check) {
       request.onerror = () => reject(request.error)
       request.onsuccess = () => {
         const db = request.result
-        const read = db.transaction('project').objectStore('project').get('current')
-        read.onsuccess = () => resolve(read.result ? JSON.parse(new TextDecoder().decode(read.result)) : null)
-        read.onerror = () => reject(read.error)
+        const projects = db.transaction('project').objectStore('project')
+        projects.get('songs').onsuccess = ({ target }) => {
+          const song = target.result?.last ?? 1
+          const read = projects.get(song === 1 ? 'current' : 'current:' + song)
+          read.onsuccess = () => resolve(read.result ? JSON.parse(new TextDecoder().decode(read.result)) : null)
+          read.onerror = () => reject(read.error)
+        }
         db.close()
       }
     })`)
@@ -233,10 +237,10 @@ async function saveAndOpen() {
   const path = await download(() => key('s', CTRL), 'Song.bloodline')
   await click('Project menu')
   await click('New project')
-  await click('New project')
-  await stored('an empty song', p => p.tracks.length === 0)
+  await box('Load the demo song')
   const data = { items: [], files: [path], dragOperationsMask: 1 }
   for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, x: 700, y: 300, data })
+  await box('Drum machine menu')
   const after = await stored('the opened song', p => p.tracks.length === before.tracks.length)
   const outline = p => [p.tracks.map(t => [t.name, t.kind, t.gain, t.effects.length]), p.clips.map(c => [c.name, c.start, c.dur])]
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
