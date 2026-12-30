@@ -1,7 +1,7 @@
 namespace catalog
 
 test "instrument names and recording slots follow the saved codes" {
-    assert INSTRUMENTS == [101u32, 102, 103, 104, 105]
+    assert INSTRUMENTS == [101u32, 102, 103, 104, 105, 106, 107]
     assert kind_name(DRUMS) == .Some("Drum machine") && kind_name(FM) == .Some("FM synth")
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert param_count(DRUMS) == 208 && param_count(FM) == 30
@@ -11,14 +11,31 @@ test "instrument names and recording slots follow the saved codes" {
 }
 
 test "factory patches have one accepted value per setting" {
-    for kind in INSTRUMENTS {
-        let settings = params(kind)
-        assert preset(kind, preset_count(kind)) is .None
-        for i in 0..preset_count(kind) {
-            let patch = preset(kind, i) ?? Preset { name: "", values: [] }
-            assert !patch.name.is_empty()
-            assert patch.values.len() == settings.len()
-            for j in 0..settings.len() { assert settings[j].accepts(patch.values[j]) }
-        }
+    for kind in INSTRUMENTS { check_patches(kind) }
+    for kind in EFFECTS { check_patches(kind) }
+}
+
+priv fn check_patches(kind: u32) {
+    let settings = params(kind)
+    assert preset(kind, preset_count(kind)) is .None
+    for i in 0..preset_count(kind) {
+        let patch = preset(kind, i) ?? Preset { name: "", values: [] }
+        assert !patch.name.is_empty()
+        assert patch.values.len() == settings.len()
+        for j in 0..settings.len() { assert settings[j].accepts(patch.values[j]) }
     }
+}
+
+test "the new effects and keyboards extend the saved numbers without changing earlier kinds" {
+    assert EFFECTS == [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20]
+    assert GLITCH == 15 && DYNAMIC_EQ == 16 && ORGAN == 106 && PIANO == 107
+    assert AMP == 17 && MULTIBAND == 18
+    for (kind, count) in [(GLITCH, 10u32), (DYNAMIC_EQ, 54), (AMP, 12), (MULTIBAND, 45), (ORGAN, 16), (PIANO, 5)] {
+        assert is_instrument(kind) == (kind >= ORGAN) && is_effect(kind) == (kind <= MULTIBAND)
+        assert sample_count(kind) == 0 && param_count(kind) == count
+        assert param(kind, count) is .None && param(kind, std.u32.MAX) is .None
+        for p in params(kind) { assert !p.name.is_empty() && p.accepts(p.default) }
+    }
+    assert preset_count(AMP) == 10 && preset_count(MULTIBAND) == 8
+    assert preset_count(ORGAN) == 4 && preset_count(PIANO) == 4
 }

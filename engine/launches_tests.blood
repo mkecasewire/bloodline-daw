@@ -1,0 +1,337 @@
+/// The sound of the clip launcher. At 8 kHz and 120 bpm a beat is 4,000 frames and a bar 16,000.
+namespace engine
+
+priv const GO: u32 = 0
+priv const ROW: u32 = 1
+priv const STOP: u32 = 2
+priv const BACK: u32 = 3
+priv const STOP_ALL: u32 = 4
+priv const BACK_ALL: u32 = 5
+priv const CANCEL: u32 = 6
+
+/// A looping cell in frames: `[track index, row, id, sample, offset, duration, gain, fades, once]`.
+priv fn cell(track: f64, row: f64, id: f64, sample: f64, frames: f64) -> [f64; 10] {
+    [track, row, id, sample, 0.0, frames, 1.0, 0.0, 0.0, 0.0]
+}
+
+priv fn with_cells(words: Vec<f64>, cells: [[f64; 10]]) -> Vec<f64> {
+    let out = words.clone()
+    out[19] = cells.len().to_f64()
+    for c in cells { for k in 0..10u64 { out.push(if k == 4 || k == 5 || k == 7 || k == 8 { c[k] / RATE } else { c[k] }) } }
+    out
+}
+
+/// Tracks 1 and 2 play samples 1 (0.5) and 2 (0.25) in the song. Row 10 has a cell for both, samples 3 (-0.5) and
+/// 4 (-0.25), row 11 stops track 1.
+priv fn stage() -> Vec<f64> {
+    with_cells(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0), clip(1.0, 2.0, 0.0, 0.0, 64000.0)]), [
+        cell(0.0, 10.0, 20.0, 3.0, 6000.0), cell(1.0, 10.0, 21.0, 4.0, 4000.0), cell(0.0, 11.0, 0.0, 0.0, 0.0)
+    ])
+}
+
+priv fn stage_engine(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 64000, 0.5)
+    add_constant(mut e, 2, 64000, 0.25)
+    add_constant(mut e, 3, 6000, -0.5)
+    add_constant(mut e, 4, 4000, -0.25)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+/// Sends a launch that is accepted. Returns the frames to wait and the beat.
+priv fn send(mut e: Engine, seq: u32, action: u32, id: u32, grid: u32) -> [f64; 2] {
+    let out = [0.0f64; 2]
+    assert e.launch(seq, action, id, 0, grid, 0.0, mut out) == LAUNCH_OK
+    out
+}
+
+priv fn code(mut e: Engine, seq: u32, action: u32, id: u32) -> u32 { ask(mut e, seq, action, id, 0, 0) }
+
+priv fn ask(mut e: Engine, seq: u32, action: u32, id: u32, expected: u32, grid: u32) -> u32 {
+    let out = [0.0f64; 2]
+    e.launch(seq, action, id, expected, grid, 0.0, mut out)
+}
+
+/// What track `i` plays, how far it is, the number it waits for, what that is and its beat.
+priv fn state(e: Engine, i: u64) -> [f64; 5] {
+    let out = Vec.filled(64 * 6, 0.0f64)
+    if e.read_launches(mut out) == 0 { return [0.0; 5] }
+    [out[i * 6 + 1], out[i * 6 + 2], out[i * 6 + 3], out[i * 6 + 4], out[i * 6 + 5]]
+}
+
+priv fn all_near(xs: [f32], want: f32) -> bool { xs.all({ x => near(x, want) }) }
+
+test "a row starts all its tracks on the frame of the bar, and the song sounds until then" {
+    let e = stage_engine(stage())
+    assert e.play(0.0)
+    let _ = render(mut e, 100, 128)
+    assert send(mut e, 1, ROW, 10, 2) == [15900.0, 4.0]
+    assert state(e, 1) == [0.0, 0.0, 1.0, 21.0, 4.0]
+    let (l, r) = render(mut e, 15900, 128)
+    assert all_near(l, 0.75) && l == r
+    let (l, _) = render(mut e, 10000, 128)
+    // Both old clips fade from this frame on, under cells that start at full level.
+    assert near(l[0], 0.0) && l[1] < 0.0 && near(l[12], -0.375)
+    // The cells repeat after 6,000 and 4,000 frames without a gap.
+    assert all_near(l[24..], -0.75)
+    assert state(e, 0) == [20.0, 4000.0 / 6000.0, 0.0, 0.0, 0.0]
+}
+
+test "every block size gives the same sound and the same switches" {
+    let first: Option<(Vec<f32>, Vec<f32>, Vec<f64>)> = .None
+    for block in [4096u64, 128, 64, 7] {
+        // A loop of three and a half beats, windows inside recordings, and notes under a cell.
+        let words = with_notes(plan([1.0, 2.0], [clip(0.0, 5.0, 0.0, 100.0, 9000.0), clip(1.0, 5.0, 3000.0, 0.0, 9000.0)]), [
+            note(100, 9000, 60), note(9000, 9500, 64)
+        ])
+        let a = cell(0.0, 10.0, 20.0, 5.0, 1001.0)
+        a[4] = 77.0
+        let b = cell(1.0, 10.0, 21.0, 5.0, 2500.5)
+        b[9] = 1.0
+        words = with_cells(words, [a, b, cell(0.0, 11.0, 22.0, 5.0, 251.0), cell(1.0, 11.0, 0.0, 0.0, 0.0)])
+        words = with_devices(words, [(9.0, 0.0, catalog.SYNTH)])
+        words[4] = 1.0
+        words[6] = 14000.0 / RATE
+        let e = open()
+        let data = Vec.from_fn(12000) { i => audio.fast_sin01(audio.wrap01(i.to_f32() * 0.0137)) }
+        assert e.begin_sample(5, 1, 12000) && e.write_sample(5, 0, 0, data)
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let left: Vec<f32> = []
+        let right: Vec<f32> = []
+        let told: Vec<f64> = []
+        let steps = [
+            (333u64, ROW, 10u32, 1u32), (6001, GO, 20, 0), (10, GO, 22, 0), (9, STOP, 1, 0), (4000, BACK, 1, 1)
+            (5000, ROW, 11, 2), (9000, BACK_ALL, 0, 0), (3000, STOP_ALL, 0, 2), (20000, GO, 21, 0)
+        ]
+        for k in 0..steps.len() {
+            let (frames, action, id, grid) = steps[k]
+            let (l, r) = render(mut e, frames, block)
+            left.append_copy(l)
+            right.append_copy(r)
+            for x in send(mut e, k.to_u32() + 1, action, id, grid) { told.push(x) }
+            for i in 0..2u64 { for x in state(e, i) { told.push(x) } }
+        }
+        let (l, r) = render(mut e, 5000, block)
+        left.append_copy(l)
+        right.append_copy(r)
+        if first is .Some((l1, r1, t1)) {
+            assert left == l1 && right == r1 && told == t1
+        } else {
+            first = .Some((move left, move right, move told))
+        }
+    }
+}
+
+test "Back returns to where the song is by now, and Stop silences one track" {
+    let e = stage_engine(stage())
+    add_steps(mut e, 1, 64000)
+    assert e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    let _ = send(mut e, 1, ROW, 10, 0)
+    let _ = render(mut e, 7000, 128)
+    let _ = send(mut e, 2, BACK, 1, 0)
+    let (l, _) = render(mut e, 100, 128)
+    for i in 24..100u64 { assert near(l[i], (8000 + i + 1).to_f32() / 1024.0 - 0.25) }
+    let _ = send(mut e, 3, STOP, 1, 0)
+    let (l, _) = render(mut e, 100, 128)
+    assert all_near(l[40..], -0.25) && state(e, 0) == [-1.0, 0.0, 0.0, 0.0, 0.0]
+    // Effects and the other track go on; Back for all is the song again.
+    let _ = send(mut e, 4, BACK_ALL, 0, 0)
+    let (l, _) = render(mut e, 100, 128)
+    assert near(l[99], 8300.0 / 1024.0 + 0.25) && state(e, 0) == [0.0; 5]
+}
+
+test "a cell can start a song at rest or during a count, exactly on its first frame" {
+    let e = stage_engine(stage())
+    let out = [0.0f64; 2]
+    assert e.launch(1, STOP, 1, 0, 0, 0.5, mut out) == LAUNCH_AT_REST
+    assert e.launch(1, GO, 99, 0, 0, 0.5, mut out) == LAUNCH_UNKNOWN && !e.is_playing()
+    assert e.launch(1, GO, 20, 0, 2, 0.5, mut out) == LAUNCH_OK && out == [0.0, 1.0]
+    assert e.is_playing() && e.position() == 0.5
+    let (l, _) = render(mut e, 200, 128)
+    assert near(l[199], -0.25) && l[0] < 0.0
+    e.stop()
+    // The stop is still fading, so the page has to ask again.
+    assert code(mut e, 2, GO, 20) == LAUNCH_LATER
+    let _ = render(mut e, 200, 128)
+    assert state(e, 0) == [0.0; 5]
+    let wait = e.count_in(0.1, 1)
+    assert send(mut e, 3, GO, 20, 2) == [wait.to_f64(), 0.2]
+    let _ = render(mut e, wait.to_u64(), 128)
+    let (l, _) = render(mut e, 100, 128)
+    assert all_near(l[60..], -0.25)
+}
+
+test "seeks and stops return to the song, and a loop leaves the cells running" {
+    let words = stage()
+    words[4] = 1.0
+    words[6] = 5000.0 / RATE
+    let e = stage_engine(words)
+    assert e.play(0.0)
+    let _ = render(mut e, 4500, 128)
+    // The wrap counts as a bar, because this loop has none.
+    assert send(mut e, 1, GO, 20, 2) == [500.0, 0.0]
+    let _ = render(mut e, 5500, 128)
+    assert state(e, 0)[0] == 20.0 && near(state(e, 0)[1].to_f32(), 5000.0 / 6000.0)
+    assert e.position() == 0.0
+    let _ = send(mut e, 2, GO, 21, 1)
+    assert e.seek(0.1)
+    let _ = render(mut e, 300, 128)
+    assert state(e, 0) == [0.0; 5] && state(e, 1) == [0.0; 5]
+    let (l, _) = render(mut e, 100, 128)
+    assert all_near(l, 0.75)
+    let _ = send(mut e, 3, ROW, 10, 0)
+    let _ = render(mut e, 100, 128)
+    e.stop()
+    let _ = render(mut e, 100, 128)
+    assert !e.is_playing() && state(e, 0) == [0.0; 5]
+}
+
+test "an edit leaves a live cell alone, a new window starts it again and a deleted cell gives way to the song" {
+    let e = stage_engine(stage())
+    assert e.play(0.0)
+    let _ = send(mut e, 1, ROW, 10, 0)
+    let _ = render(mut e, 1000, 128)
+    let _ = send(mut e, 2, ROW, 10, 2)
+    // Quieter, and on another place in the list.
+    let words = stage()
+    words[13] = 2.0
+    let cells = words.len() - 30
+    words[cells + 6] = 0.5
+    let swapped = words.slice(0, cells)
+    for k in [10u64, 0, 20] { for i in 0..10u64 { swapped.push(words[cells + k + i]) } }
+    assert e.set_plan(swapped) == PLAN_OK
+    let (l, _) = render(mut e, 500, 128)
+    assert largest_step(l) < 0.02 && all_near(l[24..], -0.5)
+    assert state(e, 0) == [20.0, 0.25, 2.0, 20.0, 4.0]
+    // Half as long: from the beginning.
+    words[13] = 3.0
+    words[cells + 5] = 3000.0 / RATE
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 300, 128)
+    assert state(e, 0) == [20.0, 0.1, 2.0, 20.0, 4.0] && near(state(e, 1)[1].to_f32(), 0.45)
+    // Without the cell of track 1, also no longer waiting. Its song fades in.
+    let gone = words.slice(0, cells)
+    for x in words[cells + 10..] { gone.push(x) }
+    gone[13] = 4.0
+    gone[19] = 2.0
+    assert e.set_plan(gone) == PLAN_OK
+    let (l, _) = render(mut e, 300, 128)
+    assert largest_step(l) < 0.05 && all_near(l[24..], 0.25)
+    assert state(e, 0) == [0.0; 5] && state(e, 1)[0] == 21.0 && state(e, 1)[2] == 2.0
+    // Without the track itself.
+    let alone = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0)])
+    alone[13] = 5.0
+    let before = l[299]
+    assert e.set_plan(alone) == PLAN_OK
+    let (l, _) = render(mut e, 300, 128)
+    assert (l[0] - before).abs() < 0.05 && largest_step(l) < 0.05 && all_near(l[60..], 0.5)
+}
+
+test "switches in the middle of a fade do not click" {
+    let e = stage_engine(stage())
+    assert e.play(0.0)
+    let all: Vec<f32> = []
+    for k in 0..20u32 {
+        let _ = send(mut e, k + 1, if k % 2 == 0 { STOP } else { BACK }, 1, 0)
+        let (l, _) = render(mut e, 5, 128)
+        all.append_copy(l)
+    }
+    assert largest_step(all) < 0.05
+}
+
+test "a cell plays once, silences the notes of its track and gives them back" {
+    let words = with_notes(plan([1.0], []), [note(0, 60000, 60)])
+    let once = cell(0.0, 10.0, 20.0, 1.0, 2000.0)
+    once[9] = 1.0
+    let e = open()
+    add_constant(mut e, 1, 2000, 0.0)
+    let full = with_devices(with_cells(words, [once]), [(9.0, 0.0, catalog.SYNTH)])
+    set_organ(mut full, settings_at(1))
+    assert e.set_plan(full) == PLAN_OK && e.play(0.0)
+    assert sounds_for(mut e, 1000)
+    let _ = send(mut e, 1, GO, 20, 0)
+    let _ = render(mut e, 1000, 128)
+    let (l, _) = render(mut e, 2000, 128)
+    assert loudest(l) < 0.001 && state(e, 0)[0] == -1.0
+    // A long note comes in late.
+    let _ = send(mut e, 2, BACK, 1, 0)
+    assert sounds_for(mut e, 1000)
+}
+
+test "launches that cannot happen change nothing" {
+    let e = stage_engine(stage())
+    assert e.play(0.0)
+    let _ = render(mut e, 100, 128)
+    let _ = send(mut e, 5, GO, 20, 2)
+    let before = state(e, 0)
+    for (seq, action, id, want) in [
+        (6u32, GO, 10u32, LAUNCH_UNKNOWN), (6, ROW, 20, LAUNCH_UNKNOWN), (6, STOP, 10, LAUNCH_UNKNOWN)
+        (6, 7, 1, LAUNCH_ARGUMENT), (5, GO, 21, LAUNCH_ARGUMENT), (0, GO, 21, LAUNCH_ARGUMENT)
+    ] { assert code(mut e, seq, action, id) == want && state(e, 0) == before }
+    assert ask(mut e, 6, GO, 21, 0, 3) == LAUNCH_ARGUMENT
+    let short = [0.0f64]
+    assert e.launch(6, GO, 21, 0, 0, 0.0, mut short) == LAUNCH_ARGUMENT
+    assert ask(mut e, 6, CANCEL, 1, 4, 0) == LAUNCH_GONE
+    // One recording of the row is not complete.
+    assert e.begin_sample(4, 1, 4000)
+    assert code(mut e, 6, ROW, 10) == LAUNCH_MISSING && state(e, 0) == before && state(e, 1) == [0.0; 5]
+    assert e.write_sample(4, 0, 0, Vec.filled(4000, 0.1f32))
+    assert code(mut e, 6, ROW, 10) == LAUNCH_OK
+    assert ask(mut e, 7, CANCEL, 1, 6, 0) == LAUNCH_OK && state(e, 0) == [0.0; 5]
+}
+
+test "bad cells are refused and the old plan stays" {
+    let e = stage_engine(stage())
+    let at = stage().len() - 30
+    for (k, value) in [
+        (0u64, 2.0f64), (0, 0.5), (1, 0.0), (1, 1.0), (2, 1.0), (2, 21.0), (3, -1.0), (4, std.f64.NAN), (5, 0.001)
+        (5, 1.0e9), (6, 101.0), (7, -1.0), (9, 2.0), (21, 10.0)
+    ] {
+        let words = stage()
+        words[at + k] = value
+        assert e.set_plan(words) == PLAN_CELL
+    }
+    let words = stage()
+    words[19] = 2.0
+    assert e.set_plan(words) == PLAN_LENGTH
+    words[19] = 1.0e9
+    assert e.set_plan(words) == PLAN_CELL
+    assert e.play(0.0) && code(mut e, 1, ROW, 10) == LAUNCH_OK
+}
+
+test "32 tracks switch and play without allocating" {
+    let ids = Vec.from_fn(32) { i => (i + 1).to_f64() }
+    let clips = Vec.from_fn(32) { i => clip(i.to_f64(), 1.0, 0.0, 0.0, 64000.0) }
+    let cells = Vec.from_fn(32) { i => cell(i.to_f64(), 100.0, 200.0 + i.to_f64(), 3.0, 400.0) }
+    let e = stage_engine(with_cells(plan(ids, clips), cells))
+    assert e.play(0.0)
+    let left = [0.0f32; 128]
+    let right = [0.0f32; 128]
+    let out = [0.0f64; 2]
+    let before = std.perf.heap_allocs()
+    for k in 0..40u32 {
+        assert e.launch(k + 1, if k % 3 == 0 { ROW } else if k % 3 == 1 { STOP_ALL } else { BACK_ALL }, 100, 0, 0, 0.0, mut out) == LAUNCH_OK
+        for _ in 0..k % 7 { assert e.render(mut left, mut right) == 128 }
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+test "a stand-in for the main track gives way while a cell plays, which it does not hold" {
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0), clip(1.0, 2.0, 0.0, 0.0, 64000.0), clip(2.0, 4.0, 0.0, 0.0, 4000.0)])
+    let e = stage_engine(with_cells(words, [cell(0.0, 10.0, 20.0, 3.0, 6000.0)]))
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], -0.25)
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 500, 128)
+    // The cell at -0.5 and the song of the other track at 0.25, by chance as loud.
+    assert near(l[499], -0.25)
+    let _ = send(mut e, 2, STOP, 1, 0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], 0.25)
+    let _ = send(mut e, 3, BACK, 1, 0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], -0.25)
+}

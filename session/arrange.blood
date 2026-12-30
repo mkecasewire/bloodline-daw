@@ -1,9 +1,9 @@
 /// Building a whole arrangement at once, for imports.
 namespace session
 
-/// Replaces all tracks and clips as one edit. Clips name their track by its `id` in `tracks`; everything gets new ids.
+/// Replaces all tracks and clips as one edit, and removes the rows of the clip launcher and all automation. Clips name their track by its `id` in `tracks`; everything gets new ids.
 /// Values out of range are clamped and clips are cut to their sample. Clips without a complete sample or a known track are
-/// left out, as is what a later clip on the same track covers. All become plain tracks without groups or sends.
+/// left out, as is what a later clip on the same track covers. All become plain tracks without groups, sends or devices.
 /// False, changing nothing, beyond the project's limits and during a take.
 pub fn Session.arrange(mut s: Session, move tracks: Vec<Track>, move clips: Vec<Clip>) -> bool {
     if s.take.is_some() || tracks.len() > MAX_TRACKS || clips.len() > MAX_CLIPS { return false }
@@ -19,6 +19,9 @@ pub fn Session.arrange(mut s: Session, move tracks: Vec<Track>, move clips: Vec<
         t.kind = TRACK
         t.group = 0
         t.sends = []
+        t.instrument = .None
+        t.effects = []
+        t.lanes = []
     }
     let kept: Vec<Clip> = []
     for c in clips {
@@ -47,6 +50,9 @@ pub fn Session.arrange(mut s: Session, move tracks: Vec<Track>, move clips: Vec<
     for c in mut kept { c.id = new_id(mut s.p) }
     s.p.tracks = tracks
     s.p.clips = kept
+    s.p.main_lanes = []
+    s.p.rows = []
+    s.p.cells = []
     finish(mut s, move before)
 }
 

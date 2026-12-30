@@ -30,11 +30,22 @@ pub const DE_ESSER: u32 = 12
 pub const STEREO_TOOL: u32 = 13
 /// Stereo-linked attack and sustain transient shaper.
 pub const TRANSIENT_SHAPER: u32 = 14
+/// Beat-synchronised repeat, reverse, tape, gate and sweep.
+pub const GLITCH: u32 = 15
+/// Six bands with level-dependent gain.
+pub const DYNAMIC_EQ: u32 = 16
+/// Guitar and bass amp with cabinet and microphone.
+pub const AMP: u32 = 17
+/// Two to four bands of linked stereo compression.
+pub const MULTIBAND: u32 = 18
+/// Turns the sound down on every beat.
+pub const DUCKER: u32 = 20
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 14] = [
+pub const EFFECTS: [u32; 19] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
-    GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER,
+    GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
+    AMP, MULTIBAND, DUCKER,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -47,8 +58,12 @@ pub const DRUMS: u32 = 103
 pub const FM: u32 = 104
 /// Two scanning oscillators, a sub and a modulation matrix.
 pub const WAVETABLE: u32 = 105
+/// Drawbar organ with rotating speaker.
+pub const ORGAN: u32 = 106
+/// Struck electric piano with tremolo.
+pub const PIANO: u32 = 107
 /// Every kind of instrument.
-pub const INSTRUMENTS: [u32; 5] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE]
+pub const INSTRUMENTS: [u32; 7] = [SYNTH, SAMPLER, DRUMS, FM, WAVETABLE, ORGAN, PIANO]
 
 /// One parameter of a kind. Its index is its position in `params`, and never changes.
 pub struct Param {
@@ -87,6 +102,13 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DE_ESSER => .Some("De-esser")
         STEREO_TOOL => .Some("Stereo tool")
         TRANSIENT_SHAPER => .Some("Transient shaper")
+        GLITCH => .Some("Glitch")
+        DYNAMIC_EQ => .Some("Dynamic EQ")
+        AMP => .Some("Amp")
+        MULTIBAND => .Some("Multiband compressor")
+        DUCKER => .Some("Duck to the beat")
+        ORGAN => .Some("Organ")
+        PIANO => .Some("Electric piano")
         SYNTH => .Some("Synth")
         SAMPLER => .Some("Sampler")
         DRUMS => .Some("Drum machine")
@@ -113,6 +135,12 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DE_ESSER => de_esser_param(index)
         STEREO_TOOL => stereo_tool_param(index)
         TRANSIENT_SHAPER => transient_shaper_param(index)
+        GLITCH => glitch_param(index)
+        DYNAMIC_EQ => dynamic_eq_param(index)
+        AMP => amp_param(index)
+        MULTIBAND => multiband_param(index)
+        DUCKER => ducker_param(index)
+        ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
         DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
         WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
@@ -139,6 +167,9 @@ pub fn is_effect(kind: u32) -> bool {
     for code in EFFECTS { if code == kind { return true } }
     false
 }
+
+/// Whether another track can control this effect.
+pub fn takes_key(kind: u32) -> bool { kind == COMPRESSOR }
 
 /// Whether this is an instrument.
 pub fn is_instrument(kind: u32) -> bool {

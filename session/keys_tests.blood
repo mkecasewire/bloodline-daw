@@ -1,0 +1,91 @@
+/// Tests for effects that follow another track.
+namespace session
+
+// Tracks 1 and 2 of the fixture, group 4, return 5, and compressors 6 to 9 on track 1, track 2, the group and the return.
+priv fn keyed_rack() -> Session {
+    let s = fixture()
+    assert s.add_group("G") == .Some(4) && s.add_return("R") == .Some(5)
+    for track in [1u32, 2, 4, 5] { assert s.add_effect(track, catalog.COMPRESSOR, 0).is_some() }
+    assert s.set_track_group(1, 4) && s.set_send(1, 5, 1.0)
+    s
+}
+
+priv fn key_of(s: Session, id: u32) -> (u32, bool) { if s.device(id) is .Some(d) { (d.key, d.key_before) } else { (99, false) } }
+
+test "circles through groups, sends and keys are refused when they are made" {
+    let s = keyed_rack()
+    // Track 1 feeds the group and the return.
+    assert s.key_choices(6) == [2, 3] && s.key_choices(7) == [3, 4, 1, 5] && s.key_choices(8) == [2, 3, 1, 5] && s.key_choices(9) == [2, 3, 4, 1]
+    for (id, track) in [(6u32, 1u32), (6, 4), (6, 5), (7, 2), (7, 99), (99, 1)] { assert !s.set_device_key(id, track, false) && key_of(s, id).0 != track }
+    assert s.set_device_key(6, 2, true) && key_of(s, 6) == (2, true)
+    // Now track 2 may not follow track 1 or anything it feeds, nor go where it would.
+    assert s.key_choices(7) == [3]
+    for track in [1u32, 4, 5] { assert !s.set_device_key(7, track, false) }
+    assert s.set_track_group(2, 4) && s.set_send(2, 5, 1.0)
+    assert s.undo() && s.undo() && s.undo() && key_of(s, 6) == (0, false)
+    assert s.set_device_key(7, 5, false) && !s.set_send(2, 5, 1.0) && s.set_track_group(2, 4)
+    // The main track can follow anything, and a delay nothing.
+    let main = s.add_effect(0, catalog.COMPRESSOR, 0) ?? 0
+    assert s.key_choices(main) == [3, 4, 1, 2, 5] && s.set_device_key(main, 5, false)
+    let delay = s.add_effect(0, catalog.DELAY, 0) ?? 0
+    assert !s.set_device_key(delay, 1, false) && s.key_choices(delay).is_empty()
+}
+
+test "a deleted key track leaves the effect to its own sound, and comes back with undo" {
+    let s = keyed_rack()
+    assert s.set_device_key(6, 2, true) && s.delete_track(2)
+    assert key_of(s, 6) == (0, false) && s.undo() && key_of(s, 6) == (2, true)
+    // A copied group keeps its keys inside it.
+    assert s.set_track_group(2, 4)
+    let copy = s.duplicate_track(4) ?? 0
+    let inside = [t.clone() for t in s.project().tracks if t.group == copy]
+    assert inside.len() == 2 && inside[0].effects[0].key == inside[1].id
+    // Tracks sent without the key track lose the key, with it they keep it.
+    let file = s.export_tracks([1]) ?? ""
+    let other = Session.new()
+    other.load(std.bytes.of_str(file))?
+    assert other.device(6) is .Some(d) && d.key == 0
+    let both = s.export_tracks([1, 2]) ?? ""
+    let made = other.add_tracks(std.bytes.of_str(both), [])?
+    let last = other.project().tracks
+    assert made.len() == 3 && last[last.len() - 2].effects[0].key == last[last.len() - 1].id
+}
+
+test "the plan names the key, and a new key needs a whole plan" {
+    let s = keyed_rack()
+    let before = read_words(s, 0.0)
+    let row = track_index(s.project(), 2) ?? 99
+    let at = 20 + 6 * before[8].to_u64()
+    let mine = [i for i in 0..4u64 if before[at + 6 * i] == 6.0][0]
+    assert before[at + 6 * mine + 2] == 0.0
+    assert s.set_device_key(6, 2, false)
+    let whole = read_words(s, before[13])
+    assert whole[14] == 1.0 && whole[at + 6 * mine + 2] == 3.0 + 2.0 * row.to_f64()
+    assert s.set_device_key(6, 2, true) && read_words(s, whole[13])[at + 6 * mine + 2] == 2.0 + 2.0 * row.to_f64()
+}
+
+test "keys survive saving, damaged ones are refused, and old compressors open" {
+    let s = keyed_rack()
+    assert s.set_device_key(6, 2, true)
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && key_of(copy, 6) == (2, true)
+    let key = "\"key\":2,\"key_before\":true"
+    assert good.contains(key)
+    for (to, reason) in [
+        ("\"key\":1,\"key_before\":true", "a track follows itself"), ("\"key\":4,\"key_before\":false", "a track follows itself"),
+        ("\"key\":77,\"key_before\":true", "an effect follows a missing track"), ("\"key\":0,\"key_before\":true", "an effect has an invalid key"),
+    ] {
+        assert load_reason(mut copy, good.replace(key, to)) == reason && copy.save() == good
+    }
+    let older = good.replace(",20.0,20000.0,0.0]", "]").replace(key, "\"key\":0,\"key_before\":false")
+    // Stretched clips came first, as version 8.
+    for version in [7u64, 8] {
+        let old = older.replace("\"version\":10", "\"version\":$version")
+        let opened = Session.new()
+        opened.load(std.bytes.of_str(old))?
+        assert opened.device(6) is .Some(d) && d.params == [x.default for x in catalog.params(catalog.COMPRESSOR)]
+    }
+    assert load_reason(mut copy, older) == "a device has the wrong number of settings"
+}

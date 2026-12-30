@@ -1,0 +1,387 @@
+/// Drives an automation lane with pointer and key input, and checks the points it hands back.
+namespace app;
+
+// What a caller does with a lane: it keeps the points, and those before every change.
+priv struct LaneDesk { lane: AutoLane, now: Vec<session.Point>, past: Vec<Vec<session.Point>>, wish: Option<LaneWish> = .None }
+
+priv struct LaneRig { d: LaneDesk, s: ui.web.Surface<Msg>, t: u64 }
+
+priv const PAPER_W: f64 = 800.0
+priv const DESK_H: f64 = 500.0
+priv const LANE_BEAT: f64 = 25.0
+
+priv fn draw_lane_desk(d: LaneDesk, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo)
+    v.stack("desk", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("both", ui.Box { w: .Fill, h: px(d.lane.h) }) { mut v =>
+            v.stack("paper", ui.Box { w: px(PAPER_W), h: .Fill }) { mut v => draw_lane(mut v, d.lane) }
+            v.stack("side", ui.Box { w: px(HEADS_W), h: .Fill }) { mut v => draw_lane_head(mut v, d.lane) }
+        }
+        draw_lane_menu(mut v, d.lane, 0.0, 0.0, PAPER_W + HEADS_W, DESK_H)
+    }
+}
+
+priv fn on_lane_desk(mut d: LaneDesk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Lane { id, msg: asked } => {
+            assert id == 7
+            return on_lane(mut d.lane, asked, move cmds)
+        }
+        .Undo => {
+            d.now = d.past.pop() catch { std.NotFound { .. } => return cmds }
+            assert d.lane.show(d.now)
+        }
+        _ => ()
+    }
+    cmds
+}
+
+// A pan lane, which is as high as its range is wide: 0 at beat 4, 0.5 at 8 and -0.5 at 16. One beat is 25 pixels, and
+// the grid is 1.
+priv fn LaneRig.new() -> LaneRig { LaneRig.with(.Pan, [lane_point(4.0, 0.0), lane_point(8.0, 0.5), lane_point(16.0, -0.5)]) }
+
+priv fn LaneRig.with(knob: LaneKnob, xs: [session.Point]) -> LaneRig {
+    let home = ui.Id.root().child("desk").child("both")
+    let lane = AutoLane.new(7, home.child("paper"), home.child("side"), "Track / Pan", knob, 0.0)
+    lane.place(PAPER_W, LANE_BEAT, 0.0, 4, 1.0, 2.0)
+    assert lane.show(xs)
+    let r = LaneRig { d: LaneDesk { lane, now: xs.to_vec(), past: [] }, s: ui.web.Surface.open<Msg>((PAPER_W + HEADS_W).to_f32(), DESK_H.to_f32(), false), t: 0 }
+    r.send(0, 0, 0.0, 0.0)
+    r
+}
+
+priv fn lane_point(beat: f64, value: f64) -> session.Point { session.Point { beat, value } }
+
+priv fn LaneRig.send(mut r: LaneRig, kind: u32, mods: u32, a: f64, b: f64) {
+    r.t += 16000000
+    let k = if kind == 7 { 1.0 } else { 16.0 }
+    let _ = r.s.step_with(mut r.d, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw_lane_desk, on_lane_desk)
+    if r.d.lane.take() is .Some(xs) {
+        assert xs != r.d.now
+        r.d.past.push(r.d.now.clone())
+        r.d.now = xs
+    }
+    if r.d.lane.wish() is .Some(w) { r.d.wish = .Some(w) }
+}
+
+priv fn LaneRig.redraw(mut r: LaneRig) {
+    r.s.win.invalidate()
+    r.send(0, 0, 0.0, 0.0)
+}
+
+priv fn LaneRig.press(mut r: LaneRig, mods: u32, at: (f64, f64)) {
+    r.send(3, mods, at.0, at.1)
+    r.send(4, mods, at.0, at.1)
+}
+
+priv fn LaneRig.lift(mut r: LaneRig, mods: u32, at: (f64, f64)) {
+    r.send(5, mods, at.0, at.1)
+    // Long enough for the next press not to be a double click.
+    r.t += 1000000000
+    r.redraw()
+}
+
+priv fn LaneRig.click(mut r: LaneRig, mods: u32, at: (f64, f64)) {
+    r.press(mods, at)
+    r.lift(mods, at)
+}
+
+priv fn LaneRig.twice(mut r: LaneRig, at: (f64, f64)) {
+    r.press(0, at)
+    r.send(5, 0, at.0, at.1)
+    r.click(0, at)
+}
+
+priv fn LaneRig.drag(mut r: LaneRig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+    r.press(mods, from)
+    r.send(3, mods, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
+    r.send(3, mods, to.0, to.1)
+    r.lift(mods, to)
+}
+
+priv fn LaneRig.key(mut r: LaneRig, mods: u32, code: f64) {
+    r.send(7, mods, code, 0.0)
+    r.redraw()
+}
+
+// How many controls have this name, and the middle of the last.
+priv fn LaneRig.named(r: LaneRig, name: str) -> (u64, (f64, f64)) {
+    let nodes = Vec.filled<ui.engine.A11yNode>(200, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    r.s.copy_names(mut names)
+    let found: u64 = 0
+    let at = (0.0f64, 0.0f64)
+    for n in nodes[0..count] {
+        let from = n.label_at.to_u64()
+        if names[from..from + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            found += 1
+            at = ((n.x + n.w / 2.0).to_f64(), (n.y + n.h / 2.0).to_f64())
+        }
+    }
+    (found, at)
+}
+
+priv fn LaneRig.push(mut r: LaneRig, name: str) {
+    let (found, at) = r.named(name)
+    assert found > 0
+    r.click(0, at)
+}
+
+// Types over what the open field holds.
+priv fn LaneRig.enter(mut r: LaneRig, text: str, key: f64) {
+    let typed = ui.TextField {}
+    typed.set(text)
+    if r.d.lane.typing is .Some(x) { r.d.lane.typing = .Some(PointTyping { field: x.field, text: move typed, focused: true }) } else { assert false }
+    r.redraw()
+    r.key(0, key)
+}
+
+// A beat and a pan position on the screen.
+priv fn spot(beat: f64, pan: f64) -> (f64, f64) { (beat * LANE_BEAT, AUTO_PAD + (1.0 - pan) / 2.0 * (AUTO_H - 1.0 - 2.0 * AUTO_PAD)) }
+
+priv fn points(xs: Vec<session.Point>) -> str {
+    let out: str = ""
+    for p in xs {
+        if !out.is_empty() { out.push(" ") }
+        out.push("${short_number(p.beat, 2)}:${short_number(p.value, 1)}")
+    }
+    out
+}
+
+priv const THREE: str = "4:0 8:0.5 16:-0.5"
+
+test "a gesture on a lane gives one list, and one undo takes it back" {
+    for (mods, from, to, want) in [
+        // A new point goes to the grid, and on in the same drag. Alt ignores the grid.
+        (0u32, (11.9f64, 0.9f64), (11.9f64, 0.9f64), "4:0 8:0.5 12:0.9 16:-0.5"),
+        (0, (11.9, 0.9), (13.9, -0.8), "4:0 8:0.5 14:-0.8 16:-0.5"),
+        (ALT, (11.52, 0.9), (11.52, 0.9), "4:0 8:0.5 11.52:0.9 16:-0.5"),
+        // A point moves in time and value, but not past its neighbours or out of the lane.
+        (0, (8.0, 0.5), (10.1, -0.5), "4:0 10:-0.5 16:-0.5"),
+        (0, (8.0, 0.5), (30.0, 5.0), "4:0 16:1 16:-0.5"),
+        (0, (4.0, 0.0), (-9.0, 0.0), "0:0 8:0.5 16:-0.5"),
+        // Straight up it keeps its beat, and straight on its value.
+        (0, (8.0, 0.5), (8.1, 0.0), "4:0 8:0 16:-0.5"),
+        (0, (8.0, 0.5), (12.0, 0.54), "4:0 12:0.5 16:-0.5"),
+        // Shift is ten times finer.
+        (SHIFT, (8.0, 0.5), (8.0, -0.5), "4:0 8:0.4 16:-0.5"),
+        // On a beat that has a point, a second one makes a jump.
+        (0, (16.2, 0.8), (16.2, 0.8), "4:0 8:0.5 16:-0.5 16:0.8"),
+        (0, (15.8, 0.8), (15.8, 0.8), "4:0 8:0.5 16:0.8 16:-0.5"),
+        // This selects time.
+        (SHIFT, (5.0, 0.9), (9.0, 0.9), THREE),
+        // The bottom edge changes the height.
+        (0, (10.0, -1.24), (10.0, -5.0), THREE),
+    ] {
+        let r = LaneRig.new()
+        r.drag(mods, spot(from.0, from.1), spot(to.0, to.1))
+        assert points(r.d.now) == want
+        assert r.d.past.len() == if want == THREE { 0 } else { 1 }
+        r.key(CTRL, 122.0)
+        assert points(r.d.now) == THREE && r.d.lane.shows(r.d.now)
+    }
+    // Escape takes back a drag.
+    let r = LaneRig.new()
+    r.press(0, spot(8.0, 0.5))
+    r.send(3, 0, 300.0, 80.0)
+    r.key(0, 27.0)
+    r.lift(0, (300.0, 80.0))
+    assert points(r.d.lane.list) == THREE && r.d.past.is_empty()
+}
+
+test "a third point on a beat replaces a side of its jump, and a click beside a point does not open it" {
+    let r = LaneRig.new()
+    r.click(0, spot(16.2, 0.8))
+    r.click(0, spot(16.3, 0.2))
+    assert points(r.d.now) == "4:0 8:0.5 16:-0.5 16:0.2"
+    r.twice(spot(12.0, 0.9))
+    assert points(r.d.now) == "4:0 8:0.5 12:0.9 16:-0.5 16:0.2" && !r.d.lane.busy()
+    // Dragging the point before it onto the jump stops short of it.
+    r.drag(0, spot(12.0, 0.9), spot(17.0, 0.9))
+    assert in_order(r.d.now) && r.d.now.len() == 5
+}
+
+test "a stretch of time is raised, moved and deleted, and the rest keeps its curve" {
+    let r = LaneRig.new()
+    r.drag(SHIFT, spot(10.1, 0.9), spot(13.9, 0.9))
+    assert r.d.lane.busy()
+    // The curve goes from 0.25 to -0.25 between beats 10 and 14.
+    r.drag(0, spot(12.0, 0.6), spot(12.0, 0.8))
+    assert points(r.d.now) == "4:0 8:0.5 10:0.3 10:0.5 14:-0 14:-0.3 16:-0.5" || points(r.d.now) == "4:0 8:0.5 10:0.3 10:0.5 14:0 14:-0.3 16:-0.5"
+    // Again, without a second pair of jumps, and with a key.
+    r.drag(0, spot(12.0, 0.6), spot(12.0, 0.8))
+    r.key(0, 63232.0)
+    assert r.d.now.len() == 7 && r.d.past.len() == 3 && r.d.now[2].value == 0.25 && r.d.now[5].value == -0.25
+    assert std.f64.abs(r.d.now[3].value - 0.69) < 0.01
+    r.key(0, DELETE)
+    assert r.d.now.len() == 5 && !r.d.lane.busy()
+    for _ in 0..4 { r.key(CTRL, 122.0) }
+    assert points(r.d.now) == THREE
+    // The points of a stretch move together, up to the next point.
+    r.drag(SHIFT, spot(3.0, 0.9), spot(9.0, 0.9))
+    r.key(0, 63235.0)
+    assert points(r.d.now) == "5:0 9:0.5 16:-0.5" && r.d.lane.span == .Some((4.0, 10.0))
+    r.drag(0, spot(5.0, 0.0), spot(30.0, 0.4))
+    assert points(r.d.now) == "12:0.4 16:0.9 16:-0.5"
+    r.key(CTRL, 97.0)
+    r.key(0, DELETE)
+    assert r.d.now.is_empty()
+}
+
+test "a curve drawn by hand stays close to the hand and leaves the rest alone" {
+    let r = LaneRig.new()
+    r.push("Draw")
+    r.press(0, spot(6.0, 0.0))
+    for i in 0..101 {
+        let beat = 6.0 + i.to_f64() * 0.06
+        r.send(3, 0, beat * LANE_BEAT, spot(0.0, std.f64.sin((beat - 6.0) * 1.0) * 0.8).1)
+    }
+    r.lift(0, spot(12.0, 0.0))
+    let xs = r.d.now.clone()
+    assert r.d.past.len() == 1 && in_order(xs) && xs.len() < 40
+    for i in 0..100 {
+        let beat = 6.03 + i.to_f64() * 0.06
+        assert std.f64.abs(curve_at(xs, beat, true) - std.f64.sin(beat - 6.0) * 0.8) < 0.05
+    }
+    // Before and after it is what it was.
+    for (beat, want) in [(4.0f64, 0.0f64), (5.0, 0.125), (5.99, 0.24875), (12.1, -0.0125), (14.0, -0.25), (16.0, -0.5)] {
+        assert std.f64.abs(curve_at(xs, beat, true) - want) < 0.000001
+    }
+    // Backwards, over what was drawn in the same gesture.
+    r.key(CTRL, 122.0)
+    r.press(0, spot(6.0, 0.9))
+    for (beat, pan) in [(12.0f64, 0.9f64), (9.0, -0.9), (9.0, -0.6)] { let (x, y) = spot(beat, pan); r.send(3, 0, x, y) }
+    r.lift(0, spot(9.0, -0.6))
+    assert std.f64.abs(curve_at(r.d.now, 7.5, true) - 0.9) < 0.02 && std.f64.abs(curve_at(r.d.now, 9.0, true) + 0.6) < 0.02 && in_order(r.d.now)
+    // A click without a movement is one point.
+    r.key(CTRL, 122.0)
+    r.click(0, spot(12.0, 0.9))
+    assert points(r.d.now) == "4:0 8:0.5 12:0.9 16:-0.5"
+}
+
+test "keys, the right-click menu and typed values" {
+    let r = LaneRig.new()
+    r.click(0, spot(8.0, 0.5))
+    r.key(0, 63234.0)
+    assert points(r.d.now) == "4:0 7:0.5 16:-0.5"
+    r.key(0, 63233.0)
+    r.key(SHIFT, 63233.0)
+    assert std.f64.abs(r.d.now[1].value - 0.456) < 0.0001
+    r.click(SHIFT, spot(4.0, 0.0))
+    r.key(0, DELETE)
+    assert points(r.d.now) == "16:-0.5" && r.d.past.len() == 4
+    for _ in 0..4 { r.key(CTRL, 122.0) }
+    let at = spot(8.0, 0.5)
+    r.click(RIGHT_BUTTON, at)
+    r.push("Add jump")
+    assert points(r.d.now) == "4:0 8:0.5 8:0.5 16:-0.5" && r.d.lane.picked[2]
+    r.drag(0, at, spot(8.0, -0.2))
+    assert points(r.d.now) == "4:0 8:0.5 8:-0.2 16:-0.5"
+    // Tab goes from the first to the second.
+    r.click(0, at)
+    r.key(0, 9.0)
+    assert !r.d.lane.picked[1] && r.d.lane.picked[2]
+    // A double click types the place, Tab goes on to the value.
+    r.twice(spot(16.0, -0.5))
+    r.enter("4.2.1", 9.0)
+    r.enter("25R", 13.0)
+    assert points(r.d.now) == "4:0 8:0.5 8:-0.2 13:0.5"
+    let count = r.d.past.len()
+    r.push("Value")
+    r.enter("60R", 13.0)
+    assert r.d.past.len() == count && r.d.lane.hint() == "Type a position from 50L to 50R, or C."
+    // Text that was not changed changes nothing.
+    r.push("Value")
+    r.key(0, 13.0)
+    assert r.d.past.len() == count
+}
+
+test "the controls ask for lanes, and deleting asks first" {
+    let r = LaneRig.new()
+    r.d.lane.choices = [
+        LaneChoice { group: "Track", name: "Volume" }, LaneChoice { group: "Track", name: "Pan", used: true }
+        LaneChoice { group: "Delay", name: "Time" }, LaneChoice { group: "Delay", name: "Feedback" },
+    ]
+    r.redraw()
+    r.push("Track / Pan")
+    r.push("Volume")
+    assert r.d.wish == .Some(.Show { ix: 0 })
+    r.push("+ Lane")
+    r.push("Delay")
+    r.push("Feedback")
+    assert r.d.wish == .Some(.Add { ix: 3 }) && !r.d.lane.busy()
+    r.push("Hide")
+    assert r.d.wish == .Some(.Hide) && r.d.past.is_empty()
+    r.push("Delete")
+    assert r.d.past.is_empty()
+    r.push("Keep")
+    r.push("Delete")
+    r.push("Delete 3 points")
+    assert r.d.now.is_empty() && r.d.past.len() == 1
+    r.key(CTRL, 122.0)
+    assert points(r.d.now) == THREE
+    // The bottom edge, and back with a double click.
+    r.drag(0, (300.0, AUTO_H - 3.0), (300.0, 190.0))
+    assert r.d.lane.h > 185.0
+    r.twice((300.0, r.d.lane.h - 3.0))
+    assert r.d.lane.h == AUTO_H
+}
+
+test "an empty lane shows the parameter's own value until the first point" {
+    let r = LaneRig.with(.Setting { kind: catalog.DELAY, index: 0 }, [])
+    let p = catalog.param(catalog.DELAY, 0)
+    let .Some(p) = p else { return }
+    r.d.lane.base = p.default
+    r.redraw()
+    assert r.d.lane.now() == p.default
+    r.click(0, (100.0, AUTO_PAD + 1.0))
+    assert r.d.now.len() == 1 && r.d.lane.now() == r.d.now[0].value && r.d.lane.now() > p.default
+    r.key(0, DELETE)
+    assert r.d.now.is_empty() && r.d.lane.now() == p.default
+    // Enter puts one at the playhead.
+    r.key(0, 13.0)
+    assert r.d.now == [session.Point { beat: 2.0, value: p.default }]
+}
+
+test "values keep to their parameter, and bad points are refused" {
+    for (knob, up, text) in [
+        (LaneKnob.Gain, 1.0f64, "6.0 dB"), (.Gain, 0.0, "Off"), (.Pan, 0.25, "25L")
+        (.Setting { kind: catalog.EQUALISER, index: catalog.BAND_ON.to_u32() }, 0.8, "On"),
+    ] {
+        let value = knob.value(knob.param(), up)
+        assert knob.accepts(value) && knob.text(value) == text && std.f64.abs(knob.up(knob.param(), value) - up) < 0.21
+        let back = knob.parse(text)
+        assert back is .Some(x) && std.f64.abs(x - value) < 0.02
+    }
+    // Between two values a switch is on or off, never half.
+    let l = LaneRig.with(.Setting { kind: catalog.EQUALISER, index: catalog.BAND_ON.to_u32() }, [lane_point(0.0, 0.0), lane_point(8.0, 1.0)]).d.lane
+    assert l.value_from(3.0) == 0.0 && l.value_from(5.0) == 1.0
+    let r = LaneRig.new()
+    for xs in [
+        [lane_point(2.0, 0.0), lane_point(1.0, 0.0), lane_point(3.0, 0.0)], [lane_point(1.0, 0.0), lane_point(1.0, 0.5), lane_point(1.0, 1.0)]
+        [lane_point(1.0, 1.1), lane_point(2.0, 0.0), lane_point(3.0, 0.0)], [lane_point(std.f64.NAN, 0.0), lane_point(2.0, 0.0), lane_point(3.0, 0.0)]
+        [lane_point(-1.0, 0.0), lane_point(2.0, 0.0), lane_point(3.0, 0.0)], [lane_point(1.0, std.f64.NAN), lane_point(2.0, 0.0), lane_point(3.0, 0.0)],
+    ] { assert !r.d.lane.show(xs) }
+    assert points(r.d.lane.list) == THREE
+}
+
+test "5,000 points stay whole, and are drawn with few shapes" {
+    let xs = [lane_point(i.to_f64() / 4.0, std.f64.sin(i.to_f64() * 0.7) * 0.9) for i in 0..5000]
+    let r = LaneRig.with(.Pan, xs)
+    for (zoom, left) in [(0.64f64, 0.0f64), (25.0, 600.0), (200.0, 1200.0)] {
+        r.d.lane.place(PAPER_W, zoom, left, 4, 0.25, left)
+        let line = curve_line(r.d.lane, .None)
+        let shapes = if line.len() > LINE_MAX { columns(line, PAPER_W).len() } else { line.len() }
+        assert shapes <= PAPER_W.to_u64() / 2
+        // It reaches from one edge to the other.
+        assert line[0].0 == 0.0 && std.f64.abs(line[line.len() - 1].0 - PAPER_W) < 0.001
+        r.redraw()
+    }
+    // One of them, at beat 1202.
+    let (x, y) = (400.0f64, spot(0.0, xs[4808].value).1)
+    r.drag(0, (x, y), (x, 40.0))
+    assert r.d.now.len() == 5000 && r.d.past.len() == 1 && r.d.now[4808].value != xs[4808].value && r.d.now[4807] == xs[4807]
+    // A steep line covers every pixel that it crosses.
+    assert columns([(0.0, 0.0), (1.0, 10.0), (4.0, 10.0)], 4.0) == [(0.0, 2.0, 0.0, 10.0), (2.0, 2.0, 10.0, 10.0)]
+}

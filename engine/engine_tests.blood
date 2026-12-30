@@ -331,14 +331,14 @@ test "broken plans are refused and the old plan stays" {
         (15, 2.0, PLAN_LENGTH), (15, 1.0e18, PLAN_HEADER), (15, -1.0, PLAN_HEADER), (15, std.f64.NAN, PLAN_HEADER),
         (20, 0.5, PLAN_TRACK), (20, -1.0, PLAN_TRACK), (21, std.f64.NAN, PLAN_TRACK), (21, 1.0e9, PLAN_TRACK),
         (22, 1.01, PLAN_TRACK), (23, 0.5, PLAN_TRACK),
-        (26, 1.0, PLAN_CLIP), (26, -1.0, PLAN_CLIP), (27, 1.0e10, PLAN_CLIP), (28, -0.1, PLAN_CLIP),
+        (26, 2.0, PLAN_CLIP), (26, -1.0, PLAN_CLIP), (27, 1.0e10, PLAN_CLIP), (28, -0.1, PLAN_CLIP),
         (28, std.f64.NAN, PLAN_CLIP), (29, -0.1, PLAN_CLIP), (30, -1.0, PLAN_CLIP), (30, std.f64.INFINITY, PLAN_CLIP),
         (31, -1.0, PLAN_CLIP), (32, -1.0, PLAN_CLIP), (33, std.f64.NAN, PLAN_CLIP),
         (8, 257.0, PLAN_HEADER), (15, 10001.0, PLAN_HEADER), (13, 0.0, PLAN_HEADER),
-        (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_HEADER),
+        (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_LENGTH),
         (9, 1.0, PLAN_LENGTH), (10, 1.0, PLAN_DEVICE), (11, 1.0, PLAN_DEVICE),
-        (12, 1.0, PLAN_ROUTING), (24, 1.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
-        (16, 1.0, PLAN_NOTE), (35, 1.0, PLAN_NOTE), (34, 2.0, PLAN_CLIP),
+        (12, 1.0, PLAN_ROUTING), (24, 3.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
+        (16, 1.0, PLAN_LENGTH), (35, 1.0, PLAN_NOTE), (34, 17.0, PLAN_CLIP), (34, 0.06, PLAN_CLIP), (34, 0.0, PLAN_CLIP), (34, std.f64.NAN, PLAN_CLIP),
         (17, 1.0, PLAN_AUTOMATION), (18, 1.0, PLAN_AUTOMATION),
     ]
     let e = open()

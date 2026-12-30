@@ -1,0 +1,108 @@
+namespace engine
+
+priv fn press(mut e: Engine, key: u32) { assert e.play_live(1, key, 0.8, true) }
+priv fn lift(mut e: Engine, key: u32) { assert e.play_live(1, key, 0.0, false) }
+
+test "a key sounds from the next block on in a stopped song, and through the fader and the meter of its track" {
+    for block in [7u64, 64, 128, 4096] {
+        let e = open()
+        let words = organ([])
+        assert e.set_plan(words) == PLAN_OK
+        assert !sounds_for(mut e, 4096)
+        press(mut e, 60)
+        assert e.is_ringing() && !e.is_playing()
+        let (l, _) = render(mut e, 4096, block)
+        // The first frame of a note is silent.
+        assert l[1] != 0.0 && loudest(l[4000..4096]) > 0.01
+        assert e.position() == 0.0
+        let peaks: Vec<f32> = Vec.filled(e.meter_count(), 0.0)
+        e.read_meters(mut peaks)
+        assert peaks[2] > 0.01
+        // The fader of the track comes after the instrument.
+        words[21] = 0.0
+        assert e.set_plan(words) == PLAN_OK
+        assert !sounds_after(mut e, 1000)
+        words[21] = 1.0
+        assert e.set_plan(words) == PLAN_OK
+        assert sounds_after(mut e, 1000)
+        lift(mut e, 60)
+        assert !sounds_after(mut e, 1000) && !e.is_ringing()
+    }
+}
+
+test "a held key sounds beyond the longest tail, and through a start, a seek and a stop" {
+    let e = open()
+    assert e.set_plan(organ([])) == PLAN_OK
+    press(mut e, 60)
+    let _ = render(mut e, 8000 * 40, 4096)
+    assert sounds_for(mut e, 1000)
+    assert e.play(0.0) && sounds_after(mut e, 1000)
+    assert e.seek(5.0) && sounds_after(mut e, 1000)
+    e.stop()
+    assert sounds_after(mut e, 1000)
+    // A second stop silences everything, and the next key sounds again.
+    e.stop()
+    assert !sounds_after(mut e, 1000)
+    press(mut e, 62)
+    assert sounds_after(mut e, 1000)
+    lift(mut e, 62)
+    assert !sounds_after(mut e, 1000)
+}
+
+test "a written and a played note on one key do not end each other" {
+    for block in [7u64, 64, 128, 4096] {
+        // The written note ends first.
+        let e = open()
+        assert e.set_plan(organ([note(0, 2000, 60)])) == PLAN_OK
+        assert e.play(0.0)
+        press(mut e, 60)
+        let (l, _) = render(mut e, 4096, block)
+        assert loudest(l[3000..4096]) > 0.01
+        lift(mut e, 60)
+        assert !sounds_after(mut e, 1000)
+        // The hand lets go first.
+        assert e.seek(0.0)
+        let _ = render(mut e, 512, block)
+        press(mut e, 60)
+        let _ = render(mut e, 128, block)
+        lift(mut e, 60)
+        let _ = render(mut e, 400, block)
+        assert sounds_for(mut e, 400)
+        let _ = render(mut e, 1000, block)
+        assert !sounds_for(mut e, 1000)
+    }
+}
+
+test "a mute or another instrument ends played notes, and hostile values are refused" {
+    let e = open()
+    let words = organ([])
+    assert e.set_plan(words) == PLAN_OK
+    press(mut e, 60)
+    assert sounds_after(mut e, 500)
+    words[23] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 1000, 64)
+    assert !e.play_live(1, 60, 0.8, true)
+    words[23] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    assert !sounds_after(mut e, 1000)
+    press(mut e, 60)
+    assert sounds_after(mut e, 500)
+    let other = with_devices(plan([1.0], []), [(10.0, 0.0, catalog.SYNTH)])
+    assert e.set_plan(other) == PLAN_OK
+    assert !sounds_after(mut e, 2000)
+    lift(mut e, 60)
+    for velocity in [0.0f64, -1.0, 1.1, std.f64.NAN, std.f64.INFINITY] { assert !e.play_live(1, 60, velocity, true) }
+    assert !e.play_live(1, 128, 0.8, true) && !e.play_live(1, 4_000_000_000, 0.8, false)
+    assert !e.play_live(2, 60, 0.8, true) && !e.play_live(0, 60, 0.8, true)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    let _ = render(mut e, 1000, 64)
+    assert !e.play_live(1, 60, 0.8, true)
+}
+
+test "playing by hand allocates nothing in render" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 2000, 60)])) == PLAN_OK
+    press(mut e, 60)
+    assert render_without_heap(mut e, 50) == 6400
+}
