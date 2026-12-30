@@ -81,6 +81,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_plugin(move asked, mut cmds)
             m.prune()
         }
+        .MySound { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_my_sound(move asked, mut cmds)
+            m.prune()
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.

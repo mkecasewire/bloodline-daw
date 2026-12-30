@@ -1,0 +1,755 @@
+/// Sounds a person keeps for all songs: an instrument, an effect or the whole chain of a track, with their recordings.
+/// They live in the browser, not in the project; `web/my-sounds.js` stores them. See "Own sounds" in docs/architecture.md.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const STORE_SOUNDS: u32 = 175
+priv const SOUND_FILE: u32 = 176
+
+priv const BOOK_VERSION: u32 = 1
+priv const MAX_SOUNDS: u64 = 1000
+priv const MAX_SOUND_NAME: u64 = 60
+priv const MAX_SOUND_ID: u32 = 1073741824
+
+priv const LIST_W: f64 = 210.0
+priv const LIST_ROWS: u64 = 10
+priv const BOOK_W: f64 = 420.0
+priv const BOOK_H: f64 = 372.0
+priv const NAME_W: f64 = 340.0
+
+/// A recording that a sound uses. The host keeps its audio under this id.
+@derive(Eq, std.Json)
+pub struct SoundAudio {
+    pub id: u32
+    pub name: str
+    pub channels: u32
+    pub frames: u64
+    pub rate: f64
+    pub bpm: f64 = 0.0
+}
+
+/// One sound: an instrument or an effect alone, or with `chain` all effects of a track. The ids of its devices are 0, and
+/// their sample slots name a `SoundAudio`.
+@derive(Eq, std.Json)
+pub struct OwnSound {
+    pub id: u32
+    pub name: str
+    pub chain: bool
+    pub devices: Vec<session.Device>
+}
+
+/// All sounds, by name. This is also what is stored and put into files.
+@derive(std.Json)
+pub struct SoundBook {
+    pub version: u32
+    pub sounds: Vec<OwnSound>
+    pub samples: Vec<SoundAudio>
+}
+
+/// Where a sound goes once the host has brought its recordings into the song. Device 0 is a new one.
+@derive(Copy)
+pub struct SoundGoal { pub id: u32, pub track: u32, pub device: u32 }
+
+/// What the panel asks before it goes on.
+@derive(Copy, Eq)
+pub enum SoundAsk { Nothing, Replace, Delete }
+
+/// The sounds and what their panels show.
+pub struct OwnSounds {
+    pub book: SoundBook = SoundBook { version: BOOK_VERSION, sounds: [], samples: [] }
+    /// Recordings the host has yet to store: the id here, then that in the song or in the file that was read.
+    pub fresh: Vec<(u32, u32)> = []
+    priv next: u32 = 1
+    pub name: ui.TextField = ui.TextField {}
+    /// The name is taken, and saving again replaces that sound.
+    pub taken: bool = false
+    pub picked: u32 = 0
+    pub page: u64 = 0
+    pub ask: SoundAsk = .Nothing
+    pub note: str = ""
+    pub goal: Option<SoundGoal> = .None
+}
+
+/// The menus and panels of own sounds.
+@derive(Copy, Eq)
+pub enum SoundsView {
+    /// The sounds for the open effect, or for its chain.
+    List { chain: bool, first: u64 }
+    /// Naming what is saved, or with an id that sound.
+    Name { chain: bool, id: u32 }
+    All
+}
+
+/// What their controls ask for.
+pub enum MySoundMsg {
+    Save { chain: bool }
+    Name { change: ui.FieldChange }
+    Keep
+    /// Uses a sound: `here` in the open device, otherwise in a new one.
+    Use { id: u32, here: bool }
+    /// Gives the open effect its default settings.
+    Default
+    ShowAll
+    Pick { id: u32 }
+    Turn { forward: bool }
+    Rename
+    Ask { what: SoundAsk }
+    Sure
+    ToFile
+    FromFile
+}
+
+// Comparing
+
+priv fn sound_name(text: str) -> Option<str> {
+    let t = text.replace("\n", " ").trim().clone()
+    if t.is_empty() { return .None }
+    .Some(t[0..t.floor_char_boundary(std.num.min(t.len(), MAX_SOUND_NAME))].clone())
+}
+
+// Whether settings of one fit the other: the same kind, and for a plugin the same plugin.
+priv fn same_kind(a: session.Device, b: session.Device) -> bool {
+    if a.kind != b.kind { return false }
+    if a.plugin is .Some(x) && b.plugin is .Some(y) { return x.id == y.id }
+    a.plugin.is_none() && b.plugin.is_none()
+}
+
+priv fn same_state(a: session.Device, b: session.Device) -> bool {
+    let x = if a.plugin is .Some(p) { p.state.clone() } else { "" }
+    let y = if b.plugin is .Some(p) { p.state.clone() } else { "" }
+    same_kind(a, b) && a.params == b.params && a.samples.len() == b.samples.len() && x == y
+}
+
+priv fn SoundBook.audio(b: SoundBook, id: u32) -> Option<SoundAudio> {
+    if b.samples.find_index({ x => x.id == id }) is .Some(i) { .Some(b.samples[i].clone()) } else { .None }
+}
+
+// The slots in use.
+priv fn recordings_of(devices: [session.Device]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for d in devices { for id in d.samples { if id != 0 { out.push(id) } } }
+    out
+}
+
+priv fn same_audio(a: SoundAudio, b: SoundAudio) -> bool {
+    a.name == b.name && a.channels == b.channels && a.frames == b.frames && a.rate == b.rate
+}
+
+// Whether a device of the song has the settings and the recordings of a saved one.
+priv fn Model.holds(m: Model, d: session.Device, saved: session.Device) -> bool {
+    if !same_state(d, saved) { return false }
+    for i in 0..d.samples.len() {
+        if (d.samples[i] == 0) != (saved.samples[i] == 0) { return false }
+        if d.samples[i] == 0 { continue }
+        let .Some(a) = m.song.sample(d.samples[i]) else { return false }
+        let .Some(b) = m.own.book.audio(saved.samples[i]) else { return false }
+        if a.name != b.name || a.channels != b.channels || a.frames != b.frames || a.rate != b.rate { return false }
+    }
+    true
+}
+
+priv fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
+    if m.own.book.sounds.find_index({ s => s.id == id }) is .Some(i) { .Some(m.own.book.sounds[i].clone()) } else { .None }
+}
+
+// The sounds that fit a device, by name.
+priv fn Model.own_for(m: Model, x: session.Device) -> Vec<OwnSound> {
+    [s.clone() for s in m.own.book.sounds if !s.chain && same_kind(s.devices[0], x)]
+}
+
+priv fn Model.own_chains(m: Model) -> Vec<OwnSound> { [s.clone() for s in m.own.book.sounds if s.chain] }
+
+priv fn Model.holds_chain(m: Model, chain: [session.Device], s: OwnSound) -> bool {
+    if chain.len() != s.devices.len() { return false }
+    for i in 0..chain.len() { if chain[i].on != s.devices[i].on || !m.holds(chain[i], s.devices[i]) { return false } }
+    true
+}
+
+// The list of an instrument: own sounds first, then the built-in ones. Places in it are counted from 0.
+
+/// How many sounds the list of an instrument has.
+pub fn Model.sound_total(m: Model, x: session.Device) -> u32 { m.own_for(x).len().to_u32() + sound_count(x.kind) }
+
+/// Where the sound of an instrument is in that list; none once it is modified.
+pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
+    let own = m.own_for(x)
+    if own.find_index({ s => m.holds(x, s.devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
+    if current_sound(x) is .Some(i) { .Some(own.len().to_u32() + i) } else { .None }
+}
+
+/// The name of a sound in that list and the message that chooses it.
+pub fn Model.sound_at(m: Model, x: session.Device, place: u32) -> (str, Msg) {
+    let own = m.own_for(x)
+    let i = place.to_u64()
+    if i < own.len() { return (own[i].name.clone(), Msg.MySound { msg: .Use { id: own[i].id, here: true } }) }
+    let index = place - own.len().to_u32()
+    let name = if sound(x.kind, index) is .Some(p) { p.name } else { "" }
+    (name, Msg.Instrument { msg: .Sound { index } })
+}
+
+/// What an instrument or an effect sounds like by name, or "Modified".
+pub fn Model.sound_label(m: Model, x: session.Device) -> str {
+    if catalog.is_instrument(x.kind) {
+        return if m.sound_place(x) is .Some(i) { m.sound_at(x, i).0 } else { "Modified" }
+    }
+    for s in m.own_for(x) { if m.holds(x, s.devices[0]) { return s.name.clone() } }
+    if x.plugin.is_some() { return "Sounds" }
+    if x.params == [p.default for p in catalog.params(x.kind)] { "Default" } else { "Modified" }
+}
+
+// Saving
+
+priv fn Model.open_device(m: Model) -> Option<session.Device> {
+    let .Some(d) = m.dock else { return .None }
+    if m.song.device(d.device) is .Some(x) { .Some(x.to_owned()) } else { .None }
+}
+
+// What is open now, as the devices of a sound. Empty if there is nothing to save.
+priv fn Model.open_devices(m: Model, chain: bool) -> Vec<session.Device> {
+    if chain { return if m.dock is .Some(d) { m.chain(d.track) } else { [] } }
+    if m.open_device() is .Some(x) { [x] } else { [] }
+}
+
+// Notes a change for the host. `m.own.fresh` holds what it has to copy for this one.
+priv fn Model.store_sounds(mut m: Model) {
+    let used: Map<u32, bool> = Map.new()
+    for s in m.own.book.sounds { for d in s.devices { for id in d.samples { used.insert(id, true) } } }
+    let old = std.mem.replace(mut m.own.book.samples, [])
+    m.own.book.samples = [x.clone() for x in old if used.get(x.id) ?? false]
+    m.own.book.sounds.sort_by { a, b => std.text.lower(a.name).cmp(std.text.lower(b.name)) }
+    m.stale = true
+}
+
+priv fn Model.new_sound_id(mut m: Model) -> u32 {
+    let id = m.own.next
+    m.own.next += 1
+    id
+}
+
+// Copies devices of the song. Recordings get ids of their own, each once.
+priv fn Model.take_devices(mut m: Model, from: [session.Device], chain: bool) -> Vec<session.Device> {
+    let out: Vec<session.Device> = []
+    m.own.fresh.clear()
+    for d in from {
+        let samples: Vec<u32> = []
+        for id in d.samples {
+            if m.own.fresh.find_index({ x => x.1 == id }) is .Some(i) { samples.push(m.own.fresh[i].0); continue }
+            let found: Option<SoundAudio> = if m.song.sample(id) is .Some(x) && x.complete() {
+                .Some(SoundAudio { id: 0, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm })
+            } else { .None }
+            let .Some(audio) = found else { samples.push(0); continue }
+            audio.id = m.new_sound_id()
+            m.own.fresh.push((audio.id, id))
+            samples.push(audio.id)
+            m.own.book.samples.push(audio)
+        }
+        out.push(session.Device { id: 0, kind: d.kind, on: d.on || !chain, params: d.params.clone(), samples, plugin: d.plugin.clone() })
+    }
+    out
+}
+
+// The sound of the same use with this name.
+priv fn Model.namesake(m: Model, name: str, chain: bool, like: session.Device) -> Option<u32> {
+    let low = std.text.lower(name)
+    for s in m.own.book.sounds {
+        if s.chain == chain && (chain || same_kind(s.devices[0], like)) && std.text.lower(s.name) == low { return .Some(s.id) }
+    }
+    .None
+}
+
+// Saves what is open, over the sound `over` if that is not 0.
+priv fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
+    let from = m.open_devices(chain)
+    if from.is_empty() { return }
+    if over == 0 && m.own.book.sounds.len() >= MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete one first."; return }
+    let devices = m.take_devices(from, chain)
+    let id = if over == 0 { m.new_sound_id() } else { over }
+    m.own.book.sounds.retain { s => s.id != id }
+    m.own.book.sounds.push(OwnSound { id, name: name.clone(), chain, devices })
+    m.own.picked = id
+    m.store_sounds()
+    m.ask(STORE_SOUNDS, 0.0)
+    m.notice = "Saved “$name” in your sounds."
+}
+
+// Using
+
+// Gives a device the settings of a saved one. Only what differs is changed, because every change copies the project.
+priv fn fill_device(mut m: Model, id: u32, from: session.Device, pairs: [(u32, u32)]) -> bool {
+    let .Some(found) = m.song.device(id) else { return false }
+    let old = found.to_owned()
+    if old.params.len() != from.params.len() || old.samples.len() != from.samples.len() { return false }
+    for i in 0..from.params.len() {
+        if old.params[i] != from.params[i] && !m.song.set_device_param(id, i.to_u32(), from.params[i]) { return false }
+    }
+    for i in 0..from.samples.len() {
+        let sample = if pairs.find_index({ p => p.0 == from.samples[i] }) is .Some(k) { pairs[k].1 } else { 0 }
+        if old.samples[i] != sample && !m.song.set_device_sample(id, i.to_u32(), sample) { return false }
+    }
+    if from.plugin is .Some(p) { return m.song.set_plugin_state(id, p.state) }
+    true
+}
+
+priv fn add_saved(mut m: Model, track: u32, from: session.Device, at: u64) -> Option<u32> {
+    let made = if from.plugin is .Some(p) { m.song.add_plugin(track, p.id, p.name, p.vendor, at) } else { m.song.add_effect(track, from.kind, at) }
+    let .Some(id) = made else { return .None }
+    if fill_device(mut m, id, from, []) { .Some(id) } else { .None }
+}
+
+// The device that shows the sound afterwards; none if it does not fit.
+priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> Option<u32> {
+    let first = s.devices[0].clone()
+    if s.chain {
+        for d in m.chain(goal.track) { if !m.song.remove_device(d.id) { return .None } }
+        let shown = 0u32
+        for i in 0..s.devices.len() {
+            let .Some(id) = add_saved(mut m, goal.track, s.devices[i], i) else { return .None }
+            if !s.devices[i].on && !m.song.set_device_on(id, false) { return .None }
+            if i == 0 { shown = id }
+        }
+        return .Some(shown)
+    }
+    if m.song.device(goal.device) is .Some(x) && same_kind(x, first) {
+        return if fill_device(mut m, goal.device, first, pairs) { .Some(goal.device) } else { .None }
+    }
+    if !catalog.is_instrument(first.kind) {
+        let at = if m.dock is .Some(d) && !d.instrument && d.device != 0 { d.row + 1 } else { session.MAX_EFFECTS }
+        return add_saved(mut m, goal.track, first, at)
+    }
+    let .Some(id) = m.song.set_instrument(goal.track, first.kind) else { return .None }
+    if fill_device(mut m, id, first, pairs) { .Some(id) } else { .None }
+}
+
+/// Puts a sound where it goes, as one undo step. `pairs` are ids of recordings here and in the song.
+pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> bool {
+    m.song.begin()
+    let made = place_devices(mut m, s, goal, pairs)
+    let .Some(device) = made else {
+        m.song.cancel()
+        let plugin = s.devices.view_of().any({ d => d.plugin.is_some() })
+        m.notice = if plugin { "“${s.name}” does not fit here. Plugins need an ordinary track, and a track holds up to ${session.MAX_EFFECTS} effects." }
+            else { "No room for “${s.name}”. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}." }
+        return false
+    }
+    m.song.commit()
+    let instrument = catalog.is_instrument(s.devices[0].kind)
+    if m.dock is .Some(d) && d.track == goal.track {
+        if d.instrument != instrument { m.dock = .Some(Dock { track: d.track, device, instrument }) }
+        if instrument { m.check_dock() } else { m.pick_device(device) }
+    }
+    let lost = [id for id in recordings_of(s.devices) if !pairs.any({ p => p.0 == id })]
+    m.notice = if lost.is_empty() { "" } else { "A recording of “${s.name}” is missing, so a part of it is silent." }
+    true
+}
+
+priv fn Model.use_sound(mut m: Model, id: u32, here: bool) {
+    let .Some(d) = m.dock else { return }
+    let .Some(s) = m.own_sound(id) else { return }
+    if catalog.is_instrument(s.devices[0].kind) && !(m.song.track(d.track) is .Some(t) && t.kind == session.TRACK) {
+        m.notice = "This track cannot play an instrument. Choose an ordinary track."
+        return
+    }
+    let instrument = catalog.is_instrument(s.devices[0].kind)
+    let device = if !s.chain && (here || instrument) { d.device } else { 0 }
+    let goal = SoundGoal { id, track: d.track, device }
+    // A newer choice takes the place of one whose recordings are still on their way.
+    m.own.goal = .None
+    if !recordings_of(s.devices).is_empty() {
+        m.own.goal = .Some(goal)
+        m.ask(STORE_SOUNDS, id.to_f64())
+    } else { let _ = m.place_sound(s, goal, []) }
+}
+
+// Messages
+
+priv fn box_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box") }
+
+priv fn Model.ask_name(mut m: Model, text: str, chain: bool, id: u32, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .MySounds { view: .Name { chain, id } }
+    m.own.taken = false
+    m.own.note = ""
+    m.own.name = ui.TextField {}
+    m.own.name.set(text)
+    m.own.name.select_all()
+    cmds.focus(box_id().child("sound").child("name"))
+}
+
+/// Handles a message of the lists and panels of own sounds.
+pub fn Model.on_my_sound(mut m: Model, move msg: MySoundMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Save { chain } => {
+            let from = m.open_devices(chain)
+            if from.is_empty() { m.menu = .None; m.notice = "Add an effect first. Then you can save the chain."; return }
+            let text = if chain { "My chain" } else {
+                let name = m.sound_label(from[0])
+                if name == "Modified" || name == "Default" || name == "Sounds" { device_name(from[0]) } else { name }
+            }
+            m.ask_name(text, chain, 0, mut cmds)
+        }
+        .Name { change } => {
+            let _ = m.own.name.apply_change(change)
+            m.own.taken = false
+            m.own.note = ""
+        }
+        .Keep => {
+            let (chain, id) = if m.menu is .MySounds { view: .Name { chain, id } } { (chain, id) } else { return }
+            let .Some(name) = sound_name(m.own.name.value) else { m.own.note = "Type a name."; return }
+            if id != 0 {
+                let .Some(s) = m.own_sound(id) else { m.menu = .None; return }
+                if m.namesake(name, s.chain, s.devices[0]) is .Some(other) && other != id { m.own.note = "Another sound has this name."; return }
+                for x in mut m.own.book.sounds { if x.id == id { x.name = name.clone() } }
+                m.own.fresh.clear()
+                m.store_sounds()
+                m.ask(STORE_SOUNDS, 0.0)
+                m.show_all_sounds()
+                return
+            }
+            let from = m.open_devices(chain)
+            if from.is_empty() { m.menu = .None; return }
+            let other = m.namesake(name, chain, from[0])
+            if other.is_some() && !m.own.taken {
+                m.own.taken = true
+                m.own.note = "You have a sound with this name. Replace it?"
+                return
+            }
+            m.menu = .None
+            m.save_sound(name, chain, other ?? 0)
+        }
+        .Use { id, here } => {
+            m.menu = .None
+            m.use_sound(id, here)
+        }
+        .Default => {
+            m.menu = .None
+            let .Some(x) = m.open_device() else { return }
+            m.song.begin()
+            for i in 0..x.params.len() {
+                if catalog.param(x.kind, i.to_u32()) is .Some(p) && p.default != x.params[i] { m.song.set_device_param(x.id, i.to_u32(), p.default) }
+            }
+            m.song.commit()
+        }
+        .ShowAll => m.show_all_sounds()
+        .Pick { id } => {
+            m.own.picked = id
+            m.own.ask = .Nothing
+            m.own.note = ""
+        }
+        .Turn { forward } => m.own.page = if forward { m.own.page + 1 } else { std.u64.saturating_sub(m.own.page, 1) }
+        .Rename => if m.own_sound(m.own.picked) is .Some(s) { m.ask_name(s.name, s.chain, s.id, mut cmds) }
+        .Ask { what } => {
+            let .Some(s) = m.own_sound(m.own.picked) else { return }
+            m.own.note = ""
+            if what is .Replace {
+                let from = m.open_devices(s.chain)
+                if from.is_empty() || (!s.chain && !same_kind(from[0], s.devices[0])) {
+                    m.own.note = if s.chain { "Open the chain that replaces it first." } else { "Open the ${sound_type(s)} that replaces it first." }
+                    return
+                }
+            }
+            m.own.ask = what
+        }
+        .Sure => {
+            let .Some(s) = m.own_sound(m.own.picked) else { return }
+            let what = m.own.ask
+            m.own.ask = .Nothing
+            if what is .Replace { m.save_sound(s.name, s.chain, s.id) }
+            if what is .Delete {
+                m.own.book.sounds.retain { x => x.id != s.id }
+                m.own.fresh.clear()
+                m.own.picked = 0
+                m.store_sounds()
+                m.ask(STORE_SOUNDS, 0.0)
+            }
+        }
+        .ToFile => if m.own.book.sounds.is_empty() { m.own.note = "There are no sounds to save yet." } else { m.ask(SOUND_FILE, 0.0) }
+        .FromFile => m.ask(SOUND_FILE, 1.0)
+    }
+}
+
+priv fn Model.show_all_sounds(mut m: Model) {
+    m.menu = .MySounds { view: .All }
+    m.own.ask = .Nothing
+    m.own.note = ""
+}
+
+// Drawing
+
+priv fn sound_type(s: OwnSound) -> str {
+    if s.chain { return if s.devices.len() == 1 { "chain of 1 effect" } else { "chain of ${s.devices.len()} effects" } }
+    device_name(s.devices[0])
+}
+
+/// The last items of a list of sounds.
+pub fn sound_commands(mut v: ui.View<Msg>, label: str, chain: bool, w: f64) {
+    item(mut v, "save", label, w, false, Msg.MySound { msg: .Save { chain } })
+    item(mut v, "all", "My sounds…", w, false, Msg.MySound { msg: .ShowAll })
+}
+
+/// The button of an effect that shows its sound and opens their list.
+pub fn effect_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let name = m.sound_label(x)
+    value_button(mut v, "sound", "Sound of ${device_name(x)}", name, .Field, 130.0, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .MySounds { view: .List { chain: false, first: 0 } } })
+}
+
+/// Draws the open menu or panel of own sounds.
+pub fn draw_my_sounds(mut v: ui.View<Msg>, m: Model, view: SoundsView) {
+    match view {
+        .List { chain, first } => draw_sound_list(mut v, m, chain, first)
+        .Name { chain, id } => draw_sound_name(mut v, m, chain, id)
+        .All => draw_all_sounds(mut v, m)
+    }
+}
+
+priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) {
+    let .Some(d) = m.dock else { return }
+    let open = m.open_devices(chain)
+    if !chain && open.is_empty() { return }
+    let sounds = if chain { m.own_chains() } else { m.own_for(open[0]) }
+    let plain = !chain && open[0].plugin.is_none()
+    let end = std.num.min(first + LIST_ROWS, sounds.len())
+    let rows = std.u64.saturating_sub(end, first) + 2 + (if plain { 1 } else { 0 }) + (if first > 0 { 1 } else { 0 }) + (if end < sounds.len() { 1 } else { 0 })
+    let x = if chain { 8.0 } else { m.w - LIST_W - 14.0 }
+    let y = m.h - STATUS_H - m.dock_h() + TABS_H + TITLE_H
+    panel(mut v, m, x, y, LIST_W, rows.to_f64() * ITEM_H) { mut v =>
+        if first > 0 { item(mut v, "earlier", "Earlier sounds", LIST_W, false, Msg.Open { menu: .MySounds { view: .List { chain, first: std.u64.saturating_sub(first, LIST_ROWS) } } }) }
+        for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>
+            let s = sounds[i].clone()
+            let on = if chain { m.holds_chain(open, s) } else { m.holds(open[0], s.devices[0]) }
+            item(mut v, "sound", s.name, LIST_W, on, Msg.MySound { msg: .Use { id: s.id, here: true } })
+        } }
+        if end < sounds.len() { item(mut v, "more", "More sounds", LIST_W, false, Msg.Open { menu: .MySounds { view: .List { chain, first: end } } }) }
+        if plain { item(mut v, "default", "Default", LIST_W, m.sound_label(open[0]) == "Default", Msg.MySound { msg: .Default }) }
+        sound_commands(mut v, if chain { "Save chain…" } else { "Save sound…" }, chain, LIST_W)
+    }
+}
+
+priv fn draw_sound_name(mut v: ui.View<Msg>, m: Model, chain: bool, id: u32) {
+    let title = if id != 0 { "Rename sound" } else if chain { "Save chain" } else { "Save sound" }
+    let kept = recordings_of(m.open_devices(chain)).len()
+    let note = if !m.own.note.is_empty() { m.own.note.clone() } else if id == 0 && kept > 0 { "Its recordings are kept with it." }
+        else if id == 0 { "You can use it in every song in this browser." } else { "" }
+    panel(mut v, m, (m.w - NAME_W) / 2.0, m.h / 3.0, NAME_W, 128.0) { mut v =>
+        v.col("sound", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "title", title, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            v.text_field("name", "Name of the sound", m.own.name, spec, |move change| Msg.MySound { msg: .Name { change } })
+            v.on_key(.Enter, ui.Mods {}, Msg.MySound { msg: .Keep })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            line(mut v, "note", note, 11.0, 0, if m.own.note.is_empty() { DIM_TEXT } else { TEXT })
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", if id != 0 { "Rename" } else if m.own.taken { "Replace" } else { "Save" }, .On, 90.0, 26.0, false, Msg.MySound { msg: .Keep })
+            }
+        }
+    }
+}
+
+priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
+    let sounds: [OwnSound] = m.own.book.sounds
+    let pages = std.num.max(1, rows_of(sounds.len(), LIST_ROWS))
+    let page = std.num.min(m.own.page, pages - 1)
+    let w = BOOK_W - 24.0
+    let picked = m.own_sound(m.own.picked)
+    let look: Look = if picked.is_some() { .Plain } else { .Off }
+    panel(mut v, m, (m.w - BOOK_W) / 2.0, std.f64.max(40.0, (m.h - BOOK_H) / 2.0), BOOK_W, BOOK_H) { mut v =>
+        v.col("sounds", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            line(mut v, "title", "My sounds", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            v.col("rows", ui.Box { h: px(ITEM_H * LIST_ROWS.to_f64()) }) { mut v =>
+                if sounds.is_empty() { write(mut v, "Open an instrument or an effect and choose Save sound… in its list of sounds.", 2.0, 5.0, w - 4.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                for i in page * LIST_ROWS..std.num.min(sounds.len(), (page + 1) * LIST_ROWS) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let s: view OwnSound = sounds[i]
+                    item(mut v, "sound", "${s.name}, ${sound_type(s)}", w, m.own.picked == s.id, Msg.MySound { msg: .Pick { id: s.id } })
+                } }
+            }
+            let what = if picked is .Some(s) { "“${s.name}”" } else { "" }
+            let text = match m.own.ask {
+                .Nothing => m.own.note.clone()
+                .Replace => "Replace $what with what is open now?"
+                .Delete => "Delete $what? You cannot undo this."
+            }
+            line(mut v, "note", text, 11.0, 0, TEXT)
+            v.row("act", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                if m.own.ask is .Nothing {
+                    button(mut v, "use", "Use", if picked.is_some() { .On } else { .Off }, 60.0, 24.0, false, Msg.MySound { msg: .Use { id: m.own.picked, here: false } })
+                    button(mut v, "rename", "Rename", look, 70.0, 24.0, false, Msg.MySound { msg: .Rename })
+                    button(mut v, "replace", "Replace", look, 70.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Replace } })
+                    button(mut v, "delete", "Delete", look, 70.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Delete } })
+                } else {
+                    v.space()
+                    button(mut v, "no", "Keep it", .Plain, 80.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Nothing } })
+                    button(mut v, "yes", if m.own.ask is .Delete { "Delete" } else { "Replace" }, .On, 80.0, 24.0, false, Msg.MySound { msg: .Sure })
+                }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                button(mut v, "to-file", "Save to a file…", .Plain, 96.0, 24.0, false, Msg.MySound { msg: .ToFile })
+                button(mut v, "from-file", "Add from a file…", .Plain, 104.0, 24.0, false, Msg.MySound { msg: .FromFile })
+                v.space()
+                if pages > 1 {
+                    button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 44.0, 24.0, false, Msg.MySound { msg: .Turn { forward: false } })
+                    button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 44.0, 24.0, false, Msg.MySound { msg: .Turn { forward: true } })
+                }
+                button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+// Reading. Stored sounds and files are untrusted.
+
+priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device, chain: bool, known: Map<u32, bool>) -> bool {
+    if d.plugin is .Some(p) {
+        if d.kind != session.PLUGIN || !d.params.is_empty() || !d.samples.is_empty() { return false }
+        let .Some(id) = scratch.add_plugin(track, p.id, p.name, p.vendor, 0) else { return false }
+        let ok = scratch.set_plugin_state(id, p.state)
+        scratch.remove_device(id)
+        return ok
+    }
+    if !(catalog.is_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
+    let settings = catalog.params(d.kind)
+    if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
+    for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
+    d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) })
+}
+
+priv fn read_book(json: [u8]) -> Option<SoundBook> {
+    if json.len() > session.MAX_FILE { return .None }
+    let b = std.json.decode_bytes<SoundBook>(json) catch { std.json.Bad { .. } => return .None }
+    if b.version != BOOK_VERSION || b.sounds.len() > MAX_SOUNDS { return .None }
+    let known: Map<u32, bool> = Map.new()
+    for x in b.samples {
+        if x.id == 0 || x.id >= MAX_SOUND_ID || (known.get(x.id) ?? false) || sound_name(x.name).is_none() { return .None }
+        if x.channels < 1 || x.channels > 2 || !(x.rate >= 8000.0 && x.rate <= 192000.0) || x.frames == 0 || x.frames > session.MAX_FRAMES { return .None }
+        if !(x.bpm >= 0.0 && x.bpm <= 1000.0) { return .None }
+        known.insert(x.id, true)
+    }
+    let scratch = session.Session.new()
+    let track = scratch.add_track("Test") ?? 0
+    let seen: Map<u32, bool> = Map.new()
+    for s in mut b.sounds {
+        let .Some(name) = sound_name(s.name) else { return .None }
+        s.name = name
+        if s.id == 0 || s.id >= MAX_SOUND_ID || (seen.get(s.id) ?? false) { return .None }
+        seen.insert(s.id, true)
+        if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else { 1 }) { return .None }
+        for d in mut s.devices {
+            d.id = 0
+            if !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
+        }
+    }
+    .Some(b)
+}
+
+priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound) -> bool {
+    if x.name != y.name || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
+    for i in 0..x.devices.len() {
+        let (d, e) = (x.devices[i].clone(), y.devices[i].clone())
+        if d.on != e.on || !same_state(d, e) { return false }
+        for k in 0..d.samples.len() {
+            if d.samples[k] == 0 && e.samples[k] == 0 { continue }
+            let .Some(p) = a.audio(d.samples[k]) else { return false }
+            let .Some(q) = b.audio(e.samples[k]) else { return false }
+            if !same_audio(p, q) { return false }
+        }
+    }
+    true
+}
+
+/// Takes the stored sounds in place of those here, or with `add` those of a file as well. False changes nothing; for a file
+/// a notice says why.
+pub fn Model.load_sounds(mut m: Model, json: [u8], add: bool) -> bool {
+    m.stale = true
+    let .Some(b) = read_book(json) else {
+        if add { m.notice = "These sounds cannot be read. The file is damaged, or made by a different version of Bloodline." }
+        return false
+    }
+    m.own.fresh.clear()
+    m.own.goal = .None
+    if !add {
+        let next = 1u32
+        for x in b.samples { next = std.num.max(next, x.id + 1) }
+        for s in b.sounds { next = std.num.max(next, s.id + 1) }
+        m.own.next = std.num.max(m.own.next, next)
+        m.own.book = b
+        return true
+    }
+    let new = [s.clone() for s in b.sounds if !m.own.book.sounds.view_of().any({ x => same_sound(m.own.book, x, b, s) })]
+    if m.own.book.sounds.len() + new.len() > MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete some first."; return false }
+    let ids: Map<u32, u32> = Map.new()
+    for s in mut new {
+        for d in mut s.devices { for k in mut d.samples {
+            if k == 0 { continue }
+            let mine = ids.get(k) ?? 0
+            if mine != 0 { k = mine; continue }
+            let .Some(audio) = b.audio(k) else { continue }
+            audio.id = m.new_sound_id()
+            ids.insert(k, audio.id)
+            m.own.fresh.push((audio.id, k))
+            k = audio.id
+            m.own.book.samples.push(audio)
+        } }
+        // Two sounds of one kind never share a name.
+        let name = s.name.clone()
+        let n = 2u32
+        while m.namesake(s.name, s.chain, s.devices[0]).is_some() { s.name = "$name $n"; n += 1 }
+        s.id = m.new_sound_id()
+        m.own.book.sounds.push(s.clone())
+    }
+    m.store_sounds()
+    m.notice = if new.is_empty() { "You already have the sounds of this file." } else if new.len() == 1 { "Added 1 sound." } else { "Added ${new.len()} sounds." }
+    true
+}
+
+// Exports
+
+/// Writes all own sounds as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_sounds")
+pub fn app_sounds(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(std.json.encode(s.model.own.book), mut out[0..len])
+}
+
+/// Writes the recordings that the latest change brought if `out` is long enough: pairs of the id among the sounds and the
+/// one in the song or the file. Returns the numbers it needs.
+@export("app_sounds_audio")
+pub fn app_sounds_audio(handle: u64, mut out: [u32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let fresh = s.model.own.fresh.view_of()
+    if out.len() >= fresh.len() * 2 {
+        for i in 0..fresh.len() {
+            out[i * 2] = fresh[i].0
+            out[i * 2 + 1] = fresh[i].1
+        }
+    }
+    (fresh.len() * 2).to_u32()
+}
+
+/// Replaces the own sounds with the stored ones, or with `add` adds those of a file. False changes nothing.
+@export("app_sounds_load")
+pub fn app_sounds_load(handle: u64, json: [u8], add: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.load_sounds(json, add)
+}
+
+/// Puts the sound of request 175 where it was chosen, now that its recordings are in the song. `pairs` are ids of a
+/// recording among the sounds and in the song. False if it is no longer wanted or does not fit.
+@export("app_sound_place")
+pub fn app_sound_place(handle: u64, id: u32, pairs: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(goal) = s.model.own.goal else { return false }
+    if goal.id != id || s.model.drag.is_some() { return false }
+    s.model.own.goal = .None
+    let .Some(x) = s.model.own_sound(id) else { return false }
+    let known = [(pairs[i * 2], pairs[i * 2 + 1]) for i in 0..pairs.len() / 2]
+    s.model.stale = true
+    if !s.model.place_sound(x, goal, known) { return false }
+    s.model.prune()
+    s.model.list_files()
+    true
+}
