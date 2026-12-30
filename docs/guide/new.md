@@ -26,6 +26,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   a time such as 2:14 or a bar to go there. Read more in [Tempo and time](time.md).
 - **Open and save DAWproject files.** Bring songs over from Bitwig Studio, Studio One or Cubase, or take yours there: choose
   **DAWproject** under **Files** when you export. [Import DAWproject…](app) Read more in [Files](files.md).
+- **Bring much more over from REAPER.** Notes, playback speed, pitch, tempo changes, regions, automation, sends and VST3 plugins
+  with their settings now come along, and a list says what does not. [Import REAPER project…](app) Read more in [Files](files.md).
 - **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords
   on a MIDI keyboard or computer keys. [Step by step](app) Read more in [Writing notes](notes.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.

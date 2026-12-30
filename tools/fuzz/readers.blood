@@ -82,18 +82,46 @@ pub fn read_wave(data: [u8]) -> u32 {
     0
 }
 
-/// Checks the track and file references the importer needs from a REAPER project.
+priv fn in_order(points: [reaper.Point]) -> bool {
+    for i in 0..points.len {
+        let p = points[i]
+        if !time(p.time) || !p.value.is_finite() || !(p.bend.abs() <= 1.0) || (i > 0 && p.time < points[i - 1].time) { return false }
+    }
+    true
+}
+
+priv fn moves_well(m: reaper.Moves) -> bool { in_order(m.volume) && in_order(m.pan) && in_order(m.mute) }
+
+/// Checks the references between the parts of a REAPER project and that its numbers can be used.
 @export("read_reaper")
 pub fn read_reaper(data: [u8]) -> u32 {
     let set = reaper.read(data) catch { reaper.Refused { .. } => return 2 }
     if !time(set.bpm) || set.bpm == 0.0 || set.beats_per_bar == 0 || set.beats_per_bar > 16 { return BAD_OUTPUT }
+    if !in_order(set.tempos) || set.tempos.any({ p => p.value <= 0.0 }) || !moves_well(set.master.moves) { return BAD_OUTPUT + 1 }
+    for (at, beats) in set.meters { if !time(at) || beats == 0 || beats > 16 { return BAD_OUTPUT + 1 } }
+    for s in set.scores {
+        if !time(s.length) || s.bpm is .Some(x) && (!time(x) || x == 0.0) { return BAD_OUTPUT + 2 }
+        for n in s.notes { if !time(n.start) || !time(n.length) || n.key > 127 || n.velocity > 127 || n.channel > 15 { return BAD_OUTPUT + 2 } }
+        for c in s.controls { if !time(c.at) || !c.value.is_finite() || c.channel > 15 { return BAD_OUTPUT + 2 } }
+    }
     for i in 0..set.tracks.len() {
-        let t = set.tracks[i]
+        let t: view reaper.Track = set.tracks[i]
         if t.parent is .Some(p) && (p >= i || !set.tracks[p].folder) { return BAD_OUTPUT }
-        if !t.gain.is_finite() || !t.pan.is_finite() { return BAD_OUTPUT }
+        if !t.gain.is_finite() || !t.pan.is_finite() || !t.delay.is_finite() { return BAD_OUTPUT }
+        // A part that repeats can begin before its content.
         for c in t.clips {
-            if c.file >= set.files.len() || !time(c.start) || !time(c.offset) || !time(c.dur)
-                || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() { return BAD_OUTPUT }
+            if c.file >= set.files.len() || !time(c.start) || !c.offset.is_finite() || (c.offset < 0.0 && !c.loops) || !time(c.dur)
+                || !time(c.fade_in) || !time(c.fade_out) || !c.gain.is_finite() || !(c.rate > 0.0) || !c.rate.is_finite() || !c.semitones.is_finite() { return BAD_OUTPUT }
+            if c.section is .Some(x) && (!time(x.start) || !time(x.length)) { return BAD_OUTPUT }
+        }
+        for p in t.parts {
+            if p.score >= set.scores.len() || !time(p.start) || !time(p.length) || !p.offset.is_finite() || !(p.rate > 0.0) || !p.rate.is_finite() { return BAD_OUTPUT + 3 }
+        }
+        if !moves_well(t.moves) { return BAD_OUTPUT + 4 }
+        for s in t.sends { if s.to >= set.tracks.len() || s.to == i || !time(s.gain) || !(s.pan.abs() <= 1.0) || !moves_well(s.moves) { return BAD_OUTPUT + 5 } }
+        for e in t.effects {
+            if !(e.wet >= 0.0 && e.wet <= 1.0) || e.moved.any({ m => !in_order(m.points) }) { return BAD_OUTPUT + 6 }
+            if e.kind is .Equaliser { bands, gain } && (!gain.is_finite() || bands.any({ b => !b.hz.is_finite() || !b.gain.is_finite() || !b.octaves.is_finite() })) { return BAD_OUTPUT + 6 }
         }
     }
     0
