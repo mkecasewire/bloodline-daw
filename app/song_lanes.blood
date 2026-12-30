@@ -126,7 +126,7 @@ priv fn control_name(m: Model, of: session.Control) -> (str, str) {
     if all.find_index({ x => x.id == of.target }) is .Some(i) {
         if all[i].plugin.is_some() { return (device_label(all, i), m.setting_name(of)) }
         if all[i].kind == catalog.HARDWARE { return (device_label(all, i), hardware_name(all[i], of.param)) }
-        return (device_label(all, i), if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" })
+        return (device_label(all, i), slider_name(all[i], of.param) ?? (if catalog.param(all[i].kind, of.param) is .Some(p) { p.name } else { "" }))
     }
     if m.song.track(of.track) is .Some(t) {
         for x in t.sends { if x.id == of.target { return ("Send", if m.song.track(x.to) is .Some(to) { to.name.clone() } else { "" }) } }
@@ -144,7 +144,7 @@ priv fn controls_of(m: Model, track: u32) -> Vec<session.Control> {
     let out: Vec<session.Control> = [session.Control { track, target: 0, param: session.VOLUME }]
     if track != 0 { out.push(session.Control { track, target: 0, param: session.PAN }) }
     for x in m.song.macros(track) { out.push(macro_control(track, x.slot)) }
-    for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..catalog.param_count(x.kind) { out.push(session.Control { track, target: x.id, param: i }) } }
+    for x in lane_devices(m, track) { for y in m.led_settings(track, x.id) { if x.plugin.is_some() { out.push(y) } }; for i in 0..settings_in_use(x) { out.push(session.Control { track, target: x.id, param: i }) } }
     if m.song.track(track) is .Some(t) { for x in t.sends { out.push(session.Control { track, target: x.id, param: session.VOLUME }) } }
     out
 }
