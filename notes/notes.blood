@@ -21,6 +21,8 @@ pub struct Note {
     pub range: f64 = 0.0
     /// Exactly one of the notes with the same number plays; 0 is none.
     pub group: u32 = 0
+    /// Names the curves of its own that bend it while it sounds, which `session` keeps; 0 is none.
+    pub curve: u32 = 0
 }
 
 /// Invalid input, or an edit whose result would exceed the time or size limit.
