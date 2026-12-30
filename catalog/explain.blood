@@ -42,6 +42,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DRUM_BUS => pick(DRUM_BUS_TEXTS, i)
         GRAINS => pick(GRAINS_TEXTS, i)
         DISTORTION => explain_distortion(index)
+        VOWEL => pick(VOWEL_TEXTS, i)
         CLIPPER => pick(CLIPPER_TEXTS, i)
         SPECTRAL => pick(SPECTRAL_TEXTS, i)
         CHOIR => pick(CHOIR_TEXTS, if index < VOICES_STEP_1 { i } else { VOICES_STEP_1.to_u64() })
@@ -54,6 +55,11 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         NOTE_LENGTH => .Some("How long every note lasts, however long you hold the key. Short is choppy, long flows together; start at half a beat.")
         NOTE_PITCH => pick(NOTE_PITCH_TEXTS, i)
         NOTE_RANDOM => pick(RANDOM_TEXTS, i)
+        NOTE_PASS => pick(PASS_TEXTS, i)
+        NOTE_HUMAN => pick(HUMAN_TEXTS, i)
+        NOTE_PATTERN => pick(PATTERN_TEXTS, if index < PATTERN_STEP { i } else { PATTERN_STEP.to_u64() })
+        ACID => pick(ACID_TEXTS, i)
+        DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
         SAMPLER => pick(SAMPLER_TEXTS, i)
         DRUMS => pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64())
@@ -954,3 +960,86 @@ priv fn explain_distortion(index: u32) -> Option<str> {
         _ => if index >= DIST_BEFORE && index <= DIST_MIX { (index - DIST_BEFORE + 1).to_u64() } else { return .None }
     })
 }
+
+priv const VOWEL_TEXTS: [str; 15] = [
+    "Which vowel the sound says, from U through O, A and E to I. It counts while you move it by hand; start at A.",
+    "Whose voice it resembles, from a low one to a child's. Choose low for basses and high for leads.",
+    "What changes the vowel: you, the beat of the song, or how loud the sound is. Loudness is fun on drums.",
+    "The vowel that a movement starts from. I to O says yo.",
+    "The vowel that a movement goes to. The further it is from the first one, the clearer you hear it talk.",
+    "How long one round of the movement takes in the song. One beat chatters, a bar speaks slowly.",
+    "How clear the vowel is. Up is like a talking robot, down is only a hint of it; start at 50 %.",
+    "How big the head is that speaks. Up is a giant, down a dwarf; start at 100 %.",
+    "Roughens the sound first, so that a soft one has enough treble to speak with. Try 30 % on a round bass.",
+    MIX_TEXT,
+    "The way of the movement: there and back, always from the start again, or jumping between the two vowels.",
+    "How loud the sound must be to reach the second vowel. Lower it until only the hardest notes get there.",
+    "How fast the vowel changes when the sound gets louder. Short is snappy, long is lazy; start at 10 ms.",
+    "How fast the vowel goes back when the sound gets quieter. Short chatters, long is smooth; start at 150 ms.",
+    "How loud the vowels are. Set them as loud as the sound was without the effect.",
+]
+
+priv const PASS_TEXTS: [str; 9] = [
+    LOW_KEY_TEXT,
+    HIGH_KEY_TEXT,
+    "Notes played softer than this are left out. Raise it to let only your firm notes through.",
+    "Notes played harder than this are left out. Lower it to let only your gentle notes through.",
+    "Which of the notes held together gets through: all, the highest, the lowest or the newest. The lowest makes a bass from chords.",
+    "Lets only the first of every few notes through. 1 is every note, 2 every other one; start at 1.",
+    "How many notes may sound together at most. 0 sets no limit; try 4 to thin out full chords.",
+    "Keeps notes sounding after you let go, until you play new ones. Your hands are then free to turn knobs.",
+    "How strongly the notes that are left out still play. 0 % is silent; try 40 % to bring out the others.",
+]
+
+priv const HUMAN_TEXTS: [str; 9] = [
+    "How long a chord takes from its first note to its last, as when you strum a guitar. Start at 30 ms, more is slower.",
+    "The way of the strum: up from the lowest note, down from the highest, or by turns as a guitarist does.",
+    "How much the strum speeds up on its way. Up is more excited; start at 0 %.",
+    "Above 0 the strum begins softly and ends loudly, below 0 the other way round. Start at 0 %.",
+    "How late notes may come by chance. A little sounds played by hand, too much is sloppy; start at 8 ms.",
+    "How uneven the strength of the notes is by chance. Up is livelier; start at 10 %.",
+    "How uneven the length of the notes is by chance. Try 10 %, so that a line sounds less like a machine.",
+    "Makes every other hit on the same key softer, as a drummer's weaker hand does. Try 40 % on fast hats.",
+    SEED_TEXT,
+]
+
+priv const PATTERN_TEXTS: [str; 8] = [
+    "How many steps there are before the pattern begins again. 16 sixteenths are one bar; try 12 for a surprise.",
+    STEP_TEXT,
+    FEEL_TEXT,
+    "How much later every second step comes. Up gives a rolling, relaxed beat; start at 0, and try 0.2.",
+    "Which way the steps are played: forwards, backwards, there and back, or in any order. Start with forwards.",
+    "On, the pattern goes on after you let go of the keys, until you play new ones. Good for playing with one hand.",
+    SEED_TEXT,
+    "What this step plays: a rest, one of the keys you hold, all of them or the next one. Change it in the grid.",
+]
+
+priv const ACID_TEXTS: [str; 12] = [
+    "Off is a bright, sharp tone, On a hollow, woody one. Start with it off.",
+    TUNE_TEXT,
+    "How bright the sound is when a note has settled. Turn it slowly while the line plays; start at 350 Hz.",
+    "Makes the sound whistle and squelch, which is what this instrument is known for. Start at 0.7.",
+    "How far each note opens the filter. Up barks, 0 stays even; start at 2.5 octaves.",
+    "How long each note takes to get dark again. Short is a hard knock, long a wow; start at 0.4 s.",
+    "How much the hard notes stand out: louder, sharper and wilder. Start at 0.6.",
+    "How hard a note must be played to stand out. Lower it to make more notes jump out; start at 105 of 127.",
+    "How long the pitch takes to the next note when two notes overlap. Start at 0.06 s, up is lazier.",
+    "Makes the sound rougher and thicker. A little is warm, a lot screams; start at 0.2.",
+    LEVEL_TEXT,
+    PRESSURE_TEXT,
+]
+
+priv const SYNTH_PAD_TEXTS: [str; 12] = [
+    "What kind of drum this pad makes. Choose the nearest one first, and shape it with the other settings.",
+    "How high the drum sounds, in piano keys. Tune the kick to your song; start at 0.",
+    "How far the pitch drops after the hit. Up gives a kick more punch, or a laser on a tom; start near 0.4.",
+    "How long the drum rings. Short is tight, long booms; try 0.4 s for a kick and 0.06 s for a closed hat.",
+    "How bright the drum is. Down is dull and soft, up is clear; start at 0.5.",
+    "How much hiss is in the drum. A snare or a clap needs a lot, a kick little.",
+    "How hard the front of the hit is. Up clicks through a full song; start near 0.3.",
+    "Makes the drum rougher and denser. A little is warm, a lot is for hard dance music; start at 0.1.",
+    "Changes something else in each kind of drum. Move it from end to end and listen; start in the middle.",
+    "How loud this drum is against the others. Set the kick first and fit the rest to it.",
+    "Where the drum sits between the left and right speaker. Keep kick and snare in the middle.",
+    "Pads with the same number stop each other, as a closed hat stops an open one. 0 lets the drum ring.",
+]
