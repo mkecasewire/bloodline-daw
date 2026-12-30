@@ -127,15 +127,17 @@ While you play, the old room continues until the next one is ready. Longer recor
 more time. If you see a warning about several rooms, try putting one on a return and sending
 the tracks to it.
 
-## Let the kick duck the bass
+## Let the kick duck the bass (sidechain)
 
 There are two ways to turn a part down whenever the kick hits, so that both stay clear.
 
 - **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
-  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  under **Sidechain**, at the top right of the panel. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
   **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
-  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
-  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Sidechain high cut** to about
+  120 Hz so that only the kick counts. **Listen to sidechain** plays what the compressor follows. Turn it off afterwards.
+  With **No track** the compressor goes by the sound of its own track. A plugin with a second input has the
+  [same field](plugins.md).
 - **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
   is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
 
@@ -253,20 +255,35 @@ In a narrow window some of the numbers are left out.
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Worn tape and vinyl** | Make a clean sound old, like a tape, a record, a radio or an early sampler, and stop it like a record. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
+| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Space** | Make a sound huge, let it shimmer, or hold it for ever. |
 | **Pitch and harmony** | Add an octave, a harmony in the key of the song or wide doubles. |
 | **Shifter** | Move all frequencies by the same number of Hertz for swirls, tunnels and metal, or switch on **Ring** for robots and bells. |
-| **Resonators** | Let drums or noise ring in a chord, like strings, tubes, plates or bars. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
 | **Rotating speaker** | Spin the sound through a horn and drum. Switch **Speed** between **Slow**, **Fast** and **Stop**, or adjust **Drive**, **Balance** and microphone placement. |
 | **Drum bus** | Make drums hit harder with one effect. |
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
+| **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Make a sound speak
+
+**Vowels** gives a sound the resonances of a mouth. It needs something to work on: a bright synth, a distorted guitar or a
+noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a dull sound.
+
+- With **Movement** on **By hand**, drag **Vowel** from U through O, A and E to I, or draw its automation.
+- **In time** goes from the vowel in **From** to the one in **To** and back once in every **Time**. From I to O says "yoy".
+  **Path** makes it go one way only, or jump.
+- **By loudness** opens the mouth with each hit. A sound that reaches **Loud at** arrives at **To**. One that is 24 dB quieter stays
+  at **From**.
+
+**Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
+clearer and more electric. If it is too much, turn down **Mix**.
 
 ## Distort a part of the sound
 
@@ -383,7 +400,7 @@ stays in time, but you hear changes and what you play by hand that much later. W
 A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
 
 1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
-2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Sidechain**.
    Until you do, the synth plays unchanged.
 3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
    fader down.
@@ -414,22 +431,6 @@ In key needs one note at a time, such as a singer, a bass or a lead.
 Each voice also has fine tuning in cents, a place between left and right, and up to 100 ms of delay. Automation can move
 everything but **Smooth**.
 
-## Make drums hit
-
-Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
-**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
-
-- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
-  middles and highs only and leaves the kick alone.
-- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
-- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
-  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
-- **Damp** takes off the highs. All the way right it is off.
-- **Squeeze** evens out loud and quiet hits.
-
-**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
-level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
-
 ## Let drums and noise sing
 
 **Resonators** are six strings, tubes, plates or bars that ring with whatever you play into them. A drum loop then rings
@@ -446,6 +447,22 @@ Each of the six has its own **Level** and **Pan**, and **Fine** tunes it by up t
 
 For a melody, put the effect on noise with **Melody from noise** and draw the notes as automation of **Root**. A limiter inside
 keeps the ringing below the maximum level when a sound hits the notes exactly.
+
+## Make drums hit
+
+Put **Drum bus** on a drum track, or on a group that holds all the drums. **Choose sound** has six places to start, such as
+**Glue a whole kit** and **Heavier kick**. Then turn one slider at a time:
+
+- **Drive** makes the drums denser. **Character** changes how: **Soft**, **Warm** or **Hard**. **Crunch** does it for the
+  middles and highs only and leaves the kick alone.
+- **Hit** above 0 brings out the stick and the beater. Below 0 it softens them.
+- **Boom** adds a low note to every kick. **Boom note** is its pitch and **Boom decay** how long it rings. **Boom in A**, or
+  whatever the [key of the song](notes.md) is, picks the nearest note that fits. Without a key, the button asks for one.
+- **Damp** takes off the highs. All the way right it is off.
+- **Squeeze** evens out loud and quiet hits.
+
+**Drive**, **Crunch**, **Hit** and **Squeeze** keep the drums about as loud as they were, so that you hear the sound and not the
+level. **Boom** adds to it. Lower **Mix** to put the result under the original drums.
 
 ## Make it sound old
 

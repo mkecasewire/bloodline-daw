@@ -432,6 +432,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LoopSong { msg: asked } => m.on_loop_song(asked)
         .Harmony { msg: asked } => m.on_harmony(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
+        .Bass { msg: act } => on_bass(mut m, act)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
