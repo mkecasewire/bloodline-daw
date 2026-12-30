@@ -141,6 +141,16 @@ test('50 clips are in time while their audio is made and after, also when the te
   assert.deepEqual(log.reports, [])
 })
 
+test('it is busy until nothing is missing, also between two pieces and right after a song opened', async () => {
+  const parts = song(90)
+  const { stretches, log } = rig(parts)
+  // An export asks this, and leaves out nothing only if it waits for all four.
+  let asked = 0
+  while (stretches.busy() && asked++ < 1000) await new Promise((resolve) => setTimeout(resolve))
+  assert.equal(log.asked.length, 4)
+  assert.equal(planSamples(parts.plan()).length, 4)
+})
+
 test('after a reload only what is missing from storage is made again', async () => {
   const parts = song(90)
   await rig(parts).stretches.settled()

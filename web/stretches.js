@@ -95,7 +95,11 @@ export function createStretches({ app, store, audio, wasm, report, work = startW
     sync,
     /** Finished audio that is not in the store yet. */
     sample: (id) => fresh.get(id),
-    busy: () => !!job,
+    /** Whether audio is still missing, also between one job and the next. */
+    busy() {
+      sync()
+      return !!job
+    },
     /** Resolves once nothing is missing any more. */
     async settled() {
       for (sync(); job; sync()) await job.done
