@@ -558,6 +558,11 @@ test('computer keyboard is off by default and maps two physical rows across keyb
   assert.equal(active.size, 0)
 })
 
+test('R and Shift+R reach the app, but not the browser shortcuts with Ctrl', () => {
+  const code = (more) => shortcutCode({ code: 'KeyR', key: 'r', ...more }, readShortcuts('0 114 0\n2 114 0'))
+  assert.deepEqual([code(), code({ key: 'R', shiftKey: true }), code({ ctrlKey: true }), code({ key: 'R', ctrlKey: true, shiftKey: true })], [114, 114, 0, 0])
+})
+
 test('computer keyboard prevents real host.js shortcuts like W (even on repeat) without blocking Space', () => {
   const { input, notes, active } = setup()
   const hostSeen = []

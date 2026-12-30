@@ -8,6 +8,11 @@ pub struct LiveImport {
     pub found: Vec<bool>
     /// For each file the folder of another with the same name, which may not be the right one. Empty for none.
     pub unsure: Vec<str> = []
+    /// Taken by their place in a chosen `Samples` folder, which any project may have.
+    pub placed: Vec<bool> = []
+    /// How many files the host has looked through while it searches a folder.
+    pub looking: Option<u32> = .None
+    pub stop: bool = false
     pub conversions: Vec<LiveConversion> = []
     pub room: u64 = 0
     pub report: LiveReport = LiveReport {}
@@ -58,12 +63,38 @@ pub fn Model.live_report(m: Model) -> str {
     std.json.encode(Told { notice: m.notice.clone(), came: r.came.clone(), changed: r.changed.clone(), left_out: r.left_out.clone() })
 }
 
-/// Marks files as found. False for the wrong number of them.
+/// The host looks through a folder and has seen this many files. False if it shall stop.
+pub fn Model.live_looking(mut m: Model, files: u32) -> bool {
+    let held = std.mem.replace(mut m.live, .None)
+    let .Some(x) = move held else { return false }
+    let go = m.menu is .LiveSet && !x.stop
+    x.looking = .Some(files)
+    m.live = .Some(x)
+    m.stale = true
+    go
+}
+
+/// Ends the search, with what was found so far.
+pub fn Model.stop_looking(mut m: Model) {
+    m.menu = .LiveSet
+    let held = std.mem.replace(mut m.live, .None)
+    if move held is .Some(x) {
+        x.stop = true
+        m.live = .Some(x)
+    }
+}
+
+/// Marks files as found: 0 is missing, 2 is taken by its place alone. Ends `live_looking`. False for the wrong number of them.
 pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
     let held = std.mem.replace(mut m.live, .None)
     let .Some(x) = move held else { return false }
     let ok = found.len() == x.found.len()
-    if ok { x.found = [f != 0 for f in found] }
+    if ok {
+        x.found = [f != 0 for f in found]
+        x.placed = [f == 2 for f in found]
+        x.looking = .None
+        x.stop = false
+    }
     m.live = .Some(x)
     m.stale = true
     ok
@@ -86,6 +117,8 @@ pub fn Model.live_unsure(mut m: Model, json: [u8]) -> bool {
 // Taken because the user said so, by nothing but the name.
 priv fn LiveImport.by_name(x: LiveImport, i: u64) -> bool { i < x.unsure.len() && x.found[i] && !x.unsure[i].is_empty() }
 
+priv fn LiveImport.by_place(x: LiveImport, i: u64) -> bool { i < x.placed.len() && x.placed[i] }
+
 priv fn LiveImport.unsure_at(x: LiveImport, i: u64) -> str { if i < x.unsure.len() && !x.found[i] { x.unsure[i].clone() } else { "" } }
 
 /// Replaces the project with the set and shows what became of it. `ids` are the samples of its sources, 0 for none.
@@ -104,14 +137,18 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
             let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
             let same = [i for i in 0..x.set.files.len() if !x.unsure_at(i).is_empty()]
             if !same.is_empty() {
-                let more = if same.len() == 1 { "" } else { " The same goes for ${same.len() - 1} more." }
-                lines.push("${file_name(x.set.files[same[0]].path)}: there is one in ${x.unsure[same[0]]}, but it may belong to another song.$more")
+                lines.push("${file_name(x.set.files[same[0]].path)}: there is one in ${x.unsure[same[0]]}, but it may belong to another song.")
+                if same.len() > 1 { lines.push("The same goes for ${same.len() - 1} more.") }
             }
             lines.append_move(std.mem.replace(mut x.report.left_out, []))
             x.report.left_out = lines
         }
         let named = [file_name(x.set.files[i].path) for i in 0..x.set.files.len() if x.by_name(i)]
         if !named.is_empty() { x.report.changed.push("${ableton.count(named.len(), "audio file")}, taken by the name alone: ${some_names(named)}.") }
+        let placed = [file_name(x.set.files[i].path) for i in 0..x.set.files.len() if x.by_place(i)]
+        if !placed.is_empty() {
+            x.report.changed.push("${ableton.count(placed.len(), "audio file")}, taken by the place in the folder you chose, since the set gives no sizes: ${some_names(placed)}.")
+        }
         m.menu = .LeftOut
     }
     m.live = .Some(x)
@@ -210,7 +247,8 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             }
             if missing > 0 {
                 let hint = if m.prefs.companion is .Ready | .Scanning { "" } else { " The companion app can find files by itself." }
-                write(mut v, "Folders inside are searched too.$hint", 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+                let line = if x.looking is .Some(n) { "Looking through the folder: ${ableton.count(n.to_u64(), "file")} so far…" } else { "Folders inside are searched too.$hint" }
+                write(mut v, line, 16.0, top - 22.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
             for k in 0..rows {
                 let y = top + k.to_f64() * ROW
@@ -222,7 +260,7 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 let place = x.unsure_at(i)
                 let name = if place.is_empty() { file_name(x.set.files[i].path) } else { "${file_name(x.set.files[i].path)} (not sure: one is in $place)" }
                 write(mut v, name, 16.0, y, LIVE_W - 110.0, 14.0, if x.found[i] { DIM_TEXT } else { TEXT }, small)
-                write(mut v, if x.by_name(i) { "by name" } else if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+                write(mut v, if x.by_name(i) { "by name" } else if x.by_place(i) { "by place" } else if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if !m.song.project().tracks.is_empty() {
                 write(mut v, "This replaces the open project. Saved versions stay in Earlier versions.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
@@ -239,6 +277,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
             v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
                 v.space()
                 button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                if x.looking is .Some(_) {
+                    button(mut v, "stop", "Stop looking", .On, 130.0, 26.0, false, Msg.StopLooking)
+                    return
+                }
                 let label = if missing == 0 { "Import" } else { "Import without $missing ${if missing == 1 { "file" } else { "files" }}" }
                 button(mut v, "yes", label, if missing == 0 { .On } else { .Plain }, 150.0, 26.0, false, Msg.BuildLiveSet)
                 if missing > 0 { button(mut v, "folder", if missing < count { "Add folder…" } else { "Choose folder…" }, .On, 130.0, 26.0, false, Msg.FindAudio) }

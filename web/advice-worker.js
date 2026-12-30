@@ -1,11 +1,12 @@
 // One offline engine, one analyser, no rendered tracks kept. Only the main thread owns the sample store.
 import { Engine } from './engine.js'
-import { chunks, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
+import { changesAt, chunks, instantiate, lend, mixPlan, planSeconds, pull, wholePlan } from './wasm.js'
 
 const BLOCK = 4096
 
 // Like stem export, take tracks after their faders and before buses and the main chain.
-// Keep their instruments, effects, sample assignments and notes from the whole v2 plan.
+// Keep their instruments, effects, sample assignments and notes from the whole plan. The changes of the tempo and the
+// tuning end each plan as they end the song's.
 function streams(plan) {
   const tracks = Array.from({ length: plan[8] }, (_, i) => ({
     index: i, row: plan.subarray(20 + 6 * i, 26 + 6 * i),
@@ -61,7 +62,7 @@ function stem(plan, { row, devices, params, slots, clips, notes, lanes, points }
   header[16] = notes.length / 4
   header[17] = lanes.length / 4
   header[18] = points.reduce((n, data) => n + data.length / 2, 0)
-  const parts = [header, row, devices, params, slots, clips, [header[16]], notes, lanes, ...points]
+  const parts = [header, row, devices, params, slots, clips, [header[16]], notes, lanes, ...points, plan.subarray(changesAt(plan))]
   const words = join(parts)
   words[25] = 1 // route the sole track directly to main
   return words
@@ -118,7 +119,7 @@ function keyedStem(plan, index) {
     point += count * 2
   }
   return join([rows, plan.subarray(devices, devices + rows[9] * 6), plan.subarray(params, params + rows[10]),
-    plan.subarray(slots, slots + rows[11]), plan.subarray(sends, clipsEnd - (mainClip ? 9 : 0)), plan.subarray(clipsEnd, lanes), ...kept, ...points])
+    plan.subarray(slots, slots + rows[11]), plan.subarray(sends, clipsEnd - (mainClip ? 9 : 0)), plan.subarray(clipsEnd, lanes), ...kept, ...points, plan.subarray(changesAt(plan))])
 }
 
 // Keep sampler slots available throughout, and clip sources only from first to last use.
@@ -170,7 +171,7 @@ async function load(engine, id, sample) {
 
 /** Run on a private snapshot. The caller may terminate this worker at any point. */
 export async function checkMix({ plan, rate, wasm, analyser, sample, progress }) {
-  if (plan[0] !== 2 || !wholePlan(plan)) throw Error('Mix checks need a whole plan')
+  if (!(plan[0] === 2 || plan[0] === 3) || !wholePlan(plan)) throw Error('Mix checks need a whole plan')
   const frames = Math.round(planSeconds(plan) * rate)
   if (!frames) return new TextEncoder().encode('[]')
   const mix = mixPlan(plan)

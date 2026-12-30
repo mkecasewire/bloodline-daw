@@ -172,3 +172,32 @@ test('Live sets come while the companion looks, and a stopped search does not en
   await assert.rejects(third, /may not look for sets/)
   assert.equal(asked, 1)
 })
+
+test('a chosen folder is listed one after the other, and its files are read by number and path', async () => {
+  const asked = []
+  let say
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      const [re, word, ...rest] = message.split(' ')
+      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, folders: true }))
+      asked.push([word, ...rest].join(' '))
+      say = reply
+      reply(JSON.stringify({ re: Number(re), size: 0, ...(asked.length === 1 ? { folder: { id: 'ab', name: 'Packs' } } : {}) }))
+    }),
+  })
+  assert.deepEqual([companion.folders, await companion.chooseFolder(), await companion.chooseFolder()], [true, { id: 'ab', name: 'Packs' }, undefined])
+  const paths = []
+  const first = companion.samples('ab', (some) => paths.push(...some))
+  const second = companion.samples('cd', () => {})
+  await new Promise(setImmediate)
+  assert.equal(asked.at(-1), 'samples ab')
+  say(JSON.stringify({ event: 'samples', list: 4, paths: ['a  b.wav'], done: false }))
+  say(JSON.stringify({ event: 'samples', list: 4, paths: [], done: true }))
+  await first
+  await new Promise(setImmediate)
+  assert.deepEqual([paths, asked.at(-1)], [['a  b.wav'], 'samples cd'])
+  say(JSON.stringify({ event: 'samples', list: 5, paths: [], gone: true, done: true }))
+  await assert.rejects(second, /not there/)
+  assert.equal((await companion.sample('ab', 'Deep/a  b.wav')).name, 'a  b.wav')
+  assert.equal(asked.at(-1), 'sample ab Deep/a  b.wav')
+})

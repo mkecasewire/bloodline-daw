@@ -122,6 +122,19 @@ It replaces what the track had there. One undo takes the whole recording back.
 The sustain pedal and the pitch and modulation wheels are recorded too. While the computer keys play notes, use the buttons
 instead of shortcuts; **Esc** gives the shortcuts back.
 
+## Keep what you just played
+
+You played something good, but nothing was recording? Press **Shift+R**, or click **Keep what I just played** in the
+Recording panel or beside the piano keys. The command search has it too. Bloodline remembers the notes of the last five minutes for each track,
+until you close or reload the page. It remembers notes only, not sound from a microphone.
+
+- If the song was playing, the notes land where you heard them. If it went round a loop, the clip plays the last round,
+  and the rounds before it are takes to choose from.
+- If the song was stopped, the clip begins at the start marker. A pause of more than ten seconds begins a new clip.
+- In a song without any clips Bloodline can offer the tempo you played at, if it hears a clear beat. Nothing changes until you choose it.
+- If a clip is in the way, Bloodline asks before it replaces that part. One undo takes the notes back out.
+- Press it again for what you played before that. Notes that are in a recording are not kept twice.
+
 ## Both at once
 
 Arm one instrument track and any number of audio tracks. **Record** then writes a clip on each of them, and one undo

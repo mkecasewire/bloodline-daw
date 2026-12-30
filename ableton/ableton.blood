@@ -34,9 +34,11 @@ pub struct Set {
     pub left_out: Vec<str> = []
     pub groups: Vec<Strip> = []
     pub returns: Vec<Strip> = []
+    /// Whether all sends to each of them are taken before the fader. Live has one switch for each return.
+    pub sends_before: Vec<bool> = []
     pub main: Strip = Strip {}
     /// The rows of the Session View by name, which is empty for one without a name of its own.
-    pub scenes: Vec<str> = []
+    pub scenes: Vec<Scene> = []
     /// More notes, points, zones, devices or racks in racks than this reader keeps.
     pub cut_short: bool = false
 }
@@ -95,6 +97,8 @@ pub struct Clip {
     pub fade_out: f64
     pub tempo: f64 = 0.0
     pub pitch: f64 = 0.0
+    /// Live's palette index, if the file has one.
+    pub colour: Option<u32> = .None
     /// Where on the timeline Live begins and stops a clip that keeps its speed in a song whose tempo changes. `start` and `dur`
     /// are then right only for the first tempo.
     pub window: Option<(f64, f64)> = .None
@@ -111,6 +115,8 @@ struct Reader {
     // Clips of the Session View that lose something, by what.
     launched: u64 = 0
     followed: u64 = 0
+    // Those that choose any clip, also the one that plays.
+    any: u64 = 0
     late: u64 = 0
     early: u64 = 0
     // Tracks that automation switches on and off.
@@ -320,7 +326,8 @@ pub fn Reader.report(mut r: Reader) {
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
     if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }
     if r.early > 0 { r.change("${count(r.early, "clip")} of the Session View with silence before the recording: now without it.") }
-    if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")}.") }
+    if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")} that jump to a chosen one or play a clip without a loop again.") }
+    if r.any > 0 { r.change("${count(r.any, "follow action")} that ${if r.any == 1 { "chooses" } else { "choose" }} any clip or scene: now any other.") }
     if r.broken > 0 { r.leave("${count(r.broken, "clip")} whose audio or timing could not be read.") }
     if r.tiny > 0 { r.leave("${count(r.tiny, "audio clip")} shorter than a thousandth of a second.") }
     if r.too_many > 0 { r.leave("${count(r.too_many, "clip")}, because the project is full.") }
@@ -498,7 +505,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
             source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
             fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
             fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
-            tempo: h.tempo, pitch: h.pitch, window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
+            tempo: h.tempo, pitch: h.pitch, colour: r.clip_colour(clip), window: if h.tempo == 0.0 && !r.set.tempos.is_empty() { .Some((w.start, w.start + w.length)) } else { .None }
         }, h.length)
     }
 }

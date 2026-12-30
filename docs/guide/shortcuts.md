@@ -36,6 +36,7 @@ the note editor, automation lanes and the clip launcher stay as they are.
 | Shift+`.` or Shift+`,` | Select time from the start marker on, or make the selected time shorter. |
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Open the [recording panel](recording.md). With it open, start or stop a take on an armed track. |
+| Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
@@ -208,7 +209,7 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Song map | Enter fits the whole song. |
 | Tempo | Space or Enter opens the value for typing. |
 | Volume or pan | Up or Right raises the level or pans right. Down or Left does the reverse. Enter or double-click resets the slider. |
-| Effect name in the chain | Up and Down select effects. Delete or Backspace removes the selected effect. |
+| Effect name in the chain | Up and Down select effects. Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate them. Ctrl-click and Shift-click select several. Delete or Backspace removes them. Shift+F10 opens the menu. |
 | Instrument or effect slider | Use arrows to change it. Hold Shift while dragging or using arrows for finer steps. Enter or double-click lets you type. Home sets the minimum. |
 | Sampler handle | Left or Right moves one frame. Hold Shift for ten frames. |
 | Guide search | Enter opens the first match. Esc closes the guide. |

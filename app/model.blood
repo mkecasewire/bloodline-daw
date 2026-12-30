@@ -137,10 +137,10 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
+pub enum Menu { None, Clicks, Effect { x: f64, y: f64 }, ClipColour { x: f64, y: f64 }, HardwareOutputs, HardwareNames, Following, Delay { id: u32 }, Tuning, KeepPlayed, SampleFolder { root: u32 }, Align, Groove, LiveSets, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, PickInput { track: u32 }, FewInputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find, HearNotes, Time { x: f64, y: f64 }, MySounds { view: SoundsView }, Capture, Templates, UseTemplate { which: Template }, Listen, Export, Sampled, MixCheck, WebEffect, BuiltinKey, Part { id: u32, x: f64 }, Ruler { x: f64 }, ClipEffect, Pads { x: f64, y: f64 }, Slices, Motion { of: session.Control, x: f64, y: f64 }, Tune, Beats, PluginSettings { device: u32 }, Cleanup, NewBeat, Match, Followed { of: session.Control, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
-pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
+pub enum Editing { Name, Tempo, Part { id: u32 }, Row { id: u32 }, RowTempo { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob }, Delay { id: u32 } }
 
 /// A name or number being typed.
 pub struct Edit {
@@ -170,6 +170,7 @@ pub enum Msg {
     ToggleMetronome
     /// Throws anew for the notes that play by chance.
     NewThrow
+    Click { msg: ClickMsg }
     Tap
     View { action: ViewCommand }
     FitSong
@@ -255,13 +256,18 @@ pub enum Msg {
     DuplicateTrack { id: u32 }
     DeleteTrack { id: u32 }
     Colour { id: u32, colour: u32 }
+    /// Colours the selected clips or the chosen cell; `.None` is the colour of the track.
+    ClipColour { colour: Option<u32> }
     ToggleMute { id: u32 }
     /// Opens or closes the effects of a track, or of the main track for 0.
     ShowEffects { track: u32 }
     CloseEffects
     ShowClip
     Device { msg: DeviceMsg }
+    /// For copying effects and for A and B; see `on_chain`.
+    Chain { msg: ChainMsg }
     Plugin { msg: PluginMsg }
+    Hardware { msg: HardwareMsg }
     Instrument { msg: InstrumentMsg }
     /// For the sounds a person keeps; see `on_my_sound`.
     MySound { msg: MySoundMsg }
@@ -283,6 +289,8 @@ pub enum Msg {
     Reaper { msg: ReaperMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
+    /// For the tuning of the song; see `on_tuning`.
+    Tuning { msg: TuningMsg }
     SaveFile
     OpenFile
     /// Opens the chosen project file without asking.
@@ -293,6 +301,8 @@ pub enum Msg {
     FindAudio
     /// Takes the recordings of a Live set that have only the right name.
     TakeUnsure
+    /// Ends the search for recordings in a folder.
+    StopLooking
     BuildLiveSet
     Tuner
     Video
@@ -378,6 +388,7 @@ pub enum Msg {
     Grid { msg: GridMsg }
     Launcher { act: LauncherAct }
     Capture { act: CaptureAct }
+    KeepPlayed { act: KeepAct }
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
     /// Opens the panel on a track to choose an effect for it.
@@ -392,6 +403,7 @@ pub enum Msg {
     /// Puts a track into a group, or with 0 into none.
     Route { id: u32, group: u32 }
     RemoveSend { track: u32, to: u32 }
+    Routes { msg: RoutesMsg }
     /// Deletes a group and its members without asking.
     DeleteGroup { id: u32 }
     /// Clears the overload mark of a track, or with 0 that of the main track.
@@ -476,6 +488,7 @@ pub struct Model {
     /// Several tracks chosen together, with `track` among them; read them through `chosen_tracks`.
     pub tracks_picked: Vec<u32> = []
     pub clock: Clock
+    pub clicks: Clicks
     pub taps: Taps
     pub follow: bool
     pub centre_playhead: bool = false
@@ -493,6 +506,7 @@ pub struct Model {
     /// The clip launcher, which covers the arrangement as the mixer does.
     pub launch: Launcher = Launcher {}
     pub capture: Capture = Capture {}
+    pub last: LastPlayed = LastPlayed {}
     pub drag: Option<Drag>
     pub hover: Grab
     /// The effects panel, when it is open.
@@ -525,9 +539,12 @@ pub struct Model {
     pub controllers: Controllers = Controllers {}
     pub sync: Sync = Sync {}
     pub vst: Vst = Vst {}
+    pub midi_out: MidiOut = MidiOut {}
     pub own: OwnSounds = OwnSounds {}
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
+    /// Whether the last whole plan had as many notes as it may have.
+    pub notes_full: bool = false
     pub notice: str
     pub import_progress: str = ""
     /// What an update added, until it is read or closed.
@@ -560,6 +577,7 @@ pub struct Model {
     pub find: Finder = Finder {}
     pub access: Access = Access {}
     pub shortcuts: Shortcuts = Shortcuts {}
+    pub desk: EffectDesk = EffectDesk {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -571,7 +589,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), autos: Autos.new(), wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
-        clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
+        clock: Clock {}, clicks: Clicks {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
     m.bind_keys()
@@ -596,6 +614,7 @@ pub fn Model.reset_view(mut m: Model) {
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     m.disarm()
     m.capture = Capture {}
+    m.forget_played()
     close_listen(mut m)
     cancel_tool(mut m)
     cancel_align(mut m)
@@ -606,14 +625,16 @@ pub fn Model.reset_view(mut m: Model) {
     m.drop_match()
     m.match_song.added = [0; 3]
     m.own.goal = .None
+    m.sampled.players = []
     if m.preview.playing && m.preview.sound.is_some() { m.hear_builtin(false) }
     m.builtin.wishes.clear()
     m.render = .None
     clear_check(mut m)
     m.preview = Preview { gain: m.preview.gain, auto: m.preview.auto }
     m.clipboard = .None
+    m.desk = EffectDesk {}
     m.copied_motion = .None
-    m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone() }
+    m.launch = Launcher { open: m.launch.open, start: m.launch.start, grid: Grid { touch: m.launch.grid.touch }, playing: m.launch.playing.clone(), tempo: m.launch.tempo }
     m.picked.clear()
     m.range = .None
     m.track = .None
