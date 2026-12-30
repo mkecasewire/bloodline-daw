@@ -65,6 +65,12 @@ a long list. Choose a recording to assign it.
   repeats from the loop point. Move the loop handle to change what repeats.
   Loop edits take effect on the next note. With a handle selected, use the
   left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
+- **One voice** ends a note when the next one starts, as for a bass.
+- **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
+  recording runs on, as in an 808 bass.
+- **One-shot** plays to the end however short the note is, without the loop. **Release** then fades the end.
+- **Reverse** plays from the end to the start.
 - Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
 **Replace** lets you pick another recording. **Clear assignment** disconnects

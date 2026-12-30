@@ -110,7 +110,7 @@ test "unknown kinds and rates are refused" {
 
 test "parameter lists keep their order and accept their own defaults" {
     assert params(SYNTH).len() == 23
-    assert params(SAMPLER).len() == 13
+    assert params(SAMPLER).len() == 32
     assert params(DRUMS).len() == 208 && DRUMS == 103
     assert params(FM).len() == 30 && FM == 104
     // Saved projects will hold these numbers.
@@ -497,7 +497,7 @@ test "no parameter clicks when it moves" {
             assert largest_step(xs) < 0.05
         }
     }
-    assert checked == 35 + catalog.WT_COUNT
+    assert checked == 54 + catalog.WT_COUNT
 }
 
 test "noise fades in and out when it moves" {
