@@ -1,0 +1,82 @@
+/// Routing commands for the arrangement. Session owns track order and the routing rules.
+namespace app
+
+priv fn next_name(m: Model, prefix: str) -> str {
+    let n: u64 = 1
+    while m.song.project().tracks.view_of().any({ t => t.name == "$prefix $n" }) { n += 1 }
+    "$prefix $n"
+}
+
+priv fn group_track(mut m: Model, id: u32) {
+    let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else { return }
+    let parent = m.song.project().tracks[row].group
+    let name = next_name(m, "Group")
+    m.song.begin()
+    if m.song.add_group(name) is .Some(group)
+        && (parent == 0 || m.song.set_track_group(group, parent))
+        && m.song.reorder_track(group, row) && m.song.set_track_group(id, group) {
+        m.song.commit()
+        m.heights.remove(group)
+        choose_track(mut m, group)
+    } else {
+        m.song.cancel()
+        m.notice = "Cannot add a group here. Check the track limit."
+    }
+}
+
+priv fn add_return(mut m: Model) {
+    let name = next_name(m, "Return")
+    if m.song.add_return(name) is .Some(id) {
+        m.heights.remove(id)
+        choose_track(mut m, id)
+        m.reveal_row(m.song.project().tracks.len() - 1)
+    } else {
+        m.notice = "The project is full."
+    }
+}
+
+// Header reordering previews the dragged row under the pointer. Look up the destination
+// in the original arrangement on release, before the gesture commits its one undo step.
+priv fn track_touch(mut m: Model, area: Area, t: Touch) {
+    if t.phase is .Up && m.drag is .Some(d) && d.moved && d.grab is .Head { id } {
+        let last = d.at
+        drop_header(mut m, id, last)
+    }
+    m.touch(area, t)
+}
+
+priv fn drop_header(mut m: Model, id: u32, last: Touch) {
+    if !m.song.restart() { return }
+    let .Some(source) = m.song.track(id) else { return }
+    let parent = source.group
+    let target: u32 = 0
+    if m.track_at(last.y) is .Some(over) && m.song.track(over) is .Some(t) {
+        target = if t.kind == session.GROUP && over != id { over } else { t.group }
+    }
+    if source.kind != session.RETURN && target != parent {
+        if !m.song.set_track_group(id, target) {
+            m.notice = "Cannot move this track into that group."
+        }
+    } else {
+        // Keep the ordinary row drag, including its handling of unequal row heights.
+        m.touch(.Head { id }, last)
+    }
+}
+
+priv fn edit_send(mut m: Model, id: u32, to: u32, mut cmds: ui.Cmds<Msg>) {
+    let .Some(track) = m.song.track(id) else { return }
+    let gain = if track.sends.find_index({ s => s.to == to }) is .Some(i) { track.sends[i].gain } else { 1.0 }
+    m.send_level.set(gain_text(gain))
+    m.send_level.select_all()
+    m.menu = .SendLevel { id, to }
+    let box = ui.Id.root().child("root").child("menu").child("place").child("box")
+    cmds.focus(box.child("send").child("level"))
+}
+
+priv fn set_send(mut m: Model, id: u32, to: u32) {
+    let .Some(gain) = parse_gain(m.send_level.value) else {
+        m.notice = "Enter a send level in dB, such as −6."
+        return
+    }
+    if !m.song.set_send(id, to, gain) { m.notice = "Cannot add this send. Check the return and the send limit." }
+}

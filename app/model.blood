@@ -104,7 +104,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 } }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Sends { id: u32, first: u64 }, SendLevel { id: u32, to: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Choice { index: u32, x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 } }
@@ -158,6 +158,13 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    AddReturn
+    Group { id: u32 }
+    Ungroup { id: u32 }
+    EditSend { id: u32, to: u32 }
+    SendText { change: ui.FieldChange }
+    SetSend { id: u32, to: u32 }
+    RemoveSend { id: u32, to: u32 }
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
@@ -228,6 +235,7 @@ pub struct Model {
     pub preview: Preview = Preview {}
     pub files_of: Option<u64>
     pub files_top: u64
+    pub send_level: ui.TextField = ui.TextField {}
     pub filter: ui.TextField
     pub grid: session.Grid
     pub snapping: bool

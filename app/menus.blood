@@ -28,6 +28,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
         }
         .Lane { x, y } => lane_menu(mut v, m, x, y)
+        .Sends { id, first } => sends_menu(mut v, m, id, first)
+        .SendLevel { id, to } => send_level_menu(mut v, m, id, to)
         .Track { id } => track_menu(mut v, m, id)
         .AddEffect => panel(mut v, m, 145.0, m.h - STATUS_H - m.dock_h(), 150.0, catalog.EFFECTS.len().to_f64() * ITEM_H) { mut v =>
             draw_add_effect(mut v, |mut v, label, on, move msg| { item(mut v, "kind", label, 150.0, on, move msg) })
@@ -168,9 +170,18 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, 3.0 * ITEM_H + 66.0) { mut v =>
+    let count = if t.kind == session.RETURN { 3.0 } else { 5.0 }
+    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, count * ITEM_H + 66.0) { mut v =>
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
+        if t.kind != session.RETURN {
+            if t.kind == session.GROUP {
+                item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id })
+            } else {
+                item(mut v, "group", "Group", w, false, Msg.Group { id })
+            }
+            item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id, first: 0 } })
+        }
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
@@ -232,6 +243,59 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
             }
             let pad = ui.Insets { left: 330.0, top: (height - 32.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
+        }
+    }
+}
+
+priv fn sends_menu(mut v: ui.View<Msg>, m: Model, id: u32, first: u64) {
+    let .Some(source) = m.song.track(id) else { return }
+    let returns = [t.id for t in m.song.project().tracks if t.kind == session.RETURN]
+    let size: u64 = 8
+    let end = std.num.min(first + size, returns.len())
+    let count = (end - first).to_f64() + 1.0 + if returns.len() > size { 1.0 } else { 0.0 }
+    let w = 248.0f64
+    let h = count * ITEM_H
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        for i in first..end {
+            let to = returns[i]
+            if m.song.track(to) is .Some(t) {
+                let level = if source.sends.find_index({ s => s.to == to }) is .Some(k) { gain_text(source.sends[k].gain) } else { "" }
+                v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+                    shortcut_item(mut v, "Send to ${t.name}", level, w, Msg.EditSend { id, to })
+                }
+            }
+        }
+        if returns.len() > size {
+            v.row("pages", ui.Box { h: px(ITEM_H) }) { mut v =>
+                if first > 0 { item(mut v, "prev", "Previous", w / 2.0, false, Msg.Open { menu: .Sends { id, first: first - size } }) }
+                v.space()
+                if end < returns.len() { item(mut v, "next", "Next", w / 2.0, false, Msg.Open { menu: .Sends { id, first: end } }) }
+            }
+        }
+        item(mut v, "add", "Add a return", w, false, Msg.AddReturn)
+    }
+}
+
+priv fn send_level_menu(mut v: ui.View<Msg>, m: Model, id: u32, to: u32) {
+    let .Some(source) = m.song.track(id) else { return }
+    let .Some(target) = m.song.track(to) else { return }
+    let w = 308.0f64
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 134.0) { mut v =>
+        v.col("send", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
+            line(mut v, "title", "Send to ${target.name}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), color: .Some(rgb(TEXT)), corners: .Sharp, pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+            v.text_field("level", "Send level in dB", m.send_level, spec, |move change| Msg.SendText { change })
+            v.on_key(.Enter, ui.Mods {}, Msg.SetSend { id, to })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if source.sends.view_of().any({ s => s.to == to }) {
+                    button(mut v, "remove", "Remove send", .Plain, 94.0, 26.0, false, Msg.RemoveSend { id, to })
+                }
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 72.0, 26.0, false, Msg.Escape)
+                button(mut v, "set", "Set level", .On, 80.0, 26.0, false, Msg.SetSend { id, to })
+            }
         }
     }
 }

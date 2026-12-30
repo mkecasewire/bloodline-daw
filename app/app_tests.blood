@@ -350,6 +350,112 @@ test "several files of one drop follow each other, and picked files get a track 
     assert !r.m.import_end(half, -1.0, 0.0) && r.m.song.project().tracks.is_empty()
 }
 
+priv fn Rig.group_a(mut r: Rig) {
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 3 && tracks[0].kind == session.GROUP && tracks[0].name == "Group 1"
+    assert tracks[1].name == "A" && tracks[1].group == tracks[0].id
+    assert tracks[2].name == "B" && tracks[2].group == 0
+    assert r.control("A").0 > r.control("Group 1").0
+}
+
+// The rectangles in the first row sent to the renderer, filtered by colour.
+priv fn Rig.group_shapes(r: Rig, ink: ui.Color) -> Vec<[f32; 4]> {
+    let shapes: Vec<[f32; 4]> = []
+    let bottom = LANES_Y + r.m.height(r.m.song.project().tracks[0].id)
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[1] < LANES_Y.to_f32() || rect[1] >= bottom.to_f32() { continue }
+        let colour = std.simd.f16x4.to_array(q.fill)
+        if colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { shapes.push(rect) }
+    }
+    shapes
+}
+
+test "dragging a header into a group and back out takes one undo step each" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.group_a()
+    let grouped = r.m.song.save()
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(2.0)), (x, head(0.0)))
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks[2].name == "B" && tracks[2].group == tracks[0].id
+    let both = r.m.song.save()
+    r.drag(0, (x, head(2.0)), (x, head(3.0)))
+    assert r.m.song.save() == grouped
+    for want in [both, grouped, before] {
+        r.key(CTRL, 122.0)
+        assert r.m.song.save() == want
+    }
+}
+
+test "folding a group hides its members and keeps the next track in reach" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("A menu").is_empty() && r.controls("Open Group 1").len() == 1
+    let shapes = r.group_shapes(track_colour(r.m.song.project().tracks[1].colour))
+    assert [box[0] for box in shapes if box[0].to_f64() < r.m.w - HEADS_W] == [at(0.0).to_f32(), at(8.0).to_f32()]
+    let (_, y, _, h) = r.control("B")
+    assert y == LANES_Y + FOLD_H
+    r.click(0, at(5.0), y + h / 2.0)
+    assert r.m.track == .Some(r.m.song.project().tracks[2].id)
+    r.click_on(0, "Open Group 1")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
+}
+
+test "deleting a group removes its tracks and clips while Ungroup keeps them" {
+    let r = Rig.new()
+    r.group_a()
+    let before = r.m.song.save()
+    r.click(0, r.m.w - HEADS_W + 60.0, head(0.0))
+    r.key(0, DELETE)
+    assert r.m.song.project().tracks.len() == 1 && clips(r) == "0:4+4"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Group 1 menu")
+    r.click_on(0, "Ungroup")
+    assert r.m.song.project().tracks.len() == 2 && r.m.song.project().tracks[0].group == 0
+    assert clips(r) == START
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "group meters draw the group's own stereo peaks above its member" {
+    let r = Rig.new()
+    r.group_a()
+    assert r.controls("Group 1 volume").len() == 1 && r.controls("Group 1 pan").len() == 1
+    // Only the group has signal. Inspect the actual two level bars sent to the renderer.
+    r.m.meters([0.0, 0.0, 1.0, 0.25, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    let bars = r.group_shapes(rgb(METER_LEVEL))
+    assert [box[3] for box in bars] == [40.0, 20.0]
+}
+
+test "a group stays foldable at the bottom of a hundred tracks and Add a return works there" {
+    let r = Rig.empty()
+    for i in 1..=100 { assert r.m.song.add_track("T${i}").is_some() }
+    r.redraw()
+    assert r.m.wheel(r.m.w - 40.0, head(0.0), 0.0, 10000.0, 0)
+    r.redraw()
+    r.click_on(0, "T100 menu")
+    r.click_on(0, "Group")
+    assert r.m.song.project().tracks.len() == 101
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("T100 menu").is_empty() && r.controls("T99 menu").len() == 1
+    let before = r.m.song.save()
+    r.click_on(0, "Add a return")
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 102 && tracks[101].kind == session.RETURN && tracks[101].name == "Return 1"
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Add track")
+    assert r.m.song.project().tracks.len() == 102 && r.m.song.project().tracks[101].kind == session.TRACK
+}
+
 test "track headers mute, solo, reorder, rename and delete" {
     let r = Rig.new()
     let left = r.m.w - HEADS_W
@@ -1504,4 +1610,62 @@ test "ripple commands appear for a range and edit even the unselected track in o
         r.key(CTRL, 122.0)
         assert clips(r) == START
     }
+}
+
+test "a track can send to a return at a typed level, remove the send and undo" {
+    let r = Rig.new()
+    r.click_on(0, "Add a return")
+    let to = r.m.song.project().tracks[2].id
+    for remove in [false, true] {
+        r.click_on(0, "A menu")
+        r.click_on(0, "Send to…")
+        r.click_on(0, "Send to Return 1")
+        assert !r.controls("Send level in dB").is_empty()
+        if remove {
+            r.click_on(0, "Remove send")
+            assert r.m.song.project().tracks[0].sends.is_empty()
+            r.key(CTRL, 122.0)
+        } else {
+            r.m.send_level.set("-6")
+            r.redraw()
+            r.key(0, 13.0)
+        }
+        let sends = r.m.song.project().tracks[0].sends.view_of()
+        assert sends.len() == 1 && sends[0].to == to && (sends[0].gain - 0.501187).abs() < 0.000001
+    }
+    r.click_on(0, "Return 1 menu")
+    assert r.controls("Group").is_empty() && r.controls("Send to…").is_empty()
+}
+
+test "send menu reaches returns after the first page" {
+    let r = Rig.new()
+    for n in 1..=10 { assert r.m.song.add_return("Room $n").is_some() }
+    r.redraw()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Send to…")
+    r.click_on(0, "Next")
+    r.click_on(0, "Send to Room 10")
+    r.click_on(0, "Set level")
+    let p = r.m.song.project()
+    assert p.tracks[0].sends.len() == 1 && p.tracks[0].sends[0].to == p.tracks[11].id
+}
+
+test "folds inside groups survive reopening and a group cannot be dragged into a child" {
+    let r = Rig.new()
+    r.group_a()
+    r.click_on(0, "A menu")
+    r.click_on(0, "Group")
+    let before = r.m.song.save()
+    let tracks = r.m.song.project().tracks.view_of()
+    assert tracks.len() == 4 && tracks[1].group == tracks[0].id && tracks[2].group == tracks[1].id
+    let x = r.m.w - HEADS_W + 60.0
+    r.drag(0, (x, head(0.0)), (x, head(1.0)))
+    assert r.m.song.save() == before
+    r.click_on(0, "Fold Group 2")
+    r.click_on(0, "Fold Group 1")
+    assert r.controls("Group 2 menu").is_empty() && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 1")
+    assert r.controls("Open Group 2").len() == 1 && r.controls("A menu").is_empty()
+    r.click_on(0, "Open Group 2")
+    assert r.controls("A menu").len() == 1 && r.m.song.save() == before
 }

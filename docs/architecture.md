@@ -209,6 +209,17 @@ own, which repeats the formula of `fx/equaliser.blood`.
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
 
+The arrangement keeps the session order and track indices when a group folds. Each hidden row has zero
+height and points to the folded ancestor that displays its clip outlines. This keeps hit testing, scrolling
+and the stereo meter pairs aligned. Indentation shows membership even when a group is nested.
+
+The track menu's Group action adds a group immediately above the selected track and routes it there in
+one session gesture. Ungroup keeps the members. Delete removes the whole group and its contents.
+Drag a header onto a group or a member to join it, or onto an ungrouped track or below the last row
+to leave. On release the session resolves the destination against the order at the start of the drag.
+Add a return creates a destination for the Send to… menu. Its levels use the same dB entry as clip gain.
+Membership, order and post-fader sends all use the session's existing commands and undo history.
+
 File preview effects use `20` to play, `21` to stop (both take the file id) and `22` for linear preview volume.
 The host reads `app_preview_sample` before handling effects. On a selection change, `web/preview.js` stops
 the old preview and reads one file from storage. It discards superseded reads and keeps the selected audio

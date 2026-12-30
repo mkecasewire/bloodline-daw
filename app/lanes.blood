@@ -6,18 +6,20 @@ priv const FADES: u64 = ui.canvas.CTX_STROKES / 2
 
 /// Draws the lanes. They are only rebuilt when something in them changed, not while the playhead or meters move.
 pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
-    if v.begin_memo("lanes", lanes_stamp(m)) is .Some(memo) {
+    let rows = track_rows(m)
+    if v.begin_memo("lanes", lanes_stamp(m, rows)) is .Some(memo) {
         let bg = v.style(ui.Style { bg: .Some(rgb(LANE)), clip_children: true })
-        v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m) }
+        v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m, rows) }
         v.end_memo(move memo)
     }
     // Keep typing out of the memo so it need not rebuild the waveforms.
     if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
-        let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
+        let .Some(row) = m.song.project().tracks.find_index({ t => t.id == c.track }) else { return }
+        if rows[row].folded_by.is_some() { return }
         let width = std.f64.min(m.timeline_w(), std.f64.clamp(session.seconds_to_beats(c.dur, m.bpm()) * m.zoom, 110.0, 240.0))
         let pad = ui.Insets {
             left: std.f64.clamp(m.x_of(c.start), 0.0, m.timeline_w() - width).to_f32()
-            top: std.f64.max(0.0, m.row_y(row)).to_f32(), right: 0.0, bottom: 0.0
+            top: std.f64.max(0.0, rows[row].y).to_f32(), right: 0.0, bottom: 0.0
         }
         v.col("clip-name", ui.Box { h: .Fill, pad }) { mut v => edit_field(mut v, e, "Clip name", width, 21.0) }
     }
@@ -27,10 +29,10 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
 pub fn mix(h: u64, x: u64) -> u64 { ((h ^ x) ^ ((h ^ x) >> 29)).wrapping_mul(0x9E3779B97F4A7C15) }
 
 // Everything `paint_lanes` depends on.
-priv fn lanes_stamp(m: Model) -> u64 {
+priv fn lanes_stamp(m: Model, rows: [Row]) -> u64 {
     let h = mix(1, m.song.revision())
     for x in [m.zoom, m.left, m.marker, m.w, m.lanes_h()] { h = mix(h, x.to_bits()) }
-    for row in m.rows() { h = mix(mix(h, row.y.to_bits()), row.h.to_bits()) }
+    for row in rows { h = mix(mix(h, row.y.to_bits()), row.h.to_bits()) }
     h = mix(h, if m.hover.clip() is .Some(id) { id.to_u64() + 1 } else { 0 })
     h = mix(h, if is_dragging(m) { 1 } else { 0 })
     for id in m.picked { h = mix(h, id.to_u64()) }
@@ -43,24 +45,26 @@ priv fn lanes_stamp(m: Model) -> u64 {
 
 priv fn is_dragging(m: Model) -> bool { if m.drag is .Some(d) { d.moved } else { false } }
 
-priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
+priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     let w = m.timeline_w()
     let h = m.lanes_h()
     paint_grid(mut v, m, w, h)
     let p = m.song.project()
     let end = m.left + w / m.zoom
-    let rows = m.rows()
+    if rows.any({ r => r.folded_by.is_some() }) { paint_groups(mut v, m, rows) }
     let peaks: Vec<session.Peak> = []
     let names: Vec<(str, f64, f64, f64, bool, bool)> = []
     let fades: Vec<(f64, f64, f64, f64, bool)> = []
     for row in rows {
-        let t = p.tracks[row.ix]
-        let quiet = !p.audible(t)
-        let inks = ClipInks.of(track_colour(t.colour), quiet)
+        if !row_visible(row, h) { continue }
         let y = row.y
         // A clip leaves room for the line under its row.
         let tall = row.h - 1.0
         block(mut v, 0.0, y + tall, w, 1.0, rgb(ROW_RULE))
+        let t = p.tracks[row.ix]
+        if t.kind != session.TRACK { continue }
+        let quiet = !p.audible(t)
+        let inks = ClipInks.of(track_colour(t.colour), quiet)
         // Selected clips come last, over what they cover.
         for picked in [false, true] {
             for c in p.clips {
@@ -88,6 +92,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
         let from = std.f64.clamp(std.f64.floor(m.x_of(r.from)), 0.0, w)
         let to = std.f64.clamp(std.f64.floor(m.x_of(r.to)), 0.0, w)
         for row in rows {
+            if !row_visible(row, h) { continue }
             if r.tracks.view_of().any({ id => id == p.tracks[row.ix].id }) { block(mut v, from, row.y, to - from, row.h, rgb(ON).with_alpha(RANGE_ALPHA)) }
         }
     }
@@ -95,7 +100,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
     for (name, x, y, room, bold, quiet) in names {
         write(mut v, name, x, y, room, 13.0, if quiet { DARK } else { TEXT }, ui.Font.sized(10.5, if bold { ui.FACE_BOLD } else { 0 }))
     }
-    let bottom = m.row_y(p.tracks.len())
+    let bottom = bottom_y(m, rows)
     if p.tracks.len() > 0 && bottom < h {
         write(mut v, "Drop audio here to make a new track", 12.0, bottom + 19.0, w - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
@@ -109,6 +114,35 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                 )
             }
         })
+    }
+}
+
+// Give each hidden audio track a stripe in the group that folded it. One pass
+// over the clips covers all visible groups, including tracks inside subgroups.
+priv fn paint_groups(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let p = m.song.project()
+    let h = m.lanes_h()
+    let counts = Vec.filled(rows.len(), 0u64)
+    let stripes: Map<u32, (u64, u64, u32)> = Map.new()
+    for row in rows {
+        let .Some(group) = row.folded_by else { continue }
+        let t = p.tracks[row.ix]
+        if t.kind != session.TRACK || !row_visible(rows[group], h) { continue }
+        stripes.insert(t.id, (group, counts[group], t.colour))
+        counts[group] += 1
+    }
+    let w = m.timeline_w()
+    for c in p.clips {
+        let .Some((group, index, colour)) = stripes.get_cloned(c.track) else { continue }
+        let x = std.f64.floor(m.x_of(c.start))
+        let end = std.f64.floor(m.x_of(c.end(p.bpm)))
+        if end < 0.0 || x >= w { continue }
+        let count = counts[group].to_f64()
+        let step = std.f64.min(9.0, (FOLD_H - 5.0) / count)
+        let y = rows[group].y + std.f64.floor((FOLD_H - count * step) / 2.0 + index.to_f64() * step)
+        let from = std.f64.max(0.0, x)
+        let to = std.f64.min(w, std.f64.max(x + 1.0, end - 1.0))
+        block(mut v, from, y, to - from, std.f64.max(1.0, std.f64.floor(step) - 1.0), track_colour(colour))
     }
 }
 
