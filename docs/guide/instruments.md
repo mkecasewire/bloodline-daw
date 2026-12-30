@@ -39,6 +39,9 @@ silent until you choose an instrument again.
 - **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
   and **Stack** change which operators alter the pitch of others. **Additive**
   mixes the four directly. Try changing one operator’s ratio for a different tone.
+  It has 51 sounds. The last forty go by kind: keys, basses, bells and mallets, plucks, pads, leads, a drum and
+  two effects. A harder key makes them brighter as well as louder. Try **Barking reed keys**, **Snarling bass**,
+  **Island steel pan** and **Frosty pad**. The basses and leads play one note at a time: turn **One voice** off for chords.
 - **Wavetable** moves through a set of wave shapes. Try a preset, then change
   the position in a table or the mix between the two oscillators.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
