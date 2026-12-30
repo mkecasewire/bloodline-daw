@@ -1,0 +1,238 @@
+/// What the synths share: one voice that slides, copies of a note side by side, and what moves a note while it sounds.
+namespace synth
+
+/// The most copies of a note.
+priv const COPIES: u64 = 7
+
+/// A straight line through one tick.
+@derive(Copy)
+struct Line {
+    from: f32 = 0.0
+    step: f32 = 0.0
+}
+
+/// Continues from where the line ends after `steps`, to `to`. With `jump` it is there at once.
+fn Line.aim(mut l: Line, to: f32, steps: f32, jump: bool) {
+    if jump {
+        l = Line { from: to }
+        return
+    }
+    l.from += l.step * steps
+    l.step = (to - l.from) / steps
+}
+
+@inline
+fn Line.at(l: Line, i: u64) -> f32 { l.from + l.step * i.to_f32() }
+
+fn Line.is_silent(l: Line) -> bool { l.from == 0.0 && l.step == 0.0 }
+
+// A key that is down, and where it sounds.
+@derive(Copy)
+priv struct Down { pitch: u32 = 0, place: f64 = 0.0 }
+
+/// Which keys are down while one voice slides between them, and where the last note was.
+struct Lead {
+    last_place: Option<f64> = .None
+    /// The latest last.
+    keys: [Down; 16] = [Down {}; 16]
+    count: u64 = 0
+}
+
+/// A new note. Returns the semitones that it slides, which are none with one voice: there only connected notes do.
+fn Lead.start(mut l: Lead, n: Note, one_voice: bool, glide: f64) -> f64 {
+    l.keys[0] = Down { pitch: n.pitch, place: n.place }
+    l.count = 1
+    let slide: f64 = 0.0
+    if glide > 0.0 && !one_voice && l.last_place is .Some(last) { slide = last - n.place }
+    l.last_place = .Some(n.place)
+    slide
+}
+
+/// Moves the voice to a key that is pressed while another is down. Returns its slot and the semitones that it has to slide,
+/// or none if the key starts a note of its own.
+fn Lead.slide_to(mut l: Lead, mut notes: Notes, pitch: u32, place: f64) -> Option<(u64, f64)> {
+    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading }) else { return .None }
+    if notes.slots[slot].pitch == pitch { return .None }
+    l.forget(pitch)
+    if l.count == 16 { l.forget(l.keys[0].pitch) }
+    l.keys[l.count] = Down { pitch, place }
+    l.count += 1
+    .Some((slot, l.move_to(mut notes, slot)))
+}
+
+/// Moves it back when that key is let go. None if no other key is down.
+fn Lead.slide_back(mut l: Lead, mut notes: Notes, pitch: u32) -> Option<(u64, f64)> {
+    l.forget(pitch)
+    let .Some(slot) = notes.slots.find_index({ n => n.used && n.held && !n.fading && n.pitch == pitch }) else { return .None }
+    if l.count == 0 { return .None }
+    .Some((slot, l.move_to(mut notes, slot)))
+}
+
+fn Lead.forget(mut l: Lead, pitch: u32) {
+    let kept: u64 = 0
+    for i in 0..l.count {
+        if l.keys[i].pitch != pitch {
+            l.keys[kept] = l.keys[i]
+            kept += 1
+        }
+    }
+    l.count = kept
+}
+
+fn Lead.move_to(mut l: Lead, mut notes: Notes, slot: u64) -> f64 {
+    let key = l.keys[l.count - 1]
+    let by = notes.slots[slot].place - key.place
+    notes.slots[slot].pitch = key.pitch
+    notes.slots[slot].place = key.place
+    l.last_place = .Some(key.place)
+    by
+}
+
+/// The settings of one LFO. `shape` is the pulse width of the Synth and the depth of the modulation in FM.
+@derive(Copy)
+struct Lfo { rate: u32, sync: u32, pitch: u32, filter: u32, level: u32, shape: u32, pan: u32 }
+
+/// Where a synth keeps the settings of what moves its notes.
+@derive(Copy)
+struct Movers { lfos: [Lfo; 2], bend: u32 }
+
+priv const SYNTH_MOVERS: Movers = Movers {
+    lfos: [
+        Lfo {
+            rate: catalog.SYNTH_LFO_RATE, sync: catalog.SYNTH_LFO_SYNC, pitch: catalog.SYNTH_LFO_PITCH, filter: catalog.SYNTH_LFO_FILTER
+            level: catalog.SYNTH_LFO_LEVEL, shape: catalog.SYNTH_LFO_WIDTH, pan: catalog.SYNTH_LFO_PAN
+        }
+        Lfo {
+            rate: catalog.SYNTH_LFO_2_RATE, sync: catalog.SYNTH_LFO_2_SYNC, pitch: catalog.SYNTH_LFO_2_PITCH, filter: catalog.SYNTH_LFO_2_FILTER
+            level: catalog.SYNTH_LFO_2_LEVEL, shape: catalog.SYNTH_LFO_2_WIDTH, pan: catalog.SYNTH_LFO_2_PAN
+        }
+    ]
+    bend: catalog.SYNTH_PITCH_AMOUNT
+}
+
+priv const FM_MOVERS: Movers = Movers {
+    lfos: [
+        Lfo {
+            rate: catalog.FM_LFO_RATE, sync: catalog.FM_LFO_SYNC, pitch: catalog.FM_LFO_PITCH, filter: catalog.FM_LFO_FILTER
+            level: catalog.FM_LFO_LEVEL, shape: catalog.FM_LFO_TONE, pan: catalog.FM_LFO_PAN
+        }
+        Lfo {
+            rate: catalog.FM_LFO_2_RATE, sync: catalog.FM_LFO_2_SYNC, pitch: catalog.FM_LFO_2_PITCH, filter: catalog.FM_LFO_2_FILTER
+            level: catalog.FM_LFO_2_LEVEL, shape: catalog.FM_LFO_2_TONE, pan: catalog.FM_LFO_2_PAN
+        }
+    ]
+    bend: catalog.FM_PITCH_AMOUNT
+}
+
+/// The speeds of the pitch envelope, stepped once a tick.
+fn Movers.bend_rates(m: Movers, v: Values, ticks: f64) -> Rates {
+    Rates.new(v.target(m.bend + 1), v.target(m.bend + 2), v.target(m.bend + 4), ticks)
+}
+
+/// What moves one note.
+@derive(Copy)
+struct Motion {
+    /// Phases of the LFOs, 0 to 1.
+    lfo: [f64; 2] = [0.0; 2]
+    bend: Envelope = Envelope {}
+    /// Semitones left to slide, and how many per tick.
+    slide: f64 = 0.0
+    slide_step: f64 = 0.0
+}
+
+/// Where a note has been moved to at one tick.
+@derive(Copy)
+struct Sway {
+    /// Semitones, besides the slide.
+    pitch: f64 = 0.0
+    octaves: f64 = 0.0
+    /// A factor.
+    level: f64 = 1.0
+    shape: f64 = 0.0
+    /// From -1 to 1.
+    pan: f64 = 0.0
+}
+
+/// Slides by so many semitones more, all in as many ticks.
+fn Motion.slide_by(mut m: Motion, semitones: f64, ticks: f64) {
+    m.slide += semitones
+    m.slide_step = m.slide / std.num.max(1.0, ticks)
+}
+
+/// One tick of `steps` at `rate`.
+fn Motion.step(mut m: Motion, movers: Movers, bend: Rates, held: bool, v: Values, steps: f64, rate: f64) {
+    for k in 0..2 {
+        let sync = v.target(movers.lfos[k].sync)
+        let hz = if sync == 0.0 { v.now(movers.lfos[k].rate) } else { v.beat_rate * std.f64.exp2(4.0 - sync) }
+        m.lfo[k] += hz * steps / rate
+        if m.lfo[k] >= 1.0 { m.lfo[k] = std.f64.fract(m.lfo[k]) }
+    }
+    m.slide = if m.slide.abs() <= m.slide_step.abs() { 0.0 } else { m.slide - m.slide_step }
+    if !held { m.bend.release() }
+    let _ = m.bend.step(bend, v.now(movers.bend + 3))
+}
+
+fn Motion.sway(m: Motion, movers: Movers, v: Values) -> Sway {
+    let s = Sway { pitch: m.bend.level * v.now(movers.bend) }
+    for k in 0..2 {
+        let x = audio.fast_sin01(m.lfo[k].to_f32()).to_f64()
+        let to = movers.lfos[k]
+        s.pitch += x * v.now(to.pitch) / 100.0
+        s.octaves += x * v.now(to.filter)
+        s.level *= 1.0 + (x - 1.0) * v.now(to.level) / 2.0
+        s.shape += x * v.now(to.shape)
+        s.pan += x * v.now(to.pan)
+    }
+    s.pan = std.f64.clamp(s.pan, -1.0, 1.0)
+    s
+}
+
+/// Where copy `k` of `count` lies between the outer two, from -1 to 1.
+@inline
+fn copy_place(k: u64, count: u64) -> f64 { if count < 2 { 0.0 } else { 2.0 * k.to_f64() / (count - 1).to_f64() - 1.0 } }
+
+/// A pitch a few cents away, as a factor. Good to a thousandth of a cent up to 100.
+@inline
+fn near(cents: f64) -> f64 {
+    let x = cents * 0.0005776226504666211
+    1.0 + x * (1.0 + x / 2.0 * (1.0 + x / 3.0))
+}
+
+/// The gains of the two sides for a pan from -1 to 1: 1 in the middle, and as much power everywhere.
+@inline
+fn sides(pan: f64) -> [f32; 2] { [std.f64.sqrt(1.0 - pan).to_f32(), std.f64.sqrt(1.0 + pan).to_f32()] }
+
+/// The filter of one note on both sides: two in a row for the left, then for the right.
+@derive(Copy)
+struct Tone4 {
+    parts: [audio.CytomicSvf; 4] = [audio.CytomicSvf {}; 4]
+    mode: audio.SvfMode = .LowPass
+    steep: bool = false
+}
+
+/// `kind` is 0 low pass, 1 band pass, 2 high pass, 3 notch.
+fn Tone4.new(kind: f64, steep: f64) -> Tone4 {
+    Tone4 { mode: match kind.to_u32() { 0 => .LowPass, 1 => .BandPass, 2 => .HighPass, _ => .Notch }, steep: steep == 1.0 }
+}
+
+/// Two filters in a row share the resonance as in a Butterworth filter of fourth order.
+fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32) {
+    t.parts[0].set_params_at_sr(hz, if t.steep { q * 0.7654 } else { q }, rate)
+    if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+    for i in 0..2 {
+        let p = t.parts[i]
+        t.parts[i + 2] = audio.CytomicSvf { ic1eq: t.parts[i + 2].ic1eq, ic2eq: t.parts[i + 2].ic2eq, ..p }
+    }
+}
+
+/// Lets the right side go on from where the left one is, when they begin to differ.
+fn Tone4.split(mut t: Tone4) {
+    t.parts[2] = t.parts[0]
+    t.parts[3] = t.parts[1]
+}
+
+@inline
+fn Tone4.step(mut t: Tone4, side: u64, x: f32) -> f32 {
+    let y = t.parts[2 * side].step(t.mode, x)
+    if t.steep { t.parts[2 * side + 1].step(t.mode, soften(y)) } else { y }
+}
