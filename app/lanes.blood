@@ -12,6 +12,7 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
         v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m, rows) }
         v.end_memo(move memo)
     }
+    draw_ground(mut v, m)
     // Keep typing out of the memo so it need not rebuild the waveforms.
     if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
         let .Some(row) = m.song.project().tracks.find_index({ t => t.id == c.track }) else { return }
@@ -77,9 +78,10 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
                 if c.track != t.id || m.is_picked(c.id) != picked || c.start >= end || ends[i] <= m.left { continue }
                 let x0 = std.f64.floor(m.x_of(c.start))
                 let x1 = std.f64.max(x0 + 1.0, std.f64.floor(m.x_of(ends[i])))
+                let own = if c.colour is .Some(k) { ClipInks.of(track_colour(k), quiet) } else { inks }
                 let held = picked && is_dragging(m)
                 if held { paint_covered(mut v, m, c, y, tall, mut peaks) }
-                paint_clip(mut v, m, c, inks, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
+                paint_clip(mut v, m, c, own, y, tall, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
                 if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, tall + 2.0) }
                 let from = std.f64.max(x0, 0.0) + 5.0
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
@@ -142,6 +144,7 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
             }
         })
     }
+    name_clips(mut v, m, rows)
 }
 
 // Give each hidden audio track a stripe in the group that folded it. One pass
@@ -169,7 +172,7 @@ priv fn paint_groups(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
         let y = rows[group].y + std.f64.floor((FOLD_H - count * step) / 2.0 + index.to_f64() * step)
         let from = std.f64.max(0.0, x)
         let to = std.f64.min(w, std.f64.max(x + 1.0, end - 1.0))
-        block(mut v, from, y, to - from, std.f64.max(1.0, std.f64.floor(step) - 1.0), track_colour(colour))
+        block(mut v, from, y, to - from, std.f64.max(1.0, std.f64.floor(step) - 1.0), track_colour(c.colour ?? colour))
     }
 }
 
@@ -316,13 +319,13 @@ priv fn paint_covered(mut v: ui.View<Msg>, m: Model, over: session.Clip, y: f64,
     let .Some(d) = m.drag else { return }
     let .Some(t) = m.song.track(over.track) else { return }
     let bpm = m.bpm()
-    let inks = ClipInks.of(track_colour(t.colour), true)
     for c in d.clips {
         if c.track != over.track || (m.is_picked(c.id) && !d.copy) { continue }
         let from = std.f64.max(c.start, over.start)
         let to = std.f64.min(c.end(bpm), over.end(bpm))
         if to <= from { continue }
         let own = (std.f64.floor(m.x_of(c.start)), std.f64.floor(m.x_of(c.end(bpm))))
+        let inks = ClipInks.of(track_colour(c.colour ?? t.colour), true)
         paint_clip(mut v, m, c, inks, y, tall, own, (std.f64.floor(m.x_of(from)), std.f64.floor(m.x_of(to))), 1.0, mut peaks)
     }
 }

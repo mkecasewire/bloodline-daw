@@ -410,3 +410,98 @@ test "strength keeps to its ranges, and added notes have their own" {
     let c = make(.Chord, [(CHORD_STRENGTH, 50.0), (CHORD_STRENGTH + 1, 200.0)])
     assert c.process([Event { frame: 0, pitch: 60, velocity: 0.6, on: true }], Time {}, 64) && [x.velocity for x in c.events()] == [0.6, 0.3, 1.0]
 }
+
+// The starts of a chord of C, E and G that is held for four beats, as frames of a hundredth of a beat, with their keys.
+priv fn chord_steps(settings: [(u32, f64)], courses: [(u32, Vec<(f64, f64)>)], size: u64) -> Vec<(u64, u32)> {
+    let e = make(.Arpeggiator, settings)
+    assert e.follow(courses)
+    let got = play(mut e, [on(0, 60), on(0, 64), on(0, 67), off(96_000, 60), off(96_000, 64), off(96_000, 67)], 97_000, size, true, 0, 0)
+    assert well_formed(got)
+    [((x.frame + 120) / 240, x.pitch) for x in got if x.on]
+}
+
+test "a rate that moves within a chord counts from the next step on" {
+    // Sixteenths, eighths from beat 1.1 on, sixteenths again from beat 2.6 on.
+    let course: Vec<(f64, f64)> = [(0.0, 4.0), (1.1, 4.0), (1.1, 3.0), (2.6, 3.0), (2.6, 4.0)]
+    let want: Vec<(u64, u32)> = [
+        (0, 60), (25, 64), (50, 67), (75, 60), (100, 64), (125, 67), (150, 60), (200, 64), (250, 67), (300, 60), (325, 64), (350, 67), (375, 60)
+    ]
+    for size in [1u64, 128, 1000, 4096] { assert chord_steps([], [(ARP_STEP, course.clone())], size) == want }
+    // A jump right on a step counts for that step, and a line between two choices changes halfway.
+    assert chord_steps([], [(ARP_STEP, [(0.0, 2.0), (1.0, 2.0), (1.0, 1.0)])], 128) == [(0, 60), (100, 64), (200, 67)]
+    assert chord_steps([], [(ARP_STEP, [(0.0, 2.0), (4.0, 3.0)])], 128) == [(0, 60), (100, 64), (200, 67), (250, 60), (300, 64), (350, 67)]
+}
+
+test "a switch that moves within a note leaves it alone" {
+    // The scale drops other keys from beat 1 to 2.
+    let e = make(.Scale, [])
+    assert e.follow([(catalog.SCALE_DROP, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (2.0, 1.0), (2.0, 0.0)])])
+    let keys = [on(12_000, 61), on(30_000, 63), off(36_000, 61), off(37_000, 63), on(48_000, 66), off(50_000, 66)]
+    assert play(mut e, keys, 60_000, 128, true, 0, 0) == [on(12_000, 60), off(36_000, 60), on(48_000, 65), off(50_000, 65)]
+    // Hold keeps a chord only while it is on: this one ends with its key, the next at the first step after hold.
+    let h = make(.Arpeggiator, [(ARP_STEP, 2.0), (ARP_GATE, 1.0)])
+    assert h.follow([(ARP_HOLD, [(1.0, 0.0), (1.0, 1.0), (3.5, 1.0), (3.5, 0.0)])])
+    let got = play(mut h, [on(0, 60), off(12_000, 60), on(24_000, 64), off(30_000, 64)], 120_000, 128, true, 0, 0)
+    assert got == [on(0, 60), off(12_000, 60), on(24_000, 64), off(48_000, 64), on(48_000, 64), off(72_000, 64), on(72_000, 64), off(96_000, 64)]
+}
+
+test "settings that follow the song are the same in any blocks, and bad ones are refused" {
+    let input = keys(5, 60)
+    for kind in KINDS {
+        let table = kind.params()
+        let all: Vec<(u32, Vec<(f64, f64)>)> = [(i.to_u32(), [(0.0, table[i].min), (0.7, table[i].max), (0.7, table[i].default), (1.6, table[i].min)]) for i in 0..table.len() if table[i].max < 200.0]
+        let whole = make(kind, [])
+        assert whole.follow(all)
+        let want = play(mut whole, input, 40_960, 4096, true, 0, 20_480)
+        for size in [1u64, 128] {
+            let e = make(kind, [])
+            assert e.follow(all)
+            let got = play(mut e, input, 40_960, size, true, 0, 20_480)
+            assert got.len() == want.len()
+            // Beats add up with other rounding, which a value on a line shows.
+            for i in 0..got.len() { assert (got[i].velocity - want[i].velocity).abs() < 0.000001 && Event { velocity: 0.0, ..got[i] } == Event { velocity: 0.0, ..want[i] } }
+        }
+        let e = make(kind, [])
+        assert !e.follow([(table.len().to_u32(), [(0.0, 0.0)])]) && !e.follow([(0, [])]) && !e.follow([(0, [(1.0, 0.0), (0.0, 0.0)])]) && !e.follow([(0, [(0.0, std.f64.NAN)])])
+        // Without courses the settings count again.
+        assert e.follow(all) && e.follow([]) && e.set(0, table[0].max) && e.values[0] == table[0].max
+    }
+}
+
+priv fn keys_of(settings: [(u32, f64)]) -> Vec<u32> { [k for (_, k) in chord_steps(settings, [], 128)] }
+
+test "the pattern has an offset, repeats, begins again, swings, and climbs in a scale" {
+    let beats: (u32, f64) = (ARP_STEP, 2.0)
+    assert keys_of([beats, (ARP_OFFSET, 1.0)]) == [64, 67, 60, 64] && keys_of([beats, (ARP_OFFSET, -1.0)]) == [67, 60, 64, 67]
+    // Up and down is C E G E; two notes later it begins with G.
+    assert keys_of([beats, (ARP_ORDER, 2.0), (ARP_OFFSET, 2.0)]) == [67, 64, 60, 64]
+    assert chord_steps([(ARP_REPEATS, 2.0)], [], 128) == [(0, 60), (25, 64), (50, 67), (75, 60), (100, 64), (125, 67)]
+    // Once every two beats.
+    assert chord_steps([(ARP_REPEATS, 1.0), (ARP_RESTART, 2.0), (ARP_EVERY, 3.0)], [], 128) == [(0, 60), (25, 64), (50, 67), (200, 60), (225, 64), (250, 67)]
+    // Sixteenths and thirty-seconds in the swing of sixteenths; beats have none.
+    assert chord_steps([(ARP_GROOVE, 2.0)], [], 128)[0..5] == [(0, 60), (33, 64), (50, 67), (83, 60), (100, 64)]
+    assert chord_steps([(ARP_STEP, 5.0), (ARP_GROOVE, 2.0)], [], 128)[0..5] == [(0, 60), (17, 64), (33, 67), (42, 60), (50, 64)]
+    assert chord_steps([beats, (ARP_GROOVE, 2.0)], [], 128) == [(0, 60), (100, 64), (200, 67), (300, 60)]
+    // Two steps up in C major, then two more.
+    let climb: Vec<(u32, f64)> = [(ARP_OCTAVES, 3.0), (ARP_SIZE, 2.0), (ARP_FOLLOW, 1.0)]
+    assert keys_of(climb)[0..9] == [60, 64, 67, 64, 67, 71, 67, 71, 74]
+}
+
+test "a new key begins the pattern again if asked" {
+    for (restart, want) in [(0.0f64, [60u32, 64, 67, 60]), (1.0f64, [60u32, 64, 60, 64])] {
+        let e = make(.Arpeggiator, [(ARP_STEP, 2.0), (ARP_RESTART, restart)])
+        assert starts(play(mut e, [on(0, 60), on(0, 64), on(30_000, 67)], 96_000, 128, true, 0, 0)) == want
+    }
+}
+
+test "the strength of a pattern fades, once or again with the pattern" {
+    let fade: Vec<(u32, f64)> = [(ARP_STEP, 2.0), (ARP_FADE, 1.0), (ARP_FADE_BEATS, 2.0), (ARP_FADE_TO, 0.1), (ARP_RESTART, 2.0), (ARP_EVERY, 3.0)]
+    for (again, want) in [(0.0f64, [0.5f64, 0.3, 0.1, 0.1]), (1.0f64, [0.5f64, 0.3, 0.5, 0.3])] {
+        let e = make(.Arpeggiator, fade)
+        assert e.set(ARP_FADE_AGAIN, again)
+        let got = [x.velocity for x in play(mut e, [on(0, 60)], 96_000, 128, true, 0, 0) if x.on]
+        assert got.len() == 4 && [(v * 1000.0).round() for v in got] == [(v * 1000.0).round() for v in want]
+    }
+    let e = make(.Arpeggiator, [(ARP_STEP, 2.0), (ARP_FADE, 1.0), (ARP_FADE_BEATS, 2.0)])
+    assert starts(play(mut e, [on(0, 60)], 96_000, 128, true, 0, 0)).len() == 2
+}

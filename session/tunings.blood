@@ -1,0 +1,31 @@
+/// The tuning of the song.
+namespace session
+
+/// The place of a key that the tuning leaves out.
+pub const SILENT_KEY: f64 = -1.0
+
+/// Where the 128 keys sound. Every instrument with pitch follows it.
+@derive(Eq, std.Json)
+pub struct Tuning {
+    pub name: str
+    /// The note its scale begins on, 0 for C.
+    pub root: u32 = 0
+    /// The pitch of each key in semitones, from 0 to 128 with 440 Hz at 69, or `SILENT_KEY`.
+    pub keys: Vec<f64>
+}
+
+fn Tuning.is_valid(t: Tuning) -> bool {
+    valid_name(t.name) && t.root < 12 && t.keys.len() == 128 && t.keys.view_of().all({ x => x == SILENT_KEY || within(x, 0.0, 128.0) })
+}
+
+/// Tunes the song; `.None` is equal temperament. False, changing nothing, for a table that does not fit.
+pub fn Session.set_tuning(mut s: Session, move tuning: Option<Tuning>) -> bool {
+    if tuning is .Some(t) { if !t.is_valid() { return false } }
+    if s.p.tuning == tuning { return true }
+    let before = s.p.clone()
+    s.p.tuning = tuning
+    finish(mut s, move before)
+}
+
+/// Whether the tuning leaves this key out, so that it is silent.
+pub fn Project.key_is_silent(p: Project, key: u32) -> bool { p.tuning is .Some(t) && key < 128 && t.keys[key.to_u64()] < 0.0 }

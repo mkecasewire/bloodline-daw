@@ -85,7 +85,7 @@ async function play(page) {
 async function record(page) {
   await press(page, 'Add audio track')
   await press(page, 'Record')
-  await page.getByRole('button', { name: 'R', exact: true }).first().click({ force: true })
+  await page.getByRole('button', { name: /^Arm .* for recording$/ }).first().click({ force: true })
   await expect.poll(() => page.evaluate(() => seen.mics.length)).toBe(1)
   await page.waitForTimeout(300)
   await press(page, 'Start recording')
