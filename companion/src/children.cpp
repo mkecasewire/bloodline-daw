@@ -85,18 +85,18 @@ static std::vector<std::string> split (const std::string& line, char at) {
 	return parts;
 }
 
-/** One line for each plugin: id, name, vendor, version, instrument. */
+/** One line for each plugin: id, name, vendor, version, instrument, kinds. */
 static std::vector<Found> read_plugins (const std::string& text, const std::string& path) {
 	std::vector<Found> plugins;
 	for (auto& line : split (text, '\n')) {
 		auto part = split (line, '\t');
-		if (part.size () == 5) plugins.push_back ({part[0], part[1], part[2], part[3], part[4] == "1", path});
+		if (part.size () == 5 || part.size () == 6) plugins.push_back ({part[0], part[1], part[2], part[3], part[4] == "1", path, part.size () == 6 ? part[5] : ""});
 	}
 	return plugins;
 }
 static std::string write_plugins (const std::vector<Found>& plugins) {
 	std::string text;
-	for (auto& p : plugins) text += p.id + "\t" + p.name + "\t" + p.vendor + "\t" + p.version + "\t" + (p.instrument ? "1" : "0") + "\n";
+	for (auto& p : plugins) text += p.id + "\t" + p.name + "\t" + p.vendor + "\t" + p.version + "\t" + (p.instrument ? "1" : "0") + "\t" + p.kind + "\n";
 	return text;
 }
 
@@ -124,7 +124,7 @@ static std::string look_inside (const std::string& path, std::vector<Found>& plu
 }
 
 void Scanner::start (const std::string& folder, std::function<void ()> on_done) {
-	cache = folder + "/plugins.txt";
+	cache = folder + "/plugins-kinds.txt";
 	done = std::move (on_done);
 	load ();
 	scan (false);
@@ -194,7 +194,7 @@ std::string Scanner::list () {
 			failed += (failed.empty () ? "" : ",") + ("{\"file\":" + quoted (last_name (file.path))) + ",\"why\":" + quoted (file.why) + "}";
 		for (auto& p : file.plugins)
 			plugins += (plugins.empty () ? "" : ",") + ("{\"id\":" + quoted (p.id)) + ",\"name\":" + quoted (p.name) + ",\"vendor\":" + quoted (p.vendor) +
-				",\"version\":" + quoted (p.version) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
+				",\"version\":" + quoted (p.version) + ",\"kind\":" + quoted (p.kind) + ",\"instrument\":" + (p.instrument ? "true}" : "false}");
 	}
 	return std::string (",\"scanning\":") + (scanning ? "true" : "false") + ",\"plugins\":[" + plugins + "],\"failed\":[" + failed + "]}";
 }

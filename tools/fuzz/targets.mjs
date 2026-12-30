@@ -501,6 +501,8 @@ const CALLS = {
     app_sync_config: ['h', 'out8'],
     app_follow_tempo: ['h', 'bpm'],
     app_transport_state: ['h', 'out64'],
+    app_plugin_tags: ['h', 'out8'],
+    app_use_plugin_tags: ['h', 'json'],
     app_plugin_names: ['h', 'json'],
     app_midi_outputs: ['h', 'channel', 'json'],
     app_hardware: ['h', 'out8'],

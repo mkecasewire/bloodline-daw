@@ -36,7 +36,7 @@ private:
 	void finish ();
 };
 
-struct Found { std::string id, name, vendor, version; bool instrument; std::string path; };
+struct Found { std::string id, name, vendor, version; bool instrument; std::string path, kind; };
 
 /** Every plugin file on this computer is opened once in a process of its own; the result is kept until the file changes. */
 class Scanner {

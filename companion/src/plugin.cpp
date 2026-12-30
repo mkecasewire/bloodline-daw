@@ -775,9 +775,13 @@ static int run_scan (Pipe& pipe, const std::string& path) {
 	for (auto& c : factory.classInfos ()) {
 		if (c.category () != kVstAudioEffectClass) continue;
 		bool instrument = false;
-		for (auto& kind : c.subCategories ()) if (kind == "Instrument") instrument = true;
+		std::string kinds;
+		for (auto& kind : c.subCategories ()) {
+			if (kind == "Instrument") instrument = true;
+			else if (kind != "Fx") kinds += (kinds.empty () ? "" : ", ") + clean (kind);
+		}
 		auto vendor = c.vendor ().empty () ? factory.info ().vendor () : c.vendor ();
-		text += c.ID ().toString () + "\t" + clean (c.name ()) + "\t" + clean (vendor) + "\t" + clean (c.version ()) + "\t" + (instrument ? "1" : "0") + "\n";
+		text += c.ID ().toString () + "\t" + clean (c.name ()) + "\t" + clean (vendor) + "\t" + clean (c.version ()) + "\t" + (instrument ? "1" : "0") + "\t" + kinds + "\n";
 	}
 	pipe.send (text);
 	return 0;

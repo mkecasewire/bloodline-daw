@@ -115,7 +115,7 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 1 hello <key or ->            {"re":1,"version":1,"notes":true,"settings":true,"files":true,"sets":true,"folders":true,"wheels":true,"hands":true,"sides":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
-4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
+4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument","kind"}],"failed":[{"file","why"}]}
 5 scan                        {"re":5}                       looks for new and changed files, and tries failed ones again
 6 open <id> <sample rate>     {"re":6,"plugin":1,"name","vendor","version","latency":0,"side":true,"parameters":519,"window":true}
 7 show 1 / hide 1             {"re":7}                       the plugin's own window

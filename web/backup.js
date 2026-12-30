@@ -1,5 +1,6 @@
 // All songs in one file, and back. The file is a tar archive, so that it can be written from front to back and read without
 // this app: each song is in it as an ordinary .bloodline file. See "Backups" in docs/architecture.md.
+import { pluginTags } from './plugin-tags.js'
 import { archive, deleteOldPacks, packFolder, PROJECT_ENTRY, unpackProject, writeArchive } from './bundle.js'
 
 export const BACKUP_FILE = /\.bloodbackup$/i
@@ -23,10 +24,13 @@ const PERSONAL = { theme: 'string', size: 'number', carryLanes: 'boolean', notes
 
 /** The settings that go into a backup, or that are taken from one. */
 export function personal(settings) {
-  return Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
+  const kept = Object.fromEntries(Object.entries(PERSONAL).flatMap(([name, type]) => {
     const value = settings?.[name]
     return typeof value === type && (type !== 'number' || Number.isFinite(value)) && String(value).length < 100 ? [[name, value]] : []
   }))
+  const tags = pluginTags(settings?.pluginTags)
+  if (tags) kept.pluginTags = tags
+  return kept
 }
 
 function header(name, size, time) {
