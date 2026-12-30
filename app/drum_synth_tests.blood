@@ -49,7 +49,7 @@ test "drum steps go to a selected drum synth with room, and it is split from the
     grid[0] = 0.8
     grid[17] = 0.5
     let count = r.m.song.project().tracks.len()
-    assert add_steps(mut r.m, 16, 1, 4, 0.0, grid)
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, grid)
     assert r.m.song.project().tracks.len() == count && r.m.song.project().clips.view_of().any({ c => c.track == t && c.start == 32.0 })
     r.redraw()
     r.click_on(0, "A menu")
