@@ -54,6 +54,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.EQUALISER => 6
         catalog.LIMITER => 6
         catalog.STEP_FX => 5
+        catalog.VOLUME_SHAPE => 5
         catalog.BITCRUSHER => 6
         catalog.DYNAMIC_EQ => 2
         _ => 1

@@ -76,15 +76,17 @@ pub const WORN: u32 = 29
 pub const STEP_FX: u32 = 30
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = 37
+/// Draws the volume over every beat.
+pub const VOLUME_SHAPE: u32 = 47
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 37] = [
+pub const EFFECTS: [u32; 38] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
     AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, SPACE,
     PITCHER, SHIFTER, RESONATORS, TREMOLO, WORN, STEP_FX, WARMTH, DRUM_BUS,
     GRAINS, DISTORTION, ROTARY, SPECTRAL,
-    VOWEL, CLIPPER,
+    VOWEL, CLIPPER, VOLUME_SHAPE,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -178,6 +180,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         GRAINS => .Some("Grain cloud")
         DISTORTION => .Some("Distortion")
         VOWEL => .Some("Vowels")
+        VOLUME_SHAPE => .Some("Volume shape")
         CLIPPER => .Some("Clipper")
         WORN => .Some("Worn tape and vinyl")
         STEP_FX => .Some("Step effect")
@@ -246,6 +249,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         GRAINS => grains_param(index)
         DISTORTION => distortion_param(index)
         VOWEL => vowel_param(index)
+        VOLUME_SHAPE => volume_shape_param(index)
         CLIPPER => clipper_param(index)
         WORN => worn_param(index)
         STEP_FX => step_param(index)

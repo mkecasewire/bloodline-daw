@@ -242,6 +242,7 @@ In a narrow window some of the numbers are left out.
 | **Grain cloud** | Dissolve a voice, a guitar or anything else into short pieces of its last four seconds. |
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
+| **Volume shape** | Pump, chop or swell in time with the song along a curve, without a second track. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 
@@ -261,6 +262,17 @@ noisy drum speaks clearly, a soft sine hardly at all. A little **Drive** helps a
 
 **Voice** chooses a low, middle, high or child's voice. **Head size** changes it further, and **Sharpness** makes the vowel
 clearer and more electric. If it is too much, turn down **Mix**.
+
+## Draw the volume of every beat
+
+**Volume shape** turns the sound down and up along a **Curve**, again and again in time with the song. **Every** sets how long the
+curve is, and **Amount** how deep it goes. If you hear clicks, turn up **Smooth**.
+
+- **Part** moves only the lows or only the highs, with the border at **Split at**. With **Lows** and **Short dip** the bass makes room
+  for the kick and the rest stays.
+- **Started by** **Hits** begins the curve when the track itself is louder than **Hit level**, not with the beat. It then runs once.
+- Choose **Own points** as the curve to change it. It begins with the points of the curve before it. **Points** says how many there
+  are; each has a place in the curve and a level.
 
 ## Distort a part of the sound
 

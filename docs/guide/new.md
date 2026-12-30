@@ -21,6 +21,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [VST3 plugins](plugins.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
+- **Pump without a second track.** The new effect **Volume shape** draws the volume over every beat: choose one of twelve curves or set
+  your own points, for all of the sound or only its lows or highs. Find it under **Movement** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
   loudness of the track. Find it under **Colour** in **Effects**. Read more in [Mixing](mixing.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the

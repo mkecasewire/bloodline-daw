@@ -1,0 +1,135 @@
+/// Settings, curves and sounds of Volume shape, which draws the level in time with the song.
+namespace catalog
+
+/// The length of the curve, a place in `VSHAPE_BEATS`.
+pub const VSHAPE_EVERY: u32 = 0
+/// Which curve: a place in `VSHAPE_CURVES`, or `VSHAPE_OWN`.
+pub const VSHAPE_CURVE: u32 = 1
+/// How far the curve turns the sound down.
+pub const VSHAPE_AMOUNT: u32 = 2
+/// The least time the level takes from silence to full, against clicks.
+pub const VSHAPE_SMOOTH: u32 = 3
+/// Which part of the sound moves: all, only below `VSHAPE_SPLIT`, or only above it.
+pub const VSHAPE_PART: u32 = 4
+/// The border between the lows and the highs.
+pub const VSHAPE_SPLIT: u32 = 5
+/// What starts the curve: the song, or a hit in the sound itself.
+pub const VSHAPE_START: u32 = 6
+/// How loud a hit must be to start the curve.
+pub const VSHAPE_HIT: u32 = 7
+/// How many own points there are.
+pub const VSHAPE_COUNT: u32 = 8
+/// The place and the level of the first own point. The others follow in pairs.
+pub const VSHAPE_POINTS: u32 = 9
+/// The most points of a curve.
+pub const VSHAPE_MOST: u64 = 8
+/// Number of parameters.
+pub const VSHAPE_PARAMS: u32 = 25
+/// The curve that goes through the own points.
+pub const VSHAPE_OWN: u32 = 12
+
+/// The lengths of the curve in beats, by number.
+pub const VSHAPE_BEATS: [f64; 5] = [0.25, 0.5, 1.0, 2.0, 4.0]
+/// The lengths in words.
+pub const VSHAPE_LENGTHS: [str; 5] = ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"]
+/// The parts of the sound by number.
+pub const VSHAPE_PARTS: [str; 3] = ["All", "Lows", "Highs"]
+/// What starts the curve, by number.
+pub const VSHAPE_STARTS: [str; 2] = ["Song", "Hits"]
+
+/// A curve as pairs of a place and a level, both in percent.
+pub struct VolumeCurve {
+    pub name: str
+    pub count: u64
+    pub points: [f64; 16]
+}
+
+/// The built-in curves by number.
+pub const VSHAPE_CURVES: [VolumeCurve; 12] = [
+    VolumeCurve { name: "Pump", count: 7, points: [0.0, 0.0, 10.0, 8.0, 20.0, 30.0, 32.0, 65.0, 45.0, 88.0, 60.0, 98.0, 70.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Slow pump", count: 6, points: [0.0, 0.0, 25.0, 12.0, 50.0, 40.0, 75.0, 75.0, 90.0, 95.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Short dip", count: 3, points: [0.0, 0.0, 8.0, 0.0, 25.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Chop", count: 4, points: [0.0, 100.0, 50.0, 100.0, 50.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0] }
+    VolumeCurve { name: "Offbeat", count: 4, points: [0.0, 0.0, 50.0, 0.0, 50.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Rise", count: 2, points: [0.0, 0.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Fall", count: 2, points: [0.0, 100.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0] }
+    VolumeCurve { name: "Swell", count: 3, points: [0.0, 0.0, 50.0, 100.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0] }
+    VolumeCurve { name: "Dip", count: 3, points: [0.0, 100.0, 50.0, 0.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0] }
+    VolumeCurve { name: "Two hits", count: 8, points: [0.0, 100.0, 20.0, 100.0, 35.0, 0.0, 50.0, 0.0, 50.0, 70.0, 65.0, 70.0, 85.0, 0.0, 100.0, 0.0] }
+    VolumeCurve { name: "Three hits", count: 8, points: [0.0, 100.0, 33.0, 0.0, 33.0, 100.0, 66.0, 0.0, 66.0, 100.0, 99.0, 0.0, 100.0, 0.0, 100.0, 0.0] }
+    VolumeCurve { name: "Stairs", count: 8, points: [0.0, 100.0, 25.0, 100.0, 25.0, 70.0, 50.0, 70.0, 50.0, 40.0, 75.0, 40.0, 75.0, 10.0, 100.0, 10.0] }
+]
+
+priv const VSHAPE_PLACES: [str; 8] = ["Place 1", "Place 2", "Place 3", "Place 4", "Place 5", "Place 6", "Place 7", "Place 8"]
+priv const VSHAPE_LEVELS: [str; 8] = ["Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7", "Level 8"]
+
+/// One setting of Volume shape in saved order. The own points begin as those of the first curve.
+pub fn volume_shape_param(index: u32) -> Option<Param> {
+    match index {
+        VSHAPE_EVERY => .Some(choice("Every", 4.0, 2.0))
+        VSHAPE_CURVE => .Some(choice("Curve", VSHAPE_OWN.to_f64(), 0.0))
+        VSHAPE_AMOUNT => .Some(knob("Amount", "%", 0.0, 100.0, 100.0))
+        VSHAPE_SMOOTH => .Some(knob("Smooth", "ms", 1.0, 100.0, 4.0))
+        VSHAPE_PART => .Some(choice("Part", 2.0, 0.0))
+        VSHAPE_SPLIT => .Some(knob("Split at", "Hz", 40.0, 8000.0, 160.0))
+        VSHAPE_START => .Some(choice("Started by", 1.0, 0.0))
+        VSHAPE_HIT => .Some(knob("Hit level", "dB", -60.0, 0.0, -20.0))
+        VSHAPE_COUNT => .Some(Param { name: "Points", unit: "", min: 2.0, max: 8.0, default: 7.0, whole: true })
+        _ => {
+            if index >= VSHAPE_PARAMS { return .None }
+            let i = (index - VSHAPE_POINTS).to_u64()
+            .Some(knob(if i % 2 == 0 { VSHAPE_PLACES[i / 2] } else { VSHAPE_LEVELS[i / 2] }, "%", 0.0, 100.0, VSHAPE_CURVES[0].points[i]))
+        }
+    }
+}
+
+/// The names of a choice of Volume shape, empty for any other setting.
+pub fn volume_shape_choices(index: u32) -> Vec<str> {
+    match index {
+        VSHAPE_EVERY => [x.clone() for x in VSHAPE_LENGTHS]
+        VSHAPE_CURVE => {
+            let names = [x.name.clone() for x in VSHAPE_CURVES]
+            names.push("Own points")
+            names
+        }
+        VSHAPE_PART => [x.clone() for x in VSHAPE_PARTS]
+        VSHAPE_START => [x.clone() for x in VSHAPE_STARTS]
+        _ => []
+    }
+}
+
+/// The level, from 0 to 1, at a place of the curve, from 0 to 1. Lines join the points; the curve is level before the
+/// first and after the last. A point that lies before the one in front of it counts as being at the same place.
+pub fn volume_shape_level(points: [f64], count: u64, place: f64) -> f64 {
+    let n = std.num.min(count, points.len() / 2)
+    if n == 0 { return 1.0 }
+    let at = place * 100.0
+    let from = points[0]
+    let level = points[1]
+    if at < from { return level / 100.0 }
+    for i in 1..n {
+        let to = std.f64.max(from, points[2 * i])
+        let next = points[2 * i + 1]
+        if at < to { return (level + (next - level) * (at - from) / (to - from)) / 100.0 }
+        from = to
+        level = next
+    }
+    level / 100.0
+}
+
+/// A name and the settings before the own points, in saved order.
+pub struct VolumeShapeSound {
+    pub name: str
+    pub values: [f64; 8]
+}
+
+/// Six ways to use it.
+pub const VSHAPE_SOUNDS: [VolumeShapeSound; 6] = [
+    //                                       every, curve, amount, smooth, part, split, start, hit
+    VolumeShapeSound { name: "Pads pump with the beat", values: [2.0, 0.0, 90.0, 4.0, 0.0, 160.0, 0.0, -20.0] }
+    VolumeShapeSound { name: "Bass makes room for the kick", values: [2.0, 2.0, 100.0, 4.0, 1.0, 160.0, 0.0, -20.0] }
+    VolumeShapeSound { name: "Chopped highs", values: [1.0, 3.0, 85.0, 3.0, 2.0, 1500.0, 0.0, -20.0] }
+    VolumeShapeSound { name: "Offbeat chords", values: [2.0, 4.0, 100.0, 5.0, 0.0, 160.0, 0.0, -20.0] }
+    VolumeShapeSound { name: "Swell over a bar", values: [4.0, 5.0, 100.0, 10.0, 0.0, 160.0, 0.0, -20.0] }
+    VolumeShapeSound { name: "Each hit dies away", values: [1.0, 6.0, 100.0, 2.0, 0.0, 160.0, 1.0, -20.0] }
+]
