@@ -1,0 +1,100 @@
+# Coming from Ableton Live
+
+[First song and guide index](README.md) · [From Ableton Live](ableton.md) · [Keyboard and mouse shortcuts](shortcuts.md)
+
+This page maps the words and keys you know from Ableton Live to Bloodline, summarises what an
+import brings across, and notes what works differently.
+
+## Words
+
+| In Ableton Live | In Bloodline |
+| --- | --- |
+| Session View | [Clip launcher](launcher.md) (**G**) |
+| Arrangement View | [Arrangement](arrangement.md) |
+| Scene | Row in the clip launcher |
+| Clip slot | Cell in the clip launcher |
+| Main (or Master) | **Main** |
+| Return track | Return |
+| Group track | Group |
+| Warping | **Follow tempo** on an audio clip |
+| Locators | Named parts above the ruler |
+| MIDI clip | Note clip |
+| Piano roll | Note editor |
+| Drum Rack | Drum machine (16 pads per kit) |
+| Simpler / Sampler | Sampler |
+| Operator | FM synth (or Synth for one wave) |
+| Audio Effect Rack | Effects chain with macros (or a group for parallel chains) |
+| MIDI Effect | Effects on notes, before the instrument |
+| Clip gain envelope | **Level line** on an audio clip |
+| Follow Actions | **What follows…** on a cell or row |
+| Capture MIDI | **Keep what I just played** (**Shift+R**) |
+| Consolidate | **Edit › Join** (**Ctrl+J**) |
+| Freeze / Flatten | **Freeze and flatten › Freeze** / **Flatten to audio** |
+| Collect All and Save | **Save a copy** (`.bloodline` includes used audio) |
+
+## Keys
+
+On a Mac, use **Command** for Ctrl and **Option** for Alt. You can change any shortcut in
+**Preferences › Keyboard**.
+
+| Action | Live → Bloodline |
+| --- | --- |
+| Play or stop | Space → Space |
+| Continue from stop | Shift+Space → Shift+Space |
+| Go to start | Stop or 1 → Home |
+| Loop selection or toggle loop | Ctrl+L → Ctrl+L |
+| Record | F9 → R |
+| Capture MIDI | Ctrl+Shift+C → Shift+R |
+| Session / Arrangement | Tab → G (clip launcher) |
+| Mixer view | M (some versions) → M |
+| Split clip | Ctrl+E → Ctrl+E |
+| Consolidate / Join | Ctrl+J → Ctrl+J |
+| Duplicate | Ctrl+D → Ctrl+D |
+| Cut / Copy / Paste | Ctrl+X / Ctrl+C / Ctrl+V → same |
+| Undo / Redo | Ctrl+Z / Ctrl+Y → Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
+| Delete | Delete / Backspace → same |
+| Rename clip or track | Ctrl+R → F2 |
+| New audio track | Ctrl+T → Alt+T |
+| New MIDI / instrument track | Ctrl+Shift+T → Alt+Shift+T |
+| Automation lane focus | A → A (track lane) or L (clip level line) |
+| Find command, track, clip or file | Ctrl+F → Ctrl+K |
+| Draw mode in note editor | B → D (Select is V) |
+| Zoom to fit song | W or H → W |
+| Zoom to selection | Z → Z (back: Shift+Z) |
+| Zoom in / out | + / - → + / - |
+| Save project | Ctrl+S → Ctrl+S (downloads `.bloodline`) |
+| Open project | Ctrl+O → Ctrl+O |
+| Preferences | Ctrl+, → Gear button, or Ctrl+K then Preferences |
+
+## What an import keeps and skips
+
+To open a `.als` file, choose **Import › Import from Ableton…** in the project menu or drop the
+whole project folder on the page. See [From Ableton Live](ableton.md) for the full table and
+every detail.
+
+- **Keeps:** tracks, groups, returns, colours, volume, pan, mute, solo, sends (including pre-fader and return-to-return), track delay (up to 200 ms), locators as named parts, tempo and time signature changes, warped and unwarped clips, note clips with pitch bend, modulation, pressure and sustain, Session View rows and follow actions, racks with macros (up to 4 deep), Drum Racks, Simpler/Sampler (including multisample zones), common MIDI and audio effects, Operator/Analog/Wavetable approximations, automation (volume, pan, sends, devices, VST3 plugins, and matching VST2 plugins), clip gain/pitch envelopes, and sidechains.
+- **Skips or changes:** Live devices with no counterpart here, VST2 plugins without a matching VST3 version, macOS or Linux plugins, groove randomisation and audio-clip grooves, non-4/4 denominator time signatures (like 7/8), curves in automation (turned into straight lines close to the curve), per-clip warp modes (all audio uses one stretch mode closest to **Complex**), warped clips moving faster or slower than 4x their recording, follow actions that jump to a chosen clip, and muted notes or clips.
+
+After importing, **Import › What the import changed…** keeps the full report of what came in,
+what changed and what was left out.
+
+## What works differently
+
+- **Your songs live in the browser.** They are saved as you edit, and **Songs…** in the project menu lists them. Choose **Save a
+  copy** to download one as a `.bloodline` file with its audio, or [back up all of them](storage.md) in one file.
+- **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
+  more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
+  which menu holds a command.
+- **Audio stretching.** There is one stretch mode (closest to Live's **Complex**). There are no
+  per-clip warp modes (**Beats**, **Tones**, **Texture**) and no manual warp markers. Clips that
+  follow the tempo are cut at tempo jumps and cannot play through tempo slides. Launcher loops do
+  follow slides.
+- **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
+  the audio clip (up to 32 points).
+- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or
+  macOS/Linux plugin support. Plugins can listen to one sidechain track only, and do not hear it
+  while you play live or launch cells.
+- **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
+  (each moving up to 16 settings), 200,000 notes, and 100 undo steps.
+- **Exporting the launcher.** **Export…** renders the arrangement without the clip launcher. Use
+  **Capture** in the launcher to write a live performance onto the arrangement first.

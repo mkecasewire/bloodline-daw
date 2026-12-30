@@ -78,11 +78,12 @@ test "typing what a menu entry says finds its command" {
 
 test "a command does the same from the search as by its shortcut" {
     let checked: u64 = 0
-    for ix in 0..commands(Rig.new().m).len() {
-        let rigs = [shortcut_rig(), shortcut_rig()]
-        let all = commands(rigs[0].m)
+    let all = commands(shortcut_rig().m)
+    for ix in 0..all.len() {
         // Ctrl+K opens the search itself, and the keys of a lane need one: see line_keys_tests.blood.
         if all[ix].keys.is_empty() || all[ix].keys == "Ctrl+K" || all[ix].reach is .Line { continue }
+        // Made only here, because they take nearly all of the time and most commands have no keys.
+        let rigs = [shortcut_rig(), shortcut_rig()]
         if all[ix].keys == "Enter" { for i in 0..2 {
             rigs[i].m.marker = 40.0
             rigs[i].m.new_notes(rigs[i].m.song.project().tracks[0].id)
@@ -167,7 +168,7 @@ test "the keys of the search choose, run and close, and none of them reach the s
     assert second == "Grid: ${grid_name(r.m.grid)}" && clips(r) == START
     // The end of a long list scrolls into view.
     r.find("")
-    for _ in 0..30 { r.key(0, 63277.0) }
+    for _ in 0..40 { r.key(0, 63277.0) }
     assert r.m.find.at == r.m.find.found.len() - 1 && r.controls(found(r)[r.m.find.at]).len() >= 1
     r.key(0, 27.0)
     assert r.m.menu is .None

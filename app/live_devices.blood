@@ -118,7 +118,7 @@ priv fn keep_macros(mut out: LiveDevices, macros: [ableton.RackMacro]) {
         if mine.any({ x => x.bent }) { bent.push("“${m.name}”") }
         out.macros.push(LiveMacro {
             name: m.name.clone(), value: m.value, moves: [x.to for x in mine]
-            points: if m.moves.len() > 1 { [session.Point { beat: p.time, value: p.value } for p in m.moves] } else { [] }
+            points: if m.moves.len() > 1 { bent_points(m.moves) } else { [] }
         })
     }
     if !bent.is_empty() { out.changed.push("Macros moving their settings a little differently between their ends: ${std.text.join(bent, ", ")}.") }
@@ -1506,11 +1506,32 @@ fn Draft.follow(mut x: Draft, d: ableton.Device, index: u64, names: str, f: f64 
     x.lanes.push(LiveLane { effect: .None, param: index.to_u32(), points: converted(p.moves, ours, f) })
 }
 
-// Points in our units. A line that our units bend is cut into eight; a switch jumps, as it does in Live.
+/// The points of a curve of Live's, with one line in place of the pieces of each bend.
+pub fn bent_points(xs: [ableton.Point]) -> Vec<session.Point> {
+    let made: Vec<session.Point> = []
+    let i: u64 = 0
+    while i < xs.len {
+        let a = xs[i]
+        let whole = a.bend != 0.0 && i + a.pieces.to_u64() + 1 < xs.len
+        made.push(session.Point { beat: a.time, value: a.value, bend: if whole { a.bend } else { 0.0 } })
+        i += if whole { a.pieces.to_u64() + 1 } else { 1 }
+    }
+    made
+}
+
+// Points in our units. A line that our units bend is cut into eight, and a bend of Live's comes in pieces then; a switch jumps,
+// as it does in Live.
 priv fn converted(moves: [ableton.Point], p: catalog.Param, f: f64 -> f64) -> Vec<session.Point> {
     let made: Vec<session.Point> = []
     let last = moves[0]
-    for m in moves {
+    let i: u64 = 0
+    while i < moves.len {
+        let m = moves[i]
+        let bent = m.bend != 0.0 && !p.whole && i + m.pieces.to_u64() + 1 < moves.len && {
+            let end = moves[i + m.pieces.to_u64() + 1]
+            let (from, half, to) = (our_value(p, f(m.value)), our_value(p, f((m.value + end.value) / 2.0)), our_value(p, f(end.value)))
+            (half - (from + to) / 2.0).abs() <= (p.max - p.min) * 0.002
+        }
         let from = our_value(p, f(last.value))
         let to = our_value(p, f(m.value))
         if m.time > last.time && from != to {
@@ -1525,6 +1546,13 @@ priv fn converted(moves: [ableton.Point], p: catalog.Param, f: f64 -> f64) -> Ve
         if made.len() + 2 >= session.MAX_POINTS { break }
         put_point(mut made, m.time, to)
         last = m
+        if bent {
+            made[made.len() - 1].bend = m.bend
+            // The next step starts from here again, over a line that needs nothing more.
+            i += m.pieces.to_u64()
+            last = ableton.Point { time: moves[i + 1].time, value: moves[i + 1].value }
+        }
+        i += 1
     }
     made
 }

@@ -1,0 +1,128 @@
+/// Lines between two points of automation that bend.
+///
+/// A bend is a piece of an exponential curve, so every part of one is one too: cutting a line leaves its course as it was.
+/// The engine knows no bends. A plan has straight pieces in their place; see `heard_lanes`.
+namespace session
+
+// How often a line with a bend of 1 grows by e on its way. A reader in `ableton/automation.blood` has the same number.
+priv const BEND_RATE: f64 = 12.0
+// About how far a bend may be from its straight pieces, as a part of its height; a little more where it bends most.
+priv const BEND_ERROR: f64 = 0.002
+
+/// How much of its way in value a line has gone after a part of its time, both from 0 to 1. Above 0 a bend starts slowly,
+/// below 0 quickly.
+pub fn bend_course(bend: f64, part: f64) -> f64 {
+    let rate = BEND_RATE * bend
+    if std.f64.abs(rate) < 0.000001 { return part }
+    // From the side where the numbers stay small.
+    if rate > 0.0 { std.f64.exp(rate * (part - 1.0)) * std.f64.expm1(-rate * part) / std.f64.expm1(-rate) }
+    else { std.f64.expm1(rate * part) / std.f64.expm1(rate) }
+}
+
+/// The bend of a line that has gone this part of its way in value at half time.
+pub fn bend_through(share: f64) -> f64 {
+    let x = std.f64.clamp(share, 0.0001, 0.9999)
+    let bend = std.f64.clamp(2.0 * std.f64.ln((1.0 - x) / x) / BEND_RATE, -1.0, 1.0)
+    // Nobody hits the straight line exactly by hand.
+    if std.f64.abs(bend) < 0.005 { 0.0 } else { bend }
+}
+
+/// The value on the line from one point to a later one.
+pub fn Point.towards(a: Point, b: Point, beat: f64) -> f64 {
+    let part = (beat - a.beat) / (b.beat - a.beat)
+    let v = a.value + (b.value - a.value) * if a.bend == 0.0 { part } else { bend_course(a.bend, part) }
+    std.f64.clamp(v, std.f64.min(a.value, b.value), std.f64.max(a.value, b.value))
+}
+
+/// The bends of what a beat makes of the line that it cuts: before it and after it. 0 where no line bends.
+pub fn cut_bends(xs: [Point], beat: f64) -> (f64, f64) {
+    let after = first_after(xs, beat)
+    let before = after
+    while before > 0 && xs[before - 1].beat == beat { before -= 1 }
+    let left = if before == 0 || before == xs.len() { 0.0 } else {
+        let (a, b) = (xs[before - 1], xs[before])
+        a.bend * ((beat - a.beat) / (b.beat - a.beat))
+    }
+    let right = if after == 0 || after == xs.len() { 0.0 } else {
+        let (a, b) = (xs[after - 1], xs[after])
+        a.bend * ((b.beat - beat) / (b.beat - a.beat))
+    }
+    (left, right)
+}
+
+/// The bend of the line from `a` to `b` if it runs through `x`, which lies between them, as it does with that point.
+/// `most` is how far off the value may be.
+pub fn bend_without(a: Point, x: Point, b: Point, most: f64) -> Option<f64> {
+    if !(a.beat < x.beat && x.beat < b.beat) { return .None }
+    let bend = a.bend + x.bend
+    let part = (x.beat - a.beat) / (b.beat - a.beat)
+    let flat = a.value == x.value && x.value == b.value
+    if !flat && (std.f64.abs(bend) > 1.0 + 0.000000001 || std.f64.abs(a.bend - bend * part) > 0.000000001) { return .None }
+    let whole = Point { bend: std.f64.clamp(bend, -1.0, 1.0), ..a }
+    if flat || std.f64.abs(whole.towards(b, x.beat) - x.value) <= most { .Some(whole.bend) } else { .None }
+}
+
+/// Whether any line bends.
+pub fn has_bends(xs: [Point]) -> bool { xs.any({ x => x.bend != 0.0 }) }
+
+// How many straight pieces a line needs. Their ends lie closer together where it bends more, so there are 16 at most.
+priv fn bend_pieces(a: Point, b: Point) -> u64 {
+    if a.bend == 0.0 || a.value == b.value || a.beat >= b.beat { return 1 }
+    let rate = std.f64.abs(BEND_RATE * a.bend)
+    let turn = 2.0 * std.f64.expm1(rate / 2.0) / std.f64.sqrt(std.f64.expm1(rate))
+    std.num.max(1, std.f64.ceil(turn / std.f64.sqrt(8.0 * BEND_ERROR)).to_u64())
+}
+
+/// How many points a curve has in straight pieces.
+pub fn straight_count(xs: [Point]) -> u64 {
+    let n = xs.len()
+    for i in 1..xs.len() { if xs[i - 1].bend != 0.0 { n += bend_pieces(xs[i - 1], xs[i]) - 1 } }
+    n
+}
+
+/// The curve in straight pieces, within a 400th of the height of each bend.
+pub fn straightened(xs: [Point]) -> Vec<Point> {
+    if !has_bends(xs) { return xs.to_vec() }
+    let out = Vec.with_capacity<Point>(straight_count(xs))
+    for i in 0..xs.len() {
+        let a = xs[i]
+        out.push(Point { bend: 0.0, ..a })
+        if i + 1 == xs.len() { break }
+        let n = bend_pieces(a, xs[i + 1])
+        let rate = std.f64.abs(BEND_RATE * a.bend)
+        for k in 1..n {
+            // Counted from the end where the bend is flat.
+            let way = if a.bend > 0.0 { k } else { n - k }
+            let at = 2.0 / rate * std.f64.log1p(std.f64.expm1(rate / 2.0) * way.to_f64() / n.to_f64())
+            let beat = a.beat + (xs[i + 1].beat - a.beat) * if a.bend > 0.0 { at } else { 1.0 - at }
+            if beat > out[out.len() - 1].beat && beat < xs[i + 1].beat { out.push(Point { beat, value: a.towards(xs[i + 1], beat) }) }
+        }
+    }
+    out
+}
+
+priv fn any_bends(p: Project) -> bool {
+    p.main_lanes.view_of().any({ l => has_bends(l.points) }) || p.tracks.view_of().any({ t => t.lanes.view_of().any({ l => has_bends(l.points) }) })
+}
+
+// Points as they are in a file, where a straight line has nothing to say about it.
+@derive(Copy, std.Json)
+priv struct SavedPoint { beat: f64, value: f64, bend: f64 = 0.0 }
+@derive(Copy, std.Json)
+priv struct SavedStraight { beat: f64, value: f64 }
+
+impl std.Json for Point {
+    fn to_json(x: Point, mut out: [u8], mut at: u64) {
+        if x.bend == 0.0 { std.Json.to_json(SavedStraight { beat: x.beat, value: x.value }, mut out, mut at) }
+        else { std.Json.to_json(SavedPoint { beat: x.beat, value: x.value, bend: x.bend }, mut out, mut at) }
+    }
+    fn absent() -> Point fails { std.json.Bad } {
+        let x = std.Json.absent<SavedPoint>()?
+        Point { beat: x.beat, value: x.value, bend: x.bend }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Point fails { std.json.Bad } { Point.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Point fails { std.json.Bad } {
+        let x = std.Json.from_json_at<SavedPoint>(bytes, mut at, depth)?
+        Point { beat: x.beat, value: x.value, bend: x.bend }
+    }
+}

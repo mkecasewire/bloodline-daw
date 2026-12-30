@@ -12,7 +12,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # In the private repository only for a joined round. A session can build and check the Linux program itself.
   windows:
+    if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -41,3 +43,17 @@ jobs:
           path: out/companion/Release/BloodlineCompanion.exe
           if-no-files-found: error
           retention-days: 7
+
+  # The folder for Linux is an empty shell, which must go on compiling as the shared code changes.
+  linux:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          cmake -S companion -B out/companion
+          cmake --build out/companion --parallel

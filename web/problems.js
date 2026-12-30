@@ -174,12 +174,13 @@ export function createProblems({
  * Notices when the page did not get to say goodbye. `lost` is when the song was last known to be stored in a page that
  * ended without `close`, or undefined. Call `open` at the start and after each save.
  */
-export function createSession({ storage = () => localStorage, now = Date.now } = {}) {
-  const key = 'bloodline-open'
+export function createSession({ storage = () => localStorage, now = Date.now, song = () => 1 } = {}) {
+  // Another tab may have another song open.
+  const key = () => (song() === 1 ? 'bloodline-open' : `bloodline-open:${song()}`)
   return {
-    lost: safely(() => Number(storage().getItem(key))) || undefined,
-    open: () => safely(() => storage().setItem(key, now())),
-    close: () => safely(() => storage().removeItem(key)),
+    lost: safely(() => Number(storage().getItem(key()))) || undefined,
+    open: () => safely(() => storage().setItem(key(), now())),
+    close: () => safely(() => storage().removeItem(key())),
   }
 }
 
