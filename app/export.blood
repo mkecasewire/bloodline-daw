@@ -55,6 +55,9 @@ pub enum ExportAct {
     ToggleFold
     /// One file with the mix, or one for each track.
     Tracks { on: bool }
+    /// Save the song as a DAWproject archive.
+    Dawproject { on: bool }
+    ToggleDawprojectInstruments
     ToggleEffects
     ToggleGroups
     Start
@@ -80,6 +83,10 @@ pub struct ExportState {
     pub fold_tail: bool = false
     /// Every track on its own instead of the mix.
     pub stems: bool = false
+    /// Save as a DAWproject archive instead of audio files.
+    pub dawproject: bool = false
+    /// Export instrument tracks as audio beside their notes in DAWproject.
+    pub dawproject_instruments: bool = false
     /// Leaves the effects out of the tracks.
     pub plain: bool = false
     /// Adds a file for each group.
@@ -330,6 +337,13 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
         .Close => { m.menu = .None }
         .Start => {
             m.menu = .Export
+            if m.export_ui.dawproject {
+                m.export_ui.run = .Running
+                m.export_ui.progress = 0.0
+                m.export_ui.note = "Preparing DAWproject…"
+                m.ask(EFF_DAWPROJECT_EXPORT, if m.export_ui.dawproject_instruments { 1.0 } else { 0.0 })
+                return
+            }
             let (start_s, end_s) = m.export_bounds_s()
             if end_s <= start_s {
                 m.export_ui.run = .Failed
@@ -386,7 +400,9 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.normalize = on
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
-                .Tracks { on } => { m.export_ui.stems = on }
+                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false }
+                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } }
+                .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
                 .ToggleFold => { m.export_ui.fold_tail = !m.export_ui.fold_tail }
@@ -731,12 +747,19 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
 
             if !silent.is_empty() { v.text_box("silent", silent, .Fill, px(16.0), err_style) }
 
-            // The mix or its tracks
+            // The mix, its tracks, or a DAWproject archive
             v.row("what", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.text_box("label", "Files", px(LABEL_W), px(16.0), label_style)
                 group(mut v, "choices") { mut v =>
-                    export_choice(mut v, "mix", "Whole mix", !e.stems, running, 88.0, Msg.ExportAct { act: .Tracks { on: false } })
-                    export_choice(mut v, "tracks", "Every track on its own", e.stems, running, 152.0, Msg.ExportAct { act: .Tracks { on: true } })
+                    export_choice(mut v, "mix", "Whole mix", !e.stems && !e.dawproject, running, 78.0, Msg.ExportAct { act: .Tracks { on: false } })
+                    export_choice(mut v, "tracks", "Every track on its own", e.stems && !e.dawproject, running, 150.0, Msg.ExportAct { act: .Tracks { on: true } })
+                    export_choice(mut v, "dawproject", "DAWproject", e.dawproject, running, 90.0, Msg.ExportAct { act: .Dawproject { on: true } })
+                }
+            }
+            if e.dawproject {
+                v.row("dawproj-opts", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Instruments", px(LABEL_W), px(16.0), label_style)
+                    export_toggle(mut v, "inst-audio", "Export audio beside notes", e.dawproject_instruments, running, 180.0, Msg.ExportAct { act: .ToggleDawprojectInstruments })
                 }
             }
             if e.stems {
@@ -790,7 +813,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             }
 
             // Format row (only formats this browser can write)
-            if !e.stems {
+            if !e.stems && !e.dawproject {
                 v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                     v.text_box("label", if is_film { "Sound" } else { "Format" }, px(LABEL_W), px(16.0), label_style)
                     if is_film {

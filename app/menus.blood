@@ -20,11 +20,16 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             } }
             item(mut v, "changes", "Change within the song…", 150.0, false, Msg.Time { msg: .Open })
         }
-        .Grid => panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, 7.0 * ITEM_H) { mut v =>
-            let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
-            for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
-                item(mut v, "size", grid_name(sizes[i]), 110.0, m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
-            } }
+        .Grid => {
+            let show_sec = m.ruler.shows_seconds()
+            let count = if show_sec { 8.0 } else { 7.0 }
+            panel(mut v, m, m.w - 8.0 - tools_w(m), BAR_H, 110.0, count * ITEM_H) { mut v =>
+                let sizes: [session.Grid; 7] = [.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off]
+                for i in 0..sizes.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "size", grid_name(sizes[i]), 110.0, !m.seconds_snap_on() && m.grid == sizes[i], Msg.SetGrid { grid: sizes[i] })
+                } }
+                if show_sec { item(mut v, "seconds", "1 second", 110.0, m.seconds_snap_on(), Msg.SetSnapSeconds) }
+            }
         }
         .Repeat => repeat_menu(mut v, m)
         .Clicks => clicks_menu(mut v, m)
@@ -72,6 +77,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .UndoSteps => draw_undo_steps(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
+        .Dawproject => if m.dawproject is .Some(x) { draw_dawproject(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .ClipEffect => effect_panel(mut v, m)
         .Cleanup => cleanup_panel(mut v, m)

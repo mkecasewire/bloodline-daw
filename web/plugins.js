@@ -4,14 +4,38 @@ import { connectCompanion } from './companion.js'
 // The numbers of `app_companion`.
 export const COMPANION = { looking: 0, missing: 1, unpaired: 2, asking: 3, ready: 4, scanning: 5 }
 
+// The numbers of `app_system`.
+export const SYSTEM = { unknown: 0, windows: 1, mac: 2, linux: 3 }
+
+/** Detects the computer's system from `navigator`, treating tablets, phones and ChromeOS as unknown. */
+export function detectSystem(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent ?? '')
+  const uad = nav?.userAgentData
+  if (typeof uad?.platform === 'string' && uad.platform) {
+    if (uad.mobile || /android|iphone|ipad|ipod|cros|chromeos/i.test(ua)) return SYSTEM.unknown
+    const p = uad.platform.toLowerCase()
+    if (p === 'windows') return SYSTEM.windows
+    if (p === 'macos') return SYSTEM.mac
+    if (p === 'linux') return SYSTEM.linux
+    return SYSTEM.unknown
+  }
+  const plat = String(nav?.platform ?? '')
+  if (/android|iphone|ipad|ipod|cros|chromeos/i.test(ua) || /android|iphone|ipad|ipod/i.test(plat)) return SYSTEM.unknown
+  if (/^mac/i.test(plat) && (nav?.maxTouchPoints ?? 0) > 1) return SYSTEM.unknown
+  if (/win/i.test(plat) || /windows/i.test(ua)) return SYSTEM.windows
+  if (/^mac/i.test(plat) || /macintosh|mac os x/i.test(ua)) return SYSTEM.mac
+  if (/linux|x11/i.test(plat) || /linux/i.test(ua)) return SYSTEM.linux
+  return SYSTEM.unknown
+}
+
 // How often a page looks for a companion that is not running, in milliseconds.
 const LOOK_MS = 3000
 
-/** Where to download the companion. The page says what Windows asks about it. */
+/** Where to download the companion. The page says what the system asks about it. */
 export const COMPANION_PAGE = 'https://github.com/mkecasewire/bloodline-daw/releases/tag/companion'
 
 /**
- * Has the browser start the companion, by the address that it registered with Windows. The page is not told whether there is
+ * Has the browser start the companion, by the address that it registered with the system. The page is not told whether there is
  * one. The frame keeps an address that nobody knows from replacing the song with an error page.
  */
 export function startCompanion(document = globalThis.document) {

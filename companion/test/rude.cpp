@@ -1,5 +1,7 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
 // "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
+// With "meters", it says something new with every piece of audio, takes long to show that, turns its third setting every 30 ms,
+// and its fourth goes up when the host switches it off.
 // With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys,
 // a third has a second input, and a fourth says where the song is.
 #include <windows.h>
@@ -101,6 +103,11 @@ public:
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
 		if (!strcmp (word, "hang")) Sleep (INFINITE);
+		if (!strcmp (word, "meters") && data.outputParameterChanges) {
+			int32 index;
+			if (auto* queue = data.outputParameterChanges->addParameterData (2, index)) queue->addPoint (0, ++count % 100 / 100.0, index);
+			componentHandler->restartComponent (kParamTitlesChanged);
+		}
 		knob.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			auto by = knob.step (i);
@@ -110,14 +117,24 @@ public:
 	}
 	tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override {
 		if (id == 1 && !strcmp (word, "shared")) knob.value = value;
+		if (id == 2 && !strcmp (word, "meters")) Sleep (8);
 		return SingleComponentEffect::setParamNormalized (id, value);
+	}
+	tresult PLUGIN_API setActive (TBool on) override {
+		if (!on && !strcmp (word, "meters")) SingleComponentEffect::setParamNormalized (4, 1);
+		return SingleComponentEffect::setActive (on);
 	}
 	tresult PLUGIN_API setState (IBStream* from) override {
 		memset (word, 0, sizeof word);
 		from->read (word, sizeof word - 1, nullptr);
 		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
-		if (!strcmp (word, "touch")) {
+		if (!strcmp (word, "meters")) {
+			hand = this;
+			SetTimer (nullptr, 0, 30, [] (HWND, UINT, UINT_PTR timer, DWORD) {
+				if (hand) hand->performEdit (3, ++hand->ticks % 100 / 100.0); else KillTimer (nullptr, timer);
+			});
+		} else if (!strcmp (word, "touch")) {
 			hand = this;
 			SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) {
 				KillTimer (nullptr, timer);
@@ -136,6 +153,7 @@ public:
 
 private:
 	char word[8] {"polite"};
+	int count {0}, ticks {0};
 	static inline Rude* hand {nullptr};
 	Course knob {1, 0.5};
 };

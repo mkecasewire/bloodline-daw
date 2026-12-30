@@ -83,7 +83,7 @@ test "a range is cleared, moved and copied, and the rest keeps its course" (seed
     let t = std.tape.fresh(seed)
     let level = ControlRange { min: 0.0, max: MAX_GAIN, whole: false }
     let s = fixture()
-    assert s.set_lane_points(GAIN, random_curve(mut t, level))
+    assert s.set_lane_points(GAIN, random_bends(mut t, level))
     let old = points_of(s, GAIN)
     let from = t.pick(60).to_f64() / 4.0
     let to = from + 0.25 + t.pick(20).to_f64() / 4.0
@@ -149,7 +149,7 @@ test "thinning stays within the share given and keeps ends and jumps" (seed: u64
 test "inserting, removing and repeating time moves automation with it" (seed: u64) {
     let t = std.tape.fresh(seed)
     let s = fixture()
-    assert s.set_lane_points(GAIN, random_curve(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false }))
+    assert s.set_lane_points(GAIN, random_bends(mut t, ControlRange { min: 0.0, max: MAX_GAIN, whole: false }))
     let main = Control { track: 0, target: 0, param: VOLUME }
     assert s.set_lane_points(main, points_of(s, GAIN))
     let old = points_of(s, GAIN)

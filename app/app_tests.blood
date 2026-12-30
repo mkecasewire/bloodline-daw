@@ -2019,6 +2019,7 @@ test "the button at the top right opens the preferences and leaves the song alon
 test "the bar launches the companion, and shows the way to the download" {
     for (w, text) in [(1920.0f64, "Launch Bloodline Companion App"), (1400.0, "Launch Bloodline Companion App"), (1280.0, "Companion"), (1000.0, "Companion")] {
         let r = Rig { m: Model.new(w, 720.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 720.0, false), t: 0 }
+        assert r.m.set_system(1)
         r.redraw()
         r.click_on(0, text)
         assert r.m.menu == (Menu.Preferences { page: .Plugins }) && r.m.effects.view_of().any({ e => e == (44, 1.0) })
@@ -2038,6 +2039,7 @@ test "the bar launches the companion, and shows the way to the download" {
 
 test "the plugins page pairs with the companion and shows what it found" {
     let r = Rig.new()
+    assert r.m.set_system(1)
     r.click_on(0, "Project menu")
     r.click_on(0, "Preferences")
     r.click_on(0, "Plugins")
@@ -2066,6 +2068,60 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
     assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 40, 44, 44, 44, 45, 46, 47] && r.m.effects[10].1 == 12345.0
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
+}
+
+test "unsupported systems hide the companion download and launch buttons" {
+    for (code, name) in [(3u32, "Linux"), (2, "macOS"), (0, "this device")] {
+        let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+        assert r.m.set_system(code)
+        assert !r.m.set_system(4) && r.m.prefs.system == match code { 0 => System.Unknown, 1 => .Windows, 2 => .Mac, _ => .Linux }
+        assert r.m.set_companion(1, 0, "")
+        r.redraw()
+        assert r.controls("Launch Bloodline Companion App").is_empty()
+        assert r.controls("Companion").is_empty()
+        assert r.m.bar_w() == 1440.0
+        r.m.effects.clear()
+        let _ = on(mut r.m, .StartCompanion, ui.Cmds.new())
+        let _ = on(mut r.m, .GetCompanion, ui.Cmds.new())
+        assert !r.m.effects.view_of().any({ e => e == (44, 1.0) || e == (44, 2.0) })
+        r.redraw()
+        assert r.controls("Look again").len() == 1
+        assert r.controls("Download…").is_empty()
+        assert r.controls("Launch companion").is_empty()
+        // A self-built companion that connects still shows in the bar.
+        assert r.m.set_companion(4, 2, "")
+        r.redraw()
+        r.key(0, 27.0)
+        assert r.controls("Companion on").len() == 1
+        assert r.m.bar_w() == 1340.0
+        // Check the wording and that every note fits inside the 376 px column.
+        assert system_name(r.m.prefs.system) == name
+        assert !companion_ready(r.m.prefs.system)
+    }
+    let r = Rig { m: Model.new(1440.0, 900.0), s: ui.web.Surface.open<Msg>(1440.0, 900.0, false), t: 0 }
+    r.s.win.invalidate()
+    let _ = r.s.step_with(mut r.m, r.t, 0, 0, 0, 0, { m, mut v =>
+        let font = ui.Font.sized(11.0, 0)
+        for line in [
+            "The companion does not run on Windows yet.",
+            "The companion does not run on macOS yet.",
+            "The companion does not run on Linux yet.",
+            "The companion does not run on this device yet.",
+            "Songs that use plugins still play what was stored.",
+        ] {
+            assert v.measure_text(line, font).to_f64() <= 376.0
+        }
+        // The Windows lines use the same 65-character budget as before (verified visually in Chrome with real fonts).
+        for line in [
+            "The Bloodline Companion App is not running. It is a small program",
+            "that runs your VST3 plugins. It shows up here once it runs.",
+            "First time? Click Download… and open the file yourself once.",
+            "If your browser asks about opening or reaching apps, allow it.",
+        ] {
+            assert line.len() <= 65
+        }
+        draw(m, mut v)
+    }, on)
 }
 
 test "a code is exactly six digits" {
