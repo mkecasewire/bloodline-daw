@@ -122,11 +122,11 @@ test "a plugin with a second input listens to a track, and says what does not re
     let id = edited(r)
     r.m.vst.status.insert(id, 2)
     r.redraw()
-    assert r.controls("Track to listen to").is_empty()
+    assert r.controls("Sidechain track").is_empty()
     r.m.vst.listens.insert(id, true)
     r.redraw()
-    let (x, _, w, _) = r.controls("Track to listen to")[0]
-    press_on(mut r, "Track to listen to", 0)
+    let (x, _, w, _) = r.controls("Sidechain track")[0]
+    press_on(mut r, "Sidechain track", 0)
     let (left, _, wide, _) = r.controls("B")[r.controls("B").len() - 1]
     assert (left - x).abs() < 6.0 && (wide - w).abs() < 6.0
     press_on(mut r, "B", r.controls("B").len() - 1)
@@ -136,8 +136,8 @@ test "a plugin with a second input listens to a track, and says what does not re
     // Another plugin of that name without a second input still shows the track, to take it off.
     r.m.vst.listens.insert(id, false)
     r.redraw()
-    press_on(mut r, "Track to listen to", 0)
+    press_on(mut r, "Sidechain track", 0)
     press_on(mut r, "No track", 0)
     assert r.m.song.device(id) is .Some(d) && d.key == 0
-    assert r.controls("Track to listen to").is_empty()
+    assert r.controls("Sidechain track").is_empty()
 }
