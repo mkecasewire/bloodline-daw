@@ -66,7 +66,7 @@ A clip has a **header** (a strip with its name) and a **body** (the waveform).
   Clips also snap to other clips' edges and the start marker.
 - Ctrl+wheel and pinch zoom around the pointer. Shift+wheel scrolls sideways. Dragging the ruler sideways pans; vertically,
   it zooms. A press that moves less than 4 pixels is a click.
-- Drag the box on the song map to move around. One command fits the whole song.
+- Drag the box on the song map to move around. W, or a double-click on it, shows the whole song.
 - Following the playhead pauses when the user scrolls or edits, and resumes when playback restarts.
 
 ### Where we differ from Live
