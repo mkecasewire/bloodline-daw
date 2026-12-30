@@ -890,6 +890,8 @@ test "the clip detail shows for a selected clip when there is room" {
     r.lift(0, at(1.0), strip(0.0))
     assert r.m.detail_h() == DETAIL_H && r.m.lanes_h() == tall - DETAIL_H
     r.m.h = 720.0
+    assert r.m.detail_h() == DETAIL_H
+    r.m.h = 590.0
     assert r.m.detail_h() == 0.0
 }
 
@@ -1431,7 +1433,7 @@ test "a scrolling drag stops one screen after the song's old end" {
 
 // Two tracks with a clip and 20 without, on a window too low for the clip detail.
 priv fn Rig.many() -> Rig {
-    let r = Rig { m: Model.new(1440.0, 700.0), s: ui.web.Surface.open<Msg>(1440.0, 700.0, false), t: 0 }
+    let r = Rig { m: Model.new(1440.0, 590.0), s: ui.web.Surface.open<Msg>(1440.0, 590.0, false), t: 0 }
     let id = sample(mut r.m, "loop", 2.0)
     for i in 0..22 {
         let track = r.m.song.add_track("T${i}") ?? 0
@@ -1444,7 +1446,7 @@ priv fn Rig.many() -> Rig {
 }
 
 test "clips, selected time and tracks take the view down with them" {
-    let low = 700.0 - STATUS_H - 10.0
+    let low = 590.0 - STATUS_H - 10.0
     let r = Rig.many()
     r.press(0, at(1.0), strip(0.0))
     r.move_to(0, at(1.0), low)
@@ -1466,7 +1468,7 @@ test "clips, selected time and tracks take the view down with them" {
     let x = r.m.w - HEADS_W + 60.0
     r.press(0, x, head(0.0))
     r.move_to(0, x, low)
-    r.wait(20)
+    r.wait(30)
     let row = r.m.row_at(low)
     assert r.m.left == 0.0 && row > 9
     r.send(5, 0, x, low)

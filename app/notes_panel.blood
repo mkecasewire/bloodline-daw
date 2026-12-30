@@ -21,7 +21,7 @@ pub struct NotesPanel {
 
 /// The height of the notes panel; 0 when it is closed, or hidden by the mixer.
 pub fn Model.notes_h(m: Model) -> f64 {
-    if m.notes.is_none() || m.mixer || m.launch.open { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
+    if m.notes.is_none() || m.mixer || m.launch.open { 0.0 } else if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H }
 }
 
 priv fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
@@ -156,13 +156,14 @@ pub fn Model.sync_notes(mut m: Model) {
     if !shown.contains(n.clip) {
         if m.drag.is_none() && !shown.is_empty() { n.turn_to(shown[shown.len() - 1]) } else { shown = [] }
     }
-    let h = (if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }) - 1.0 - TABS_H
+    let h = (if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H }) - 1.0 - TABS_H
     if n.roll.w != m.w || n.roll.h != h { n.roll.resize(m.w, h) }
     if n.seen != m.song.revision() || n.shown != shown {
         let .Some(c) = m.song.clip(n.clip) else { return }
         let .Some(xs) = m.song.clip_notes(n.clip) else { return }
         n.roll.name = c.name.clone()
         n.roll.colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
+        n.roll.drums = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS { m.pad_names(x) } else { [] }
         n.roll.beats_per_bar = m.song.project().beats_per_bar
         n.roll.clip = n.clip
         n.roll.clips = if shown.len() < 2 { [] } else { m.roll_clips(shown) }

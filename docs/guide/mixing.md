@@ -32,8 +32,8 @@ Drag a file from **Project audio** onto the sampler or a pad. You can also use
 recording stays intact. If a file is missing, replace it with an available recording.
 
 Click **On** to silence the instrument and keep its settings. To change instruments,
-click the kind and confirm the replacement. **Remove instrument** leaves the notes
-and effects in place.
+click the kind. If you had already changed its sound, confirm the replacement.
+**Remove instrument** leaves the notes and effects in place.
 
 ## Balance the tracks
 

@@ -56,10 +56,10 @@ pub fn Model.dock_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.DYNAMIC_EQ {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * CELL_H
     }
-    if m.h < DETAIL_MIN_H { DOCK_LOW_H } else { DOCK_H }
+    if m.h < LOW_H { DOCK_LOW_H } else { DOCK_H }
 }
 
-priv fn band_height(m: Model) -> f64 { if m.h < DETAIL_MIN_H { 31.0 } else { CELL_H } }
+priv fn band_height(m: Model) -> f64 { if m.h < LOW_H { 31.0 } else { CELL_H } }
 
 priv fn Model.dock_top(m: Model) -> f64 { m.h - STATUS_H - m.dock_h() }
 
@@ -142,7 +142,15 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
     match msg {
         .Add { kind } => {
             let at = if d.device == 0 { 0 } else { d.row + 1 }
-            if m.song.add_effect(d.track, kind, at) is .Some(id) {
+            m.song.begin()
+            let made = m.song.add_effect(d.track, kind, at)
+            // The track itself is heard beside a return, so a return holds only what the effect makes of it.
+            if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
+                let params = catalog.params(kind)
+                for i in 0..params.len() { if params[i].name == "Mix" { m.song.set_device_param(id, i.to_u32(), params[i].max) } }
+            }
+            m.song.commit()
+            if made is .Some(id) {
                 m.pick_device(id)
                 focus_row(m, mut cmds)
             } else {
