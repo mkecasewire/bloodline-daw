@@ -8,6 +8,8 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
   '.wasm': 'application/wasm',
   '.wgsl': 'text/plain; charset=utf-8',
 }
@@ -30,6 +32,8 @@ export function serve(folder) {
     const file = resolve(root, `.${path.endsWith('/') ? `${path}index.html` : path}`)
     if (!file.startsWith(root + sep) || path.includes('\0')) return send(404, 'Not found')
     try {
+      // Development always reads the latest build. An empty worker never intercepts requests or stores files.
+      if (file === resolve(root, 'sw.js')) return send(200, '', TYPES['.js'])
       send(200, await readFile(file), TYPES[extname(file)] ?? 'application/octet-stream')
     } catch {
       send(404, 'Not found')

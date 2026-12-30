@@ -1,9 +1,10 @@
 // Builds the WebAssembly modules and collects the site in dist/.
 // Usage: node tools/build.mjs [engine|app]
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, statSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, join, relative, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const PACKAGES = ['engine', 'app']
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -25,27 +26,57 @@ function findTool(name, variable) {
   return found ?? stop(`${name} was not found. Install LLVM 16 or newer, or set ${variable} to its full path.`)
 }
 
-const only = process.argv[2]
-if (process.argv.length > 3 || (only && !PACKAGES.includes(only))) stop('Usage: node tools/build.mjs [engine|app]')
+const hash = (bytes) => createHash('sha256').update(bytes)
 
-const env = {
-  ...process.env,
-  BLOOD_CC: findTool('clang', 'BLOOD_CC'),
-  BLOOD_WASM_LD: findTool('wasm-ld', 'BLOOD_WASM_LD'),
+/** List only this build's files. dist/ can also contain leftovers from earlier builds. */
+export function collectSite(folder) {
+  const web = join(folder, 'web')
+  const dist = join(folder, 'dist')
+  const paths = PACKAGES.map((name) => name + '.wasm')
+  cpSync(web, dist, {
+    recursive: true,
+    filter(path) {
+      const file = relative(web, path).split(sep).join('/')
+      if (file === 'sw.js' || file.endsWith('.test.mjs') || file === 'package.json') return false
+      if (statSync(path).isFile()) paths.push(file)
+      return true
+    },
+  })
+
+  // A clean, single-package build cannot be installed as a complete app.
+  if (!paths.every((file) => existsSync(join(dist, file)))) return
+  const files = {}
+  for (const file of paths.sort()) {
+    const url = file.split('/').map(encodeURIComponent).join('/')
+    files[url] = 'sha256-' + hash(readFileSync(join(dist, file))).digest('base64')
+  }
+  // Include the worker itself so changes to its update logic also get a new cache.
+  const worker = readFileSync(join(web, 'sw.js'), 'utf8')
+  const version = hash(worker).update(JSON.stringify(files)).digest('hex')
+  writeFileSync(join(dist, 'sw.js'), `const build = ${JSON.stringify({ version, files })}\n${worker}`)
 }
-mkdirSync(join(root, 'dist'), { recursive: true })
 
-for (const name of only ? [only] : PACKAGES) {
-  const out = `dist/${name}.wasm`
-  const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
-  const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
-  if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
-  if (error) stop(`blood could not be started: ${error.message}`)
-  if (status !== 0) stop(`Building ${name} failed.`)
-  console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const only = process.argv[2]
+  if (process.argv.length > 3 || (only && !PACKAGES.includes(only))) stop('Usage: node tools/build.mjs [engine|app]')
+
+  const env = {
+    ...process.env,
+    BLOOD_CC: findTool('clang', 'BLOOD_CC'),
+    BLOOD_WASM_LD: findTool('wasm-ld', 'BLOOD_WASM_LD'),
+  }
+  mkdirSync(join(root, 'dist'), { recursive: true })
+
+  for (const name of only ? [only] : PACKAGES) {
+    const out = `dist/${name}.wasm`
+    const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', '-o', out]
+    const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
+    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.24.')
+    if (error) stop(`blood could not be started: ${error.message}`)
+    if (status !== 0) stop(`Building ${name} failed.`)
+    console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
+  }
+
+  collectSite(root)
+  console.log('The site is ready in dist/. Run: node tools/serve.mjs')
 }
-
-// package.json only tells Node that these files are modules.
-const shipped = (path) => !path.endsWith('.test.mjs') && !path.endsWith('package.json')
-cpSync(join(root, 'web'), join(root, 'dist'), { recursive: true, filter: shipped })
-console.log('The site is ready in dist/. Run: node tools/serve.mjs')
