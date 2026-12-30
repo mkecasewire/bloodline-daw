@@ -261,16 +261,18 @@ function reaperSong(modules, seeds) {
       const files = JSON.parse(new TextDecoder().decode(read('app_reaper_needs')))
       check(read('app_reaper_backwards').length === files.length, 'app_reaper_backwards: not one flag per file')
       check(app.call('app_reaper_found', app.handle, new Uint8Array(files.length).fill(1)), 'app_reaper_found: refuses one flag per file')
-      app.step()
       const ids = Uint32Array.from(files, (_, i) => (i < 20 ? app.sample(`File ${i}`, 2) : 0))
       // Presses Import. The panel in the middle grows with the number of its lines, so the button is in one of these places.
-      let built = false
-      for (let lines = 0; lines <= 18 && !built; lines++) {
-        for (const kind of [3, 4, 5]) app.step(kind, 0, 999 * 16, (510 + 10 * lines) * 16)
+      // A click beside it closes the preview.
+      let asked = 0
+      for (let lines = 18; lines >= 0 && asked !== 153; lines--) {
+        if (asked) app.call('app_reaper_open', app.handle, text.encode('Project'), bytes.slice())
         app.step()
-        built = app.call('app_reaper_build', app.handle, ids.slice()) !== 0
+        for (const kind of [3, 4, 5]) app.step(kind, 0, 999 * 16, (510 + 10 * lines) * 16)
+        for (let next; (next = app.call('app_effect', app.handle)); ) asked = next
       }
-      check(built, 'app_reaper_build: refuses the samples it asked for')
+      if (asked !== 153) throw Error('The button Import is somewhere else')
+      check(app.call('app_reaper_build', app.handle, ids), 'app_reaper_build: refuses the samples it asked for')
       useProject(modules, app, beat)
       return true
     },
