@@ -189,7 +189,7 @@ priv fn linear_end(m: Model, stop: f64) -> f64 {
     for c in m.song.project().clips {
         if c.track == track && c.start >= stop { end = std.f64.min(end, c.start) }
     }
-    std.f64.min(std.f64.max(end, m.rec.from + 0.25), session.MAX_BEATS + m.bars().at(stop).to_f64())
+    std.f64.min(std.f64.max(end, m.rec.from + 0.25), session.MAX_BEATS + m.bars().at(stop))
 }
 
 /// Fixes the notes of the take as it ends. Held keys end with it. Stopped during the count-in, there are none.

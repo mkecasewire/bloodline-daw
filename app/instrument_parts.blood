@@ -24,7 +24,7 @@ priv const WHEEL_STEP: f64 = 50.0
 
 // The range of the picture of a filter, in decibels.
 priv const FILTER_TOP: f64 = 26.0
-priv const FILTER_LOW: f64 = -36.0
+priv const FILTER_FLOOR: f64 = -36.0
 priv const FILTER_STEPS: u64 = 80
 
 // Turning
@@ -320,8 +320,8 @@ pub fn filter_box(mut v: ui.View<Msg>, m: Model, x: session.Device, f: Filter, w
             let at = i.to_f64() / FILTER_STEPS.to_f64()
             let db = if kind < 0 { 0.0 } else { filter_db(kind.to_u32(), resonance, steep, (at - cutoff) * octaves) }
             // What lies below the picture is left out.
-            if db < FILTER_LOW && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
-            points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_LOW), 2.0, h - 2.0)))
+            if db < FILTER_FLOOR && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
+            points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_FLOOR), 2.0, h - 2.0)))
         }
         v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { ON } else { RULE }) })
         if kind >= 0 { picture_handle(mut v, m, x.id, 0, 10.0 + wide * cutoff, 10.0 + high * (1.0 - resonance), .Some(f.cutoff), .Some(f.resonance), wide, high) }
