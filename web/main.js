@@ -6,6 +6,7 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
 import { createGuide } from './help.js'
+import { createHearNotes } from './hear-notes.js'
 import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
@@ -49,6 +50,8 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  hearNotes: 163,
+  stopHearing: 164,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -129,6 +132,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
+const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const ideas = createIdeas({
   ui: () => ui,
@@ -287,6 +291,8 @@ function perform(effect, argument) {
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
     case EFFECT.guide: return openGuide()
+    case EFFECT.hearNotes: return hearNotes.start(argument)
+    case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.addIdea: return ideas.add(enqueue)

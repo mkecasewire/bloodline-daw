@@ -53,6 +53,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Send { track, to } => send_menu(mut v, m, track, to)
         .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .Invert => invert_panel(mut v, m)
+        .HearNotes => hear_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
@@ -181,6 +182,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     if m.clipboard.is_some() { count += 1.0 }
     let noted = m.picked.view_of().any({ id => m.song.clip_notes(id).is_some() })
     if noted { count += 1.0 }
+    if one_recording(m) { count += 1.0 }
     let single = noted && m.picked.len() == 1
     if single || m.picked.is_empty() { count += 1.0 }
     if !m.song.project().clips.is_empty() { count += 1.0 }
@@ -200,6 +202,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             shortcut_item(mut v, "Split", "Ctrl+E", w, Msg.Split)
             if m.picked.len() == 1 { shortcut_item(mut v, "Rename", "F2", w, Msg.Rename) }
             if m.picked.len() == 1 { shortcut_item(mut v, "Turn upside down…", "", w, Msg.Tool { action: .Invert }) }
+            if one_recording(m) { item(mut v, "hear", "Turn into notes…", w, false, Msg.Hear { action: .Open }) }
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)

@@ -55,6 +55,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
         .Tool { action } => tool_action(mut m, action)
+        .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
@@ -97,6 +98,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
     }
     check_tool(mut m)
+    check_hearing(mut m)
     check_idea(mut m)
     m.list_files()
     m.sync_notes()
