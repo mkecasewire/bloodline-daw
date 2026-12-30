@@ -729,7 +729,7 @@ test('an instrument gets the wheels of its track and its cells, and those the so
   tracks.use(old, list)
   tracks.sync()
   await tracks.settled()
-  assert.match(log.reports.at(-1), /without its bends and modulation/)
+  assert.match(log.reports.at(-1), /without its bends, modulation and pressure/)
 })
 
 test('a plugin that is no longer in the project is closed, also when another song uses the number of its device', async () => {

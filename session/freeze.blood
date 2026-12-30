@@ -418,7 +418,12 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
         for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None }
-        if x.instrument is .Some(d) { x.instrument = .Some(Device { original: .None, ..d.clone() }) }
+        if x.instrument is .Some(d) {
+            let old = Device { original: .None, ..d.clone() }
+            // Songs were frozen before synths followed pressure, and as vibrato that changes nothing without any.
+            if catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32() - 1) && d.params[d.params.len() - 1] == 0.0 { old.params.truncate(d.params.len() - 1) }
+            x.instrument = .Some(old)
+        }
         rename_followed(mut x, rows)
         renew_parts(mut song, mut x)
         tracks.push(move x)

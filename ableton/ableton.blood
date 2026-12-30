@@ -336,7 +336,7 @@ pub fn Reader.report(mut r: Reader) {
     if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")} that jump to a chosen one or play a clip without a loop again.") }
     if r.any > 0 { r.change("${count(r.any, "follow action")} that ${if r.any == 1 { "chooses" } else { "choose" }} any clip or scene: now any other.") }
     if r.broken > 0 { r.leave("${count(r.broken, "clip")} whose audio or timing could not be read.") }
-    if r.tiny > 0 { r.leave("${count(r.tiny, "audio clip")} shorter than a thousandth of a second.") }
+    if r.tiny > 0 { r.leave("${count(r.tiny, "audio clip")} that ${if r.tiny == 1 { "plays" } else { "play" }} less than a thousandth of a second of audio.") }
     if r.too_many > 0 { r.leave("${count(r.too_many, "clip")}, because the project is full.") }
     if r.set.cut_short { r.leave("What the set holds beyond 10,000 note clips or devices, or 200,000 notes or points of automation.") }
 }
@@ -489,6 +489,11 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         return
     }
     let windows = r.windows(clip)
+    let beats = (r.doc.num(clip, "CurrentEnd") ?? 1.0) - (r.doc.num(clip, "CurrentStart") ?? 0.0)
+    if beats == 0.0 || r.stands_still(clip, beats) {
+        r.tiny += 1
+        return
+    }
     let .Some(h) = r.heard(clip, file) else {
         r.broken += 1
         return
@@ -520,6 +525,14 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
 // Complex and Complex Pro come closest to the one kind of stretching here.
 pub fn Reader.count_warp(mut r: Reader, mode: f64) {
     if mode == 0.0 { r.beats_warp += 1 } else if mode == 1.0 { r.tones_warp += 1 } else if mode == 2.0 { r.texture_warp += 1 } else if mode == 3.0 { r.pitch_warp += 1 }
+}
+
+// Whether two warp markers at nearly the same moment leave less than `MIN_CLIP_S` of the recording for so many beats.
+fn Reader.stands_still(r: Reader, clip: u32, beats: f64) -> bool {
+    let m = if r.doc.on(clip, "IsWarped") { r.markers(clip) } else { [] }
+    if m.len() != 2 || m[1].0 - m[0].0 < SAME_PLACE { return false }
+    let speed = (m[1].1 - m[0].1) / (m[1].0 - m[0].0)
+    speed >= 0.0 && speed * beats < MIN_CLIP_S
 }
 
 // Pairs of beat and second.

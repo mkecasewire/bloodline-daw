@@ -220,7 +220,7 @@ test "every preset is complete and has a sensible level" {
     // `voicing_tests` measures the later ones, which are in stereo.
     for p in 0..8u32 {
         let q = preset(p) ?? catalog.Preset { name: "", values: [] }
-        assert q.values.len() == 46
+        assert q.values.len() == 47
         let i = make(SYNTH, 48_000.0)
         for k in 0..param_count(SYNTH) { assert i.set(k, q.values[k.to_u64()]) }
         let bass = p < 2

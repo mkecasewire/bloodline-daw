@@ -162,10 +162,10 @@ class Player extends AudioWorkletProcessor {
         this.quiet = false
         return
       case 'wheels': {
-        const { track, bend, modulation } = message
+        const { track, bend, modulation, pressure } = message
         // Do not let a bad id wrap to another track at the u32 boundary.
-        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation)) {
-          x.bl_wheels(handle, track, bend, modulation)
+        if (Number.isInteger(track) && track > 0 && track <= 0xffffffff && Number.isFinite(bend) && Number.isFinite(modulation) && Number.isFinite(pressure)) {
+          x.bl_wheels(handle, track, bend, modulation, pressure)
           this.wheels = message
           this.turnPlayed()
         }
@@ -282,8 +282,8 @@ class Player extends AudioWorkletProcessor {
   }
 
   turnPlayed() {
-    const { track, bend, modulation } = this.wheels ?? {}
-    if (track && this.played?.track === track) this.played.stream.turn(bend, modulation)
+    const { track, bend, modulation, pressure } = this.wheels ?? {}
+    if (track && this.played?.track === track) this.played.stream.turn(bend, modulation, pressure)
   }
 
   endPlayed() {

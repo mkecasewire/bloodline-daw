@@ -522,8 +522,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
-    wheels(track, bend, modulation) {
-      sendLive({ type: 'wheels', track, bend, modulation })
+    wheels(track, bend, modulation, pressure) {
+      sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
     /**

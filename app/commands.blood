@@ -136,6 +136,8 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Launcher: Back to the song on the track", msg: .Launcher { act: .Do { action: .Back } }, needs: .Launcher },
         Command { name: "Launcher: All back to the song", msg: .Launcher { act: .Do { action: .BackAll } }, needs: .Launcher },
         Command { name: "Launcher: Details of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: Start and length of the cell…", msg: .Launcher { act: .Details }, needs: .Launcher },
+        Command { name: "Launcher: Rename the cell", msg: .Launcher { act: .Do { action: .Rename } }, needs: .Launcher },
         Command { name: "Launcher: What follows the cell…", msg: .Launcher { act: .Follow { act: .Open { row: false } } }, needs: .Launcher },
         Command { name: "Launcher: Row: next and tempo…", msg: .Launcher { act: .Follow { act: .Open { row: true } } }, needs: .Launcher },
         Command { name: "Launcher: New notes in the cell", msg: .Launcher { act: .NewNotes }, needs: .Launcher },
@@ -203,6 +205,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "New throw for notes that play by chance", msg: .NewThrow },
         Command { name: "Show pitch bend under the notes", msg: .Roll { msg: .Lane { lane: .Bend } }, needs: .Notes, lanes: true },
         Command { name: "Show modulation under the notes", msg: .Roll { msg: .Lane { lane: .Modulation } }, needs: .Notes, lanes: true },
+        Command { name: "Show pressure under the notes", msg: .Roll { msg: .Lane { lane: .Pressure } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys that are used, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys of the scale, on or off", msg: .Roll { msg: .Fold { to: .Scale } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
@@ -264,7 +267,7 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Open the right-click menu", keys: "Shift+F10", also: "Menu", msg: .MenuKey, lanes: true },
         Command { name: "New note clip", msg: .NewNotes { track: 0 }, lanes: true },
         Command { name: "Edit notes", keys: "Enter", msg: .EditNotes { clip: 0 }, needs: .NoteClip, lanes: true },
-        Command { name: "Remove bends and modulation", msg: .DropWheels, needs: .Wheels, lanes: true },
+        Command { name: "Remove bends, modulation and pressure", msg: .DropWheels, needs: .Wheels, lanes: true },
         Command { name: "Bounce in place", msg: .Render { msg: .Bounce }, needs: .Selected },
         Command { name: "Export MIDI of the selected clips", msg: .ExportMidi { scope: .Clips }, needs: .NoteClip },
         Command { name: "Export sheet music of the selected clips", msg: .ExportSheet { scope: .Clips }, needs: .NoteClip },
@@ -357,7 +360,7 @@ pub fn missing(m: Model, needs: Need) -> str {
         .Clip => (m.picked.len() == 1, "Select one clip first.")
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")
-        .Wheels => (m.picks_wheels(), "Select a note clip with bends or modulation first.")
+        .Wheels => (m.picks_wheels(), "Select a note clip with bends, modulation or pressure first.")
         .Notes => (m.notes.is_some(), "Open the notes of a clip first.")
         .Time => (m.range.is_some(), "Drag across the tracks to select time first.")
         .Track => (kind.is_some(), "Select a track first.")

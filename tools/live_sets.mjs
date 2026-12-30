@@ -271,7 +271,7 @@ function checkClips(wanted, project, result) {
     }
   }
   // Tracks beyond the most that fit are named as such.
-  const told = sum(result.leftOut.map((text) => Number(/^(\d+) clips?\b(?! of the Session)/.exec(text)?.[1] ?? 0)))
+  const told = sum(result.leftOut.map((text) => Number(/^(\d+) (?:clips?\b(?! of the Session)|audio clips? that plays? )/.exec(text)?.[1] ?? 0)))
   if (missing > told) result.faults.push('Clips are missing, and the report does not say so.')
   if (late) result.faults.push('Clips begin at another place than in the set.')
   if (short) result.faults.push('Note clips end at another place than in the set.')

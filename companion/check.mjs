@@ -192,8 +192,8 @@ assert.match(packs.id, /^[0-9a-f]{32}$/)
 const listed = []
 await companion.samples(packs.id, (paths) => listed.push(...paths))
 assert.deepEqual(listed.filter((path) => path !== 'link.wav').sort(), ['fake.wav', 'loose.wav', 'Ünï (1)/Deep/{kick}  1.WAV'])
-const deep = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
-assert.ok(wave.equals(Buffer.from(await deep.arrayBuffer())))
+const buried = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
+assert.ok(wave.equals(Buffer.from(await buried.arrayBuffer())))
 const noes = new Set()
 for (const path of ['../outside.wav', '../Packs 2/other.wav', 'Ünï (1)/../loose.wav', `${nearShown}/outside.wav`, '/outside.wav', '//127.0.0.1/c$/x.wav', 'notes.txt', 'fake.wav', 'none.wav', '', ...links])
   await companion.sample(packs.id, path).then(() => assert.fail(`${path} was read`), (error) => noes.add(error.message))
@@ -201,7 +201,7 @@ await companion.sample('0'.repeat(32), 'loose.wav').catch((error) => noes.add(er
 assert.deepEqual([...noes], ['There is no such audio file on this computer'])
 await press('take')
 await until(() => companion.sample(packs.id, 'loose.wav').then(() => false, () => true))
-await assert.rejects(deep.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
+await assert.rejects(buried.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
 await assert.rejects(companion.samples(packs.id, nobody), /Choose this folder again/)
 rmSync(near, { recursive: true })
 step(`a chosen folder is listed and read, nothing beside it is (links tried: ${links.length}), and it can be taken back`)
@@ -376,8 +376,12 @@ if (keys) {
   // They stay there until the next move.
   assert.equal((await press([])).left[1999], 0.75)
   assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  // Pressure is controller 128, and goes the same way. The test instrument takes it away.
+  const pressure = 2 ** 31 + 128
+  const pressed = await turn([[pressure, 0, 0], [pressure, 1000, 0.125]])
+  assert.deepEqual([0, 500, 1000, 1999].map((i) => pressed.left[i]), [0.25, 0.1875, 0.125, 0.125])
   await companion.close(number)
-  step('it follows the bend and modulation wheels exactly')
+  step('it follows the bend and modulation wheels and the pressure of the keyboard exactly')
 }
 
 // One plugin takes its second input away from its first, and says -1 while that is off.

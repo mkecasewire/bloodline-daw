@@ -33,6 +33,23 @@ test "a file's pedal, bends and modulation are kept, and come out and in again t
     assert show_curve(back.modulation) == show_curve(w.modulation)
 }
 
+test "pressure comes from a file and goes back into one" {
+    let one = part("Lead", 0, [(0.0, 4.0, 60)])
+    one.pressures = [midi.Pressure { beat: 1.0, value: 127 }, midi.Pressure { beat: 2.0, value: 0 }]
+    let r = Rig.empty()
+    assert r.m.import_midi("pressed", file_of(midi.Song { tracks: [one] }), -1.0, -1.0)
+    assert !r.m.notice.contains("pressure") && !r.m.notice.contains("aftertouch")
+    let w = r.m.song.placed_wheels(r.m.song.project().clips[0].clone())
+    assert show_curve(w.pressure) == "0=0 1=0 1=1 2=1 2=0 4=0" && w.bend.is_empty()
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let file = r.m.midi_file.clone()
+    let sent = midi.read(file.view_of())?
+    assert sent.song.tracks.any({ t => t.pressures.any({ x => x.value == 127 && x.beat == 1.0 }) })
+    let again = Rig.empty()
+    assert again.m.import_midi("again", file, -1.0, -1.0)
+    assert show_curve(again.m.song.placed_wheels(again.m.song.project().clips[0].clone()).pressure) == show_curve(w.pressure)
+}
+
 test "a pedal that never comes up holds to the last key, and the file's own bend range counts" {
     let one = part("Lead", 0, [(0.0, 1.0, 60), (2.0, 1.0, 64)])
     one.controls = turned(64, [(0.5, 127)])

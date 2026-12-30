@@ -6,7 +6,7 @@ test "FM presets are complete, audible and finite" {
     // `voicing_tests` measures the later ones, some of which rise slowly.
     for k in 0..6u32 {
         let patch = fm_preset(k) ?? catalog.Preset { name: "", values: [] }
-        assert patch.values.len() == 59
+        assert patch.values.len() == 60
         let i = make(FM, 44100.0)
         for j in 0..59u32 { assert i.set(j, patch.values[j.to_u64()]) }
         assert i.note_on(60, 0.8)

@@ -264,7 +264,7 @@ test('a stop before the next process cancels the pending count', () => {
 
 /** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
 function withCell(material = 2) {
-  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0])
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0])
   words[13] = material
   words[19] = 1
   return words
@@ -321,7 +321,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
 test('switches that come by themselves are reported once, with their frame on the clock of the context', () => {
   const p = loaded()
   // Two cells of half a second, each followed by the next one, and the second row at 60 bpm.
-  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0]
+  const cells = [0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0, 0, 0, 11, 21, 5, 0, 0.5, 0.25, 0, 0, 0, 1, 0, 0]
   const words = Float64Array.from([...PLAN, ...cells, 2, 2, 0, 10, 0, 0, 0, 0, 0, 0, 11, 60, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 1, 1, 1, 2, 0, 0])
   words[14] = 1 + 3 + 14 + 12
   words[19] = 2
@@ -348,8 +348,8 @@ test('switches that come by themselves are reported once, with their frame on th
   assert.equal(posted.find((x) => x.switches)?.switches[0], 60)
 })
 
-// Unison, one voice, the sub, the pitch envelope and the LFOs of the Synth, at rest.
-const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+// Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
@@ -456,18 +456,25 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   const bent = withSynth()
   const modulated = withSynth()
   const reference = withSynth()
-  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0 })
+  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0, pressure: 0 })
   for (const player of [bent, modulated, reference]) {
     player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
   }
-  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity })
+  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity, pressure: 0 })
   const plain = reference.render(20)
   assert.deepEqual(modulated.render(20), plain)
   assert.notDeepEqual(bent.render(20), plain)
-  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1, pressure: 0 })
   assert.notDeepEqual(modulated.render(40), reference.render(40))
+  const pressed = withSynth()
+  const loose = withSynth()
+  for (const player of [pressed, loose]) player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: NaN })
+  assert.deepEqual(pressed.render(20), loose.render(20))
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: 1 })
+  assert.notDeepEqual(pressed.render(40), loose.render(40))
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
 })
 
@@ -551,7 +558,7 @@ test('while a cell plays the main track goes through its plugins outside, and th
     50, 2, 0, 1000, 0, 0,
     0, 5, 0, 0, 1, 1, 0, 0, 1, 2, 7, 0, 0, 1, 1, 0, 0, 1,
     0, 0,
-    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0,
+    1, 10, 20, 6, 0, 0.5, 1, 0, 0, 0, 1, 0, 0,
   ])
   const p = player()
   p.send({ type: 'reach', list: [{ device: 50, frames: LATE }] })
