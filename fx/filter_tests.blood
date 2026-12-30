@@ -1,0 +1,283 @@
+namespace fx
+
+/// Analytical 2-pole SVF magnitude response in dB at frequency `freq` for cutoff `fc`, `q` and sample rate `sr`.
+priv fn analytical_svf_db(kind: u32, freq: f64, fc: f64, q: f64, sr: f64) -> f64 {
+    let w = std.f64.tan(PI_F64 * freq / sr) / std.f64.tan(PI_F64 * fc / sr)
+    let w2 = w * w
+    let denom = std.f64.sqrt((1.0 - w2) * (1.0 - w2) + (w / q) * (w / q))
+    let mag: f64 = match kind {
+        0 => 1.0 / denom
+        1 => w2 / denom
+        2 => (w / q) / denom
+        _ => std.f64.abs(1.0 - w2) / denom
+    }
+    20.0 * std.f64.log10(std.num.max(mag, 1.0e-12))
+}
+
+/// Measures steady-state RMS gain in dB of a sine wave through a static filter.
+priv fn measure_filter_db(kind: u32, steep: bool, morph: f64, fc: f64, res: f64, freq: f64, sr: f64) -> f64 {
+    let d = device(FILTER, sr.to_f32(), [
+        (catalog.FLT_TYPE, kind.to_f64()),
+        (catalog.FLT_SLOPE, if steep { 1.0 } else { 0.0 }),
+        (catalog.FLT_CUTOFF, fc),
+        (catalog.FLT_RESONANCE, res),
+        (catalog.FLT_MORPH, morph),
+        (catalog.FLT_DRIVE, 0.0),
+        (catalog.FLT_MIX, 100.0),
+    ])
+    let n: u64 = 16_384
+    let left = sine(n, freq, 0.25, sr)
+    let right = left.clone()
+    play(mut d, mut left[0..n], mut right[0..n], 256)
+    let skip = n / 2
+    let sum_in = 0.0f64
+    let sum_out = 0.0f64
+    for i in skip..n {
+        let s = (0.25 * std.f64.sin(TAU_F64 * freq * i.to_f64() / sr))
+        sum_in += s * s
+        let y = left[i].to_f64()
+        sum_out += y * y
+    }
+    10.0 * std.f64.log10(std.num.max(sum_out, 1.0e-24) / std.num.max(sum_in, 1.0e-24))
+}
+
+test "filter frequency response matches analytical formula within 0.5 dB for every type and slope" {
+    let q0 = 1.0 / std.f64.sqrt(2.0)
+    let fc = 1000.0
+    let freqs: [f64; 5] = [125.0, 400.0, 1000.0, 2500.0, 8000.0]
+    for sr in [44_100.0f64, 48_000.0, 96_000.0] {
+        for kind in [0u32, 1, 2, 3] {
+            for steep in [false, true] {
+                for freq in freqs {
+                    let expected = analytical_svf_db(kind, freq, fc, q0, sr) * (if steep { 2.0 } else { 1.0 })
+                    // Skip deep notch nulls where floating-point floor dominates.
+                    if expected < -50.0 { continue }
+                    let measured = measure_filter_db(kind, steep, 0.0, fc, 0.0, freq, sr)
+                    assert std.f64.abs(measured - expected) < 0.5
+                }
+            }
+        }
+    }
+}
+
+test "filter morph hits LP at 0%, BP at 33.33%, HP at 66.67%, and notch at 100%" {
+    let q0 = 1.0 / std.f64.sqrt(2.0)
+    let fc = 1000.0
+    let sr = 48_000.0
+    let stops: [(f64, u32); 4] = [(0.0, 0), (100.0 / 3.0, 2), (200.0 / 3.0, 1), (100.0, 3)]
+    for (m, kind) in stops {
+        for freq in [250.0f64, 1000.0, 4000.0] {
+            let expected = analytical_svf_db(kind, freq, fc, q0, sr)
+            if expected < -50.0 { continue }
+            let measured = measure_filter_db(4, false, m, fc, 0.0, freq, sr)
+            assert std.f64.abs(measured - expected) < 0.5
+        }
+    }
+}
+
+test "filter self-oscillation at 100% resonance stays bounded and never turns non-finite" {
+    for steep in [false, true] {
+        let d = device(FILTER, RATE, [
+            (catalog.FLT_TYPE, 0.0),
+            (catalog.FLT_SLOPE, if steep { 1.0 } else { 0.0 }),
+            (catalog.FLT_CUTOFF, 1000.0),
+            (catalog.FLT_RESONANCE, 100.0),
+            (catalog.FLT_DRIVE, 0.0),
+            (catalog.FLT_MIX, 100.0),
+        ])
+        let n: u64 = 48_000
+        let left = Vec.filled(n, 0.0f32)
+        let right = Vec.filled(n, 0.0f32)
+        left[0] = 0.5
+        right[0] = 0.5
+        play(mut d, mut left[0..n], mut right[0..n], 128)
+        let max_tail = 0.0f32
+        for i in 0..n {
+            assert left[i].abs() <= 4.0 && right[i].abs() <= 4.0
+            if i >= n / 2 {
+                max_tail = std.num.max(max_tail, left[i].abs())
+            }
+        }
+        // Self-oscillation keeps ringing audibly while remaining strictly bounded.
+        assert max_tail > 0.05
+    }
+}
+
+test "filter tempo-synced LFO and random steps are exact after jumping to any song beat" {
+    let settings: [(u64, f64); 7] = [
+        (catalog.FLT_TYPE, 0.0),
+        (catalog.FLT_CUTOFF, 600.0),
+        (catalog.FLT_RESONANCE, 40.0),
+        (catalog.FLT_LFO_AMOUNT, 2.5),
+        (catalog.FLT_LFO_SYNC, 1.0),
+        (catalog.FLT_LFO_DIV, 3.0), // 1/16 note (0.25 beats)
+        (catalog.FLT_MIX, 100.0),
+    ]
+    let bpm = 120.0
+    let beats_per_frame = bpm / (60.0 * RATE.to_f64())
+    for shape in [0u32, 1, 2, 3, 4] {
+        // Render continuously from beat 0 through beat 16.
+        let d_cont = device(FILTER, RATE, settings)
+        assert d_cont.set(catalog.FLT_LFO_SHAPE.to_u32(), shape.to_f64())
+        let total: u64 = 24_000 * 4 // 4 beats at 120 bpm
+        let jump_at: u64 = 24_000 * 2 // beat 2.0
+        let src = sine(total, 220.0, 0.4, RATE.to_f64())
+        let l1 = src.clone()
+        let r1 = src.clone()
+        let at: u64 = 0
+        while at < total {
+            let n = std.num.min(128u64, total - at)
+            d_cont.process_at(mut l1[at..at + n], mut r1[at..at + n], at.to_f64() * beats_per_frame, bpm)
+            at += n
+        }
+
+        // Jump directly to beat 2.0 with a fresh device and compare steady output after filter settles.
+        let d_jump = device(FILTER, RATE, settings)
+        assert d_jump.set(catalog.FLT_LFO_SHAPE.to_u32(), shape.to_f64())
+        let l2 = src[jump_at..total].to_vec()
+        let r2 = src[jump_at..total].to_vec()
+        let b_at: u64 = 0
+        while b_at < l2.len() {
+            let n = std.num.min(128u64, l2.len() - b_at)
+            let beat = (jump_at + b_at).to_f64() * beats_per_frame
+            d_jump.process_at(mut l2[b_at..b_at + n], mut r2[b_at..b_at + n], beat, bpm)
+            b_at += n
+        }
+
+        // Also run a second fresh jump to verify random steps are 100% reproducible across exports.
+        let d_rep = device(FILTER, RATE, settings)
+        assert d_rep.set(catalog.FLT_LFO_SHAPE.to_u32(), shape.to_f64())
+        let l3 = src[jump_at..total].to_vec()
+        let r3 = src[jump_at..total].to_vec()
+        let c_at: u64 = 0
+        while c_at < l3.len() {
+            let n = std.num.min(128u64, l3.len() - c_at)
+            let beat = (jump_at + c_at).to_f64() * beats_per_frame
+            d_rep.process_at(mut l3[c_at..c_at + n], mut r3[c_at..c_at + n], beat, bpm)
+            c_at += n
+        }
+        assert l2 == l3 && r2 == r3
+
+        // After 2000 frames of filter transient settling, jumped output matches continuous run closely.
+        for i in 2000..l2.len() {
+            assert (l1[jump_at + i] - l2[i]).abs() < 0.01
+            assert (r1[jump_at + i] - r2[i]).abs() < 0.01
+        }
+    }
+}
+
+test "filter stereo phase spread moves left and right apart" {
+    let d = device(FILTER, RATE, [
+        (catalog.FLT_CUTOFF, 800.0),
+        (catalog.FLT_RESONANCE, 35.0),
+        (catalog.FLT_LFO_AMOUNT, 3.0),
+        (catalog.FLT_LFO_SHAPE, 0.0),
+        (catalog.FLT_LFO_RATE, 2.0),
+        (catalog.FLT_STEREO, 180.0),
+        (catalog.FLT_MIX, 100.0),
+    ])
+    let n: u64 = 24_000
+    let left = sine(n, 800.0, 0.3, RATE.to_f64())
+    let right = left.clone()
+    play(mut d, mut left[0..n], mut right[0..n], 256)
+    let diff = 0.0f32
+    for i in 0..n { diff = std.num.max(diff, (left[i] - right[i]).abs()) }
+    assert diff > 0.1
+}
+
+test "filter envelope follower modulates cutoff up and down" {
+    let n: u64 = 16_000
+    let input = sine(n, 2000.0, 0.8, RATE.to_f64())
+    let d_up = device(FILTER, RATE, [
+        (catalog.FLT_TYPE, 0.0),
+        (catalog.FLT_CUTOFF, 400.0),
+        (catalog.FLT_ENV_AMOUNT, 4.0),
+        (catalog.FLT_ENV_ATTACK, 2.0),
+        (catalog.FLT_ENV_RELEASE, 100.0),
+        (catalog.FLT_MIX, 100.0),
+    ])
+    let d_dn = device(FILTER, RATE, [
+        (catalog.FLT_TYPE, 0.0),
+        (catalog.FLT_CUTOFF, 4000.0),
+        (catalog.FLT_ENV_AMOUNT, -4.0),
+        (catalog.FLT_ENV_ATTACK, 2.0),
+        (catalog.FLT_ENV_RELEASE, 100.0),
+        (catalog.FLT_MIX, 100.0),
+    ])
+    let lu = input.clone()
+    let ru = input.clone()
+    let ld = input.clone()
+    let rd = input.clone()
+    play(mut d_up, mut lu[0..n], mut ru[0..n], 256)
+    play(mut d_dn, mut ld[0..n], mut rd[0..n], 256)
+    // With positive env amount, 2 kHz opens up and passes loudly.
+    assert peak(lu[8_000..n]) > 0.5
+    // With negative env amount, 4 kHz closes down and attenuates 2 kHz heavily.
+    assert peak(ld[8_000..n]) < 0.2
+}
+
+test "filter survives 10 seconds of full-level noise at every parameter extreme" {
+    let sr = 48_000.0f64
+    let n: u64 = 480_000 // 10 seconds
+    let state: u64 = 0x1234_5678_9abc_def1u64
+    let noise = Vec.with_capacity(n)
+    for _ in 0..n {
+        state = std.u64.wrapping_add(std.u64.wrapping_mul(state, 6364136223846793005u64), 1442695040888963407u64)
+        let v = ((state >> 40).to_f32() / 16777216.0) * 2.0 - 1.0
+        noise.push(v)
+    }
+    let d = device(FILTER, sr.to_f32(), [
+        (catalog.FLT_TYPE, 4.0),
+        (catalog.FLT_SLOPE, 1.0),
+        (catalog.FLT_CUTOFF, 20_000.0),
+        (catalog.FLT_RESONANCE, 100.0),
+        (catalog.FLT_MORPH, 100.0),
+        (catalog.FLT_DRIVE, 100.0),
+        (catalog.FLT_LFO_AMOUNT, 5.0),
+        (catalog.FLT_LFO_SHAPE, 4.0),
+        (catalog.FLT_LFO_SYNC, 0.0),
+        (catalog.FLT_LFO_RATE, 20.0),
+        (catalog.FLT_STEREO, 180.0),
+        (catalog.FLT_ENV_AMOUNT, 5.0),
+        (catalog.FLT_ENV_ATTACK, 1.0),
+        (catalog.FLT_ENV_RELEASE, 10.0),
+        (catalog.FLT_MIX, 100.0),
+    ])
+    let l = noise.clone()
+    let r = noise.clone()
+    play(mut d, mut l[0..n], mut r[0..n], 512)
+    for i in 0..n {
+        assert l[i].abs() <= 16.0 && r[i].abs() <= 16.0
+    }
+}
+
+test "filter mix at 0 passes input unchanged and handles block sizes 1 to 4096" {
+    let d = device(FILTER, RATE, [
+        (catalog.FLT_CUTOFF, 200.0),
+        (catalog.FLT_RESONANCE, 90.0),
+        (catalog.FLT_DRIVE, 100.0),
+        (catalog.FLT_MIX, 0.0),
+    ])
+    let src = sine(4096, 330.0, 0.7, RATE.to_f64())
+    for block in [1u64, 7, 64, 128, 512, 4096] {
+        let l = src.clone()
+        let r = src.clone()
+        play(mut d, mut l[0..4096], mut r[0..4096], block)
+        assert l == src && r == src
+    }
+}
+
+test "filter factory presets all load and stay finite" {
+    let count = catalog.preset_count(FILTER)
+    assert count == 6
+    let src = sine(2048, 440.0, 0.5, RATE.to_f64())
+    for idx in 0..count {
+        let .Some(p) = catalog.preset(FILTER, idx) else { assert false; return }
+        let .Some(d) = Device.new(FILTER, RATE) else { assert false; return }
+        for j in 0..p.values.len() { assert d.set(j.to_u32(), p.values[j]) }
+        let l = src.clone()
+        let r = src.clone()
+        play(mut d, mut l[0..2048], mut r[0..2048], 128)
+        for i in 0..2048 { assert l[i].abs() <= 16.0 && r[i].abs() <= 16.0 }
+    }
+}

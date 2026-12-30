@@ -87,7 +87,7 @@ pub fn Model.launcher_h(m: Model) -> f64 { std.f64.max(0.0, m.desk_end() - BAR_H
 
 /// Whether a surface point lies on the grid.
 pub fn Model.on_grid_area(m: Model, x: f64, y: f64) -> bool {
-    m.launch.open && x >= TIMELINE_X && x < m.w && y >= BAR_H && y < BAR_H + m.launcher_h()
+    m.launch.open && x >= m.timeline_x() && x < m.w && y >= BAR_H && y < BAR_H + m.launcher_h()
 }
 
 /// Brings the grid up to date with the project and the engine's last report.
@@ -642,7 +642,7 @@ fn Model.free_row(mut m: Model, track: u32, from: u64) -> Option<u32> {
 /// Puts a file into the selected cell, or into a new one if none is selected.
 pub fn Model.add_file_to_grid(mut m: Model, sample: u32) {
     if m.cursor_place() is .Some(p) { m.ask_fill(.File { sample, bpm: 0.0 }, p); return }
-    let _ = m.drop_beside(sample, TIMELINE_X + GRID_LEFT, BAR_H + GRID_TOP)
+    let _ = m.drop_beside(sample, m.timeline_x() + GRID_LEFT, BAR_H + GRID_TOP)
 }
 
 // Copies the selected clips of the song, each to the first free row of its own track.
