@@ -311,15 +311,19 @@ fn Builder.plugins_of(mut b: Builder, set: ableton.Set, made: LiveDevices, on: s
             if id == 0 && !away { continue }
             if !away { b.kept_plugins += 1 }
             let moved: Vec<session.Lane> = []
-            if p.vst2 && !p.moved.is_empty() {
-                // It counts its settings in its own way, and nothing in the set says which one of the other version is the same.
-                tell_of(mut b.device_losses, "Automation of ${many(p.moved.len(), "setting")} of $name.", on)
-            } else {
-                for x in p.moved {
-                    if !b.has_room(x.points.len()) { continue }
-                    moved.push(session.Lane { target: id, param: x.id, name: x.name.clone(), points: [session.Point { beat: q.time, value: q.value } for q in x.points] })
+            let lost_lanes: u64 = 0
+            for x in p.moved {
+                let (param, called) = (x.id, x.name.clone())
+                if p.vst2 {
+                    let .Some((other, theirs)) = same_setting(b.conversions, p.source, plugin.replacement, x) else { lost_lanes += 1; continue }
+                    if moved.view_of().any({ l => l.param == other }) { lost_lanes += 1; continue }
+                    param = other
+                    called = theirs
                 }
+                if !b.has_room(x.points.len()) { continue }
+                moved.push(session.Lane { target: id, param, name: called, points: [session.Point { beat: q.time, value: q.value } for q in x.points] })
             }
+            if lost_lanes > 0 { tell_of(mut b.device_losses, "Automation of ${many(lost_lanes, "setting")} of $name.", on) }
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
             if away { missing = .Some(session.Original { on: !plugin.active_id().is_empty(), plugin: move plugin, lanes: move moved }) } else {
                 lanes.append_move(move moved)

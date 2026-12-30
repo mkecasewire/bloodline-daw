@@ -983,6 +983,7 @@ app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample i
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files, sources and conversions; bytes needed, writes only if `out` is large enough
 app_live_converted(h, source: u32, data: [u8]) -> bool    supplies base64 VST3 state once for a requested VST2 instance
+app_live_settings(h, source: u32, json: [u8]) -> bool     what that VST3 version calls its settings, a list of { id, name, value }, for its automation
 app_live_found(h, found: [u8]) -> bool           one number per file: 0 missing, 1 found, 2 by its place alone
 app_live_looking(h, files: u32) -> bool          files looked through so far; false if the search shall stop
 app_live_unsure(h, json: [u8]) -> bool           for each file the folder of another with only the same name, or ""
@@ -1811,6 +1812,8 @@ damaged or beyond that is left out, and the report says which.
 `app_plugin_names` says what this computer has. `conversions` of `app_live_needs` asks for the settings of VST2 plugins: once the
 user has pressed Import, `convertPluginSettings` opens the VST3 version, gives it the VST2 settings with their id, reads
 the VST3 settings back and hands them to `app_live_converted`. If that fails, the plugin starts at its usual settings, and the report says so.
+If the set automates the plugin, `app_live_settings` then brings the names and values of the VST3 settings. The two versions number their settings
+in different ways, so a lane goes only to the one setting that has the same name and stands at the same value (`same_setting`).
 
 A session holds settings from 1,024 characters on once, for the project and all undo steps together (`session/settings.blood`). There
 `state` is a key; `Session.settings` gives the text and `Session.whole_plugin` a plugin with its texts. Saved songs have the texts.
