@@ -58,8 +58,7 @@ pub fn Model.reveal_picked(mut m: Model) {
     if m.picked.is_empty() { return }
     let track = if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) { c.track } else { return }
     let row = m.song.project().tracks.find_index({ t => t.id == track }) ?? 0
-    let fits = std.f64.max(1.0, std.f64.floor(m.lanes_h() / ROW_H)).to_u64()
-    if row >= m.top + fits { m.top = row + 1 - fits }
+    m.reveal_row(row)
 }
 
 /// What a field shows.
