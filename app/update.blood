@@ -85,6 +85,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             // The grid gets its keys back from a menu or a name.
             m.launch.focus = m.launch.open && m.drag.is_none()
             if m.menu is .Sampled { m.sampled.loading = .None }
+            if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
             else if m.menu is .Export && m.export_ui.is_running() { () }

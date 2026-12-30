@@ -682,7 +682,12 @@ app_carry(h, set: u32) -> bool                   whether automation goes along w
 app_notes_height(h, set: f64) -> f64             the height given to the note editor, 0 for the window's; a negative `set` only asks
 app_sounds(h, mut out: [u8]) -> u32              JSON of the person's own sounds; bytes needed, writes only if `out` is large enough
 app_sounds_audio(h, mut out: [u32]) -> u32       recordings that the latest change brought, as pairs of the id there and in the song or file; numbers needed
-app_sounds_load(h, json: [u8], add: bool) -> bool    takes the stored sounds in place of those here, or adds those of a file; false changes nothing
+app_sounds_load(h, json: [u8]) -> bool           takes the stored sounds in place of those here; false changes nothing
+app_sounds_open(h, json: [u8]) -> bool           shows the sounds of a file: `{ name, sounds }`, each sound as text of a list with only that one; false after a notice
+app_sounds_chosen(h, mut out: [u8]) -> u32       JSON of the own sounds to put into a file; bytes needed
+app_sounds_hear(h, mut out: [f64]) -> u32        plan of the sound to listen to, with the recording ids of the open file; numbers needed
+app_sounds_heard(h)                              that sound has ended
+app_sounds_same(h, id: u32, known: u32) -> bool  the own recording `id` is the same as `known`, which takes its place
 app_sound_place(h, id: u32, pairs: [u32]) -> bool    puts the sound of effect 175 on its track; pairs of a recording's id there and in the song
 app_live_track(h) -> u32                         the track that notes played by hand go to, 0 for none
 app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that track: kind, number of settings and settings of each; words needed
@@ -748,7 +753,7 @@ choose a project file, `26` open the chosen project file, `40` the preferences w
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the own sounds to a file (0) or choose one to add (1). `181` make the audio that `app_render_request` names. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
@@ -1031,8 +1036,14 @@ first, then built-in ones, else "Modified".
   fails, or another tab changed the list, it hands the app the last stored list, so the app never shows what is not kept.
 - Effect `175` with the id of a sound asks for its recordings. `addTracks` of `web/exchange.js` brings those that the song
   lacks into it, and its last step is `app_sound_place`. A newer choice or another project makes that refuse.
-- A `.bloodsounds` file is the same list as `sounds.json` in the archive of `web/bundle.js`, with the audio. The app checks
-  every field of a list, stored or from a file, before it takes any of it. A list it cannot read is never written over.
+- A `.bloodsounds` file is a list of the same form as `sounds.json` in the archive of `web/bundle.js`, with the audio
+  (`web/sound-file.js`). The page hands the app each sound of it as a list of its own, so that a damaged one stops no other.
+  The app checks every field of a list, stored or from a file, before it takes any of it. A stored list that it cannot read is
+  never written over.
+- `app/sound_files.blood` shows an open file. Nothing is stored before **Add**. To listen, the app makes a plan of a
+  scratch song, and the page renders it with `web/render-worker.js` and plays it in the preview player.
+- Before it stores a new recording, the page compares it with those that have the same name, rate and length. If one has the
+  same audio, `app_sounds_same` puts it in place of the new one, and so do changes that are still waiting to be stored.
 - A sampled instrument is placed as a new device, without the zones whose recording is missing. A list may be as large as a
   saved song; a sound that would make it larger is refused.
 

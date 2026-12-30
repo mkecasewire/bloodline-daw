@@ -275,7 +275,7 @@ pub fn Model.rescue_notes(mut m: Model, track: u32, at: f64, whole: f64, loops: 
         let (what, second, a, b) = (events[4 * i], events[4 * i + 1], events[4 * i + 2], events[4 * i + 3])
         if what == 2.0 { let _ = m.take_wheels(second, a, b) } else if a >= 0.0 && a <= 127.0 { let _ = m.take_note(second, a.to_u32(), b, what == 1.0) }
     }
-    let (x, first) = kept_rounds(m, session.seconds_to_beats(whole, m.bpm()))
+    let (x, first) = kept_rounds(m, beats_in(m, whole))
     let rounds = if x.takes is .Some(t) { t.count.to_f64() } else { 1.0 }
     x.wheels = kept_wheels(m, first, rounds * x.dur)
     m.rec.played.clear()
