@@ -9,6 +9,7 @@ class Player extends AudioWorkletProcessor {
     this.failed = false
     // Number of the last transport command, echoed so the page can ignore reports from before it.
     this.seq = 0
+    this.count = null
     this.elapsed = 0
     this.quiet = true
     this.port.onmessage = ({ data }) => {
@@ -47,6 +48,10 @@ class Player extends AudioWorkletProcessor {
       case 'drop':
         x.bl_sample_drop(handle, message.id)
         return
+      case 'count':
+        if (this.count) this.answerCount(-1)
+        this.count = message
+        return
       case 'play':
         x.bl_play(handle, message.at)
         break
@@ -57,6 +62,8 @@ class Player extends AudioWorkletProcessor {
         x.bl_seek(handle, message.at)
         break
     }
+    // A newer transport command supersedes a count that has not started yet.
+    if (this.count) this.answerCount(-1)
     this.seq = message.seq
     this.report()
   }
@@ -65,12 +72,19 @@ class Player extends AudioWorkletProcessor {
     this.port.postMessage({ type: 'answer', ok })
   }
 
+  answerCount(frame) {
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'count', seq: this.count.seq, frame, latency: x.bl_latency(handle) })
+    this.count = null
+  }
+
   report() {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
     const peaks = this.engine.meters()
     this.elapsed = 0
-    this.quiet = !playing && peaks.every((peak) => peak === 0)
+    // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
+    this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
     this.port.postMessage({ type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }, [
       peaks.buffer,
     ])
@@ -80,6 +94,16 @@ class Player extends AudioWorkletProcessor {
     const [left, right] = outputs[0]
     if (this.failed) return false
     try {
+      // Only here does currentFrame identify the first frame we are about to play.
+      if (this.count) {
+        const { x, handle } = this.engine
+        const { at, beats, seq } = this.count
+        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats > 0 && beats <= 0xffffffff
+        const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
+        this.answerCount(wait ? currentFrame + wait : -1)
+        this.seq = seq
+        this.report()
+      }
       this.engine.render(left.length)
       left.set(this.engine.left)
       right.set(this.engine.right)

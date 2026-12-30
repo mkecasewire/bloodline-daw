@@ -1,0 +1,6 @@
+/// Plays instruments live from keys, on the audio thread. Builds `play.wasm`.
+Package {
+    name: "play"
+    caps: [.Fs]
+    deps: [Dep { name: "synth", caps: [.Fs] }, Dep { name: "notefx" }]
+}

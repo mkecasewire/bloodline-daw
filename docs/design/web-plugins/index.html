@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bloodline • Stone Phaser measurement</title>
+<style>
+  body { max-width: 46rem; margin: 4rem auto; padding: 1rem; font: 16px/1.5 system-ui; background: #edeeee; color:#161616 }
+  h1 { font-size: 1.4rem }
+  output { display: block; white-space: pre-wrap; padding: 1em; margin-top: 1em; background: #d3d4d5 }
+</style>
+<h1>Bloodline and Stone Phaser</h1>
+<p>This offline test renders an impulse and noise in a worker at 48 kHz. Nothing plays or uploads.
+Choose the pinned StonePhaserStereo.wasm described in the design.</p>
+<label>Plugin <input type="file" accept=".wasm"></label>
+<output>Waiting for the plugin.</output>
+<script type="module">
+  const input = document.querySelector('input')
+  const result = document.querySelector('output')
+  input.onchange = async () => {
+    const [file] = input.files
+    if (!file) return
+    input.disabled = true
+    result.textContent = 'Measuring…'
+    let worker
+    let timer
+    try {
+      if (file.size > 1024 * 1024) throw Error('Unexpected file size')
+      const bytes = await file.arrayBuffer()
+      const hash = await crypto.subtle.digest('SHA-256', bytes)
+      const hex = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('')
+      if (hex !== '31cae452c65d14348d4b579a8abbf3a064017a4fe438f76b7ffbd06faa136c93') {
+        throw Error('This is not the pinned Stone Phaser build.')
+      }
+      worker = new Worker('./measure.js', { type: 'module' })
+      result.textContent = await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(Error('Timed out')), 60000)
+        worker.onerror = e => reject(Error(e.message))
+        worker.onmessage = e => resolve(e.data)
+        worker.postMessage(bytes, [bytes])
+      })
+    } catch (error) {
+      result.textContent = error.message
+    } finally {
+      clearTimeout(timer)
+      worker?.terminate()
+      input.disabled = false
+      input.value = ''
+    }
+  }
+</script>

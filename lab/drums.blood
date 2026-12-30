@@ -1,0 +1,83 @@
+/// Plain drum sounds by calculation, until there is a drum machine to play them.
+namespace lab
+
+/// One drum, played once at full velocity.
+priv struct Hit {
+    pitch: u32
+    /// -1 left to 1 right.
+    pan: f32
+    sound: Vec<f32>
+}
+
+/// A falling sine for the body and high-passed noise for the rest. Times are to -60 dB, in seconds.
+priv struct Recipe {
+    pitch: u32
+    pan: f32 = 0.0
+    hz: f64 = 0.0
+    /// How far above `hz` the body starts.
+    drop_hz: f64 = 0.0
+    drop_s: f64 = 0.1
+    body: f64 = 0.0
+    body_s: f64 = 0.1
+    noise: f64 = 0.0
+    noise_s: f64 = 0.1
+    noise_from_hz: f64 = 1000.0
+}
+
+/// The keys `patterns` writes: kick, cross-stick, snare, closed hat and three toms.
+priv const KIT: [Recipe; 7] = [
+    Recipe { pitch: 36, hz: 48.0, drop_hz: 170.0, drop_s: 0.16, body: 0.85, body_s: 0.45, noise: 0.08, noise_s: 0.02 },
+    Recipe { pitch: 37, pan: -0.25, hz: 1650.0, body: 0.25, body_s: 0.05, noise: 0.15, noise_s: 0.03, noise_from_hz: 2500.0 },
+    Recipe { pitch: 38, hz: 185.0, drop_hz: 90.0, body: 0.4, body_s: 0.18, noise: 0.4, noise_s: 0.24, noise_from_hz: 1200.0 },
+    Recipe { pitch: 42, pan: 0.25, noise: 0.35, noise_s: 0.09, noise_from_hz: 7000.0 },
+    Recipe { pitch: 45, pan: 0.4, hz: 90.0, drop_hz: 60.0, drop_s: 0.2, body: 0.6, body_s: 0.5, noise: 0.06, noise_s: 0.05 },
+    Recipe { pitch: 47, pan: 0.1, hz: 125.0, drop_hz: 80.0, drop_s: 0.2, body: 0.6, body_s: 0.4, noise: 0.06, noise_s: 0.05 },
+    Recipe { pitch: 50, pan: -0.3, hz: 170.0, drop_hz: 100.0, drop_s: 0.2, body: 0.6, body_s: 0.35, noise: 0.06, noise_s: 0.05 },
+]
+
+priv fn drum_kit(rate: f64) -> Vec<Hit> {
+    let hits: Vec<Hit> = []
+    for r in KIT { hits.push(Hit { pitch: r.pitch, pan: r.pan, sound: r.strike(rate) }) }
+    hits
+}
+
+priv fn Recipe.strike(r: Recipe, rate: f64) -> Vec<f32> {
+    let seconds = std.f64.max(r.body_s, r.noise_s)
+    let n = (seconds * rate).to_u64()
+    let sound: Vec<f32> = Vec.with_capacity(n)
+    let fall = 6.9 / r.drop_s
+    // A one-pole low-pass, taken away from the noise. Twice, for a steeper edge.
+    let smooth = 1.0 - std.f64.exp(-std.f64.TAU * std.f64.min(r.noise_from_hz / rate, 0.45))
+    let low = 0.0
+    let lower = 0.0
+    let seed = r.pitch
+    for i in 0..n {
+        let t = i.to_f64() / rate
+        let turns = r.hz * t + r.drop_hz * (1.0 - std.f64.exp(-fall * t)) / fall
+        let body = r.body * std.f64.sin(std.f64.TAU * turns) * std.f64.exp(-6.9 * t / r.body_s)
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+        let white = seed.to_f64() / 2_147_483_648.0 - 1.0
+        low += smooth * (white - low)
+        let high = white - low
+        lower += smooth * (high - lower)
+        let noise = r.noise * (high - lower) * std.f64.exp(-6.9 * t / r.noise_s)
+        // Half a millisecond in and two out, so that neither end clicks.
+        let edge = std.f64.min(1.0, std.f64.min(t / 0.0005, (seconds - t) / 0.002))
+        sound.push(((body + noise) * edge).to_f32())
+    }
+    sound
+}
+
+/// Adds the drum from frame `at` on. What passes the end goes to the start.
+priv fn add_hit(h: Hit, at: u64, velocity: f64, mut left: [f32], mut right: [f32]) {
+    let gain = (velocity * velocity).to_f32()
+    let gain_l = gain * (1.0 - std.num.max(h.pan, 0.0))
+    let gain_r = gain * (1.0 + std.num.min(h.pan, 0.0))
+    let k = at % left.len()
+    for x in h.sound {
+        left[k] += x * gain_l
+        right[k] += x * gain_r
+        k += 1
+        if k == left.len() { k = 0 }
+    }
+}

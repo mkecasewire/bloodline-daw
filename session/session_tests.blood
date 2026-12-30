@@ -497,12 +497,15 @@ test "reset keeps only the named samples" {
 
 priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
     let track = pick_id([x.id for x in s.project().tracks], mut t)
+    let other = pick_id([x.id for x in s.project().tracks], mut t)
     let clip = pick_id([x.id for x in s.project().clips], mut t)
     let clips = [clip, pick_id([x.id for x in s.project().clips], mut t)]
     // Quarter beats make edges meet often; the odd third makes rounding matter.
     let beat = t.pick(160).to_f64() / 4.0 + if t.pick(4) == 0 { 1.0 / 3.0 } else { 0.0 }
     let by = beat - 20.0
-    match t.pick(if tempo { 19 } else { 18 }) {
+    let device = pick_id([d.id for d in all_devices(s.project())], mut t)
+    let chain = if t.pick(4) == 0 { 0 } else { track }
+    match t.pick(if tempo { 31 } else { 30 }) {
         0 => { let _ = s.add_track("T") }
         1 => { let _ = s.duplicate_track(track) }
         2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
@@ -518,6 +521,17 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
+        18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
+        19 | 20 => { let _ = s.set_track_group(track, if t.pick(4) == 0 { 0 } else { other }) }
+        21 => { if t.pick(4) == 0 { let _ = s.ungroup(track) } }
+        22 => { let _ = s.set_send(track, other, beat / 40.0) }
+        23 => { let _ = s.remove_send(track, other) }
+        24 => { let _ = s.set_instrument(track, catalog.INSTRUMENTS[t.pick(catalog.INSTRUMENTS.len())]) }
+        25 => { let _ = s.add_effect(chain, catalog.EFFECTS[t.pick(catalog.EFFECTS.len())], t.pick(4)) }
+        26 => { let _ = s.copy_effect(device, chain, t.pick(4)) }
+        27 => { let _ = if t.bool() { s.reorder_effect(device, t.pick(4)) } else { s.remove_device(device) } }
+        28 => { let _ = s.set_device_param(device, t.pick(8).to_u32(), by) }
+        29 => { let _ = if t.bool() { s.set_device_on(device, t.bool()) } else { s.set_device_sample(device, 0, t.pick(2).to_u32()) } }
         _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
     }
 }
@@ -633,6 +647,65 @@ priv fn range_fixture() -> Session {
     s
 }
 
+test "joining restores outer fades and keeps the earlier clip's id and name" {
+    let s = fixture()
+    let id = s.add_clip(2, 1, 1.0) ?? 0
+    assert s.rename_clip(id, "  Take 1 ")
+    assert !s.rename_clip(id, "   ")
+    s.set_fade_in(id, 0.2)
+    s.set_fade_out(id, 0.5)
+    let before = s.p.clone()
+    let right = s.split(id, 3.0) ?? 0
+    let split = s.p.clone()
+    assert s.join_clips(right, id) == .Some(id)
+    assert s.project().clips == before.clips
+    assert s.project().clips[0].name == "Take 1"
+    assert s.undo() && s.project() == split
+}
+
+test "joining needs a continuous source on one track with matching gain and no inner fades" {
+    for kind in 0..8u64 {
+        let s = fixture()
+        let a = s.add_clip(1, 1, 0.0) ?? 0
+        let b = s.split(a, 4.0) ?? 0
+        let other = if kind == 0 { a } else { b }
+        match kind {
+            1 => { s.move_clips([b], 0.0, 1) }
+            2 => { s.move_clips([b], 1.0, 0) }
+            3 => { s.set_clip_gain(b, 0.5) }
+            4 => { s.set_fade_out(a, 0.1) }
+            5 => { s.set_fade_in(b, 0.1) }
+            6 => { s.trim_start(b, 5.0); s.move_clips([b], -1.0, 0) }
+            7 => { s.p.clips[1].sample = add_sample(mut s, 64_000) }
+            _ => ()
+        }
+        let rev = s.revision()
+        assert s.join_clips(a, other).is_none()
+        assert s.revision() == rev
+    }
+}
+
+test "paste ignores deleted samples and keeps distances after the source tracks are removed" {
+    let s = fixture()
+    let other = add_sample(mut s, 64000)
+    let a = s.add_clip(1, 1, 0.0) ?? 0
+    let b = s.add_clip(2, other, 2.0) ?? 0
+    let c = s.add_clip(3, 1, 5.0) ?? 0
+    let .Some(copy) = move s.copy_selection([c, b, a]) else { assert false; return }
+    s.reset([1])
+    assert s.set_bpm(60.0)
+    let (made, end) = s.paste(copy, .None, 10.0)
+    assert made.len() == 2 && end == 23.0
+    assert s.project().tracks.len() == 3
+    assert layout(s, s.project().tracks[1].id).is_empty()
+    assert layout(s, s.project().tracks[2].id) == "${made[1]}:15.0-23.0@0.0"
+    assert s.undo() && s.project().tracks.is_empty()
+    let rev = s.revision()
+    assert s.paste(copy, .None, MAX_BEATS).0.is_empty()
+    assert s.revision() == rev
+    assert s.project().tracks.is_empty()
+}
+
 priv fn read_words(s: Session, posted: f64) -> Vec<f64> {
     let words: Vec<f64> = []
     let size = s.plan(posted, mut words)
@@ -663,8 +736,17 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
             assert full[13] >= before[13] && full[14] == 1.0
             if full[13] == before[13] {
                 assert full[8] == before[8]
-                let end = 20 + 6 * full[8].to_u64()
-                for i in 0..full[8].to_u64() { assert full[20 + 6 * i] == before[20 + 6 * i] }
+                assert full[12] == before[12]
+                let devices = 20 + 6 * full[8].to_u64()
+                let params = devices + 6 * full[9].to_u64()
+                let sends = params + full[10].to_u64() + full[11].to_u64()
+                assert full[9..12] == before[9..12] && full[devices..params] == before[devices..params]
+                let end = sends + 4 * full[12].to_u64()
+                // Ids, kinds and routes hold; levels may differ.
+                for i in 0..full[8].to_u64() {
+                    for k in [0u64, 4, 5] { assert full[20 + 6 * i + k] == before[20 + 6 * i + k] }
+                }
+                for i in 0..full[12].to_u64() { assert full[sends + 4 * i..sends + 4 * i + 3] == before[sends + 4 * i..sends + 4 * i + 3] }
                 assert full[end..] == before[end..]
                 assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
                 assert posted[0..14] == full[0..14] && posted[16..] == full[16..end]

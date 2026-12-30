@@ -125,6 +125,44 @@ pub fn app_demo(handle: u64, ids: [u32]) -> bool {
     s.model.demo(ids)
 }
 
+/// Reads the unpacked XML of an Ableton Live set and shows what it needs; false after a notice that says what is wrong.
+@export("app_live_open")
+pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_live(text, xml)
+}
+
+/// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_needs")
+pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the Live set have been found: one number per file, 0 for missing.
+@export("app_live_found")
+pub fn app_live_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_found(found)
+}
+
+/// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
+@export("app_live_build")
+pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_live(ids)
+}
+
 /// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
 @export("app_host_state")
 pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
@@ -133,6 +171,25 @@ pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
     let rate = if sample_rate > 0.0 && sample_rate < 1000000.0 { sample_rate.to_f64() } else { 0.0 }
     s.model.host = Host { save, sound, rate }
     s.model.stale = true
+}
+
+/// Lists the output devices for the preferences: state 0 cannot be chosen, 1 names hidden, 2 listed; `chosen` counts
+/// from 1; one name on each line. False changes nothing.
+@export("app_outputs")
+pub fn app_outputs(handle: u64, state: u32, chosen: u32, names: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(names)? } catch { std.Malformed => return false }
+    s.model.set_outputs(state, chosen, text)
+}
+
+/// Tells the preferences about storage in bytes, negative if unknown. `kept`: 0 may be cleared, 1 kept, 2 the browser
+/// refused to keep it, 3 unknown. False changes nothing.
+@export("app_storage")
+pub fn app_storage(handle: u64, used: f64, room: f64, kept: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_storage(used, room, kept)
 }
 
 /// Shows a message in the status bar until the next action; an empty one clears it.
@@ -150,4 +207,34 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}
+
+/// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
+/// value up and down.
+@export("app_cursor")
+pub fn app_cursor(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.cursor()
+}
+
+/// The selected file, or zero. The host loads it only when the selection changes.
+@export("app_preview_sample")
+pub fn app_preview_sample(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.preview.sample
+}
+
+/// Reports the position in seconds of the current preview. Late reports for another file are ignored.
+@export("app_preview_state")
+pub fn app_preview_state(handle: u64, id: u32, position: f64, playing: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if id == 0 || id != s.model.preview.sample || !position.is_finite() || position < 0.0 { return }
+    if s.model.song.sample(id) is .Some(x) {
+        s.model.preview.position = std.f64.min(position, x.seconds())
+        s.model.preview.playing = playing
+        s.model.stale = true
+    }
 }

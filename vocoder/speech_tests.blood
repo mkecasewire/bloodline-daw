@@ -1,0 +1,184 @@
+namespace vocoder
+
+// Average 12 Hann-windowed spectra, then find the octave fraction with
+// the highest mean power per bin. Using mean power avoids favouring wide high bands.
+priv fn strongest(xs: [f32]) -> f64 {
+    let n: u64 = 4096
+    let window = audio.hann_window(n)
+    let spectrum = Vec.filled<f64>(n / 2, 0.0)
+    for frame in 0..12u64 {
+        let re = Vec.filled<f32>(n, 0.0)
+        let im = Vec.filled<f32>(n, 0.0)
+        for i in 0..n { re[i] = xs[(frame + 2) * n + i] * window[i] }
+        audio.fft_radix2_inplace(mut re, mut im, n)
+        for i in 0..n / 2 { spectrum[i] += (re[i] * re[i] + im[i] * im[i]).to_f64() }
+    }
+    let best: f64 = 0.0
+    let hz: f64 = 0.0
+    for bin in 6..900u64 {
+        let width = std.num.max(1, bin / 24)
+        let power: f64 = 0.0
+        for i in bin - width..=bin + width { power += spectrum[i] }
+        power /= (2 * width + 1).to_f64()
+        if power > best {
+            best = power
+            hz = bin.to_f64() * RATE.to_f64() / n.to_f64()
+        }
+    }
+    hz
+}
+
+test "the peak of noise follows five pitched voices and moves by the requested semitones" {
+    let carrier = noise(57344, 117)
+    for (hz, shift) in [
+        (140.0f64, 0.0f64), (320.0, 0.0), (700.0, 0.0), (1550.0, 0.0), (4100.0, 0.0),
+        (700.0, -12.0), (700.0, 12.0), (1550.0, 5.0), (1550.0, -7.0),
+    ] {
+        let d = make(RATE, 32.0)
+        assert d.set(4, 0.0) && d.set(3, shift)
+        let out = mono(mut d, carrier, sine(carrier.len(), hz))
+        let measured = strongest(out)
+        let expected = hz * std.f64.exp2(shift / 12.0)
+        // Adjacent centres in this bank are 2.64 semitones apart.
+        assert (12.0 * std.f64.log2(measured / expected)).abs() < 2.7
+    }
+}
+
+test "level stays within four dB over the full band count range" {
+    let carrier = noise(24576, 717)
+    for voice in [sine(24576, 550.0), noise(24576, 218)] {
+        let quietest: f64 = 1000.0
+        let loudest: f64 = 0.0
+        for n in 8..=32u64 {
+            let d = make(RATE, n.to_f64())
+            let out = mono(mut d, carrier, voice)
+            let value = rms(out[8192..])
+            assert value > 0.001 && value < 2.0
+            quietest = std.num.min(quietest, value)
+            loudest = std.num.max(loudest, value)
+        }
+        let db = 20.0 * std.f64.log10(loudest / quietest)
+        assert db <= 4.0
+    }
+}
+
+test "silent voice gives silence for the external carrier and every built-in chord" {
+    let carrier = noise(4096, 21)
+    let silence = Vec.filled<f32>(4096, 0.0)
+    let d = make(RATE, 32.0)
+    assert mono(mut d, carrier, silence) == silence
+    assert d.set(5, 1.0)
+    for chord in 0..4u64 {
+        assert d.set(7, chord.to_f64())
+        assert mono(mut d, carrier, silence) == silence
+    }
+}
+
+test "hold freezes the shape, and releasing it follows the controlling sound again" {
+    let d = make(RATE, 24.0)
+    let carrier = noise(24000, 5)
+    let _ = mono(mut d, carrier, sine(24000, 500.0))
+    assert d.set(8, 1.0)
+    let twin = d.clone()
+    let silence = Vec.filled<f32>(24000, 0.0)
+    let other = sine(24000, 5000.0)
+    let a = mono(mut d, carrier, silence)
+    assert a == mono(mut twin, carrier, other)
+    assert rms(a) > 0.01
+    assert d.set(8, 0.0)
+    let faded = mono(mut d, carrier, silence)
+    assert rms(faded[22000..]) < 0.02 * rms(a)
+}
+
+test "analysis links opposite voice channels without collapsing the external stereo image" {
+    let d = make(RATE, 16.0)
+    assert d.set(4, 0.0)
+    let l = noise(8192, 52)
+    let r = l.clone()
+    let a = sine(8192, 880.0)
+    let b = a.clone()
+    for i in 0..l.len() {
+        r[i] = -0.25 * l[i]
+        b[i] = -a[i]
+    }
+    run(mut d, mut l, mut r, a, b, 128)
+    assert rms(l) > 0.001
+    for i in 0..l.len() { assert (r[i] + 0.25 * l[i]).abs() < 0.000001 }
+}
+
+test "sibilance supplies upper bands even without a bright carrier" {
+    let voice = noise(16384, 471)
+    let silent = Vec.filled<f32>(voice.len(), 0.0)
+    let hiss = voice.clone()
+    for i in 1..voice.len() { hiss[i] -= voice[i - 1] }
+    let off = make(RATE, 16.0)
+    assert off.set(4, 0.0)
+    assert mono(mut off, silent, hiss) == silent
+    let on = make(RATE, 16.0)
+    assert on.set(4, 100.0)
+    let out = mono(mut on, silent, hiss)
+    assert rms(out[8192..]) > 0.01
+    let low = make(RATE, 16.0)
+    assert low.set(4, 100.0)
+    let quiet = mono(mut low, silent, sine(voice.len(), 250.0))
+    assert rms(quiet[8192..]) < 0.0001
+}
+
+test "the six presets work, including saw chords using only a voice" {
+    assert NAMES.len() == 6 && PRESETS.len() == NAMES.len()
+    let voice = sine(12000, 430.0)
+    for i in 0..PRESETS.len() {
+        let d = make(RATE, 16.0)
+        for j in 0..11u64 { assert d.set(j.to_u32(), PRESETS[i][j]) }
+        let input = if i < 3 { noise(voice.len(), 104) } else { Vec.filled<f32>(voice.len(), 0.0) }
+        let out = mono(mut d, input, voice)
+        assert peak(out) > 0.01 && peak(out) < 8.0
+    }
+}
+
+priv fn component(xs: [f32], hz: f64) -> f64 {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..xs.len() {
+        let (s, c) = std.f64.sin_cos(i.to_f64() * std.f64.TAU * hz / RATE.to_f64())
+        re += c * xs[i].to_f64()
+        im += s * xs[i].to_f64()
+    }
+    std.f64.hypot(re, im)
+}
+
+test "the chosen saw chord contains a major or minor third above the selected root" {
+    for major in [true, false] {
+        let d = make(RATE, 16.0)
+        assert d.set(4, 0.0) && d.set(5, 1.0) && d.set(6, 57.0)
+        assert d.set(7, if major { 0.0 } else { 1.0 })
+        let silent = Vec.filled<f32>(48000, 0.0)
+        let _ = mono(mut d, silent, noise(silent.len(), 636))
+        assert d.set(8, 1.0)
+        let out = mono(mut d, silent, silent)
+        let c = component(out, 261.625565)
+        let sharp = component(out, 277.182631)
+        assert component(out, 220.0) > 10.0
+        if major { assert sharp > 10.0 * c } else { assert c > 10.0 * sharp }
+    }
+}
+
+test "attack and release control how fast the voice opens and closes the sound" {
+    let fast = make(RATE, 16.0)
+    let slow = make(RATE, 16.0)
+    assert fast.set(1, 0.1) && fast.set(2, 10.0)
+    assert slow.set(1, 100.0) && slow.set(2, 350.0)
+    let voice = sine(24000, 650.0)
+    let carrier = noise(24000, 1840)
+    let a = mono(mut fast, carrier, voice)
+    let b = mono(mut slow, carrier, voice)
+    assert rms(a[0..960]) > 3.0 * rms(b[0..960])
+    // Give the slow attack a full second of excitation before timing the release.
+    let _ = mono(mut fast, carrier, voice)
+    let _ = mono(mut slow, carrier, voice)
+    let silent = Vec.filled<f32>(24000, 0.0)
+    let quick = mono(mut fast, carrier, silent)
+    let tail = mono(mut slow, carrier, silent)
+    assert rms(tail[4800..]) > 0.01
+    assert rms(quick[4800..]) < 0.01 * rms(tail[4800..])
+}

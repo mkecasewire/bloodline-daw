@@ -1,0 +1,149 @@
+namespace align
+
+priv const RATE: f64 = 16000.0
+
+/// `line_up` for mono recordings that must match.
+priv fn match_of(a: [f32], b: [f32], rate: f64) -> Match {
+    line_up(a, [], b, [], rate) ?? Match { offset: 1.0e9, ratio: 0.0, confidence: 0.0, flipped: false }
+}
+
+test "finds known offsets to a hundredth of a frame, either way round" {
+    let s = scene(12.0, 77)
+    for rate in [8000.0f64, 44100.0] {
+        for offset in [0.0f64, 30000.37, -12345.71] {
+            let a = heard(s, std.f64.max(0.0, -offset), 1.0, (6.0 * rate).to_u64(), rate)
+            let b = heard(s, std.f64.max(0.0, offset), 1.0, (4.0 * rate).to_u64(), rate)
+            let m = match_of(a, b, rate)
+            assert (m.offset - offset).abs() < 0.01 && m.ratio == 1.0 && !m.flipped && m.confidence > 0.9
+            let back = match_of(b, a, rate)
+            assert (back.offset + offset).abs() < 0.01 && back.confidence > 0.9
+        }
+    }
+}
+
+test "copes with noise as loud as the sound, another level, tone, room and polarity" {
+    let s = scene(12.0, 154)
+    let a = heard(s, 0.0, 1.0, (10.0 * RATE).to_u64(), RATE)
+    let b = heard(s, 20000.37, 1.0, (8.0 * RATE).to_u64(), RATE)
+    let room = across_room(b, RATE)
+    for v in mut room { v *= -0.01 }
+    let heard_there = match_of(a, room, RATE)
+    assert (heard_there.offset - 20000.37).abs() < 0.5 && heard_there.flipped && heard_there.confidence > 0.6
+    add_noise(mut a, 5)
+    add_noise(mut b, 9)
+    let noisy = match_of(a, b, RATE)
+    assert (noisy.offset - 20000.37).abs() < 0.5 && !noisy.flipped && noisy.confidence > 0.6
+}
+
+test "measures drift from 10 to 200 parts per million" {
+    let rate = 8000.0
+    let s = scene(64.0, 4242)
+    let a = heard(s, 0.0, 1.0, (62.0 * rate).to_u64(), rate)
+    for ppm in [10.0f64, -50.0, 200.0] {
+        let ratio = 1.0 + ppm * 0.000001
+        let m = match_of(a, heard(s, 5000.25, ratio, (55.0 * rate).to_u64(), rate), rate)
+        assert (m.ratio - ratio).abs() < 0.0000005 && (m.offset - 5000.25).abs() < 0.05
+    }
+}
+
+test "stereo with one side turned over still matches" {
+    let s = scene(5.0, 21)
+    let a = heard(s, 0.0, 1.0, 64000, RATE)
+    let b = heard(s, 700.5, 1.0, 48000, RATE)
+    let turned = [-x for x in b]
+    let m = line_up(a, a, b, turned, RATE)
+    assert m is .Some(v) && (v.offset - 700.5).abs() < 0.01
+}
+
+test "a loop that fits in many places scores low" {
+    let a = heard(scene(12.0, 33), 0.0, 1.0, 160000, RATE)
+    for i in 32000..a.len() { a[i] = a[i - 32000] }
+    let m = match_of(a, a[64000..128000], RATE)
+    assert m.confidence > 0.0 && m.confidence < 0.3
+}
+
+test "unrelated recordings have no answer" {
+    for seed in 1..=3u64 {
+        let a = heard(scene(8.0, seed * 77), 0.0, 1.0, 120000, RATE)
+        let b = heard(scene(8.0, seed * 1234), 0.0, 1.0, 100000, RATE)
+        assert line_up(a, [], b, [], RATE) is .None
+        assert follow(a, [], b, [], RATE) is .None
+    }
+}
+
+test "silence and bad input are refused" {
+    let good = heard(scene(3.0, 5), 0.0, 1.0, 32000, RATE)
+    let silent: Vec<f32> = Vec.filled(32000, 0.0)
+    let broken = good.clone()
+    broken[100] = std.f32.NAN
+    let endless = good.clone()
+    endless[100] = std.f32.INFINITY
+    for bad in [silent[..], broken[..], endless[..], good[0..0]] {
+        assert line_up(good, [], bad, [], RATE) is .None && line_up(bad, [], good, [], RATE) is .None
+        assert phase(good, [], bad, [], RATE, 5.0) is .None && phase(bad, [], good, [], RATE, 5.0) is .None
+        assert follow(good, [], bad, [], RATE) is .None && follow(bad, [], good, [], RATE) is .None
+    }
+    for rate in [0.0f64, 7999.0, 192001.0, std.f64.NAN, std.f64.INFINITY] {
+        assert line_up(good, [], good, [], rate) is .None
+        assert phase(good, [], good, [], rate, 5.0) is .None
+        assert follow(good, [], good, [], rate) is .None
+    }
+    assert line_up(good, good[1..], good, [], RATE) is .None
+    assert phase(good, [], good, [], RATE, std.f64.NAN) is .None && phase(good, [], good, [], RATE, 21.0) is .None
+    // Very short, very loud and very quiet recordings must not trap.
+    for x in [1.0f32, std.f32.MAX, 0.00001] {
+        for n in [1u64, 2, 100, 4000] {
+            let spike: Vec<f32> = Vec.filled(n, 0.0)
+            spike[n / 2] = x
+            drop(line_up(spike, [], good, [], RATE) is .Some(_))
+            drop(phase(spike, spike, good, [], RATE, 0.01) is .Some(_))
+            drop(follow(spike, [], good, [], RATE) is .Some(_))
+        }
+    }
+}
+
+/// Uses up an answer that may be either.
+priv fn drop(_answer: bool) {}
+
+test "finds the shift and polarity that make two close microphones fullest" {
+    let rate = 48000.0
+    let s = scene(1.5, 31)
+    let a = heard(s, 200.0, 1.0, 50000, rate)
+    for shift in [0.0f64, 3.3, -61.7, 143.5] {
+        let b = heard(s, 200.0 + shift, 1.0, 52000, rate)
+        for v in mut b { v *= -0.3 }
+        let p = phase(a, [], b, [], rate, 5.0)
+        assert p is .Some(v) && (v.shift - shift).abs() < 0.01 && v.flip && v.likeness > 0.9
+    }
+}
+
+test "lays an uneven take over the first, whichever starts earlier" {
+    let s = scene(11.0, 77)
+    let a = heard(s, 0.0, 1.0, (13.0 * RATE).to_u64(), RATE)
+    for lead in [0.0f64, 1.5, -0.7] {
+        let take = played_again(s, std.f64.max(0.0, lead), 7)
+        let count = (14.0 * RATE).to_u64()
+        let b = heard(take, std.f64.max(0.0, -lead) * RATE, 1.0, count, RATE)
+        for noisy in [false, true] {
+            if noisy { add_noise(mut b, 9) }
+            let .Some(f) = follow(a, [], b, [], RATE) else { assert false }
+            assert f.map[0] == 0.0 && f.map[1] == 0.0 && f.confidence > 0.6
+            assert (f.map[f.map.len() - 2] - 14.0).abs() < 0.001
+            for i in 1..f.map.len() / 2 {
+                let (from, to) = (f.map[2 * i] - f.map[2 * i - 2], f.map[2 * i + 1] - f.map[2 * i - 1])
+                assert from > 0.0 && to > 0.499 * from && to < 2.001 * from
+            }
+            let (worst, sum) = (0.0f64, 0.0f64)
+            for r in s {
+                let at = uneven(r.at, lead)
+                // Before the take began there is nothing to place.
+                if at < 0.1 { continue }
+                let error = (placed(f, at) - r.at).abs()
+                worst = std.f64.max(worst, error)
+                sum += error
+            }
+            assert worst < 0.05
+            assert sum / s.len().to_f64() < 0.01
+        }
+    }
+}

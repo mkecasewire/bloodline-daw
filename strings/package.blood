@@ -1,0 +1,6 @@
+/// Plucked and struck instruments made by calculation.
+Package {
+    name: "strings"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}
