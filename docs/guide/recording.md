@@ -71,6 +71,11 @@ back when you open Bloodline again, each input on a new track. The last few seco
 To hear another take, right-click the clip and choose **Play take 2 of 5**, or close the
 Recording panel, select the clip and press **−** and **+** beside the take at the bottom left.
 
+## Record into the launcher
+
+With the launcher open, **Record** writes into its cells instead of the song, and each recording goes on as a loop. See
+[Launching loops](launcher.md).
+
 ## Build one good take
 
 Pick the best part of each take and let them play as one.

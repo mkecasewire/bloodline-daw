@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Record straight into the launcher.** Arm a track and press the round button in an empty cell. Press it again, and what you
+  played goes on as a loop without a gap. Read more in [Launching loops](launcher.md).
 - **Launch loops from pads or number keys.** In the launcher, press **1** to **9** for a row, or right-click a cell and choose
   **Assign to a controller…**. Read more in [Launching loops](launcher.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and clicks only

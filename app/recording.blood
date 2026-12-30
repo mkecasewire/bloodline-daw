@@ -451,6 +451,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         let w = m.w - DETAIL_X - 24.0
         if w <= 0.0 { return }
         let (title, ink): (str, u32) = match m.rec.stage {
+            .Idle if m.launch.open => (if m.cell_taking() { "Recording into the launcher" } else { "Ready to record into the launcher" }, if m.cell_taking() { RED } else { TEXT })
             .Idle => ("Ready to record at ${session.position_text(m.marker, m.bars())}", TEXT)
             .CountIn => ("Count-in", RED)
             .Running => ("Recording", RED)
@@ -458,7 +459,7 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
         }
         write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() { title } else { "Arm tracks and allow the input to record" }, 12.0, 8.0, w - 120.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if m.rec.armed.is_empty() && m.rec.keys.is_some() {
-            write(mut v, "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track.", 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, if m.launch.open { "Press the round button in a cell, then play on a MIDI keyboard or the computer keys." } else { "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track." }, 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
         let h = DETAIL_H - 1.0 - 30.0 - 8.0 - hear_h(m)
