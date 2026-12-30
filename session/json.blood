@@ -1,0 +1,132 @@
+/// Saving and loading.
+namespace session
+
+priv const VERSION: u64 = 1
+// Slack for rounding when checking that a clip lies within its sample and its fades within the clip.
+priv const SLACK_S: f64 = 0.000001
+
+/// Why a project could not be loaded, in words for the user.
+@derive(Eq, Show)
+pub struct LoadError {
+    pub reason: str
+}
+
+@derive(std.Json)
+priv struct SavedSample {
+    id: u32
+    name: str
+    channels: u32
+    frames: u64
+    rate: f64
+    // Base64 of the finest peak level.
+    peaks: str
+}
+
+@derive(std.Json)
+priv struct Saved {
+    version: u64
+    project: Project
+    samples: Vec<SavedSample>
+}
+
+/// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
+pub fn Session.save(s: Session) -> str {
+    let samples = [SavedSample {
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate
+        peaks: std.enc.base64_str(x.levels[0], .Standard)
+    } for x in s.samples if x.complete()]
+    std.json.encode(Saved { version: VERSION, project: s.p.clone(), samples })
+}
+
+/// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
+pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
+    // The version comes first, so a newer file gets that answer rather than a complaint about its fields.
+    let version = read_version(json) catch { std.json.Bad { .. } => fail LoadError { reason: "not a Bloodline project" } }
+    check(version == VERSION, "made by a different version of Bloodline")?
+    let f = std.json.decode_bytes<Saved>(json) catch {
+        std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
+    }
+    let samples = load_samples(f.samples)?
+    check_project(f.project, samples)?
+    let next: u32 = 1
+    for x in samples { next = std.num.max(next, x.id + 1) }
+    s.samples = samples
+    s.next_sample = next
+    replace_project(mut s, f.project.clone())
+}
+
+priv fn read_version(json: [u8]) -> u64 fails { std.json.Bad } {
+    std.json.Cursor.new(json).field("version")?.as_u64()?
+}
+
+priv fn check(ok: bool, reason: str) fails { LoadError } {
+    if !ok { fail LoadError { reason: reason.clone() } }
+}
+
+priv fn valid_name(name: str) -> bool { !name.is_empty() && name.len() <= MAX_NAME }
+
+// Ids stay in the lower half of `u32`, so the next ones never run out.
+priv fn valid_id(id: u32) -> bool { id >= 1 && id <= 2147483647 }
+
+priv fn unique(move ids: Vec<u32>) -> bool {
+    ids.sort()
+    for i in 1..ids.len() {
+        if ids[i] == ids[i - 1] { return false }
+    }
+    true
+}
+
+priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError } {
+    check(saved.len() <= MAX_SAMPLES, "too many samples")?
+    check(unique([x.id for x in saved]), "two samples share an id")?
+    let samples: Vec<Sample> = []
+    for x in saved {
+        check(valid_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
+        let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
+        check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
+        let peaks = std.enc.base64_decode_vec(x.peaks, .Standard) catch {
+            std.Malformed { .. } => fail LoadError { reason: "invalid waveform" }
+        }
+        check(peaks.len() == bytes, "invalid waveform")?
+        for i in 0..bytes / 2 {
+            check(peaks[2 * i].to_i8() >= -127 && peaks[2 * i].to_i8() <= peaks[2 * i + 1].to_i8(), "invalid waveform")?
+        }
+        let levels: Vec<Vec<u8>> = [move peaks]
+        build_levels(mut levels)
+        samples.push(Sample {
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, fed: x.frames
+            lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
+        })
+    }
+    samples
+}
+
+// NaN fails every `within`.
+priv fn check_project(p: Project, samples: Vec<Sample>) fails { LoadError } {
+    check(valid_name(p.name), "invalid project name")?
+    check(within(p.bpm, MIN_BPM, MAX_BPM), "invalid tempo")?
+    check(p.beats_per_bar >= 1 && p.beats_per_bar <= MAX_BEATS_PER_BAR, "invalid beats per bar")?
+    check(within(p.loop_start, 0.0, MAX_BEATS) && within(p.loop_end, 0.0, MAX_BEATS), "invalid loop")?
+    check(p.loop_end - p.loop_start >= MIN_LOOP, "invalid loop")?
+    check(within(p.master_gain, 0.0, MAX_GAIN), "invalid master gain")?
+    check(p.tracks.len() <= MAX_TRACKS, "too many tracks")?
+    check(p.clips.len() <= MAX_CLIPS, "too many clips")?
+    let ids = [t.id for t in p.tracks]
+    for c in p.clips { ids.push(c.id) }
+    for id in ids { check(valid_id(id) && id < p.next_id, "invalid id")? }
+    check(valid_id(p.next_id), "invalid id")?
+    check(unique(move ids), "two tracks or clips share an id")?
+    for t in p.tracks {
+        check(valid_name(t.name) && t.colour < PALETTE_SIZE, "invalid track")?
+        check(within(t.gain, 0.0, MAX_GAIN) && within(t.pan, -1.0, 1.0), "invalid track")?
+    }
+    for c in p.clips {
+        check(track_index(p, c.track).is_some(), "a clip is on a missing track")?
+        let .Some(k) = sample_index(samples, c.sample) else { fail LoadError { reason: "a clip uses a missing sample" } }
+        let length = samples[k].seconds() + SLACK_S
+        check(valid_name(c.name) && within(c.start, 0.0, MAX_BEATS) && within(c.gain, 0.0, MAX_GAIN), "invalid clip")?
+        check(within(c.offset, 0.0, length) && within(c.dur, MIN_CLIP_S, length - c.offset), "invalid clip length")?
+        check(within(c.fade_in, 0.0, c.dur) && within(c.fade_out, 0.0, c.dur), "invalid fade")?
+        check(c.fade_in + c.fade_out <= c.dur + SLACK_S, "invalid fade")?
+    }
+}

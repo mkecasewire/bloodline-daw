@@ -1,2 +1,352 @@
-/// The project model.
-namespace session;
+/// The project model. Start from `Session.new`; every change goes through a `Session` method.
+namespace session
+
+/// Number of track colours.
+pub const PALETTE_SIZE: u32 = 12
+/// Last beat a clip may start on, and the latest loop end.
+pub const MAX_BEATS: f64 = 100000.0
+/// Largest track, clip or master gain (linear).
+pub const MAX_GAIN: f64 = 4.0
+/// Shortest clip, in seconds.
+pub const MIN_CLIP_S: f64 = 0.001
+/// Shortest loop, in beats.
+pub const MIN_LOOP: f64 = 0.25
+/// Slowest tempo.
+pub const MIN_BPM: f64 = 20.0
+/// Fastest tempo.
+pub const MAX_BPM: f64 = 400.0
+/// Most beats in a bar.
+pub const MAX_BEATS_PER_BAR: u32 = 16
+/// Most tracks in a project.
+pub const MAX_TRACKS: u64 = 256
+/// Most clips in a project.
+pub const MAX_CLIPS: u64 = 10000
+/// Longest name, in bytes; longer ones are cut.
+pub const MAX_NAME: u64 = 200
+/// Most undo steps kept.
+pub const MAX_UNDO: u64 = 100
+// The history also holds at most this many clips in total, which bounds its memory near 20 MB.
+priv const MAX_HISTORY_CLIPS: u64 = 200000
+// Clips closer than this many beats count as touching: far below one audio frame at any tempo.
+priv const TOUCH: f64 = 0.000001
+
+/// One track. `gain` is linear, `pan` runs from -1 to 1.
+@derive(Eq, std.Json)
+pub struct Track {
+    pub id: u32
+    pub name: str
+    pub colour: u32
+    pub gain: f64
+    pub pan: f64
+    pub mute: bool
+    pub solo: bool
+}
+
+/// A piece of a sample on a track. `start` is in beats; `offset`, `dur` and the fades are in seconds.
+@derive(Eq, std.Json)
+pub struct Clip {
+    pub id: u32
+    pub track: u32
+    pub sample: u32
+    pub name: str
+    pub start: f64
+    pub offset: f64
+    pub dur: f64
+    pub gain: f64
+    pub fade_in: f64
+    pub fade_out: f64
+}
+
+/// Everything undo covers. Tracks are in display order; clips are in no particular order.
+@derive(Eq, std.Json)
+pub struct Project {
+    pub name: str
+    pub bpm: f64
+    pub beats_per_bar: u32
+    pub loop_on: bool
+    pub loop_start: f64
+    pub loop_end: f64
+    pub metronome: bool
+    pub master_gain: f64
+    pub tracks: Vec<Track>
+    pub clips: Vec<Clip>
+    // Tracks and clips share one id sequence.
+    priv next_id: u32
+}
+
+/// A project with its samples and undo history.
+pub struct Session {
+    priv p: Project
+    priv samples: Vec<Sample>
+    priv next_sample: u32
+    priv undos: Vec<Project>
+    priv redos: Vec<Project>
+    // The project as it was when the open gesture began.
+    priv base: Option<Project>
+    priv rev: u64
+}
+
+priv fn empty_project() -> Project {
+    Project {
+        name: "Untitled"
+        bpm: 120.0
+        beats_per_bar: 4
+        loop_on: false
+        loop_start: 0.0
+        loop_end: 16.0
+        metronome: false
+        master_gain: 1.0
+        tracks: []
+        clips: []
+        next_id: 1
+    }
+}
+
+/// An empty project: 120 bpm, 4 beats per bar, no tracks.
+pub fn Session.new() -> Session {
+    Session { p: empty_project(), samples: [], next_sample: 1, undos: [], redos: [], base: .None, rev: 1 }
+}
+
+/// Replaces the project with an empty one, keeps only the samples named in `keep`, and forgets the undo history.
+pub fn Session.reset(mut s: Session, keep: [u32]) {
+    s.samples.retain { x => has(keep, x.id) }
+    replace_project(mut s, empty_project())
+}
+
+priv fn replace_project(mut s: Session, move p: Project) {
+    s.p = p
+    s.undos.clear()
+    s.redos.clear()
+    s.base = .None
+    s.rev += 1
+}
+
+/// The current project, for reading.
+pub fn Session.project(s: Session) -> view Project { s.p }
+
+/// Changes whenever the plan or anything saved changes.
+pub fn Session.revision(s: Session) -> u64 { s.rev }
+
+/// The track with this id.
+pub fn Session.track(s: Session, id: u32) -> Option<view Track> {
+    s.p.tracks.get_view(track_index(s.p, id) ?? std.u64.MAX)
+}
+
+/// The clip with this id.
+pub fn Session.clip(s: Session, id: u32) -> Option<view Clip> {
+    s.p.clips.get_view(clip_index(s.p, id) ?? std.u64.MAX)
+}
+
+/// The beat a clip ends on.
+pub fn Clip.end(c: Clip, bpm: f64) -> f64 { c.start + seconds_to_beats(c.dur, bpm) }
+
+/// The beat the last clip ends on; 0 without clips.
+pub fn Project.length(p: Project) -> f64 {
+    let end: f64 = 0.0
+    for c in p.clips { end = std.f64.max(end, c.end(p.bpm)) }
+    end
+}
+
+/// Whether a track is heard: not muted, and soloed if any track is.
+pub fn Project.audible(p: Project, t: Track) -> bool {
+    !t.mute && (t.solo || !p.tracks.view_of().any({ x => x.solo }))
+}
+
+priv fn track_index(p: Project, id: u32) -> Option<u64> { p.tracks.find_index { t => t.id == id } }
+
+priv fn clip_index(p: Project, id: u32) -> Option<u64> { p.clips.find_index { c => c.id == id } }
+
+priv fn new_id(mut p: Project) -> u32 {
+    let id = p.next_id
+    p.next_id += 1
+    id
+}
+
+// Trimmed and cut to `MAX_NAME`; `.None` when nothing is left.
+priv fn clean_name(name: str) -> Option<str> {
+    let t = name.trim()
+    if t.is_empty() { return .None }
+    .Some(t[0..t.floor_char_boundary(std.num.min(t.len(), MAX_NAME))].clone())
+}
+
+priv fn has(ids: [u32], id: u32) -> bool { ids.any({ x => x == id }) }
+
+priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
+
+// History
+
+// Ends an edit that began from `before`: records the undo step unless a gesture is open.
+// An edit that outgrew the project limits is taken back and answers false.
+priv fn finish(mut s: Session, move before: Project) -> bool {
+    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS {
+        s.p = before
+        return false
+    }
+    if s.p == before { return true }
+    s.rev += 1
+    if s.base.is_none() { record(mut s, move before) }
+    true
+}
+
+priv fn record(mut s: Session, move before: Project) {
+    s.redos.clear()
+    s.undos.push(move before)
+    let clips: u64 = 0
+    for p in s.undos { clips += p.clips.len() }
+    while s.undos.len() > MAX_UNDO || (clips > MAX_HISTORY_CLIPS && s.undos.len() > 1) {
+        clips -= s.undos[0].clips.len()
+        s.undos.drop_front(1)
+    }
+}
+
+/// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
+pub fn Session.begin(mut s: Session) {
+    s.commit()
+    s.base = .Some(s.p.clone())
+}
+
+/// Puts the project back to how it was at `begin` and keeps the gesture open. A drag calls this, then applies
+/// its whole movement so far, on every pointer move. False when no gesture is open.
+pub fn Session.restart(mut s: Session) -> bool {
+    let .Some(b) = s.base.clone() else { return false }
+    if s.p != b {
+        s.p = b
+        s.rev += 1
+    }
+    true
+}
+
+/// Closes the gesture and records it as one undo step, if it changed anything.
+pub fn Session.commit(mut s: Session) {
+    let base = std.mem.replace(mut s.base, .None)
+    if move base is .Some(b) {
+        if s.p != b { record(mut s, move b) }
+    }
+}
+
+/// Closes the gesture and takes back everything it did.
+pub fn Session.cancel(mut s: Session) {
+    s.restart()
+    s.base = .None
+}
+
+/// Whether a gesture is open.
+pub fn Session.in_gesture(s: Session) -> bool { s.base.is_some() }
+
+/// Whether `undo` would do something.
+pub fn Session.can_undo(s: Session) -> bool {
+    if s.base is .Some(b) && s.p != b { return true }
+    !s.undos.is_empty()
+}
+
+/// Whether `redo` would do something.
+pub fn Session.can_redo(s: Session) -> bool { !s.redos.is_empty() }
+
+/// Takes back the last step, committing an open gesture first. False when there is none.
+pub fn Session.undo(mut s: Session) -> bool {
+    s.commit()
+    let p = s.undos.pop() catch { NotFound { .. } => return false }
+    s.redos.push(std.mem.replace(mut s.p, move p))
+    s.rev += 1
+    true
+}
+
+/// Repeats the last undone step, committing an open gesture first. False when there is none.
+pub fn Session.redo(mut s: Session) -> bool {
+    s.commit()
+    let p = s.redos.pop() catch { NotFound { .. } => return false }
+    s.undos.push(std.mem.replace(mut s.p, move p))
+    s.rev += 1
+    true
+}
+
+// Project settings
+
+/// Renames the project. False for a blank name.
+pub fn Session.set_name(mut s: Session, name: str) -> bool {
+    let .Some(n) = clean_name(name) else { return false }
+    let before = s.p.clone()
+    s.p.name = n
+    finish(mut s, move before)
+}
+
+/// Sets the tempo, clamped to 20 to 400. Clips keep their start beat and length in seconds, so they may overlap.
+pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
+    if !bpm.is_finite() { return false }
+    let before = s.p.clone()
+    s.p.bpm = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
+    finish(mut s, move before)
+}
+
+/// Sets the beats in a bar, clamped to 1 to 16.
+pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool {
+    let before = s.p.clone()
+    s.p.beats_per_bar = std.num.clamp(n, 1, MAX_BEATS_PER_BAR)
+    finish(mut s, move before)
+}
+
+/// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`.
+pub fn Session.set_loop(mut s: Session, a: f64, b: f64) -> bool {
+    if !a.is_finite() || !b.is_finite() { return false }
+    let start = std.f64.clamp(std.f64.min(a, b), 0.0, MAX_BEATS)
+    let end = std.f64.clamp(std.f64.max(a, b), 0.0, MAX_BEATS)
+    if end - start < MIN_LOOP { return false }
+    let before = s.p.clone()
+    s.p.loop_start = start
+    s.p.loop_end = end
+    finish(mut s, move before)
+}
+
+/// Turns the loop on or off.
+pub fn Session.set_loop_on(mut s: Session, on: bool) -> bool {
+    let before = s.p.clone()
+    s.p.loop_on = on
+    finish(mut s, move before)
+}
+
+/// Turns the metronome on or off.
+pub fn Session.set_metronome(mut s: Session, on: bool) -> bool {
+    let before = s.p.clone()
+    s.p.metronome = on
+    finish(mut s, move before)
+}
+
+/// Sets the master gain, clamped to 0 to `MAX_GAIN`.
+pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
+    if !gain.is_finite() { return false }
+    let before = s.p.clone()
+    s.p.master_gain = std.f64.clamp(gain, 0.0, MAX_GAIN)
+    finish(mut s, move before)
+}
+
+/// Writes the version 1 engine plan (docs/architecture.md) if `out` is long enough. Returns the length it needs.
+pub fn Session.plan(s: Session, mut out: [f64]) -> u64 {
+    let p: view Project = s.p
+    let need = 12 + 6 * p.tracks.len() + 9 * p.clips.len()
+    if out.len() < need { return need }
+    let head: [f64; 12] = [
+        1.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
+        beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
+        p.tracks.len().to_f64(), p.clips.len().to_f64(), 0.0, 0.0,
+    ]
+    let at: u64 = 0
+    put(mut out, mut at, head)
+    for t in p.tracks { put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(p.audible(t)), 0.0, 0.0]) }
+    for c in p.clips {
+        let track = track_index(p, c.track) ?? 0
+        put(mut out, mut at, [
+            track.to_f64(), c.sample.to_f64(), beats_to_seconds(c.start, p.bpm), c.offset, c.dur,
+            c.gain, c.fade_in, c.fade_out, 0.0,
+        ])
+    }
+    need
+}
+
+priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
+
+priv fn put(mut out: [f64], mut at: u64, row: [f64]) {
+    for x in row {
+        out[at] = x
+        at += 1
+    }
+}

@@ -1,0 +1,110 @@
+/// Tests for saving and loading.
+namespace session
+
+priv fn saved_song() -> str {
+    let s = Session.new()
+    s.set_name("My \"song\" é")
+    s.set_bpm(97.3)
+    let sample = s.begin_sample("loop.wav", 44100.0, 2, 1000) ?? 0
+    let audio = [std.f32.sin(i.to_f32()) for i in 0..1000u64]
+    s.feed_sample(sample, audio, audio)
+    s.begin_sample("half fed", 44100.0, 1, 1000)
+    let t = s.add_track("Drums") ?? 0
+    let c = s.add_clip(t, sample, 1.0 / 3.0) ?? 0
+    s.set_fade_in(c, 0.007)
+    s.save()
+}
+
+test "a saved project loads back the same" {
+    let text = saved_song()
+    let s = Session.new()
+    s.add_track("gone")
+    let rev = s.revision()
+    s.load(std.bytes.of_str(text))?
+    assert s.save() == text
+    assert s.revision() != rev && !s.can_undo()
+    assert s.project().name == "My \"song\" é" && s.project().bpm == 97.3
+    // The half-fed sample is not saved; new ids carry on after the loaded ones.
+    assert s.samples().len == 1
+    assert s.begin_sample("x", 8000.0, 1, 8000) == .Some(2)
+    assert s.add_track("new") == .Some(3)
+    let out = Vec.filled<Peak>(1, Peak { min: 0.0, max: 0.0 })
+    s.peaks(1, 0.0, 1.0, mut out)
+    assert out[0] == Peak { min: -1.0, max: 1.0 }
+}
+
+test "damaged projects are refused and change nothing" {
+    let good = saved_song()
+    // Each row replaces one piece of a good file.
+    let cases: Vec<(str, str, str)> = [
+        ("\"version\":1", "\"version\":2", "made by a different version of Bloodline"),
+        ("\"version\":1", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
+        ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
+        ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),
+        ("\"loop_start\":0.0", "\"loop_start\":-1.0", "invalid loop"),
+        ("\"master_gain\":1.0", "\"master_gain\":4.5", "invalid master gain"),
+        ("My \\\"song\\\" é", "", "invalid project name"),
+        ("\"next_id\":3", "\"next_id\":2", "invalid id"),
+        ("\"next_id\":3", "\"next_id\":4294967295", "invalid id"),
+        ("\"id\":2", "\"id\":1", "two tracks or clips share an id"),
+        ("\"id\":2", "\"id\":0", "invalid id"),
+        ("\"colour\":0", "\"colour\":12", "invalid track"),
+        ("\"pan\":0.0", "\"pan\":1.5", "invalid track"),
+        ("\"track\":1", "\"track\":2", "a clip is on a missing track"),
+        ("\"sample\":1", "\"sample\":7", "a clip uses a missing sample"),
+        ("\"offset\":0.0", "\"offset\":0.01", "invalid clip length"),
+        ("\"offset\":0.0", "\"offset\":-0.01", "invalid clip length"),
+        ("\"fade_in\":0.007", "\"fade_in\":0.5", "invalid fade"),
+        ("\"fade_out\":0.0", "\"fade_out\":0.02", "invalid fade"),
+        ("\"channels\":2", "\"channels\":3", "invalid sample"),
+        ("\"frames\":1000", "\"frames\":0", "invalid sample"),
+        ("\"frames\":1000", "\"frames\":1", "invalid sample"),
+        ("\"frames\":1000", "\"frames\":2000", "invalid waveform"),
+        ("\"frames\":1000", "\"frames\":18446744073709551615", "invalid sample"),
+        ("\"rate\":44100.0", "\"rate\":0.0", "invalid sample"),
+        ("\"peaks\":\"", "\"peaks\":\"AAAA", "invalid waveform"),
+    ]
+    let s = Session.new()
+    s.add_track("mine")
+    let before = s.save()
+    let rev = s.revision()
+    for c in cases {
+        assert good.contains(c.0)
+        assert load_reason(mut s, good.replace(c.0, c.1)) == c.2
+        assert s.save() == before
+    }
+    assert s.revision() == rev && s.can_undo()
+}
+
+test "text that is not a project is refused" {
+    let good = saved_song()
+    let s = Session.new()
+    let before = s.save()
+    let cases = [
+        "", " ", "null", "[]", "{}", "{\"version\":1}", "{\"version\":1,\"project\":null,\"samples\":[]}", "\"x\"",
+        good.replace("\"bpm\":97.3", "\"bpm\":1e999"), good.replace("\"bpm\":97.3", "\"bpm\":NaN"),
+        good.replace("\"bpm\":97.3,", ""), good.replace("\"id\":2", "\"id\":-2"), good.replace("\"id\":2", "\"id\":4294967298"),
+        good.replace("\"peaks\":\"", "\"peaks\":\"\\u0000"), "$good{}",
+    ]
+    for text in cases {
+        assert load_reason(mut s, text) != ""
+        assert s.save() == before
+    }
+    let bytes = std.bytes.of_str(good)
+    // Every cut-off file, and every file with one byte broken, loads or is refused without trapping.
+    for i in 0..bytes.len() {
+        assert load_reason(mut s, good[0..good.floor_char_boundary(i)]) != ""
+        let broken = bytes.clone()
+        broken[i] = 255
+        s.load(broken) catch { LoadError { .. } => continue }
+        assert false
+    }
+    assert s.save() == before
+}
+
+// Why loading failed, or "" if it worked.
+priv fn load_reason(mut s: Session, text: str) -> str {
+    s.load(std.bytes.of_str(text)) catch { LoadError { reason } => return reason.clone() }
+    ""
+}

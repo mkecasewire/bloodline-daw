@@ -1,0 +1,136 @@
+/// Tests for samples, peaks, time and the grid.
+namespace session
+
+test "samples are checked and fed in order" {
+    let s = Session.new()
+    let cases: Vec<(f64, u32, u64, bool)> = [
+        (48000.0, 1, 48000, true), (48000.0, 2, 48000, true), (48000.0, 0, 48000, false), (48000.0, 3, 48000, false),
+        (100.0, 1, 48000, false), (std.f64.NAN, 1, 48000, false), (48000.0, 1, 0, false), (48000.0, 1, 47, false),
+        (48000.0, 1, std.u64.MAX, false),
+    ]
+    for c in cases { assert s.begin_sample("x", c.0, c.1, c.2).is_some() == c.3 }
+    let id = s.begin_sample("", 8000.0, 2, 100) ?? 0
+    assert id == 3
+    let half = Vec.filled<f32>(50, 0.5)
+    let rev = s.revision()
+    assert !s.feed_sample(9, half, half)
+    assert !s.feed_sample(id, half, [])
+    assert !s.feed_sample(id, [], [])
+    assert s.feed_sample(id, half, half)
+    s.add_track("T")
+    assert s.add_clip(1, id, 0.0).is_none()
+    assert !s.feed_sample(id, Vec.filled<f32>(51, 0.0), Vec.filled<f32>(51, 0.0))
+    assert s.feed_sample(id, half, half)
+    assert !s.feed_sample(id, half, half)
+    assert s.revision() != rev
+    assert s.add_clip(1, id, 0.0).is_some()
+}
+
+test "a sample can be dropped only while nothing uses it" {
+    let s = Session.new()
+    s.add_track("T")
+    let id = s.begin_sample("x", 8000.0, 1, 800) ?? 0
+    assert s.drop_sample(id) && !s.drop_sample(id)
+    let used = s.begin_sample("x", 8000.0, 1, 800) ?? 0
+    assert used != id
+    s.feed_sample(used, Vec.filled<f32>(800, 0.0), [])
+    let clip = s.add_clip(1, used, 0.0) ?? 0
+    assert !s.drop_sample(used)
+    s.delete_clips([clip])
+    assert !s.drop_sample(used)
+    s.reset([used])
+    assert s.drop_sample(used)
+}
+
+// Compares peaks with the true range of the audio; stored peaks are rounded outwards by at most 1/127.
+test "peaks cover the audio at every zoom" {
+    let s = Session.new()
+    let frames: u64 = 100000
+    let left = [wave(i) for i in 0..frames]
+    let right = [0.0f32 - 0.5f32 * wave(i) for i in 0..frames]
+    let id = s.begin_sample("x", 50000.0, 2, frames) ?? 0
+    let at: u64 = 0
+    // Uneven pieces, as a host might send them.
+    while at < frames {
+        let end = std.num.min(at + 777, frames)
+        assert s.feed_sample(id, left[at..end], right[at..end])
+        at = end
+    }
+    // Frame ranges that start and end on the finest peak edges, and the number of columns.
+    for c in [(0u64, 256u64, 1u64), (0, 99840, 390), (2560, 28160, 10), (0, 65536, 4), (65536, 98304, 2), (0, 65536, 1)] {
+        let from: u64 = c.0
+        let to: u64 = c.1
+        let columns: u64 = c.2
+        let out = Vec.filled<Peak>(columns, Peak { min: 9.0, max: 9.0 })
+        assert s.peaks(id, from.to_f64() / 50000.0, to.to_f64() / 50000.0, mut out)
+        let width = (to - from) / columns
+        for i in 0..columns {
+            let lo: f32 = 1.0
+            let hi: f32 = -1.0
+            for k in from + i * width..from + (i + 1) * width {
+                lo = std.f32.min(lo, std.f32.min(left[k], right[k]))
+                hi = std.f32.max(hi, std.f32.max(left[k], right[k]))
+            }
+            assert out[i].min <= lo + 0.0001 && out[i].max >= hi - 0.0001
+            // A column may also take in part of its neighbours' audio, which the slow wave keeps close.
+            assert out[i].min >= lo - 0.05 && out[i].max <= hi + 0.05
+        }
+    }
+}
+
+priv fn wave(i: u64) -> f32 { std.f32.sin(i.to_f32() / 20000.0) * 0.9 }
+
+test "columns outside the audio are silent" {
+    let s = Session.new()
+    let id = s.begin_sample("x", 8000.0, 1, 8000) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(8000, 1.0), [])
+    let none = Peak { min: 0.0, max: 0.0 }
+    let full = Peak { min: 1.0, max: 1.0 }
+    let out = Vec.filled<Peak>(4, full)
+    assert s.peaks(id, -1.0, 3.0, mut out)
+    assert out == [none, full, none, none]
+    for c in [(0.0f64, 0.0f64), (1.0, 0.0), (std.f64.NAN, 1.0), (0.0, std.f64.INFINITY)] {
+        assert !s.peaks(id, c.0, c.1, mut out)
+        assert out == [none, none, none, none]
+    }
+    assert !s.peaks(9, 0.0, 1.0, mut out)
+    // Far zoomed in: one frame per column.
+    assert s.peaks(id, 0.5, 0.5005, mut out)
+    assert out == [full, full, full, full]
+}
+
+test "bad audio values stay in range" {
+    let s = Session.new()
+    let id = s.begin_sample("x", 8000.0, 1, 256) ?? 0
+    let audio = Vec.filled<f32>(256, std.f32.NAN)
+    audio[3] = std.f32.INFINITY
+    audio[4] = -9.0
+    assert s.feed_sample(id, audio, [])
+    let out = Vec.filled<Peak>(1, Peak { min: 0.0, max: 0.0 })
+    s.peaks(id, 0.0, 0.032, mut out)
+    assert out[0] == Peak { min: -1.0, max: 1.0 }
+}
+
+test "positions read as bar, beat and sixteenth" {
+    let cases: Vec<(f64, u32, str)> = [
+        (0.0, 4, "1.1.1"), (0.25, 4, "1.1.2"), (3.99, 4, "1.4.4"), (4.0, 4, "2.1.1"), (3.9999999, 4, "2.1.1"),
+        (7.5, 3, "3.2.3"), (-5.0, 4, "1.1.1"), (std.f64.NAN, 4, "1.1.1"), (2.0, 0, "3.1.1"),
+    ]
+    for c in cases { assert position_text(c.0, c.1) == c.2 }
+    assert beats_to_seconds(3.0, 90.0) == 2.0 && seconds_to_beats(2.0, 90.0) == 3.0
+}
+
+test "grid steps" {
+    let cases: Vec<(Grid, u32, f64, f64)> = [
+        (.Off, 4, 10.0, 0.0), (.Bar, 3, 10.0, 3.0), (.Half, 4, 10.0, 2.0), (.Quarter, 4, 10.0, 1.0),
+        (.Eighth, 4, 10.0, 0.5), (.Sixteenth, 4, 10.0, 0.25),
+        (.Adaptive, 4, 100.0, 0.25), (.Adaptive, 4, 40.0, 0.5), (.Adaptive, 4, 20.0, 1.0), (.Adaptive, 4, 10.0, 2.0),
+        (.Adaptive, 4, 5.0, 4.0), (.Adaptive, 4, 2.0, 16.0), (.Adaptive, 3, 10.0, 2.0), (.Adaptive, 3, 7.0, 3.0),
+        (.Adaptive, 1, 20.0, 1.0),
+    ]
+    for c in cases { assert c.0.step(c.1, c.2) == c.3 }
+    assert Grid.Adaptive.step(4, 0.0) >= MAX_BEATS
+    for c in [(5.3f64, 1.0f64, 5.0f64), (5.5, 0.25, 5.5), (5.3, 0.0, 5.3), (7.0, 4.0, 8.0), (-3.0, 1.0, 0.0)] {
+        assert snap(c.0, c.1) == c.2
+    }
+}

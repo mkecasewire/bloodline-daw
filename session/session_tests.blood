@@ -1,0 +1,478 @@
+/// Tests for the project model.
+namespace session
+
+// At 60 bpm a beat is a second, so clip lengths read the same in both. Tracks 1, 2 and 3; sample 1 lasts 8 s.
+priv fn fixture() -> Session {
+    let s = Session.new()
+    s.set_bpm(60.0)
+    for name in ["A", "B", "C"] { s.add_track(name) }
+    add_sample(mut s, 64000)
+    s
+}
+
+priv fn add_sample(mut s: Session, frames: u64) -> u32 {
+    let id = s.begin_sample("tone", 8000.0, 1, frames) ?? 0
+    s.feed_sample(id, Vec.filled<f32>(frames, 0.5), [])
+    id
+}
+
+// Adds a clip over beats `from..to` with up to 1 s of source before it, so both edges can grow. It is cut to size
+// far to the right first, so it touches nothing but its own space.
+priv fn put_clip(mut s: Session, track: u32, from: f64, to: f64) -> u32 {
+    let id = s.add_clip(track, 1, 1000.0 - std.f64.min(1.0, from)) ?? 0
+    s.trim_start(id, 1000.0)
+    s.trim_end(id, 1000.0 + to - from)
+    s.move_clips([id], from - 1000.0, 0)
+    id
+}
+
+// A track's clips from left to right, as `id:start-end@offset`.
+priv fn layout(s: Session, track: u32) -> str {
+    let p = s.project()
+    let clips = [c.clone() for c in p.clips if c.track == track]
+    clips.sort_by { a, b => if a.start < b.start { Ordering.Less } else { Ordering.Greater } }
+    let out = ""
+    for c in clips {
+        if !out.is_empty() { out.push(" ") }
+        out.push("${c.id}:${c.start}-${c.end(p.bpm)}@${c.offset}")
+    }
+    out
+}
+
+test "the edited clip wins in every relative position" {
+    // Clip 4 covers 4 to 8. Clip 5 is moved over it from another track.
+    let cases: Vec<(f64, f64, str)> = [
+        (0.0, 3.0, "5:0.0-3.0@1.0 4:4.0-8.0@1.0"),
+        (0.0, 4.0, "5:0.0-4.0@1.0 4:4.0-8.0@1.0"),
+        (2.0, 5.0, "5:2.0-5.0@1.0 4:5.0-8.0@2.0"),
+        (4.0, 6.0, "5:4.0-6.0@1.0 4:6.0-8.0@3.0"),
+        (5.0, 7.0, "4:4.0-5.0@1.0 5:5.0-7.0@1.0 6:7.0-8.0@4.0"),
+        (6.0, 8.0, "4:4.0-6.0@1.0 5:6.0-8.0@1.0"),
+        (7.0, 10.0, "4:4.0-7.0@1.0 5:7.0-10.0@1.0"),
+        (8.0, 10.0, "4:4.0-8.0@1.0 5:8.0-10.0@1.0"),
+        (9.0, 10.0, "4:4.0-8.0@1.0 5:9.0-10.0@1.0"),
+        (4.0, 8.0, "5:4.0-8.0@1.0"),
+        (3.0, 9.0, "5:3.0-9.0@1.0"),
+    ]
+    for c in cases {
+        let s = fixture()
+        let under = put_clip(mut s, 1, 4.0, 8.0)
+        let over = put_clip(mut s, 2, 20.0, 20.0 + c.1 - c.0)
+        assert under == 4 && over == 5
+        assert s.move_clips([over], c.0 - 20.0, -1)
+        assert layout(s, 1) == c.2
+        assert layout(s, 2) == ""
+        assert s.undo()
+        assert layout(s, 1) == "4:4.0-8.0@1.0"
+    }
+}
+
+test "adding, trimming and duplicating also clear what they cover" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 2.0)
+    let b = put_clip(mut s, 1, 3.0, 6.0)
+    assert layout(s, 1) == "$a:0.0-2.0@0.0 $b:3.0-6.0@1.0"
+    assert s.trim_end(a, 4.0)
+    assert layout(s, 1) == "$a:0.0-4.0@0.0 $b:4.0-6.0@2.0"
+    assert s.trim_start(b, 3.5)
+    assert layout(s, 1) == "$a:0.0-3.5@0.0 $b:3.5-6.0@1.5"
+    let copy = s.duplicate_clips([a])
+    assert copy.len() == 1
+    // The copy covers all of `b`.
+    assert layout(s, 1) == "$a:0.0-3.5@0.0 ${copy[0]}:3.5-7.0@0.0"
+    let whole = s.add_clip(1, 1, 1.0) ?? 0
+    assert layout(s, 1) == "$a:0.0-1.0@0.0 $whole:1.0-9.0@0.0"
+}
+
+test "cut edges lose their fades and the others keep theirs" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 2.0, 8.0)
+    s.set_fade_in(a, 1.5)
+    s.set_fade_out(a, 1.0)
+    let right = s.split(a, 3.0) ?? 0
+    let .Some(l) = s.clip(a) else { fail NotFound {} }
+    let .Some(r) = s.clip(right) else { fail NotFound {} }
+    assert (l.fade_in, l.fade_out) == (1.0, 0.0)
+    assert (r.fade_in, r.fade_out) == (0.0, 1.0)
+}
+
+test "a group keeps its shape and stops at the edges" {
+    // Clips on tracks 1 and 2 at beats 2 and 5, moved together.
+    let cases: Vec<(f64, i64, str, str, str)> = [
+        (3.0, 0, "4:5.0-6.0@1.0", "5:8.0-9.0@1.0", ""),
+        (-1.0, 1, "", "4:1.0-2.0@1.0", "5:4.0-5.0@1.0"),
+        (-50.0, -9, "4:0.0-1.0@1.0", "5:3.0-4.0@1.0", ""),
+        (0.0, 9, "", "4:2.0-3.0@1.0", "5:5.0-6.0@1.0"),
+        (0.0, std.i64.MIN, "4:2.0-3.0@1.0", "5:5.0-6.0@1.0", ""),
+        (0.0, std.i64.MAX, "", "4:2.0-3.0@1.0", "5:5.0-6.0@1.0"),
+    ]
+    for c in cases {
+        let s = fixture()
+        let ids = [put_clip(mut s, 1, 2.0, 3.0), put_clip(mut s, 2, 5.0, 6.0)]
+        assert s.move_clips(ids, c.0, c.1)
+        assert layout(s, 1) == c.2
+        assert layout(s, 2) == c.3
+        assert layout(s, 3) == c.4
+    }
+}
+
+test "neighbours moved together do not cut each other" {
+    let s = fixture()
+    let ids = [put_clip(mut s, 1, 2.0, 4.0), put_clip(mut s, 1, 4.0, 6.0)]
+    assert s.move_clips(ids, 1.0, 0)
+    assert layout(s, 1) == "4:3.0-5.0@1.0 5:5.0-7.0@1.0"
+    let copies = s.duplicate_clips(ids)
+    assert copies.len() == 2
+    assert layout(s, 1) == "4:3.0-5.0@1.0 5:5.0-7.0@1.0 6:7.0-9.0@1.0 7:9.0-11.0@1.0"
+}
+
+test "a drag over other clips spares them and is one undo step" {
+    let s = fixture()
+    let still = put_clip(mut s, 1, 4.0, 8.0)
+    let moved = put_clip(mut s, 1, 0.0, 2.0)
+    let start = s.project().to_owned()
+    s.begin()
+    for by in [1.0f64, 5.0, 4.5, 9.0] {
+        assert s.restart()
+        assert s.move_clips([moved], by, 0)
+    }
+    assert layout(s, 1) == "$still:4.0-8.0@1.0 $moved:9.0-11.0@0.0"
+    s.commit()
+    assert s.undo()
+    assert s.project() == start
+    assert s.redo()
+    assert layout(s, 1) == "$still:4.0-8.0@1.0 $moved:9.0-11.0@0.0"
+    assert s.undo()
+
+    // Dragging out and back leaves no step behind, and nor does cancelling.
+    let can_redo = s.can_redo()
+    for cancel in [false, true] {
+        s.begin()
+        s.move_clips([moved], 5.0, 0)
+        assert s.project() != start
+        if cancel {
+            s.cancel()
+        } else {
+            s.restart()
+            s.move_clips([moved], 0.0, 0)
+            s.commit()
+        }
+        assert s.project() == start
+        assert s.can_redo() == can_redo
+        assert !s.in_gesture() && !s.restart()
+    }
+}
+
+test "edits in a gesture add up to one step, and undo closes it" {
+    let s = fixture()
+    let start = s.project().to_owned()
+    s.begin()
+    let t = s.add_track("Import") ?? 0
+    assert s.add_clip(t, 1, 0.0).is_some()
+    assert s.can_undo()
+    assert s.undo()
+    assert s.project() == start && !s.in_gesture()
+    assert s.redo()
+    assert s.project().tracks.len() == 4 && s.project().clips.len() == 1
+}
+
+test "trims stop at the source audio, beat 0 and the minimum length" {
+    let s = fixture()
+    let id = s.add_clip(1, 1, 4.0) ?? 0
+    s.trim_start(id, 1.0)
+    s.trim_end(id, 99.0)
+    assert layout(s, 1) == "$id:4.0-12.0@0.0"
+    s.trim_start(id, 6.0)
+    s.trim_end(id, 10.0)
+    assert layout(s, 1) == "$id:6.0-10.0@2.0"
+    s.move_clips([id], -5.0, 0)
+    s.trim_start(id, -3.0)
+    assert layout(s, 1) == "$id:0.0-5.0@1.0"
+    s.trim_end(id, -7.0)
+    let .Some(c) = s.clip(id) else { fail NotFound {} }
+    assert c.dur == MIN_CLIP_S
+    s.trim_end(id, 5.0)
+    s.trim_start(id, 50.0)
+    let .Some(d) = s.clip(id) else { fail NotFound {} }
+    assert std.f64.abs(d.dur - MIN_CLIP_S) < 0.000001 && d.offset < 8.0
+}
+
+test "split then trim gives back the hidden audio" {
+    let s = fixture()
+    let a = s.add_clip(1, 1, 0.0) ?? 0
+    for beat in [0.0f64, 8.0, 0.0005, -1.0, std.f64.NAN] { assert s.split(a, beat).is_none() }
+    let b = s.split(a, 3.0) ?? 0
+    assert layout(s, 1) == "$a:0.0-3.0@0.0 $b:3.0-8.0@3.0"
+    s.trim_start(b, 1.0)
+    assert layout(s, 1) == "$a:0.0-1.0@0.0 $b:1.0-8.0@1.0"
+    assert s.delete_clips([b])
+    s.trim_end(a, 8.0)
+    assert layout(s, 1) == "$a:0.0-8.0@0.0"
+}
+
+test "fades meet but never overlap" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 4.0)
+    // Each row sets the fade in, then the fade out, then trims the end.
+    let cases: Vec<(f64, f64, f64, f64, f64)> = [
+        (1.0, 1.0, 4.0, 1.0, 1.0),
+        (3.0, 3.0, 4.0, 3.0, 1.0),
+        (9.0, 1.0, 4.0, 4.0, 0.0),
+        (-1.0, -1.0, 4.0, 0.0, 0.0),
+        (1.0, 2.0, 2.0, 1.0, 1.0),
+        (3.0, 1.0, 2.0, 2.0, 0.0),
+    ]
+    for c in cases {
+        s.set_fade_in(id, 0.0)
+        s.set_fade_out(id, 0.0)
+        s.trim_end(id, 4.0)
+        s.set_fade_in(id, c.0)
+        s.set_fade_out(id, c.1)
+        s.trim_end(id, c.2)
+        let .Some(x) = s.clip(id) else { fail NotFound {} }
+        assert (x.fade_in, x.fade_out) == (c.3, c.4)
+    }
+}
+
+test "track edits" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 2.0)
+    assert s.rename_track(1, "  Drums ") && s.set_track_colour(1, 11)
+    assert s.set_track_gain(1, 99.0) && s.set_track_pan(1, -7.0)
+    let copy = s.duplicate_track(1) ?? 0
+    let p = s.project()
+    assert [t.id for t in p.tracks] == [1, copy, 2, 3]
+    assert p.tracks[1] == Track { id: copy, name: "Drums", colour: 11, gain: MAX_GAIN, pan: -1.0, mute: false, solo: false }
+    assert p.clips.len() == 2 && p.clips[1].id != a && p.clips[1].track == copy
+    for c in [(1u32, 9u64, 3u64), (1, 0, 0), (3, 1, 1)] {
+        let id: u32 = c.0
+        assert s.reorder_track(id, c.1)
+        assert (track_index(s.project(), id) ?? 99) == c.2
+    }
+    assert [t.id for t in s.project().tracks] == [1, 3, copy, 2]
+    assert s.delete_track(1)
+    assert s.project().tracks.len() == 3 && s.project().clips.len() == 1
+}
+
+test "mute wins over solo" {
+    // Mute and solo of track 1, solo of track 2, then whether each is heard.
+    let cases = [
+        (false, false, false, true, true), (true, false, false, false, true), (false, true, false, true, false),
+        (true, true, false, false, false), (false, false, true, false, true), (false, true, true, true, true),
+    ]
+    for c in cases {
+        let s = fixture()
+        s.set_track_mute(1, c.0)
+        s.set_track_solo(1, c.1)
+        s.set_track_solo(2, c.2)
+        let p = s.project()
+        assert (p.audible(p.tracks[0]), p.audible(p.tracks[1])) == (c.3, c.4)
+    }
+}
+
+test "a tempo change keeps start beats and lengths in seconds" {
+    let s = fixture()
+    let a = put_clip(mut s, 1, 0.0, 2.0)
+    let b = put_clip(mut s, 1, 2.0, 4.0)
+    s.set_bpm(120.0)
+    assert layout(s, 1) == "$a:0.0-4.0@0.0 $b:2.0-6.0@1.0"
+    // Clicking without moving does not resolve the overlap; a real move does.
+    let rev = s.revision()
+    assert s.move_clips([b], 0.0, 0) && s.trim_start(b, 2.0) && s.trim_end(b, 6.0)
+    assert s.revision() == rev
+    s.move_clips([b], 1.0, 0)
+    assert layout(s, 1) == "$a:0.0-3.0@0.0 $b:3.0-7.0@1.0"
+}
+
+test "settings are clamped and bad input changes nothing" {
+    let s = fixture()
+    let id = put_clip(mut s, 1, 0.0, 2.0)
+    let rev = s.revision()
+    let nan = std.f64.NAN
+    let refused = [
+        s.set_bpm(nan), s.set_master_gain(std.f64.INFINITY), s.set_name("  "), s.set_loop(1.0, 1.1), s.set_loop(nan, 4.0),
+        s.set_track_gain(1, nan), s.set_track_gain(99, 1.0), s.set_track_pan(1, nan), s.set_track_colour(1, 12),
+        s.rename_track(1, ""), s.delete_track(0), s.reorder_track(9, 0), s.set_clip_gain(id, nan), s.set_fade_in(id, nan),
+        s.set_fade_out(77, 1.0), s.move_clips([id], nan, 0), s.move_clips([], 1.0, 0), s.trim_start(id, nan),
+        s.trim_end(id, nan), s.trim_end(77, 1.0), s.delete_clips([77]), s.add_track(" ").is_some(),
+        s.duplicate_track(9).is_some(), s.add_clip(9, 1, 0.0).is_some(), s.add_clip(1, 9, 0.0).is_some(),
+        s.add_clip(1, 1, -1.0).is_some(), s.add_clip(1, 1, nan).is_some(), !s.duplicate_clips([77]).is_empty(),
+    ]
+    for ok in refused { assert !ok }
+    assert s.revision() == rev
+    assert s.set_bpm(5.0) && s.project().bpm == MIN_BPM
+    assert s.set_bpm(5000.0) && s.project().bpm == MAX_BPM
+    assert s.set_loop(9.0, -4.0) && (s.project().loop_start, s.project().loop_end) == (0.0, 9.0)
+    assert s.set_beats_per_bar(0) && s.project().beats_per_bar == 1
+    assert s.set_name("é") && s.project().name == "é"
+    let long = ""
+    for _ in 0..150 { long.push("é") }
+    assert s.set_name("a$long") && s.project().name.len() == 199
+}
+
+test "undo and redo walk back over mixed edits" {
+    let s = fixture()
+    let states: Vec<Project> = [s.project().to_owned()]
+    let id = s.add_clip(1, 1, 0.0) ?? 0
+    states.push(s.project().to_owned())
+    s.set_bpm(90.0)
+    states.push(s.project().to_owned())
+    s.split(id, 2.0)
+    states.push(s.project().to_owned())
+    s.delete_track(1)
+    states.push(s.project().to_owned())
+    s.set_loop_on(true)
+    s.set_loop_on(true)
+    states.push(s.project().to_owned())
+    for i in 1..states.len() {
+        assert s.undo()
+        assert s.project() == states[states.len() - 1 - i]
+    }
+    for i in 1..states.len() {
+        assert s.redo()
+        assert s.project() == states[i]
+    }
+    assert !s.redo()
+    s.undo()
+    s.set_metronome(true)
+    assert !s.can_redo()
+}
+
+test "history is bounded" {
+    let s = Session.new()
+    for i in 0..MAX_UNDO + 50 { s.set_loop(0.0, 1.0 + i.to_f64()) }
+    let steps: u64 = 0
+    while s.undo() { steps += 1 }
+    assert steps == MAX_UNDO
+    assert s.project().loop_end == 50.0
+}
+
+test "limits hold" {
+    let s = Session.new()
+    for _ in 0..MAX_TRACKS { assert s.add_track("T").is_some() }
+    assert s.add_track("T").is_none() && s.duplicate_track(1).is_none()
+    assert s.project().tracks.len() == MAX_TRACKS
+}
+
+test "the plan matches the contract" {
+    let s = fixture()
+    s.set_bpm(120.0)
+    s.set_loop(4.0, 8.0)
+    s.set_loop_on(true)
+    s.set_track_mute(1, true)
+    s.set_track_pan(2, 0.5)
+    let id = s.add_clip(2, 1, 3.0) ?? 0
+    s.trim_start(id, 4.0)
+    s.trim_end(id, 6.0)
+    s.set_clip_gain(id, 0.5)
+    s.set_fade_in(id, 0.25)
+    s.set_fade_out(id, 0.75)
+    let want: Vec<f64> = [
+        1.0, 120.0, 4.0, 0.0, 1.0, 2.0, 4.0, 1.0, 3.0, 1.0, 0.0, 0.0,
+        1.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+        2.0, 1.0, 0.5, 1.0, 0.0, 0.0,
+        3.0, 1.0, 0.0, 1.0, 0.0, 0.0,
+        1.0, 1.0, 2.0, 0.5, 1.0, 0.5, 0.25, 0.75, 0.0,
+    ]
+    let short = Vec.filled<f64>(want.len() - 1, 7.0)
+    assert s.plan(mut short) == want.len()
+    assert short[0] == 7.0
+    let out = Vec.filled<f64>(want.len(), 7.0)
+    assert s.plan(mut out) == want.len()
+    assert out == want
+}
+
+test "reset keeps only the named samples" {
+    let s = fixture()
+    let other = add_sample(mut s, 800)
+    let rev = s.revision()
+    s.reset([other])
+    assert [x.id for x in s.samples()] == [other]
+    assert s.project().tracks.is_empty() && !s.can_undo() && s.revision() != rev
+}
+
+// Random edits
+
+priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
+    let track = pick_id([x.id for x in s.project().tracks], mut t)
+    let clip = pick_id([x.id for x in s.project().clips], mut t)
+    let clips = [clip, pick_id([x.id for x in s.project().clips], mut t)]
+    // Quarter beats make edges meet often; the odd third makes rounding matter.
+    let beat = t.pick(160).to_f64() / 4.0 + if t.pick(4) == 0 { 1.0 / 3.0 } else { 0.0 }
+    let by = beat - 20.0
+    match t.pick(if tempo { 19 } else { 18 }) {
+        0 => { let _ = s.add_track("T") }
+        1 => { let _ = s.duplicate_track(track) }
+        2 => { if t.pick(4) == 0 { let _ = s.delete_track(track) } }
+        3 => { let _ = s.reorder_track(track, t.pick(6)) }
+        4 => { let _ = s.set_track_solo(track, t.bool()) }
+        5 | 6 | 7 => { let _ = s.add_clip(track, 1, beat) }
+        8 | 9 => { let _ = s.move_clips(clips, by, t.pick(5).to_i64() - 2) }
+        10 => { let _ = s.trim_start(clip, beat) }
+        11 => { let _ = s.trim_end(clip, beat) }
+        12 => { let _ = s.split(clip, beat) }
+        13 => { let _ = s.duplicate_clips(clips) }
+        14 => { let _ = s.delete_clips(clips) }
+        15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
+        16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
+        17 => { let _ = s.set_loop(beat, by) }
+        _ => { let _ = s.set_bpm(20.0 + beat * 9.0) }
+    }
+}
+
+priv fn pick_id(ids: Vec<u32>, mut t: std.Tape) -> u32 {
+    if ids.is_empty() { 0 } else { ids[t.pick(ids.len())] }
+}
+
+priv fn overlaps(p: Project) -> u64 {
+    let n: u64 = 0
+    for a in p.clips {
+        for b in p.clips {
+            if a.id != b.id && a.track == b.track && a.start <= b.start && a.end(p.bpm) > b.start + TOUCH { n += 1 }
+        }
+    }
+    n
+}
+
+test "random edits keep the rules and undo exactly" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let s = fixture()
+    // A tempo change may leave overlaps, so only the runs without one check for them.
+    let tempo = seed % 2 == 1
+    // Forget the steps the fixture took.
+    s.reset([1])
+    let states: Vec<Project> = [s.project().to_owned()]
+    while states.len() < 80 {
+        let rev = s.revision()
+        match t.pick(4) {
+            0 => {
+                s.begin()
+                for _ in 0..3 {
+                    s.restart()
+                    random_edit(mut s, mut t, tempo)
+                }
+                if t.bool() { s.commit() } else { s.cancel() }
+            }
+            _ => random_edit(mut s, mut t, tempo)
+        }
+        let p = s.project()
+        if !tempo { assert overlaps(p) == 0 }
+        // Loading checks every range and reference, so it stands in for listing them again here.
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        assert copy.project() == p
+        if p != states[states.len() - 1] {
+            assert s.revision() != rev
+            states.push(p.to_owned())
+        }
+    }
+    for i in 1..states.len() {
+        assert s.undo()
+        assert s.project() == states[states.len() - 1 - i]
+    }
+    assert !s.can_undo()
+    for i in 1..states.len() {
+        assert s.redo()
+        assert s.project() == states[i]
+    }
+}
