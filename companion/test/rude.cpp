@@ -5,6 +5,7 @@
 #include <string>
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstevents.h"
+#include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "public.sdk/source/main/pluginfactory.h"
 #include "public.sdk/source/common/pluginview.h"
@@ -24,6 +25,40 @@ struct Window : CPluginView {
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
 };
 
+/** A setting that runs straight between the points the host sends, as VST3 asks. */
+class Course {
+public:
+	Course (int32 id, ParamValue value) : id (id), value (value) {}
+	/** Before the samples of a block. */
+	void begin (ProcessData& data) {
+		queue = nullptr;
+		next = before = 0;
+		at = -1;
+		start = goal = value;
+		for (int32 i = 0; data.inputParameterChanges && i < data.inputParameterChanges->getParameterCount (); i++) {
+			auto* one = data.inputParameterChanges->getParameterData (i);
+			if (one && static_cast<int32> (one->getParameterId ()) == id) queue = one;
+		}
+		int32 last;
+		if (queue && !data.numSamples && queue->getPointCount ()) queue->getPoint (queue->getPointCount () - 1, last, value);
+	}
+	/** For every sample in turn. */
+	ParamValue step (int32 i) {
+		while (queue && at < i && next < queue->getPointCount ()) {
+			before = at < 0 ? 0 : at;
+			start = goal;
+			queue->getPoint (next++, at, goal);
+		}
+		return value = at <= i || at == before ? goal : start + (goal - start) * (i - before) / (at - before);
+	}
+	ParamValue value;
+
+private:
+	int32 id, next {0}, at {-1}, before {0};
+	ParamValue start {0}, goal {0};
+	IParamValueQueue* queue {nullptr};
+};
+
 class Rude : public SingleComponentEffect {
 public:
 	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Rude); }
@@ -41,31 +76,17 @@ public:
 	tresult PLUGIN_API process (ProcessData& data) override {
 		if (!strcmp (word, "crash")) *static_cast<volatile int*> (nullptr) = 1;
 		if (!strcmp (word, "hang")) Sleep (INFINITE);
-		IParamValueQueue* turns = nullptr;
-		for (int32 i = 0; data.inputParameterChanges && i < data.inputParameterChanges->getParameterCount (); i++) {
-			auto* queue = data.inputParameterChanges->getParameterData (i);
-			if (queue && queue->getParameterId () == 1) turns = queue;
-		}
-		// Straight lines between the points, as VST3 asks.
-		int32 next = 0, at = 0, before = 0;
-		ParamValue goal = knob, start = knob;
-		if (turns && !data.numSamples && turns->getPointCount ()) turns->getPoint (turns->getPointCount () - 1, at, knob);
-		at = -1;
+		knob.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
-			while (turns && at < i && next < turns->getPointCount ()) {
-				before = at < 0 ? 0 : at;
-				start = goal;
-				turns->getPoint (next++, at, goal);
-			}
-			knob = at <= i || at == before ? goal : start + (goal - start) * (i - before) / (at - before);
-			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = static_cast<float> (data.inputs[0].channelBuffers32[c][i] * knob);
+			auto by = knob.step (i);
+			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = static_cast<float> (data.inputs[0].channelBuffers32[c][i] * by);
 		}
 		return kResultOk;
 	}
 	tresult PLUGIN_API setState (IBStream* from) override {
 		memset (word, 0, sizeof word);
 		from->read (word, sizeof word - 1, nullptr);
-		knob = 0.5;
+		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
 		return kResultOk;
 	}
@@ -74,22 +95,37 @@ public:
 
 private:
 	char word[8] {"polite"};
-	ParamValue knob {0.5};
+	Course knob {1, 0.5};
 };
 
-/** Every key held adds its number / 128 times its loudness, so a test can tell on which frame each begins and ends. */
-class Keys : public SingleComponentEffect {
+/** Every key held adds its number / 128 times its loudness, so a test can tell on which frame each begins and ends. The bend
+ * wheel multiplies that, by 1 in its middle and by 2 at its top, and the modulation wheel adds its value. */
+class Keys : public SingleComponentEffect, public IMidiMapping {
 public:
 	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Keys); }
 	tresult PLUGIN_API initialize (FUnknown* context) override {
 		tresult result = SingleComponentEffect::initialize (context);
 		addEventInput (STR16 ("Keys"), 1);
+		parameters.addParameter (STR16 ("Bend"), nullptr, 0, 0.5, ParameterInfo::kIsHidden, 7);
+		parameters.addParameter (STR16 ("Modulation"), nullptr, 0, 0, ParameterInfo::kIsHidden, 8);
 		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
 		return result;
 	}
+	tresult PLUGIN_API getMidiControllerAssignment (int32 bus, int16 channel, CtrlNumber number, ParamID& id) override {
+		if (bus || channel || (number != kPitchBend && number != kCtrlModWheel)) return kResultFalse;
+		id = number == kPitchBend ? 7 : 8;
+		return kResultTrue;
+	}
+	OBJ_METHODS (Keys, SingleComponentEffect)
+	DEFINE_INTERFACES
+		DEF_INTERFACE (IMidiMapping)
+	END_DEFINE_INTERFACES (SingleComponentEffect)
+	REFCOUNT_METHODS (SingleComponentEffect)
 	tresult PLUGIN_API setActive (TBool on) override { memset (held, 0, sizeof held); return SingleComponentEffect::setActive (on); }
 	tresult PLUGIN_API process (ProcessData& data) override {
 		int32 next = 0, count = data.inputEvents ? data.inputEvents->getEventCount () : 0;
+		bend.begin (data);
+		modulation.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			for (Event e; next < count && data.inputEvents->getEvent (next, e) == kResultOk && e.sampleOffset == i; next++) {
 				if (e.type == Event::kNoteOnEvent) held[e.noteOn.pitch] = e.noteOn.velocity;
@@ -97,6 +133,7 @@ public:
 			}
 			float level = 0;
 			for (int key = 0; key < 128; key++) level += held[key] * key / 128;
+			level = static_cast<float> (level * 2 * bend.step (i) + modulation.step (i));
 			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = level;
 		}
 		return kResultOk;
@@ -106,6 +143,7 @@ public:
 
 private:
 	float held[128] {};
+	Course bend {7, 0.5}, modulation {8, 0};
 };
 
 BEGIN_FACTORY_DEF ("Bloodline", "", "")

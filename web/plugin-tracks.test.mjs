@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
+import { BEND, MODULATION } from './played-stream.js'
 import { STATUS, createPluginTracks, movesIn, toBase64 } from './plugin-tracks.js'
 
 const RATE = 8000
@@ -589,6 +590,46 @@ test('an instrument plays the notes of a cell, which is silent until then', asyn
   for (const [i, want] of [[100, 0], [2100, 0.5], [3990, 0.5], [4100, 0], [6100, 0.25], [7990, 0.25]]) close(cell(20)[i], want)
 })
 
+test('an instrument gets the wheels of its track and its cells, and those the song has left rest', async () => {
+  const rows = [{ device: 5, instrument: true, words: song([[0, 1, 60, 0.5]]), moves: [{ setting: BEND, points: [0, 0.5, 1, 1] }, { setting: 3, points: [0, 0.7] }] }]
+  const cells = [{ cell: 20, notes: [[0, 0.5, 60, 0.5]], moves: [{ setting: MODULATION, points: [0, 0.3] }] }]
+  const { tracks, log } = rig({ rows, cells })
+  const companion = { ...fakeKeys(), settings: true, wheels: true, settingsOf: async () => [], stream: () => 'port' }
+  const { process } = companion
+  let seen = new Map()
+  let states = 0
+  companion.setState = async () => void states++
+  companion.process = function (number, block) {
+    for (const { setting, value } of block.moves) seen.set(setting, [...(seen.get(setting) ?? []), value])
+    if (!block.moves.some((x) => x.setting === 3)) seen.cell ??= new Map(block.moves.map((x) => [x.setting, x.value]))
+    return process.call(this, number, block)
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.equal(seen.get(BEND)[0], 0.5)
+  assert.ok(seen.get(BEND).includes(1))
+  // The cell has its own wheel, the bend of the song is at rest, and the knob is where the project has it.
+  assert.deepEqual([...seen.cell], [[MODULATION, 0.3], [BEND, 0.5]])
+  assert.equal(states, 1)
+  seen = new Map()
+  rows[0].moves = []
+  tracks.sync()
+  await tracks.settled()
+  assert.deepEqual([...seen.keys()].sort(), [MODULATION, BEND].sort())
+  assert.ok(seen.get(BEND).every((x) => x === 0.5) && seen.get(MODULATION).every((x) => x === 0))
+  tracks.play(1, 64, 1, true)
+  assert.deepEqual(log.live[0].wheels.sort(), [MODULATION, BEND].sort())
+  // A companion that does not know them plays without.
+  const old = { ...companion, wheels: false }
+  rows[0].moves = [{ setting: BEND, points: [0, 1] }]
+  tracks.played(1)
+  tracks.use(old, list)
+  tracks.sync()
+  await tracks.settled()
+  assert.match(log.reports.at(-1), /without its bends and modulation/)
+})
+
 test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
   const kept = memory()
   const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })
@@ -668,7 +709,7 @@ test('an instrument that is played by hand has its plugins to itself, and its tr
   await tracks.settled()
   assert.equal(calls, 1)
   // Key 60 was down in the plugin when the hand took over.
-  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, held: [60] }, [1, 64, 1, true]])
+  assert.deepEqual(log.live, [{ track: 1, port: { chain: [1, 2] }, bpm: 120, beatsPerBar: 4, held: [60], wheels: undefined }, [1, 64, 1, true]])
   assert.equal(heard(6), undefined)
   tracks.play(1, 64, 1, false)
   tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
