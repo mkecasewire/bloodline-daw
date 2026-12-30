@@ -9,6 +9,7 @@ import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createIdeas } from './ideas.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
+import { createFinish } from './master.js'
 import { createOutput } from './output.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
@@ -63,6 +64,9 @@ const EFFECT = {
   guide: 136,
   chooseMidi: 138,
   saveMidi: 139,
+  finish: 148,
+  listenFinished: 149,
+  finishedFile: 150,
 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
@@ -147,6 +151,18 @@ const ideas = createIdeas({
 const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 registerEdits(clipJobs)
+let songPosition = 0
+const finish = createFinish({
+  context: audio.context,
+  sample: async (id) => pluginTracks.sample(id) ?? store.sample(id),
+  readPlan: finishedPlan,
+  send: sendFinish,
+  position: () => songPosition,
+  name: () => fileName(projectJson(ui.handle)),
+  status,
+  report: show,
+  download,
+})
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
@@ -296,6 +312,13 @@ function perform(effect, argument) {
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.addIdea: return ideas.add(enqueue)
+    case EFFECT.finish:
+      // The work needs much memory, so the project is stored first.
+      saveNow()
+      return finish.perform(effect, argument)
+    case EFFECT.listenFinished:
+    case EFFECT.finishedFile:
+      return finish.perform(effect, argument)
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
@@ -336,6 +359,12 @@ function sendCompanion({ state, count = 0, text = '' }) {
   if (!ui) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
+  ui.wake()
+}
+
+function sendFinish(state, values, text = '') {
+  const { exports, handle } = ui
+  lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_finish(handle, state, ...slices))
   ui.wake()
 }
 
@@ -444,6 +473,7 @@ function saveNow() {
 
 function onState({ position, playing, peaks, measured }) {
   if (!ui) return
+  songPosition = position
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
@@ -842,6 +872,11 @@ function loadInto(handle, json) {
   return !!lend(ui.exports, [json], (ptr, length) => ui.exports.app_load(handle, ptr, length))
 }
 
+/** The project's name, fit for a file. */
+function fileName(json) {
+  return JSON.parse(new TextDecoder().decode(json)).project.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+}
+
 function saveCopy() {
   const json = projectJson(ui.handle)
   const saved = ui.exports.app_revision(ui.handle)
@@ -870,8 +905,7 @@ async function saveProjectFile(whole, saved) {
     }
     status('Writing the project file…')
     const file = await packProject(json, samples)
-    const title = JSON.parse(new TextDecoder().decode(json)).project.name
-    const name = `${title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')}.bloodline`
+    const name = `${fileName(json)}.bloodline`
     download(file, name)
     const missing = ids.length - samples.size
     if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
