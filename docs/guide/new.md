@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
+  with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
 - **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.
   You can type its exact place and value too. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before

@@ -89,10 +89,12 @@ test "wheels and the pedal inside a note clip stay with its notes" {
     // All the way up, held, down to half: two semitones, unless the set says otherwise. The clip starts at beat 8.
     let bend = drawn_in("100", [("-63072000", "0"), ("1", "0"), ("1", "8191"), ("2", "8191"), ("3", "-4096")])
     let modulation = drawn_in("103", [("0", "127")])
-    let (s, report) = imported(played_set("8", "12", "0", "0", ["0"], "$bend$modulation", ""))?
+    let pressure = drawn_in("101", [("0", "0"), ("1", "127"), ("2", "0")])
+    let (s, report) = imported(played_set("8", "12", "0", "0", ["0"], "$bend$modulation$pressure", ""))?
     let c = s.project().clips[0].clone()
     let w = s.placed_wheels(c)
     assert steps(w.bend) == "8.0:0.0 9.0:0.0 9.0:1.0 10.0:1.0 11.0:-0.5 12.0:-0.5" && steps(w.modulation) == "8.0:1.0 12.0:1.0"
+    assert steps(w.pressure) == "8.0:0.0 9.0:1.0 10.0:0.0 12.0:0.0"
     assert report.left_out.is_empty() && says(report.came, "The envelopes inside 1 clip")
 
     // A loop of two beats that starts one beat in: the second round begins at 1, with the curve from its start.
@@ -120,8 +122,8 @@ test "wheels and the pedal inside a note clip stay with its notes" {
         assert [n.length for n in list] == [beats]
     }
 
-    // Out of range, and the pressure of keys, which nothing here follows.
-    for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "64")] {
+    // Out of range, and a controller that nothing here follows.
+    for (id, value) in [("100", "9000"), ("103", "-1"), ("101", "128"), ("109", "64")] {
         let (s, report) = imported(played_set("0", "4", "0", "0", ["0"], drawn_in(id, [("0", "0"), ("1", value.clone())]), ""))?
         assert says(report.left_out, "Envelopes inside 1 clip") && !s.has_wheels(s.project().clips[0].id)
     }

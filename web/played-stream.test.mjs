@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBridge } from './companion-worker.js'
 import { CLOCK } from './plugin-clock.js'
-import { BEND, BusStream, MODULATION, PlayedStream } from './played-stream.js'
+import { BEND, BusStream, MODULATION, PRESSURE, PlayedStream } from './played-stream.js'
 
 const BLOCK = 128
 const RATE = 48000
@@ -126,20 +126,20 @@ test('the wheels move in straight lines, start where the hand has them and rest 
   const start = (wheels) => new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, held: [], wheels })
   // The song has left the modulation wheel somewhere.
   const stream = start([MODULATION])
-  stream.turn(1, 0)
+  stream.turn(1, 0, 0)
   stream.note(60, 1, true)
   stream.pull(...sides)
   assert.deepEqual(movesOf(), [[0, BEND, 0.5], [127, BEND, 1], [0, MODULATION, 0]])
   stream.pull(...sides)
   assert.deepEqual(movesOf(), [])
-  stream.turn(1, 0.5)
+  stream.turn(1, 0.5, 0.25)
   stream.pull(...sides)
-  assert.deepEqual(movesOf(), [[0, MODULATION, 0], [127, MODULATION, 0.5]])
+  assert.deepEqual(movesOf(), [[0, MODULATION, 0], [127, MODULATION, 0.5], [0, PRESSURE, 0], [127, PRESSURE, 0.25]])
   stream.end()
-  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [0, MODULATION, 0]])
+  assert.deepEqual(movesOf(), [[0, BEND, 0.5], [0, MODULATION, 0], [0, PRESSURE, 0]])
   // An older companion refuses them.
   const plain = start(undefined)
-  plain.turn(1, 1)
+  plain.turn(1, 1, 1)
   plain.pull(...sides)
   assert.deepEqual(movesOf(), [])
 })

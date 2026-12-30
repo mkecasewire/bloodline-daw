@@ -105,8 +105,8 @@ test('what rings past the end is heard at the start', () => {
   assert.ok(seam <= step)
 })
 
-// Unison, one voice, the sub, the pitch envelope and the LFOs of the Synth, at rest.
-const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+// Unison, one voice, the sub, the pitch envelope the LFOs and the pressure of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
 
 test('notes play with a list of settings, and a key pressed again starts over', () => {
   const sine = [3, 3, 0, 0, 0.5, 0, 20000, 0, 0, 0.001, 0.005, 1, 0.005, 0.001, 0.005, 1, 0.005, 5, 0, 0, 0, 0, 0.5, ...REST]
@@ -129,7 +129,7 @@ test('bad input is refused', () => {
   for (const wrong of [{ start: -1 }, { start: 4 }, { length: 0 }, { length: NaN }, { pitch: 128 }, { pitch: NaN }, { velocity: 2 }]) {
     bad.push({ notes: [{ ...note, ...wrong }], beats: 4 })
   }
-  for (const wrong of [{ beats: 0 }, { beats: Infinity }, { preset: 18 }, { sound: [1] }, { sound: Array(46).fill(1e9) }]) {
+  for (const wrong of [{ beats: 0 }, { beats: Infinity }, { preset: 18 }, { sound: [1] }, { sound: Array(47).fill(1e9) }]) {
     bad.push({ notes: [note], beats: 4, ...wrong })
   }
   for (const settings of bad) assert.throws(() => make(settings), Error, JSON.stringify(settings))

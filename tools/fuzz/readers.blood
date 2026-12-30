@@ -141,7 +141,7 @@ priv fn perform(words: [f64], sounds: [Vec<f32>], block: u64) -> Vec<f32> {
             if i.is_switch(key) { i.switch_to(key) }
             if step % 4 == 3 { i.note_off(key) } else { let _ = i.note_on(key, velocity) }
         }
-        let _ = i.song_wheels(step.to_f64() / 4.0 - 1.0, step.to_f64() / 7.0)
+        let _ = i.song_wheels(step.to_f64() / 4.0 - 1.0, step.to_f64() / 7.0, step.to_f64() / 14.0)
         let _ = i.set(catalog.SAMPLED_SLIDER + step, 1.0 - step.to_f64() / 9.0)
         let _ = i.set(catalog.SAMPLED_STYLE, step.to_f64())
         if step == 6 { i.release_all() }

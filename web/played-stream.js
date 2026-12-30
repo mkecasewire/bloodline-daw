@@ -9,6 +9,7 @@ const MOVE = 16
 /** The numbers of the wheels among the settings of a plugin. See docs/design/companion.md. */
 export const MODULATION = 2 ** 31 + 1
 export const BEND = 2 ** 31 + 129
+export const PRESSURE = 2 ** 31 + 128
 const SILENCE = 1e-5
 // The stream ends when it was silent for this long with no key down, or so long after the last key.
 const REST_S = 1
@@ -86,8 +87,8 @@ export class PlayedStream {
     this.notes = held.map((key) => ({ key, velocity: 0 }))
     this.held = new Set()
     // Where the hand has each wheel, and where the plugin has it: unknown for those that something else has moved.
-    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0]])
-    this.known = new Map([[BEND, 0.5], [MODULATION, 0]])
+    this.wheels = wheels && new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
+    this.known = new Map([[BEND, 0.5], [MODULATION, 0], [PRESSURE, 0]])
     for (const setting of wheels ?? []) this.known.delete(setting)
     this.answers = new Map()
     this.resting = this.tail = this.stalled = 0
@@ -110,9 +111,9 @@ export class PlayedStream {
     this.resting = this.tail = 0
   }
 
-  /** Bend from −1 to 1, modulation from 0 to 1. */
-  turn(bend, modulation) {
-    this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation)))
+  /** Bend from −1 to 1, modulation and pressure from 0 to 1. */
+  turn(bend, modulation, pressure) {
+    this.wheels?.set(BEND, Math.min(1, Math.max(0, (bend + 1) / 2))).set(MODULATION, Math.min(1, Math.max(0, modulation))).set(PRESSURE, Math.min(1, Math.max(0, pressure)))
   }
 
   /** The wheels that have moved, each in a straight line through the block. */
@@ -220,7 +221,7 @@ export class PlayedStream {
   /** Lets go of what is still down, wheels too. */
   end() {
     this.notes = [...this.held].map((key) => ({ key, velocity: 0 }))
-    this.turn(0, 0)
+    this.turn(0, 0, 0)
     if (this.notes.length || [...(this.wheels ?? [])].some(([setting, value]) => this.known.get(setting) !== value)) this.ask(1)
     this.port.close()
   }

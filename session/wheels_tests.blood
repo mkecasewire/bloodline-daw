@@ -125,3 +125,26 @@ test "a track being recorded sends no wheels" {
     let made = s.end_takes([], 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: tune([(0.0, 1.0, 60)]), wheels: Wheels { bend: turns([(0.0, 0.5)]) } })
     assert made.len() == 1 && s.has_wheels(made[0]) && s.undo() && s.project().clips.len() == 1
 }
+
+test "pressure goes with its clip, is heard, saved, thinned with the wheels and refused when damaged" {
+    let (s, id) = bent()
+    let before = s.save()
+    let .Some(found) = s.clip_wheels(id) else { assert false; return }
+    let w = Wheels { bend: found.bend.clone(), modulation: found.modulation.clone() }
+    w.pressure = turns([(0.0, 0.0), (4.0, 1.0), (4.0, 0.0)])
+    assert s.set_clip_wheels(id, w) && heard_wheel(s, 2.0) == "4.0=0.0 8.0=1.0 8.0=0.0 12.0=0.0"
+    assert s.split(id, 6.0).is_some() && heard_wheel(s, 2.0) == "4.0=0.0 6.0=0.5 6.0=0.5 8.0=1.0 8.0=0.0 12.0=0.0"
+    assert s.undo()
+    let file = s.save()
+    assert file.contains("\"pressure\":[0.0,0.0,4.0,1.0,4.0,0.0]")
+    let other = Session.new()
+    assert load_reason(mut other, file) == "" && other.save() == file && heard_wheel(other, 2.0) == heard_wheel(s, 2.0)
+    for bad in ["[0.0,0.0,8.0]", "[0.0,-0.1]", "[0.0,1.5]", "[8.0,0.0,0.0,1.0]", "[1.0e9,0.0]"] {
+        assert load_reason(mut other, file.replace("\"pressure\":[0.0,0.0,4.0,1.0,4.0,0.0]", "\"pressure\":$bad")) == "invalid wheel movements"
+    }
+    assert other.save() == file
+    // Pressure below nothing is not taken, and a song that has none says nothing about it.
+    w.pressure = turns([(0.0, -0.5)])
+    assert !s.set_clip_wheels(id, w) && s.save() == file
+    assert !before.contains("\"pressure\"")
+}

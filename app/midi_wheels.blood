@@ -1,4 +1,4 @@
-/// The sustain pedal and the wheels of a MIDI file. A note gets the length that the pedal gives it; the wheels become curves.
+/// The sustain pedal, the wheels and the pressure of a MIDI file. A note gets the length that the pedal gives it; the wheels become curves.
 namespace app;
 
 priv const MODULATION: u8 = 1
@@ -66,7 +66,8 @@ priv fn read_wheels(t: midi.Track, shift: f64) -> session.Wheels {
                 for x in bend_moves(t) if x.beat - shift <= session.MAX_BEATS]
     let modulation = [session.Point { beat: c.beat - shift, value: c.value.to_f64() / 127.0 }
                       for c in t.controls if c.number == MODULATION && c.beat - shift <= session.MAX_BEATS]
-    session.Wheels { bend: session.wheel_curve(bend), modulation: session.wheel_curve(modulation) }
+    let pressure = [session.Point { beat: p.beat - shift, value: p.value.to_f64() / 127.0 } for p in t.pressures if p.beat - shift <= session.MAX_BEATS]
+    session.Wheels { bend: session.wheel_curve(bend), modulation: session.wheel_curve(modulation), pressure: session.wheel_curve(pressure) }
 }
 
 // Adds the messages that make the wheels follow the clips of one track, with beat `from` of the song as the file's start.
@@ -74,6 +75,7 @@ priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f6
     clips.sort_by { a, b => a.start.cmp(b.start) }
     let bend: u16 = 8192
     let modulation: u8 = 0
+    let pressure: u8 = 0
     for c in clips {
         let w = s.placed_wheels(c)
         for x in steps_of(w.bend, c.start) {
@@ -87,6 +89,12 @@ priv fn write_wheels(s: session.Session, move clips: Vec<session.Clip>, from: f6
             if value == modulation { continue }
             modulation = value
             t.controls.push(midi.Control { beat: std.f64.max(0.0, x.beat - from), number: MODULATION, value })
+        }
+        for x in steps_of(w.pressure, c.start) {
+            let value = std.f64.round(x.value * 127.0).to_u8()
+            if value == pressure { continue }
+            pressure = value
+            t.pressures.push(midi.Pressure { beat: std.f64.max(0.0, x.beat - from), value })
         }
     }
 }
