@@ -7,6 +7,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
+ * `{ maybe }` for one that only a narrow window has,
  * `audio` or `notes` for selecting a clip of that kind, `{ press }` for a key, or `{ recordings }` with names to drop. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
@@ -17,6 +18,8 @@ const undo = { press: 'z', modifiers: 2 }
 const chord = ['Chord at the start marker…', { click: 'Suggested: C' }]
 const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add effect${on}: ${name}`], after: [undo] })
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
+// The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
+const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
@@ -101,10 +104,13 @@ export const PANELS = [
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Bass line', 'Drum synth', 'Hardware synth'].map(instrument),
   panel('drum kit', notes, 'Use drum kit: Drum and bass'),
   { name: 'instrument Bass line steps', open: [...instrument('Bass line').open, { click: 'Steps' }, { click: 'Another pattern' }], after: [undo, undo] },
+  { name: 'sidechain', open: [audio, 'Add effect: Compressor', 'Sidechain: listen to another track…'], after: [undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
+  panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
+  ...['Strings', 'Voices', 'Winds and brass'].map((name) => morePages(name)),
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur'].map((name) => effect(name)),
 ]
@@ -116,6 +122,7 @@ export const LEFT_OUT = {
   'Import from Ableton…': 'the file dialog of the browser',
   'Import REAPER project…': 'the file dialog of the browser',
   'Import DAWproject…': 'the file dialog of the browser',
+  'Import sheet music…': 'the file dialog of the browser',
   'What the import changed…': 'needs an imported song',
   'Add tracks from a file…': 'the file dialog of the browser',
   'Add a folder of sounds…': 'the file dialog of the browser',
@@ -200,7 +207,10 @@ async function step(page, what) {
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
   } else if (what.click) await page.click(...await find(page, what.click))
-  else {
+  else if (what.maybe) {
+    const at = await spot(page, what.maybe, '', 'body')
+    if (at) await page.click(...at)
+  } else {
     const { name, about } = what.name ? what : { name: what }
     await page.press('k', 2)
     await frame(page)

@@ -14,15 +14,16 @@ import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, rando
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled', 'dawproject']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'], dawproject: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled', 'dawproject', 'score']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'], dawproject: ['readers'], score: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', dawproject: 'dawproject', scoreread: 'scoreread', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
 const MB = 2 ** 20
 const RATE = 48000
 
 const LIVE = readFileSync(join(root, 'tools/fuzz/sample.xml'), 'utf8')
+const SCORE = readFileSync(join(root, 'tools/fuzz/sample.musicxml'), 'utf8')
 
 export class Failure extends Error {}
 
@@ -198,12 +199,14 @@ function project(modules, seeds) {
   }
 }
 
+const tags = (bytes) => Buffer.from(bytes).toString('latin1').match(/<[^>]*>|[^<]+|</g) ?? []
+
 /** Imports a Live set the way the page does, with a tone for each file it names. */
 function ableton(modules, seeds) {
   const text = new TextEncoder()
   return {
     extension: 'xml',
-    units: (bytes) => Buffer.from(bytes).toString('latin1').match(/<[^>]*>|[^<]+|</g) ?? [],
+    units: tags,
     make: (r) => damageXml(r, LIVE),
     run(bytes, beat) {
       const app = new App(modules, beat)
@@ -318,6 +321,7 @@ const CALLS = {
     bl_live: ['h', 'id', 'id', 'time', 'channel'],
     bl_wheels: ['h', 'id', 'time', 'time', 'time'],
     bl_express: ['h', 'id', 'channel', 'time', 'time', 'time'],
+    bl_pedal: ['h', 'id', 'time'],
     bl_note_effects: ['h', 'words', 'out64'],
     bl_note_key: ['h', 'id', 'time', 'channel'],
     bl_note_keys: ['h', 'id', 'out64'],
@@ -471,6 +475,7 @@ const CALLS = {
     app_file_saved: ['h', 'revision'],
     app_midi_import: ['h', 'text', 'midi', 'px', 'px'],
     app_midi_file: ['h', 'out8'],
+    app_score_open: ['h', 'text', 'score', 'px', 'px'],
     app_sheet_file: ['h', 'out8'],
     app_tracks_json: ['h', 'out8'],
     app_tracks_open: ['h', 'text', 'json', 'ids'],
@@ -538,6 +543,14 @@ const CALLS = {
     app_render_request: ['h', 'out8'],
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],
+    app_copy_request: ['h', 'out8'],
+    app_copy_notes: ['h', 'map', 'time'],
+    app_copy_input: ['h', 'id', 'out64'],
+    app_copy_plugins: ['h', 'out8'],
+    app_copy_state: ['h', 'id', 'out8'],
+    app_copy_sound: ['h', 'id', 'id', 'time'],
+    app_copy_progress: ['h', 'channel', 'time'],
+    app_copy_done: ['h', 'ids', 'map'],
     app_live_track: ['h'],
     app_video: ['h', 'out8'],
     app_video_put: ['h', 'text', 'time'],
@@ -599,6 +612,7 @@ const CALLS = {
     app_clicks: ['h', 'out64'],
     app_use_clicks: ['h', 'time', 'channel', 'channels', 'channel'],
     app_notes_height: ['h', 'px'],
+    app_instrument_height: ['h', 'px'],
     app_restore_view: ['h', 'px', 'time', 'px'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
@@ -631,6 +645,7 @@ function argument(r, kind) {
   if (kind === 'scala') return r.pick(['"x\\n2\\n3/2\\n1200.0"', '"3\\n0\\n127\\n60\\n69\\n440.0\\n2\\n0\\nx\\n1"', '[]', '"x\\n1\\n1e308"', '[255]'])
   if (kind === 'json') return r.pick(['project', 'project', '"{}"', '"\\u0000"', '[255]'])
   if (kind === 'xml') return r.pick(['live', 'live', '"<a/>"', '[255]'])
+  if (kind === 'score') return r.pick(['sheet', 'sheet', '"<score-partwise/>"', '[255]'])
   if (kind === 'midi') return r.pick(['notes', 'notes', '"MThd"', '[255]'])
   if (kind === 'map') return r.pick(['[0,0,1,1]', '[0,0,0.5,1,1,1.5]', '[0,0,1,0]', '[1,1,0,0]', '[0,0,1]', '[0,0,1e-9,1e6]', '[]', '4*NaN'])
   if (kind === 'plan') return r.pick(['plan', 'plan', 'plan', '[1]', '[]', '12*0', '4096*NaN'])
@@ -648,9 +663,10 @@ function argument(r, kind) {
 }
 
 function slice(kind, token, seeds) {
-  const Type = { text: Uint8Array, scala: Uint8Array, xml: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
+  const Type = { text: Uint8Array, scala: Uint8Array, xml: Uint8Array, score: Uint8Array, midi: Uint8Array, map: Float64Array, words: Float64Array, json: Uint8Array, out8: Uint8Array, plan: Float64Array, out64: Float64Array, ids: Uint32Array }[kind] ?? Float32Array
   if (token === 'notes') return new Uint8Array(readFileSync(join(root, 'tools/fuzz/sample.mid')))
   if (token === 'live') return new TextEncoder().encode(LIVE)
+  if (token === 'sheet') return new TextEncoder().encode(SCORE)
   if (token === 'project') return new TextEncoder().encode(seeds.projects[0])
   // One clip of sample 1 from the start, so that the calls in `useful` are heard.
   if (token === 'plan') return seeds.plans[1].slice()
@@ -710,7 +726,7 @@ function calls(name, modules, seeds) {
         const args = tokens.map((token, i) => {
           const kind = kinds[i] === 'same' ? before : (before = kinds[i])
           if (kind === 'h' || kind === 'revision') return token === 'h' ? it.handle : BigInt(token)
-          return /^(f32|out|text|scala|xml|midi|map|json|plan|ids|words)/.test(kind) ? slice(kind, token, seeds) : Number(token)
+          return /^(f32|out|text|scala|xml|score|midi|map|json|plan|ids|words)/.test(kind) ? slice(kind, token, seeds) : Number(token)
         })
         if (call === 'step_surface') args.splice(1, 0, (it.time += 16_666_667n)) && args.push(it.header)
         if (call === 'edit_surface') {
@@ -779,6 +795,7 @@ export function open(target, files = {}) {
   if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
   if (target === 'dawproject') return { ...reader('dawproject', modules, 'dawproject.xml'), modules }
+  if (target === 'score') return { ...reader('score', modules, 'musicxml', (r) => damageXml(r, SCORE), tags), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }
 }
