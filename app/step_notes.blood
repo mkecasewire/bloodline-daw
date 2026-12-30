@@ -1,0 +1,357 @@
+/// Step-by-step note entry into the open note editor: holds accumulate into one chord and commit as one undo step when
+/// the last key is released.
+namespace app;
+
+/// Smallest velocity written by step entry (1 / 127).
+priv const STEP_MIN_VEL: f64 = 1.0 / 127.0
+/// Fallback step length in beats when the note editor grid is set to Off.
+priv const STEP_FALLBACK: f64 = 0.25
+/// Tolerance for beat comparisons in step entry.
+priv const STEP_EPS: f64 = 0.000001
+
+/// Actions for step-by-step note entry.
+@derive(Copy, Eq)
+pub enum StepMsg {
+    Toggle
+    Rest
+    Tie
+    Back
+}
+
+/// View state for step-by-step note entry. Neither saved nor undone.
+pub struct StepNotesState {
+    pub on: bool = false
+    pub held: [bool; 128] = [false; 128]
+    /// Accumulated `(pitch, velocity)` pairs for the current step while any key is held.
+    pub chord: Vec<(i32, f64)> = []
+    /// True once at least one key has been pressed for the current step.
+    pub entered: bool = false
+    /// Clip id, step length, and `(pitch, start)` notes committed on the preceding step (for Tie and Back).
+    pub last_clip: u32 = 0
+    pub last_step: f64 = 0.0
+    pub last_notes: Vec<(i32, f64)> = []
+}
+
+/// Snapshot of the open note editor's clip geometry.
+@derive(Copy)
+priv struct StepTarget {
+    clip: u32
+    cell: bool
+    start: f64
+    end: f64
+    origin: f64
+    step: f64
+    marker: f64
+}
+
+/// Turns step-by-step note entry off and clears any held keys and pending chord.
+pub fn Model.stop_step_notes(mut m: Model) {
+    m.step_notes.on = false
+    m.step_notes.held = [false; 128]
+    m.step_notes.chord.clear()
+    m.step_notes.entered = false
+    m.step_notes.last_notes.clear()
+}
+
+/// Handles a step-by-step note entry message.
+pub fn Model.on_step_notes(mut m: Model, msg: StepMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Toggle => m.toggle_step_notes(mut cmds)
+        .Rest => m.step_rest()
+        .Tie => m.step_tie()
+        .Back => m.step_back()
+    }
+}
+
+priv fn Model.toggle_step_notes(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+    if m.step_notes.on {
+        m.stop_step_notes()
+        return
+    }
+    if m.clock.playing {
+        m.notice = "Stop playback before using step-by-step note entry."
+        return
+    }
+    let .Some(n) = m.notes else {
+        m.notice = "Open the notes of a clip first."
+        return
+    }
+    m.step_notes.on = true
+    m.step_notes.held = [false; 128]
+    m.step_notes.chord.clear()
+    m.step_notes.entered = false
+    m.step_notes.last_clip = n.clip
+    m.step_notes.last_step = 0.0
+    m.step_notes.last_notes.clear()
+    cmds.focus(n.roll.grid_id())
+}
+
+// Reads the clip bounds, grid step, and marker position for the open note editor.
+priv fn Model.step_target(m: Model) -> Option<StepTarget> {
+    let .Some(n) = m.notes else { return .None }
+    let step_ix = n.roll.step
+    let raw = if step_ix < ROLL_STEPS.len() { ROLL_STEPS[step_ix].1 } else { STEP_FALLBACK }
+    let step = if raw > 0.0 { raw } else { STEP_FALLBACK }
+    if n.cell {
+        let .Some(c) = m.song.cell_of(n.clip) else { return .None }
+        let .Some(x) = c.clip else { return .None }
+        return .Some(StepTarget { clip: n.clip, cell: true, start: 0.0, end: x.dur, origin: -x.offset, step, marker: n.marker })
+    }
+    let .Some(c) = m.song.clip(n.clip) else { return .None }
+    .Some(StepTarget { clip: n.clip, cell: false, start: c.start, end: c.start + c.dur, origin: c.start - c.offset, step, marker: m.marker })
+}
+
+priv fn Model.set_step_marker(mut m: Model, cell: bool, beat: f64) {
+    let to = std.f64.min(session.MAX_BEATS, std.f64.max(0.0, beat))
+    if cell { m.with_notes { mut n => n.marker = to } } else { m.marker = to }
+}
+
+// Ensures the clip has room up to `need_end` beats, growing by one bar when allowed.
+// Caller must be inside `m.song.begin()`. Returns false (and stops step mode with a notice) when blocked.
+priv fn Model.ensure_step_room(mut m: Model, t: StepTarget, need_end: f64) -> bool {
+    if need_end <= t.end + STEP_EPS { return true }
+    if t.cell {
+        m.stop_step_notes()
+        m.notice = "Step by step reached the end of the clip."
+        return false
+    }
+    if t.end >= session.MAX_BEATS - STEP_EPS || need_end > session.MAX_BEATS + STEP_EPS {
+        m.stop_step_notes()
+        m.notice = "Step by step reached the end of the song."
+        return false
+    }
+    let bar = m.bars().at(t.end).to_f64()
+    let goal = std.f64.min(session.MAX_BEATS, t.end + bar)
+    let .Some(clip_info) = m.song.clip(t.clip) else { return false }
+    let track = clip_info.track
+    let limit = goal
+    for other in m.song.project().clips {
+        if other.id != t.clip && other.track == track && other.start >= t.end - STEP_EPS {
+            limit = std.f64.min(limit, other.start)
+        }
+    }
+    if limit < need_end - STEP_EPS {
+        m.stop_step_notes()
+        m.notice = "Step by step stopped at the next clip."
+        return false
+    }
+    let grow_to = std.f64.max(limit, need_end)
+    if !m.song.trim_end(t.clip, grow_to) {
+        m.stop_step_notes()
+        m.notice = "Step by step could not extend the clip."
+        return false
+    }
+    true
+}
+
+priv fn Model.any_step_held(m: Model) -> bool {
+    for h in m.step_notes.held { if h { return true } }
+    false
+}
+
+/// Receives a note-on or note-off from MIDI or computer keys during step-by-step entry.
+pub fn Model.step_note(mut m: Model, pitch: u32, velocity: f64, on: bool) -> bool {
+    if !m.step_notes.on || m.notes.is_none() || m.clock.playing { return false }
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    let ix = pitch.to_u64()
+    if on {
+        m.step_notes.held[ix] = true
+        m.step_notes.entered = true
+        let key = pitch.to_i32()
+        let clamped = std.f64.clamp(velocity, STEP_MIN_VEL, 1.0)
+        if !m.step_notes.chord.view_of().any({ p => p.0 == key }) {
+            m.step_notes.chord.push((key, clamped))
+        }
+        m.stale = true
+        return true
+    }
+    m.step_notes.held[ix] = false
+    if m.step_notes.entered && !m.any_step_held() {
+        m.commit_step_chord()
+    }
+    m.stale = true
+    true
+}
+
+/// Releases all held step keys safely (for example, when a MIDI keyboard is unplugged).
+pub fn Model.release_all_step_notes(mut m: Model) {
+    let had_held = m.any_step_held()
+    m.step_notes.held = [false; 128]
+    if m.step_notes.on && (had_held || m.step_notes.entered) {
+        if m.step_notes.entered && !m.step_notes.chord.is_empty() {
+            m.commit_step_chord()
+        } else {
+            m.step_notes.chord.clear()
+            m.step_notes.entered = false
+        }
+        m.stale = true
+    }
+}
+
+priv fn Model.commit_step_chord(mut m: Model) {
+    let chord = std.mem.replace(mut m.step_notes.chord, [])
+    m.step_notes.entered = false
+    if chord.is_empty() { return }
+    let .Some(t) = m.step_target() else { return }
+    if m.clock.playing {
+        m.stop_step_notes()
+        return
+    }
+    let at_beat = std.f64.max(t.start, t.marker)
+    let end_beat = at_beat + t.step
+    let list_start = at_beat - t.origin
+    if list_start < 0.0 || list_start > session.MAX_BEATS {
+        m.stop_step_notes()
+        m.notice = "Step by step could not place notes here."
+        return
+    }
+    m.song.begin()
+    if !m.ensure_step_room(t, end_beat) {
+        m.song.cancel()
+        return
+    }
+    let .Some(existing) = m.song.clip_notes(t.clip) else {
+        m.song.cancel()
+        return
+    }
+    let next = existing.to_vec()
+    let written: Vec<(i32, f64)> = []
+    let len = std.f64.max(notes.MIN_LENGTH, t.step)
+    for (pitch, vel) in chord {
+        next.push(notes.Note { start: list_start, length: len, pitch, velocity: vel })
+        written.push((pitch, list_start))
+    }
+    if !m.song.set_clip_notes(t.clip, next) {
+        m.song.cancel()
+        m.notice = "A project holds up to ${session.MAX_NOTES} notes."
+        return
+    }
+    m.song.commit()
+    m.step_notes.last_clip = t.clip
+    m.step_notes.last_step = t.step
+    m.step_notes.last_notes = written
+    m.set_step_marker(t.cell, end_beat)
+    m.stale = true
+}
+
+/// Advances the step marker by one grid step without adding notes.
+pub fn Model.step_rest(mut m: Model) {
+    if !m.step_notes.on || m.clock.playing { return }
+    let .Some(t) = m.step_target() else { return }
+    let at_beat = std.f64.max(t.start, t.marker)
+    let end_beat = at_beat + t.step
+    m.song.begin()
+    if !m.ensure_step_room(t, end_beat) {
+        m.song.cancel()
+        return
+    }
+    m.song.commit()
+    m.step_notes.last_notes.clear()
+    m.set_step_marker(t.cell, end_beat)
+    m.stale = true
+}
+
+/// Extends the notes from the previous step by one grid step and advances the marker.
+pub fn Model.step_tie(mut m: Model) {
+    if !m.step_notes.on || m.clock.playing { return }
+    let .Some(t) = m.step_target() else { return }
+    if m.step_notes.last_clip != t.clip || m.step_notes.last_notes.is_empty() { return }
+    let at_beat = std.f64.max(t.start, t.marker)
+    let end_beat = at_beat + t.step
+    let new_end_list = end_beat - t.origin
+    m.song.begin()
+    if !m.ensure_step_room(t, end_beat) {
+        m.song.cancel()
+        return
+    }
+    let .Some(existing) = m.song.clip_notes(t.clip) else {
+        m.song.cancel()
+        return
+    }
+    let next = existing.to_vec()
+    let extended = false
+    for (pitch, start_at) in m.step_notes.last_notes {
+        for n in mut next {
+            if n.pitch == pitch && std.f64.abs(n.start - start_at) < STEP_EPS {
+                let want = new_end_list - n.start
+                if want > n.length + STEP_EPS {
+                    n.length = want
+                    extended = true
+                }
+            }
+        }
+    }
+    if !extended {
+        m.song.cancel()
+        return
+    }
+    if !m.song.set_clip_notes(t.clip, next) {
+        m.song.cancel()
+        return
+    }
+    m.song.commit()
+    m.set_step_marker(t.cell, end_beat)
+    m.stale = true
+}
+
+/// Moves the step marker back by one grid step and removes notes from that step.
+pub fn Model.step_back(mut m: Model) {
+    if !m.step_notes.on || m.clock.playing { return }
+    let .Some(t) = m.step_target() else { return }
+    let at_beat = std.f64.max(t.start, t.marker)
+    if at_beat <= t.start + STEP_EPS { return }
+    let prev_beat = std.f64.max(t.start, at_beat - t.step)
+    let prev_list = prev_beat - t.origin
+    let at_list = at_beat - t.origin
+    m.song.begin()
+    if m.song.clip_notes(t.clip) is .Some(existing) {
+        let kept: Vec<notes.Note> = []
+        for n in existing {
+            if n.start >= prev_list - STEP_EPS && n.start < at_list - STEP_EPS { continue }
+            kept.push(n)
+        }
+        if kept.len() != existing.len() && !m.song.set_clip_notes(t.clip, kept) {
+            m.song.cancel()
+            return
+        }
+    }
+    m.song.commit()
+    m.step_notes.chord.clear()
+    m.step_notes.entered = false
+    m.step_notes.last_notes.clear()
+    m.set_step_marker(t.cell, prev_beat)
+    m.stale = true
+}
+
+/// Draws the Step by step toggle and (when active) Rest, Tie and Back buttons in the note editor header bar.
+pub fn draw_step_tools(mut v: ui.View<Msg>, m: Model) {
+    group(mut v, "step") { mut v =>
+        let on = m.step_notes.on
+        button(mut v, "step_toggle", "Step by step", if on { .On } else { .Plain }, 96.0, 21.0, on, Msg.StepNotes { msg: .Toggle })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Play notes or chords one grid step at a time")
+        if on {
+            button(mut v, "step_rest", "Rest", .Plain, 50.0, 21.0, true, Msg.StepNotes { msg: .Rest })
+            v.describe(0, "Advance one step without a note (0)")
+            button(mut v, "step_tie", "Tie", .Plain, 44.0, 21.0, true, Msg.StepNotes { msg: .Tie })
+            v.describe(0, "Extend the previous step's notes by one step (I)")
+            button(mut v, "step_back", "Back", .Plain, 48.0, 21.0, true, Msg.StepNotes { msg: .Back })
+            v.describe(0, "Go back one step and remove its notes (B)")
+        }
+    }
+}
+
+/// Listens for Rest (0), Tie (I), and Back (B) shortcuts while step-by-step entry is active.
+pub fn hear_step_keys(mut v: ui.View<Msg>) {
+    let plain = ui.Mods {}
+    v.on_key(.Char { ch: '0' }, plain, Msg.StepNotes { msg: .Rest })
+    v.on_key(.Char { ch: 'i' }, plain, Msg.StepNotes { msg: .Tie })
+    v.on_key(.Char { ch: 'b' }, plain, Msg.StepNotes { msg: .Back })
+}
+
+/// A key went down or up for step-by-step note entry, with its real velocity.
+@export("app_step_note")
+pub fn app_step_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.step_note(pitch, velocity, on)
+}

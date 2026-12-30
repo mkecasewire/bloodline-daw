@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords
+  on a MIDI keyboard or computer keys. [Step by step](app) Read more in [Writing notes](notes.md).
 - **Bend automation lines.** Drag the round handle in the middle of a line for filter sweeps and fades that start slowly or end
   slowly. Bent lines of Ableton sets come along. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **Get and start the companion from Bloodline.** In **Preferences**, **Plugins**, click **Download…** to get the newest one and open it

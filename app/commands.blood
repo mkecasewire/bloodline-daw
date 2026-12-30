@@ -225,6 +225,10 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Fold: only the keys that are used, on or off", msg: .Roll { msg: .Fold { to: .Used } }, needs: .Notes, lanes: true },
         Command { name: "Fold: only the keys of the scale, on or off", msg: .Roll { msg: .Fold { to: .Scale } }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
+        Command { name: "Step by step", msg: .StepNotes { msg: .Toggle }, needs: .Notes },
+        Command { name: "Step: Rest", keys: "0", msg: .StepNotes { msg: .Rest }, needs: .Notes },
+        Command { name: "Step: Tie", keys: "I", msg: .StepNotes { msg: .Tie }, needs: .Notes },
+        Command { name: "Step: Back", keys: "B", msg: .StepNotes { msg: .Back }, needs: .Notes },
     ]
     for grid in [session.Grid.Adaptive, .Bar, .Half, .Quarter, .Eighth, .Sixteenth, .Off] {
         all.push(Command { name: "Grid: ${grid_name(grid)}", msg: .SetGrid { grid } })

@@ -381,6 +381,8 @@ pub enum Msg {
     Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For step-by-step note entry; see `on_step_notes`.
+    StepNotes { msg: StepMsg }
     /// For an automation lane; see `on_lane`.
     Lane { id: u32, msg: LaneMsg }
     /// Shows or hides the open lanes.
@@ -543,6 +545,8 @@ pub struct Model {
     pub dock: Option<Dock> = .None
     /// The note editor, when it is open. It takes the place of the other panels.
     pub notes: Option<NotesPanel> = .None
+    /// Step-by-step note entry state for the open note editor.
+    pub step_notes: StepNotesState = StepNotesState {}
     pub menu: Menu
     pub listening: Listening = Listening {}
     pub check: MixCheck = MixCheck {}

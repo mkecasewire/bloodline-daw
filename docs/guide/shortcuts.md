@@ -139,6 +139,9 @@ using the letter keys. See [Writing notes](notes.md).
 | Ctrl+drag a note | Copy the selected notes. |
 | Alt+drag | Ignore the time grid. |
 | Double-click | Add a note on empty space in Select mode. On a note, edit its pitch. |
+| 0 | Leave a rest and move forward one step (when Step by step is on). |
+| I | Tie the previous step's notes forward by one step (when Step by step is on). |
+| B | Go back one step and remove the notes there (when Step by step is on). |
 
 ## Play an instrument
 
