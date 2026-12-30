@@ -758,7 +758,8 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
                 for i in 0..full[12].to_u64() { assert full[sends + 4 * i..sends + 4 * i + 3] == before[sends + 4 * i..sends + 4 * i + 3] }
                 assert full[end..] == before[end..]
                 assert posted.len() == end && posted[14] == 0.0 && posted[15] == 0.0
-                assert posted[0..14] == full[0..14] && posted[16] == 0.0 && posted[17..] == full[17..end]
+                assert posted[0..14] == full[0..14] && posted[16] == 0.0 && posted[17..19] == full[17..19]
+                assert posted[19] == 0.0 && posted[20..] == full[20..end]
             } else { assert posted == full }
             before = full
         }

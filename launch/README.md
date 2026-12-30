@@ -39,5 +39,5 @@ must last at least 20 ms and 1/16 of a beat, with a maximum of one million of it
 own units. Invalid clock edits leave the previous timing intact. Frame positions
 are limited to 2^48 for rounding precision.
 
-The grid and readiness flags are fixed at preparation. The host owns material changes,
-count-in audio, rendering, fades and the on-screen grid. There are no follow actions.
+`set_ready` changes the readiness flags. For a changed grid, prepare a new launcher and let it `adopt` the performance
+of the old one. The host owns count-in audio, rendering, fades and the on-screen grid. There are no follow actions.

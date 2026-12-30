@@ -1,11 +1,16 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
-import { breathe, chunks, planMaterial, planSamples, wholePlan } from './wasm.js'
+import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
 import { encodeWav, renderMix } from './wav.js'
 
 // Chunks on their way to the audio thread at once: enough to load quickly, few enough not to disturb playback.
 const CHUNKS_IN_FLIGHT = 8
+
+// The numbers of `bl_launch`.
+const LAUNCHES = { go: 0, row: 1, stop: 2, back: 3, stopAll: 4, backAll: 5, cancel: 6 }
+const LAUNCH_GRIDS = { now: 0, beat: 1, bar: 2 }
+const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
 /** The bytes of engine.wasm, fetched once. */
@@ -88,7 +93,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
 }
 
 /**
- * `store` holds the samples, `onState({ position, playing, peaks })` hears from the engine, `onSound()` hears when output
+ * `store` holds the samples, `onState({ position, playing, peaks, launches })` hears from the engine, `onSound()` hears when output
  * starts or stops and `report(text)` tells the user about problems. `processed(id)` returns the sound of a track that ran
  * through plugins, which is not in the store.
  */
@@ -110,6 +115,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
   const counts = new Map()
+  // Launches that wait for an answer, by their own number.
+  const launches = new Map()
+  let launched = 0
 
   function ensureContext() {
     if (context) return context
@@ -164,6 +172,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       counts.get(message.seq)?.(message)
       counts.delete(message.seq)
     }
+    else if (message.type === 'launch') {
+      launches.get(message.seq)?.(message)
+      launches.delete(message.seq)
+    }
     else if (message.type === 'refused') {
       if (message.code === 11 && sender.recover(message.serial)) return
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
@@ -181,6 +193,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     for (const resolve of waiting.splice(0)) resolve(false)
     for (const resolve of counts.values()) resolve({ frame: -1, latency: 0 })
     counts.clear()
+    for (const resolve of launches.values()) resolve(NO_ENGINE)
+    launches.clear()
     report(`Audio has stopped: ${reason}. Your project is safe; reload the page to hear it again.`)
     silence()
     onSound()
@@ -282,6 +296,25 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       })
     },
 
+    /**
+     * Launches a cell (`go`) or a `row`, stops a track or gives it `back` to the song, does that to all of them
+     * (`stopAll`, `backAll`), or takes back what track `id` waits for if that is still launch `expected`. `grid` is
+     * `now`, `beat` or `bar`. A song at rest starts at `at` seconds. Resolves to `{ seq, code, frame, beat }`: 0 or why not,
+     * as in `bl_launch`, the context's frame of the switch and the beat of the song there.
+     */
+    async launch({ action, id = 0, grid = 'bar', expected = 0, at = position }) {
+      const starts = action === 'go' || action === 'row'
+      if (starts) preview.stop()
+      const mine = ++launched
+      await open()
+      if (starts) resume()
+      if (failed) return { seq: mine, ...NO_ENGINE }
+      return new Promise((resolve) => {
+        launches.set(mine, resolve)
+        port.postMessage({ type: 'launch', seq: mine, action: LAUNCHES[action], id, expected, grid: LAUNCH_GRIDS[grid], at })
+      })
+    },
+
     /** The AudioContext, for the recorder. */
     context: ensureContext,
 
@@ -353,7 +386,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       const rate = ensureContext().sampleRate
       const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
       let missing = 0
-      for (const id of planSamples(words)) {
+      for (const id of planSamples(mixPlan(words))) {
         const sample = await load(id, rate)
         if (!sample) {
           missing++
