@@ -78,7 +78,7 @@ priv fn take_time(mut m: Model, song: midi.Song, first: f64, empty: bool, mut le
     let bar: Option<u32> = .None
     for s in song.signatures { if s.beat <= first { bar = beats_in_bar(s) } }
     if empty {
-        if bpm is .Some(x) { m.song.set_bpm(x) }
+        if bpm is .Some(x) { let _ = m.change_bpm(x) }
         if bar is .Some(n) { m.song.set_beats_per_bar(n) }
     }
     // The reader rounds tempos to microseconds.

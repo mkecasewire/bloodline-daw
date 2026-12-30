@@ -32,6 +32,6 @@ pub fn Model.tap(mut m: Model, now: u64) {
     if m.taps.set == .Some(m.song.revision()) { let _ = m.song.undo() }
     let before = m.song.revision()
     // Whole numbers: a hand is no more exact than that.
-    let _ = m.song.set_bpm(std.f64.round(60000000000.0 * beats.to_f64() / span.to_f64()))
+    let _ = m.change_bpm(std.f64.round(60000000000.0 * beats.to_f64() / span.to_f64()))
     m.taps.set = if m.song.revision() == before { .None } else { .Some(m.song.revision()) }
 }
