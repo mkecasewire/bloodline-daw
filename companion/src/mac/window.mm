@@ -70,12 +70,29 @@ static bool ask (NSString* text, NSString* no, NSString* yes) {
 bool ask_user (const std::string& question) { return ask (@(question.c_str ()), @"No", @"Yes"); }
 void tell_user (const std::string& text) { ask (@(text.c_str ()), @"OK", nil); }
 
+/** Any folder but `/`, which has no name and holds all drives. Refused here, the user can go on choosing. */
+@interface FolderJudge : NSObject <NSOpenSavePanelDelegate>
+@end
+@implementation FolderJudge
+- (BOOL)panel:(id)panel shouldEnableURL:(NSURL*)address {
+	(void) panel;
+	return ![address.path isEqual:@"/"];
+}
+- (BOOL)panel:(id)panel validateURL:(NSURL*)address error:(NSError**)error {
+	if ([self panel:panel shouldEnableURL:address]) return YES;
+	if (error) *error = [NSError errorWithDomain:NAME code:1 userInfo:@{NSLocalizedDescriptionKey: @"Choose a folder on this drive, not the whole drive of your Mac."}];
+	return NO;
+}
+@end
+
 std::string choose_folder (const std::string& title) {
 	NSOpenPanel* panel = [NSOpenPanel openPanel];
 	panel.canChooseFiles = NO;
 	panel.canChooseDirectories = YES;
 	panel.message = @(title.c_str ());
 	panel.prompt = @"Choose";
+	FolderJudge* judge = [FolderJudge new];
+	panel.delegate = judge;
 	put_above (panel);
 	Guard guard (nil);
 	return [panel runModal] == NSModalResponseOK ? panel.URL.path.UTF8String : "";
