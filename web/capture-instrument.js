@@ -26,6 +26,8 @@ const EARLY_S = 0.002
 const LATE_S = 0.03
 const TEST_HOLD_S = 0.3
 const TESTS = 3
+// How often a note is recorded again because some of it was lost on the way.
+const AGAIN = 2
 // A note begins where it first reaches this part of its peak, and this many times the noise before it.
 const RISE = 0.01
 const OVER_NOISE = 3
@@ -206,6 +208,7 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
     if (!recordings.length) throw Error('nothing was heard from the instrument')
     app.progress(all, 0)
     await until(inTurn(() => add(mine, recordings)))
+    if (mine.gaps) report(`The computer was too busy: ${mine.gaps === 1 ? 'one note' : `${mine.gaps} notes`} of the sampled copy may have a short gap. Listen to it, and make it again if you hear one.`)
   }
 
   /** Puts the recordings into the project. Until the app takes them all together, they are only waiting there. */
@@ -221,7 +224,6 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
         await audio.provide(id)
       }
       while (!mine.stopped && (used = app.done(made, recordings.flatMap(({ row }) => row))) === 2) await new Promise((resolve) => later(resolve, RETRY_MS))
-      mine.finished = true
     } catch (error) {
       mine.fail(error)
     } finally {
@@ -361,6 +363,7 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
     // Records a note and what follows its end for `rest` seconds.
     async function take(key, velocity, hold, rest) {
       ready()
+      mine.damaged = false
       desk.start(ask.channels)
       recording = true
       await until(desk.wait(QUIET_S))
@@ -394,7 +397,11 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
     if (!delays.length) throw Error('the synth was not heard within two seconds. Check its cable, the input and its MIDI channel')
     const delay = delays.sort((a, b) => a - b)[delays.length >> 1]
     return async (key, velocity, hold) => {
-      const { channels, rate, quiet } = await take(key, velocity, hold, ask.hold - hold + ask.tail + delay + LATE_S)
+      const listen = () => take(key, velocity, hold, ask.hold - hold + ask.tail + delay + LATE_S)
+      let heard = await listen()
+      for (let i = 0; i < AGAIN && mine.damaged; i++) heard = await listen()
+      if (mine.damaged) mine.gaps++
+      const { channels, rate, quiet } = heard
       const expected = quiet + Math.round(delay * rate)
       const onset = onsetOf(channels, quiet)
       const late = onset >= 0 && Math.abs(onset - expected) <= LATE_S * rate
@@ -409,7 +416,7 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
     async start() {
       const ask = app.request()
       if (!ask) return
-      const mine = { ask, stopped: false, failure: null, finished: false, closers: [], onEvent: null }
+      const mine = { ask, stopped: false, failure: null, damaged: false, gaps: 0, closers: [], onEvent: null }
       mine.ended = new Promise((resolve) => {
         mine.stop = () => {
           mine.stopped = true
@@ -437,6 +444,14 @@ export function createCapture({ app, audio, wasm, player = workerPlayer, newEngi
 
     /** Stops it. Nothing of it stays. */
     stop: () => job?.stop(),
+
+    /** Hears what the recorder has to say, and whether it has `ended`. True if it was about a note of the synth on the desk. */
+    problem(text, ended) {
+      if (job?.ask.way !== 'outside') return false
+      job.damaged = true
+      if (ended) job.fail(Error(text))
+      return true
+    },
 
     /** Hears what the companion says about plugins. */
     onEvent: (event) => job?.onEvent?.(event),

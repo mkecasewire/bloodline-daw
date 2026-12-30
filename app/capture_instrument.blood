@@ -99,6 +99,7 @@ priv struct CopyRequest {
     most_bytes: f64
 }
 
+@derive(Copy)
 priv struct CopySize { notes: u64, bytes: f64, seconds: f64 }
 
 // Choices
@@ -485,7 +486,7 @@ priv fn about_time(seconds: f64) -> str {
 /// The panel.
 pub fn draw_copy_sound(mut v: ui.View<Msg>, m: Model) {
     let c = m.copying
-    let h = if c.run.is_some() { 150.0 } else if m.copy_way() == .Outside { 356.0 } else { 326.0 }
+    let h = if c.run.is_some() { 150.0 } else if m.copy_way() == .Outside { 404.0 } else { 374.0 }
     panel(mut v, m, (m.w - COPY_W) / 2.0, std.f64.max(40.0, (m.h - h) / 3.0), COPY_W, h) { mut v =>
         v.col("copy", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             if c.run is .Some(r) { draw_copy_run(mut v, m, r) } else { draw_copy_choices(mut v, m) }
@@ -524,8 +525,10 @@ priv fn draw_copy_choices(mut v: ui.View<Msg>, m: Model) {
     copy_slider(mut v, c, 3, "Tail after it", "${short_number(c.tail, 1)} s")
     v.row("effects", ui.Box { h: px(23.0), align: .Center }) { mut v =>
         write(mut v, "Effects of the track", 0.0, 4.0, COPY_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        // Text painted after a control or a space does not show.
+        if outside { write(mut v, "Stay on the new track", COPY_LABEL_W, 4.0, COPY_W - 28.0 - COPY_LABEL_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
         v.space()
-        if outside { write(mut v, "Stay on the new track", COPY_LABEL_W, 4.0, 220.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) } else {
+        if !outside {
             let some = sounding_effects(t)
             value_button(mut v, "with", "Record with the effects", if !some { "It has none" } else if c.effects { "In the recordings" } else { "On the new track" }, if !some { .Off } else if c.effects { .On } else { .Plain }, 150.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask_copy(.Effects))
         }
@@ -562,8 +565,8 @@ priv fn copy_input(mut v: ui.View<Msg>, m: Model) {
 priv fn copy_choice(mut v: ui.View<Msg>, key: str, label: str, what: str, all: [u32], now: u32, ask: (u32) -> Msg) {
     v.row(key, ui.Box { h: px(23.0), align: .Center }) { mut v =>
         write(mut v, label, 0.0, 4.0, COPY_LABEL_W, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        v.space()
         if what == "semitones" { write(mut v, what, COPY_W - 28.0 - 62.0, 4.0, 62.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+        v.space()
         group(mut v, "numbers") { mut v =>
             for n in all {
                 value_button(mut v, "n$n", "$label $n $what", "$n", if n == now { .On } else { .Plain }, 27.0, 21.0, ui.Font.aligned(11.0, 0, .Center), ask(n))

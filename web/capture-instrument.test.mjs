@@ -433,9 +433,10 @@ const PORT = 'Desk'
 
 /**
  * A synth on the desk and the input it comes back through, on a clock of their own: a tone for each key, `delay` seconds after the
- * message, over some noise. `mute` never sounds and `ends` breaks the recording off.
+ * message, over some noise. `mute` never sounds. `loses` says of each recording whether a part of it gets lost, which
+ * `log.lost` hears.
  */
-function fakeDesk({ delay = 0.0413, jitter = 0, mute = false, problem = () => '' } = {}) {
+function fakeDesk({ delay = 0.0413, jitter = 0, mute = false, problem = () => '', loses = () => false } = {}) {
   let time = 1
   let from = 0
   const presses = []
@@ -466,6 +467,7 @@ function fakeDesk({ delay = 0.0413, jitter = 0, mute = false, problem = () => ''
     },
     async stop(at) {
       time = Math.max(time, at)
+      if (loses(log.recordings)) log.lost()
       const data = new Float32Array(Math.round((at - from) * RATE))
       for (const one of presses.splice(0, presses.length - 1)) assert(one.off < Infinity)
       for (let i = 0; i < data.length; i++) data[i] = sound(from + i / RATE)
@@ -513,6 +515,29 @@ test('a synth on the desk is recorded through the input, however late it is hear
       const fallen = db(loudness(copy, at + length / 2 + 0.1, at + length / 2 + 0.12)) - level
       assert(Math.abs(fallen + 16.5) < 5, `${fallen} dB after 0.11 s`)
     }
+  }
+})
+
+test('a note that lost a part is recorded again, and the copy says so if that does not help', async () => {
+  // The fourth recording is the first note after the delay is known.
+  const cases = [
+    [(n) => n === 4, false, 12, []],
+    [(n) => n >= 4 && n <= 6, false, 13, [/one note of the sampled copy may have a short gap/]],
+    [(n) => n === 4, true, 4, [/^No sampled copy was made: The input is gone\.$/]],
+  ]
+  for (const [loses, ended, recordings, says] of cases) {
+    const app = deskSong()
+    openDesk(app)
+    app.press('Make the copy')
+    const desk = fakeDesk({ loses })
+    const host = hostFor(app, { desk })
+    assert(!host.capture.problem('Of another recording.', false))
+    desk.log.lost = () => assert(host.capture.problem('The input is gone.', ended))
+    await host.capture.start()
+    assert.equal(desk.log.recordings, recordings)
+    assert.equal(host.log.reports.length, says.length)
+    says.forEach((one, i) => assert.match(host.log.reports[i], one))
+    assert.equal(names(app).length, ended ? 1 : 2)
   }
 })
 

@@ -1989,6 +1989,7 @@ function inputRoutes() {
 
 function onRecordingProblem(text, ended, passing) {
   lastProblem = text
+  if (capture.problem(text, ended)) return
   if (passing) inform(text)
   else show(text)
   if (!ended) return

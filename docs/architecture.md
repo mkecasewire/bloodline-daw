@@ -2183,7 +2183,8 @@ in a sampled instrument on a new track. The song does not change until the last 
    `app_copy_sound` are to it what `app_plugin_list`, `app_plugin_state` and `app_plugin_sound` are to the song. All notes of a
    key are one render there. A plugin that does not answer within 30 s, or 120 s while it opens, ends the copy.
 4. For `outside` it plays up to three keys first and takes the middle of their delays. Each note is then recorded through the
-   open input and cut where it begins, or at the measured delay if no clear beginning is found near it.
+   open input and cut where it begins, or at the measured delay if no clear beginning is found near it. A note of which the
+   recorder lost a part is recorded again, at most twice.
 5. Each key gets one short note more. How it falls after it is let go, against the long note of the same key, gives the release
    of the zone; how loud neighbouring velocities are gives how far its level follows velocity.
 6. What lies below -100 dB at the end is cut, for a synth on the desk what lies below the noise of the input. The recordings become samples
