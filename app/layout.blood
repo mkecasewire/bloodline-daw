@@ -1,0 +1,92 @@
+/// Where things are: surface pixels to beats and rows, and back.
+namespace app;
+
+pub const TIMELINE_X: f64 = FILES_W
+pub const RULER_Y: f64 = BAR_H + MAP_H
+pub const LANES_Y: f64 = RULER_Y + RULER_H
+
+pub fn Model.timeline_w(m: Model) -> f64 { std.f64.max(0.0, m.w - FILES_W - HEADS_W) }
+
+pub fn Model.lanes_h(m: Model) -> f64 { std.f64.max(0.0, m.h - LANES_Y - MAIN_H - STATUS_H) }
+
+/// The beat at a surface x.
+pub fn Model.beat_at(m: Model, x: f64) -> f64 { m.left + (x - TIMELINE_X) / m.zoom }
+
+/// The x of a beat, from the timeline's left edge.
+pub fn Model.x_of(m: Model, beat: f64) -> f64 { (beat - m.left) * m.zoom }
+
+/// The row at a surface y; it may lie outside the tracks.
+pub fn Model.row_at(m: Model, y: f64) -> i64 {
+    m.top.to_i64() + std.f64.floor(std.f64.clamp((y - LANES_Y) / ROW_H, -1000.0, 1000.0)).to_i64()
+}
+
+/// The track at a surface y.
+pub fn Model.track_at(m: Model, y: f64) -> Option<u32> {
+    let row = m.row_at(y)
+    let tracks = m.song.project().tracks.view_of()
+    if row < 0 || row >= tracks.len().to_i64() { return .None }
+    .Some(tracks[row.to_u64()].id)
+}
+
+/// The top of a row, from the top of the lanes.
+pub fn Model.row_y(m: Model, row: u64) -> f64 { (row.to_f64() - m.top.to_f64()) * ROW_H }
+
+/// Beats between grid lines; 0 when the grid is off.
+pub fn Model.step(m: Model) -> f64 { m.grid.step(m.song.project().beats_per_bar, m.zoom) }
+
+/// Keeps the view inside the song: scrolling stops where the last clip or the loop ends.
+pub fn Model.clamp_view(mut m: Model) {
+    let p = m.song.project()
+    let end = std.f64.max(std.f64.max(p.length(), p.loop_end), std.f64.max(m.marker, m.playhead()))
+    let content = p.tracks.len().to_f64() * ROW_H + ADD_H
+    m.zoom = std.f64.clamp(m.zoom, MIN_ZOOM, MAX_ZOOM)
+    m.left = std.f64.clamp(m.left, 0.0, end)
+    // shortcut: rows scroll whole, because Blood UI cannot shift a column up by part of a row.
+    let most = std.f64.ceil(std.f64.max(0.0, content - m.lanes_h()) / ROW_H).to_u64()
+    m.top = std.num.min(m.top, most)
+}
+
+/// Shows the whole song.
+pub fn Model.fit(mut m: Model) {
+    let length = m.song.project().length()
+    if length <= 0.0 || m.timeline_w() <= 0.0 { return }
+    m.left = 0.0
+    m.zoom = m.timeline_w() / (length * 1.04)
+    m.clamp_view()
+}
+
+/// Zooms by a factor, keeping the beat under a surface x where it is.
+pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
+    let beat = m.beat_at(x)
+    m.zoom = std.f64.clamp(m.zoom * factor, MIN_ZOOM, MAX_ZOOM)
+    m.left = beat - (x - TIMELINE_X) / m.zoom
+    m.follow_paused = true
+    m.clamp_view()
+}
+
+/// The browser's wheel over the surface; true when the timeline used it. See `app_wheel`.
+pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
+    if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
+    if x < TIMELINE_X || y < RULER_Y || y >= m.h - STATUS_H { return false }
+    let over_heads = x >= m.w - HEADS_W
+    m.stale = true
+    if mods & 9 != 0 {
+        if over_heads { return true }
+        // A pinch sends many small steps, a wheel notch about 100.
+        let by = std.f64.clamp(dy, -400.0, 400.0)
+        m.zoom_at(x, std.f64.exp2(-by / if std.f64.abs(by) < 50.0 { 50.0 } else { 200.0 }))
+        return true
+    }
+    let sideways = if mods & 2 != 0 && dx == 0.0 { dy } else { dx }
+    let vertical = if mods & 2 != 0 { 0.0 } else { dy }
+    if sideways != 0.0 && !over_heads {
+        m.left += std.f64.clamp(sideways, -10000.0, 10000.0) / m.zoom
+        m.follow_paused = true
+    }
+    m.wheel_y += std.f64.clamp(vertical, -10000.0, 10000.0)
+    let rows = std.f64.trunc(m.wheel_y / ROW_H)
+    m.wheel_y -= rows * ROW_H
+    m.top = std.f64.max(0.0, m.top.to_f64() + rows).to_u64()
+    m.clamp_view()
+    true
+}

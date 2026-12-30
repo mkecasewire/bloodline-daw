@@ -1,0 +1,223 @@
+/// What each message does.
+namespace app;
+
+// Requests to the host; see docs/architecture.md.
+priv const PLAY: u32 = 1
+priv const STOP: u32 = 2
+priv const SEEK: u32 = 3
+priv const CHOOSE_FILES: u32 = 4
+priv const EXPORT_WAV: u32 = 5
+priv const LOAD_DEMO: u32 = 6
+priv const NEW_PROJECT: u32 = 7
+
+/// Handles one message.
+pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Hover { grab } => m.hover = grab
+        .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .Touch { area, t } => {
+            if t.phase is .Down {
+                m.finish_edit()
+                m.notice = ""
+            }
+            m.touch(area, t)
+        }
+        .EditDone => m.finish_edit()
+        .Escape => {
+            m.notice = ""
+            if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
+        }
+        // Everything else waits for a drag to end.
+        other => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            command(mut m, move other)
+            m.prune()
+            m.clamp_view()
+        }
+    }
+    if m.edit is .Some(e) && !e.focused {
+        cmds.focus(edit_id(m, e.what))
+        m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
+    }
+    cmds
+}
+
+priv fn command(mut m: Model, move msg: Msg) {
+    match move msg {
+        .Edit { what } => m.start_edit(what)
+        .Open { menu } => m.menu = menu
+        .PlayStop => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+        .Continue => if m.clock.playing { stop(mut m, m.position()) } else { play(mut m, m.position()) }
+        .Stop => {
+            let at = session.beats_to_seconds(m.marker, m.bpm())
+            stop(mut m, at)
+            m.ask(SEEK, at)
+        }
+        .MarkerHome => {
+            m.marker = 0.0
+            m.left = 0.0
+            if m.clock.playing {
+                m.place(0.0, true)
+                m.ask(SEEK, 0.0)
+            }
+        }
+        .ToggleLoop => { let _ = m.song.set_loop_on(!m.song.project().loop_on) }
+        .LoopSelection => loop_selection(mut m)
+        .ToggleMetronome => { let _ = m.song.set_metronome(!m.song.project().metronome) }
+        .ToggleFollow => {
+            m.follow = !m.follow
+            m.follow_paused = false
+        }
+        .ToggleSnap => m.snapping = !m.snapping
+        .SetGrid { grid } => m.grid = grid
+        .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
+        .Undo => { let _ = m.song.undo() }
+        .Redo => { let _ = m.song.redo() }
+        .Split => split(mut m)
+        .Duplicate => {
+            if !m.picked.is_empty() {
+                let made = m.song.duplicate_clips(m.picked)
+                if !made.is_empty() { m.picked = made }
+            } else if m.on_track && m.track is .Some(id) {
+                duplicate_track(mut m, id)
+            }
+        }
+        .Delete => {
+            if !m.picked.is_empty() {
+                let _ = m.song.delete_clips(m.picked)
+            } else if m.on_track && m.track is .Some(id) {
+                let _ = m.song.delete_track(id)
+            }
+        }
+        .AddTrack => {
+            let name = "Track ${m.song.project().tracks.len() + 1}"
+            if m.song.add_track(name) is .Some(id) { choose_track(mut m, id) } else { m.notice = "The project is full." }
+        }
+        .DuplicateTrack { id } => duplicate_track(mut m, id)
+        .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
+        .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
+        .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
+        .ClearSolo => {
+            m.song.begin()
+            for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
+            m.song.commit()
+        }
+        .Nudge { knob, up } => m.nudge(knob, up)
+        .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
+        .Import => m.ask(CHOOSE_FILES, 0.0)
+        .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .NewProject => replace(mut m, false)
+        .Demo => replace(mut m, true)
+        .ReplaceNow { demo } => replace_now(mut m, demo)
+        _ => ()
+    }
+}
+
+priv fn play(mut m: Model, at: f64) {
+    m.place(at, true)
+    m.follow_paused = false
+    m.ask(PLAY, at)
+}
+
+priv fn stop(mut m: Model, at: f64) {
+    if m.clock.playing { m.ask(STOP, 0.0) }
+    m.place(at, false)
+}
+
+// Asks first when there is something to lose: replacing a project cannot be undone.
+priv fn replace(mut m: Model, demo: bool) {
+    if m.song.project().tracks.is_empty() { replace_now(mut m, demo) } else { m.menu = .Replace { demo } }
+}
+
+priv fn replace_now(mut m: Model, demo: bool) {
+    stop(mut m, 0.0)
+    if demo {
+        // The project stays until the demo's loops are ready; see `app_demo`.
+        m.ask(LOAD_DEMO, 0.0)
+        return
+    }
+    m.song.reset([])
+    m.reset_view()
+    m.ask(NEW_PROJECT, 0.0)
+}
+
+priv fn choose_track(mut m: Model, id: u32) {
+    m.picked.clear()
+    m.track = .Some(id)
+    m.on_track = true
+}
+
+priv fn duplicate_track(mut m: Model, id: u32) {
+    if m.song.duplicate_track(id) is .Some(copy) { choose_track(mut m, copy) }
+}
+
+priv fn loop_selection(mut m: Model) {
+    if m.picked.is_empty() {
+        m.song.set_loop_on(!m.song.project().loop_on)
+        return
+    }
+    let from = std.f64.INFINITY
+    let to: f64 = 0.0
+    let bpm = m.bpm()
+    for id in m.picked {
+        if m.song.clip(id) is .Some(c) {
+            from = std.f64.min(from, c.start)
+            to = std.f64.max(to, c.end(bpm))
+        }
+    }
+    m.song.begin()
+    m.song.set_loop(from, std.f64.max(to, from + session.MIN_LOOP))
+    m.song.set_loop_on(true)
+    m.song.commit()
+}
+
+priv fn split(mut m: Model) {
+    let made: Vec<u32> = []
+    m.song.begin()
+    for id in m.picked { if m.song.split(id, m.marker) is .Some(right) { made.push(right) } }
+    m.song.commit()
+    if made.is_empty() { m.notice = "To split a clip, select it and place the start marker inside it." }
+    m.picked.append_move(move made)
+}
+
+// Typing
+
+priv fn typed(e: Edit, change: ui.FieldChange) -> Edit {
+    let field = e.field.clone()
+    let _ = field.apply_change(change)
+    Edit { what: e.what, field, focused: e.focused }
+}
+
+/// Opens a text field over a name or the tempo, with its text selected.
+pub fn Model.start_edit(mut m: Model, what: Editing) {
+    let text = match what {
+        .Name => m.song.project().name.clone()
+        .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
+    }
+    let field = ui.TextField {}
+    field.set(text)
+    field.select_all()
+    m.edit = .Some(Edit { what, field, focused: false })
+}
+
+/// Applies what was typed and closes the field.
+pub fn Model.finish_edit(mut m: Model) {
+    let held = std.mem.replace(mut m.edit, .None)
+    let .Some(e) = move held else { return }
+    let text = e.field.value
+    match e.what {
+        .Name => { let _ = m.song.set_name(text) }
+        .Track { id } => { let _ = m.song.rename_track(id, text) }
+        .Tempo => {
+            let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
+                m.notice = "The tempo is a number of beats per minute, such as 120."
+                return
+            } }
+            let _ = m.song.set_bpm(bpm)
+        }
+    }
+}
