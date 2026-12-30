@@ -51,7 +51,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
-  trap: a trap in the worklet kills audio until reload.
+  trap: a trap in the worklet stops the sound, and the next play or click starts a new engine.
 
 ## Plan format, version 2
 
