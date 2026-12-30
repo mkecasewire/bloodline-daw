@@ -105,6 +105,15 @@ pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
     e.read_launches(mut out).to_u32()
 }
 
+/// The tempo that a row of the launcher has brought, and the switches since the last call that came by themselves; see
+/// `Engine.read_switches`. Returns the values needed, and writes only if `out` holds them.
+@export("bl_switches")
+pub fn bl_switches(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_switches(mut out).to_u32()
+}
+
 /// Starts or ends a note played by hand; see `Engine.play_live`.
 @export("bl_live")
 pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bool {

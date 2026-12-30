@@ -68,8 +68,8 @@ pub fn Engine.give_key(mut e: Engine, key: u32, velocity: f64, on: bool) -> bool
 pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     let n = frames.to_u64()
     if n == 0 || n > notefx.MAX_BLOCK || out.len < HAND_WORDS { return 0 }
-    let bpm = e.current.plan.bpm
-    let time = notefx.Time { beat: e.pos.to_f64() / e.rate * bpm / 60.0, bpm, playing: e.playing }
+    let (beat, bpm) = beat_at(e.current.plan.paces, e.pos.to_f64(), e.rate)
+    let time = notefx.Time { beat, bpm, playing: e.playing }
     for i in 0..e.hand.chain.len() {
         // Only a pattern follows the song. Without that, the keys of the others stay down through a start and a stop.
         let at = if e.hand.kinds[i] == catalog.NOTE_ARPEGGIATOR { time } else { notefx.Time { bpm } }
