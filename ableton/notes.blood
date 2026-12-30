@@ -1,4 +1,4 @@
-/// Notes that play a single recording, turned into audio clips. Bloodline has no note clips yet.
+/// Notes that play a single recording, turned into audio clips, so that they sound as they do in Live.
 namespace ableton
 
 // How a Simpler or Sampler with one recording plays its notes.
@@ -21,27 +21,23 @@ struct Player {
 @derive(Copy)
 struct Note { start: f64, length: f64, key: f64, velocity: f64 }
 
-// Adds the notes of a track as clips. False, after saying so, when they cannot be: the track then stays empty.
-pub fn Reader.note_track(mut r: Reader, mut track: Track, node: u32, events: u32) -> bool {
+// Adds the notes of a track as clips, if they play a single recording.
+pub fn Reader.note_track(mut r: Reader, mut track: Track, node: u32, events: u32) {
     let notes: Vec<Note> = []
     for clip in r.doc.all(events, "MidiClip") { if !r.doc.on(clip, "Disabled") { r.notes(clip, mut notes) } }
-    if notes.is_empty() { return false }
+    if notes.is_empty() { return }
     let first = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
     if first != 0 { first = r.doc.first(first) }
-    let .Some(p) = r.player(first) else {
-        r.leave("${notes.len()} notes on “${track.name}”. Bloodline has no note clips yet.")
-        return false
-    }
+    let .Some(p) = r.player(first) else { return }
     notes.sort_by { a, b => if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal } }
     let beat = 60.0 / r.set.bpm
     let name = std.text.split(r.set.files[p.file].path, "/")
     let label = name[name.len() - 1].clone()
-    let hidden: u64 = 0
     for i in 0..notes.len() {
         let n = notes[i]
         // One track plays one clip at a time.
         if i + 1 < notes.len() && notes[i + 1].start - n.start < 0.000001 {
-            hidden += 1
+            r.hidden += 1
             continue
         }
         let pitch = n.key + p.tuning
@@ -62,9 +58,6 @@ pub fn Reader.note_track(mut r: Reader, mut track: Track, node: u32, events: u32
             fade_in: 0.0, fade_out: if dur < all { std.f64.min(p.release, dur) } else { 0.0 }
         }, length)
     }
-    r.leave("“${track.name}”: its notes are now audio clips, without the instrument's envelopes and filter.")
-    if hidden > 0 { r.leave("$hidden notes on “${track.name}” that start together with another.") }
-    true
 }
 
 pub fn Reader.notes(r: Reader, clip: u32, mut notes: Vec<Note>) {

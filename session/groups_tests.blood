@@ -208,7 +208,7 @@ test "a take refuses what would pull the ground away and is one undo step" {
     assert during[14] == 1.0 && during[4] == 0.0 && during[15] == 1.0
     let refused = [
         s.begin_take(3, 0.0), s.undo(), s.redo(), s.can_undo(), s.can_redo(), s.set_bpm(90.0), s.set_loop(0.0, 2.0), s.set_loop_on(false),
-        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange([], []),
+        s.delete_track(2), s.delete_track(5), s.delete_track(4), s.reset([]), s.arrange(Arrangement {}),
     ]
     for ok in refused { assert !ok }
     assert load_reason(mut s, saved) == "stop recording first"

@@ -61,7 +61,18 @@ test "track automation starts with the song" {
     assert strip.volume.len() == 4
     for i in 0..4 { assert strip.volume[i] == Point { time: want[i].0, value: want[i].1 } }
     assert strip.position.len() == 1 && strip.position[0] == Point { time: 0.0, value: -0.25 }
-    assert strip.gain == 0.8 && strip.pan == 0.25 && says(s, "Automation on 1 track.")
+    assert strip.gain == 0.8 && strip.pan == 0.25 && s.left_out.is_empty() && s.changed.is_empty()
+}
+
+test "automation of sends, and curves" {
+    let send = "<Send>${v("Manual", "0.5")}<AutomationTarget Id=\"60\" /></Send>"
+    let sends = "<Sends><TrackSendHolder>$send</TrackSendHolder></Sends>"
+    let bent = float("4", "1").replace(" />", " CurveControl1X=\"0.5\" CurveControl1Y=\"0.9\" CurveControl2X=\"0.5\" CurveControl2Y=\"0.5\" />")
+    let level = envelope("AutomationEnvelope", "60", "${float("-63072000", "0.0003162277571")}$bent")
+    let s = set_of(midi("", "<AutomationEnvelopes><Envelopes>$level</Envelopes></AutomationEnvelopes>", "").replace("</Mixer>", "$sends</Mixer>"))
+    let moves = s.tracks[0].strip.send_moves.clone()
+    assert moves.len() == 1 && moves[0].len() == 2 && moves[0][1] == Point { time: 4.0, value: 1.0 } && moves[0][0].value > 0.9
+    assert says(s, "1 curve in the automation") && s.left_out.is_empty()
 }
 
 test "clip envelopes name what they control" {
@@ -143,7 +154,9 @@ test "groups, returns and sends" {
     assert strip.group == .Some(1) && strip.gain == 0.25 && s.tracks[0].gain == 0.0625
     assert strip.sends.len() == 2 && strip.sends[0] == 0.0 && strip.sends[1] == 0.5
     assert s.returns.len() == 1 && s.returns[0].name == "A-Reverb" && s.returns[0].gain == 0.7 && s.returns[0].devices[0].kind == "Reverb"
-    assert s.main.gain == 0.5 && says(s, "Return tracks") && !s.cut_short
+    assert s.main.gain == 0.5&& !s.cut_short && s.left_out.is_empty()
+    // The groups come before the track.
+    assert s.groups[0].place < s.groups[1].place && s.groups[1].place < strip.place
 }
 
 test "nonsense values never stop the program" {

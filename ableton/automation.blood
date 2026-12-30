@@ -88,17 +88,47 @@ priv fn setting(text: str) -> Option<f64> {
     number(text)
 }
 
-// The points for one setting of a track's mixer, each value kept between `low` and `high`.
-pub fn Reader.moves(mut r: Reader, track: u32, name: str, low: f64, high: f64) -> Vec<Point> {
-    let id = r.doc.attr(r.doc.find(track, "DeviceChain/Mixer/$name/AutomationTarget"), "Id")
+// The points for a setting of a track, each value kept between `low` and `high`.
+pub fn Reader.moves(mut r: Reader, track: u32, setting: u32, low: f64, high: f64) -> Vec<Point> {
+    let id = r.doc.attr(r.doc.child(setting, "AutomationTarget"), "Id")
     if id.is_empty() { return [] }
     for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
         if r.doc.text(e, "EnvelopeTarget/PointeeId") != id { continue }
         let points = r.points(e, 0.0)
+        for x in r.doc.all(r.doc.find(e, "Automation/Events"), "FloatEvent") {
+            // Control points half way along the line leave it straight.
+            let bent = false
+            for name in ["CurveControl1X", "CurveControl1Y", "CurveControl2X", "CurveControl2Y"] {
+                if number(r.doc.attr(x, name)) is .Some(v) && v != 0.5 { bent = true }
+            }
+            if bent { r.curved += 1 }
+        }
         for p in mut points { p.value = std.f64.clamp(p.value, low, high) }
         return points
     }
     []
+}
+
+// Counts the envelopes with more than their starting value that no `Strip` holds. The song's tempo and time signature are
+// told apart elsewhere.
+pub fn Reader.lost_moves(mut r: Reader, track: u32, mixer: u32) {
+    let known: Vec<str> = []
+    for name in ["Volume", "Pan", "Tempo", "TimeSignature"] { known.push(r.doc.attr(r.doc.find(mixer, "$name/AutomationTarget"), "Id")) }
+    for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
+        if known.len() == 36 { break }
+        known.push(r.doc.attr(r.doc.find(s, "Send/AutomationTarget"), "Id"))
+    }
+    let lost: u64 = 0
+    for e in r.doc.all(r.doc.find(track, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        let events = r.doc.find(e, "Automation/Events")
+        if events == 0 || r.doc.first(events) == 0 || r.doc.next(r.doc.first(events)) == 0 { continue }
+        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
+        if id.is_empty() || !known.view_of().any({ k => k == id }) { lost += 1 }
+    }
+    if lost > 0 {
+        r.automated += 1
+        r.moves_lost += lost
+    }
 }
 
 // What the envelopes of a track's clips can control, as far as it has a name here.
