@@ -1,0 +1,162 @@
+/// VST3 effects of the user's computer. The host has them processed ahead of playback and says which sound to play.
+namespace session
+
+/// `Device.kind` of a VST3 effect. It is not in `catalog`, because the engine never runs one.
+pub const PLUGIN: u32 = 1000
+/// The samples the host makes from plugins have ids from here, above those of any recording.
+pub const FIRST_RENDER: u32 = ID_CAP
+/// How long a track may ring on after its last clip, in seconds.
+pub const RENDER_TAIL_S: f64 = 10.0
+// All settings of plugins in a project, as text.
+priv const MAX_PLUGIN_TEXT: u64 = 4194304
+priv const MAX_PLUGIN_ID: u64 = 64
+
+/// Which plugin a device of kind `PLUGIN` is. `state` holds its settings in base64, empty while they are untouched.
+@derive(Eq, std.Json)
+pub struct Plugin {
+    pub id: str
+    pub name: str
+    pub vendor: str = ""
+    pub state: str = ""
+}
+
+// The sound of a track up to and including a plugin, as a sample of the engine.
+@derive(Copy, Eq)
+priv struct Render {
+    device: u32
+    sample: u32
+    seconds: f64
+}
+
+@derive(std.Json)
+priv struct PluginRow {
+    device: u32
+    track: u32
+    plugin: str
+    name: str
+    // Changes with the settings.
+    stamp: str
+    // Where the last clip of the track ends, in seconds.
+    end: f64
+}
+
+priv fn valid_plugin(x: Plugin) -> bool {
+    !x.id.is_empty() && x.id.len() <= MAX_PLUGIN_ID && std.bytes.of_str(x.id).all({ b => (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) })
+        && valid_name(x.name) && x.vendor.len() <= MAX_NAME && valid_state(x.state)
+}
+
+priv fn valid_state(text: str) -> bool {
+    if text.len() > MAX_PLUGIN_TEXT { return false }
+    let _ = std.enc.base64_decode_vec(text, .Standard) catch { std.Malformed { .. } => return false }
+    true
+}
+
+// Bytes that the settings of all plugins take.
+priv fn plugin_text(p: Project) -> u64 {
+    let size: u64 = 0
+    for t in p.tracks { for d in t.effects { if d.plugin is .Some(x) { size += x.state.len() } } }
+    size
+}
+
+/// Adds a VST3 effect to an ordinary track, at place `at` or last. `.None` for anything else than an ordinary track, an
+/// id that is not hexadecimal, or no room.
+pub fn Session.add_plugin(mut s: Session, track: u32, id: str, name: str, vendor: str, at: u64) -> Option<u32> {
+    let plugin = Plugin { id: id.clone(), name: clean_name(name) ?? "Plugin", vendor: clean_name(vendor) ?? "" }
+    if !valid_plugin(plugin) || kind_of(s.p, track) != .Some(TRACK) { return .None }
+    let before = s.p.clone()
+    let d = Device { id: new_id(mut s.p), kind: PLUGIN, on: true, params: [], plugin: .Some(plugin) }
+    insert_effect(mut s, track, at, move d, move before)
+}
+
+/// Keeps the settings of a plugin, in base64, as one undo step. False for another device, or for settings that are damaged
+/// or too large.
+pub fn Session.set_plugin_state(mut s: Session, id: u32, state: str) -> bool {
+    if !(s.device(id) is .Some(d) && d.plugin.is_some()) || !valid_state(state) { return false }
+    edit_device(mut s, id) { mut d =>
+        if d.plugin is .Some(x) { d.plugin = .Some(Plugin { state: state.clone(), ..x.clone() }) }
+    }
+}
+
+/// Says that `sample` holds the first `seconds` of the track up to and including this plugin. With 0 seconds there is no
+/// such sound any more, and the track plays without the plugin. False for another device or a number out of range.
+pub fn Session.set_render(mut s: Session, device: u32, sample: u32, seconds: f64) -> bool {
+    if !(s.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    if !within(seconds, 0.0, 1000000.0) || (seconds > 0.0 && sample < FIRST_RENDER) { return false }
+    let next = [r for r in s.renders if r.device != device]
+    if seconds > 0.0 { next.push(Render { device, sample, seconds }) }
+    if [r for r in s.renders if r.device == device] == [r for r in next if r.device == device] { return true }
+    s.renders = next
+    new_material(mut s)
+    s.rev += 1
+    true
+}
+
+/// The plugins in use as JSON, track by track in chain order.
+pub fn Session.plugin_list(s: Session) -> str {
+    let rows: Vec<PluginRow> = []
+    for t in s.p.tracks {
+        if !t.effects.view_of().any({ d => runs(d) }) { continue }
+        let end = track_end(s.p, t.id)
+        for d in t.effects {
+            if runs(d) && d.plugin is .Some(x) {
+                let stamp = "${std.hash.xxh64(std.bytes.of_str(x.state), 0)}"
+                rows.push(PluginRow { device: d.id, track: t.id, plugin: x.id.clone(), name: x.name.clone(), stamp, end })
+            }
+        }
+    }
+    std.json.encode(rows)
+}
+
+priv fn runs(d: Device) -> bool { d.on && d.kind == PLUGIN }
+
+priv fn track_end(p: Project, track: u32) -> f64 {
+    let end: f64 = 0.0
+    for c in p.clips { if c.track == track { end = std.f64.max(end, beats_to_seconds(c.start, p.bpm) + c.dur) } }
+    end
+}
+
+/// Writes the plan of what goes into a plugin: its track alone up to there, at full level. After another plugin it begins
+/// with one clip of sample `FIRST_RENDER`, the sound of that one. Returns the length it needs, 0 if there is no such
+/// plugin in use.
+pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
+    let .Some((track, at)) = find_effect(s.p, device) else { return 0 }
+    let .Some(i) = track_index(s.p, track) else { return 0 }
+    let t: view Track = s.p.tracks[i]
+    if !runs(t.effects[at]) { return 0 }
+    let from: u64 = 0
+    let renders: Vec<Render> = []
+    for k in 0..at {
+        if runs(t.effects[k]) {
+            from = k
+            renders = [Render { device: t.effects[k].id, sample: FIRST_RENDER, seconds: track_end(s.p, track) + RENDER_TAIL_S }]
+        }
+    }
+    let alone = empty_project()
+    alone.bpm = s.p.bpm
+    alone.beats_per_bar = s.p.beats_per_bar
+    alone.clips = [c.clone() for c in s.p.clips if c.track == track]
+    alone.tracks = [Track {
+        id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
+        instrument: t.instrument.clone(), effects: [d.clone() for d in t.effects[from..at]]
+    }]
+    write_plan(alone, renders, 1.0, true, 0, mut out)
+}
+
+// The sound that stands in for the clips of a track and its devices up to a plugin, and the place of that plugin.
+priv fn render_of(t: Track, renders: Vec<Render>) -> Option<(Render, u64)> {
+    let found: Option<(Render, u64)> = .None
+    for k in 0..t.effects.len() {
+        if !runs(t.effects[k]) { continue }
+        for r in renders { if r.device == t.effects[k].id { found = .Some((r, k)) } }
+    }
+    found
+}
+
+// The devices of a track that the engine runs.
+priv fn live_devices(t: Track, render: Option<(Render, u64)>) -> Vec<Device> {
+    let first: u64 = 0
+    let all: Vec<Device> = []
+    if render is .Some((_, k)) { first = k + 1 } else if t.instrument is .Some(d) && d.on { all.push(d.clone()) }
+    for d in t.effects[first..] { if d.on && d.kind != PLUGIN { all.push(d.clone()) } }
+    all
+}
