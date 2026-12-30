@@ -61,6 +61,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.drag.is_some() { m.cancel_drag() }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
+            else if m.live_play.on { m.use_keys(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
@@ -203,16 +204,8 @@ priv fn command(mut m: Model, move msg: Msg) {
                 delete_track(mut m, id)
             }
         }
-        .AddTrack => {
-            let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) {
-                // An undone track may have had the same id.
-                m.heights.remove(id)
-                choose_track(mut m, id)
-            } else {
-                m.notice = "The project is full."
-            }
-        }
+        .AddTrack => m.new_track(false)
+        .AddInstrument => m.new_track(true)
         .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .TogglePreview => m.preview_play(!m.preview.playing)
@@ -260,6 +253,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
         .Idea { action } => on_idea(mut m, action)
+        .Live { msg: asked } => m.on_live(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .CheckMix { action } => check_mix(mut m, action)
         .FindAudio => {
