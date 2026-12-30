@@ -36,6 +36,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Change a part once, everywhere it plays.** Select a clip and press **Ctrl+Shift+D** for a copy that stays linked: a new note, or
   another pitch or gain, shows in all copies. **Edit › Make independent** ends it for one. [Duplicate linked](app) Read more in
   [The arrangement](arrangement.md).
+- **Distort a sound, or only a part of it.** **Distortion** has twelve kinds from warm to destroyed, up to three bands, a gate,
+  feedback and six sounds to start from. Add it in the effects of a track. Read more in [Mixing](mixing.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the

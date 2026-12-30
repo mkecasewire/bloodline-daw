@@ -122,6 +122,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
         catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         catalog.GRAINS => [(catalog.GRAINS_LENGTH, 60.0), (catalog.GRAINS_DENSITY, 90.0), (catalog.GRAINS_POSITION, 0.01), (catalog.GRAINS_SPREAD, 0.05), (catalog.GRAINS_PITCH_SPREAD, 7.0), (catalog.GRAINS_REVERSE, 40.0), (catalog.GRAINS_FEEDBACK, 60.0), (catalog.GRAINS_MIX, 60.0)]
+        catalog.DISTORTION => [(0, 1.0), (1, 5.0), (2, 20.0), (3, 3.0), (5, 9000.0), (6, -60.0), (9, 80.0), (13, 30.0), (16, 9.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -167,6 +168,7 @@ test "the kinds and their parameters keep their numbers" {
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
         "32 Drum bus: Character, Drive %, Crunch %, Hit %, Boom %, Boom note key, Boom decay s, Damp Hz, Squeeze %, Mix %, Output dB",
         "33 Grain cloud: Length ms, Density per s, In time, Position s, Position spread s, Pitch semitones, Pitch spread semitones, Scale, Reverse %, Pan spread %, Feedback %, Freeze, Timing spread %, Mix %",
+        "34 Distortion: Bands, 1 Kind, 1 Drive dB, Tone before dB, Tone after dB, High cut Hz, Gate dB, Match level, Output dB, Mix %, 1 Level dB, 1 On, Low cut Hz, Feedback %, Feedback pitch Hz, Low border Hz, 2 Kind, 2 Drive dB, 2 Level dB, 2 On, High border Hz, 3 Kind, 3 Drive dB, 3 Level dB, 3 On",
         "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
     assert KINDS.len() == want.len()
@@ -406,7 +408,7 @@ test "neutral settings return the input unchanged" {
         let d = device(kind, RATE, [])
         if kind == LIMITER {
             assert d.latency() > 0
-        } else if kind == SATURATOR {
+        } else if kind == SATURATOR || kind == DISTORTION {
             assert d.latency() == 19
         } else {
             assert d.latency() == 0
@@ -497,6 +499,8 @@ priv fn bound(kind: u32) -> f32 {
         catalog.LIMITER => 1.0
         // +12 dB output (3.98x) with oversampling overshoot.
         catalog.SATURATOR => 8.0
+        // Three bands of +12 dB, +24 dB out, the level match of +12 dB and the tilt.
+        catalog.DISTORTION => 2000.0
         catalog.CHORUS => 20.0
         catalog.FLANGER => 30.0
         catalog.PHASER => 50.0
@@ -525,6 +529,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.DELAY => 0.5 + values[DELAY_TIME] * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, values[DELAY_FEEDBACK] / 100.0)))
         catalog.REVERB => 0.6 + 2.0 * values[REVERB_DECAY]
         catalog.SATURATOR => 0.35
+        // The feedback fades out once nothing comes in; then the cuts of 20 Hz ring.
+        catalog.DISTORTION => 1.0
         catalog.CHORUS => 0.5 + 0.017 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[CHORUS_FEEDBACK]) / 100.0)))
         catalog.FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
         catalog.PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
@@ -613,6 +619,7 @@ test "long random movement stays bounded: shifter" (seed: u64) { wander(SHIFTER,
 test "long random movement stays bounded: tremolo" (seed: u64) { wander(TREMOLO, seed) }
 test "long random movement stays bounded: drum bus" (seed: u64) { wander(DRUM_BUS, seed) }
 test "long random movement stays bounded: grain cloud" (seed: u64) { wander(GRAINS, seed) }
+test "long random movement stays bounded: distortion" (seed: u64) { wander(DISTORTION, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

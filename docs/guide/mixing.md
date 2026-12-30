@@ -193,6 +193,7 @@ In a narrow window some of the numbers are left out.
 | **Room** | Play the sound in a room, or in a recording of a real one. |
 | **Limiter** | Catch peaks above the **Ceiling**. Check the Main meters again after any later changes. |
 | **Saturator** | Raise **Drive** to add grit. Compare **Soft**, **Tube**, **Hard** and **Fold**. Lower **Output** to match the original level. |
+| **Distortion** | From warm to destroyed. Choose one of twelve kinds and raise **Drive**. It can leave a part of the sound clean. More below. |
 | **Chorus** | Thicken a part with moving copies. Try a slow **Rate** and a little **Depth**. |
 | **Flanger** | Add a sweeping, hollow sound. **Feedback** makes the sweep more pronounced. |
 | **Phaser** | Sweep narrow dips through the sound. **Stages** changes how many dips you hear. |
@@ -217,6 +218,17 @@ In a narrow window some of the numbers are left out.
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
+
+## Distort a part of the sound
+
+1. Add **Distortion**. Take a sound from **Choose sound**, or start from **1 Kind** and **1 Drive**. The kinds go from
+   **Warm** to **Overflow**.
+2. **Match level** keeps the result about as loud as before, so you hear the change and not the volume. **Output** comes after it.
+3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
+   A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
+4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
+5. If the noise between notes gets loud, raise **Gate** from its lowest value, where it is off.
+6. **Feedback** sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.
 
 ## Shape the tone
 

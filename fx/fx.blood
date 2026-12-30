@@ -63,8 +63,10 @@ pub const ROTARY: u32 = catalog.ROTARY
 pub const DRUM_BUS: u32 = catalog.DRUM_BUS
 /// A cloud of short grains from the last seconds.
 pub const GRAINS: u32 = catalog.GRAINS
+/// Bends the sound in up to three bands, from warm to destroyed.
+pub const DISTORTION: u32 = catalog.DISTORTION
 /// Every kind, in menu order.
-pub const KINDS: [u32; 28] = catalog.EFFECTS
+pub const KINDS: [u32; 29] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -110,6 +112,7 @@ priv enum Unit {
     Rotary(Rotary)
     DrumBus(DrumBus)
     GrainCloud(GrainCloud)
+    Distortion(Distortion)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -171,6 +174,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
         catalog.ROTARY => .Rotary(new_rotary(hz))
         catalog.DRUM_BUS => .DrumBus(new_drum_bus(hz))
+        catalog.DISTORTION => .Distortion(new_distortion(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -317,6 +321,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .DrumBus(u) => {
             drum_bus_set(mut u, i, value, snap)
             d.unit = .DrumBus(move u)
+        }
+        .Distortion(u) => {
+            distortion_set(mut u, i, value, snap)
+            d.unit = .Distortion(move u)
         }
     }
     true
@@ -508,6 +516,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             drum_bus_process(mut u, mut left, mut right)
             d.unit = .DrumBus(move u)
         }
+        .Distortion(u) => {
+            distortion_process(mut u, mut left, mut right)
+            d.unit = .Distortion(move u)
+        }
     }
 }
 
@@ -654,6 +666,10 @@ pub fn Device.reset(mut d: Device) {
             drum_bus_reset(mut u)
             d.unit = .DrumBus(move u)
         }
+        .Distortion(u) => {
+            distortion_reset(mut u)
+            d.unit = .Distortion(move u)
+        }
     }
 }
 
@@ -662,6 +678,7 @@ pub fn Device.latency(d: Device) -> u32 {
     match d.unit {
         .Limiter(u) => limiter_latency(u)
         .Saturator(u) => saturator_latency(u)
+        .Distortion(u) => distortion_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
         _ => 0

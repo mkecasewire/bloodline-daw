@@ -31,6 +31,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.DYNAMIC_EQ => 17
         catalog.SHIFTER => 17
         catalog.FILTER => 15
+        catalog.DISTORTION => 15
         catalog.FLANGER => 14
         catalog.REVERB => 13
         catalog.GRAINS => 11
