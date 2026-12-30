@@ -79,6 +79,24 @@ priv fn Rig.drag(mut r: Rig, mods: u32, from: (f64, f64), to: (f64, f64)) {
     r.lift(mods, to.0, to.1)
 }
 
+// Every control with this name, or all, as left, top, width and height.
+priv fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    let out: Vec<(f64, f64, f64, f64)> = []
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if name.is_empty() || names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            out.push((n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64()))
+        }
+    }
+    out
+}
+
+priv fn Rig.control(r: Rig, name: str) -> (f64, f64, f64, f64) { r.controls(name)[0] }
+
 priv fn Rig.key(mut r: Rig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
     r.redraw()
@@ -279,6 +297,38 @@ test "imported audio goes where it was dropped" {
     }
 }
 
+test "the first audio sets the tempo of a project that nobody has set" {
+    // The tempo before, the one recognised, and the one after.
+    for (before, found, after) in [(120.0f64, 98.5f64, 98.5f64), (120.0, 0.0, 120.0), (90.0, 98.5, 90.0), (120.0, 120.0, 120.0)] {
+        let r = Rig.empty()
+        r.m.song.set_bpm(before)
+        let id = sample(mut r.m, "loop", 2.0)
+        assert r.m.song.set_sample_bpm(id, found) == (found > 0.0)
+        assert r.m.import_end(id, -1.0, 0.0)
+        assert r.m.bpm() == after
+        assert r.m.notice.contains("Recognised") == (found > 0.0)
+        if before != after {
+            // Undo takes back the tempo and keeps the clip.
+            r.key(CTRL, 122.0)
+            assert r.m.bpm() == before && r.m.song.project().clips.len() == 1
+        }
+    }
+    // Later audio only says what it is, and the detail offers its tempo.
+    let r = Rig.new()
+    let id = sample(mut r.m, "new", 2.0)
+    assert r.m.song.set_sample_bpm(id, 98.5) && !r.m.song.set_sample_bpm(id, 500.0) && !r.m.song.set_sample_bpm(99, 90.0)
+    assert r.m.import_end(id, -1.0, 0.0) && r.m.bpm() == 120.0
+    r.redraw()
+    // The button, then the tempo of the project and the file.
+    for (name, project, file) in [("\u{00d7}2", 120.0f64, 197.0f64), ("\u{00f7}2", 120.0, 98.5), ("Use 98.5 BPM", 98.5, 98.5), ("\u{00d7}2", 197.0, 197.0), ("\u{00d7}2", 394.0, 394.0), ("\u{00d7}2", 394.0, 394.0)] {
+        let (x, y, w, h) = r.control(name)
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert r.m.bpm() == project
+        assert r.m.song.sample(id) is .Some(s) && s.bpm == file
+    }
+    assert r.controls("Use 98.5 BPM").is_empty()
+}
+
 test "several files of one drop follow each other, and picked files get a track each" {
     let r = Rig.empty()
     for x in [300.0f64, -1.0] {
@@ -368,6 +418,78 @@ test "every shortcut does its job" {
     assert r.m.song.project().tracks.len() == 3
     r.key(0, HOME)
     assert r.m.marker == 0.0
+}
+
+test "taps set the tempo from the time between them" {
+    // Milliseconds between taps, and the tempo after them.
+    let cases: Vec<(Vec<u64>, f64)> = [
+        ([], 100.0)
+        ([500], 120.0)
+        ([480, 520, 490, 510], 120.0)
+        ([700, 706, 694], 86.0)
+        // A stray tap, a pause and a new speed each start again.
+        ([500, 500, 30], 120.0)
+        ([500, 500, 5000, 400], 150.0)
+        ([500, 500, 500, 250, 250], 240.0)
+        ([5000, 5000], 100.0)
+        ([1, 1, 1], 400.0)
+        ([0, 0], 100.0)
+    ]
+    for (gaps, want) in cases {
+        let m = Model.new(1440.0, 900.0)
+        m.song.set_bpm(100.0)
+        let now: u64 = 7000000000
+        m.tap(now)
+        for gap in gaps {
+            now += gap * 1000000
+            m.tap(now)
+        }
+        assert m.bpm() == want
+    }
+}
+
+test "pressing Tap counts once, and a series is one undo step" {
+    let r = Rig.new()
+    let (x, y, w, h) = r.control("Tap")
+    for i in 0..5 {
+        r.t = 5000000000 + i * 400000000
+        r.press(0, x + w / 2.0, y + h / 2.0)
+        r.send(5, 0, x + w / 2.0, y + h / 2.0)
+        assert r.m.bpm() == if i == 0 { 120.0 } else { 150.0 }
+    }
+    r.key(CTRL, 122.0)
+    assert r.m.bpm() == 120.0 && r.m.song.can_undo()
+    // An edit between two taps is not undone by the second.
+    let now: u64 = 20000000000
+    r.m.tap(now)
+    r.m.tap(now + 400000000)
+    assert r.m.song.add_track("C").is_some()
+    r.m.tap(now + 800000000)
+    assert r.m.song.project().tracks.len() == 3 && r.m.bpm() == 150.0
+}
+
+test "the bar fits down to 830 pixels, and its menus open under their buttons" {
+    let widths: [f64; 8] = [830.0, 929.0, 930.0, 1119.0, 1120.0, 1239.0, 1240.0, 1440.0]
+    for w in widths {
+        for name in ["A", "A long project name that is cut off"] {
+            let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
+            r.m.song.set_name(name)
+            r.redraw()
+            let end: f64 = 0.0
+            for (x, y, cw, _) in r.controls("") {
+                // A box that takes presses for its button has the same edges.
+                if y >= BAR_H || x + cw == end { continue }
+                assert x >= end && x + cw <= w
+                end = x + cw
+            }
+            for (button, first) in [("Project menu", "Rename"), ("Beats per bar", "2/4"), ("Grid", "Adaptive")] {
+                let (x, y, _, _) = r.control(button)
+                r.click(0, x + 4.0, y + 8.0)
+                assert std.f64.abs(r.control(first).0 - x) <= 3.0
+                r.key(0, 27.0)
+            }
+        }
+    }
 }
 
 test "menus open, act and close with Escape or a click elsewhere" {

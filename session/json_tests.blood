@@ -8,6 +8,7 @@ priv fn saved_song() -> str {
     let sample = s.begin_sample("loop.wav", 44100.0, 2, 1000) ?? 0
     let audio = [std.f32.sin(i.to_f32()) for i in 0..1000u64]
     s.feed_sample(sample, audio, audio)
+    s.set_sample_bpm(sample, 87.5)
     s.begin_sample("half fed", 44100.0, 1, 1000)
     let t = s.add_track("Drums") ?? 0
     let c = s.add_clip(t, sample, 1.0 / 3.0) ?? 0
@@ -25,12 +26,24 @@ test "a saved project loads back the same" {
     assert s.revision() != rev && !s.can_undo()
     assert s.project().name == "My \"song\" é" && s.project().bpm == 97.3
     // The half-fed sample is not saved; new ids carry on after the loaded ones.
-    assert s.samples().len == 1
+    assert s.samples().len == 1 && s.samples()[0].bpm == 87.5
     assert s.begin_sample("x", 8000.0, 1, 8000) == .Some(2)
     assert s.add_track("new") == .Some(3)
     let out = Vec.filled<Peak>(1, Peak { min: 0.0, max: 0.0 })
     s.peaks(1, 0.0, 1.0, mut out)
     assert out[0] == Peak { min: -1.0, max: 1.0 }
+}
+
+test "a sample's tempo is optional in a file, and checked" {
+    let text = saved_song()
+    // The field, whether the project opens, and the tempo then.
+    for (field, opens, bpm) in [("", true, 0.0f64), ("\"bpm\":0,", true, 0.0), ("\"bpm\":400,", true, 400.0), ("\"bpm\":-1,", false, 0.0), ("\"bpm\":401,", false, 0.0)] {
+        let s = Session.new()
+        assert text.contains("\"bpm\":87.5,")
+        let loaded = try { s.load(std.bytes.of_str(text.replace("\"bpm\":87.5,", field)))?; true } catch { LoadError { .. } => false }
+        assert loaded == opens
+        if opens { assert s.samples()[0].bpm == bpm }
+    }
 }
 
 test "loading never reuses a sample id handed to an earlier import" {

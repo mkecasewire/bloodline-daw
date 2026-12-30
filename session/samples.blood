@@ -24,6 +24,8 @@ pub struct Sample {
     pub channels: u32
     pub frames: u64
     pub rate: f64
+    /// The tempo recognised in it, in beats per minute; 0 if none was.
+    pub bpm: f64
     priv fed: u64
     // Range of the peak being built.
     priv lo: f32
@@ -60,7 +62,7 @@ pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32,
     let id = s.next_sample
     s.next_sample += 1
     s.samples.push(Sample {
-        id, name: clean_name(name) ?? "Audio", channels, frames, rate, fed: 0
+        id, name: clean_name(name) ?? "Audio", channels, frames, rate, bpm: 0.0, fed: 0
         lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
     })
     .Some(id)
@@ -84,6 +86,16 @@ pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -
         build_levels(mut s.samples[k].levels)
         s.rev += 1
     }
+    true
+}
+
+/// Notes the tempo recognised in a sample. It belongs to the audio, so undo leaves it alone. False, changing nothing,
+/// for an unknown sample or a tempo no project can have.
+pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !within(bpm, MIN_BPM, MAX_BPM) { return false }
+    s.samples[k].bpm = bpm
+    if s.samples[k].complete() { s.rev += 1 }
     true
 }
 
