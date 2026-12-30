@@ -17,7 +17,7 @@ pub const MIN_BPM: f64 = 20.0
 pub const DEFAULT_BPM: f64 = 120.0
 /// Fastest tempo.
 pub const MAX_BPM: f64 = 400.0
-/// Most beats in a bar.
+/// Most notes in a bar, of those that its signature counts.
 pub const MAX_BEATS_PER_BAR: u32 = 16
 /// Most tracks in a project.
 pub const MAX_TRACKS: u64 = 256
@@ -86,6 +86,9 @@ pub struct Track {
     pub delay: f64 = 0.0
     /// Its sound as audio, while it is frozen. Its clips and devices are then kept but locked.
     pub frozen: Option<Frozen> = .None
+    /// The track whose notes it plays besides its own.
+    @std.Json(omit_empty)
+    pub layer: Option<Layer> = .None
 }
 
 /// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
@@ -166,6 +169,17 @@ pub struct Project {
     /// See `song_key.blood`.
     @std.Json(omit_empty)
     pub key: Option<SongKey> = .None
+    /// See `chords.blood`.
+    @std.Json(omit_empty)
+    pub chords: Vec<SongChord> = []
+    // See `mixes.blood`.
+    @std.Json(omit_empty)
+    priv mixes: Vec<Mix> = []
+    // The effects of the mixes, each with its settings once.
+    @std.Json(omit_empty)
+    priv mix_devices: Vec<Device> = []
+    @std.Json(omit_empty)
+    priv last_mix: Option<LastMix> = .None
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -206,6 +220,8 @@ pub struct Session {
     priv awake: Vec<u32> = []
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
+    // See `turn_down`.
+    priv quieter: f64 = 1.0
     // See `name_setting`.
     priv named: Vec<(Control, str)> = []
     // The pass whose moves are the last undo step; see `write_moves`.
@@ -265,6 +281,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.heard_take = .None
     s.awake = []
     s.held.clear()
+    s.quieter = 1.0
     s.wrote = 0
     s.notepad = ""
     s.imported = .None
@@ -424,11 +441,11 @@ priv fn new_material(mut s: Session) {
 }
 
 priv fn same_routes(a: Track, b: Track) -> bool {
-    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay { return false }
+    if a.id != b.id || a.kind != b.kind || a.group != b.group || a.sends.len() != b.sends.len() || a.delay != b.delay || a.layer != b.layer { return false }
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
-    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b))
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b)
         && same_macro_lanes(a.lanes, a.macros, b.macros, track_devices(a))
 }
 
@@ -446,11 +463,12 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
     prune_keys(mut s.p)
+    prune_layers(mut s.p)
     check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !macros_fit(s.p) || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
-        || s.p.markers.len() > MAX_MARKERS
+        || s.p.markers.len() > MAX_MARKERS || s.p.chords.len() > MAX_CHORDS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
         trim_texts(mut s)
@@ -489,7 +507,8 @@ priv fn weight(p: Project) -> u64 {
     }
     for d in p.main_effects { settings += d.params.len() }
     for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
-    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
+    for d in p.mix_devices { settings += d.params.len() }
+    p.clips.len() + p.cells.len() + p.markers.len() + p.chords.len() / 4 + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -596,7 +615,7 @@ pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
     true
 }
 
-/// Sets the beats in a bar that the song begins with, clamped to 1 to 16.
+/// Sets the quarter notes in a bar that the song begins with, clamped to 1 to 16.
 pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool { s.set_signature(0, n) }
 
 /// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`,
@@ -639,9 +658,9 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
-    let (p, lists) = with_tried(with_heard(s, with_awake(s, with_held(s.p, s.held))), s.lists, s.tried)
-    write_plan(p, s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() && s.quieter == 1.0 && (s.p.cells.is_empty() || !s.p.tracks.view_of().any({ t => t.layer.is_some() })) { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    let (p, lists) = with_tried(turned_down(s, with_heard(s, with_awake(s, with_held(s.p, s.held)))), s.lists, s.tried)
+    write_plan(with_layer_cells(p, lists), s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 
 // With `outer` the plan also says what groups, returns and the main track do before the sound that stands in for them, for while
@@ -726,7 +745,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let need = tuned + changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lined.len()) + 2 * points + motions.len() + 4 * looped + 13 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.at(0.0).to_f64(), flag(p.metronome), flag(p.loop_on),
+        if tuned > 0 { 3.0 } else { 2.0 }, p.bpm.start(), p.beats_per_bar.list[0].word(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, if whole { 1.0 + changes.len().to_f64() } else { 0.0 },
         clips.to_f64(), placed.to_f64(), (lanes.len() + lined.len()).to_f64(), points.to_f64(), cells.to_f64(),
@@ -809,13 +828,13 @@ priv fn changes_of(p: Project) -> Vec<f64> {
     let bars = p.beats_per_bar.list[1..]
     let words = [tempos.len.to_f64(), bars.len.to_f64()]
     for x in tempos { for w in [x.beat, x.bpm, flag(x.ramp)] { words.push(w) } }
-    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.beats.to_f64()] { words.push(w) } }
+    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.word()] { words.push(w) } }
     words
 }
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
-// The zones of a sampled instrument never change, so only a whole plan has them.
+// Other zones of a sampled instrument make new material, so only a whole plan has them.
 priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {
