@@ -111,3 +111,15 @@ pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], m
     }
     frames.to_u32()
 }
+
+// Below this share of certainty a wrong tempo is about as likely as a useful one.
+priv const SURE: f64 = 0.5
+
+/// The tempo of a recording in beats per minute, or 0 if there is no clear one. Loops get the tempo at which they
+/// repeat, to two decimals.
+@export("bl_tempo")
+pub fn bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64 {
+    let .Some(t) = stretch.detect_tempo(left, right, sample_rate.to_f64()) else { return 0.0 }
+    // To the two decimals the app shows. A loop is cut to whole frames, which moves its tempo by a hair: 112.0001.
+    if t.confidence < SURE { 0.0 } else { std.f64.round(t.bpm * 100.0) / 100.0 }
+}
