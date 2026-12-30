@@ -1,0 +1,41 @@
+/// Tests for the checksums, against published values.
+namespace flac_stream
+
+priv fn crc16(data: [u8]) -> u16 {
+    let crc: u16 = 0
+    for b in data { crc = crc16_add(crc, b) }
+    crc
+}
+
+// The check value of CRC-16/UMTS, the same polynomial, in the CRC RevEng catalogue.
+test "the block checksum matches the catalogue, and cancels itself" {
+    assert crc16(b"123456789") == 0xfee8
+    assert crc16(b"123456789\xfe\xe8") == 0
+}
+
+// Test suite of RFC 1321, A.5, whole and in pieces of every size.
+test "MD5 matches its specification however the data is split" {
+    let cases = [
+        ("", "d41d8cd98f00b204e9800998ecf8427e"), ("a", "0cc175b9c0f1b6a831c399e269772661")
+        ("abc", "900150983cd24fb0d6963f7d28e17f72"), ("message digest", "f96b697d7cb7938d525a2f31aaf161d0")
+        ("abcdefghijklmnopqrstuvwxyz", "c3fcd3d76192e4007dfb496cca67e13b")
+        ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "d174ab98d277d9f5a5611c2c9f419d9f")
+        (
+            "12345678901234567890123456789012345678901234567890123456789012345678901234567890",
+            "57edf4a22be3c955ac49da2e2107b67a"
+        )
+    ]
+    for c in cases {
+        let data = std.bytes.of_str(c.0)
+        for size in 1..=data.len() + 1 {
+            let m = md5_new()
+            let at: u64 = 0
+            while at < data.len() {
+                let end = std.num.min(at + size, data.len())
+                md5_add(mut m, data[at..end])
+                at = end
+            }
+            assert std.enc.hex_str(md5_digest(m)) == c.1
+        }
+    }
+}

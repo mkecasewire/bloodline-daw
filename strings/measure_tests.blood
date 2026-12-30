@@ -1,0 +1,129 @@
+/// Black-box measurements of the audio returned by Instrument.render.
+namespace strings
+
+priv fn capture_note(mut voice: Instrument, key: u32, velocity: f64, frames: u64) -> Vec<f32> {
+    assert voice.note_on(key, velocity)
+    let left = Vec.filled<f32>(frames, 0.0)
+    let right = Vec.filled<f32>(frames, 0.0)
+    let at = 0u64
+    while at < frames {
+        let end = std.num.min(frames, at + 4096)
+        assert voice.render(mut left[at..end], mut right[at..end])
+        at = end
+    }
+    left
+}
+
+// Project onto the expected frequency under a Hann window to reject upper partials.
+priv fn fundamental(xs: [f32], angle: f64) -> (f64, f64) {
+    let re = 0.0f64
+    let im = 0.0f64
+    let step = std.f64.TAU / xs.len().to_f64()
+    for i in 0..xs.len() {
+        let t = i.to_f64()
+        let v = xs[i].to_f64() * (1.0 - std.f64.cos(t * step))
+        re += v * std.f64.cos(t * angle)
+        im -= v * std.f64.sin(t * angle)
+    }
+    (re, im)
+}
+
+// Each window spans 16 cycles to the nearest sample. Measure the fractional
+// turn gained between them and account for the actual number of samples.
+priv fn pitch_error(mut voice: Instrument, key: u32, rate: f64) -> f64 {
+    let hz = 440.0 * std.f64.exp2((key.to_f64() - 69.0) / 12.0)
+    let n = std.f64.round(16.0 * rate / hz).to_u64()
+    let start = (0.025 * rate).to_u64() + n / 2
+    let xs = capture_note(mut voice, key, 0.8, start + 2 * n)
+    let angle = std.f64.TAU * hz / rate
+    let (a, b) = fundamental(xs[start..start + n], angle)
+    let (c, d) = fundamental(xs[start + n..start + 2 * n], angle)
+    // Require a real fundamental, not the phase of a distant partial's leakage.
+    let minimum = 0.0001 * n.to_f64() * n.to_f64()
+    assert a * a + b * b > minimum && c * c + d * d > minimum
+    let drift = std.f64.atan2(a * d - b * c, a * c + b * d)
+    let measured = (16.0 + drift / std.f64.TAU) * rate / n.to_f64()
+    1200.0 * std.f64.log2(measured / hz)
+}
+
+@timeout(ms: 90000)
+test "each model stays within two cents on every key from 28 through 100" {
+    for model in 0..3u32 {
+        for rate in [44100.0f64, 48000.0, 96000.0] {
+            let worst = 0.0f64
+            let at = 28u32
+            for key in 28..=100u32 {
+                let .Some(i) = move Instrument.new(rate.to_f32()) else { assert false; return }
+                assert i.set(MODEL, model.to_f64()) && i.set(RING, 4.0)
+                let error = pitch_error(mut i, key, rate).abs()
+                if error > worst {
+                    worst = error
+                    at = key
+                }
+            }
+            let _ = dbg("model $model, $rate Hz, max $worst cents at key $at")
+            assert worst < 2.0
+        }
+    }
+}
+
+// A3 makes eleven cycles in 50 ms. Interpolate in dB between the windows
+// either side of one millionth of peak power (-60 dB).
+priv fn ring_time(xs: [f32]) -> f64 {
+    let peak = 0.0f64
+    let peak_at = 0u64
+    let previous = 0.0f64
+    for i in 0..xs.len() / 2400 {
+        let (a, b) = fundamental(xs[i * 2400..(i + 1) * 2400], std.f64.TAU * 220.0 / 48000.0)
+        let power = a * a + b * b
+        if power > peak {
+            peak = power
+            peak_at = i
+        }
+        let target = peak * 1.0e-6
+        if target > 0.0 && power <= target {
+            assert power > 0.0
+            let fraction = std.f64.log2(previous / target) / std.f64.log2(previous / power)
+            return 0.05 * ((i - peak_at - 1).to_f64() + fraction)
+        }
+        previous = power
+    }
+    assert false
+    0.0
+}
+
+// First differences weight high frequencies more. Divide by energy so that
+// turning up the same waveform cannot make it pass the brightness test.
+priv fn attack_measures(xs: [f32]) -> (f64, f64) {
+    let energy = 0.0f64
+    let changes = 0.0f64
+    for i in 1..xs.len() {
+        let x = xs[i].to_f64()
+        let d = x - xs[i - 1].to_f64()
+        energy += x * x
+        changes += d * d
+    }
+    assert energy > 0.0
+    (energy, changes / energy)
+}
+
+@timeout(ms: 90000)
+test "each preset rings for its setting and a harder strike is louder and brighter" {
+    for index in 0..preset_count() {
+        let .Some(p) = preset(index) else { assert false; return }
+        let .Some(i) = move Instrument.new(48000.0) else { assert false; return }
+        let .Some(j) = move Instrument.new(48000.0) else { assert false; return }
+        for k in 0..p.values.len() {
+            assert i.set(k.to_u32(), p.values[k])
+            assert j.set(k.to_u32(), p.values[k])
+        }
+        let wanted = p.values[RING.to_u64()]
+        let held = capture_note(mut i, 57, 0.8, ((wanted * 1.2 + 0.2) * 48000.0).to_u64())
+        let measured = ring_time(held)
+        let (soft, dull) = attack_measures(capture_note(mut j, 57, 0.25, 4800))
+        let (hard, bright) = attack_measures(held[0..4800])
+        let _ = dbg("${p.name} ring $wanted s measured $measured s, power x${hard / soft}, brightness x${bright / dull}")
+        assert (measured - wanted).abs() <= wanted * 0.01
+        assert hard > soft && bright > dull
+    }
+}

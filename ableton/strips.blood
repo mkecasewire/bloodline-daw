@@ -1,0 +1,145 @@
+/// The mixer of a Live set: groups, returns, sends, and the devices on every track.
+namespace ableton
+
+priv const MAX_DEVICES: u64 = 10000
+priv const MAX_PARAMS: u64 = 256
+priv const MAX_RACKS: u64 = 16
+
+/// A track, group, return or main track in the mixer. Unlike a `Track`'s own values, `gain` and `mute` here leave out
+/// those of the groups around it. `group` is an index into the set's `groups`. `sends` has a level for each of the set's
+/// `returns`, 0 for nothing. `volume` and `position` are the automation of `gain` and `pan`, in beats of the song.
+pub struct Strip {
+    pub name: str = ""
+    pub colour: u32 = 0
+    pub group: Option<u64> = .None
+    pub gain: f64 = 1.0
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    pub sends: Vec<f64> = []
+    pub devices: Vec<Device> = []
+    pub zones: Vec<Zone> = []
+    pub volume: Vec<Point> = []
+    pub position: Vec<Point> = []
+}
+
+/// A device in the order of its chain. `kind` is Live's name for it in the file, such as `Eq8`; `name` is the user's name
+/// for it if there is one. `params` is filled for Live's EQ Eight, Compressor, Delay and Reverb. `chains` are those of a rack.
+pub struct Device {
+    pub kind: str
+    pub name: str
+    pub on: bool
+    pub params: Vec<Param>
+    pub chains: Vec<Chain>
+}
+
+/// A setting by its name in the file, such as `Bands.0.ParameterA.Freq`, in Live's units; a switch is 1 or 0.
+@derive(Eq)
+pub struct Param { pub name: str, pub value: f64 }
+
+/// One chain of a rack.
+pub struct Chain { pub name: str, pub gain: f64, pub pan: f64, pub mute: bool, pub devices: Vec<Device> }
+
+pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
+    let mixer = r.doc.find(node, "DeviceChain/Mixer")
+    let sends: Vec<f64> = []
+    for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
+        if sends.len() == MAX_TRACKS { break }
+        let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
+        sends.push(if level > SEND_OFF { level } else { 0.0 })
+    }
+    let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    let zones: Vec<Zone> = []
+    r.zones(list, EVERY_KEY, mut zones)
+    Strip {
+        name: r.track_name(node), colour: r.colour(node), group, sends, zones
+        gain: std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
+        pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
+        mute: r.doc.text(mixer, "Speaker/Manual") == "false", solo: r.doc.on(mixer, "SoloSink")
+        devices: r.device_list(list, 0)
+        volume: r.moves(node, "Volume", 0.0, 2.0), position: r.moves(node, "Pan", -1.0, 1.0)
+    }
+}
+
+pub fn Reader.returns(mut r: Reader, live: u32) {
+    for node in r.doc.all(r.doc.child(live, "Tracks"), "ReturnTrack") {
+        if r.set.returns.len() == MAX_TRACKS {
+            r.set.cut_short = true
+            return
+        }
+        r.set.returns.push(r.strip(node, .None))
+    }
+}
+
+// The devices under a `Devices` element, inside `depth` racks.
+pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
+    let made: Vec<Device> = []
+    if list == 0 { return made }
+    let d = r.doc.first(list)
+    while d != 0 {
+        if r.devices_read == MAX_DEVICES || depth == MAX_RACKS {
+            r.set.cut_short = true
+            return made
+        }
+        r.devices_read += 1
+        let kind = r.doc.name(d)
+        let params: Vec<Param> = []
+        if kind == "Eq8" || kind == "Compressor2" || kind == "Delay" || kind == "Reverb" { r.params(d, "", mut params) }
+        let chains: Vec<Chain> = []
+        for b in r.branches(d) {
+            let (gain, pan, mute) = r.branch_mixer(b)
+            chains.push(Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1) })
+        }
+        let name = r.doc.text(d, "UserName")
+        if name.is_empty() { name = r.device_name(d) }
+        made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains })
+        d = r.doc.next(d)
+    }
+    made
+}
+
+// Every element under `node` with a `Manual` value is a setting; those of an equaliser's bands lie deeper.
+pub fn Reader.params(r: Reader, node: u32, before: str, mut found: Vec<Param>) {
+    let c = r.doc.first(node)
+    while c != 0 && found.len() < MAX_PARAMS {
+        let name = "$before${r.doc.name(c)}"
+        if r.doc.child(c, "Manual") != 0 {
+            if name != "On" && setting(r.doc.text(c, "Manual")) is .Some(value) { found.push(Param { name, value }) }
+        } else if std.text.split(name, ".").len() < 8 {
+            r.params(c, "$name.", mut found)
+        }
+        c = r.doc.next(c)
+    }
+}
+
+// The chains of a rack; none for another device.
+pub fn Reader.branches(r: Reader, device: u32) -> Vec<u32> {
+    let made: Vec<u32> = []
+    let list = r.doc.child(device, "Branches")
+    let b = if list == 0 { 0 } else { r.doc.first(list) }
+    while b != 0 {
+        made.push(b)
+        b = r.doc.next(b)
+    }
+    made
+}
+
+// The `Devices` of a chain. The element around them is named after what goes in and out, as in `MidiToAudioDeviceChain`.
+pub fn Reader.branch_devices(r: Reader, branch: u32) -> u32 {
+    let chain = r.doc.child(branch, "DeviceChain")
+    let c = if chain == 0 { 0 } else { r.doc.first(chain) }
+    while c != 0 {
+        let list = r.doc.child(c, "Devices")
+        if list != 0 { return list }
+        c = r.doc.next(c)
+    }
+    0
+}
+
+// Level, position and mute of a chain.
+pub fn Reader.branch_mixer(r: Reader, branch: u32) -> (f64, f64, bool) {
+    let mixer = r.doc.child(branch, "MixerDevice")
+    let gain = std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
+    let pan = std.f64.clamp(r.doc.num(mixer, "Panorama/Manual") ?? 0.0, -1.0, 1.0)
+    (gain, pan, r.doc.text(mixer, "Speaker/Manual") == "false")
+}
