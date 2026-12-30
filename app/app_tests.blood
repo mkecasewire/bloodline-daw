@@ -1756,6 +1756,8 @@ test "what a take does not allow is refused with the reason" {
     r.refuses(.NewProject, "open another project")
     r.refuses(.OpenLiveSet, "open another project")
     r.refuses(.Export, "export")
+    assert !r.m.import_midi("song", file_of(midi.Song { tracks: [part("One", 0, run(4))] }), -1.0, -1.0)
+    assert r.m.notice == "Stop recording before you import MIDI." && clips(r) == START
     r.refuses(.DeleteTrack { id }, "delete this track")
     r.refuses(.ChooseChannel { channel: 2 }, "change the input or the count-in")
     r.drag(0, (at(6.0), RULER_Y + 5.0), (at(9.0), RULER_Y + 5.0))
