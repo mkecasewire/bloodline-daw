@@ -86,6 +86,7 @@ The sounds are calculated, not recorded.
   for the reed, and narrow to wide for the brass. **Breath noise** adds the hiss of the air.
 - Under **Vibrato**, **Amount** begins after **Delay**, so short notes stay plain.
 - **Width** spreads the players of a section from side to side.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Make a synth wide or let it move
 
@@ -129,6 +130,31 @@ There are four ways to move the vowel:
   steps begin again with every note. Try **Marching vowels** and **Talking machine**.
 
 **Vowel slide** sets how slowly the mouth moves. Many singers on many notes take more work, as with **Unison** in a synth.
+
+## Write a sliding bass line
+
+The **Bass line** listens to how its notes are written:
+
+- A note that begins before the one before it has ended **slides** there. **Slide** sets how long that takes. A note on its own
+  starts the filter envelope again.
+- A note with a velocity over **Accent over** is an **accent**: louder, sharper and wilder. **Accent** sets how much.
+- **Cutoff**, **Resonance**, **Filter envelope** and **Decay** shape the sound. Turn them while the song plays. With **Resonance** at 1 the filter
+  nearly whistles. **Drive** makes it rougher.
+
+So you can play it on a keyboard or write in the note editor. For the classic way, use the steps:
+
+1. Select a note clip of up to 16 steps, which is one bar in 4/4, on the track of the Bass line. Without one, move the start
+   marker to an empty place.
+2. Open **Instrument** and press **Steps**, then **Another pattern**. It throws notes in the
+   [key of the song](notes.md), or in C minor if the song has none. Without a clip it makes one.
+3. Click a **Note** or an **Octave** to choose another one. **A** makes an accent, **S** slides into the next step and **R** is a rest.
+   A slide into a rest, or into the same note, holds the note.
+
+Each click is one step of **Undo**. The steps are the notes of the clip, so you can go on in the note editor and come back. A clip that is
+longer, or has notes beside the steps or at the same time, does not fit: the panel says so and leaves it as it is. The last step cannot slide,
+because the clip ends there.
+
+Try the sounds **Wet rubber**, **Nearly whistling** and **Angry wasp**.
 
 ## Play a recording
 
@@ -182,6 +208,33 @@ Normally harder hits choose higher layers. Turn on **Round robin** to cycle
 through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
+
+## Make electronic drums
+
+**Drum synth** has 16 pads on the same keys as the drum machine, so notes, MIDI files and drum steps fit both. It needs no
+recordings: each pad calculates its drum. Pick one of the sixteen kits, then choose a pad and change it. **Model** says what makes
+the sound. All models have the same settings:
+
+- **Pitch** moves the drum up or down by semitones. **Fall** starts the hit higher and lets it drop, which turns a low tone into a kick.
+- **Decay** is the time until the hit has died away. **Tone** goes from dark to bright.
+- **Noise** adds noise, such as the wires of a snare. **Snap** makes the front harder, and **Drive** makes the drum fuller and rougher.
+- **Character** is something else in each model:
+
+| Model | Character |
+| --- | --- |
+| Deep kick, Hard kick | more of a tone above the kick |
+| Snare | distance between the two tones of the drum |
+| Tight snare | how much the wires rattle |
+| Clap | time between the hands |
+| Metal, for hats and cymbals | how far the tones lie apart |
+| Tom | more of the second tone of the skin |
+| Block, Cowbell | distance between the two tones |
+| Shaker | from a hard front to a soft swell |
+| Two operators | pitch of the tone that bends the other one; **Tone** sets how much |
+
+Harder hits are louder and brighter, and no two hits are exactly the same. A new hit on a pad ends the one before. **Choke group**
+works as in the drum machine. Pitch, level and pan move while a drum sounds; you hear the other settings from the next hit on.
+The pitch and modulation wheels bend the drums. Pressure and the tuning of the song leave them alone.
 
 ## Give a drum its own track
 

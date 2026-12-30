@@ -267,7 +267,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 
 - A track, group, return and the main track (track 0 in calls) each have a chain of `effects`. Only an ordinary track has
   an `instrument`. A new device has the default settings of `catalog/`, and `set_device_param` keeps them in range.
-- `split_drums(track, only, names)` gives the pads of a drum machine tracks of their own, as one undo step. The track keeps its id and
+- `split_drums(track, only, names)` gives the pads of a drum machine or drum synth tracks of their own, as one undo step. The track keeps its id and
   becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
   the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
@@ -316,12 +316,15 @@ without new project fields or a new plan version.
 | 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
 | 30 | Step effect | Steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo gap, repeats, then 32 levels, 32 moves and 32 ties |
 | 37 | Freeze and blur | Freeze, fade, blur, smear, tones to keep, strongest tones, gate, shift, stretch, window, mix |
+| 43 | Vowels | Vowel, voice, movement, from, to, time, sharpness, head size, drive, mix, path, loud at, attack, release, output |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
 | 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
 | 113 | Voices | Vowel, deep to high, singers, natural to robotic, breath, brightness, vibrato, attack, release, level, detune, timing, timbre, width, vibrato rate and delay, drift, start, one voice, glide, decay, sustain, velocity, velocity and wheel to vowel, vowel slide, steps, number of steps, eight vowels |
 | 115 | Winds and brass | Model, breath, tension, bore, brightness, breath noise, vibrato, vibrato delay, voices, level, attack, release, slur, velocity, wheel, vibrato speed, width |
+| 112 | Bass line | Square wave, tune, cutoff, resonance, filter envelope, decay, accent, accent over, slide, drive, level, pressure |
+| 114 | Drum synth | Sixteen pads of twelve settings each: model, pitch, fall, decay, tone, noise, snap, drive, character, level, pan, choke group |
 
 Room uses the shared controls in `catalog/room.blood`. Responses 0 to 2 are generated.
 Response 3 uses the single sample slot. With no usable recording the signal passes through.
@@ -359,7 +362,13 @@ The catalogue supplies defaults, ranges and four factory presets for each keyboa
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
 and supplies ten factory presets across plucked strings, struck bars and electric piano. Granular (109)
 takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
-factory presets. The engine prepares device memory
+factory presets. The Bass line (112) has one voice: a note that begins while another is held slides there and keeps the envelope,
+and a velocity over its setting is an accent. `app/bass_line.blood` shows the selected note clip as up to 16 steps. They are read from
+its notes each time and written back as notes, so nothing more is saved; a clip that steps cannot say in full is refused and stays.
+The drum synth (114) shares the keys, choke groups and rules for hits with the drum machine: `catalog.is_drums` is true for both.
+Each pad has one voice, worked out by one recipe per model (`synth/drum_synth.blood`), and its presets are kits. What differs between
+two equal hits comes from how often that pad was hit, so exports, frozen tracks and split drums repeat it.
+ The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
 A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
@@ -762,7 +771,7 @@ tracks resets them all.
 `bl_wheels` rejects non-finite and out-of-range input without changing any control. Live attacks share a
 pitch offset per instrument. A move takes 10 ms on the eight-frame control clock. Bend covers two semitones
 either way. Modulation adds a 5 Hz sine vibrato up to half a semitone deep. Existing phases, envelopes and
-sample positions continue. What pressure does is a setting of the synth, the FM synth and the wavetable synth
+sample positions continue. What pressure does is a setting of the synth, the FM synth, the wavetable synth and the Bass line
 (`catalog.pressure_setting`): vibrato half as deep as that of the wheel, a filter up to two octaves further open (the brightness of the FM synth), a level up to
 6 dB higher, or nothing. The winds take it as more breath.
 The other instruments take it as vibrato, and drums ignore it. Without pressure every sample is as it was. Written attacks follow a second pair of
@@ -2325,13 +2334,17 @@ plugins do not keep wheels among their settings.
 
 A finished track plays from its sound, so its plugins get nothing while the song plays. While one of them shows its window, the
 track goes through them again just ahead of the playhead (`watch`), only for the meters in that window: what comes out is
-dropped. Other tracks may be processed meanwhile, and work on the track itself goes first. At the same pace the page moves the
+dropped. Other tracks may be processed meanwhile. If something changes on the track, what comes out is kept instead, and the track
+is processed whole only once the song stops or the window is closed (`hold` and `catchUp`). At the same pace the page moves the
 knobs in open windows to where the lanes have them at the playhead (`showLanes`).
 
 What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and the song plays, the app keeps the course at
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
 place of the lane, and nothing is kept in the settings of the plugin. The release writes the lane before it returns, so the new lane
 follows without a gap. A plugin that never says when a hand comes and goes has let go after half a second without a move.
+
+A plugin that has not opened after half a minute may be asking the user something. The others go on without it, and its track is processed
+again once it is open. When another song takes the place of this one, `leave` closes all plugins, also those that are still opening.
 
 A plugin with a second input can listen to a track. `Session.plugin_key_input` gives the plan of that track, before or after its
 effects, with the results of the plugins in it, and with its and our track delay. An engine of its own plays it (`stage.side`), started earlier

@@ -31,6 +31,7 @@ the file changes or the user asks.
 Windows gives a window time to draw and to run its timers only once no other message is left. A plugin may report new values with
 every piece of audio, so these are collected and shown 30 times a second. A plugin is switched off and on again only for changes that
 need it, such as another delay, not each time that one of its values or names has changed.
+What the sound part of a plugin tells its window directly is passed on at once, on the thread it comes from.
 
 It runs on Windows. Everything that belongs to one system is behind `companion/src/platform.h`, with a folder for each system beside it.
 That for macOS does all that the one for Windows does. That for Linux is still an empty shell.
@@ -132,11 +133,13 @@ answer is JSON with the same number as `re`, and `error` in words if it failed. 
 20 sample <id> <path>         {"re":20,"size":1638860}       like look, for a path from the folder on
 21 piece <offset> <id> <path> a binary frame of kind 4       like read
 22 listen 1 1                 {"re":22}                      switches the second input on (1) or off (0), and forgets tails
+23 cancel 6                  {"re":23}                      gives up a plugin that has not opened yet, by the number of the request for it
 
 {"event":"edit","plugin":1,"count":17,"setting":5,"value":0.7}    the user turned something; count grows by one each time. Without setting and value if it is not one knob
 {"event":"touch","plugin":1,"setting":5,"value":0.5}         a hand took hold of a knob, which stands there
 {"event":"release","plugin":1,"setting":5,"value":0.7}       it let go. Some plugins send neither of the two
 {"event":"changed","plugin":1,"latency":128}                 the plugin's delay changed
+{"event":"space","plugin":1,"shift":true}                    the user pressed the space bar there, but not to write; shift only if that was held
 {"event":"hidden","plugin":1}                                the user closed its window
 {"event":"gone","plugin":1}                                  its process ended without being asked to
 {"event":"sets","search":15,"files":[{"path","size","time"}],"done":false}    sets that were found, with the time of the last change in ms;

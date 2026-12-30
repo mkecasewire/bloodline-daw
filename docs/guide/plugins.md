@@ -51,7 +51,8 @@ Plugins must lie in `/Library/Audio/Plug-Ins/VST3`, where installers put them, o
    to change pages. Click an effect to add it or **Cancel** to leave the list.
 3. Adjust the sound in the plugin’s own window. To get back to it, select the
    effect in the chain and click **Open its window**. The project remembers
-   the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
+   the settings. On Windows, **Space** also plays and pauses the song from there, unless you are typing in
+   the plugin. Use **On** to bypass it or **Remove** to take it out of the chain.
 
 ## Let a plugin listen to another track (sidechain)
 
