@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Key, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }

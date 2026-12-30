@@ -297,7 +297,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             } else { m.notice = "The project is full." }
         }
         .Ungroup { id } => { let _ = m.song.ungroup(id) }
-        .Route { id, group } => { let _ = m.song.set_track_group(id, group) }
+        .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
         .DeleteGroup { id } => if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
         .ClearOver { id } => m.overs.retain { x => x != id }

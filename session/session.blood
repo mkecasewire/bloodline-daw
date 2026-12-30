@@ -306,9 +306,10 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_lanes(mut s.p)
+    prune_keys(mut s.p)
     if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT
-        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) {
+        || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p) {
         s.p = before
         sweep(mut s)
         return false
@@ -523,7 +524,7 @@ priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, materia
         put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
     for i in 0..tracks + 1 {
-        for d in chains[i] { put_device(mut out, mut at, d, i, flag(catalog.is_instrument(d.kind))) }
+        for d in chains[i] { put_device(mut out, mut at, d, i, role_of(p, d)) }
     }
     for d in devices { put(mut out, mut at, d.params) }
     for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }

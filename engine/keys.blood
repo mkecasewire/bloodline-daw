@@ -20,7 +20,8 @@ struct Key {
 /// Collects the keys of a new mix. A strip that is one is never switched off by a mute.
 priv fn prepare_keys(mut m: Mix) {
     for d in m.plan.devices {
-        let .Some(from) = d.key else { m.key_of.push(NO_UNIT); continue }
+        let from = d.key
+        if from == NO_UNIT { m.key_of.push(NO_UNIT); continue }
         m.key_of.push(m.keys.len())
         m.keys.push(Key { device: d.id, track: m.plan.tracks[from].id, from, after: d.key_after })
         m.strips[from].is_key = true

@@ -28,6 +28,7 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
         let t = s.p.tracks[i].clone()
         t.id = new[k]
         if old.find_index({ x => x == t.group }) is .Some(g) { t.group = new[g] }
+        for d in mut t.effects { if old.find_index({ x => x == d.key }) is .Some(g) { d.key = new[g] } }
         renew_parts(mut s.p, mut t)
         copies.push(move t)
     }

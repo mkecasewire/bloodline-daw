@@ -44,7 +44,6 @@ priv struct Compressor {
     listen: Glide
 }
 
-@derive(Copy)
 priv struct Cut {
     /// The frequency that switches it off.
     off: f64

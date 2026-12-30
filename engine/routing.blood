@@ -42,7 +42,7 @@ priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> 
     for i in 0..n { if tracks[n - 1 - i].kind != 2 { usual.push(n - 1 - i) } }
     for i in 0..n { if tracks[i].kind == 2 { usual.push(i) } }
     // The main track comes after everything, so its keys change nothing.
-    let keys = [d for d in devices if d.key.is_some() && d.owner < n]
+    let keys = [d for d in devices if d.key != NO_UNIT && d.owner < n]
     if keys.is_empty() { return .Some(move usual) }
     // How many each track still waits for.
     let waits = Vec.filled(n, 0u64)
@@ -59,7 +59,7 @@ priv fn run_order(tracks: [TrackSpec], sends: [Send], devices: [DeviceSpec]) -> 
             order.push(i)
             if tracks[i].out < n { waits[tracks[i].out] -= 1 }
             for s in sends { if s.from == i { waits[s.to] -= 1 } }
-            for d in keys { if d.key == .Some(i) { waits[d.owner] -= 1 } }
+            for d in keys { if d.key == i { waits[d.owner] -= 1 } }
         }
         if order.len() == before { return .None }
     }

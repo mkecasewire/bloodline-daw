@@ -81,15 +81,15 @@ priv struct DeviceSpec {
     id: u64
     owner: u64
     instrument: bool
+    /// Whether it follows its key after the effects there.
+    key_after: bool
     kind: u32
     first: u64
     count: u64
     first_slot: u64
     slots: u64
-    /// The track whose sound a compressor follows instead of its own.
-    key: Option<u64> = .None
-    /// Whether it follows that track after its effects.
-    key_after: bool = false
+    /// The track whose sound a compressor follows, or `NO_UNIT` for its own.
+    key: u64
 }
 
 /// One clip in frames. `offset` counts from the start of the sample.
@@ -238,7 +238,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let .Some(owner) = whole(d[1], track_count) else { return .Err(PLAN_DEVICE) }
         let .Some(role) = whole(d[2], 1 + 2 * track_count) else { return .Err(PLAN_DEVICE) }
         let instrument = role == 1
-        let key: Option<u64> = if role > 1 { .Some((role - 2) / 2) } else { .None }
+        let key = if role > 1 { (role - 2) / 2 } else { NO_UNIT }
         let .Some(code) = whole(d[3], 4_294_967_295) else { return .Err(PLAN_DEVICE) }
         let kind = code.to_u32()
         if kind == catalog.GLITCH && !in_range(words[1], 20.0, 400.0) { return .Err(PLAN_DEVICE) }
@@ -252,7 +252,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         } else {
             in_chain += 1
             if in_chain > MAX_CHAIN || !catalog.is_effect(kind) { return .Err(PLAN_DEVICE) }
-            if key.is_some() && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
+            if key != NO_UNIT && !catalog.takes_key(kind) { return .Err(PLAN_DEVICE) }
         }
         let count = catalog.param_count(kind).to_u64()
         let slots = catalog.sample_count(kind).to_u64()

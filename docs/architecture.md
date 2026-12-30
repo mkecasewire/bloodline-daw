@@ -111,10 +111,12 @@ Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group,
 Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
-A device is an effect (`role` 0) or an instrument (1). `owner` is a track index, or `track_count` for the main track.
+A device is an effect (`role` 0) or an instrument (1). An effect that follows the sound of track row `k` has role `2 + 2k`
+to take it before the effects of that track and `3 + 2k` after them. Only kinds with `catalog.takes_key` may. `owner` is a track index, or `track_count` for the main track.
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. Device ids are unique across tracks, sends and devices.
+Groups, sends and keys together may not go round in a circle (code 8).
 
 ## Groups, returns, sends and takes in `session`
 
@@ -124,7 +126,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 7, and versions 1 to 6 still open. The number must rise with every new stored field, because
+- Saved files have version 8, and versions 1 to 7 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -136,6 +138,10 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.
 - One unknown or damaged device refuses the whole file, so that nothing is lost by saving it again.
 
+- `set_device_key` lets a compressor follow another track (`Device.key`), before or after the effects there. An edit that
+  would send sound round in a circle through groups, sends and keys is refused, and so is such a file. `key_choices` lists
+  the tracks that fit. An effect whose key track is deleted follows its own sound again.
+
 The saved kind numbers and parameter order are permanent. These devices use the existing device records
 and need no sample slots, new project fields or plan version.
 
@@ -143,6 +149,7 @@ and need no sample slots, new project fields or plan version.
 |---|---|---|
 | 15 | Glitch | Mode, division, stop, tape time, gate pattern, swing, sweep period, start and end cutoff, mix |
 | 16 | Dynamic EQ | Six bands of nine settings each. On, shape, frequency, gain limit, Q, threshold, ratio, attack, release |
+| 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 
@@ -235,12 +242,17 @@ and in the result, from 0 and rising. It returns the frames needed, 0 if it refu
 hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
-last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
+last to first, then returns, then the main track; a track with a key waits for the track it follows. The metronome comes after the main fader, so the main volume does not
 change it.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
+
+A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
+Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
+sound back. A device before a plugin on the same track follows its own sound, because the page renders that track alone.
+The ducker takes the beat of the sound that reaches it, also when that is late.
 
 ### Launching cells
 

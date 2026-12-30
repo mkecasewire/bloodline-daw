@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 7
+priv const VERSION: u64 = 8
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 67108864
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -67,6 +67,7 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     let f = std.json.decode_bytes<Opened>(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
     }
+    if version < 8 { add_key_settings(mut f.project) }
     let samples = load_samples(f.samples)?
     let lists = load_lists(read_notes(json) catch {
         std.json.Bad { at, .. } => fail LoadError { reason: "damaged project file (byte $at)" }
@@ -95,6 +96,17 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     s.lists = lists
     s.next_sample = next
     replace_project(mut s, move project)
+}
+
+// Compressors had seven settings before they could follow a key.
+priv fn add_key_settings(mut p: Project) {
+    for t in mut p.tracks { for d in mut t.effects { extend_compressor(mut d) } }
+    for d in mut p.main_effects { extend_compressor(mut d) }
+}
+
+priv fn extend_compressor(mut d: Device) {
+    if d.kind != catalog.COMPRESSOR || d.params.len() != 7 { return }
+    for x in catalog.params(d.kind)[7..] { d.params.push(x.default) }
 }
 
 priv fn read_version(json: [u8]) -> u64 fails { std.json.Bad } {
@@ -192,6 +204,8 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         check_effects(t.effects, samples, t.kind == TRACK)?
     }
     check_effects(p.main_effects, samples, false)?
+    for d in all_devices(p) { check(d.key == 0 || track_index(p, d.key).is_some(), "an effect follows a missing track")? }
+    check(keys_fit(p), "a track follows itself")?
     check(plugin_text(p) <= MAX_PLUGIN_TEXT, "the plugins have too many settings")?
     for c in p.clips {
         let .Some(kind) = kind_of(p, c.track) else { fail LoadError { reason: "a clip is on a missing track" } }
