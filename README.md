@@ -18,6 +18,8 @@ node tools/build.mjs
 node tools/serve.mjs   # then open http://localhost:4173
 ```
 
+Tests: `blood test engine/`, and after a build `node --test web/ tools/`.
+
 ## License
 
 MIT

@@ -1,0 +1,116 @@
+// Calling Blood's WebAssembly modules: memory, slices and the plan layout. Runs on every thread and in Node.
+
+/** Frames per chunk when audio is copied to a module. */
+export const CHUNK = 16384
+
+const TRACK_WORDS = 6
+const CLIP_WORDS = 9
+const HEADER_WORDS = 12
+
+export function alloc(x, bytes) {
+  const ptr = x.blood_alloc(bytes, 16) >>> 0
+  if (!ptr) throw Error('Out of memory')
+  return ptr
+}
+
+/** Copies the arrays into wasm memory, calls `use(ptr, length, ptr, length, ...)` and frees them. */
+export function lend(x, arrays, use) {
+  const lent = []
+  try {
+    for (const data of arrays) {
+      if (data.length) lent.push([alloc(x, data.byteLength), data])
+      else lent.push([0, data])
+    }
+    // Views only after every allocation: growing the memory detaches earlier ones.
+    for (const [ptr, data] of lent) if (ptr) new data.constructor(x.memory.buffer, ptr, data.length).set(data)
+    return use(...lent.flatMap(([ptr, data]) => [ptr, data.length]))
+  } finally {
+    for (const [ptr, data] of lent) if (ptr) x.blood_free(ptr, data.byteLength)
+  }
+}
+
+/** Reads from an export that returns the length it needs and writes only if the slice is long enough. */
+export function pull(x, Type, read) {
+  const need = read(0, 0) >>> 0
+  if (!need) return new Type(0)
+  const bytes = need * Type.BYTES_PER_ELEMENT
+  const ptr = alloc(x, bytes)
+  try {
+    if (read(ptr, need) >>> 0 !== need) throw Error('The length changed while reading')
+    return new Type(x.memory.buffer, ptr, need).slice()
+  } finally {
+    x.blood_free(ptr, bytes)
+  }
+}
+
+/** Instantiates a module that has no imports and returns its exports. */
+export function instantiate(module) {
+  const x = new WebAssembly.Instance(module, {}).exports
+  x.__wasm_call_ctors()
+  return x
+}
+
+/** Takes every pending request of the app, as `[effect, argument]` pairs. */
+export function drainEffects(x, handle) {
+  const effects = []
+  for (let effect; (effect = x.app_effect(handle)); ) effects.push([effect, x.app_effect_arg(handle)])
+  return effects
+}
+
+/** Splits audio into `{ at, parts }`, one view per channel in each part. */
+export function* chunks(channels) {
+  for (let at = 0; at < channels[0].length; at += CHUNK) {
+    yield { at, parts: channels.map((data) => data.subarray(at, at + CHUNK)) }
+  }
+}
+
+function clipsAt(plan) {
+  return HEADER_WORDS + plan[8] * TRACK_WORDS
+}
+
+/** The ids of the samples a plan uses, each once. */
+export function planSamples(plan) {
+  const ids = new Set()
+  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) ids.add(plan[i + 1])
+  return [...ids]
+}
+
+/** Seconds from 0 to the end of the last clip. */
+export function planSeconds(plan) {
+  let end = 0
+  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
+  return end
+}
+
+/** The same arrangement without metronome and loop, for an export. */
+export function mixPlan(plan) {
+  const words = plan.slice()
+  words[3] = 0
+  words[4] = 0
+  return words
+}
+
+/** Lets the page handle input and draw. Unlike a timer, this is not slowed down in a background tab. */
+export function breathe() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      resolve()
+    }
+    port2.postMessage(0)
+  })
+}
+
+/** Synthesises one of the demo song's loops, as two channels. Takes up to a second. */
+export function demoLoop(x, index, bpm, rate) {
+  const frames = x.bl_demo_sample(index, bpm, rate, 0, 0, 0, 0) >>> 0
+  if (!frames) throw Error(`There is no demo loop ${index} at ${bpm} bpm and ${rate} Hz`)
+  const ptrs = [alloc(x, frames * 4), alloc(x, frames * 4)]
+  x.bl_demo_sample(index, bpm, rate, ptrs[0], frames, ptrs[1], frames)
+  return ptrs.map((ptr) => {
+    const data = new Float32Array(x.memory.buffer, ptr, frames).slice()
+    x.blood_free(ptr, frames * 4)
+    return data
+  })
+}

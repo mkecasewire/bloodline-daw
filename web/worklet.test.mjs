@@ -1,0 +1,124 @@
+// The audio-thread processor under a minimal AudioWorkletGlobalScope, with the real engine.wasm.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { beforeEach, test } from 'node:test'
+
+const RATE = 48000
+const BLOCK = 128
+const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
+
+let posted
+let Player
+globalThis.sampleRate = RATE
+globalThis.AudioWorkletProcessor = class {
+  port = { postMessage: (message) => posted.push(message) }
+}
+globalThis.registerProcessor = (name, type) => {
+  assert.equal(name, 'bloodline-engine')
+  Player = type
+}
+await import('./worklet.js')
+
+beforeEach(() => {
+  posted = []
+})
+
+const PLAN = Float64Array.from([1, 120, 4, 0, 0, 0, 0, 1, 1, 1, 0, 0, ...[1, 1, 0, 1, 0, 0], ...[0, 5, 0, 0, 1, 1, 0, 0, 0]])
+
+function player(bytes = wasm) {
+  const made = new Player({ processorOptions: { wasm: bytes } })
+  return {
+    made,
+    send: (message) => made.port.onmessage({ data: message }),
+    render(blocks) {
+      let last
+      for (let i = 0; i < blocks; i++) {
+        last = [new Float32Array(BLOCK).fill(9), new Float32Array(BLOCK).fill(9)]
+        made.process([], [last])
+      }
+      return last
+    },
+  }
+}
+
+/** A player holding one second of 0.5 as sample 5, sent after the plan that uses it. */
+function loaded() {
+  const p = player()
+  p.send({ type: 'plan', words: PLAN })
+  p.send({ type: 'begin', id: 5, channels: 1, frames: RATE })
+  for (let at = 0; at < RATE; at += 16000) {
+    p.send({ type: 'write', id: 5, at, parts: [new Float32Array(16000).fill(0.5)] })
+  }
+  assert.deepEqual(posted, Array(4).fill({ type: 'answer', ok: true }))
+  posted = []
+  return p
+}
+
+test('plays samples and reports about 30 times a second', () => {
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  assert.deepEqual(
+    posted.map(({ seq, position, playing }) => ({ seq, position, playing })),
+    [{ seq: 1, position: 0, playing: true }],
+  )
+  const [left, right] = p.render(RATE / BLOCK / 2)
+  assert.deepEqual([left[0], right[127]], [0.5, 0.5])
+  assert.ok(posted.length >= 14 && posted.length <= 17, `${posted.length} reports in half a second`)
+  const { position, peaks } = posted.at(-1)
+  assert.ok(position > 0.45 && position <= 0.5)
+  assert.deepEqual([...peaks], [0.5, 0.5, 0.5, 0.5])
+})
+
+test('stop reports at once, then falls silent and stops reporting', () => {
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(10)
+  posted = []
+  p.send({ type: 'stop', seq: 2 })
+  assert.deepEqual([posted[0].seq, posted[0].playing], [2, false])
+  assert.equal(p.render(100)[0][0], 0)
+  assert.deepEqual([...posted.at(-1).peaks], [0, 0, 0, 0])
+  posted = []
+  p.render(400)
+  assert.deepEqual(posted, [])
+})
+
+test('seek reports the new position while stopped', () => {
+  const p = loaded()
+  p.send({ type: 'seek', at: 0.25, seq: 3 })
+  assert.deepEqual([posted[0].seq, posted[0].position, posted[0].playing], [3, 0.25, false])
+})
+
+test('bad messages are answered, not fatal', () => {
+  const p = loaded()
+  p.send({ type: 'plan', words: Float64Array.of(1, 2) })
+  p.send({ type: 'begin', id: 6, channels: 3, frames: 10 })
+  p.send({ type: 'write', id: 99, at: 0, parts: [new Float32Array(4)] })
+  p.send({ type: 'drop', id: 99 })
+  assert.deepEqual(posted, [
+    { type: 'refused', code: 2 },
+    { type: 'answer', ok: false },
+    { type: 'answer', ok: false },
+  ])
+  posted = []
+  p.send({ type: 'play', at: 0, seq: 1 })
+  assert.equal(p.render(4)[0][0], 0.5)
+})
+
+test('a trap gives silence and one error', () => {
+  const p = loaded()
+  p.send({ type: 'play', at: 0, seq: 1 })
+  p.render(2)
+  posted = []
+  p.made.engine.x = { bl_render: () => { throw new WebAssembly.RuntimeError('unreachable') } }
+  assert.deepEqual([...p.render(1)[0]], Array(BLOCK).fill(0))
+  p.render(3)
+  p.send({ type: 'stop', seq: 2 })
+  assert.deepEqual(posted, [{ type: 'failed', message: 'unreachable' }])
+})
+
+test('an unusable module is reported', () => {
+  const p = player(new Uint8Array([1, 2, 3]))
+  p.send({ type: 'play', at: 0, seq: 1 })
+  assert.deepEqual(posted.map(({ type }) => type), ['failed'])
+})
