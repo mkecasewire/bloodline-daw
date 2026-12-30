@@ -1,0 +1,80 @@
+/// Levels of the factory sounds of the Synth, all measured in the same way.
+namespace synth
+
+/// The first of the sounds in `catalog/synth_sounds.blood`.
+priv const LATER_SOUNDS: u32 = 18
+
+priv fn dressed(sound: catalog.Preset) -> Instrument {
+    let i = make(SYNTH, 48_000.0)
+    for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+    i
+}
+
+/// Four keys, or three low ones for a bass.
+priv fn hand(index: u32) -> Vec<u32> { if catalog.synth_group(index) == "Bass" { [36, 40, 43] } else { [57, 60, 64, 69] } }
+
+priv fn woven(left: [f32], right: [f32]) -> Vec<f32> {
+    let both: Vec<f32> = Vec.with_capacity(left.len() * 2)
+    for k in 0..left.len() { both.push(left[k]); both.push(right[k]) }
+    both
+}
+
+/// Loudness of two seconds of these keys.
+priv fn loudness(index: u32) -> f64 {
+    let .Some(sound) = catalog.preset(SYNTH, index) else { assert false; return 0.0 }
+    let i = dressed(sound)
+    for key in hand(index) { assert i.note_on(key, 0.8) }
+    let (left, right) = play_stereo(mut i, [], 96_000)
+    audio.measure_lufs(woven(left, right), 48_000).integrated_lufs.to_f64()
+}
+
+test "held together the later synth sounds are as loud as the first ones" {
+    let least: f64 = 0.0
+    let most: f64 = -99.0
+    for index in 0..LATER_SOUNDS {
+        let loud = loudness(index)
+        least = std.num.min(least, loud)
+        most = std.num.max(most, loud)
+    }
+    for index in LATER_SOUNDS..catalog.preset_count(SYNTH) {
+        let loud = loudness(index)
+        assert loud >= least && loud <= most
+    }
+}
+
+test "at full velocity the later synth sounds stay below full scale and end within their release" {
+    for index in LATER_SOUNDS..catalog.preset_count(SYNTH) {
+        let .Some(sound) = catalog.preset(SYNTH, index) else { assert false; return }
+        let i = dressed(sound)
+        for key in hand(index) { assert i.note_on(key, 1.0) }
+        let (left, right) = play_stereo(mut i, [], 96_000)
+        let loudest = peak(woven(left, right))
+        assert loudest > 0.05 && loudest < 1.0
+        i.release_all()
+        // The release is the time to fall by 60 dB. The note ends at 100 dB, and the filter rings a moment longer.
+        let release = sound.values[SYNTH_RELEASE.to_u64()]
+        let (left, right) = play_stereo(mut i, [], ((release * 5.0 / 3.0 + 0.02) * 48_000.0).to_u64())
+        assert peak(woven(left, right)) < 1.0
+        assert !i.active()
+    }
+}
+
+test "the later synth sounds are heard at three pitches and two velocities, finite and in range" {
+    for index in LATER_SOUNDS..catalog.preset_count(SYNTH) {
+        let .Some(sound) = catalog.preset(SYNTH, index) else { assert false; return }
+        for key in [36u32, 60, 84] {
+            let soft: f32 = 0.0
+            for velocity in [0.25f64, 1.0] {
+                let i = dressed(sound)
+                assert i.note_on(key, velocity)
+                let (left, right) = play_stereo(mut i, [], 24_000)
+                let both = woven(left, right)
+                assert both.all({ x => x.is_finite() })
+                let loudest = peak(both)
+                assert loudest > 0.005 && loudest < 1.0
+                if velocity == 1.0 { assert loudest > soft }
+                soft = loudest
+            }
+        }
+    }
+}
