@@ -65,7 +65,8 @@ project first, so that one folder is enough.
 
 Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
 scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
-Warped clips and clips with notes follow the tempo there too.
+Warped clips and clips with notes follow the tempo there too. Follow actions of clips and scenes and the tempos of scenes come
+across; **Any** becomes any other one.
 
 Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
 closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
@@ -140,7 +141,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Other MIDI effects, and a Velocity or Note Length that reacts to keys you let go.
 - The groove of audio clips, and the random part of a groove. Clips of notes get the timing and strength of their groove,
   worked into the notes. It can differ a little from Live.
-- Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
+- The time signature of scenes, and follow actions that jump to a chosen clip. Launch modes and quantisation of single clips become
   what you choose at the top of the launcher.
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.

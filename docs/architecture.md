@@ -97,10 +97,15 @@ point  (2)   at_s, value                                                   × po
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n values     until the notes of cells
 cell note (4)  start_beat, end_beat, pitch*, velocity                      × notes of all cells
 cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
------------- whole - 1 words, only if the tempo or signature changes; never with cells ------------
+------------ whole - 1 words: without cells the changes of tempo and signature, if there are any ------------
 counts (2)   tempo_count, signature_count
 tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
 signature (2)  first beat, beats_per_bar                                   × signature_count
+------------ whole - 1 words: with cells what the launcher does by itself, if it does anything ------------
+counts (3)   row_count, then_count, variant_count
+row    (7)   id, bpm or 0, after or 0, rounds, first, second, chance       × row_count, all rows from top to bottom
+then   (6)   index of the cell, after, rounds, first, second, chance       × then_count
+variant (6)  index of the cell, bpm, sample_id, offset_s, speed, once 2    × variant_count, by cell
 ------------ only in version 3, which is always whole ------------
 tuning (128) where each key sounds, in semitones with 440 Hz at 69, or -1 for a silent key
 ```
@@ -160,7 +165,12 @@ then gets no fades at its cuts.
 A cell with an id and `sample_id` 0 holds notes: `offset_s` is their number, `dur` its length in beats, `gain` 1 and both
 fades 0. Its notes stand in the table before the cells, in the order of the cells, cut to the window and without muted ones,
 sorted by start. `note_count` leaves them out, but they count towards the most notes that a plan holds.
-An export leaves the cells and their notes out (`mixPlan`).
+An export leaves the cells, their notes and their rules out (`mixPlan`).
+
+After `after` beats, or rounds of the cell if `rounds` is 1, comes `first`, or `second` with `chance` from 0 to 1: 0 play on,
+1 stop, 2 next, 3 previous, 4 first, 5 last, 6 any other. A cell's block is the cells above and below it on the track without
+a gap or Stop, a row's the rows without an empty one. A variant is the audio of a cell that follows the tempo, stretched for
+the tempo of its row or for the one that plays; `Session.set_pace` asks for the latter. Until it is there, the nearest plays at another speed.
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
 A return goes there too, or into an earlier group. Only ordinary tracks have clips of the song. A clip on a group, a return or the
@@ -208,7 +218,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   piece. `keep_takes` makes ordinary clips of the pieces. `hear_take` changes the plan only, for listening.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 40, and versions 1 to 39 still open. The number must rise with every new stored field, because
+- Saved files have version 41, and versions 1 to 40 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
   one undo step and checks the table. A song without it is saved as before.
@@ -450,6 +460,7 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure; without beats it starts after one frame
 bl_launch(h, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64]) -> u32    0 accepted, see below
 bl_launches(h, mut out: [f64]) -> u32            what each track plays and waits for, 0 while all follow the song
+bl_switches(h, mut out: [f64]) -> u32            tempo of a row or 0, then the switches that came by themselves; see below
 bl_played(h, track: u32, left: [f32], right: [f32]) -> bool     the next block of an instrument that the companion plays by hand
 bl_wheels(h, track: u32, bend: f64, modulation: f64) -> bool     live pitch bend from −1 to 1 and vibrato depth from 0 to 1
 bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or ends a note played by hand, see below
@@ -672,7 +683,16 @@ jump or a change of plan is under way, 3 bad argument, 4 unknown id, 5 a recordi
 7 only a cell or a row can start a song at rest. A refused launch changes nothing; a row is accepted or refused as a whole.
 
 `bl_launches` writes six numbers for each ordinary track: its id, what it plays (0 the song, −1 nothing, otherwise the id of a
-cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then, and the beat it comes on.
+cell), how far that is from 0 to 1, the `seq` it waits for or 0, what comes then, and the beat it comes on. A `seq` of −1 is a
+switch that comes by itself.
+
+`bl_switches` writes the tempo of a row that plays, or 0 for that of the song, and four numbers for each switch that came by
+itself since it was last read: the track, what plays now as above, how many frames ago, and the beat. The worklet puts the
+frame on the audio clock in place of the frames ago and posts them as `switches` in its `state`; capture takes them from there.
+
+- While a row's tempo differs from the song's, no track plays the song, its loop does not go round, and the metronome,
+  arpeggios and effects in time follow the row. Any Back moves the song to the beat that was reached and returns to its tempo.
+- Whatever comes by itself is decided in `launch/follow.blood` on the audio thread, from the plan alone.
 
 - A cell starts at full level on its frame while the source before it fades out in 3 ms. A cut at either end of its
   window gets a 1 ms fade, as for a clip; a whole recording repeats without one. Back fades the song in in 3 ms, and Stop
@@ -832,6 +852,7 @@ app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll, Ctr
 app_launch(h, mut out: [f64]) -> u32             takes the oldest launch: action, id, grid and expected of bl_launch, and at_s; 0 when there is none
 app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
+app_switches(h, values: [f64]) -> bool           layout of bl_switches, with the frame on the audio clock in place of the frames ago
 app_capture(h, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool    a launch the engine accepted, for capturing
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
@@ -1000,7 +1021,7 @@ arrangement, by its button or the G key, and closes the mixer.
   through `ask_fill`, which asks before it replaces one.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
-  spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
+  spans for `Session.capture`. `app_switches` adds the switches that came by themselves, but no tempos of rows. A performance that would replace something waits in `Model.capture` for an answer.
 - Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
 - Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its

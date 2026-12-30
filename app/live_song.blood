@@ -498,8 +498,9 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
         kept.truncate(session.MAX_ROWS)
     }
     for k in kept {
-        let name = if k < set.scenes.len() { set.scenes[k].trim().clone() } else { "" }
-        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name } })
+        let name = if k < set.scenes.len() { set.scenes[k].name.trim().clone() } else { "" }
+        let (tempo, follow): (f64, Option<ableton.Follow>) = if k < set.scenes.len() { (set.scenes[k].tempo, set.scenes[k].follow) } else { (0.0, .None) }
+        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name }, tempo, then: then_of(follow) })
     }
     for (i, devices) in placed {
         let t: view ableton.Track = set.tracks[i]
@@ -509,6 +510,7 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             if k < t.slots.len() && b.cell(t.slots[k].held, devices, ids) is .Some(clip) {
                 filled.push(k)
                 b.cells += 1
+                clip.then = then_of(t.slots[k].follow)
                 let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
                 if t.slots[k].held is .Notes { .. } { b.song.note_cells.push(move made) } else { b.song.cells.push(move made) }
             }
@@ -521,6 +523,24 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             }
         }
     }
+}
+
+priv fn step_of(x: ableton.Step) -> u32 {
+    match x {
+        .Stay => session.STAY
+        .Stop => session.STOP
+        .Next => session.NEXT
+        .Previous => session.PREVIOUS
+        .First => session.FIRST
+        .Last => session.LAST
+        .Other => session.OTHER
+    }
+}
+
+// What follows a clip or scene of the set, in the words of the launcher.
+priv fn then_of(follow: Option<ableton.Follow>) -> Option<session.Then> {
+    let .Some(f) = follow else { return .None }
+    .Some(session.Then { after: f.after, rounds: f.rounds, first: step_of(f.first), second: step_of(f.second), chance: f.chance })
 }
 
 fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {

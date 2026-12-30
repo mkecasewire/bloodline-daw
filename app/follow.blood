@@ -1,0 +1,247 @@
+/// What comes next by itself in the clip launcher: its panel, its signs in the grid, and what the engine reports of it.
+namespace app;
+
+/// Changes to what follows the cell or row under the grid's cursor.
+@derive(Copy)
+pub enum FollowAct {
+    Open { row: bool }
+    First { step: u32 }
+    Second { step: u32 }
+    Chance { part: f64 }
+    Longer { up: bool }
+    Rounds { on: bool }
+    Tempo { bpm: f64 }
+}
+
+priv const STEPS: [(u32, str, str); 7] = [
+    (session.STAY, "Nothing", "Play on"), (session.STOP, "Stop", "Stop"), (session.NEXT, "Next", "Play the next one, from the last the first")
+    (session.PREVIOUS, "Previous", "Play the one before, from the first the last"), (session.FIRST, "First", "Play the first one of the block")
+    (session.LAST, "Last", "Play the last one of the block"), (session.OTHER, "Other", "Play any other one of the block")
+]
+priv const CHANCES: [f64; 6] = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9]
+/// Bars that the arrows go through, after one and two beats.
+priv const BARS: [f64; 14] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0, 128.0]
+
+// The row the panel is about, or `.None` for the cell.
+priv fn Model.follow_row(m: Model) -> Option<view session.Row> {
+    let at = m.cursor_place() ?? return .None
+    m.song.project().rows.get_view(m.song.project().rows.find_index({ r => r.id == at.row }) ?? std.u64.MAX)
+}
+
+priv fn Model.follows(m: Model, row: bool) -> Option<session.Then> {
+    if row { return if m.follow_row() is .Some(r) { r.then } else { .None } }
+    let at = m.cursor_place() ?? return .None
+    if m.song.cell(at.row, at.track) is .Some(c) && c.clip is .Some(x) { x.then } else { .None }
+}
+
+/// Handles the panel and the menu entries that open it.
+pub fn Model.follow_act(mut m: Model, act: FollowAct) {
+    if act is .Open { row } {
+        m.launch.of_row = row
+        if row && m.cursor_place().is_none() { m.notice = "Add a row first."; return }
+        if !row && m.clip_at(m.cursor_place()).is_none() { m.notice = "Choose a cell with a clip first."; return }
+        m.menu = .Following
+        return
+    }
+    let row = m.launch.of_row
+    let at = m.cursor_place() ?? return
+    if act is .Tempo { bpm } {
+        if !m.song.set_row_tempo(at.row, bpm) { m.notice = "A clip of the launcher cannot play at ${tempo_text(bpm)}: it would be too short, or stretched too far." }
+        return
+    }
+    let bar = m.bars().at(0.0).to_f64()
+    let old = m.follows(row)
+    // A cell goes once round, a row has four bars, unless somebody says otherwise.
+    let t = old ?? if row { session.Then { after: 4.0 * bar, first: session.STAY } } else { session.Then { after: 1.0, rounds: true, first: session.STAY } }
+    match act {
+        .First { step } => t.first = step
+        .Second { step } => {
+            t.second = step
+            if t.chance == 0.0 { t.chance = 0.5 }
+        }
+        .Chance { part } => t.chance = part
+        .Longer { up } => t.after = if t.rounds { std.f64.clamp(t.after + if up { 1.0 } else { -1.0 }, 1.0, 64.0) } else { step_bars(t.after, bar, up) }
+        .Rounds { on } => if on != t.rounds {
+            t.rounds = on
+            t.after = if on { 1.0 } else { 4.0 * bar }
+        }
+        _ => ()
+    }
+    let then: Option<session.Then> = if t.first == session.STAY && (t.second == session.STAY || t.chance == 0.0) && (old.is_none() || act is .First { .. } | .Chance { .. }) { .None } else { .Some(t) }
+    let _ = if row { m.song.set_row_then(at.row, then) } else { m.song.set_cell_then(at.row, at.track, then) }
+}
+
+// The next longer or shorter time in beats.
+priv fn step_bars(beats: f64, bar: f64, up: bool) -> f64 {
+    let all: Vec<f64> = [1.0]
+    if bar > 2.0 { all.push(2.0) }
+    for n in BARS { if n * bar > all[all.len() - 1] { all.push(n * bar) } }
+    if up { for x in all { if x > beats { return x } } }
+    else { for i in 0..all.len() { if all[all.len() - 1 - i] < beats { return all[all.len() - 1 - i] } } }
+    beats
+}
+
+priv fn step_name(step: u32) -> str {
+    for (s, name, _) in STEPS { if s == step { return if s == session.STAY { "Play on" } else { name.clone() } } }
+    ""
+}
+
+priv fn so_many(n: f64, one: str, many: str) -> str { if n == 1.0 { "1 $one" } else { "${short_number(n, 2)} $many" } }
+
+/// When something follows, as in "2 bars", "3 beats" or "1 round".
+pub fn after_text(t: session.Then, bar: f64) -> str {
+    if t.rounds { return so_many(t.after, "round", "rounds") }
+    let bars = t.after / bar
+    if bars >= 1.0 && std.f64.floor(bars * 4.0) == bars * 4.0 { so_many(bars, "bar", "bars") } else { so_many(t.after, "beat", "beats") }
+}
+
+/// The same in full: "After 2 bars: Next, or with 25% Stop".
+pub fn follow_text(then: Option<session.Then>, bar: f64) -> str {
+    let t = then ?? return ""
+    let or = if t.chance > 0.0 { ", or with ${short_number(t.chance * 100.0, 0)}% ${step_name(t.second)}" } else { "" }
+    "After ${after_text(t, bar)}: ${step_name(t.first)}$or"
+}
+
+/// A sign small enough for a cell: bars, "b" for beats or "x" for rounds, what follows, and a question mark for chance.
+pub fn follow_sign(then: Option<session.Then>, bar: f64) -> str {
+    let t = then ?? return ""
+    let bars = t.after / bar
+    let whole = !t.rounds && std.f64.floor(bars) == bars
+    let count = if t.rounds { "${short_number(t.after, 0)}x" } else if whole { short_number(bars, 0) } else { "${short_number(t.after, 1)}b" }
+    let step = match t.first { session.PREVIOUS => "Prev", session.STAY => "On", _ => step_name(t.first) }
+    "$count $step${if t.chance > 0.0 { "?" } else { "" }}"
+}
+
+/// The tempo of a row and what follows it, for the head of the row.
+pub fn row_sign(r: session.Row, bar: f64) -> str {
+    let next = follow_sign(r.then, bar)
+    if r.tempo == 0.0 { return next }
+    if next.is_empty() { tempo_text(r.tempo) } else { "${short_number(r.tempo, 1)} · $next" }
+}
+
+/// The panel for what follows a cell or a row, and for the tempo of a row.
+pub fn draw_following(mut v: ui.View<Msg>, m: Model) {
+    let row = m.launch.of_row
+    let r = m.follow_row() ?? return
+    let bar = m.bars().at(0.0).to_f64()
+    let name: str = if row { r.name.clone() } else if m.clip_at(m.cursor_place()) is .Some(id) && m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { x.name.clone() } else { return }
+    let then = m.follows(row)
+    let t = then ?? session.Then { after: 1.0, first: session.STAY }
+    let w: f64 = 476.0
+    let h: f64 = 176.0 + if then.is_some() { 66.0 } else { 0.0 } + if row { 48.0 } else { 0.0 }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("following", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // A click inside must not close the panel.
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Tool { action: .Ignore })
+            v.decorative()
+            v.col("settings", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+                line(mut v, "name", if row { "What follows the row $name" } else { "What follows $name" }, 13.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "why", if row { "The next row starts with its Stops and its tempo. An empty row ends the block." } else { "Another cell of this track. An empty cell or a Stop ends the block." }, 11.0, 0, DIM_TEXT)
+                steps_row(mut v, "first", "", t.first, false)
+                if then.is_some() {
+                    v.row("when", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                        line_at(mut v, "after", "After", 44.0)
+                        value_button(mut v, "less", "Sooner", "−", .Plain, 24.0, 22.0, ui.Font.aligned(12.0, 0, .Center), act_of(.Longer { up: false }))
+                        line_at(mut v, "time", after_text(t, bar), 76.0)
+                        value_button(mut v, "more", "Later", "+", .Plain, 24.0, 22.0, ui.Font.aligned(12.0, 0, .Center), act_of(.Longer { up: true }))
+                        group(mut v, "unit") { mut v =>
+                            button(mut v, "bars", "Bars", if t.rounds { .Plain } else { .On }, 56.0, 22.0, true, act_of(.Rounds { on: false }))
+                            value_button(mut v, "rounds", if row { "Rounds of the longest cell" } else { "Rounds of the cell" }, "Rounds", if t.rounds { .On } else { .Plain }, 60.0, 22.0, ui.Font.aligned(11.0, 0, .Center), act_of(.Rounds { on: true }))
+                        }
+                    }
+                    v.row("chance", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                        line_at(mut v, "or", "Instead, with a chance of", 146.0)
+                        group(mut v, "parts") { mut v =>
+                            for part in CHANCES {
+                                let text = if part == 0.0 { "Never" } else { "${short_number(part * 100.0, 0)}%" }
+                                button(mut v, text, text, if t.chance == part { .On } else { .Plain }, 44.0, 22.0, true, act_of(.Chance { part }))
+                            }
+                        }
+                    }
+                }
+                if then.is_some() && t.chance > 0.0 { steps_row(mut v, "second", "Instead: ", t.second, true) }
+                if row { tempo_row(mut v, m, r) }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+                    v.space()
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}
+
+priv fn act_of(act: FollowAct) -> Msg { Msg.Launcher { act: .Follow { act } } }
+
+priv fn line_at(mut v: ui.View<Msg>, key: str, text: str, w: f64) {
+    v.stack(key, ui.Box { w: px(w), h: px(14.0) }) { mut v => write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+}
+
+priv fn steps_row(mut v: ui.View<Msg>, key: str, before: str, on: u32, second: bool) {
+    group(mut v, key) { mut v =>
+        for (step, name, label) in STEPS {
+            let text = if step == session.STAY && second { "Play on" } else { name.clone() }
+            value_button(mut v, name, "$before$label", text, if step == on { .On } else { .Plain }, 62.0, 22.0, ui.Font.aligned(11.0, 0, .Center)
+                act_of(if second { .Second { step } } else { .First { step } }))
+        }
+    }
+}
+
+priv fn tempo_row(mut v: ui.View<Msg>, m: Model, r: session.Row) {
+    let what = Editing.RowTempo { id: r.id }
+    v.row("tempo", ui.Box { h: px(40.0), gap: 8.0 }) { mut v =>
+        v.col("field", ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
+            write(mut v, "Tempo", 0.0, 0.0, 98.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            if m.edit is .Some(e) && e.what == what { edit_field(mut v, e, "Tempo of the row", 98.0, 22.0) } else {
+                group(mut v, "box") { mut v =>
+                    value_button(mut v, "value", "Tempo of the row", if r.tempo == 0.0 { "Off" } else { tempo_text(r.tempo) }, .Field, 96.0, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
+                }
+            }
+        }
+        v.col("off", ui.Box { w: px(60.0), h: .Fill, justify: .End }) { mut v =>
+            value_button(mut v, "press", "Leave the tempo as it is", "Off", if r.tempo == 0.0 { .On } else { .Plain }, 60.0, 22.0, ui.Font.aligned(11.0, 0, .Center), act_of(.Tempo { bpm: 0.0 }))
+        }
+        v.col("why", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            write(mut v, "Tracks that follow the song fall silent", 0.0, 12.0, 260.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "until Back, which returns to the song's tempo.", 0.0, 26.0, 270.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+/// Applies the tempo typed for a row. An empty field or "off" takes it away.
+pub fn Model.type_row_tempo(mut m: Model, id: u32, text: str) {
+    let clean = text.trim().replace(",", ".")
+    let bpm = if clean.is_empty() || clean == "off" || clean == "Off" { Option<f64>.Some(0.0) } else { parse_number(clean, "bpm") }
+    let .Some(x) = bpm else { m.notice = "The tempo is a number of beats per minute, such as 120, or off."; return }
+    if !m.song.set_row_tempo(id, x) { m.notice = "A clip of the launcher cannot play at ${tempo_text(x)}: it would be too short, or stretched too far." }
+}
+
+/// Says that a row has brought its tempo.
+pub fn Model.pace_hint(m: Model) -> Option<str> {
+    if m.launch.tempo == 0.0 { return .None }
+    .Some("A row plays at ${tempo_text(m.launch.tempo)}. Back or All back returns to the song and its ${tempo_text(m.bpm().start())}.")
+}
+
+/// Takes the engine's report: the tempo of a row or 0, and for each switch that came by itself the track, what it plays
+/// now, its frame on the audio clock and its beat. False changes nothing.
+pub fn Model.set_switches(mut m: Model, values: [f64]) -> bool {
+    if values.is_empty() || (values.len() - 1) % 4 != 0 || values.any({ x => !x.is_finite() }) { return false }
+    let tempo = values[0]
+    if tempo != 0.0 && !(tempo >= session.MIN_BPM && tempo <= session.MAX_BPM) { return false }
+    if tempo != m.launch.tempo {
+        m.launch.tempo = tempo
+        m.song.set_pace(tempo)
+        m.stale = true
+    }
+    for i in 0..values.len() / 4 { m.launch_followed(values[1 + 4 * i], values[2 + 4 * i], values[3 + 4 * i], values[4 + 4 * i]) }
+    true
+}
+
+/// Reports what the launcher did by itself; see `Model.set_switches`.
+@export("app_switches")
+pub fn app_switches(handle: u64, values: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_switches(values)
+}

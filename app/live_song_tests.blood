@@ -187,9 +187,9 @@ test "the Session View becomes the launcher" {
     let sound = "<SampleRef><FileRef>${val("Path", "D:/hat.wav")}</FileRef>${val("DefaultDuration", "8000")}${val("DefaultSampleRate", "8000")}</SampleRef>"
     let hat = "<AudioClip>${val("Name", "Hat")}<Loop>${val("LoopStart", "0")}${val("LoopEnd", "1")}${val("LoopOn", "false")}</Loop>$sound</AudioClip>"
     // The notes of a loop from beat 0 to 4 are at 0, 3 and, never heard, 4.
-    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}")
+    let notes = riff("0", "4", "4", "${event("0", "")}${event("3", "")}${event("4", "")}").replace("</MidiClip>", "<FollowAction>${val("FollowActionEnabled", "true")}${val("FollowTime", "6")}${val("FollowActionA", "4")}${val("FollowActionB", "1")}${val("FollowChanceA", "3")}${val("FollowChanceB", "1")}</FollowAction></MidiClip>")
     let tracks = "${slots_of(keys, ["", notes, "", "", ""])}${slots_of(live_strip("AudioTrack", 4, -1, "Hats", [], "", "", ""), ["", "", "", hat, ""])}${slots_of(live_strip("AudioTrack", 5, -1, "Vox", [], "", "", ""), ["", "", "", "", ""])}"
-    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}</Scene></Scenes></LiveSet></Ableton>"))?
+    let set = ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$tracks</Tracks><Scenes><Scene>${val("Name", "Intro")}</Scene><Scene>${val("Name", " ")}${val("IsTempoEnabled", "true")}${val("Tempo", "90")}</Scene></Scenes></LiveSet></Ableton>"))?
     let s = session.Session.new()
     let id = s.begin_sample("hat", 8000.0, 1, 8000) ?? 0
     s.feed_sample(id, Vec.filled<f32>(8000, 0.5), [])
@@ -201,6 +201,8 @@ test "the Session View becomes the launcher" {
     let p = s.project()
     let (rows, t) = ([r.id for r in p.rows], [x.id for x in p.tracks])
     assert [r.name.clone() for r in p.rows] == ["Intro", "Scene 2", "Scene 3", "Scene 4"] && p.clips.is_empty()
+    assert [r.tempo for r in p.rows] == [0.0, 90.0, 0.0, 0.0] && p.rows[1].then.is_none()
+    if s.cell(rows[1], t[0]) is .Some(c) && c.clip is .Some(x) { assert x.then == .Some(session.Then { after: 6.0, first: session.NEXT, second: session.STOP, chance: 0.25 }) } else { assert false }
     // A scene silences a track without a clip, except one that is never launched.
     assert p.cells.len() == 4 && s.cell(rows[0], t[0]).is_none() && s.cell(rows[1], t[2]).is_none()
     assert s.cell(rows[3], t[0]) is .Some(a) && a.clip.is_none() && s.cell(rows[1], t[1]) is .Some(b) && b.clip.is_none()

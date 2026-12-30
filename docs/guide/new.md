@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Let loops play a song by themselves.** In the launcher, right-click a cell and choose **What follows…**, or give a whole
+  row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
 - **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come before the
   fader, and a return can feed another return. [Track delay…](app) Read more in [Mixing](mixing.md).
 - **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.

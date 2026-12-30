@@ -206,6 +206,9 @@ pub struct Engine {
     priv kit: Vec<synth.Instrument>
     /// What the clip launcher plays.
     priv grid: Grid
+    /// Its last switches that came by themselves, in a ring, and how many there have been since they were read.
+    priv switches: Vec<Switched>
+    priv switched: u64 = 0
     /// A cell or something played by hand sounds, so no sound stands in for a group, a return or the main track.
     priv mixing: bool = false
     /// The places where sound leaves the engine that have an answer.
@@ -265,8 +268,9 @@ pub struct Engine {
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
 pub fn Engine.new(rate: f32) -> Option<Engine> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
-    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], rate.to_f64()) else { return .None }
+    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], [], rate.to_f64()) else { return .None }
     .Some(Engine {
+        switches: Vec.filled(MAX_SWITCHES, Switched { track: 0, source: 0.0, frame: 0, beat: 0.0 })
         rate: rate.to_f64()
         samples: []
         current: empty_mix()
@@ -308,10 +312,10 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    // Without cells, what follows is changes of the tempo.
-    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() }
+    // Without cells, what follows is changes of the tempo, and with cells what the launcher does by itself.
+    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() + 1 - words[14].to_u64() }
     let cells_at = last - words[19].to_u64() * CELL_WORDS
-    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], e.rate) else { return PLAN_CELL }
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], if words[19] == 0.0 { words[0..0] } else { words[last..] }, e.rate) else { return PLAN_CELL }
     e.sweep_units()
     read_controls(mut plan, [], [], e.moment(0))
     // Before the first frame the incoming side can be replaced outright.
@@ -432,6 +436,7 @@ priv fn Engine.activate(mut e: Engine) {
         }
         if live { ramp_to(mut e.gain, e.current.plan.gain, smooth) } else { e.gain = ramp_at(e.current.plan.gain) }
         e.time_grid()
+        e.fit_pace()
         return
     }
     keep_levels(mut e.next, e.current.plan)
@@ -782,6 +787,11 @@ priv fn Engine.tail_fade_at(e: Engine) -> u64 { e.tail_from + to_frame(TAIL_S - 
 /// The playhead in seconds: what is heard, not what is being made. During the fade before a stop or seek it is already where that will land.
 pub fn Engine.position(e: Engine) -> f64 {
     let frame = if e.jump is .Some(j) { j.frame } else { e.heard() }
+    if e.jump is .None && e.playing && e.grid.launcher.tempo() != 0.0 {
+        // The beat that a row's tempo has reached, on the song's timeline.
+        let (beat, _) = beat_at(e.current.plan.paces, frame.to_f64(), e.rate)
+        return std.f64.max(0.0, beat) * 60.0 / e.current.plan.bpm
+    }
     frame.to_f64() / e.rate
 }
 
@@ -834,9 +844,10 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if e.tail < e.tail_fade_at() { take = std.num.min(take, e.tail_fade_at() - e.tail) }
             if e.fade.left > 0 { take = std.num.min(take, e.fade.left.to_u64()) }
         }
-        let looping = e.playing && e.pos < e.current.plan.loop_end
-        if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.playing { take = std.num.min(take, e.switch_decks()) }
+        // The song does not go round while a row has its own tempo, because nothing of it is heard.
+        let looping = e.playing && e.pos < e.current.plan.loop_end && e.grid.launcher.tempo() == 0.0
+        if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.live() && is_moving(e.current.plan) {
             // Choose the endpoint before cutting the run to fit the caller's buffer.
             if e.automation_left != take {

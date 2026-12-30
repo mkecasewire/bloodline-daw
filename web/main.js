@@ -1496,7 +1496,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, time, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, time, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0), switches }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1508,6 +1508,8 @@ function onState({ position, time, playing, mixing = false, peaks, measured, lat
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
   problems.playing(playing && audio.running() && !document.hidden && !activeExport)
   problems.pulse()
+  // Before the transport, which may end what is being captured.
+  if (switches) lend(exports, [switches], (ptr, length) => exports.app_switches(handle, ptr, length))
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
   controls.sync()

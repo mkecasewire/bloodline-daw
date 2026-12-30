@@ -223,7 +223,7 @@ priv fn turn_wheels(mut e: Engine, end: u64, frames: u32) {
         let (what, index, at) = if k == NO_UNIT { (WHEELS, i, end) } else {
             match e.grid.decks[k].now {
                 .Song => (WHEELS, i, end)
-                .Notes(c) => (CELL_WHEELS, c, e.grid.decks[k].at + frames.to_u64())
+                .Notes(c) => (CELL_WHEELS, c, at_home(e.grid, e.grid.decks[k].at + frames.to_u64()))
                 _ => continue
             }
         }
