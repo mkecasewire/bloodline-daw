@@ -48,6 +48,8 @@ export const PANELS = [
   panel('tuning', 'Tuning of the song…'),
   panel('match a song', 'Match a song…'),
   panel('templates', 'New from template…'),
+  panel('first steps', 'First steps…'),
+  ...['Make a beat', 'Record or drop a sound', 'Write a melody', 'Mix and export'].map((tour) => ({ name: 'tour ' + tour, open: ['First steps: ' + tour], after: ['First steps: Close the tour'] })),
   ...['Audio', 'Appearance', 'Keyboard', 'Files', 'Plugins', 'Controllers', 'Sync'].map((page) => panel('preferences ' + page, 'Preferences: ' + page)),
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),

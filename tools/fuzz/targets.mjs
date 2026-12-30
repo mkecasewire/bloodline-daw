@@ -511,6 +511,7 @@ const CALLS = {
     app_live_note: ['h', 'id', 'channel'],
     app_step_note: ['h', 'id', 'time', 'channel'],
     app_ruler_mode: ['h', 'id'],
+    app_tours: ['h', 'id'],
     app_live_midi: ['h', 'text'],
     app_input: ['h', 'channel', 'channels'],
     app_input_routes: ['h', 'ids'],

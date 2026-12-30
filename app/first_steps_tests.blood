@@ -1,0 +1,235 @@
+/// Plays the tours through the real interface.
+namespace app;
+
+priv fn touring(tour: Tour, w: f64, h: f64) -> Rig {
+    let r = Rig.empty()
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.tour_look()
+    r.tour_tell(.FirstSteps { msg: .Start { tour } })
+    r
+}
+
+// Two frames, as the page draws them: the second one shows the place that was found in the first.
+priv fn Rig.tour_look(mut r: Rig) {
+    r.redraw()
+    let _ = r.m.point_tour(r.s)
+    r.redraw()
+}
+
+priv fn Rig.tour_tell(mut r: Rig, move msg: Msg) {
+    let _ = on(mut r.m, move msg, ui.Cmds.new<Msg>())
+    r.tour_look()
+}
+
+priv fn Rig.command(mut r: Rig, name: str) {
+    let (found, _) = run_command(mut r.m, name, ui.Cmds.new<Msg>())
+    assert found
+    r.tour_look()
+}
+
+priv fn Rig.points_at(r: Rig, name: str) -> bool {
+    let c = r.controls(name)
+    r.m.tours.place is .Some(p) && c.view_of().any({ x => std.f64.abs(x.0 - p.0) < 1.0 && std.f64.abs(x.1 - p.1) < 1.0 })
+}
+
+priv fn Rig.add_beat(mut r: Rig) {
+    let grid = Vec.filled(8 * 16, 0.0f64)
+    grid[0] = 1.0
+    assert add_steps(mut r.m, 16, 1, 4, 0.0, grid)
+    r.tour_look()
+}
+
+priv fn Rig.play_a_little(mut r: Rig) {
+    r.command("Play or stop")
+    r.command("Play or stop")
+}
+
+test "a beat, from the empty song to its end" {
+    let r = touring(.Beat, 1440.0, 900.0)
+    assert r.m.tours.at == 0 && r.points_at("Project menu")
+    // The menu leads on to the entry.
+    r.pick("Project menu")
+    r.tour_look()
+    assert r.m.tours.place.is_some() && r.points_at("Play and write")
+    r.press_button("Drum steps")
+    r.tour_look()
+    assert r.m.tours.at == 1 && r.m.tours.place.is_none()
+    r.add_beat()
+    assert r.m.tours.at == 2 && r.points_at("Play (Space)")
+    r.play_a_little()
+    assert r.m.tours.at == 3 && r.m.tours.text.contains("Ctrl+D")
+    r.command("Duplicate the selection")
+    assert r.m.tours.at == 4 && r.points_at("Tempo, beats per minute")
+    assert r.m.song.set_bpm(90.0)
+    r.tour_look()
+    assert r.m.tours.at == 5 && r.m.tours.marks == 1 && r.m.tours.text.contains("You made a beat")
+    r.pick("Close the tour")
+    assert r.m.tours.tour.is_none() && r.controls("Close the tour").is_empty()
+}
+
+test "a sound, from the list to the end, with an undo in between" {
+    let r = touring(.Sound, 1440.0, 900.0)
+    assert r.points_at("Sounds")
+    r.pick("Sounds")
+    r.tour_look()
+    assert r.m.tours.at == 0 && r.m.tours.text.contains("Double-click a sound") && r.m.tours.place.is_some()
+    let id = sample(mut r.m, "loop", 2.0)
+    let track = r.m.song.add_track("A") ?? 0
+    let clip = r.m.song.add_clip(track, id, 0.0) ?? 0
+    r.tour_look()
+    assert r.m.tours.at == 1 && r.m.tours.place.is_some()
+    r.m.picked = [clip]
+    r.command("Move clips later")
+    assert r.m.tours.at == 2
+    // The step comes back with the undo.
+    r.command("Undo")
+    assert r.m.tours.at == 1
+    r.m.picked = [clip]
+    r.command("Move clips later")
+    r.command("Longer fade out")
+    assert r.m.tours.at == 3
+    // Out of sight, the box says how to get there.
+    r.command("Shorter fade out")
+    assert r.m.tours.at == 2
+    r.m.left = 400.0
+    r.tour_look()
+    assert r.m.tours.text.contains("out of sight") && r.m.tours.place.is_none()
+    r.command("Show the whole song")
+    r.m.picked = [clip]
+    r.command("Longer fade out")
+    r.play_a_little()
+    assert r.m.tours.at == 4 && r.m.tours.marks == 2
+}
+
+test "a melody, from the track to the end" {
+    let r = touring(.Melody, 1440.0, 900.0)
+    r.pick("Add instrument track")
+    r.tour_look()
+    assert r.m.tours.at == 1 && r.points_at("Next")
+    r.pick("Next")
+    r.tour_look()
+    assert r.m.tours.at == 2 && r.m.tours.place.is_some()
+    // From the mixer the way leads back to the tracks first.
+    r.command("Mixer or arrangement")
+    assert r.m.tours.at == 2 && r.m.tours.text.contains("Go back") && r.points_at("Mixer")
+    r.command("Mixer or arrangement")
+    r.command("New note clip on the track")
+    assert r.m.tours.at == 3 && r.m.tours.text.contains("0 of 4") && r.m.tours.place.is_some()
+    let clip = r.m.song.project().clips[0].id
+    let line = [notes.Note { start: i.to_f64(), length: 0.5, pitch: 60 + i.to_i32(), velocity: 0.8 } for i in 0..4]
+    assert r.m.song.set_clip_notes(clip, line[0..2])
+    r.tour_look()
+    assert r.m.tours.at == 3 && r.m.tours.text.contains("2 of 4")
+    r.tour_tell(.CloseNotes)
+    assert r.m.tours.text.contains("Double-click your clip")
+    assert r.m.song.set_clip_notes(clip, line)
+    r.tour_look()
+    r.play_a_little()
+    assert r.m.tours.at == 5 && r.m.tours.marks == 4
+}
+
+test "a mix, from the demo to the exported file" {
+    let r = touring(.Mix, 1440.0, 900.0)
+    assert r.points_at("Load the demo song")
+    let id = sample(mut r.m, "loop", 2.0)
+    let track = r.m.song.add_track("A") ?? 0
+    assert r.m.song.add_clip(track, id, 0.0).is_some()
+    r.tour_look()
+    assert r.m.tours.at == 1 && r.points_at("Mixer")
+    r.pick("Mixer")
+    r.tour_look()
+    assert r.m.tours.at == 2 && r.points_at("A level")
+    r.tour_tell(.Nudge { knob: .Volume { id: track }, up: false })
+    assert r.m.tours.at == 3 && r.points_at("Add an effect to A")
+    r.pick("Add an effect to A")
+    r.tour_look()
+    assert r.m.song.add_effect(track, catalog.REVERB, 0).is_some()
+    r.m.menu = .None
+    r.tour_look()
+    assert r.m.tours.at == 4 && r.points_at("Export…")
+    r.pick("Export…")
+    r.tour_look()
+    assert r.m.tours.text.contains("Press Export") && r.points_at("Export")
+    r.m.set_export_state(1, 0.5, 0.0, 0.0, 0, "")
+    r.tour_look()
+    assert r.m.tours.at == 4 && r.m.tours.text.contains("being written")
+    r.m.set_export_state(2, 1.0, -1.0, -14.0, 1000, "")
+    r.tour_look()
+    assert r.m.tours.at == 5 && r.m.tours.marks == 8
+}
+
+test "steps done early count once their turn comes, and other work is no step" {
+    let r = touring(.Beat, 1440.0, 900.0)
+    assert r.m.song.set_bpm(90.0)
+    r.command("Add audio track")
+    assert r.m.tours.at == 0
+    // A beat without the first step stands for it.
+    r.add_beat()
+    r.play_a_little()
+    r.command("Duplicate the selection")
+    assert r.m.tours.at == 5
+}
+
+test "a tour closes in the middle, changes nothing in the song and does not come back" {
+    let r = touring(.Beat, 1440.0, 900.0)
+    let before = r.m.song.save()
+    r.pick("Close the tour")
+    r.tour_look()
+    assert r.m.tours.tour.is_none() && r.m.tours.marks == 0 && r.m.song.save() == before
+    r.add_beat()
+    r.play_a_little()
+    assert r.m.tours.tour.is_none() && r.controls("Close the tour").is_empty()
+    // It can be started again, from the beginning.
+    r.command("First steps: Make a beat")
+    assert r.m.tours.at == 0
+    r.command("First steps: Close the tour")
+    r.command("First steps: Close the tour")
+    assert r.m.notice == "No tour is open."
+}
+
+test "the offer in an empty song opens the list and can be hidden for good" {
+    let r = Rig.empty()
+    r.pick("New here? Take a short tour")
+    r.pick("Write a melody")
+    assert r.m.tours.tour is .Some(.Melody) && r.m.menu is .None
+    r.pick("Close the tour")
+    r.pick("Hide the button for tours")
+    assert r.controls("New here? Take a short tour").is_empty() && r.m.tours.marks == 16
+    r.command("First steps…")
+    assert r.controls("Make a beat").len() == 1
+}
+
+test "in small windows the box stays inside, beside what it points at, and the menu stands in for hidden buttons" {
+    for (w, h) in [(700.0f64, 500.0f64), (1000.0, 600.0), (1280.0, 720.0)] {
+        for tour in [Tour.Beat, .Sound, .Melody, .Mix] {
+            let r = touring(tour, w, h)
+            let (x, y, bw, bh) = r.control("Close the tour")
+            assert x >= 0.0 && y >= 0.0 && x + bw <= w && y + bh <= h
+            assert r.m.tours.place.is_some()
+        }
+    }
+    let r = touring(.Mix, 1000.0, 600.0)
+    let id = sample(mut r.m, "loop", 2.0)
+    let track = r.m.song.add_track("A") ?? 0
+    assert r.m.song.add_clip(track, id, 0.0).is_some()
+    r.tour_look()
+    assert r.m.tours.at == 1 && r.points_at("Project menu") && r.m.tours.text.contains("project name")
+}
+
+test "a screen reader hears each step once" {
+    let r = touring(.Beat, 1440.0, 900.0)
+    assert r.m.spoken().starts_with("Step 1 of 5. Open Drum steps")
+    r.m.spoken_out()
+    r.tour_look()
+    assert r.m.spoken().is_empty()
+    r.add_beat()
+    assert r.m.spoken().contains("Step 3 of 5")
+}
+
+test "the host keeps which tours were done" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_tours(h, 32) == 0 && app_tours(h, 21) == 21 && app_tours(h, 4000000000) == 21 && app_tours(0, 1) == 0
+    let _ = close_surface(h)
+}

@@ -1,0 +1,584 @@
+/// First steps: four short tours that show one thing to do at a time in the real app and song. A step is over when the
+/// person has done it. Tours only look at the song and never change it, so a step that is undone comes back.
+namespace app;
+
+@derive(Copy, Eq)
+pub enum Tour { Beat, Sound, Melody, Mix }
+
+@derive(Copy)
+pub enum TourMsg {
+    /// Opens the list of tours.
+    Choose
+    Start { tour: Tour }
+    Close
+    /// Takes the button out of the empty song. The menu keeps it.
+    Hide
+}
+
+/// The open tour, and what this browser remembers.
+pub struct FirstSteps {
+    pub tour: Option<Tour> = .None
+    /// The step to do now, counted from 0; the number of steps at the end.
+    pub at: u64 = 0
+    /// What the box says.
+    pub text: str = ""
+    /// Where the thing to use is on the screen: left, top, width and height.
+    pub place: Option<(f64, f64, f64, f64)> = .None
+    /// The controls that lead there, the nearest first.
+    priv names: Vec<str> = []
+    /// Steps that count once they were done, such as playing. The others are read from the song.
+    priv once: [bool; 5] = [false, false, false, false, false]
+    priv before: Counts = Counts {}
+    priv seen: Seen = Seen {}
+    priv exporting: bool = false
+    /// A bit for each tour that was done, and `HIDDEN`.
+    pub marks: u32 = 0
+}
+
+// How much there is of what the steps ask for.
+@derive(Copy)
+priv struct Counts { beats: u64 = 0, sounds: u64 = 0, tunes: u64 = 0, notes: u64 = 0, players: u64 = 0, effects: u64 = 0, tempo: f64 = 0.0 }
+
+// Values by id as they were when the tour first saw them, to tell when one was changed.
+priv struct Seen { places: Vec<(u32, f64)> = [], fades: Vec<(u32, f64)> = [], sounds: Vec<(u32, f64)> = [], levels: Vec<(u32, f64)> = [] }
+
+priv const TOURS: [Tour; 4] = [.Beat, .Sound, .Melody, .Mix]
+priv const HIDDEN: u32 = 16
+priv const ALL_MARKS: u32 = 31
+priv const NOTES_WANTED: u64 = 4
+priv const TOUR_W: f64 = 300.0
+priv const TOUR_LINE_H: f64 = 17.0
+priv const TOUR_LIST_W: f64 = 380.0
+priv const TOUR_ROW_H: f64 = 46.0
+
+// Every text of the tours. {0} and {1} are names of controls, keys or numbers.
+priv fn tour_words(key: str) -> str {
+    match key {
+        "beat" => "Make a beat"
+        "beat.about" => "Set drum hits, play them and change the speed"
+        "beat.open" => "Open Drum steps: click the project name at the top left, then {0} and Drum steps."
+        "beat.add" => "Click squares to set drum hits, then press Add to song. If the drums are closed, open them again from the project menu."
+        "beat.play" => "Your beat is in the song. Press Play{0} to hear it. You can close Drum steps now."
+        "beat.repeat" => "Make it longer. The beat is selected: press {0}, or right-click it and choose Duplicate."
+        "beat.select" => "Make it longer. Click the name at the top of your beat to select it, then press {0}."
+        "beat.tempo" => "Change the speed: drag the tempo up or down, or click it and type a number."
+        "beat.end" => "You made a beat. Undo takes back whatever you don't like."
+        "sound" => "Record or drop a sound"
+        "sound.about" => "Bring in a sound, move it and make it fade"
+        "sound.get" => "Drop an audio file on the tracks, or open Sounds on the left for ready ones. To record, press R on an audio track."
+        "sound.pick" => "Double-click a sound in the list to put it in the song. Click a group to open it."
+        "sound.arm" => "Press the round Record button when you're ready. If the browser asks, allow the microphone."
+        "sound.stop" => "Recording. Press the Record button again to stop."
+        "sound.wait" => "Your recording is being put into the song."
+        "sound.move" => "Drag your sound by the name at its top to another place. With the keyboard, select it and press {0}."
+        "sound.fade" => "Make it fade: drag an upper corner of the clip inwards. With the keyboard, select it and press {0}."
+        "sound.play" => "Press Play{0} to hear it."
+        "sound.end" => "Your sound is in the song. Right-click a clip to see what else you can do with it."
+        "melody" => "Write a melody"
+        "melody.about" => "Add an instrument, pick its sound and write notes"
+        "melody.track" => "Add a track with an instrument: press {0}."
+        "melody.sound" => "Try other sounds: press Next in the panel at the bottom until you like one."
+        "melody.panel" => "Pick a sound: press the piano keys on {0} to open its instrument."
+        "melody.clip" => "Double-click the empty lane of {0} to make room for notes. With the keyboard, press {1} and type New note clip."
+        "melody.notes" => "Click in the grid to write four notes. Higher up sounds higher, further right plays later. {0} of 4."
+        "melody.open" => "Double-click your clip to open its notes."
+        "melody.play" => "Press Play{0} to hear your melody."
+        "melody.end" => "You wrote a melody. Drag a note to move it, or its end to change its length."
+        "mix" => "Mix and export"
+        "mix.about" => "Balance the tracks, add an effect and make a file"
+        "mix.song" => "There is nothing to mix yet. Load the demo song, or add something of your own."
+        "mix.open" => "Open the mixer: press {0}{1}."
+        "mix.open_menu" => "Open the mixer: click the project name at the top left, then Mixer."
+        "mix.level" => "Make a track louder or quieter: drag its level up or down."
+        "mix.volume" => "Make a track louder or quieter: drag its volume slider."
+        "mix.effect" => "Add an effect to {0}: press Add, then choose one, such as Reverb."
+        "mix.effects" => "Add an effect to {0}: press FX on the track, then Add."
+        "mix.choose" => "Choose an effect, such as Reverb."
+        "mix.export" => "Now make a file to share: press {0}."
+        "mix.export_menu" => "Now make a file to share: click the project name at the top left, then Export…"
+        "mix.start" => "Press Export. The usual choices are fine."
+        "mix.wait" => "The file is being written. This can take a moment."
+        "mix.end" => "Your song is in your downloads. Send it to somebody."
+        "back.mixer" => "Go back to the tracks: press {0}{1}."
+        "back.launcher" => "Go back from the launcher to the tracks: press {0}{1}."
+        "back.menu" => "Go back to the tracks: open the project menu at the top left."
+        "find" => "Your clip is out of sight. Press {0} to see the whole song."
+        "list" => "First steps"
+        "list.about" => "Short tours of two to three minutes, in the real app and your own song."
+        "list.more" => "More tours"
+        "list.new" => "New here? Take a short tour"
+        "list.hide" => "Hide the button for tours"
+        "list.cancel" => "Cancel"
+        "list.done" => "Done"
+        "close" => "Close the tour"
+        "count" => "Step {0} of {1}"
+        "finished" => "Finished"
+        _ => key.clone()
+    }
+}
+
+priv fn tour_key(t: Tour) -> str { match t { .Beat => "beat", .Sound => "sound", .Melody => "melody", .Mix => "mix" } }
+priv fn tour_bit(t: Tour) -> u32 { match t { .Beat => 1, .Sound => 2, .Melody => 4, .Mix => 8 } }
+priv fn tour_length(t: Tour) -> u64 { match t { .Sound => 4, _ => 5 } }
+priv fn tour_words1(key: str, a: str) -> str { replace_placeholder(tour_words(key), "{0}", a) }
+priv fn tour_words2(key: str, a: str, b: str) -> str { replace_placeholder(tour_words1(key, a), "{1}", b) }
+
+/// The commands of the search and the menu.
+pub fn tour_commands() -> Vec<Command> {
+    let out: Vec<Command> = [Command { name: "First steps…", msg: .FirstSteps { msg: .Choose } }]
+    for tour in TOURS { out.push(Command { name: "First steps: ${tour_words(tour_key(tour))}", msg: .FirstSteps { msg: .Start { tour } } }) }
+    out.push(Command { name: "First steps: Close the tour", msg: .FirstSteps { msg: .Close } })
+    out
+}
+
+/// Opens the list, starts or closes a tour. The song stays as it is.
+pub fn Model.on_tour(mut m: Model, msg: TourMsg) {
+    match msg {
+        .Choose => { m.finish_edit(); m.menu = .FirstSteps }
+        .Start { tour } => {
+            m.menu = .None
+            m.notice = ""
+            m.tours = FirstSteps { tour: .Some(tour), marks: m.tours.marks, before: m.counted() }
+        }
+        .Close => {
+            if m.tours.tour.is_none() { m.notice = "No tour is open." }
+            m.tours = FirstSteps { marks: m.tours.marks }
+        }
+        .Hide => m.tours.marks |= HIDDEN
+    }
+}
+
+/// Goes on when a step was done, and back when it was undone.
+pub fn Model.check_tour(mut m: Model) {
+    let .Some(tour) = m.tours.tour else { return }
+    let steps = tour_length(tour)
+    // Until a drag ends, its change may still be taken back.
+    if m.tours.at == steps || m.drag.is_some() { return }
+    m.look_at_values()
+    if m.export_ui.is_running() { m.tours.exporting = true }
+    let now = m.counted()
+    let at = 0u64
+    while at < steps {
+        if !m.tours.once[at] {
+            let done = m.has_done(tour, at, now)
+            if !done { break }
+            if counts_once(tour, at) { m.tours.once[at] = true }
+        }
+        at += 1
+    }
+    m.tours.at = at
+    let (text, names): (str, Vec<str>) = if at == steps {
+        m.tours.marks |= tour_bit(tour)
+        (tour_words("${tour_key(tour)}.end"), [])
+    } else { m.tour_step(tour, at) }
+    m.tours.names = names
+    if text == m.tours.text { return }
+    m.stale = true
+    m.tours.place = .None
+    let count = if at == steps { tour_words("finished") } else { tour_words2("count", "${at + 1}", "$steps") }
+    let before = if m.access.said.is_empty() { "" } else { "${m.access.said}. " }
+    m.say("$before$count. $text")
+    m.tours.text = text
+}
+
+priv fn counts_once(tour: Tour, at: u64) -> bool {
+    match tour { .Beat => at == 0 || at == 2, .Sound => at == 3, .Melody => at == 4, .Mix => at == 1 || at == 4 }
+}
+
+priv fn Model.has_done(m: Model, tour: Tour, at: u64, now: Counts) -> bool {
+    let old = m.tours.before
+    let seen: view Seen = m.tours.seen
+    let playing = m.clock.playing && !m.taking()
+    match tour {
+        .Beat => match at {
+            0 => now.beats > old.beats || m.effects.view_of().any({ e => e.0 == OPEN_STEPS })
+            1 => now.beats > old.beats
+            2 => playing
+            3 => now.beats > old.beats + 1
+            _ => now.tempo != old.tempo
+        }
+        .Sound => match at {
+            0 => now.sounds > old.sounds
+            1 => differs(seen.places, m.clip_values(true))
+            2 => differs(seen.fades, m.clip_values(false))
+            _ => playing
+        }
+        .Melody => match at {
+            0 => now.players > old.players
+            1 => differs(seen.sounds, m.sound_values())
+            2 => now.tunes > old.tunes
+            3 => now.notes >= old.notes + NOTES_WANTED
+            _ => playing
+        }
+        .Mix => match at {
+            0 => !m.song.project().clips.is_empty()
+            1 => m.mixer
+            2 => differs(seen.levels, m.level_values())
+            3 => now.effects > old.effects
+            _ => m.tours.exporting && m.export_ui.run is .Done
+        }
+    }
+}
+
+priv fn Model.on_drums(m: Model, c: view session.Clip) -> bool {
+    m.song.track(c.track) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.DRUMS
+}
+
+priv fn Model.counted(m: Model) -> Counts {
+    let p = m.song.project()
+    let out = Counts { tempo: p.bpm.at(0.0), effects: p.main_effects.len() }
+    for t in p.tracks {
+        out.effects += t.effects.len()
+        if t.instrument is .Some(d) && d.kind != catalog.DRUMS { out.players += 1 }
+    }
+    for c in p.clips {
+        if !m.has_notes(c) { out.sounds += 1 } else if m.on_drums(c) { out.beats += 1 } else {
+            out.tunes += 1
+            if m.song.clip_notes(c.id) is .Some(xs) { out.notes += xs.len() }
+        }
+    }
+    out
+}
+
+// Where the audio clips are, or how long they fade.
+priv fn Model.clip_values(m: Model, places: bool) -> Vec<(u32, f64)> {
+    [(c.id, if places { c.start + c.track.to_f64() * session.MAX_BEATS } else { c.fade_in + c.fade_out }) for c in m.song.project().clips if !m.has_notes(c)]
+}
+
+// The instruments of the tracks with their settings, each as one number.
+priv fn Model.sound_values(m: Model) -> Vec<(u32, f64)> {
+    let out: Vec<(u32, f64)> = []
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(d) {
+            let sum = d.kind.to_f64() * 1000003.0
+            for i in 0..d.params.len() { sum += d.params[i] * (i + 1).to_f64() }
+            out.push((t.id, sum))
+        }
+    }
+    out
+}
+
+priv fn Model.level_values(m: Model) -> Vec<(u32, f64)> {
+    let p = m.song.project()
+    let out = [(t.id, t.gain) for t in p.tracks]
+    out.push((0, p.master_gain))
+    out
+}
+
+priv fn differs(old: [(u32, f64)], now: [(u32, f64)]) -> bool { now.any({ x => old.any({ o => o.0 == x.0 && o.1 != x.1 }) }) }
+
+// Keeps the first value of each id, and forgets those that are gone: a later thing may get the same id.
+priv fn keep_first(old: [(u32, f64)], now: [(u32, f64)]) -> Vec<(u32, f64)> {
+    [if old.find_index({ o => o.0 == x.0 }) is .Some(i) { old[i] } else { x } for x in now]
+}
+
+priv fn Model.look_at_values(mut m: Model) {
+    let s: view Seen = m.tours.seen
+    let next = Seen {
+        places: keep_first(s.places, m.clip_values(true)), fades: keep_first(s.fades, m.clip_values(false))
+        sounds: keep_first(s.sounds, m.sound_values()), levels: keep_first(s.levels, m.level_values())
+    }
+    m.tours.seen = next
+}
+
+// What the box says for a step as things are now, and the controls that lead there.
+priv fn Model.tour_step(m: Model, tour: Tour, at: u64) -> (str, Vec<str>) {
+    let lang = m.prefs.lang
+    let menu = tr(lang, "bar.project_menu")
+    let covered = m.mixer || m.launch.open
+    // Only the mix can be done without the lanes in sight.
+    let lanes = match tour { .Beat => at == 3, .Sound => at < 3 && !m.taking(), .Melody => at < 4, .Mix => false }
+    if lanes && covered { return m.way_back() }
+    let play_key = m.key_after("Space")
+    let play = m.with_key(tr(lang, if m.clock.playing { "bar.pause" } else { "bar.play" }), "Space")
+    match tour {
+        .Beat => match at {
+            0 => (tour_words1("beat.open", group_label(lang, "Play and write")), ["Drum steps", group_label(lang, "Play and write"), menu])
+            1 => (tour_words("beat.add"), [])
+            2 => (tour_words1("beat.play", play_key), [play])
+            3 => {
+                let beat = m.newest_clip(true, true)
+                let key = m.key_or("Ctrl+D", "Duplicate")
+                if beat is .Some(id) && m.is_picked(id) { (tour_words1("beat.repeat", key), m.clip_names(beat)) } else { m.with_clip(beat, tour_words1("beat.select", key)) }
+            }
+            _ => (tour_words("beat.tempo"), [tr(lang, "bar.tempo_label")])
+        }
+        .Sound => match at {
+            0 => if m.rec.stage is .Saving { (tour_words("sound.wait"), []) }
+                else if m.taking() { (tour_words("sound.stop"), [tr(lang, "bar.stop_recording")]) }
+                else if !m.rec.armed.is_empty() { (tour_words("sound.arm"), [tr(lang, "bar.record")]) }
+                else if m.builtin.shown { (tour_words("sound.pick"), [SOUND_LIST]) }
+                else { (tour_words("sound.get"), ["Sounds"]) }
+            1 => m.with_clip(m.newest_clip(false, false), tour_words1("sound.move", m.key_or("Ctrl+Right", "Ctrl+Right")))
+            2 => m.with_clip(m.newest_clip(false, false), tour_words1("sound.fade", m.key_or("Alt+Up", "Alt+Up")))
+            _ => (tour_words1("sound.play", play_key), [play])
+        }
+        .Melody => {
+            let track = m.newest_player()
+            let (id, name): (u32, str) = if track is .Some(t) { (t.id, t.name.clone()) } else { (0, "") }
+            match at {
+                0 => {
+                    let label = if m.song.project().tracks.is_empty() { "Add instrument track" } else { "Instrument track" }
+                    (tour_words1("melody.track", label), [label])
+                }
+                1 => if m.dock is .Some(d) && d.instrument { (tour_words("melody.sound"), ["Next"]) }
+                    else { (tour_words1("melody.panel", name), ["Instrument of $name"]) }
+                2 => (tour_words2("melody.clip", name, m.key_or("Ctrl+K", "Ctrl+K")), ["$LANE_OF$id"])
+                3 => if m.notes_h() > 0.0 { (tour_words1("melody.notes", "${m.counted().notes - std.num.min(m.counted().notes, m.tours.before.notes)}"), [NOTE_GRID]) }
+                    else { m.with_clip(m.newest_clip(true, false), tour_words("melody.open")) }
+                _ => (tour_words1("melody.play", play_key), [play])
+            }
+        }
+        .Mix => {
+            let track = m.track_to_mix()
+            match at {
+                0 => (tour_words("mix.song"), ["Load the demo song", group_label(lang, "Project"), menu])
+                1 => {
+                    let label = tr(lang, "bar.mixer")
+                    if m.bar_w() >= BAR_MIXER { (tour_words2("mix.open", label, m.key_after("M")), [label]) } else { (tour_words("mix.open_menu"), ["Mixer", menu]) }
+                }
+                2 => if m.mixer { (tour_words("mix.level"), ["$track level"]) } else { (tour_words("mix.volume"), ["$track volume"]) }
+                3 => if m.menu is .AddEffect { (tour_words("mix.choose"), ["Reverb"]) }
+                    else if m.dock is .Some(d) && !d.instrument { (tour_words1("mix.effect", track), ["+ Add"]) }
+                    else if m.mixer { (tour_words1("mix.effect", track), ["Add an effect to $track"]) }
+                    else { (tour_words1("mix.effects", track), ["Effects of $track"]) }
+                _ => if m.export_ui.is_running() { (tour_words("mix.wait"), []) }
+                    else if m.menu is .Export { (tour_words("mix.start"), ["Export"]) }
+                    else if m.w >= BAR_EXPORT { (tour_words1("mix.export", tr(lang, "bar.export")), [tr(lang, "bar.export")]) }
+                    else { (tour_words("mix.export_menu"), ["Export…", menu]) }
+            }
+        }
+    }
+}
+
+// Places that are no controls of their own, or share their name; see `Model.own_place`.
+priv const SOUND_LIST: str = "\u{1}sounds"
+priv const NOTE_GRID: str = "\u{1}notes"
+priv const LANE_OF: str = "\u{1}lane "
+
+priv fn Model.key_after(m: Model, keys: str) -> str {
+    let now = m.key_or(keys, "")
+    if now.is_empty() { "" } else { " ($now)" }
+}
+
+priv fn Model.way_back(m: Model) -> (str, Vec<str>) {
+    let lang = m.prefs.lang
+    let (key, shown, label, menu, keys): (str, bool, str, str, str) = if m.launch.open {
+        ("back.launcher", m.bar_w() >= BAR_LAUNCH, tr(lang, "bar.launcher"), "Clip launcher", "G")
+    } else { ("back.mixer", m.bar_w() >= BAR_MIXER, tr(lang, "bar.mixer"), "Mixer", "M") }
+    let way: Vec<str> = [menu, tr(lang, "bar.project_menu")]
+    if shown { (tour_words2(key, label, m.key_after(keys)), [label]) } else { (tour_words("back.menu"), way) }
+}
+
+// The last clip that was made of a kind: audio, a beat or a tune.
+priv fn Model.newest_clip(m: Model, notes: bool, drums: bool) -> Option<u32> {
+    let best = 0u32
+    for c in m.song.project().clips { if m.has_notes(c) == notes && (!notes || m.on_drums(c) == drums) { best = std.num.max(best, c.id) } }
+    if best == 0 { .None } else { .Some(best) }
+}
+
+priv fn Model.clip_names(m: Model, clip: Option<u32>) -> Vec<str> {
+    if clip is .Some(id) && m.song.clip(id) is .Some(c) { [m.clip_label(c)] } else { [] }
+}
+
+// The text for a clip in view, or how to bring it back.
+priv fn Model.with_clip(m: Model, clip: Option<u32>, text: str) -> (str, Vec<str>) {
+    if clip is .Some(id) && m.song.clip(id) is .Some(c) {
+        let left = m.x_of(c.start)
+        let row = m.rows().view_of().any({ r => m.song.project().tracks[r.ix].id == c.track })
+        if left >= m.timeline_w() || m.x_of(c.end(m.bpm())) <= 0.0 || !row { return (tour_words1("find", m.key_or("W", "Ctrl+K")), []) }
+    }
+    (text.clone(), m.clip_names(clip))
+}
+
+priv fn Model.newest_player(m: Model) -> Option<session.Track> {
+    let best: Option<session.Track> = .None
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(d) && d.kind != catalog.DRUMS && (best is .None || best is .Some(b) && b.id < t.id) { best = .Some(t.clone()) }
+    }
+    best
+}
+
+// The name of the chosen track, or of the first that holds clips.
+priv fn Model.track_to_mix(m: Model) -> str {
+    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) { return t.name.clone() }
+    for t in m.song.project().tracks { if t.kind == session.TRACK { return t.name.clone() } }
+    "Main"
+}
+
+priv fn Model.own_place(m: Model, name: str) -> Option<(f64, f64, f64, f64)> {
+    if name == SOUND_LIST { return .Some((0.0, RULER_Y + RULER_H + FILTER_H, FILES_W, m.files_h())) }
+    if name == NOTE_GRID {
+        let h = m.notes_h()
+        return if h > 0.0 { .Some((FILES_W, m.h - STATUS_H - h, m.w - FILES_W, h)) } else { .None }
+    }
+    if !name.starts_with(LANE_OF) { return .None }
+    for r in m.rows() {
+        if name == "$LANE_OF${m.song.project().tracks[r.ix].id}" { return .Some((TIMELINE_X, LANES_Y + std.f64.max(0.0, r.y), std.f64.min(240.0, m.timeline_w()), std.f64.min(r.h, m.lanes_h() - r.y))) }
+    }
+    .None
+}
+
+/// Finds the thing to use among the controls on the screen. True if it is somewhere else than before.
+pub fn Model.point_tour(mut m: Model, s: ui.web.Surface<Msg>) -> bool {
+    if m.tours.tour.is_none() { return false }
+    let place = m.find_place(s)
+    if place == m.tours.place { return false }
+    m.tours.place = place
+    true
+}
+
+priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, f64, f64)> {
+    if m.tours.names.is_empty() { return .None }
+    let no_nodes: Vec<ui.engine.A11yNode> = []
+    let no_bytes: Vec<u8> = []
+    let nodes = Vec.filled<ui.engine.A11yNode>(s.copy_controls(mut no_nodes).to_u64(), ui.engine.A11yNode {
+        id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0
+    })
+    let bytes = Vec.filled<u8>(s.copy_names(mut no_bytes).to_u64(), 0)
+    let _ = s.copy_controls(mut nodes)
+    let _ = s.copy_names(mut bytes)
+    for name in m.tours.names {
+        if m.own_place(name) is .Some(at) { return .Some(at) }
+        let wanted = std.bytes.of_str(name)
+        for n in nodes {
+            let (from, to) = (n.label_at.to_u64(), n.label_at.to_u64() + n.label_len.to_u64())
+            if to > bytes.len() || bytes[from..to] != wanted { continue }
+            // What is left of it inside the window.
+            let (x, y) = (std.f64.max(0.0, n.x.to_f64()), std.f64.max(0.0, n.y.to_f64()))
+            let (w, h) = (std.f64.min(m.w, n.x.to_f64() + n.w.to_f64()) - x, std.f64.min(m.h, n.y.to_f64() + n.h.to_f64()) - y)
+            if w > 0.0 && h > 0.0 { return .Some((x, y, w, h)) }
+        }
+    }
+    .None
+}
+
+// The corner for a box of this size that leaves the thing to use free. It stays above the panels at the bottom.
+priv fn Model.tour_corner(m: Model, w: f64, h: f64) -> (f64, f64) {
+    let low = std.f64.max(LANES_Y + 4.0, m.h - STATUS_H - m.detail_h() - h - 8.0)
+    let right = std.f64.max(4.0, m.w - w - 8.0)
+    let corners = [(8.0f64, low), (right, low), (right, BAR_H + 8.0), (8.0, BAR_H + 8.0)]
+    let .Some((x, y, pw, ph)) = m.tours.place else { return corners[0] }
+    for (cx, cy) in corners {
+        if cx >= x + pw + 6.0 || cx + w <= x - 6.0 || cy >= y + ph + 6.0 || cy + h <= y - 6.0 { return (cx, cy) }
+    }
+    corners[0]
+}
+
+// Breaks a text into lines.
+priv fn tour_lines(mut v: ui.View<Msg>, text: str, w: f64, font: ui.Font) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    for word in text.split(" ") {
+        let next = if now.is_empty() { word.clone() } else { "$now $word" }
+        // The page may draw a little wider than measured.
+        if !now.is_empty() && v.measure_text(next, font).to_f64() > w * 0.95 {
+            out.push(now)
+            now = word.clone()
+        } else { now = next }
+    }
+    out.push(now)
+    out
+}
+
+/// Draws the box of the open tour and a frame around the thing to use. All around them stays in use.
+pub fn draw_first_steps(mut v: ui.View<Msg>, m: Model) {
+    let .Some(tour) = m.tours.tour else { return }
+    let steps = tour_length(tour)
+    let ended = m.tours.at == steps
+    let font = ui.Font.sized(12.0, 0)
+    let w = std.f64.min(TOUR_W, m.w - 8.0)
+    let lines = tour_lines(mut v, m.tours.text, w - 28.0, font)
+    let h = 44.0 + lines.len().to_f64() * TOUR_LINE_H + if ended { 32.0 } else { 0.0 }
+    let (x, y) = m.tour_corner(w, h)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("tour", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        if m.tours.place is .Some((px_, py, pw, ph)) {
+            frame_around(mut v, m, px_ - 4.0, py - 4.0, pw + 8.0, ph + 8.0, 1.0, WHITE)
+            frame_around(mut v, m, px_ - 3.0, py - 3.0, pw + 6.0, ph + 6.0, 3.0, ON)
+        }
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 2.0, border: .Some(rgb(ON)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: frame }) { mut v =>
+            write(mut v, tour_words(tour_key(tour)), 14.0, 10.0, w - 130.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            let count = if ended { tour_words("finished") } else { tour_words2("count", "${m.tours.at + 1}", "$steps") }
+            write(mut v, count, w - 118.0, 10.0, 80.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            for i in 0..lines.len() { write(mut v, lines[i], 14.0, 34.0 + i.to_f64() * TOUR_LINE_H, w - 24.0, 16.0, TEXT, font) }
+            v.row("top", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (w - 32.0).to_f32(), top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                value_button(mut v, "close", tour_words("close"), "×", .Plain, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), Msg.FirstSteps { msg: .Close })
+            }
+            if ended { v.row("bottom", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 14.0, top: (h - 34.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                button(mut v, "more", tour_words("list.more"), .On, 90.0, 24.0, false, Msg.FirstSteps { msg: .Choose })
+            } }
+        }
+    }
+}
+
+// The lines of a rectangle, inside the window.
+priv fn frame_around(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, thick: f64, colour: u32) {
+    let (left, top) = (std.f64.max(0.0, x), std.f64.max(0.0, y))
+    let (right, bottom) = (std.f64.min(m.w, x + w), std.f64.min(m.h, y + h))
+    block(mut v, left, top, right - left, thick, rgb(colour))
+    block(mut v, left, bottom - thick, right - left, thick, rgb(colour))
+    block(mut v, left, top, thick, bottom - top, rgb(colour))
+    block(mut v, right - thick, top, thick, bottom - top, rgb(colour))
+}
+
+/// The list of tours.
+pub fn draw_tours(mut v: ui.View<Msg>, m: Model) {
+    let h = 108.0 + TOUR_ROW_H * TOURS.len().to_f64()
+    panel(mut v, m, (m.w - TOUR_LIST_W) / 2.0, m.h / 4.0, TOUR_LIST_W, h) { mut v =>
+        v.col("tours", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            whole_line(mut v, "title", tour_words("list"), 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "about", tour_words("list.about"), 11.0, 0, DIM_TEXT)
+            v.col("list", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                for i in 0..TOURS.len() { v.col_ix(i, ui.Box { h: .Hug }) { mut v => tour_row(mut v, TOURS[i], m.tours.marks & tour_bit(TOURS[i]) != 0) } }
+            }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "cancel", tour_words("list.cancel"), .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn tour_row(mut v: ui.View<Msg>, t: Tour, done: bool) {
+    let w = TOUR_LIST_W - 28.0
+    let (name, about) = (tour_words(tour_key(t)), tour_words("${tour_key(t)}.about"))
+    v.stack("row", ui.Box { w: px(w), h: px(TOUR_ROW_H) }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+        })
+        v.button_box("press", name, .Fill, .Fill, style, Msg.FirstSteps { msg: .Start { tour: t } })
+        v.describe(0, if done { "$about. ${tour_words("list.done")}" } else { about })
+        v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, name, 10.0, 6.0, w - 80.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, about, 10.0, 24.0, w - 20.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            if done { write(mut v, tour_words("list.done"), w - 70.0, 7.0, 60.0, 15.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+        }
+    }
+}
+
+/// The offer in an empty song, until it is hidden or every tour was done.
+pub fn draw_tour_offer(mut v: ui.View<Msg>, m: Model) {
+    if m.tours.tour.is_some() || m.tours.marks & HIDDEN != 0 || m.tours.marks == HIDDEN - 1 { return }
+    v.row("tours", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+        button(mut v, "choose", tour_words("list.new"), .Plain, 180.0, 28.0, false, Msg.FirstSteps { msg: .Choose })
+        value_button(mut v, "hide", tour_words("list.hide"), "×", .Plain, 28.0, 28.0, ui.Font.aligned(13.0, 0, .Center), Msg.FirstSteps { msg: .Hide })
+    }
+}
+
+/// The tours done and whether the offer was hidden, for the host to keep with the person's settings. A number above 31 only
+/// asks. 0 for an unknown handle.
+@export("app_tours")
+pub fn app_tours(handle: u64, set: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set <= ALL_MARKS {
+        s.model.tours.marks = set
+        s.model.stale = true
+    }
+    s.model.tours.marks
+}
