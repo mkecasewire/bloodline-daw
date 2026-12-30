@@ -169,7 +169,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
-        .Styles { first } => style_menu(mut v, m, d, left + 172.0, y, first)
+        .Styles { first } => style_menu(mut v, m, d, left + 492.0, y, first)
         .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 1).to_f64() * ITEM_H) { mut v =>
             for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })

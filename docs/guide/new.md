@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Hear all of an SF2 or SFZ instrument.** Vibrato, sounds on letting go, playing styles you choose by name or key, and the sliders of the file.
+  Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
   [Choose track to record](app) Read more in [Recording](recording.md).
 - **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.

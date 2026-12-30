@@ -10,15 +10,15 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { alloc, instantiate } from '../../web/wasm.js'
 import { decodeTrap } from '../../web/blood-ui/trap.js'
-import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomWave } from './damage.mjs'
+import { damageBytes, damageJson, damageXml, HOSTILE_FLOATS, HOSTILE_INTS, randomFlac, randomMidi, randomSampled, randomWave } from './damage.mjs'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 export const OUT = join(root, 'out/fuzz')
-export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper']
-const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'] }
+export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton', 'reaper', 'sampled']
+const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'], reaper: ['readers'], sampled: ['readers'] }
 
 // The packages behind tools/fuzz/readers.blood, by folder.
-const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper' }
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave', reaper: 'reaper', multisample: 'multisample', synth: 'synth', catalog: 'catalog' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -40,8 +40,8 @@ export function buildCopy(name, out, edits = []) {
     writeFileSync(join(folder, 'workspace.blood'), workspace.replace('members: [', 'members: ["readers", '))
     mkdirSync(join(folder, 'readers'))
     cpSync(join(root, 'tools/fuzz/readers.blood'), join(folder, 'readers/readers.blood'))
-    const deps = Object.values(READERS).map((dep) => `Dep { name: "${dep}", caps: [] }`)
-    writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
+    const deps = Object.values(READERS).map((dep) => `Dep { name: "${dep}", caps: [${dep === 'synth' ? '.Fs' : ''}] }`)
+    writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [.Fs], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
     for (const [file, from, to] of edits) {
       const text = readFileSync(join(folder, file), 'utf8')
       if (text.split(from).length !== 2) throw Error(`${file} does not hold this once: ${from}`)
@@ -641,9 +641,9 @@ function reader(name, modules, extension, random, units = letters) {
     run(data, beat) {
       const it = new Instance(modules.readers, beat)
       // The size of the pieces depends on the file, so that the same file is always read in the same way.
-      const args = name === 'flac' ? [[1, 7, 1000, 2 ** 31][data.length % 4], 4_000_000] : []
+      const args = name === 'flac' ? [[1, 7, 1000, 2 ** 31][data.length % 4], 4_000_000] : name === 'sampled' ? [0] : []
       const code = it.call(`read_${name}`, data.slice(), ...args)
-      check(code < 1000, `read_${name}: impossible output`)
+      check(code < 1000, `read_${name}: impossible output (${code})`)
       return code === 0
     },
   }
@@ -654,6 +654,7 @@ export function open(target, files = {}) {
   const modules = Object.fromEntries(MODULES[target].map((name) => [name, new WebAssembly.Module(readFileSync(files[name] ?? moduleFile(name)))]))
   if (target === 'flac') return { ...reader('flac', modules, 'flac', randomFlac), modules }
   if (target === 'midi') return { ...reader('midi', modules, 'mid', randomMidi), modules }
+  if (target === 'sampled') return { ...reader('sampled', modules, 'sfz', randomSampled), modules }
   if (target === 'reaper') return { ...reader('reaper', modules, 'rpp'), modules }
   if (target === 'wave') return { ...reader('wave', modules, 'wav', randomWave, chunksOf), modules }
   return { ...{ project, plan, ableton, app: calls.bind(null, 'app'), engine: calls.bind(null, 'engine') }[target](modules, startingPoints(modules)), modules }

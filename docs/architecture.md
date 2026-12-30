@@ -175,8 +175,14 @@ to take it before the effects of that track and `3 + 2k` after them. Only kinds 
 Devices are sorted by owner, the instrument first, then in chain order; one that is switched off is left out. Settings
 and sample ids follow in device order. Their number and ranges come from `catalog/`. Up to 512 devices, 16 effects in a
 chain, and one instrument on an ordinary track. In a whole plan the settings of an SF2 or SFZ instrument (110) are followed
-by its zones, 38 numbers each, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
+by rows of 38 numbers, and it has as many samples as it needs. Device ids are unique across tracks, sends and devices.
 Groups, sends and keys together may not go round in a circle (code 8).
+
+The rows of an SF2 or SFZ instrument: a zone begins with the number of its recording. A row that begins with -1 adds up to
+18 settings to the zone before it, each as an id and a value: LFOs, the pitch envelope, playing styles, controllers. A row
+that begins with -2 belongs to the instrument: its first playing style, a slider or a style, with the name as character codes.
+Rows that a zone does not need are left out, so an instrument from before version 33 has only zones and sounds as it did.
+`multisample/more.blood` writes and reads them. In front of the rows, the settings from 4 on are the playing style and eight sliders.
 
 ## Groups, returns, sends and takes in `session`
 
@@ -191,7 +197,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
+- Saved files have version 33, and versions 1 to 32 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 

@@ -378,7 +378,8 @@ priv fn push_about(mut out: Vec<f64>, kind: f64, number: f64, start: f64, wheel:
     let left = ZONE_WORDS - NAME_AT
     for c in name.chars() {
         if left == 0 { break }
-        out.push(c.to_f64())
+        // Only letters can be read again.
+        out.push(std.f64.max(c.to_f64(), 32.0))
         left -= 1
     }
     for _ in 0..left { out.push(0.0) }

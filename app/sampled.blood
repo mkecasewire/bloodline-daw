@@ -377,7 +377,8 @@ priv fn draw_sampled(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) 
         let styles = style_keys(x)
         if !styles.is_empty() {
             let at = std.num.min(x.params[catalog.SAMPLED_STYLE.to_u64()].to_u64(), styles.len() - 1)
-            value_button(mut v, "style", "Playing style", styles[at].1, .Field, 140.0, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Instrument { menu: .Styles { first: at / STYLE_ROWS * STYLE_ROWS } } })
+            button(mut v, "style", styles[at].1, .Field, 140.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Styles { first: at / STYLE_ROWS * STYLE_ROWS } } })
+            v.describe(0, "Playing style: ${styles[at].1}")
         }
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
     }

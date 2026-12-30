@@ -202,7 +202,7 @@ test "playing styles, connected notes and sounds on release" {
 
 test "controllers become sliders, the named ones first" {
     let l = sfz("
-<control> label_cc21=Bow noise label_cc1=Dynamics set_cc1=64 set_cc21=127 label_cc99=Unused
+<control> label_cc21=Bow\u{1}noise label_cc1=Dynamics set_cc1=64 set_cc21=127 label_cc99=Unused
 <global> sample=a.wav
 <region> xfin_locc1=0 xfin_hicc1=127 cutoff=500 cutoff_oncc30=1200
 <region> amplitude_oncc21=50 pan_oncc21=-100 locc30=64 hicc40=10 volume_curvecc21=1
