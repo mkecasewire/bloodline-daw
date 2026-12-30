@@ -1,0 +1,137 @@
+/// Settings, the table of resonances and factory sounds of the vowel effect, in saved order.
+namespace catalog
+
+/// The vowel when moved by hand: a whole number is a place in `VOWELS`, and a fraction lies between two of them.
+pub const VOW_VOWEL: u32 = 0
+/// Whose voice, a place in `VOW_VOICES`.
+pub const VOW_VOICE: u32 = 1
+/// What moves the vowel, a place in `VOW_MOVEMENTS`.
+pub const VOW_MOVEMENT: u32 = 2
+/// Where a movement starts, a place in `VOWELS`.
+pub const VOW_FROM: u32 = 3
+/// Where a movement goes, a place in `VOWELS`.
+pub const VOW_TO: u32 = 4
+/// Length of one round in time with the song, a place in `TRM_DIVISIONS`.
+pub const VOW_TIME: u32 = 5
+/// How narrow the resonances are, in percent. 50 is about the width in a real voice.
+pub const VOW_SHARPNESS: u32 = 6
+/// Size of the head in percent. A bigger one moves every resonance down.
+pub const VOW_SIZE: u32 = 7
+/// Drive before the resonances, in percent.
+pub const VOW_DRIVE: u32 = 8
+/// Dry and wet balance, in percent. Zero passes the sound unchanged.
+pub const VOW_MIX: u32 = 9
+/// The way through one round, a place in `VOW_PATHS`.
+pub const VOW_PATH: u32 = 10
+/// The level that reaches the second vowel. The first one is `VOW_RANGE_DB` below.
+pub const VOW_LOUD: u32 = 11
+/// How fast the movement follows a louder sound.
+pub const VOW_ATTACK: u32 = 12
+/// How fast the movement follows a quieter sound.
+pub const VOW_RELEASE: u32 = 13
+/// Level of the vowels, before the mix.
+pub const VOW_OUTPUT: u32 = 14
+
+/// The vowels by number, in the order in which the mouth passes them: each step is a small one.
+pub const VOWELS: [str; 5] = ["U", "O", "A", "E", "I"]
+/// The voices by number.
+pub const VOW_VOICES: [str; 4] = ["Low", "Middle", "High", "Child"]
+/// What can move the vowel, by number.
+pub const VOW_MOVEMENTS: [str; 3] = ["By hand", "In time", "By loudness"]
+/// The ways through one round, by number.
+pub const VOW_PATHS: [str; 3] = ["Back and forth", "One way", "Jump"]
+/// The span of levels that a movement by loudness covers.
+pub const VOW_RANGE_DB: f64 = 24.0
+
+/// Centres of the five resonances in Hz, for each voice and then each vowel.
+///
+/// The first three are the averages for men (low), women (high) and children in Table II of G. E. Peterson and
+/// H. L. Barney, "Control methods used in a study of the vowels", J. Acoust. Soc. Am. 24 (1952): their vowels of
+/// "who'd", "hawed", "hod", "head" and "heed". The middle voice is the geometric mean of men and women. The paper has no
+/// fourth and fifth, which hardly change with the vowel: these are the quarter-wave resonances of a tube, 7c / 4L and
+/// 9c / 4L, for a mouth and throat of 17.5 cm (low), and shorter for the other voices.
+pub const VOW_CENTRES: [[[f64; 5]; 5]; 4] = [
+    [
+        [300.0, 870.0, 2240.0, 3500.0, 4500.0], [570.0, 840.0, 2410.0, 3500.0, 4500.0], [730.0, 1090.0, 2440.0, 3500.0, 4500.0]
+        [530.0, 1840.0, 2480.0, 3500.0, 4500.0], [270.0, 2290.0, 3010.0, 3500.0, 4500.0]
+    ]
+    [
+        [330.0, 910.0, 2450.0, 3800.0, 4900.0], [580.0, 880.0, 2560.0, 3800.0, 4900.0], [790.0, 1150.0, 2620.0, 3800.0, 4900.0]
+        [570.0, 2070.0, 2720.0, 3800.0, 4900.0], [290.0, 2530.0, 3160.0, 3800.0, 4900.0]
+    ]
+    [
+        [370.0, 950.0, 2670.0, 4100.0, 5300.0], [590.0, 920.0, 2710.0, 4100.0, 5300.0], [850.0, 1220.0, 2810.0, 4100.0, 5300.0]
+        [610.0, 2330.0, 2990.0, 4100.0, 5300.0], [310.0, 2790.0, 3310.0, 4100.0, 5300.0]
+    ]
+    [
+        [430.0, 1170.0, 3260.0, 4700.0, 6000.0], [680.0, 1060.0, 3180.0, 4700.0, 6000.0], [1030.0, 1370.0, 3170.0, 4700.0, 6000.0]
+        [690.0, 2610.0, 3570.0, 4700.0, 6000.0], [370.0, 3200.0, 3730.0, 4700.0, 6000.0]
+    ]
+]
+
+/// One setting of the vowel effect in saved order.
+pub fn vowel_param(index: u32) -> Option<Param> {
+    match index {
+        VOW_VOWEL => .Some(knob("Vowel", "vowel", 0.0, 4.0, 2.0))
+        VOW_VOICE => .Some(choice("Voice", 3.0, 0.0))
+        VOW_MOVEMENT => .Some(choice("Movement", 2.0, 0.0))
+        VOW_FROM => .Some(choice("From", 4.0, 4.0))
+        VOW_TO => .Some(choice("To", 4.0, 1.0))
+        VOW_TIME => .Some(choice("Time", 19.0, 13.0))
+        VOW_SHARPNESS => .Some(knob("Sharpness", "%", 0.0, 100.0, 50.0))
+        VOW_SIZE => .Some(knob("Head size", "%", 70.0, 140.0, 100.0))
+        VOW_DRIVE => .Some(knob("Drive", "%", 0.0, 100.0, 0.0))
+        VOW_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        VOW_PATH => .Some(choice("Path", 2.0, 0.0))
+        VOW_LOUD => .Some(knob("Loud at", "dB", -48.0, 0.0, -12.0))
+        VOW_ATTACK => .Some(knob("Attack", "ms", 1.0, 200.0, 10.0))
+        VOW_RELEASE => .Some(knob("Release", "ms", 10.0, 1000.0, 150.0))
+        VOW_OUTPUT => .Some(knob("Output", "dB", -24.0, 12.0, 0.0))
+        _ => .None
+    }
+}
+
+/// The names of a choice of the vowel effect, empty for any other setting.
+pub fn vowel_choices(index: u32) -> Vec<str> {
+    match index {
+        VOW_VOICE => [x.clone() for x in VOW_VOICES]
+        VOW_MOVEMENT => [x.clone() for x in VOW_MOVEMENTS]
+        VOW_FROM | VOW_TO => [x.clone() for x in VOWELS]
+        VOW_TIME => [x.clone() for x in TRM_DIVISIONS]
+        VOW_PATH => [x.clone() for x in VOW_PATHS]
+        _ => []
+    }
+}
+
+/// A place between the vowels in words, such as "A" or "A 30% E".
+pub fn vowel_text(value: f64) -> str {
+    let last = VOWELS.len() - 1
+    let share = std.f64.round(std.f64.clamp(value, 0.0, last.to_f64()) * 100.0).to_u64()
+    let i = share / 100
+    if share % 100 == 0 { VOWELS[i].clone() } else { "${VOWELS[i]} ${share % 100}% ${VOWELS[i + 1]}" }
+}
+
+/// The place that `vowel_text` gave a name, in any case, or `.None`.
+pub fn vowel_place(text: str) -> Option<f64> {
+    let wanted = std.text.lower(text.trim())
+    for i in 0..=100 * (VOWELS.len() - 1) {
+        let x = i.to_f64() / 100.0
+        if std.text.lower(vowel_text(x)) == wanted { return .Some(x) }
+    }
+    .None
+}
+
+priv struct VowelSound {
+    name: str
+    values: [f64; 15]
+}
+
+priv const VOWEL_SOUNDS: [VowelSound; 6] = [
+    //                                          vowel, voice, move, from, to, time, sharp, size, drive, mix, path, loud, att, rel, out
+    VowelSound { name: "Bass that says yoy", values: [2.0, 0.0, 1.0, 4.0, 1.0, 13.0, 60.0, 105.0, 35.0, 100.0, 0.0, -12.0, 10.0, 150.0, 0.0] }
+    VowelSound { name: "Choir from a pad", values: [2.0, 2.0, 0.0, 1.0, 2.0, 17.0, 35.0, 100.0, 0.0, 85.0, 0.0, -12.0, 10.0, 150.0, 0.0] }
+    VowelSound { name: "Drums that answer", values: [2.0, 1.0, 2.0, 0.0, 2.0, 13.0, 45.0, 95.0, 20.0, 70.0, 0.0, -8.0, 2.0, 90.0, 0.0] }
+    VowelSound { name: "Guitar wah by touch", values: [2.0, 0.0, 2.0, 1.0, 3.0, 13.0, 40.0, 100.0, 15.0, 90.0, 0.0, -14.0, 6.0, 180.0, 0.0] }
+    VowelSound { name: "Robot lead in eighths", values: [2.0, 1.0, 1.0, 2.0, 4.0, 10.0, 75.0, 100.0, 40.0, 100.0, 2.0, -12.0, 10.0, 150.0, -3.0] }
+    VowelSound { name: "Slow opening for a drone", values: [2.0, 0.0, 1.0, 0.0, 3.0, 18.0, 55.0, 125.0, 10.0, 100.0, 0.0, -12.0, 10.0, 150.0, 0.0] }
+]
