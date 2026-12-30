@@ -233,6 +233,7 @@ function bench(rows, { seconds = 100, places = 1 } = {}) {
   const stretches = createStretches({
     app: {
       ready: () => ready,
+      map: () => [],
       next: () => rows.map((row) => ({ sample: 1, speed: 1.25, semitones: row.id, from: 0, dur: 0, part: false, at: 0, wait: 0, covered: false, ...rest, ...row })),
       started: (id, frames) => void log.started.push([id, frames]),
       done(id) {

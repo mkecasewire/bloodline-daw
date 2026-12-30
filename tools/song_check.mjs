@@ -490,11 +490,12 @@ async function launchSet() {
 }
 
 async function changeSet() {
-  // A loop that follows the tempo goes to where the tempo changes, and is cut there.
+  // A loop that follows the tempo goes to where the tempo changes, and stays in one piece.
   const { y } = await box('Congas menu')
   const [from, to] = [14, 16].map(bar => LANES_X + SET_BAR * (bar - 1) + 20)
   await drag(from, y + 2, to, y + 2)
-  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 9)
+  await stored('a loop over the change of tempo', p => count(p, 'Congas') === 8 && p.clips.some(c => c.tempo && p.tracks.find(t => t.id === c.track).name === 'Congas'
+    && p.bpm.some(({ beat }) => c.start < beat - 0.01 && c.start + c.dur * c.tempo / 60 > beat + 0.01)))
   // A pad without a sound gets one.
   await click('Instrument of Kit')
   await click('Pad 3')

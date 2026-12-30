@@ -44,6 +44,9 @@ export function stretchRows(words) {
   })
 }
 
+// Only audio whose speed changes on the way has a map.
+const bent = (map) => (map.length ? { map } : {})
+
 // How long the engine keeps audio that the project no longer uses: a cell of the launcher plays its old window to the end.
 const KEEP_MS = 30000
 
@@ -163,7 +166,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     const { speed, map } = job.change
     job.way = wayThrough(job.change, sample.rate)
     // As stretch.wasm counts them.
-    job.frames = map.length ? Math.round(map.at(-1) * sample.rate) : Math.floor(count * (1 / speed) + 0.5)
+    job.frames = map ? Math.round(map.at(-1) * sample.rate) : Math.floor(count * (1 / speed) + 0.5)
     job.channels = sample.channels.map(() => new Float32Array(job.frames))
   }
 
@@ -205,7 +208,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     const first = from ? Math.max(0, Math.round(way.source(from) - BEFORE_S * rate)) : 0
     const last = to === frames ? channels[0].length : Math.min(channels[0].length, Math.ceil(way.source(to)) + rate)
     const question = {
-      module, change: { ...change, map: way.part(first, last) }, rate, sides: channels.length,
+      module, change: { ...change, ...bent(way.part(first, last)) }, rate, sides: channels.length,
       frames: last - first, skip: from - Math.round(way.result(first)), count: to - from,
     }
     job.run = { ...hire(question), from, at: from, end, to, seam, fed: first, last, held: [] }
@@ -339,7 +342,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     const ids = new Set(rows.map((row) => row.id))
     for (const job of [...jobs.values()]) if (!ids.has(job.id)) discard(job)
     for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered } of rows) {
-      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, from, dur, loop: !!dur && !part, map: app.map(id) }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
+      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, from, dur, loop: !!dur && !part, ...bent(app.map(id)) }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
       Object.assign(jobs.get(id), { at, wait, covered })
     }
     pump()

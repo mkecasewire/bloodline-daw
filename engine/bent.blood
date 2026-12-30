@@ -14,6 +14,8 @@ priv const NEAR_HIT_S: f64 = 0.002
 priv const FREE_S: f64 = 0.01
 /// Beyond this it hops even over a hit.
 priv const FURTHEST_S: f64 = 0.0045
+/// Cells take turns with their hops, so that not all of them search in one block.
+priv const TURNS: u64 = 8
 /// How soon to look again when a hit is in the way.
 priv const AGAIN_S: f64 = 0.003
 /// A sound this many times louder than the time before it is a hit.
@@ -74,7 +76,7 @@ fn Engine.bend_decks(mut e: Engine) -> u64 {
             let base = head - (now.to_f64() - began) * bpm / (60.0 * e.rate) * per_beat
             let even = place_head(c, head, now, end, began)
             e.grid.decks[k].now = .Cell(even, voice_of(even, e.samples, declick))
-            e.grid.decks[k].bent = .Some(Bent { clip: c, base, per_beat, hop: now })
+            e.grid.decks[k].bent = .Some(Bent { clip: c, base, per_beat, hop: now + to_frame(SHORTEST_HOP_S, e.rate) * (k % TURNS) / TURNS })
         }
         if e.grid.decks[k].bent is .Some(b) && b.hop <= now { e.hop(k, b, began, end) }
         if e.grid.decks[k].bent is .Some(b) && b.hop > now { least = std.num.min(least, b.hop - now) }
@@ -130,7 +132,7 @@ priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
     }
     let free = FREE_S * e.rate
     let reach = if last { 0.0 } else if has_hit(l, r, want - free, want + long + fade + free, ms) { NEAR_HIT_S * e.rate } else { free }
-    let to = best_fit(l, r, head, want, reach, fade.to_u64(), std.num.max(1, (e.rate / 8000.0).to_u64()))
+    let to = best_fit(l, r, head, want, reach, fade.to_u64(), std.num.max(1, (e.rate / 4000.0).to_u64()))
     let moved = place_head(b.clip, to, now, end, began)
     turn(mut e.grid.decks[k], .Cell(moved, voice_of(moved, e.samples, to_frame(DECLICK_S, e.rate))), fade.to_u64(), true)
     e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b.clone() })
@@ -173,12 +175,20 @@ priv fn best_fit(l: [f32], r: [f32], head: f64, want: f64, reach: f64, n: u64, s
         if x > score { score = x; best = at.to_f64() }
         at += step
     }
-    if best == want || step == 1 { return best }
-    let middle = best.to_u64()
-    score = -2.0
-    for i in std.num.max(low, middle - std.num.min(middle, step))..=std.num.min(high, middle + step) {
-        let x = alikeness(l, r, a, i, n, 1)
-        if x > score { score = x; best = i.to_f64() }
+    // First every few frames, and then closer around the best.
+    let close = step
+    while close > 1 {
+        let next = std.num.max(1, close / 4)
+        let middle = std.f64.max(0.0, best).to_u64()
+        let last = std.num.min(high, middle + close)
+        let i = std.num.max(low, middle - std.num.min(middle, close))
+        score = -2.0
+        while i <= last {
+            let x = alikeness(l, r, a, i, n, next)
+            if x > score { score = x; best = i.to_f64() }
+            i += next
+        }
+        close = next
     }
     best
 }
@@ -188,9 +198,10 @@ priv fn alikeness(l: [f32], r: [f32], a: u64, b: u64, n: u64, step: u64) -> f32 
     let (ab, aa, bb) = (0.0f32, 0.0f32, 0.0f32)
     let i: u64 = 0
     while i < n {
-        ab += l[a + i] * l[b + i] + r[a + i] * r[b + i]
-        aa += l[a + i] * l[a + i] + r[a + i] * r[a + i]
-        bb += l[b + i] * l[b + i] + r[b + i] * r[b + i]
+        let (x, y) = (l[a + i] + r[a + i], l[b + i] + r[b + i])
+        ab += x * y
+        aa += x * x
+        bb += y * y
         i += step
     }
     if aa * bb > 0.0 { ab / std.f32.sqrt(aa * bb) } else { 0.0 }
