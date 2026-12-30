@@ -167,6 +167,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
         .Strip { id } => .Strip { id }
+        .StripEffect { track, id } => .StripEffect { track, id }
         .Fader { knob } => .Fader { knob }
         .Device { id } => .Device { id }
         .Setting { id, index, strip } => .Setting { id, index, strip }
@@ -379,6 +380,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
+        .StripEffect { .. } => { let _ = m.drag_to_track(t) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
         .Chord { .. } | .ChordEdge { .. } => m.drag_chord(d.grab, by, t.alt)
         .Lane => select_range(mut m, d, t)
@@ -551,6 +553,7 @@ priv fn release(mut m: Model, t: Touch) {
     let .Some(d) = move held else { return }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
+        if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -588,6 +591,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         // An open panel follows the track that is clicked.
         .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
+        .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }

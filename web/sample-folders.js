@@ -5,6 +5,8 @@ import { factsFromName } from './tags.js'
 
 // As `SampleRoot` in app/sample_folders.blood has them.
 const STATE = { ready: 0, reading: 1, ask: 2, choose: 3, gone: 4, connect: 5 }
+// What the companion says of a folder that the user took back there.
+const TAKEN_BACK = 'Choose this folder again'
 const MOST_FILES = 200000
 const MOST_FOLDERS = 50000
 const MAX_DEPTH = 60
@@ -109,9 +111,9 @@ function stretchInWorker({ rate, channels }, ratio, semitones) {
  * `unkeyed(file, seconds)`, `key(file, tonic, minor, clear, next)` and `shift(file)`; see the exports `app_samples…`.
  * `findKey(sample)` resolves to what `harmony` in listen.js gives. `pickFolder()` resolves to a folder handle and is missing where a browser has none; `pickFiles()` resolves to
  * all files of a folder. Both resolve to nothing if the user changes their mind. `companion()` is the companion app if it is
- * there, and `connect()` looks for it. `playhead()` is that of the song.
+ * there, and `connect()` looks for it. `playhead()` is that of the song. `takeBack(text)` ends what `inform(text)` shows.
  */
-export function createSampleFolders({ app, pickFolder, pickFiles, companion = () => undefined, connect = async () => {}, decode, findTempo, findKey, stretch = stretchInWorker, playhead, report, inform, storage = openSampleStore() }) {
+export function createSampleFolders({ app, pickFolder, pickFiles, companion = () => undefined, connect = async () => {}, decode, findTempo, findKey, stretch = stretchInWorker, playhead, report, inform, takeBack = () => {}, storage = openSampleStore() }) {
   const roots = []
   // Where every file is, by its number in the app: `[root, folder, name]`.
   const files = []
@@ -238,14 +240,15 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
         if (asked) report(`Start the Bloodline Companion app to use “${root.name}”.`)
         return tell()
       }
+      if (asked && root.state === STATE.choose) return chooseInCompanion(root)
       const paths = []
       try {
         root.state = STATE.reading
         tell()
         await companion().samples(root.key, (some) => some.forEach((path) => paths.push(`${root.name}/${path}`)))
       } catch (error) {
-        root.state = STATE.gone
-        report(`“${root.name}” could not be read: ${error.message}`)
+        root.state = error.message === TAKEN_BACK ? STATE.choose : STATE.gone
+        if (root.state === STATE.gone) report(`“${root.name}” could not be read: ${error.message}`)
         return tell()
       }
       return read(root, treeOf(paths) ?? treeOf([`${root.name}/`]))
@@ -268,10 +271,25 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       return open(begin({ name: handle.name || 'Drive', kind: 'handle', handle }), true)
     }
     if (!companion()?.folders) return chooseAgain()
-    inform('Choose the folder in the window of the Bloodline Companion.')
-    const chosen = await companion().chooseFolder()
+    return chooseInCompanion()
+  }
+
+  /** With `root`, a folder that was taken back is chosen again. */
+  async function chooseInCompanion(root) {
+    const text = 'Choose the folder in the window of the Bloodline Companion.'
+    inform(text)
+    let chosen
+    try {
+      chosen = await companion().chooseFolder()
+    } finally {
+      takeBack(text)
+    }
     if (!chosen) return
-    return open(roots.find((one) => one.key === chosen.id) ?? begin({ name: chosen.name, kind: 'companion', key: chosen.id }), true)
+    const known = roots.find((one) => one.key === chosen.id)
+    if (!known && root?.name === chosen.name) root.key = chosen.id
+    else root = known ?? begin({ name: chosen.name, kind: 'companion', key: chosen.id })
+    root.state = STATE.reading
+    return open(root, true)
   }
 
   /** Shows what was kept, and looks for changes where the browser does not have to ask. */
@@ -300,8 +318,18 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     if (root.state === STATE.ask) await open(root, true)
     if (root.kind === 'companion') {
       if (!companion()?.folders) throw Error('the Bloodline Companion app is not running')
-      const file = await companion().sample(root.key, folder + name)
-      return new File([await file.arrayBuffer()], name)
+      try {
+        const file = await companion().sample(root.key, folder + name)
+        return new File([await file.arrayBuffer()], name)
+      } catch (error) {
+        // The companion gives no reason for a file, but it does for the folder.
+        let reason = error
+        await companion()?.samples(root.key, () => {}).catch((why) => (reason = why))
+        if (reason.message !== TAKEN_BACK) throw reason
+        root.state = STATE.choose
+        tell()
+        throw Error(`choose the folder “${root.name}” again first`)
+      }
     }
     if (root.kind === 'files') {
       const file = root.files?.get(`${root.name}/${folder}${name}`)

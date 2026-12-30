@@ -303,6 +303,11 @@ without new project fields or a new plan version.
 | 20 | Duck to the beat | Every, depth, hold, recover, shape |
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 27 | Resonators | Kind, chord, root, spread, decay, brightness, struck at, mix, then six resonators of note, fine tuning, level and pan |
+| 24 | Space | Decay, size, pre-delay, shimmer and its pitch, freeze, tail and its length, damping of highs, mix, damping of lows, low cut, early sound, density, movement, unit of the pre-delay, duck, add while frozen |
+| 26 | Shifter | Ring on, shift, fine, ring frequency and wave, direction, width, feedback, delay, mix, what moves it, amount, LFO rate, time and rhythm |
+| 32 | Drum bus | Character, drive, crunch, hit, boom, boom note, boom decay, damp, squeeze, mix, output |
+| 33 | Grain cloud | Length, density, in time, position, position spread, pitch, pitch spread, scale, reverse, pan spread, feedback, freeze, timing spread, mix |
+| 34 | Distortion | Bands, kind and drive of the first band, tone before and after, high cut, gate, match level, output, mix, level and on of the first band, low cut, feedback, feedback pitch. Then a border, kind, drive, level and on for the second and the third band |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
 | 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
@@ -587,6 +592,7 @@ bl_watch(h, device: u32) -> bool                 measures what one effect does, 
 bl_watched(h, mut out: [f32]) -> u32             what it did since the last call; 0 when not watching
 bl_view(h, sources: [u32]) -> bool               measures up to two tracks after their level, 0 for Main, and no others; one that stays goes on
 bl_viewed(h, number: u32, mut out: [f32]) -> u32  what one of them sounds like, 645 numbers; 0 without it
+bl_cuts(h, mut out: [f64]) -> u32                most each effect turned down since the last call: id and dB in pairs; the values needed
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
@@ -672,7 +678,9 @@ where `frame` is `currentFrame` plus the wait, or −1 for a request that failed
 A key is taken before the fader, so a muted track, or one silenced by a solo, still controls the effect and keeps running.
 Delay compensation brings the key in time with the sound it controls. If the key comes later, the track holds its own
 sound back. A device before a plugin on the same track follows its own sound (a vocoder does nothing), because the page renders that track alone.
-The ducker takes the beat of the sound that reaches it, also when that is late.
+The ducker and the grain cloud take the beat of the sound that reaches them, also when that is late.
+What chance decides about a grain comes from the place in the song where it starts. A cloud that is frozen before there was any
+sound records four seconds first, live and in an export. A stop silences a frozen cloud and keeps the moment it caught.
 A vowel held by the vocoder fades after a stop and is gone at the next start.
 
 ### Playing by hand
@@ -926,6 +934,9 @@ so the metronome is not in it. The app (`app/meter_view.blood`) sends 232 when t
 nothing, and the page reads `app_view_sources`. Request 233 says how the person listens, by the place in `EARS`: `web/ears.js`
 changes only what the worklet gives to the speakers, after the outlets were read, so no export, recording or plan knows of it.
 
+`bl_cuts` lists every compressor, limiter, gate and other effect that turns down, for the bars in the mixer. It only reads what
+the effects have already worked out, allocates nothing and goes with the same reports.
+
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch, 12 cell. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
@@ -979,6 +990,7 @@ app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
 app_view_sources(h, mut out: [u32]) -> u32       what the Meters panel wants measured, for bl_view; empty while it is closed
 app_viewed(h, number: u32, values: [f32]) -> bool    layout of bl_viewed; false for a source the panel does not show
+app_effect_cuts(h, values: [f64]) -> bool        layout of bl_cuts; left out while nothing plays
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped

@@ -210,6 +210,68 @@ test('the companion gives a folder for good', async () => {
   assert.deepEqual(forgotten, ['ab12'])
 })
 
+test('the request to choose in the window of the companion goes away with the answer, also after a cancel', async () => {
+  const shown = new Set()
+  const during = []
+  const answers = [undefined, Error('The companion app has stopped.'), { id: 'ab12', name: 'Packs' }]
+  const companion = {
+    folders: true,
+    async chooseFolder() {
+      during.push(shown.size)
+      const answer = answers.shift()
+      if (answer instanceof Error) throw answer
+      return answer
+    },
+    async samples(id, each) { each(['a.wav']) },
+  }
+  const { mine, ready } = host({ companion: () => companion, inform: (text) => shown.add(text), takeBack: (text) => shown.delete(text) })
+  for (let i = 0; i < 3; i++) {
+    await mine.open(0)
+    assert.equal(shown.size, 0)
+  }
+  await ready()
+  assert.deepEqual(during, [1, 1, 1])
+})
+
+test('a folder that was taken back in the companion says so and can be chosen again', async () => {
+  let key = 'ab12'
+  let there = true
+  const companion = {
+    folders: true,
+    chooseFolder: async () => ({ id: key, name: 'Packs' }),
+    async samples(id, each) {
+      if (id !== key) throw Error('Choose this folder again')
+      if (!there) throw Error('It is not there. Is its drive connected?')
+      each(['a.wav', 'b.wav'])
+    },
+    async sample(id, path) {
+      if (id !== key || !there || path === 'b.wav') throw Error('There is no such audio file on this computer')
+      return { size: 1, arrayBuffer: () => wave(1).arrayBuffer() }
+    },
+  }
+  const { mine, log, ready, storage } = host({ companion: () => companion })
+  await mine.open(0)
+  await ready()
+  await assert.rejects(mine.make({ file: 1 }), /no such audio file/, 'only the file is gone')
+  there = false
+  await assert.rejects(mine.make({ file: 0 }), /Is its drive connected/)
+  there = true
+  key = 'cd34'
+  await assert.rejects(mine.make({ file: 0 }), /choose the folder “Packs” again first/)
+  await until(() => log.roots[0].state === 3)
+
+  // The next start finds out by itself.
+  const next = host({ storage, companion: () => companion })
+  await next.mine.open(-1)
+  await until(() => next.log.roots[0]?.state === 3)
+  assert.deepEqual(next.log.reports, [])
+
+  await mine.open(log.roots[0].id)
+  await ready()
+  assert.equal(log.roots.length, 1)
+  assert.equal((await mine.make({ file: 0 })).channels[0].length, 8000)
+})
+
 test('fifty thousand files come in parts, quickly and in little memory', async () => {
   const paths = Array.from({ length: 50000 }, (_, i) => `All/Pack ${i % 500}/Some drum sound ${i}.wav`)
   const top = treeOf(paths)

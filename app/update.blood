@@ -140,6 +140,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_device(asked, mut cmds)
             m.prune()
         }
+        .Strips { msg: asked } => if m.drag.is_none() { m.on_strips(asked, mut cmds) }
         .Chain { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -921,6 +922,12 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     if area is .Tempo { m.menu = .Time { x, y }; return }
     if area is .Device { id } {
         if !m.chosen_effects().contains(id) { m.pick_device(id) }
+        m.menu = .Effect { x, y }
+        return
+    }
+    if area is .StripEffect { track, id } {
+        m.target_effects(track)
+        m.pick_device(id)
         m.menu = .Effect { x, y }
         return
     }

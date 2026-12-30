@@ -67,6 +67,18 @@ test "an unwarped clip counts its content in seconds" {
     assert near(made.offset, 0.1) && near(made.dur, 0.25)
 }
 
+test "a path in the old form of the Mac gets its folders and its name" {
+    let cases: [(str, str); 5] = [
+        ("Macintosh HD:Users:me:Song Project:kick.wav", "/Volumes/Macintosh HD/Users/me/Song Project/kick.wav"),
+        ("Audio:Loops:3/4 beat.wav", "/Volumes/Audio/Loops/3:4 beat.wav"),
+        ("/Users/me/3:4 beat.wav", "/Users/me/3:4 beat.wav"), ("Loops/3:4 beat.wav", "Loops/3:4 beat.wav"), ("D:\\A\\kick.wav", "D:/A/kick.wav")
+    ]
+    for (path, here) in cases {
+        let s = set_of(audio_track(clip(("0", "2"), ("0", "1", "0"), "false", "false", sample(path, "44100")), ""))
+        assert s.files.len() == 1 && s.files[0].path == here
+    }
+}
+
 // The files of a set that Live 9 or 10 saved.
 priv fn old_files(data: str) -> Vec<File> {
     let file = "<FileRef>${v("HasRelativePath", "true")}${v("RelativePathType", "3")}<RelativePath><RelativePathElement Id=\"12\" Dir=\"Samples\" /></RelativePath>${v("Name", "clap.wav")}<Data>\r\n\t$data\r\n</Data><SearchHint>${v("FileSize", "1234")}</SearchHint></FileRef>"

@@ -353,11 +353,20 @@ fn Reader.tempo(r: Reader) -> str {
 /// "1 clip" or "2 clips".
 pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
+// `Macintosh HD:Users:me:a.wav` is how old programs on a Mac write `/Volumes/Macintosh HD/Users/me/a.wav`. A `/` in a name there is a
+// `:` elsewhere.
+priv fn whole_path(path: str) -> str {
+    let drive = path.find(":") ?? 0
+    if drive < 2 || path[0..drive].contains("/") || path[0..drive].contains("\\") { return path.replace("\\", "/") }
+    let parts = [part.replace("/", ":") for part in path.split(":")]
+    "/Volumes/${std.text.join(parts, "/")}"
+}
+
 // The part of a file a `FileRef` names. `.None` without a path.
 pub fn Reader.path(r: Reader, sample: u32) -> str {
     let f = r.doc.child(sample, "FileRef")
     let path = r.doc.text(f, "Path")
-    if !path.is_empty() { return path.replace("\\", "/") }
+    if !path.is_empty() { return whole_path(path) }
     // Up to Live 10 the whole path is only in `Data`, and on a Mac not in words.
     let whole = r.doc.wide_text(r.doc.child(f, "Data")).replace("\\", "/")
     if whole.len() > 3 && whole.byte(1) == ':' && whole.byte(2) == '/' { return whole }
