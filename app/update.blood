@@ -61,6 +61,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
+        .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Escape => {
             m.notice = ""
@@ -98,7 +99,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.menu = .None
             m.show_lane(of, mut cmds)
         }
+        .MySound { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.on_my_sound(move asked, mut cmds)
+            m.prune()
+        }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
+        .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
@@ -117,7 +125,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     m.explain_frozen(outdated)
     check_tool(mut m)
+    check_hearing(mut m)
     check_idea(mut m)
+    m.check_capture()
     m.hush_finish()
     m.check_tracks()
     m.list_files()
@@ -158,6 +168,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.marker = 0.0
             m.left = 0.0
             if m.clock.playing {
+                m.end_capture()
                 m.place(0.0, true)
                 m.ask(SEEK, 0.0)
             }
@@ -325,6 +336,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .Group { id } => group_track(mut m, id)
         .Launcher { act } => m.launcher_act(act)
+        .Capture { act } => m.on_capture(act)
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1

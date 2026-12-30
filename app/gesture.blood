@@ -178,7 +178,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.moved = true
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
-    if !m.holds() { m.follow_paused = true }
+    if !m.is_writing() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
 }
@@ -476,6 +476,7 @@ pub fn Model.mark(mut m: Model, beat: f64) {
     m.marker = beat
     if m.clock.playing {
         let at = session.beats_to_seconds(m.marker, m.bpm())
+        m.end_capture()
         m.place(at, true)
         m.ask(3, at)
     }

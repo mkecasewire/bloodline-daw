@@ -51,7 +51,7 @@ pub fn Model.main_autos_h(m: Model) -> f64 {
 /// The control that a slider or fader sets, if it can be automated.
 pub fn Model.control_of(m: Model, knob: Knob) -> Option<session.Control> {
     match knob {
-        .Preview | .Cell { .. } => .None
+        .Preview | .Cell => .None
         .Master => .Some(session.Control { track: 0, target: 0, param: session.VOLUME })
         .Volume { id } => .Some(session.Control { track: id, target: 0, param: session.VOLUME })
         .Pan { id } => .Some(session.Control { track: id, target: 0, param: session.PAN })

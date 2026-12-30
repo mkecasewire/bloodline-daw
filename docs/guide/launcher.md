@@ -34,6 +34,24 @@ cell and choose **Insert stop**.
 Moving the playhead or stopping returns every track to the song. An export contains the song
 without the launcher.
 
+## Capture a performance
+
+**Capture** turns what you launch into ordinary clips in the song.
+
+1. Turn off the loop, and press **All back** if a track still plays a cell.
+2. Click **Capture** at the top left of the grid, then **Go** or **Play**. Launch, stop and bring
+   back tracks as you like.
+3. Click **Capture** or **Stop** to end. The capture also ends if you move the playhead, change
+   the tempo, turn on the loop or remove a cell that is playing.
+
+If something in the song would be replaced, Bloodline asks first. Choose **Add to song**,
+**Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
+is not saved with the project.
+
+Clips land where you heard them. A repeating loop becomes one clip for each time it played,
+and the last one is cut where it stopped. Only the time a track spent away from the song is
+replaced; the rest stays. **Undo** takes the whole performance out again.
+
 ## Change a cell
 
 Double-click a cell to set its volume, or to play it once instead of repeating it. Double-click
