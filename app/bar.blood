@@ -21,23 +21,24 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
     v.row("project", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
         let title = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_BOLD), color: .Some(rgb(TEXT)) })
-        v.text("title", "Bloodline", title)
-        let w = std.f64.clamp(v.measure_text(p.name, ui.Font.sized(11.0, 0)).to_f64() + 36.0, 80.0, 180.0)
+        v.text_box("title", "Bloodline", px(58.0), px(18.0), title)
+        let w = std.f64.clamp(v.measure_text(p.name, ui.Font.sized(11.0, 0)).to_f64() * 0.9 + 32.0, 80.0, 180.0)
         if m.edit is .Some(e) && e.what is .Name {
             edit_field(mut v, e, "Project name", w, 24.0)
         } else {
             menu_button(mut v, "name", "Project menu", p.name, w, .Project, m.menu)
         }
         let (tick, saved) = match m.host.save { 0 => (true, "Saved"), 1 => (false, "Saving"), _ => (false, "Not saved") }
-        v.row("saved", ui.Box { w: px(60.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
+        v.row("saved", ui.Box { w: px(48.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
             if tick { icon_at(mut v, .Tick, 12.0, 14.0, DIM_TEXT) }
             let dim = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(if m.host.save > 1 { RED } else { DIM_TEXT })) })
             v.text("text", saved, dim)
         }
         group(mut v, "history") { mut v =>
-            icon_button(mut v, "undo", "Undo (Ctrl+Z)", .Undo, .Plain, 25.0, 22.0, true, Msg.Undo)
+            icon_button(mut v, "undo", "Undo (Ctrl+Z)", .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
             v.describe(if m.song.can_undo() { 0 } else { ui.DISABLED }, "")
-            icon_button(mut v, "redo", "Redo (Ctrl+Shift+Z)", .Redo, .Plain, 25.0, 22.0, true, Msg.Redo)
+            icon_button(mut v, "redo", "Redo (Ctrl+Shift+Z)", .Redo, if m.song.can_redo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Redo)
+            v.describe(if m.song.can_redo() { 0 } else { ui.DISABLED }, "")
         }
     }
 }
@@ -68,7 +69,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
         v.stack("position", ui.Box { w: px(155.0), h: px(26.0), style: edge }) { mut v =>
             block(mut v, 1.0, 1.0, 153.0, 24.0, rgb(FIELD))
             block(mut v, 85.0, 5.0, 1.0, 16.0, rgb(SOFT_RULE))
-            write(mut v, session.position_text(m.playhead(), p.beats_per_bar), 1.0, 5.0, 84.0, 16.0, TEXT, mono(15.0, ui.FACE_MONO))
+            write(mut v, session.position_text(m.playhead(), p.beats_per_bar), 1.0, 5.0, 84.0, 16.0, TEXT, mono(15.0, FACE_DIGITS))
             write(mut v, clock_text(m.position(), 1), 86.0, 5.0, 68.0, 16.0, DIM_TEXT, mono(12.0, ui.FACE_MONO))
         }
         icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.ToggleFollow)
@@ -79,7 +80,7 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
     v.row("tools", ui.Box { w: .Hug, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
         group(mut v, "grid") { mut v =>
             v.stack("size", ui.Box { w: px(98.0), h: px(22.0) }) { mut v =>
-                menu_button(mut v, "menu", "Grid", "Grid  ${grid_name(m.grid)}", 98.0, .Grid, m.menu)
+                menu_button(mut v, "menu", "Grid", grid_name(m.grid), 98.0, .Grid, m.menu)
             }
             button(mut v, "snap", "Snap", if m.snapping { .On } else { .Plain }, 45.0, 22.0, true, Msg.ToggleSnap)
             if m.snapping { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
@@ -98,7 +99,9 @@ priv fn menu_button(mut v: ui.View<Msg>, key: str, label: str, text: str, w: f64
         v.describe(if open == menu { ui.EXPANDED } else { 0 }, text)
         v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
-            write(mut v, text, 8.0, 4.0, w - 28.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+            let x = if menu is .Grid { 34.0 } else { 8.0 }
+            if menu is .Grid { write(mut v, "Grid", 8.0, 4.0, 26.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+            write(mut v, text, x, 5.0, w - x - 18.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         }
         let pad = ui.Insets { left: (w - 20.0).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 }
         v.row("caret", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => icon_at(mut v, .Caret, 16.0, 24.0, TEXT) }
