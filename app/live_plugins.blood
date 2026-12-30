@@ -93,7 +93,7 @@ pub fn app_live_converted(handle: u64, source: u32, data: [u8]) -> bool {
 }
 
 priv struct PluginOrder {
-    before: view [u64]
+    before: Vec<u64>
     seen: u64 = 0
     added: u64 = 0
     natives: u64 = 0
@@ -102,7 +102,7 @@ priv struct PluginOrder {
 /// Inserts plugins into a strip. The optional counts of mapped effects before each plugin come from the device importer.
 pub fn Model.live_plugins(mut m: Model, track: u32, strip: ableton.Strip, before: [u64], conversions: [LiveConversion], mut report: Vec<str>) {
     let label = if track == 0 { "Main" } else { strip.name.clone() }
-    let order = PluginOrder { before }
+    let order = PluginOrder { before: before.to_vec() }
     put_plugins(mut m, track, label, strip.devices, conversions, false, mut order, mut report)
 }
 
