@@ -39,6 +39,11 @@ const CHUNK_BYTES = 512 * 1024
 const YIELD_BYTES = 2 * 1024 * 1024
 const YIELD_ITEMS = 32
 
+// Where packProject builds large files, in the browser's private storage. web/store.js keeps nothing there.
+const PACK_FOLDER = 'bloodline-packs'
+// An older pack may still be downloading, here or in another tab, and no browser reports when that ends.
+const PACK_KEEP_MS = 60 * 60 * 1000
+
 const NOT_PROJECT_ERROR = 'This file is not a Bloodline project.'
 const ZIP64_ERROR = 'This project file is too large or uses ZIP64, which Bloodline cannot open.'
 const MULTIDISK_ERROR = 'Multi-disk ZIP archives cannot be opened.'
@@ -173,6 +178,78 @@ function* wavChunks({ rate, channels }) {
   }
 }
 
+/** Writes the archive with `put(data, position)`. A local header follows its data, when the checksum is known. */
+async function writeArchive(entries, totalSize, put) {
+  const directory = []
+  let offset = 0
+  let workBytes = 0
+  let workItems = 0
+  for (const { name, size, chunks } of entries) {
+    const header = localHeader(name, size)
+    const start = offset
+    offset += header.length
+    let crc = 0xffffffff
+    for (const chunk of chunks()) {
+      crc = crcUpdate(crc, chunk)
+      await put(chunk, offset)
+      offset += chunk.length
+      workBytes += chunk.length
+      if (workBytes >= YIELD_BYTES) {
+        workBytes = 0
+        await breathe()
+      }
+    }
+    new DataView(header.buffer).setUint32(14, crc ^ 0xffffffff, true)
+    await put(header, start)
+    directory.push(centralHeader(header, start))
+    if (++workItems % YIELD_ITEMS === 0) await breathe()
+  }
+  await put(new Blob([...directory, eocdRecord(entries.length, totalSize - 22 - offset, offset)]), offset)
+}
+
+/** Deletes packs that a closed page or an earlier download left behind. */
+async function deleteOldPacks(folder) {
+  for await (const [name, handle] of folder.entries()) {
+    try {
+      if ((await handle.getFile()).lastModified < Date.now() - PACK_KEEP_MS) await folder.removeEntry(name)
+    } catch (error) {
+      console.warn('An old project file could not be deleted yet', error) // another tab may be using it
+    }
+  }
+}
+
+/** Builds the archive on disk, because Chrome cannot build a Blob of more than about 500 MB. */
+async function packToFile(entries, totalSize) {
+  const root = await navigator.storage.getDirectory()
+  const folder = await root.getDirectoryHandle(PACK_FOLDER, { create: true })
+  await deleteOldPacks(folder)
+  const name = `${crypto.randomUUID()}.zip`
+  const handle = await folder.getFileHandle(name, { create: true })
+  let writable
+  try {
+    writable = await handle.createWritable()
+    await writeArchive(entries, totalSize, (data, position) => writable.write({ type: 'write', position, data }))
+    await writable.close()
+    const file = await handle.getFile()
+    await file.slice(-22).arrayBuffer()
+    return file
+  } catch (error) {
+    // Best effort: what cannot be deleted now is deleted by a later pack.
+    await writable?.abort().catch(() => {})
+    await folder.removeEntry(name).catch(() => {})
+    throw error
+  }
+}
+
+async function packToBlob(entries, totalSize) {
+  const parts = []
+  await writeArchive(entries, totalSize, (data, position) => {
+    parts.push({ position, data: new Blob([data]) }) // a copy: the chunk's buffer is used again
+  })
+  parts.sort((a, b) => a.position - b.position)
+  return new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
+}
+
 /** Packs project JSON bytes and a Map of `id -> { rate, channels: [Float32Array] }` into a `.bloodline` Blob. */
 export async function packProject(json, samples) {
   if (!(json instanceof Uint8Array)) throw Error('Project data must be a Uint8Array.')
@@ -189,12 +266,12 @@ export async function packProject(json, samples) {
     const name = `audio/${id}.wav`
     manifest.samples.push({ id, file: name })
     const size = WAV_HEADER_BYTES + sample.channels.length * sample.channels[0].byteLength
-    audio.push({ name, size, chunks: wavChunks(sample) })
+    audio.push({ name, size, chunks: () => wavChunks(sample) })
   }
   const manifestBytes = encoder.encode(JSON.stringify(manifest))
   const entries = [
-    { name: 'bloodline.json', size: manifestBytes.length, chunks: byteChunks(manifestBytes) },
-    { name: 'project.json', size: json.length, chunks: byteChunks(json) },
+    { name: 'bloodline.json', size: manifestBytes.length, chunks: () => byteChunks(manifestBytes) },
+    { name: 'project.json', size: json.length, chunks: () => byteChunks(json) },
     ...audio,
   ]
 
@@ -202,36 +279,26 @@ export async function packProject(json, samples) {
   const totalSize = entries.reduce((sum, { name, size }) => sum + 76 + 2 * name.length + size, 22)
   if (totalSize > MAX_ZIP_U32) throw Error('This project is too large for a .bloodline file (over 4 GB).')
 
-  const parts = []
-  const directory = []
-  let offset = 0
-  let workBytes = 0
-  let workItems = 0
-  for (const { name, size, chunks } of entries) {
-    const header = localHeader(name, size)
-    parts.push(header)
-    let crc = 0xffffffff
-    for (const chunk of chunks) {
-      crc = crcUpdate(crc, chunk)
-      parts.push(new Blob([chunk])) // a copy: the chunk's buffer is used again
-      workBytes += chunk.length
-      if (workBytes >= YIELD_BYTES) {
-        workBytes = 0
-        await breathe()
-      }
+  let storageFull = false
+  if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
+    try {
+      return await packToFile(entries, totalSize)
+    } catch (error) {
+      // Private windows may refuse this storage. A Blob still holds a project of ordinary size.
+      console.warn('The project file could not be built on disk', error)
+      storageFull = error?.name === 'QuotaExceededError'
     }
-    new DataView(header.buffer).setUint32(14, crc ^ 0xffffffff, true)
-    directory.push(centralHeader(header, offset))
-    offset += header.length + size
-    if (++workItems % YIELD_ITEMS === 0) await breathe()
   }
-
-  const blob = new Blob([...parts, ...directory, eocdRecord(entries.length, totalSize - 22 - offset, offset)], { type: 'application/zip' })
+  const blob = await packToBlob(entries, totalSize)
   // Chrome returns a Blob it had no room for and reports that only when the Blob is read.
   try {
     await blob.slice(-22).arrayBuffer()
   } catch {
-    throw Error('This project is too large for this browser to put in one file.')
+    throw Error(
+      storageFull
+        ? 'There is not enough storage space for this project file. Free some disk space and try again.'
+        : 'This project is too large for this browser to put in one file.',
+    )
   }
   return blob
 }

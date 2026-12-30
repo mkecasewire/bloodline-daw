@@ -700,3 +700,128 @@ test('a Blob the browser cannot read gives a plain error, when packing and when 
   globalThis.Blob = UnreadableBlob
   await assert.rejects(() => packProject(enc.encode('{}'), new Map()), /too large for this browser/)
 })
+
+// --- Large projects: the file is built in the browser's private storage ---
+
+/** Replaces a global for one test. */
+function setGlobal(t, name, value) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, name)
+  Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  t.after(() => (before ? Object.defineProperty(globalThis, name, before) : delete globalThis[name]))
+}
+
+/** A stand-in for the private storage. Returns its files by name; more than `quota` bytes in one file is refused. */
+function fakePrivateStorage(t, { quota = Infinity } = {}) {
+  const files = new Map()
+  class FakeFileHandle {
+    constructor(name) {
+      this.name = name
+    }
+    async getFile() {
+      const { bytes, lastModified } = files.get(this.name)
+      return new File([bytes], this.name, { type: 'application/zip', lastModified })
+    }
+    async createWritable() {
+      const entry = files.get(this.name)
+      let written = new Uint8Array(0)
+      entry.locked = true
+      return {
+        async write({ type, position, data }) {
+          assert.equal(type, 'write')
+          const bytes = new Uint8Array(await new Blob([data]).arrayBuffer())
+          const end = position + bytes.length
+          if (end > quota) throw new DOMException('raw browser text', 'QuotaExceededError')
+          if (end > written.length) written = concat(written, new Uint8Array(end - written.length))
+          written.set(bytes, position)
+        },
+        async close() {
+          Object.assign(entry, { bytes: written, locked: false, lastModified: Date.now() })
+        },
+        async abort() {
+          entry.locked = false
+        },
+      }
+    }
+  }
+  const folder = {
+    async *entries() {
+      for (const name of [...files.keys()]) yield [name, new FakeFileHandle(name)]
+    },
+    async getFileHandle(name) {
+      files.set(name, { bytes: new Uint8Array(0), lastModified: Date.now(), locked: false })
+      return new FakeFileHandle(name)
+    },
+    async removeEntry(name) {
+      if (files.get(name).locked) throw new DOMException('in use', 'NoModificationAllowedError')
+      files.delete(name)
+    },
+  }
+  setGlobal(t, 'FileSystemFileHandle', FakeFileHandle)
+  setGlobal(t, 'navigator', { storage: { getDirectory: async () => ({ getDirectoryHandle: async () => folder }) } })
+  return files
+}
+
+const stereoProject = (gain) =>
+  new Map([[1, { rate: 48000, channels: [Float32Array.of(gain, -gain, 0), Float32Array.of(0, gain, -gain)] }]])
+
+test('with private storage the archive is built in a file, and packs do not disturb each other', async (t) => {
+  const files = fakePrivateStorage(t)
+  const json = enc.encode('{"name":"Big"}')
+  const packs = await Promise.all([packProject(json, stereoProject(0.25)), packProject(json, stereoProject(0.5))])
+  packs.push(await packProject(json, stereoProject(1)))
+  assert.equal(files.size, 3, 'an earlier file may still be downloading and must stay')
+  for (const [i, gain] of [0.25, 0.5, 1].entries()) {
+    assert.ok(packs[i] instanceof File)
+    assert.equal(packs[i].type, 'application/zip')
+    const out = await unpackProject(packs[i])
+    assert.deepEqual(out.json, json)
+    assert.deepEqual(out.samples, stereoProject(gain))
+  }
+  const names = packs.map((pack) => pack.name)
+  // The same bytes as the Blob path.
+  setGlobal(t, 'navigator', undefined)
+  const blob = await packProject(json, stereoProject(1))
+  assert.deepEqual(new Uint8Array(await packs[2].arrayBuffer()), new Uint8Array(await blob.arrayBuffer()))
+  assert.deepEqual([...files.keys()].sort(), names.sort())
+})
+
+test('a pack deletes old files left in private storage, except one that is in use', async (t) => {
+  const files = fakePrivateStorage(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const now = Date.now()
+  const old = now - 2 * 60 * 60 * 1000
+  files.set('left behind', { bytes: new Uint8Array(0), lastModified: old, locked: false })
+  files.set('being written', { bytes: new Uint8Array(0), lastModified: old, locked: true })
+  files.set('recent', { bytes: new Uint8Array(0), lastModified: now, locked: false })
+  const pack = await packProject(enc.encode('{}'), new Map())
+  assert.deepEqual([...files.keys()], ['being written', 'recent', pack.name])
+  assert.equal(warn.mock.callCount(), 1)
+})
+
+test('without room in private storage the half-written file is deleted and a Blob is tried', async (t) => {
+  const files = fakePrivateStorage(t, { quota: 200 })
+  t.mock.method(console, 'warn', () => {})
+  const json = enc.encode('{}')
+  const blob = await packProject(json, stereoProject(0.5))
+  assert.equal(blob instanceof File, false)
+  assert.deepEqual((await unpackProject(blob)).samples, stereoProject(0.5))
+  assert.equal(files.size, 0)
+
+  setGlobal(t, 'Blob', class extends Blob {
+    slice() {
+      return { arrayBuffer: () => Promise.reject(new DOMException('raw browser text', 'NotReadableError')) }
+    }
+  })
+  await assert.rejects(() => packProject(json, stereoProject(0.5)), /not enough storage space/)
+  assert.equal(files.size, 0)
+})
+
+test('a private window that refuses private storage still packs into a Blob', async (t) => {
+  fakePrivateStorage(t)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const getDirectory = () => Promise.reject(new DOMException('raw browser text', 'SecurityError'))
+  setGlobal(t, 'navigator', { storage: { getDirectory } })
+  const blob = await packProject(enc.encode('{}'), stereoProject(0.5))
+  assert.deepEqual((await unpackProject(blob)).samples, stereoProject(0.5))
+  assert.equal(warn.mock.callCount(), 1)
+})
