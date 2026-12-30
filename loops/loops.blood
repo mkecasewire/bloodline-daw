@@ -1,0 +1,88 @@
+/// Finds where a recording of one note can repeat without being heard, where its sound begins, and its pitch.
+namespace loops
+
+/// Most loops that `find` returns.
+pub const MOST: u64 = 5
+/// Only this much of a recording is searched for loops, in seconds from where its sound begins.
+pub const SEARCH_S: f64 = 30.0
+
+/// A part that can repeat: after the frame before `end` comes `start`.
+@derive(Copy, Eq, Show)
+pub struct Loop {
+    pub start: u64
+    pub end: u64
+    /// Frames before `end` that must fade, in a straight line, into those before `start`. 0 if the ends fit as they are.
+    pub blend: u64
+    /// From 0 to 1, where 1 cannot be heard.
+    pub score: f64
+}
+
+/// The pitch of the whole sound.
+@derive(Copy, Eq, Show)
+pub struct Pitch {
+    pub hz: f64
+    /// The nearest key, as a MIDI note.
+    pub key: u8
+    /// How far the sound is above that key, from -50 to 50.
+    pub cents: f64
+}
+
+/// What `find` heard. Places are frames of the recording.
+pub struct Found {
+    /// The first frame of the sound.
+    pub start: u64
+    /// `.None` for noise, chords, drums and melodies.
+    pub pitch: Option<Pitch>
+    /// Up to `MOST`, the best one first. Empty if the sound cannot be held, as that of a drum.
+    pub loops: Vec<Loop>
+}
+
+/// Listens to a recording. `right` is empty for mono. `.None` if there is no sound in it, for a rate outside 8,000 to
+/// 192,000 Hz, channels of different lengths, more than 100 million frames, and samples that are not finite or beyond 100,000.
+pub fn find(rate: f32, left: [f32], right: [f32]) -> Option<Found> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) || left.len() > 100_000_000 { return .None }
+    if !right.is_empty() && right.len() != left.len() { return .None }
+    if !left.all({ x => x.abs() <= 1.0e5 }) || !right.all({ x => x.abs() <= 1.0e5 }) { return .None }
+    let hz = rate.to_f64()
+    let start = first_sound(hz, left, right) ?? return .None
+    .Some(Found { start, pitch: pitch_of(hz, left, right, start), loops: search(hz, left, right, start) })
+}
+
+priv fn power_at(left: [f32], right: [f32], i: u64) -> f64 {
+    let l = left[i].to_f64()
+    let r = if right.is_empty() { l } else { right[i].to_f64() }
+    0.5 * (l * l + r * r)
+}
+
+// The sound begins where the level leaves that of the noise before it, or comes within 50 dB of the loudest part.
+priv fn first_sound(rate: f64, left: [f32], right: [f32]) -> Option<u64> {
+    let size = (0.005 * rate).to_u64()
+    let levels: Vec<f64> = Vec.with_capacity(left.len() / size + 1)
+    let at: u64 = 0
+    while at < left.len() {
+        let end = std.num.min(at + size, left.len())
+        let sum: f64 = 0.0
+        for i in at..end { sum += power_at(left, right, i) }
+        levels.push(sum / (end - at).to_f64())
+        at = end
+    }
+    let loudest: f64 = 0.0
+    for x in levels { loudest = std.num.max(loudest, x) }
+    if loudest < 1.0e-10 { return .None }
+    let noise = loudest
+    for x in levels {
+        noise = std.num.min(noise, x)
+        if x == loudest { break }
+    }
+    let least = std.num.max(loudest * 1.0e-5, std.num.min(noise * 10.0, loudest * 0.003))
+    for i in 0..levels.len() {
+        // A single crackle is not the sound yet.
+        if levels[i] < least || (i + 1 < levels.len() && levels[i + 1] < least) { continue }
+        if i == 0 { return .Some(0) }
+        for k in i * size..std.num.min((i + 1) * size, left.len()) {
+            if power_at(left, right, k) >= least { return .Some(k) }
+        }
+    }
+    // Only a click.
+    .Some(size * (levels.view_of().find_index({ x => x == loudest }) ?? 0))
+}
