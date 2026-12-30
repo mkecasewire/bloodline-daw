@@ -150,6 +150,12 @@ pub fn Model.on_tour(mut m: Model, msg: TourMsg) {
     }
 }
 
+/// Another song was opened: a tour that is not finished begins again there, because it counts what is new in the song.
+pub fn Model.restart_tour(mut m: Model) {
+    let .Some(tour) = m.tours.tour else { return }
+    if m.tours.at < tour_length(tour) { m.tours = FirstSteps { tour: .Some(tour), marks: m.tours.marks, before: m.counted() } }
+}
+
 /// Goes on when a step was done, and back when it was undone.
 pub fn Model.check_tour(mut m: Model) {
     let .Some(tour) = m.tours.tour else { return }

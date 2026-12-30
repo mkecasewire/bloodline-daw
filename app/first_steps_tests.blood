@@ -189,6 +189,24 @@ test "a tour closes in the middle, changes nothing in the song and does not come
     assert r.m.notice == "No tour is open."
 }
 
+test "a tour begins again in another song" {
+    let r = touring(.Beat, 1440.0, 900.0)
+    let empty = r.m.song.save()
+    r.add_beat()
+    r.play_a_little()
+    assert r.m.tours.at == 3
+    let full = r.m.song.save()
+    assert r.m.load(empty)
+    r.tour_look()
+    assert r.m.tours.at == 0
+    // The beats of a song that is opened are not the person's steps, and one new beat is enough there.
+    assert r.m.load(full)
+    r.tour_look()
+    assert r.m.tours.at == 0
+    r.add_beat()
+    assert r.m.tours.at == 2
+}
+
 test "the offer in an empty song opens the list and can be hidden for good" {
     let r = Rig.empty()
     r.pick("New here? Take a short tour")
