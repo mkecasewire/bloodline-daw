@@ -1,0 +1,2 @@
+/// Reads sampled instruments from SFZ and SF2 files, and tells which recording a note plays.
+namespace multisample

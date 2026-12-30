@@ -1,0 +1,5 @@
+/// Turns notes into sheet music, and writes MusicXML.
+Package {
+    name: "score"
+    deps: [Dep { name: "midi" }]
+}
