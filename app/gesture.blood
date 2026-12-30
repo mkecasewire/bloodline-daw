@@ -303,6 +303,7 @@ priv fn release(mut m: Model, t: Touch) {
         m.song.commit()
         m.prune()
         m.clamp_view()
+        if d.grab is .File { .. } { m.reveal_picked() }
         return
     }
     m.song.cancel()

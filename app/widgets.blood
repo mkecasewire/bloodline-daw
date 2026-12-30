@@ -2,10 +2,10 @@
 namespace app;
 
 @derive(Copy, Eq)
-pub enum Look { Plain, Field, On, Record, Muted, Bare, Link }
+pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Plus, Tick }
+pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Plus, Tick }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -37,6 +37,7 @@ priv fn colours(look: Look) -> (u32, u32, u32) {
         .Muted => (MUTE, TEXT, TEXT)
         .Bare => (BASE, BASE, TEXT)
         .Link => (PANEL, PANEL, LINK)
+        .Off => (BUTTON, BUTTON_EDGE, BUTTON_EDGE)
     }
 }
 
@@ -112,7 +113,8 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, ink: u32) {
                 block(mut v, x + 7.0, y + 1.0, 3.0, 10.0, rgb(ink))
             }
             .Stop => block(mut v, x, y, 10.0, 10.0, rgb(ink))
-            .Caret => for i in 0..4 { block(mut v, x + 1.0 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 6.0 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
+            .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
+            .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
             _ => v.canvas_static("lines", ui.Size { w: iw.to_f32(), h: ih.to_f32() }, |mut c| { paint_icon(mut c, icon, rgb(ink)) })
         }
     }
@@ -125,7 +127,7 @@ priv fn icon_size(icon: Icon) -> (f64, f64) {
         .Stop | .Plus => (10.0, 10.0)
         .Loop => (16.0, 14.0)
         .Follow => (16.0, 12.0)
-        .Caret => (8.0, 6.0)
+        .Caret | .Fold => (8.0, 6.0)
     }
 }
 
@@ -189,7 +191,7 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         let from = if pan { std.f64.min(at, 0.5) } else { 0.0 }
         let to = if pan { std.f64.max(at, 0.5) } else { at }
         block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(FILL))
-        block(mut v, std.f64.round((w - 3.0) * at), 14.0, 3.0, 10.0, rgb(TEXT))
+        block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))
         let clear = invisible(mut v)
         v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })

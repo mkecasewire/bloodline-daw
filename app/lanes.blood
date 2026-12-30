@@ -61,9 +61,9 @@ priv fn paint_lanes(mut v: ui.View<Msg>, m: Model) {
                 if held { paint_covered(mut v, m, c, y, mut peaks) }
                 paint_clip(mut v, m, c, inks, y, (x0, x1), (x0, x1), if held { 0.5 } else { 1.0 }, mut peaks)
                 if picked { outline(mut v, x0 - 1.0, y - 1.0, x1 - x0 + 2.0, CLIP_H + 2.0) }
-                let from = std.f64.max(x0, 0.0) + 4.0
+                let from = std.f64.max(x0, 0.0) + 5.0
                 names.push((c.name.clone(), from, y + 1.0, std.f64.min(x1, w) - from - 2.0, picked, quiet))
-                let active = picked || m.hover.clip() == .Some(c.id)
+                let active = picked || !is_dragging(m) && m.hover.clip() == .Some(c.id)
                 let (a, b) = fade_ends(m, c)
                 if c.fade_in > 0.0 { fades.push((x0, y + CLIP_H - 1.0, a, y + CLIP_HEAD_H + 1.0, false)) }
                 if c.fade_out > 0.0 { fades.push((b, y + CLIP_HEAD_H + 1.0, x1, y + CLIP_H - 1.0, false)) }

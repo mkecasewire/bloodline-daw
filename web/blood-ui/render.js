@@ -12,7 +12,8 @@ const FACES = {
   [FACE.bold]: '700 {s}px system-ui,sans-serif',
   [FACE.mono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
   [FACE.light]: '300 {s}px system-ui,sans-serif',
-  [FACE.tabularMono]: '400 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
+  // Bloodline: semibold, for the position display.
+  [FACE.tabularMono]: '600 {s}px ui-monospace,SFMono-Regular,Menlo,monospace',
 }
 
 export const load = async path => {
@@ -1255,6 +1256,17 @@ export async function renderer(back, fail, overlay = null) {
   return ['Canvas 2D', draw, () => {}]
 }
 
+// Bloodline: the baseline below the middle of a line as CSS places it. Canvas's own 'middle' sits higher in some fonts.
+const baselines = new Map()
+function baseline(ink) {
+  let drop = baselines.get(ink.font)
+  if (drop === undefined) {
+    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = ink.measureText('x')
+    baselines.set(ink.font, drop = (Math.round(up) - Math.round(down)) / 2)
+  }
+  return drop
+}
+
 function paintRun(ink, r, scale) {
   if (!hasRunBox(r)) return
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
@@ -1278,7 +1290,8 @@ function paintRun(ink, r, scale) {
     ink.textAlign = ['left', 'center', 'right'][align] ?? 'left'
     ink.fillStyle = fill
     const tx = x + (align & 3) * w / 2
-    const cy = Math.round((y + h / 2) * scale) / scale
+    ink.textBaseline = 'alphabetic'
+    const cy = Math.floor((y + h / 2 + baseline(ink)) * scale + 0.01) / scale
     if (scaleY !== 1) {
       ink.translate(0, cy)
       ink.scale(1, scaleY)
