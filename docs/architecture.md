@@ -16,7 +16,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 |---|---|---|
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
-| `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
+| `ableton/`, `reaper/` | pure Blood packages | reading an Ableton Live set or REAPER project into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/` | pure Blood packages | effects, including beat-based processing and dynamic EQ |
 | `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
@@ -31,7 +31,9 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
-| `play/`, `process/`, `reaper/`, `tuning/` | Blood packages, empty for now | live playing, effects on whole recordings, REAPER files, tunings |
+| `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
+| `reaper/` | pure Blood package | reading a REAPER project into plain data |
+| `process/`, `tuning/` | Blood packages, empty for now | effects on whole recordings, tunings |
 | `launch/` | pure Blood package, in the engine | when the clips of the launcher start and end |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
@@ -307,6 +309,10 @@ app_launched(h, code: u32)                       the engine's answer to it
 app_launches(h, values: [f64]) -> bool           layout of bl_launches, empty while all tracks follow the song
 app_touch(h, on: bool)                           larger targets in the launcher, for fingers
 app_cursor(h) -> u32                             the mouse cursor for where the pointer is or what it drags
+app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
+app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
+app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
+app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
@@ -332,6 +338,13 @@ devices, `42` play through device arg (0 is the default), `43` ask the browser t
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
+
+REAPER import uses `151` to pick a project, `152` to add recordings (0 for files, 1 for a folder,
+−1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
+files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
+filesystem or network access. `app/reaper.blood` checks the folder layout and track limits before
+resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
+a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the

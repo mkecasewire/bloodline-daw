@@ -8,7 +8,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 19.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 20.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             shortcut_item(mut v, "Open file", "Ctrl+O", 170.0, Msg.OpenFile)
@@ -22,6 +22,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
             item(mut v, "add-tracks", "Add tracks from a file…", 170.0, false, Msg.Tracks { msg: .Choose })
             item(mut v, "send-tracks", "Send tracks…", 170.0, false, Msg.Tracks { msg: .Send })
+            item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose })
             item(mut v, "tuner", "Tuner", 170.0, false, Msg.Tuner)
             item(mut v, "ideas", "Ideas", 170.0, m.ideas.open, Msg.Idea { action: .Toggle })
             item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
@@ -61,6 +62,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
+        .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Idea { list } => draw_idea_list(mut v, m, list)
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
