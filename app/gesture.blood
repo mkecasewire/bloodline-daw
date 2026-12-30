@@ -16,6 +16,8 @@ pub const UNITY: f64 = 0.71
 /// What is under a point of the lanes.
 pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     let .Some(track) = m.track_at(y) else { return .Lane }
+    // The automation lanes below the clips have gestures of their own.
+    if y >= LANES_Y + m.row_y(m.row_at(y).to_u64()) + m.height(track) { return .Lane }
     let bpm = m.bpm()
     let beat = m.beat_at(x)
     for c in m.song.project().clips {
@@ -286,7 +288,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let at = y - LANES_Y
     while row != from {
         let top = m.row_y(row.to_u64())
-        let bottom = top + m.height(tracks[row.to_u64()].id)
+        let bottom = top + m.height(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
         if row > from {
             if at >= bottom - own { break }
             row -= 1
@@ -492,6 +494,7 @@ pub fn Model.cancel_drag(mut m: Model) {
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
+    if m.control_of(knob) is .Some(of) && m.refuse_led(of) { return }
     let _ = match knob {
         .Preview => {
             m.preview.gain = value
@@ -501,7 +504,11 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
-        .Send { track, to } => m.song.set_send(track, to, value)
+        .Send { track, to } => {
+            let sent = m.song.set_send(track, to, value)
+            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            sent
+        }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }
@@ -510,6 +517,7 @@ priv fn reset_value(knob: Knob) -> f64 { if knob is .Pan { .. } { 0.0 } else { 1
 
 /// A slider's value.
 pub fn Model.knob(m: Model, knob: Knob) -> f64 {
+    if m.control_of(knob) is .Some(of) && m.led(of) is .Some(value) { return value }
     match knob {
         .Preview => m.preview.gain
         .Master => m.song.project().master_gain

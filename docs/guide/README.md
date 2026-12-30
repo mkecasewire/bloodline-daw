@@ -14,6 +14,7 @@ on its own for a bar. You'll have a 12-second WAV to share.
 | Play an instrument by hand | [Play an instrument](playing.md) |
 | Record what you play or sing | [Record notes and sound](recording.md) |
 | Balance the tracks | [Mixing](mixing.md) |
+| Fade a track, or make an effect change over time | [Automation](automation.md) |
 | Make a WAV | [Export](export.md) |
 | Make a mix even and loud enough to publish | [Finish for release](finish.md) |
 | Keep a song safe | [Saving and backups](storage.md) |
