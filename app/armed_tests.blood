@@ -122,3 +122,74 @@ test "sixteen armed tracks show page by page, and the mixer arms too" {
     r.click_on(0, "Arm $name for recording")
     assert !r.m.is_armed(ids[1])
 }
+
+test "arm_along delegates a single track unchanged" {
+    let r = ready()
+    let ids = [t.id for t in r.m.song.project().tracks if t.kind == session.TRACK]
+    r.m.disarm()
+    r.m.on_track = true
+    r.m.track = .Some(ids[0])
+    r.m.tracks_picked = []
+    r.m.arm_along(ids[0])
+    assert r.m.is_armed(ids[0])
+    assert !r.m.is_armed(ids[1])
+    r.m.arm_along(ids[0])
+    assert !r.m.is_armed(ids[0])
+}
+
+test "arm_along arms multiple chosen tracks together and disarms them on second press" {
+    let r = ready()
+    assert r.m.song.add_track("C").is_some()
+    let ids = [t.id for t in r.m.song.project().tracks if t.kind == session.TRACK]
+    r.m.disarm()
+    r.m.input_state(INPUT_OPEN, 8)
+    r.m.on_track = true
+    r.m.track = .Some(ids[0])
+    r.m.tracks_picked = ids.clone()
+    r.m.arm_along(ids[0])
+    for id in ids { assert r.m.is_armed(id) }
+    assert [a.pick.first for a in r.m.rec.armed] == [1, 2, 3]
+    assert r.m.access.said == "Armed 3 tracks."
+    // Second press disarms all chosen tracks.
+    r.m.arm_along(ids[0])
+    for id in ids { assert !r.m.is_armed(id) }
+    assert r.m.rec.armed.is_empty()
+    assert r.m.access.said == "Disarmed 3 tracks."
+}
+
+test "arm_along refuses frozen tracks and names them" {
+    let r = ready()
+    assert r.m.song.add_track("Frozen").is_some()
+    let ids = [t.id for t in r.m.song.project().tracks if t.kind == session.TRACK]
+    r.m.disarm()
+    r.m.input_state(INPUT_OPEN, 8)
+    let sample_id = sample(mut r.m, "tone", 1.0)
+    assert r.m.song.add_clip(ids[2], sample_id, 0.0).is_some()
+    assert r.m.song.add_effect(ids[2], catalog.EQUALISER, 0).is_some()
+    assert r.m.song.freeze([(ids[2], sample_id)])
+    r.m.on_track = true
+    r.m.track = .Some(ids[0])
+    r.m.tracks_picked = ids.clone()
+    r.m.arm_along(ids[0])
+    assert r.m.is_armed(ids[0]) && r.m.is_armed(ids[1]) && !r.m.is_armed(ids[2])
+    assert r.m.access.said == "Armed 2 tracks. Could not arm Frozen."
+    assert r.m.notice == "Armed 2 tracks. Could not arm Frozen."
+}
+
+test "arm_along stops arming when audio inputs run out and names refused tracks" {
+    let r = ready()
+    assert r.m.song.add_track("Third").is_some()
+    assert r.m.song.add_track("Fourth").is_some()
+    let ids = [t.id for t in r.m.song.project().tracks if t.kind == session.TRACK]
+    r.m.input_state(INPUT_OPEN, 2)
+    r.m.on_track = true
+    r.m.track = .Some(ids[0])
+    r.m.tracks_picked = ids.clone()
+    r.m.arm_along(ids[0])
+    assert r.m.is_armed(ids[0]) && r.m.is_armed(ids[1])
+    assert !r.m.is_armed(ids[2]) && !r.m.is_armed(ids[3])
+    assert [a.pick.first for a in r.m.rec.armed] == [1, 2]
+    assert r.m.access.said == "Armed 1 track. Could not arm Third, Fourth."
+    assert r.m.notice == "Armed 1 track. Could not arm Third, Fourth."
+}
+

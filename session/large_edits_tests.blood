@@ -1,0 +1,86 @@
+/// Tests for edits of many clips at once.
+namespace session
+
+// Twenty tracks with 25 clips and a lane each. Every clip fills two of its four beats, and those of odd tracks touch.
+priv fn crowd() -> Session {
+    let s = Session.new()
+    for i in 0..20u64 { s.add_track("T$i") }
+    let id = add_sample(mut s, 16000)
+    for t in 1..=20u32 {
+        for i in 0..25u64 { s.add_clip(t, id, if t % 2 == 1 { 4.0 } else { 6.0 } * i.to_f64()) }
+        s.set_lane_points(Control { track: t, target: 0, param: VOLUME }, [Point { beat: i.to_f64() * 3.0, value: (i % 7).to_f64() / 7.0 } for i in 0..50u64])
+    }
+    // The history holds only so many steps.
+    s.start_over([])
+    s
+}
+
+priv fn every_clip(s: Session) -> Vec<u32> { [c.id for c in s.project().clips] }
+
+test "an edit of all clips is one step that undo and redo repeat exactly" {
+    let edits: Vec<(str, fn(mut Session) -> bool)> = [
+        ("Move 500 clips", |mut s| s.move_clips(every_clip(s), 1.0, 0))
+        ("Copy 500 clips", |mut s| s.duplicate_clips(every_clip(s)).len() == 500)
+        ("Copy 500 clips", |mut s| s.copy_clips(every_clip(s), 1.0, 0).len() == 500)
+        ("Delete 500 clips", |mut s| s.delete_clips(every_clip(s)))
+        ("Split 20 clips", |mut s| s.split_clips(every_clip(s), 25.0).len() == 20)
+        ("Delete track “T3”", |mut s| s.delete_track(4))
+        ("Insert time", |mut s| s.ripple(.Insert, 25.0, 29.0))
+        ("Delete time", |mut s| s.ripple(.Remove, 25.0, 29.0))
+        ("Change the tempo to 90", |mut s| s.set_bpm(90.0))
+    ]
+    let s = crowd()
+    let before = s.save()
+    for (name, edit) in edits {
+        let steps = s.step_counts().0
+        assert edit(mut s)
+        assert s.step_counts().0 == steps + 1
+        let after = s.save()
+        assert after != before
+        for _ in 0..3 {
+            assert s.undo() && s.save() == before
+            assert s.redo() && s.save() == after
+        }
+        if name != "Insert time" && name != "Delete time" { assert s.next_step(true) is .Some(x) && x.name == name }
+        assert s.undo()
+    }
+}
+
+test "clips that are placed together cut what lies under each of them" {
+    let s = fixture()
+    put_clip(mut s, 1, 4.0, 12.0)
+    let ids = [put_clip(mut s, 2, 5.0, 6.0), put_clip(mut s, 2, 7.0, 8.0), put_clip(mut s, 2, 9.0, 10.0)]
+    assert s.move_clips(ids, 0.0, -1)
+    assert layout(s, 1) == "4:4.0-5.0@1.0 5:5.0-6.0@1.0 8:6.0-7.0@3.0 6:7.0-8.0@1.0 9:8.0-9.0@5.0 7:9.0-10.0@1.0 10:10.0-11.0@7.0"
+    assert s.undo() && s.redo() && layout(s, 2).is_empty()
+}
+
+test "clips are split together as one by one" {
+    let (s, single) = (crowd(), crowd())
+    let ids = every_clip(s)
+    ids.reverse()
+    single.begin()
+    let made = [right for id in ids if single.split(id, 25.0) is .Some(right)]
+    single.commit()
+    assert s.split_clips(ids, 25.0) == made && s.save() == single.save()
+    assert s.split_clips(ids, 5000.0).is_empty() && s.split_clips([9999], 26.0).is_empty()
+    assert s.undo() && single.undo() && s.save() == single.save()
+}
+
+test "a frozen track does not keep the others from being split" {
+    let s = short_song()
+    let (a, b) = (s.add_clip(1, 1, 0.0) ?? 0, s.add_clip(2, 1, 0.0) ?? 0)
+    effect_on(mut s, 1)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)]) && !s.take_refusal()
+    assert s.split_clips([a, b], 2.0).len() == 1
+    assert s.take_refusal()
+    assert [c.track for c in s.project().clips] == [1, 2, 2]
+    assert s.undo() && s.project().clips.len() == 2 && s.frozen_tracks(1) == [1]
+}
+
+test "known clips keep their order" {
+    let s = crowd()
+    let ids = every_clip(s)
+    assert s.known_clips([ids[7], 1, 9999, ids[2]]) == [ids[7], ids[2]] && s.known_clips([]).is_empty()
+}
