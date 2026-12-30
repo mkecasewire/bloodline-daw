@@ -1,0 +1,440 @@
+/// The long menus: at most twelve lines at first sight, the rest in groups that open to the side. Every entry is a line of
+/// `menu_places` that names a command of the table, which gives its message, its keys and what it needs.
+namespace app;
+
+/// The menus that work this way.
+@derive(Copy, Eq)
+pub enum MenuKind { Project, Clip, Empty, Track, Cell, Effects }
+
+/// Which group is open and which line the arrow keys are on.
+pub struct Grouped {
+    of: Menu = .None
+    pub open: str = ""
+    line: Option<u64> = .None
+    /// Whether that line is in the open group.
+    inside: bool = false
+}
+
+/// What the pointer and the keys do in a menu.
+pub enum GroupedMsg {
+    Open { name: str }
+    Step { by: i64 }
+    /// Right opens the group and Left closes it.
+    Into
+    Back
+    /// Says why an entry cannot be used now.
+    Why { text: str }
+}
+
+/// One entry as it shows now. Without a group it is in the menu itself.
+pub struct Entry {
+    pub group: str
+    pub label: str
+    pub keys: str
+    pub why: str
+    pub on: bool
+    pub msg: Msg
+}
+
+// A line of a menu: an entry by its place in the list, or a group by its name.
+priv enum Line { Entry { at: u64 }, Group { name: str } }
+
+/// The most lines a menu or a group may have.
+pub const MOST_LINES: u64 = 12
+
+// The order is the order in the menus: what is used most, then Edit, Sound, Time, Notes, Export.
+priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
+    (.Project, "", "New project", "New project")
+    (.Project, "", "Open file", "Open file")
+    (.Project, "", "Save a copy", "Save a copy")
+    (.Project, "", "Export…", "Export song or tracks as WAV…")
+    (.Project, "Project", "Rename", "Rename the project")
+    (.Project, "Project", "New from template…", "New from template…")
+    (.Project, "Project", "Earlier versions…", "Earlier versions…")
+    (.Project, "Project", "Load the demo song", "Load the demo song")
+    (.Project, "Play and write", "Ideas", "Ideas")
+    (.Project, "Play and write", "Notes", "Notes")
+    (.Project, "Play and write", "Play an instrument", "Play an instrument")
+    (.Project, "Play and write", "Drum steps", "Drum steps")
+    (.Project, "Play and write", "Tuner", "Tuner")
+    (.Project, "Import", "Import audio", "Import audio")
+    (.Project, "Import", "Import a folder…", "Import a folder…")
+    (.Project, "Import", "Import MIDI", "Import MIDI")
+    (.Project, "Import", "Import from Ableton…", "Look through Ableton sets…")
+    (.Project, "Import", "Import REAPER project…", "Import REAPER project…")
+    (.Project, "Import", "Add tracks from a file…", "Add tracks from a file…")
+    (.Project, "Finish and share", "Check the mix", "Check the mix")
+    (.Project, "Finish and share", "Match a song…", "Match a song…")
+    (.Project, "Finish and share", "Finish for release…", "Finish for release…")
+    (.Project, "Finish and share", "Export MIDI", "Export MIDI of the song")
+    (.Project, "Finish and share", "Export sheet music", "Export sheet music of the song")
+    (.Project, "Finish and share", "Send tracks…", "Send tracks as a file…")
+    (.Project, "", "Mixer", "Mixer or arrangement")
+    (.Project, "", "Clip launcher", "Clip launcher or arrangement")
+    (.Project, "", "Preferences", "Preferences: Audio")
+    (.Project, "", "Guide", "Guide")
+
+    (.Clip, "", "Cut", "Cut")
+    (.Clip, "", "Copy", "Copy")
+    (.Clip, "", "Paste", "Paste")
+    (.Clip, "", "Duplicate", "Duplicate the selection")
+    (.Clip, "", "Delete", "Delete the selection")
+    (.Clip, "", "Split", "Split clips")
+    (.Clip, "Edit", "Rename", "Rename clip")
+    (.Clip, "Edit", "Repeat…", "Repeat the selection…")
+    (.Clip, "Edit", "Join", "Join clips")
+    (.Clip, "Edit", "Crossfade", "Crossfade, or remove the crossfade")
+    (.Clip, "Edit", "Bounce in place", "Bounce in place")
+    (.Clip, "Edit", "Copy to launcher", "Copy to launcher")
+    (.Clip, "Edit", "Loop selection", "Loop selection")
+    (.Clip, "Edit", "Select all clips", "Select all clips")
+    (.Clip, "Sound", "Effect…", "Effect on the clip…")
+    (.Clip, "Sound", "Clean up…", "Clean up the clip…")
+    (.Clip, "Sound", "Correct pitch…", "Correct pitch…")
+    (.Clip, "Sound", "Web effect…", "Web effect…")
+    (.Clip, "Sound", "Turn upside down…", "Turn upside down…")
+    (.Clip, "Sound", "Cut at hits…", "Cut at hits…")
+    (.Clip, "Sound", "New beat from this loop…", "New beat from this loop…")
+    (.Clip, "Sound", "Play as instrument", "Play as instrument")
+    (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")
+    (.Clip, "Sound", "Find key and chords", "Find key and chords")
+    (.Clip, "Sound", "Split into parts…", "Split into parts…")
+    (.Clip, "Edit audio", "Reverse", "Edit audio: Reverse")
+    (.Clip, "Edit audio", "Normalise…", "Edit audio: Normalise…")
+    (.Clip, "Edit audio", "Remove silence at the ends", "Edit audio: Remove silence at the ends")
+    (.Clip, "Edit audio", "Make mono", "Edit audio: Make mono")
+    (.Clip, "Edit audio", "Swap left and right", "Edit audio: Swap left and right")
+    (.Clip, "Edit audio", "Remove offset", "Edit audio: Remove offset")
+    (.Clip, "Time", "Tempo and pitch…", "Tempo and pitch…")
+    (.Clip, "Time", "Fit to the song", "Fit to the song")
+    (.Clip, "Time", "Beats…", "Beats…")
+    (.Clip, "Time", "Insert silence here", "Insert silence here")
+    (.Clip, "Time", "Remove this time", "Remove this time")
+    (.Clip, "Time", "Repeat this time", "Repeat this time")
+    (.Clip, "Notes", "Edit notes", "Edit notes")
+    (.Clip, "Notes", "New note clip", "New note clip")
+    (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
+    (.Clip, "Notes", "Remove bends and modulation", "Remove bends and modulation")
+    (.Clip, "Export", "Export MIDI", "Export MIDI of the selected clips")
+    (.Clip, "Export", "Export sheet music", "Export sheet music of the selected clips")
+
+    (.Empty, "", "Paste", "Paste")
+    (.Empty, "", "New note clip", "New note clip")
+    (.Empty, "", "Add audio track", "Add audio track")
+    (.Empty, "", "Add instrument track", "Add instrument track")
+    (.Empty, "", "Select all clips", "Select all clips")
+
+    (.Track, "", "Rename", "Rename track")
+    (.Track, "", "Duplicate", "Duplicate track")
+    (.Track, "", "Delete", "Delete track")
+    (.Track, "", "Instrument", "Instrument of the track")
+    (.Track, "", "Show automation", "Show or hide automation")
+    (.Track, "", "Send to…", "Send track to…")
+    (.Track, "", "Group", "Group track")
+    (.Track, "", "Ungroup", "Ungroup")
+    (.Track, "Freeze", "Freeze", "Freeze track or its tracks")
+    (.Track, "Freeze", "Unfreeze", "Unfreeze track or its tracks")
+    (.Track, "Freeze", "Flatten to audio", "Flatten track to audio")
+    (.Track, "", "New note clip", "New note clip on the track")
+    (.Track, "Export", "Send as a file…", "Send tracks as a file…")
+    (.Track, "Export", "Export MIDI", "Export MIDI of the track")
+    (.Track, "Export", "Export sheet music", "Export sheet music of the track")
+
+    (.Cell, "", "Launch", "Launcher: Launch the cell")
+    (.Cell, "", "Copy", "Launcher: Copy the cell")
+    (.Cell, "", "Paste", "Launcher: Paste into the cell")
+    (.Cell, "", "Clear", "Launcher: Clear the cell")
+    (.Cell, "", "Details…", "Launcher: Details of the cell…")
+    (.Cell, "", "Copy to the song", "Launcher: Copy to the song")
+    (.Cell, "", "Insert stop", "Launcher: Insert stop")
+    (.Cell, "Row", "Launch row", "Launcher: Launch the row")
+    (.Cell, "Row", "Rename row", "Launcher: Rename row")
+    (.Cell, "Row", "Move row up", "Launcher: Move row up")
+    (.Cell, "Row", "Move row down", "Launcher: Move row down")
+    (.Cell, "Row", "Add row", "Launcher: Add row")
+    (.Cell, "Row", "Delete row", "Launcher: Delete row")
+    (.Cell, "Track", "Mute track", "Launcher: Mute the track")
+    (.Cell, "Track", "Solo track", "Launcher: Solo the track")
+    (.Cell, "Notes", "Edit notes", "Launcher: Edit notes of the cell")
+    (.Cell, "Notes", "New notes", "Launcher: New notes in the cell")
+    (.Cell, "", "Stop grid", "Launcher: Stop grid")
+] }
+
+priv fn kind_of(m: Model) -> Option<MenuKind> {
+    match m.menu {
+        .Project => .Some(.Project)
+        .Lane { .. } => .Some(if m.range.is_some() || !m.picked.is_empty() { .Clip } else { .Empty })
+        .Track { .. } => .Some(.Track)
+        .Cell => .Some(.Cell)
+        .AddEffect => .Some(.Effects)
+        _ => .None
+    }
+}
+
+/// Where each command stands in the menus, for the search: its name and a path such as "Clip menu › Sound".
+pub fn menu_paths() -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (kind, group, _, name) in menu_places() {
+        let menu: str = match kind { .Project => "Project menu", .Clip | .Empty => "Clip menu", .Track => "Track menu", .Cell => "Cell menu", .Effects => "Effects" }
+        out.push((name.clone(), if group.is_empty() { menu } else { "$menu › $group" }))
+    }
+    out
+}
+
+/// The entries of the open menu, as they are now.
+pub fn entries(m: Model) -> Vec<Entry> {
+    let .Some(kind) = kind_of(m) else { return [] }
+    if kind is .Effects { return effect_entries(m) }
+    let id = if m.menu is .Track { id } { id } else { chosen_track(m) ?? 0 }
+    let all = commands_on(m, id)
+    let out: Vec<Entry> = []
+    for (of, group, label, name) in menu_places() {
+        if of != kind { continue }
+        for c in all {
+            if c.name != name { continue }
+            let keys = if kind is .Cell { cell_keys(label) } else { m.keys_of(c) }
+            let why = missing_on(m, c.needs, id)
+            let e = Entry { group: group.clone(), label: label.clone(), keys, why, on: false, msg: c.msg.clone() }
+            match kind {
+                .Project => e.on = match label { "Mixer" => m.mixer, "Clip launcher" => m.launch.open, "Ideas" => m.ideas.open, "Notes" => m.notepad.open, "Play an instrument" => m.live_play.on, _ => false }
+                .Clip | .Empty => clip_entry(m, mut e)
+                .Track => track_entry(m, id, mut e)
+                .Cell => cell_entry(m, mut e)
+                .Effects => ()
+            }
+            out.push(e)
+            break
+        }
+    }
+    if kind is .Clip { for (clip, take, name) in other_takes(m) {
+        out.push(Entry { group: "Edit", label: name.clone(), keys: "", why: "", on: false, msg: .ChooseTake { clip, take } })
+    } }
+    out
+}
+
+// What a clip needs beyond its command.
+priv fn clip_entry(m: Model, mut e: Entry) {
+    let count = m.picked.len()
+    match e.label {
+        "Rename" => if count != 1 { e.why = "Select one clip first." }
+        "Join" => if count != 2 { e.why = "Select two clips first." }
+        "Crossfade" => if !m.touch_picked() { e.why = "Select two clips that touch first." } else if m.blends_picked() { e.label = "Remove crossfade" }
+        "Paste" => if m.clipboard.is_none() { e.why = "Copy clips or time first." }
+        "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
+        "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
+        "Put on a drum pad…" => if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
+        _ => ()
+    }
+}
+
+priv fn track_entry(m: Model, id: u32, mut e: Entry) {
+    // How many tracks an entry acts on, where it is more than this one.
+    let count = m.along(id).len()
+    let all = if count > 1 { " $count tracks" } else { "" }
+    let renders = render_rows(m, id)
+    match e.label {
+        "Rename" => e.keys = m.key_or("F2", "")
+        "Duplicate" => { e.label = "Duplicate$all"; e.keys = m.key_or("Ctrl+D", "") }
+        "Delete" => { e.label = "Delete$all"; e.keys = m.key_or("Delete", "") }
+        "Group" => e.label = "Group$all"
+        "Show automation" => if !m.autos_of(id).is_empty() && !m.is_folded(id) { e.label = "Hide automation" }
+        "Freeze" | "Unfreeze" | "Flatten to audio" => {
+            for (label, msg) in renders {
+                let same = match msg { .Freeze { .. } => e.label == "Freeze", .Unfreeze { .. } => e.label == "Unfreeze", .Flatten { .. } => e.label == "Flatten to audio", _ => false }
+                if same { e.label = label.clone(); e.msg = .Render { msg: msg.clone() }; e.why = ""; return }
+            }
+            if e.why.is_empty() { e.why = if e.label == "Freeze" { "There is nothing here to freeze." } else { "Freeze the track first." } }
+        }
+        _ => ()
+    }
+}
+
+// The grid of the launcher has keys of its own.
+priv fn cell_keys(label: str) -> str {
+    match label { "Launch" => "L", "Launch row" => "Shift+L", "Edit notes" => "Enter", "Copy" => "Ctrl+C", "Paste" => "Ctrl+V", "Clear" => "Delete", "Rename row" => "F2", _ => "" }
+}
+
+priv fn cell_entry(m: Model, mut e: Entry) {
+    let g = m.launch.grid
+    let place = m.cursor_place()
+    let filled = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
+    let clip = m.clip_at(place)
+    let noted = if clip is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
+    if place.is_none() { if e.label != "Add row" { e.why = "Add a row and a track first." }; return }
+    match e.label {
+        "Launch" | "Details…" | "Copy to the song" => if clip.is_none() { e.why = "There is no clip in this cell." }
+        "Copy" | "Clear" => if !filled { e.why = "This cell is empty." }
+        "Edit notes" => if !noted { e.why = "There are no notes in this cell." }
+        "Mute track" => e.on = g.tracks[g.cursor.col].mute
+        "Solo track" => e.on = g.tracks[g.cursor.col].solo
+        _ => ()
+    }
+}
+
+// The effects people add most, and the others by what they do. A kind that is not named here is in "More".
+priv fn effect_entries(m: Model) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    let groups: [str; 6] = ["", "Loudness", "Colour", "Movement", "Voice and stereo", "More"]
+    out.push(Entry { group: "", label: "VST3 plugin…", keys: "", why: "", on: false, msg: .Plugin { msg: .Choose } })
+    for group in groups { for kind in catalog.EFFECTS {
+        if effect_group(kind) == group { out.push(Entry { group: group.clone(), label: catalog.kind_name(kind) ?? "", keys: "", why: "", on: false, msg: .Device { msg: .Add { kind } } }) }
+    } }
+    for kind in catalog.NOTE_EFFECTS {
+        let why = if m.note_kinds() > 0 { "" } else { "Open the effects of an instrument track first." }
+        out.push(Entry { group: "Notes", label: catalog.kind_name(kind) ?? "", keys: "", why, on: false, msg: .Device { msg: .Add { kind } } })
+    }
+    out
+}
+
+priv fn effect_group(kind: u32) -> str {
+    match kind {
+        catalog.EQUALISER | catalog.COMPRESSOR | catalog.DELAY | catalog.REVERB | catalog.LIMITER => ""
+        catalog.GATE | catalog.TRANSIENT_SHAPER | catalog.MULTIBAND | catalog.DUCKER | catalog.DYNAMIC_EQ => "Loudness"
+        catalog.SATURATOR | catalog.AMP | catalog.BITCRUSHER | catalog.GLITCH => "Colour"
+        catalog.CHORUS | catalog.FLANGER | catalog.PHASER => "Movement"
+        catalog.DE_ESSER | catalog.VOCODER | catalog.STEREO_TOOL => "Voice and stereo"
+        _ => "More"
+    }
+}
+
+// The lines of the menu itself. A group stands where its first entry would.
+priv fn menu_lines(all: [Entry]) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let seen: Vec<str> = []
+    for i in 0..all.len() {
+        if all[i].group.is_empty() { out.push(.Entry { at: i }) } else if !seen.contains(all[i].group) {
+            seen.push(all[i].group.clone())
+            out.push(.Group { name: all[i].group.clone() })
+        }
+    }
+    out
+}
+
+priv fn members(all: [Entry], group: str) -> Vec<u64> { [i for i in 0..all.len() if !group.is_empty() && all[i].group == group] }
+
+// Left, top and width of the menu, and the height of what `draw_tail` puts under its lines.
+priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
+    match m.menu {
+        .Lane { x, y } => (x, y, 200.0, 0.0)
+        .Track { id } => {
+            let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
+            let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
+            let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+            (x, y, 170.0, 66.0)
+        }
+        .Cell => {
+            let g = m.launch.grid
+            let x = FILES_W + GRID_LEFT + (std.u64.saturating_sub(g.cursor.col, g.first_col)).to_f64() * GRID_TRACK + 48.0
+            (x, BAR_H + GRID_TOP + (std.u64.saturating_sub(g.cursor.row, g.first_row)).to_f64() * g.row_h() + 24.0, 180.0, 0.0)
+        }
+        .AddEffect => (145.0, m.h - STATUS_H - m.dock_h(), 160.0, 0.0)
+        _ => (if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 180.0, 0.0)
+    }
+}
+
+priv const SIDE_MENU_W: f64 = 200.0
+
+/// Draws the open menu and its open group.
+pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
+    let .Some(kind) = kind_of(m) else { return }
+    let all = entries(m)
+    let lines = menu_lines(all)
+    let (x, y, w, tail) = menu_place(m, kind)
+    let h = lines.len().to_f64() * ITEM_H + tail
+    let inner = members(all, m.grouped.open)
+    // Where the box really is, to put the group beside its line.
+    let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
+    let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
+    over_all(mut v, m) { mut v =>
+        for (key, msg) in [(ui.KeyIn.Down, GroupedMsg.Step { by: 1 }), (.Up, .Step { by: -1 }), (.Right, .Into), (.Left, .Back)] { v.key(key, ui.Mods {}, Msg.Grouped { msg }) }
+        box_at(mut v, m, "place", x, y, w, h) { mut v =>
+            for i in 0..lines.len() { v.col_ix(i, ui.Box {}) { mut v => match lines[i] {
+                .Entry { at } => draw_entry(mut v, m, all[at], w)
+                .Group { name } => draw_group_line(mut v, m, name, w)
+            } } }
+            if m.menu is .Track { id } && m.song.track(id) is .Some(t) { swatches(mut v, t.colour, |colour| Msg.Colour { id, colour }) }
+        }
+        if !inner.is_empty() {
+            let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0
+            let right = left + w + 1.0
+            let side = if right + SIDE_MENU_W + 2.0 <= m.w { right } else { left - SIDE_MENU_W - 1.0 }
+            box_at(mut v, m, "side", side, top + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
+                for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], SIDE_MENU_W) } }
+            }
+        }
+    }
+}
+
+priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
+    v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        let dim = !e.why.is_empty()
+        entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { e.msg.clone() })
+        if dim {
+            v.describe(0, "Not now. ${e.why}")
+            let text = e.why.clone()
+            v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
+        } else if e.on { v.describe(ui.SELECTABLE | ui.SELECTED, e.keys) } else { v.describe(0, e.keys) }
+        right_text(mut v, e.keys, e.on)
+    }
+}
+
+priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64) {
+    let open = m.grouped.open == name
+    v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        entry_button(mut v, name, w, open, false, Msg.Grouped { msg: .Open { name: name.clone() } })
+        v.describe(if open { ui.EXPANDED } else { 0 }, "Opens more entries")
+        let of = name.clone()
+        v.on_input(|move i| { if i.kind is .Move && m.grouped.open != of { .Send(Msg.Grouped { msg: .Open { name: of.clone() } }) } else { .Pass } })
+        right_text(mut v, "›", open)
+    }
+}
+
+priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else if dim { FIELD } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+        color: .Some(rgb(if on { WHITE } else if dim { FILL } else { TEXT })), corners: .Sharp
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
+    })
+    v.button_box("press", label, px(w), px(ITEM_H), style, move msg)
+}
+
+priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
+    let style = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: ui.Insets.xy(10.0, 0.0) })
+    v.text_box("keys", text, .Fill, .Fill, style)
+    v.decorative()
+}
+
+/// Handles the pointer and the keys in a menu.
+pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
+    let all = entries(m)
+    if all.is_empty() { return }
+    let lines = menu_lines(all)
+    let inner = members(all, m.grouped.open)
+    match msg {
+        .Open { name } => { m.grouped.open = name.clone(); m.grouped.inside = false; m.grouped.line = lines.find_index({ l => l is .Group { name: x } && x == name }) }
+        .Why { text } => m.notice = text.clone()
+        .Step { by } => {
+            let count = if m.grouped.inside { inner.len() } else { lines.len() }
+            let to = if m.grouped.line is .Some(at) { (at.to_i64() + by + count.to_i64()) % count.to_i64() } else if by > 0 { 0 } else { count.to_i64() - 1 }
+            m.grouped.line = .Some(to.to_u64())
+            if !m.grouped.inside { m.grouped.open = "" }
+        }
+        .Into => if !m.grouped.inside && m.grouped.line is .Some(at) && at < lines.len() && lines[at] is .Group { name } {
+            m.grouped.open = name.clone()
+            m.grouped.inside = true
+            m.grouped.line = .Some(0)
+        }
+        .Back => if !m.grouped.open.is_empty() {
+            let from = m.grouped.open.clone()
+            m.grouped.line = lines.find_index({ l => l is .Group { name } && name == from })
+            m.grouped.open = ""
+            m.grouped.inside = false
+        }
+    }
+    if !(msg is .Why { .. }) && m.grouped.line is .Some(at) {
+        m.access.focus = .Some(ui.Id.root().child("root").child("menu").child(if m.grouped.inside { "side" } else { "place" }).child("box").index(at).child("line").child("press"))
+    }
+}
+
+/// Forgets the open group when another menu opens.
+pub fn Model.check_grouped(mut m: Model) { if m.grouped.of != m.menu { m.grouped = Grouped { of: m.menu } } }

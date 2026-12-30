@@ -1550,7 +1550,18 @@ priv fn heights(r: Rig) -> str {
     out
 }
 
+// Opens the group of the menu that has the entry.
+pub fn Rig.reveal(mut r: Rig, name: str) {
+    if !r.controls(name).is_empty() { return }
+    let all = entries(r.m)
+    if all.find_index({ e => e.label == name && !e.group.is_empty() }) is .Some(i) {
+        let group = all[i].group.clone()
+        r.click_on(0, group)
+    }
+}
+
 pub fn Rig.click_on(mut r: Rig, mods: u32, name: str) {
+    r.reveal(name)
     let (x, y, w, h) = r.control(name)
     r.click(mods, x + w / 2.0, y + h / 2.0)
 }
@@ -2160,6 +2171,7 @@ test "export selection uses picked clips or a time range, and remembered choices
 }
 
 pub fn Rig.press_button(mut r: Rig, name: str) {
+    r.reveal(name)
     let (x, y, w, h) = r.control(name)
     r.click(0, x + w / 2.0, y + h / 2.0)
 }
