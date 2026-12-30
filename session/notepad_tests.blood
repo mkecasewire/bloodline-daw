@@ -29,7 +29,7 @@ test "notepad saves, loads and omits when empty" {
 test "version 15 file without notepad opens empty" {
     let now = Session.new()
     now.add_track("Drums")
-    let old = now.save().replace("\"version\":32", "\"version\":17")
+    let old = now.save().replace("\"version\":$VERSION", "\"version\":17")
     assert !old.contains("\"notepad\"")
     let s = Session.new()
     assert s.set_notepad("previous note")

@@ -114,7 +114,7 @@ async function open(browserName) {
     begun,
     errors,
     press: async (name) => {
-      await page.locator(`button[aria-label="${name}"]`).first().click({ force: true, timeout: 8000 })
+      await page.locator(name === 'R' ? 'button[aria-label^="Arm "]' : `button[aria-label="${name}"]`).first().click({ force: true, timeout: 8000 })
       await page.waitForTimeout(150)
     },
     async crash() {

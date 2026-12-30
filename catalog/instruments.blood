@@ -206,3 +206,30 @@ pub fn pressure_setting(kind: u32) -> Option<u32> {
         _ => .None
     }
 }
+
+/// How many controllers a hardware synth can have.
+pub const HARDWARE_CONTROLLERS: u32 = 8
+/// The settings of a hardware synth. A bank, program or controller number at its smallest value is not sent.
+pub const HARDWARE_CHANNEL: u32 = 0
+pub const HARDWARE_BANK: u32 = 1
+pub const HARDWARE_FINE_BANK: u32 = 2
+pub const HARDWARE_PROGRAM: u32 = 3
+pub const HARDWARE_DELAY: u32 = 4
+/// The value of controller `i` is setting `HARDWARE_VALUES + i`, and its number in MIDI `HARDWARE_NUMBERS + i`.
+pub const HARDWARE_VALUES: u32 = 5
+pub const HARDWARE_NUMBERS: u32 = 13
+
+priv const HARDWARE_PARAMS: [Param; 5] = [
+    Param { name: "Channel", unit: "", min: 1.0, max: 16.0, default: 1.0, whole: true },
+    Param { name: "Bank", unit: "or none", min: -1.0, max: 127.0, default: -1.0, whole: true },
+    Param { name: "Fine bank", unit: "or none", min: -1.0, max: 127.0, default: -1.0, whole: true },
+    Param { name: "Program", unit: "or none", min: 0.0, max: 128.0, default: 0.0, whole: true },
+    Param { name: "Delay", unit: "ms", min: 0.0, max: 500.0, default: 0.0 },
+]
+
+priv fn hardware_param(index: u32) -> Option<Param> {
+    if index < HARDWARE_VALUES { return .Some(HARDWARE_PARAMS[index.to_u64()].clone()) }
+    if index < HARDWARE_NUMBERS { return .Some(Param { name: "Controller ${index - HARDWARE_VALUES + 1}", unit: "", min: 0.0, max: 127.0, default: 0.0, whole: true }) }
+    if index >= HARDWARE_NUMBERS + HARDWARE_CONTROLLERS { return .None }
+    .Some(Param { name: "MIDI number ${index - HARDWARE_NUMBERS + 1}", unit: "or none", min: 0.0, max: 119.0, default: 0.0, whole: true })
+}

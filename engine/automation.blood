@@ -12,6 +12,8 @@ priv const WHEELS: u64 = 3
 priv const CELL_WHEELS: u64 = 4
 /// `Lane.what` of the line over a clip.
 priv const LINES: u64 = 5
+/// `Lane.param` of the delay of a track, which has one point and never moves.
+priv const DELAY: u64 = 2
 
 /// A track (0), device (1), send (2), the wheels of the notes on a track (3) or in a cell (4) or, while a plan is read, clip (5), and its run of points in the plan.
 /// Send indices follow the engine's order after grouping by source.
@@ -55,8 +57,8 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         let min = 0.0f64
         let max = MAX_GAIN
         if what == 0 {
-            if param > 1 || (index == tracks && param == 1) { return .None }
-            if param == 1 { min = -1.0; max = 1.0 }
+            if param > DELAY || (index == tracks && param > 0) || (param == DELAY && count != 1) { return .None }
+            if param > 0 { min = -1.0; max = 1.0 }
         } else if what == 1 {
             if index >= devices.len() || param >= devices[index].count { return .None }
             let .Some(p) = catalog.param(devices[index].kind, param.to_u32()) else { return .None }
@@ -221,7 +223,7 @@ priv fn turn_wheels(mut e: Engine, end: u64, frames: u32) {
         let (what, index, at) = if k == NO_UNIT { (WHEELS, i, end) } else {
             match e.grid.decks[k].now {
                 .Song => (WHEELS, i, end)
-                .Notes(c) => (CELL_WHEELS, c, e.grid.decks[k].at + frames.to_u64())
+                .Notes(c) => (CELL_WHEELS, c, at_home(e.grid, e.grid.decks[k].at + frames.to_u64()))
                 _ => continue
             }
         }

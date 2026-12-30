@@ -73,11 +73,13 @@ const silent = (data, frames) => !data || new Float32Array(data, HEAD, frames * 
 /**
  * Asks for one block of sound in each block and plays it `lead` blocks later. A block that is not there in time leaves a short
  * gap, and all later ones come one block later, until a silence takes that back. `port` leads to `companion-worker.js`; `held` are keys to let go first.
- * `wheels` are those that the plugin has moved before, or undefined if the companion does not know them.
+ * `wheels` are those that the plugin has moved before, or undefined if the companion does not know them. `lanes` has those of each
+ * plugin, as `movesIn` takes them, for while the song plays.
  */
 export class PlayedStream {
-  constructor({ port, rate, lead, bpm, beatsPerBar, held, wheels }) {
-    Object.assign(this, { port, rate, bpm, beatsPerBar })
+  constructor({ port, rate, lead, bpm, beatsPerBar, held, wheels, lanes = [[]] }) {
+    Object.assign(this, { port, rate, bpm, beatsPerBar, lanes })
+    this.playing = false
     this.wait = lead
     this.asked = this.next = this.at = 0
     this.notes = held.map((key) => ({ key, velocity: 0 }))
@@ -144,7 +146,8 @@ export class PlayedStream {
 
   ask(frames) {
     const { notes } = this
-    const moves = this.moves(frames)
+    const [first, ...others] = this.lanes.map((lanes) => (this.playing ? movesIn(lanes, this.at, frames, this.rate) : []))
+    const moves = [...this.moves(frames), ...first]
     const data = new ArrayBuffer(HEAD + frames * 8 + notes.length * NOTE + moves.length * MOVE)
     const view = new DataView(data)
     view.setUint32(12, frames, true)
@@ -165,7 +168,8 @@ export class PlayedStream {
       view.setFloat64(place + 8, value, true)
     }
     this.notes = []
-    this.port.postMessage({ serial: this.asked++, data }, [data])
+    const later = others.map(packMoves)
+    this.port.postMessage({ serial: this.asked++, data, moves: later }, [data, ...later])
   }
 
   /**
@@ -174,6 +178,7 @@ export class PlayedStream {
    */
   pull(left, right, at) {
     const frames = left.length
+    this.playing = at !== undefined
     this.at = at === undefined ? this.at + frames : at + this.lead * frames
     if (this.asked - this.next < MOST_WAITING) this.ask(frames)
     const here = !this.wait && this.answers.has(this.next)

@@ -1,6 +1,8 @@
 // A plugin for testing the companion. Its knob, at half, multiplies the sound, and it has 2,000 settings. It misbehaves when its settings hold one of these words:
-// "crash" and "hang" at the next audio, "edit" at once. A second one is an instrument that plays a steady level for its keys.
+// "crash" and "hang" at the next audio, "edit" at once, and "touch" a little later, until its settings are something else.
+// With "shared", its knob is heard as soon as the host moves it in the window. A second one is an instrument that plays a steady level for its keys.
 #include <windows.h>
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include "pluginterfaces/base/ibstream.h"
@@ -14,12 +16,34 @@
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/** Dragging across it turns the knob from 0 to 1. It says where the knob is. */
 struct Window : CPluginView {
 	HWND inside {nullptr};
-	Window () { rect = ViewRect (0, 0, 420, 240); }
+	SingleComponentEffect& of;
+	WNDPROC plain {nullptr};
+	explicit Window (SingleComponentEffect& of) : of (of) { rect = ViewRect (0, 0, 420, 240); }
+	static LRESULT CALLBACK message (HWND hwnd, UINT kind, WPARAM first, LPARAM second) {
+		auto* self = reinterpret_cast<Window*> (GetWindowLongPtrW (hwnd, GWLP_USERDATA));
+		auto turn = [&] {
+			auto value = std::clamp (static_cast<short> (LOWORD (second)) / 420.0, 0.0, 1.0);
+			self->of.setParamNormalized (1, value);
+			self->of.performEdit (1, value);
+		};
+		switch (kind) {
+			case WM_NCHITTEST: return HTCLIENT;
+			case WM_LBUTTONDOWN: SetCapture (hwnd); self->of.beginEdit (1); turn (); return 0;
+			case WM_MOUSEMOVE: if (GetCapture () == hwnd) turn (); return 0;
+			case WM_LBUTTONUP: if (GetCapture () == hwnd) { ReleaseCapture (); self->of.endEdit (1); } return 0;
+			case WM_TIMER: SetWindowTextW (hwnd, (L"Knob " + std::to_wstring (self->of.getParamNormalized (1))).c_str ()); return 0;
+		}
+		return CallWindowProcW (self->plain, hwnd, kind, first, second);
+	}
 	tresult PLUGIN_API isPlatformTypeSupported (FIDString type) override { return strcmp (type, kPlatformTypeHWND) ? kResultFalse : kResultTrue; }
 	tresult PLUGIN_API attached (void* parent, FIDString) override {
 		inside = CreateWindowW (L"STATIC", L"Rude", WS_CHILD | WS_VISIBLE, 0, 0, 420, 240, static_cast<HWND> (parent), nullptr, nullptr, nullptr);
+		SetWindowLongPtrW (inside, GWLP_USERDATA, reinterpret_cast<LONG_PTR> (this));
+		plain = reinterpret_cast<WNDPROC> (SetWindowLongPtrW (inside, GWLP_WNDPROC, reinterpret_cast<LONG_PTR> (message)));
+		SetTimer (inside, 1, 30, nullptr);
 		return inside ? kResultOk : kResultFalse;
 	}
 	tresult PLUGIN_API removed () override { DestroyWindow (inside); return kResultOk; }
@@ -83,18 +107,35 @@ public:
 		}
 		return kResultOk;
 	}
+	tresult PLUGIN_API setParamNormalized (ParamID id, ParamValue value) override {
+		if (id == 1 && !strcmp (word, "shared")) knob.value = value;
+		return SingleComponentEffect::setParamNormalized (id, value);
+	}
 	tresult PLUGIN_API setState (IBStream* from) override {
 		memset (word, 0, sizeof word);
 		from->read (word, sizeof word - 1, nullptr);
 		knob.value = 0.5;
 		if (!strcmp (word, "edit")) { beginEdit (1); performEdit (1, 0.7); endEdit (1); }
+		if (!strcmp (word, "touch")) {
+			hand = this;
+			SetTimer (nullptr, 0, 300, [] (HWND, UINT, UINT_PTR timer, DWORD) {
+				KillTimer (nullptr, timer);
+				hand->beginEdit (1);
+				hand->setParamNormalized (1, 0.9);
+				hand->performEdit (1, 0.9);
+			});
+		} else if (hand == this) {
+			hand = nullptr;
+			endEdit (1);
+		}
 		return kResultOk;
 	}
 	tresult PLUGIN_API getState (IBStream* to) override { return to->write (word, sizeof word, nullptr); }
-	IPlugView* PLUGIN_API createView (FIDString) override { return new Window; }
+	IPlugView* PLUGIN_API createView (FIDString) override { return new Window (*this); }
 
 private:
 	char word[8] {"polite"};
+	static inline Rude* hand {nullptr};
 	Course knob {1, 0.5};
 };
 

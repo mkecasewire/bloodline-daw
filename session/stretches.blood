@@ -44,8 +44,14 @@ priv fn speeds_fit(lists: Vec<NoteList>, p: Project) -> bool {
     !p.clips.view_of().any({ c =>
         c.tempo != 0.0 && !follows(c, p.bpm) && list_index(lists, c.sample).is_none()
     }) && !p.cells.view_of().any({ c =>
-        c.clip is .Some(x) && x.tempo != 0.0 && !within(p.bpm.start() / x.tempo, MIN_SPEED, MAX_SPEED) && list_index(lists, x.sample).is_none()
+        c.clip is .Some(x) && x.tempo != 0.0 && !(within(p.bpm.start() / x.tempo, MIN_SPEED, MAX_SPEED) && fits_row(p, c)) && list_index(lists, x.sample).is_none()
     })
+}
+
+// Whether audio that follows the tempo can do so at that of its row.
+priv fn fits_row(p: Project, c: Cell) -> bool {
+    let bpm = row_tempo(p, c.row)
+    bpm == 0.0 || (c.clip is .Some(x) && within(bpm / x.tempo, MIN_SPEED, MAX_SPEED))
 }
 
 /// Makes an audio clip follow the song's tempo. `bpm` is the tempo of its audio, clamped to 20 to 400; with 0 it keeps
@@ -81,6 +87,14 @@ priv fn need_of(lists: Vec<NoteList>, c: Clip, bpm: Tempo) -> Option<Stretch> {
 priv fn cell_need(lists: Vec<NoteList>, x: CellClip, bpm: Tempo) -> Option<Stretch> {
     let .Some(need) = need_of(lists, clip_of(x, 0, 0.0), bpm) else { return .None }
     .Some(if x.once { need } else { Stretch { from: x.offset, dur: x.dur, ..need } })
+}
+
+// All that a cell needs, for each tempo it may play at.
+priv fn cell_needs(lists: Vec<NoteList>, p: Project, c: Cell, pace: f64) -> Vec<Stretch> {
+    let x = c.clip ?? return []
+    let out: Vec<Stretch> = []
+    for bpm in paces_of(p, c, pace) { if cell_need(lists, x, Tempo.steady(bpm)) is .Some(need) { out.push(need) } }
+    out
 }
 
 // Whether stretched audio holds all that a clip plays. A crossfade reaches beyond the edges of a clip.
@@ -128,9 +142,7 @@ pub fn Session.clip_waits(s: Session, c: Clip) -> bool {
 /// The same for a cell, by the id of its clip.
 pub fn Session.cell_stretches(s: Session, cell: u32) -> bool {
     let .Some(c) = s.cell_of(cell) else { return false }
-    let .Some(x) = c.clip else { return false }
-    let .Some(need) = cell_need(s.lists, x, s.p.bpm) else { return false }
-    !s.stretches.view_of().any({ y => y.frames > 0 && same_sound(y, need) })
+    cell_needs(s.lists, s.p, c, 0.0).view_of().any({ need => !s.stretches.view_of().any({ y => y.frames > 0 && same_sound(y, need) }) })
 }
 
 /// The stretched audio that is missing, each once and without an id: first for the clips that are heard, then for those
@@ -152,11 +164,11 @@ pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
         wanted.push((silent, wait, need))
     }
     for c in s.p.cells {
-        let .Some(x) = c.clip else { continue }
-        let .Some(need) = cell_need(s.lists, x, s.p.bpm) else { continue }
-        if s.stretches.view_of().any({ y => same_sound(y, need) }) { continue }
-        let row = track_index(s.p, c.track) ?? loud.len()
-        wanted.push((row >= loud.len() || !loud[row], 0.0, need))
+        for need in cell_needs(s.lists, s.p, c, s.pace) {
+            if s.stretches.view_of().any({ y => same_sound(y, need) }) { continue }
+            let row = track_index(s.p, c.track) ?? loud.len()
+            wanted.push((row >= loud.len() || !loud[row], 0.0, need))
+        }
     }
     wanted.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
     let out: Vec<Stretch> = []
@@ -170,7 +182,7 @@ pub fn Session.missing_stretches(s: Session, beat: f64) -> Vec<Stretch> {
 
 priv fn needs(s: Session, p: Project, x: Stretch) -> bool {
     p.clips.view_of().any({ c => c.sample == x.sample && need_of(s.lists, c, p.bpm) is .Some(need) && same_sound(need, x) })
-        || p.cells.view_of().any({ c => c.clip is .Some(y) && y.sample == x.sample && cell_need(s.lists, y, p.bpm) is .Some(need) && same_sound(need, x) })
+        || p.cells.view_of().any({ c => c.clip is .Some(y) && y.sample == x.sample && cell_needs(s.lists, p, c, s.pace).view_of().any({ need => same_sound(need, x) }) })
 }
 
 /// The stretched audio the host should be making. It stays the same, with its id, until `end_stretch` or until nothing
@@ -233,9 +245,10 @@ priv fn sweep_stretches(mut s: Session) {
     }
     for c in s.p.cells {
         let .Some(x) = c.clip else { continue }
-        let .Some(need) = cell_need(s.lists, x, s.p.bpm) else { continue }
-        for y in s.stretches { if same_sound(y, need) { kept.push(y.id) } }
-        if closest(s.stretches, need, clip_of(x, 0, 0.0)) is .Some(y) { kept.push(y.id) }
+        for need in cell_needs(s.lists, s.p, c, s.pace) {
+            for y in s.stretches { if same_sound(y, need) { kept.push(y.id) } }
+            if closest(s.stretches, need, clip_of(x, 0, 0.0)) is .Some(y) { kept.push(y.id) }
+        }
     }
     let n = s.stretches.len()
     s.stretches.retain { x => has(kept, x.id) }

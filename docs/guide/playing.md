@@ -122,7 +122,10 @@ Clips keep the notes you wrote, so you can change or remove the scale at any tim
 The same menu has more effects that change notes on their way to the instrument. They work one after the other, from
 top to bottom, and always before the effects on the sound.
 
-- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher.
+- **Arpeggiator** plays the keys you hold one by one, in time with the song. **Octaves** repeats the pattern higher,
+  in steps of a scale if you switch on **Follow scale**. **Offset** begins with a later note, **Repeats** ends the pattern after
+  so many rounds, and **Restart** begins it again with each new key or at a fixed place in the song. **Groove** gives it a
+  swing. With **Fade**, it grows softer or louder until it reaches **Fade to**.
 - **Chord** adds up to six notes to each key. With **Follow scale** they stay in the scale you choose.
 - **Note echo** repeats each note, softer every time.
 - **Velocity** makes notes softer, louder or all the same. **Softest out** and **Loudest out** set the range.

@@ -60,7 +60,7 @@ struct Analog {
     down: audio.HalfbandPoly
     /// Counted in ticks, so that it ends on the same frame whatever the block size.
     tail: u32 = 0
-    last_pitch: Option<u32> = .None
+    last_place: Option<f64> = .None
     amp: Rates
     sweep: Rates
     /// How much of each wave each oscillator plays, before the mix. Moves when a wave is changed.
@@ -139,8 +139,8 @@ priv fn Analog.aim_shared(mut a: Analog, v: Values, jump: bool) {
 fn Analog.start(mut a: Analog, slot: u64, n: Note, v: Values) {
     let slide: f64 = 0.0
     let glide = v.target(SYNTH_GLIDE)
-    if a.last_pitch is .Some(last) { if glide > 0.0 { slide = last.to_f64() - n.pitch.to_f64() } }
-    a.last_pitch = .Some(n.pitch)
+    if a.last_place is .Some(last) { if glide > 0.0 { slide = last - n.place } }
+    a.last_place = .Some(n.place)
     let ticks = std.num.max(1.0, glide * a.rate / a.steps().to_f64())
     a.tones[slot] = Tone {
         phase: [0, 0]
@@ -181,7 +181,7 @@ priv fn move_tone(mut t: Tone, n: Note, v: Values, sweep: Rates, turn: f64, rate
 
 priv fn aim_tone(mut t: Tone, n: Note, v: Values, rate: f64) {
     let lfo = audio.fast_sin01(t.lfo.to_f32()).to_f64()
-    let key = n.pitch.to_f64() + n.bend(v) + t.slide + lfo * v.now(SYNTH_LFO_PITCH) / 100.0
+    let key = n.place + n.bend(v) + t.slide + lfo * v.now(SYNTH_LFO_PITCH) / 100.0
     t.speed[0] = cycle_speed(key, rate)
     t.speed[1] = cycle_speed(key + v.now(SYNTH_DETUNE) / 100.0, rate)
     let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + lfo * v.now(SYNTH_LFO_FILTER) + n.brighter(v)

@@ -1,0 +1,312 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { ACCESS, createMidiOut, valueAt } from './midi-out.js'
+
+const SETTINGS = [1, -1, -1, 0, 0, ...Array(16).fill(0)]
+
+function row(changes = {}) {
+  return { track: 1, device: 10, name: 'Bass', port: 'Box', heard: true, settings: SETTINGS, notes: [], moves: [], cells: [], ...changes }
+}
+
+/**
+ * A made-up engine and made-up outputs on a clock that the test turns. What an output gets is played in the order of its
+ * times, as a device hears it.
+ */
+function studio(tracks, { loop = [0, 0], ports = ['Box'], bpm = 120, granted = true } = {}) {
+  let time = 1000
+  let timer = null
+  let next = 0
+  const song = { loop_start: loop[0], loop_end: loop[1], tracks }
+  const engine = { playing: false, position: 0, launches: [], bpm, from: 0 }
+  const made = ports.map((name, i) => ({ id: `${i}`, name, state: 'connected', got: [], send(data, at) {
+    assert.ok(data.every((x) => Number.isInteger(x) && x >= 0 && x < 256), `${data}`)
+    assert.ok(at === undefined || Number.isFinite(at))
+    if (this.state === 'disconnected') throw new DOMException('gone', 'InvalidStateError')
+    this.got.push({ data, at: Math.max(at ?? time, time), order: this.got.length })
+  } }))
+  const midi = Object.assign(new EventTarget(), { outputs: new Map(made.map((port) => [port.id, port])) })
+  const heard = []
+  const out = createMidiOut({
+    read: () => (song.tracks.length ? JSON.stringify(song) : ''),
+    context: () => ({ currentTime: time / 1000, getOutputTimestamp: () => ({ performanceTime: time, contextTime: time / 1000 }) }),
+    tempo: () => ({ bpm: engine.bpm, from: engine.from }),
+    onOutputs: (access, names) => heard.push([access, names]),
+    missing: (text) => heard.push(text),
+    requestMidi: async () => midi,
+    permissions: { query: async () => ({ state: granted ? 'granted' : 'prompt' }) },
+    now: () => time,
+    setTimer: (f) => ((timer = f), 1),
+    clearTimer: () => (timer = null),
+  })
+  const report = () => out.update({ position: engine.position, time: time / 1000, playing: engine.playing, launches: engine.launches })
+  const looped = () => song.loop_end > song.loop_start
+  return {
+    song, engine, out, heard, midi, ports: made,
+    get time() { return time },
+    async open() { await out.changed(); return this },
+    play(at) { Object.assign(engine, { playing: true, position: at }); report() },
+    seek(at) { engine.position = at; report() },
+    stop() { engine.playing = false; report() },
+    report,
+    /** Lets `ms` go by: a timer every 25 ms and a report every 32, neither quite in time. */
+    run(ms, during = () => {}) {
+      for (let i = 0; i < ms; i++) {
+        time++
+        if (engine.playing) {
+          engine.position += 0.001
+          if (looped() && engine.position >= song.loop_end - 1e-9 && engine.position < song.loop_end + 0.001) engine.position += song.loop_start - song.loop_end
+        }
+        during(i)
+        if (time % 32 === 0 && engine.playing) report()
+        if (++next % 25 === 0) timer?.()
+      }
+    },
+    /** The notes of an output as `[on or off, pitch, ms]`, and whether any is left. */
+    notes(i = 0, from = 0) {
+      const all = [...made[i].got].sort((a, b) => a.at - b.at || a.order - b.order)
+      return all.filter(({ data, at }) => [0x90, 0x80].includes(data[0] & 0xf0) && at >= from).map(({ data, at }) => [data[0] >= 0x90 ? 'on' : 'off', data[1], Math.round(at)])
+    },
+    hanging(i = 0) {
+      const on = new Set()
+      for (const [what, pitch] of this.notes(i)) what === 'on' ? on.add(pitch) : on.delete(pitch)
+      return [...on]
+    },
+  }
+}
+
+/** Every start against the plan, to 2 ms. */
+function assertOns(notes, wanted) {
+  const ons = notes.filter(([what]) => what === 'on')
+  assert.deepEqual(ons.map(([, pitch]) => pitch), wanted.map(([pitch]) => pitch), JSON.stringify(ons))
+  for (let i = 0; i < ons.length; i++) assert.ok(Math.abs(ons[i][2] - wanted[i][1]) <= 2, `${ons[i]} instead of ${wanted[i]}`)
+}
+
+test('a curve is straight between its points and jumps where two share a time', () => {
+  const xs = [1, 0, 2, 10, 2, 50, 3, 60]
+  assert.deepEqual([0, 1.5, 2, 2.5, 9].map((x) => valueAt(xs, x)), [0, 5, 50, 55, 60])
+})
+
+test('every note goes out ahead with its own time', async () => {
+  const s = await studio([row({ notes: [0, 0.1, 60, 1, 0.25, 0.5, 62, 0.5, 0.5, 0.75, 62, 0.001] })]).open()
+  s.play(0)
+  s.run(1000, () => s.ports[0].got.forEach((x) => (x.seen ??= s.time)))
+  const t = 1000
+  assert.deepEqual(s.notes(), [['on', 60, t], ['off', 60, t + 100], ['on', 62, t + 250], ['off', 62, t + 500], ['on', 62, t + 500], ['off', 62, t + 750]])
+  const ons = s.ports[0].got.filter(({ data }) => data[0] === 0x90)
+  assert.deepEqual(ons.map(({ data }) => data[2]), [127, 64, 1])
+  assert.ok(ons.slice(1).every((x) => x.at - x.seen > 30), 'early enough')
+})
+
+test('a loop ends its notes at the end and begins them again', async () => {
+  const s = await studio([row({ notes: [0, 0.1, 60, 1, 0.9, 3, 64, 1] })], { loop: [0, 1] }).open()
+  s.play(0)
+  s.run(3500)
+  assertOns(s.notes(), [[60, 1000], [64, 1900], [60, 2000], [64, 2900], [60, 3000], [64, 3900], [60, 4000]])
+  assert.ok(s.notes().some(([what, pitch, at]) => what === 'off' && pitch === 64 && Math.abs(at - 2000) <= 2))
+  s.stop()
+  s.run(400)
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('a long note comes in late after a jump, a short one does not', async () => {
+  const s = await studio([row({ notes: [0, 5, 60, 1, 1.9, 2.4, 61, 1] })]).open()
+  s.play(2)
+  s.run(100)
+  assertOns(s.notes(), [[60, 1000]])
+})
+
+test('a seek ends what sounds and goes on at the new place', async () => {
+  const s = await studio([row({ notes: [0, 1.5, 60, 1, 8.2, 8.4, 65, 1] })]).open()
+  s.play(0)
+  s.run(300)
+  s.seek(8)
+  s.run(600)
+  assertOns(s.notes(), [[60, 1000], [65, 1500]])
+  const off = s.notes().find(([what, pitch]) => what === 'off' && pitch === 60)
+  assert.equal(off[2], 1300)
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('a stop leaves nothing hanging, even if the output forgets its queue', async () => {
+  for (const ms of [1, 40, 160, 210, 240, 333]) {
+    const s = await studio([row({ notes: Array.from({ length: 40 }, (_, i) => [i * 0.05, i * 0.05 + 0.2, 40 + i, 1]).flat() })]).open()
+    s.play(0)
+    s.run(ms)
+    s.stop()
+    assert.deepEqual(s.hanging(), [], `after ${ms} ms`)
+    // The clock for the same device clears it.
+    s.ports[0].got = s.ports[0].got.filter(({ at }) => at <= s.time)
+    s.run(400)
+    assert.deepEqual(s.hanging(), [], `after ${ms} ms and a clear`)
+  }
+})
+
+test('mute, a removed track, a new channel and leaving the page end the notes', async () => {
+  const changes = {
+    mute: (s) => (s.song.tracks = [row({ notes: [0, 9, 60, 1], heard: false })]),
+    remove: (s) => (s.song.tracks = []),
+    channel: (s) => (s.song.tracks = [row({ notes: [], settings: [5, ...SETTINGS.slice(1)] })]),
+    'deleted note': (s) => (s.song.tracks = [row({ notes: [] })]),
+  }
+  for (const [name, change] of Object.entries(changes)) {
+    const s = await studio([row({ notes: [0, 9, 60, 1] })]).open()
+    s.play(0)
+    s.run(500)
+    assert.deepEqual(s.hanging(), [60])
+    change(s)
+    s.out.changed()
+    s.run(300)
+    assert.deepEqual(s.hanging(), [], name)
+    assert.equal(s.ports[0].got.findLast(({ data }) => (data[0] & 0xf0) === 0x80).data[0], 0x80, 'on the channel it began on')
+  }
+  const s = await studio([row({ notes: [0, 9, 60, 1] })]).open()
+  s.play(0)
+  s.run(500)
+  s.out.close()
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('the delay of the device moves its notes earlier, but the first is not lost', async () => {
+  const settings = SETTINGS.with(4, 40)
+  const s = await studio([row({ settings, notes: [0, 0.1, 60, 1, 0.5, 0.6, 61, 1] })]).open()
+  s.play(0)
+  s.run(800)
+  assertOns(s.notes(), [[60, 1000], [61, 1460]])
+})
+
+test('two devices get their own notes, also when they share an output', async () => {
+  const s = await studio([
+    row({ notes: [0.1, 0.2, 60, 1] }),
+    row({ track: 2, device: 20, port: 'Drums', settings: SETTINGS.with(0, 10), notes: [0.2, 0.3, 36, 1] }),
+    row({ track: 3, device: 30, settings: SETTINGS.with(0, 2), notes: [0.1, 0.4, 60, 1] }),
+  ], { ports: ['Box', 'Drums'] }).open()
+  s.play(0)
+  s.run(600)
+  assertOns(s.notes(1), [[36, 1200]])
+  assert.equal(s.ports[1].got.find(({ data }) => data[1] === 36).data[0], 0x99)
+  assert.deepEqual(s.ports[0].got.filter(({ data }) => data[0] < 0xa0).map(({ data, at }) => [data[0], Math.round(at)]).sort((a, b) => a[1] - b[1] || a[0] - b[0]), [[0x90, 1100], [0x91, 1100], [0x80, 1200], [0x81, 1400]])
+})
+
+test('a missing output is named, the rest plays, and it goes on once it is back', async () => {
+  const s = await studio([row({ notes: [0, 9, 60, 1] }), row({ track: 2, device: 20, name: 'Drums', port: 'Beat', notes: [0.1, 0.2, 36, 1] })], { ports: ['Box', 'Beat'] }).open()
+  s.play(0)
+  s.run(300)
+  s.ports[0].state = 'disconnected'
+  s.midi.dispatchEvent(new Event('statechange'))
+  assert.match(s.heard.findLast((x) => typeof x === 'string'), /^Box is not connected, so Bass cannot be heard/)
+  s.run(300)
+  assertOns(s.notes(1), [[36, 1100]])
+  s.ports[0].state = 'connected'
+  s.midi.dispatchEvent(new Event('statechange'))
+  assert.equal(s.heard.findLast((x) => typeof x === 'string'), '')
+  s.run(100)
+  assert.equal(s.notes().filter(([what]) => what === 'on').length, 2)
+})
+
+test('bank, program and controllers are sent when they change, and curves in steps', async () => {
+  const settings = SETTINGS.with(1, 2).with(3, 5).with(5, 90).with(13, 74).with(14, 71)
+  const s = await studio([row({ settings, notes: [0, 1, 60, 1], moves: [{ what: 3, points: [0, 0, 0.1, 127] }, { what: 0, points: [0, -1, 0.05, 1] }] })]).open()
+  s.run(50)
+  const data = () => s.ports[0].got.map(({ data }) => data)
+  assert.deepEqual(data(), [[0xb0, 0, 2], [0xc0, 4], [0xb0, 74, 90], [0xb0, 71, 0]])
+  s.play(0)
+  s.run(500)
+  const filter = s.ports[0].got.filter(({ data }) => data[1] === 71 && data[0] === 0xb0)
+  assert.equal(filter.at(-1).data[2], 127)
+  assert.ok(filter.length >= 10 && filter.length <= 12, `${filter.length}`)
+  for (const { data, at } of filter.slice(1)) assert.ok(Math.abs(data[2] - Math.min(127, (at - 1050) * 1.27)) < 2, `${data} at ${at}`)
+  const bends = s.ports[0].got.filter(({ data }) => data[0] === 0xe0)
+  assert.deepEqual([bends[0].data, bends.at(-1).data], [[0xe0, 0, 0], [0xe0, 127, 127]])
+  // Undo of a setting at rest.
+  s.stop()
+  s.song.tracks = [row({ settings: settings.with(5, 10) })]
+  s.out.changed()
+  s.run(50)
+  assert.deepEqual(data().findLast(([status, number]) => status === 0xb0 && number === 74), [0xb0, 74, 10])
+})
+
+test('a change of tempo and an edit keep the notes in place', async () => {
+  const s = await studio([row({ notes: [0, 0.1, 60, 1, 1, 1.1, 61, 1] })]).open()
+  s.play(0)
+  s.run(500)
+  // The same beats at a faster tempo; the engine keeps its beat and so jumps in seconds.
+  s.song.tracks = [row({ notes: [0, 0.05, 60, 1, 0.5, 0.55, 61, 1, 0.75, 0.8, 62, 1] })]
+  s.engine.bpm = 240
+  s.out.changed()
+  s.seek(0.25)
+  s.run(700)
+  assertOns(s.notes(), [[60, 1000], [61, 1750], [62, 2000]])
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('cells of the launcher play in place of the song from the beat of their launch', async () => {
+  // At 120 a beat lasts 500 ms.
+  const cells = [{ cell: 7, beats: 1, once: false, notes: [0, 0.5, 70, 1], moves: [] }, { cell: 8, beats: 1, once: true, notes: [0, 3, 80, 1], moves: [] }]
+  const s = await studio([row({ cells, notes: Array.from({ length: 40 }, (_, i) => [i / 4, i / 4 + 0.1, 60, 1]).flat() })]).open()
+  s.play(0)
+  s.run(600)
+  s.engine.launches = [1, 0, 0, 1, 7, 2]
+  s.run(400)
+  s.run(1100, () => (s.engine.launches = [1, 7, ((s.time - 2000) / 500) % 1, 0, 0, 0]))
+  s.engine.launches = [1, 7, ((s.time - 2000) / 500) % 1, 2, 8, 6]
+  s.run(900, () => { if (s.time < 4000) s.engine.launches[2] = ((s.time - 2000) / 500) % 1 })
+  s.run(900, () => (s.engine.launches = [1, 8, Math.min(1, (s.time - 4000) / 500), 0, 0, 0]))
+  assertOns(s.notes(), [[60, 1000], [60, 1250], [60, 1500], [60, 1750], [70, 2000], [70, 2500], [70, 3000], [70, 3500], [80, 4000]])
+  s.stop()
+  assert.deepEqual(s.hanging(), [])
+})
+
+test('keys played by hand go out at once and written notes do not cut them', async () => {
+  const s = await studio([row({ notes: [0.1, 0.3, 60, 1] })]).open()
+  assert.equal(s.out.play(9, 60, 1, true), false)
+  assert.equal(s.out.wheels(9, 0, 0, 0), false)
+  s.play(0)
+  s.run(200)
+  assert.equal(s.out.play(1, 60, 0.5, true), true)
+  s.run(400)
+  s.stop()
+  s.run(300)
+  assert.deepEqual(s.hanging(), [60])
+  s.out.play(1, 60, 0, false)
+  assert.deepEqual(s.hanging(), [])
+  assert.equal(s.out.wheels(1, -1, 1, 0.5), true)
+  assert.deepEqual(s.ports[0].got.slice(-3).map(({ data }) => data), [[0xe0, 0, 0], [0xb0, 1, 127], [0xd0, 64]])
+})
+
+test('the pressure in the song goes out as that of the whole keyboard', async () => {
+  const s = await studio([row({ notes: [0, 1, 60, 1], moves: [{ what: 10, points: [0, 0.5] }] })]).open()
+  s.play(0)
+  s.run(300)
+  assert.deepEqual(s.ports[0].got.map(({ data }) => data).filter(([status]) => status >= 0xb0), [[0xd0, 64]])
+})
+
+test('the end of all notes reaches every key', async () => {
+  const s = await studio([row()]).open()
+  s.out.endNotes()
+  assert.equal(new Set(s.ports[0].got.filter(({ data }) => data[0] === 0x80).map(({ data }) => data[1])).size, 128)
+})
+
+test('nothing is asked before the user wants it, and a refusal is told', async () => {
+  const s = await studio([row({ notes: [0, 1, 60, 1] })], { granted: false }).open()
+  s.play(0)
+  s.run(300)
+  assert.deepEqual([s.ports[0].got, s.heard], [[], []])
+  await s.out.find()
+  assert.deepEqual(s.heard, [[ACCESS.allowed, ['Box']]])
+  s.run(100)
+  assert.equal(s.ports[0].got.length > 0, true)
+  const heard = []
+  const refused = createMidiOut({ read: () => '', context: () => null, tempo: () => ({ bpm: 120, from: 0 }), onOutputs: (...x) => heard.push(x), requestMidi: async () => { throw Error('no') } })
+  await refused.find()
+  assert.deepEqual(heard, [[ACCESS.refused, []]])
+})
+
+test('damaged values send nothing wrong and never hang', async () => {
+  const s = await studio([row({ notes: [0, 1, 200, 1, 0, 0, 60.5, 1, 0.1, 0.1, 60, 1, 0.2, 0.1, 61, 9, 5], moves: [{ what: 2, points: [0, 1e9] }], settings: SETTINGS.with(13, 74), cells: [{ cell: 3, beats: 0, once: false, notes: [], moves: [] }] })], { loop: [0.5, 0.5001] }).open()
+  s.play(0)
+  s.run(400)
+  s.stop()
+  s.run(300)
+  assertOns(s.notes(), [[60, 1100], [61, 1200]])
+  assert.deepEqual(s.hanging(), [])
+})
