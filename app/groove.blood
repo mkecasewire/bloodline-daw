@@ -51,6 +51,7 @@ pub struct Grooving {
     /// The ready groove, unless `source` names a clip.
     ready: u32 = 1
     page: u64 = 0
+    classic_steps: u32 = 4
     steps: u32 = 4
     /// Timing, strength and chance in percent.
     amounts: Vec<f64> = [100.0, 50.0, 0.0]
@@ -163,8 +164,9 @@ pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
         .Listen => { m.ask(GROOVE_HOST, 1.0); return }
         .Library => { m.ask(GROOVE_HOST, 2.0); return }
         .Ready { index } => {
+            if m.groove.ready < 14 { m.groove.classic_steps = m.groove.steps }
             m.groove.ready = index % notes.GROOVE_NAMES.len().to_u32()
-            if m.groove.ready >= 14 { m.groove.steps = notes.groove_division(m.groove.ready) }
+            m.groove.steps = if m.groove.ready >= 14 { notes.groove_division(m.groove.ready) } else { m.groove.classic_steps }
             m.forget_source()
         }
         .Grid { steps } => m.groove.steps = if steps == 2 { 2 } else { 4 }

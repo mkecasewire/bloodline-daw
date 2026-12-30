@@ -1,7 +1,7 @@
 /// More ready grooves, a one-bar preview and the feel of a clip to take to a different song.
 namespace app
 
-priv const GROOVE_HOST: u32 = 251
+priv const GROOVE_HOST: u32 = 279
 
 priv fn groove_choices(mut v: ui.View<Msg>, g: Grooving) {
     let labels = ["Classic", "Swings", "Feel", "Styles"]

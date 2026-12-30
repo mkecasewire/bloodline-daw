@@ -176,7 +176,7 @@ const EFFECT = {
   clicks: 194,
   soundNote: 193,
   hearChord: 245,
-  groove: 251,
+  groove: 279,
   chooseRecordings: 240,
   zoneJob: 243,
   saveZones: 244,

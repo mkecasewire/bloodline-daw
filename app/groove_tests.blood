@@ -321,6 +321,10 @@ test "a groove kept from a clip works in a new song and the old one stays the sa
     r.press_button("8ths 3")
     assert starts_of(r.m, id) == "0 0.595 1"
     assert !groove_text(r.m, true).is_empty()
+    r.press_button("Classic")
+    r.press_button("Swing")
+    assert r.m.groove.steps == 4
+    r.press_button("1/8")
     r.m.learn_groove(clip)
     let saved = groove_text(r.m, false)
     r.press_button("Cancel")
