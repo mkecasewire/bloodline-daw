@@ -203,3 +203,161 @@ test "partial windows, nonfinite frames and uneven block sizes" {
         }
     }
 }
+
+/// Deterministic white noise between -peak and peak.
+priv fn hiss(mut x: [f32], from: u64, peak: f32) {
+    let seed = from
+    for v in mut x {
+        seed = (seed * 48271) % 2147483647
+        v += (seed.to_f32() / 2147483647.0 - 0.5) * 2.0 * peak
+    }
+}
+
+priv fn tone(mut x: [f32], rate: u64, hz: f64, level: f64) {
+    for i in 0..x.len() {
+        x[i] += (level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate.to_f64())).to_f32()
+    }
+}
+
+priv fn rms(x: [f32]) -> f64 {
+    let sum: f64 = 0.0
+    for v in x { sum += v.to_f64() * v.to_f64() }
+    std.f64.sqrt(sum / x.len().to_f64())
+}
+
+/// Decays of 20, 60 and 100 microseconds, a decaying ring and a half sine of 0.2 ms.
+priv fn click_shape(kind: u64, t: f64) -> f64 {
+    let us = t * 1000000.0
+    if kind == 0 { return std.f64.exp(-us / 20.0) }
+    if kind == 1 { return std.f64.exp(-us / 60.0) }
+    if kind == 2 { return std.f64.exp(-us / 100.0) }
+    if kind == 3 { return std.f64.exp(-us / 60.0) * std.f64.cos(std.f64.TAU * us / 100.0) }
+    if us < 200.0 { std.f64.sin(std.f64.PI * (us + 5.0) / 205.0) } else { 0.0 }
+}
+
+test "decaying ringing and smooth clicks are repaired over silence hiss and tones" {
+    for rate in [44100u64, 48000, 192000] {
+        for bed in 0..3u64 {
+            let original = blank(rate, rate / 5)
+            if bed == 1 { hiss(mut original.left, 77, 0.005) }
+            if bed == 2 {
+                tone(mut original.left, rate, 440.0, 0.2)
+                tone(mut original.left, rate, 660.0, 0.1)
+            }
+            assert original.declick(.{}).left == original.left
+            for kind in 0..5u64 {
+                let s = original.clone()
+                for j in 1..8u64 {
+                    let at = j * rate / 41
+                    for i in at..at + rate / 1000 {
+                        let t = (i - at).to_f64() / rate.to_f64()
+                        s.left[i] += (0.6 * click_shape(kind, t)).to_f32()
+                    }
+                }
+                let out = s.declick(chunk: 333)
+                assert out.left == s.declick(.{}).left
+                let worst: f32 = 0.0
+                for i in 0..s.left.len() { worst = std.f32.max(worst, (out.left[i] - original.left[i]).abs()) }
+                dbg(worst)
+                std.test.assert_eq("rate ${rate}, bed ${bed}, shape ${kind}: ${worst}", worst < 0.03, true)
+            }
+        }
+    }
+}
+
+test "a plucked low G is not hum" {
+    for decay in [0.5f64, 1.0, 1.5, 2.0, 3.0, 4.0] {
+        let s = blank(8000, 64000)
+        for i in 0..s.left.len() {
+            let t = i.to_f64() / 8000.0
+            let level = 0.4 * std.f64.exp(-decay * (i % 8000).to_f64() / 8000.0)
+            s.left[i] = (level * (std.f64.sin(std.f64.TAU * 48.9994 * t)
+                + 0.5 * std.f64.sin(std.f64.TAU * 97.9989 * t))).to_f32()
+        }
+        std.test.assert_eq("decay ${decay}", s.dehum(.{}).left == s.left, true)
+    }
+}
+
+test "removing hum never fills the silence before or after it" {
+    for onset in [400u64, 2000, 10000, 12000, 14000, 15500, 18000, 22000] {
+        for flip in [false, true] {
+            let s = blank(8000, 40000)
+            for i in onset..s.left.len() {
+                s.left[i] = (0.1 * std.f64.sin(std.f64.TAU * 50.0 * i.to_f64() / 8000.0)).to_f32()
+            }
+            if flip { s.left.reverse() }
+            let out = s.dehum(.{})
+            for j in 0..100u64 {
+                let at = j * 400
+                std.test.assert_eq("onset ${onset} at ${at}", rms(out.left[at..at + 400]) <= rms(s.left[at..at + 400]) + 0.001, true)
+            }
+            let steady: u64 = if flip { 8000 } else { 28000 }
+            assert rms(out.left[steady..steady + 4000]) < 0.001
+        }
+    }
+}
+
+test "a tone on a mains overtone survives noise that has no hum" {
+    for hz in [100.0f64, 120.0, 180.0, 300.0] {
+        for seed in 1..=8u64 {
+            let s = blank(8000, 240000)
+            tone(mut s.left, 8000, hz, 0.2)
+            hiss(mut s.left, seed * 7919, 0.02)
+            std.test.assert_eq("${hz} Hz, seed ${seed}", s.dehum(.{}).left == s.left, true)
+        }
+    }
+}
+
+test "a harmonic shared by 50 and 60 Hz is subtracted once" {
+    for seed in 1..=8u64 {
+        let clean_take = blank(8000, 240000)
+        hiss(mut clean_take.left, seed * 7919, 0.01)
+        let s = clean_take.clone()
+        tone(mut s.left, 8000, 50.0, 0.05)
+        tone(mut s.left, 8000, 300.0, 0.05)
+        let reduction = improvement(clean_take.left, s.left, s.dehum(.{}).left)
+        std.test.assert_eq("seed ${seed}: ${reduction} dB", reduction > 35.0, true)
+    }
+}
+
+test "automatic noise learning ignores digital silence and short tails" {
+    let cases: Vec<(u64, u64)> = [(0, 0), (1000, 0), (3000, 0), (7000, 0), (11000, 0), (0, 5), (0, 8), (0, 700), (5000, 300)]
+    for (lead, tail) in cases {
+        let s = blank(48000, lead + 90112 + tail)
+        hiss(mut s.left[lead..], 5, 0.02)
+        let out = s.denoise(.None, .{})
+        let change = 20.0 * std.f64.log10(rms(out.left[lead..]) / rms(s.left[lead..]))
+        std.test.assert_eq("lead ${lead}, tail ${tail}: ${change} dB", change < -12.0, true)
+    }
+}
+
+test "quiet broadband bursts keep their level" {
+    // Bursts 10, 20 and 30 dB above the hiss, and the loss allowed for each.
+    let cases: Vec<(f32, f64)> = [(0.0316, 3.3), (0.1, 0.7), (0.316, 0.2)]
+    for (peak, allowed) in cases {
+        let burst = blank(48000, 96000)
+        for j in 0..4u64 {
+            let at = 48000 + 11000 * j
+            hiss(mut burst.left[at..at + 6000], 31 + j, peak)
+            for i in 0..6000u64 { burst.left[at + i] *= std.f64.exp(-(i.to_f64()) / 1000.0).to_f32() }
+        }
+        let s = burst.clone()
+        hiss(mut s.left, 9, 0.01)
+        let out = s.denoise(.Some(Span { start: 0, end: 40000 }), .{})
+        for j in 0..4u64 {
+            let at = 48000 + 11000 * j
+            let whole = level_db(burst.left[at..at + 6000], out.left[at..at + 6000])
+            let onset = level_db(burst.left[at..at + 288], out.left[at..at + 288])
+            dbg(whole)
+            dbg(onset)
+            std.test.assert_eq("peak ${peak}: ${whole} dB, first 6 ms ${onset} dB", whole > -allowed && onset > -allowed, true)
+        }
+    }
+}
+
+test "a clean continuous chord is not learned as noise" {
+    let s = blank(48000, 144000)
+    tone(mut s.left, 48000, 220.0, 0.2)
+    tone(mut s.left, 48000, 277.0, 0.2)
+    assert s.denoise(.None, .{}).left == s.left
+}

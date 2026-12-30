@@ -28,24 +28,38 @@ regardless of chunk boundaries. Scratch space is independent of take length.
 These are offline operations, with no net delay in the result.
 
 - **Noise.** Supply a noise-only interval or pass `.None` to learn from the
-  quietest non-silent block of roughly a quarter second. The analysis pass
-  measures mean spectral power. The filter uses Ephraim and Malah's 1984
+  quietest block of roughly a quarter second. Windows holding digital silence
+  are left out. The analysis pass measures mean spectral power. The filter uses
+  Ephraim and Malah's 1984
   [decision-directed SNR estimate](https://webee.technion.ac.il/Sites/People/IsraelCohen/Publications/icassp04.pdf)
-  with Wiener gain, a 0.16 gain floor and mild smoothing across bins. Both
-  channels share a gain computed from their combined power. Lookahead is one
-  FFT window, the smallest power of two covering 20 ms, at least 256 frames.
-  A profile containing music can dull it. Changing noise and bursts may
-  remain audible. An empty or silent selection bypasses filtering.
-- **Hum.** Local sinusoid fits make narrow cuts at 50 or 60 Hz and up to five
-  overtones. Both channels share the frequency and the decision to cut.
-  Each cut needs a peak above the two neighbouring guard frequencies.
+  with Wiener gain, a 0.16 gain floor and mild smoothing across bins. Where a
+  group of bins jumps above the noise, the current frame counts for more, so
+  onsets pass. Both channels share a gain computed from their combined power.
+  Lookahead is one FFT window, the smallest power of two covering 20 ms, at
+  least 256 frames. A profile containing music can dull it. With `.None`, a take
+  whose quietest block is tonal and less than 10 dB below the whole take is
+  returned as it was: ask for a selection. Changing noise and bursts may remain
+  audible. Quiet broadband bursts, such as consonants and hats, lose up to about
+  3 dB when they start 10 dB above the hiss and about 0.5 dB at 20 dB.
+  An empty or silent selection bypasses filtering.
+- **Hum.** A first pass over the take chooses 50 or 60 Hz. The fundamental must
+  stand out in a quarter of the windows that are not silent, or nothing is cut.
+  Local sinusoid fits then make narrow cuts there and at up to five overtones.
+  Both channels share the frequency and the decision to cut.
+  Each cut needs a peak above the two neighbouring guard frequencies, and stops
+  where the audio holds less energy than the hum. Up to about a second next to a
+  point where hum starts or stops may keep part of it.
   Fits overlap by at least half a window, with at most one second of lookahead.
   Takes under half a second pass through. A missing fundamental, rapid drift,
-  drift beyond 0.9 Hz or a nearby strong note can hide hum. Sustained musical
-  notes at mains frequencies can be mistaken for it.
-- **Clicks.** A pair of opposed steps above the surrounding slopes on either
-  channel triggers a cubic bridge on both. Lookahead is at most 1.5 ms.
-  Long scratches, clicks buried in treble or at the very ends may be missed.
+  drift beyond 0.5 Hz, hum in only a small part of the take, or strong bass or
+  frequent kicks can hide hum. Notes within 0.5 Hz of a mains frequency, and
+  regular kicks with energy there, can be mistaken for it.
+- **Clicks.** Two kinds of click trigger a cubic bridge on both channels: a pair
+  of opposed steps above the surrounding slopes, and a sudden bend after which
+  the audio returns within half a millisecond to what linear prediction from the
+  16 ms before it expects. The second finds clicks that decay, ring or swell.
+  Lookahead is at most 1.5 ms. Long scratches, clicks buried in treble or noise,
+  decays slower than about 0.1 ms or clicks at the very ends may be missed.
   Very short intentional impulses can also trigger a repair.
 - **Silence.** A frame counts as sound if either absolute sample exceeds the
   linear threshold. At least `gap` quiet frames split a take. Padding is applied

@@ -26,14 +26,39 @@ priv fn power(bins: Spectrum, k: u64) -> f64 {
     re * re + im * im
 }
 
-/// Learn a mean power spectrum in one pass. In automatic mode keep the quietest
-/// non-silent quarter second rather than confusing digital silence with room tone.
+/// Whether every channel holds exact zeros for longer than limit frames in a row.
+priv fn muted(s: Sample, start: u64, end: u64, limit: u64) -> bool {
+    let run: u64 = 0
+    for i in start..end {
+        run = if clean(s.left[i]) == 0.0 && (s.right.is_empty() || clean(s.right[i]) == 0.0) { run + 1 } else { 0 }
+        if run > limit { return true }
+    }
+    false
+}
+
+/// A few strong tones rather than broadband noise: the geometric mean is far below the mean.
+priv fn tonal(bins: [f64]) -> bool {
+    let sum: f64 = 0.0
+    let logs: f64 = 0.0
+    for x in bins {
+        sum += x
+        logs += std.f64.ln(std.f64.max(x, 1.0e-30))
+    }
+    let count = bins.len().to_f64()
+    std.f64.exp(logs / count) < 0.01 * sum / count
+}
+
+/// Learn a mean power spectrum in one pass, leaving out windows with digital silence.
+/// In automatic mode keep the quietest quarter second. If that is tonal and less than
+/// 10 dB below the whole take it is music, and the profile stays empty.
 priv fn profile(s: Sample, selected: Option<Span>, window: [f32]) -> Vec<f64> {
     let n = window.len()
     let bins = spectrum(n)
     let best = Vec.filled<f64>(n / 2 + 1, 0.0)
     let sum = best.clone()
     let energy = std.f64.INFINITY
+    let whole: f64 = 0.0
+    let heard: f64 = 0.0
     let span = selected ?? Span { start: 0, end: s.left.len() }
     let end = std.num.min(span.end, s.left.len())
     let at = span.start
@@ -41,8 +66,14 @@ priv fn profile(s: Sample, selected: Option<Span>, window: [f32]) -> Vec<f64> {
     while at < end {
         for v in mut sum { v = 0.0 }
         let weight: f64 = 0.0
-        for _ in 0..group {
+        let count: u64 = 0
+        while count < group && at < end {
             let stop = std.num.min(at + n, end)
+            if muted(s, at, stop, n / 8) {
+                at = stop
+                continue
+            }
+            count += 1
             let skip = (n - (stop - at)) / 2
             for i in skip..skip + (stop - at) {
                 weight += window[i].to_f64() * window[i].to_f64()
@@ -54,30 +85,53 @@ priv fn profile(s: Sample, selected: Option<Span>, window: [f32]) -> Vec<f64> {
                 for k in 0..sum.len() { sum[k] += power(bins, k) }
             }
             at = stop
-            if at == end { break }
         }
         let total: f64 = 0.0
         for x in sum { total += x }
+        if total == 0.0 { continue }
+        whole += total
+        heard += weight
         let mean = total / weight
-        if mean > 0.0 && mean < energy {
+        // A short last block is too rough an estimate, unless there is nothing else.
+        if mean < energy && (count == group || energy == std.f64.INFINITY) {
             energy = mean
             for k in 0..sum.len() { best[k] = sum[k] * (n / 2).to_f64() / weight }
         }
     }
+    if selected is .None && heard > 0.0 && energy > 0.1 * whole / heard && tonal(best) {
+        for x in mut best { x = 0.0 }
+    }
     best
 }
 
+/// Bins on either side that decide whether a frame holds a broadband onset.
+priv const REACH: u64 = 16
+
 /// Ephraim and Malah (1984), decision-directed prior SNR, with a Wiener gain.
-/// A gain floor and smoothing across neighbours limit isolated ringing bins.
-priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut gain: [f32]) {
+/// A gain floor and smoothing across neighbours limit isolated ringing bins. Where the
+/// neighbourhood jumps above the noise, the current frame counts for more, so onsets pass.
+priv fn mask(left: Spectrum, right: Spectrum, noise: [f64], mut prior: [f64], mut ratios: [f64], mut gain: [f32]) {
     for k in 0..noise.len() {
-        let observed = power(left, k) + power(right, k)
+        ratios[k] = if noise[k] <= 1.0e-20 { 1.0 } else { (power(left, k) + power(right, k)) / noise[k] }
+    }
+    let sum: f64 = 0.0
+    // Capped so that one loud tone cannot open the bins around it.
+    for k in 0..REACH { sum += std.f64.min(ratios[k], 4.0) }
+    for k in 0..noise.len() {
+        if k + REACH < noise.len() { sum += std.f64.min(ratios[k + REACH], 4.0) }
+        if k > REACH { sum -= std.f64.min(ratios[k - REACH - 1], 4.0) }
+        let bins = std.num.min(k + REACH + 1, noise.len()) - std.num.max(k, REACH) + REACH
         if noise[k] <= 1.0e-20 {
             gain[k] = 1.0
             continue
         }
-        let ratio = observed / noise[k]
-        let snr = 0.95 * prior[k] + 0.05 * std.f64.max(ratio - 1.0, 0.0)
+        let ratio = ratios[k]
+        let around = sum / bins.to_f64()
+        let onset = std.f64.clamp(around - 1.75, 0.0, 1.0)
+        let weight = std.f64.max(0.05, onset)
+        // In an onset, chance dips between the bins are part of it.
+        let now = std.f64.max(std.f64.max(ratio, onset * around) - 1.0, 0.0)
+        let snr = (1.0 - weight) * prior[k] + weight * now
         let g = std.f64.max(0.16, snr / (snr + 1.0))
         prior[k] = g * g * ratio
         gain[k] = g.to_f32()
@@ -117,6 +171,7 @@ pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
     let right = spectrum(if stereo { n } else { 0 })
     let gain = Vec.filled<f32>(hop + 1, 0.0)
     let prior = Vec.filled<f64>(hop + 1, 0.0)
+    let ratios = prior.clone()
     let out = Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
     let mix = std.f32.min(edit.amount, 1.0)
     // Sine windows overlap at half length. Their squares add to one, including at both ends.
@@ -129,7 +184,7 @@ pub fn Sample.denoise(s: Sample, selected: Option<Span>, edit: Edit) -> Sample {
             let start = centre + skip - hop
             analyse(mut left, s.left[start..], window, skip)
             if stereo { analyse(mut right, s.right[start..], window, skip) }
-            mask(left, right, noise, mut prior, mut gain)
+            mask(left, right, noise, mut prior, mut ratios, mut gain)
             synthesise(mut left, mut out.left[start..], window, gain, mix, skip)
             if stereo { synthesise(mut right, mut out.right[start..], window, gain, mix, skip) }
             centre += hop

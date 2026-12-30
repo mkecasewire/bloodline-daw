@@ -58,12 +58,70 @@ priv fn frequency(s: Sample, at: u64, window: [f64], nominal: f64) -> f64 {
     let lo = fit(s, at, window, nominal - bin).level()
     let hi = fit(s, at, window, nominal + bin).level()
     let shift = 2.0 * bin * (hi - lo) / (2.0 * mid + hi + lo)
-    if shift.abs() > 0.9 { return 0.0 }
+    // Mains stays within half a hertz; a low G at 49 Hz must not pass for it.
+    if shift.abs() > 0.5 { return 0.0 }
     nominal + shift
 }
 
+/// A narrow peak must stand above its neighbours on both sides.
+priv fn peak(s: Sample, at: u64, window: [f64], hz: f64, level: f64) -> bool {
+    let guard = 2.0 * s.rate.to_f64() / window.len().to_f64()
+    level >= 0.00001 &&
+        level >= 4.0 * fit(s, at, window, hz - guard).level() &&
+        level >= 4.0 * fit(s, at, window, hz + guard).level()
+}
+
+/// The mains fundamental in one window, or 0.
+priv fn fundamental(s: Sample, at: u64, window: [f64], nominal: f64) -> f64 {
+    let hz = frequency(s, at, window, nominal)
+    if hz > 0.0 && peak(s, at, window, hz, fit(s, at, window, hz).level()) { hz } else { 0.0 }
+}
+
+/// Choose 50 or 60 Hz for the whole take, or 0. One window can match by chance in noise
+/// or a decaying note, so a quarter of the windows that are not silent must agree.
+priv fn mains(s: Sample, window: [f64], last: u64) -> f64 {
+    let sounding: u64 = 0
+    let fifty: u64 = 0
+    let sixty: u64 = 0
+    let at: u64 = 0
+    loop {
+        let end = at + window.len()
+        if s.left[at..end].any({ x => clean(x) != 0.0 }) ||
+            (!s.right.is_empty() && s.right[at..end].any({ x => clean(x) != 0.0 })) {
+            sounding += 1
+            if fundamental(s, at, window, 50.0) > 0.0 { fifty += 1 }
+            if fundamental(s, at, window, 60.0) > 0.0 { sixty += 1 }
+        }
+        if at == last { break }
+        at = std.num.min(last, at + window.len() / 2)
+    }
+    if std.num.max(fifty, sixty) * 4 < std.num.max(sounding, 1) { return 0.0 }
+    if fifty >= sixty { 50.0 } else { 60.0 }
+}
+
+/// How much of a line to cut at 17 points across a window. Where the audio holds less
+/// energy than the line, the hum has not started or has stopped, and cutting would add it.
+priv fn presence(s: Sample, at: u64, n: u64, level: f64) -> [f64; 17] {
+    let edges = [1.0f64; 17]
+    for b in 0..16u64 {
+        let start = at + b * n / 16
+        let end = at + (b + 1) * n / 16
+        let sum: f64 = 0.0
+        for i in start..end {
+            let l = clean(s.left[i]).to_f64()
+            let r = if s.right.is_empty() { 0.0 } else { clean(s.right[i]).to_f64() }
+            sum += l * l + r * r
+        }
+        let ratio = 2.0 * sum / ((end - start).to_f64() * level * level)
+        let gain = std.f64.clamp(2.0 * ratio - 0.5, 0.0, 1.0)
+        edges[b] = std.f64.min(edges[b], gain)
+        edges[b + 1] = gain
+    }
+    edges
+}
+
 /// Overlap adjacent fits. The first and last windows reach the edges at full strength.
-priv fn subtract(mut out: Sample, at: u64, n: u64, previous: u64, next: u64, hz: f64, line: Line, mix: f32) {
+priv fn subtract(mut out: Sample, at: u64, n: u64, previous: u64, next: u64, hz: f64, line: Line, edges: [f64], mix: f32) {
     let o = oscillator(hz, out.rate)
     let first = if previous == at { 0 } else { n / 2 - (at - previous) }
     let stop = if next == at { n } else { n / 2 + (next - at) }
@@ -74,7 +132,9 @@ priv fn subtract(mut out: Sample, at: u64, n: u64, previous: u64, next: u64, hz:
             } else if i >= n / 2 && next > at {
                 (stop - i).to_f64() / (next - at).to_f64()
             } else { 1.0 }
-            let weight = mix.to_f64() * fade
+            let b = i * 16 / n
+            let part = (i * 16 - b * n).to_f64() / n.to_f64()
+            let weight = mix.to_f64() * fade * (edges[b] + part * (edges[b + 1] - edges[b]))
             out.left[at + i] -= (weight * (line.lc * o.c + line.ls * o.s)).to_f32()
             if !out.right.is_empty() {
                 out.right[at + i] -= (weight * (line.rc * o.c + line.rs * o.s)).to_f32()
@@ -84,24 +144,16 @@ priv fn subtract(mut out: Sample, at: u64, n: u64, previous: u64, next: u64, hz:
     }
 }
 
-/// A narrow peak must stand above its neighbours. Only cut harmonics when the fundamental is present.
-priv fn cut_hum(s: Sample, mut out: Sample, at: u64, window: [f64], previous: u64, next: u64, mix: f32) {
-    let guard = 2.0 * s.rate.to_f64() / window.len().to_f64()
-    for nominal in [50.0f64, 60.0] {
-        let root = frequency(s, at, window, nominal)
-        if root == 0.0 { continue }
-        for k in 1..=6u64 {
-            let hz = root * k.to_f64()
-            let line = fit(s, at, window, hz)
-            let level = line.level()
-            if level < 0.00001 ||
-                level < 4.0 * fit(s, at, window, hz - guard).level() ||
-                level < 4.0 * fit(s, at, window, hz + guard).level() {
-                if k == 1 { break }
-                continue
-            }
-            subtract(mut out, at, window.len(), previous, next, hz, line, mix)
-        }
+/// Only cut harmonics when the fundamental is present.
+priv fn cut_hum(s: Sample, mut out: Sample, at: u64, window: [f64], previous: u64, next: u64, nominal: f64, mix: f32) {
+    let root = fundamental(s, at, window, nominal)
+    if root == 0.0 { return }
+    for k in 1..=6u64 {
+        let hz = root * k.to_f64()
+        let line = fit(s, at, window, hz)
+        if !peak(s, at, window, hz, line.level()) { continue }
+        let edges = presence(s, at, window.len(), line.level())
+        subtract(mut out, at, window.len(), previous, next, hz, line, edges, mix)
     }
 }
 
@@ -117,6 +169,8 @@ pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
         window[i] = 2.0 * (1.0 - std.f64.cos(phase)) / n.to_f64()
     }
     let last = s.left.len() - n
+    let nominal = mains(s, window, last)
+    if nominal == 0.0 { return out }
     let previous: u64 = 0
     let at: u64 = 0
     let stop: u64 = 0
@@ -124,7 +178,7 @@ pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample {
         stop = block_end(stop, edit.chunk, last + 1)
         while at < stop {
             let next = std.num.min(last, at + n / 2)
-            cut_hum(s, mut out, at, window, previous, next, std.f32.min(edit.amount, 1.0))
+            cut_hum(s, mut out, at, window, previous, next, nominal, std.f32.min(edit.amount, 1.0))
             if at == last { return out }
             previous = at
             at = next
