@@ -66,6 +66,8 @@ pub struct Event {
     pub after: Source
     pub seq: u64
     pub phase: f64
+    /// The cell or its row did it by itself, not at a natural end.
+    pub follows: bool = false
 }
 
 @derive(Copy)
@@ -92,6 +94,8 @@ priv struct Track {
     period: f64 = 0.0
     cycle: u64 = 0
     end: u64 = std.u64.MAX
+    timer: Option<Timer> = .None
+    forced: Option<Forced> = .None
 }
 
 /// One prepared grid and its live transport. Construction allocates all slots and indexes.
@@ -111,6 +115,18 @@ pub struct Launcher {
     priv sequence: u64 = 0
     priv playing: bool = false
     priv wrapped: bool = false
+    /// The song's own clock, also while a row has brought a tempo.
+    priv home: Clock = Clock {}
+    priv pace: Option<Pace> = .None
+    /// What follows each cell, and each row.
+    priv thens: Vec<Option<Then>>
+    priv rules: Vec<Rule>
+    /// Row ids in order.
+    priv order: Vec<u32>
+    /// The row that plays, if another is to follow it.
+    priv lead: Option<Timer> = .None
+    priv coming: Option<Coming> = .None
+    priv seed: u64 = 1
 }
 
 // Keep integer positions well inside the exact range of an f64, including the next boundary.
@@ -163,8 +179,9 @@ pub fn Launcher.with_clock(rate: u32, material: u64, tracks: [u32], rows: [u32],
         }
     }
     .Some(Launcher {
-        rate, material, clock, tracks: [Track { id } for id in tracks], cells: cells.to_vec()
+        rate, material, clock, home: clock, tracks: [Track { id } for id in tracks], cells: cells.to_vec()
         columns: move columns, rows: move row_ids, by_id: move by_id, slots: move slots
+        thens: Vec.filled(cells.len, Option<Then>.None), rules: Vec.filled(rows.len, Rule {}), order: rows.to_vec()
     })
 }
 
@@ -227,8 +244,11 @@ pub fn Launcher.next(l: Launcher) -> u64 {
     let next = std.u64.MAX
     for t in l.tracks {
         if t.end > l.frame { next = std.num.min(next, t.end) }
+        if t.timer is .Some(x) && x.at > l.frame { next = std.num.min(next, x.at) }
         if t.waiting is .Some(w) && w.target > l.frame { next = std.num.min(next, w.target) }
     }
+    if l.lead is .Some(x) && x.at > l.frame { next = std.num.min(next, x.at) }
+    if l.coming is .Some(x) && x.target > l.frame { next = std.num.min(next, x.target) }
     next
 }
 
@@ -250,6 +270,10 @@ pub fn Launcher.seek(mut l: Launcher, frame: u64) {
     l.sequence = 0
     l.generation = if l.generation == std.u64.MAX { 1 } else { l.generation + 1 }
     for t in mut l.tracks { t = Track { id: t.id } }
+    l.lead = .None
+    l.coming = .None
+    l.pace = .None
+    l.clock = l.home
 }
 
 /// Stops the transport and clears live choices at the current playhead.
@@ -265,10 +289,11 @@ priv fn valid_clock(c: Clock) -> bool {
 }
 
 // Match engine/plan.blood at half-frame ties. Compare rounded boundaries, including equality.
-priv fn Launcher.target(l: Launcher, grid: Grid) -> u64 {
+fn Launcher.target(l: Launcher, grid: Grid) -> u64 {
     if grid is .Now || l.wrapped { return l.frame }
     let c = l.clock
     let beats = if grid is .Beat { 1.0f64 } else { c.beats_per_bar.to_f64() }
+    if l.pace is .Some(p) { return l.paced_target(p, beats) }
     let step = beats * 60.0 * l.rate.to_f64() / c.bpm
     let index = std.f64.floor((l.song.to_f64() - c.origin.to_f64()) / step)
     let boundary = c.origin.to_f64() + index * step
@@ -294,14 +319,16 @@ priv fn position(t: Track, frame: u64) -> f64 {
 
 /// Install timing at the first unrendered frame. Read pending again for the revised targets.
 pub fn Launcher.set_clock(mut l: Launcher, clock: Clock) -> bool {
-    if l.clock == clock { return true }
+    if l.home == clock { return true }
     if !valid_clock(clock) { return false }
     let tempo = l.clock.bpm
-    if tempo != clock.bpm {
+    if l.home.bpm != clock.bpm {
         for c in l.cells { if !valid(c.duration, clock.bpm) { return false } }
     }
-    if clock.loop_start != l.clock.loop_start || clock.loop_end != l.clock.loop_end { l.wrapped = false }
-    l.clock = clock
+    if clock.loop_start != l.home.loop_start || clock.loop_end != l.home.loop_end { l.wrapped = false }
+    l.home = clock
+    // The tempo of a row stays until the next one or the song.
+    l.clock = if l.pace is .Some(p) { Clock { bpm: p.bpm, beats_per_bar: clock.beats_per_bar } } else { clock }
     let beat = l.target(.Beat)
     let bar = l.target(.Bar)
     for t in mut l.tracks {
@@ -309,16 +336,10 @@ pub fn Launcher.set_clock(mut l: Launcher, clock: Clock) -> bool {
             let target = match w.grid { .Now => l.frame, .Beat => beat, .Bar => bar }
             t.waiting = .Some(Waiting { target, ..w })
         }
-        if tempo != clock.bpm && t.current.duration is .Beats(n) {
-            // Preserve the beats played so far, including the fractional part of a rounded frame.
-            let now = l.frame.to_f64()
-            let start = t.anchor + t.cycle.to_f64() * t.period
-            t.anchor = now - (now - start) * tempo / clock.bpm
-            t.cycle = 0
-            t.period = n * 60.0 * l.rate.to_f64() / clock.bpm
-            t.end = cycle_end(t)
-        }
     }
+    if l.coming is .Some(c) { l.coming = .Some(Coming { target: match c.grid { .Now => l.frame, .Beat => beat, .Bar => bar }, ..c }) }
+    // Preserve the beats played so far, including the fractional part of a rounded frame.
+    l.keep_beats(tempo, l.frame.to_f64())
     true
 }
 
@@ -359,6 +380,7 @@ pub fn Launcher.command(mut l: Launcher, cmd: Command) -> u64 fails { Refused } 
                     l.tracks[col].waiting = .Some(Waiting { choice: choice(l.cells[i]), ..w })
                 }
             }
+            l.coming = .Some(Coming { row: .Some(id), grid, seq: cmd.seq, target })
         }
         .Stop(id) | .Back(id) => {
             let .Some(col) = l.columns.lookup(id) else { fail .Unknown }
@@ -373,12 +395,17 @@ pub fn Launcher.command(mut l: Launcher, cmd: Command) -> u64 fails { Refused } 
                     t.waiting = .Some(w)
                 }
             }
+            l.coming = .Some(Coming { row: .None, grid, seq: cmd.seq, target })
         }
         .Cancel { track, expected } => {
             let .Some(col) = l.columns.lookup(track) else { fail .Unknown }
             if !(l.tracks[col].waiting is .Some(old) && old.seq == expected) { fail .StaleCancel }
             l.tracks[col].waiting = .None
             target = l.frame
+            // With the last cell of a row goes the row itself.
+            if l.coming is .Some(c) && c.seq == expected && !l.tracks.view_of().any({ t => t.waiting is .Some(x) && x.seq == expected }) {
+                l.coming = .None
+            }
         }
     }
     l.playing = true
@@ -386,46 +413,90 @@ pub fn Launcher.command(mut l: Launcher, cmd: Command) -> u64 fails { Refused } 
     target
 }
 
-priv fn switch_to(mut t: Track, next: Choice, frame: u64, rate: f64, bpm: f64) {
-    t.current = next
-    t.anchor = frame.to_f64()
-    t.cycle = 0
-    t.period = match next.duration {
-        .Stop => 0.0
-        .Seconds(n) => n * rate
-        .Beats(n) => n * 60.0 * rate / bpm
+// Frames of one round, unrounded.
+priv fn period_of(d: Duration, rate: f64, bpm: f64) -> f64 {
+    match d { .Stop => 0.0, .Seconds(n) => n * rate, .Beats(n) => n * 60.0 * rate / bpm }
+}
+
+// Starts a choice at `at`, which is unrounded where cells follow one another, so that a long chain does not drift.
+priv fn Launcher.switch_to(mut l: Launcher, i: u64, next: Choice, at: f64) {
+    let t = Track { id: l.tracks[i].id, current: next, anchor: at, waiting: l.tracks[i].waiting }
+    t.period = period_of(next.duration, l.rate.to_f64(), l.clock.bpm)
+    if t.period != 0.0 { t.end = cycle_end(t) }
+    if next.source is .Cell(id) && l.by_id.lookup(id) is .Some(k) && l.thens[k] is .Some(then) {
+        t.timer = .Some(l.timer(id, then, at, t.period))
     }
-    t.end = if t.period == 0.0 { std.u64.MAX } else { cycle_end(t) }
+    l.tracks[i] = move t
 }
 
 // An explicit choice at an end replaces the natural transition, even when it retriggers the same clip.
-priv fn transition(mut t: Track, frame: u64, song: u64, rate: f64, bpm: f64) -> Event {
-    let before = t.current.source
-    let phase = position(t, frame)
-    let seq = 0u64
+priv fn Launcher.transition(mut l: Launcher, i: u64) -> Event {
+    let frame = l.frame
+    let t = l.tracks[i].clone()
+    let e = Event { frame, song_frame: l.song, track: t.id, before: t.current.source, after: t.current.source, seq: 0, phase: position(t, frame) }
+    l.tracks[i].forced = .None
     if t.waiting is .Some(w) && w.target == frame {
-        seq = w.seq
-        t.waiting = .None
-        switch_to(mut t, w.choice, frame, rate, bpm)
-    } else if t.current.once {
-        switch_to(mut t, Choice { source: .Stopped }, frame, rate, bpm)
+        e.seq = w.seq
+        l.tracks[i].waiting = .None
+        // The song has its own tempo.
+        if w.choice.source == .Song { l.set_tempo(0.0, frame.to_f64()) }
+        l.switch_to(i, w.choice, frame.to_f64())
+    } else if t.forced is .Some(f) {
+        e.follows = true
+        l.switch_to(i, f.choice, f.anchor)
+    } else if t.timer is .Some(x) && x.at <= frame {
+        let goal = l.goal(x, false)
+        if goal is .Stay {
+            l.tracks[i].timer = .Some(l.again(x))
+            if t.end > frame { return e }
+            l.go_round(i, frame)
+        } else {
+            e.follows = true
+            let next = Choice { source: .Stopped }
+            if goal is .To(row) && l.slots[row * l.tracks.len() + i] is .Some(k) { next = choice(l.cells[k]) }
+            l.switch_to(i, next, x.base + x.nth.to_f64() * x.step)
+        }
+    } else { l.go_round(i, frame) }
+    e.after = l.tracks[i].current.source
+    e.song_frame = l.song
+    e
+}
+
+// The end of a cycle. A cell that plays once still counts to what comes next.
+priv fn Launcher.go_round(mut l: Launcher, i: u64, frame: u64) {
+    if l.tracks[i].current.once {
+        let timer = l.tracks[i].timer
+        l.switch_to(i, Choice { source: .Stopped }, frame.to_f64())
+        l.tracks[i].timer = timer
     } else {
-        t.cycle += 1
-        t.end = cycle_end(t)
+        l.tracks[i].cycle += 1
+        l.tracks[i].end = cycle_end(l.tracks[i])
     }
-    Event { frame, song_frame: song, track: t.id, before, after: t.current.source, seq, phase }
 }
 
 /// Makes and returns one switch on the next frame, in the order of `process`. A caller that also cuts its work at `next`
-/// can use this instead of a callback.
+/// can use this instead of a callback. A row that arrives may change the tempo: compare `tempo` after each call.
 pub fn Launcher.due(mut l: Launcher) -> Option<Event> {
     if !l.playing { return .None }
-    let rate = l.rate.to_f64()
-    for t in mut l.tracks {
-        if t.waiting is .Some(w) && w.target == l.frame { return .Some(transition(mut t, l.frame, l.song, rate, l.clock.bpm)) }
+    let now = l.frame
+    if l.coming is .Some(c) && c.target == now {
+        l.coming = .None
+        l.arrive(c)
     }
-    for t in mut l.tracks {
-        if t.end <= l.frame { return .Some(transition(mut t, l.frame, l.song, rate, l.clock.bpm)) }
+    if l.lead is .Some(t) && t.at <= now { l.follow_row(t) }
+    for i in 0..l.tracks.len() {
+        let t = l.tracks[i]
+        if t.waiting is .Some(w) && w.target == now { return .Some(l.transition(i)) }
+    }
+    for i in 0..l.tracks.len() {
+        while true {
+            let t = l.tracks[i]
+            if !(t.end <= now || t.forced.is_some() || (t.timer is .Some(x) && x.at <= now)) { break }
+            let stays = t.end > now && t.forced.is_none()
+            let e = l.transition(i)
+            // Staying on is no switch.
+            if e.follows || !stays { return .Some(e) }
+        }
     }
     .None
 }
@@ -440,8 +511,11 @@ pub fn Launcher.set_ready(mut l: Launcher, ready: [bool]) {
 /// cell of this grid whether it still sounds as it did: a live one then goes on, otherwise it starts again on this frame.
 /// A track whose live cell is gone returns to Song, and a waiting cell that is gone is dropped. Allocates nothing.
 pub fn Launcher.adopt(mut l: Launcher, old: Launcher, same: [bool]) {
-    let clock = l.clock
+    let clock = l.home
+    l.home = old.home
     l.clock = old.clock
+    l.pace = old.pace
+    l.seed = old.seed
     l.frame = old.frame
     l.song = old.song
     l.generation = old.generation
@@ -454,13 +528,18 @@ pub fn Launcher.adopt(mut l: Launcher, old: Launcher, same: [bool]) {
         if t.current.source is .Cell(id) {
             let next = l.choice_of(id, t.id) ?? Choice { source: .Song }
             let goes_on = l.by_id.lookup(id) is .Some(k) && k < same.len() && same[k] && next.duration == t.current.duration
-            if goes_on { t.current = next } else { switch_to(mut t, next, l.frame, l.rate.to_f64(), l.clock.bpm) }
+            if goes_on { t.current = next } else {
+                l.tracks[i] = move t
+                l.switch_to(i, next, l.frame.to_f64())
+                t = l.tracks[i].clone()
+            }
         }
         if t.waiting is .Some(w) && w.choice.source is .Cell(id) {
             t.waiting = if l.choice_of(id, t.id) is .Some(choice) { .Some(Waiting { choice, ..w }) } else { .None }
         }
         l.tracks[i] = move t
     }
+    l.adopt_timers(old)
     let _ = l.set_clock(clock)
 }
 
@@ -475,21 +554,10 @@ priv fn Launcher.choice_of(l: Launcher, id: u32, track: u32) -> Option<Choice> {
 pub fn Launcher.process(mut l: Launcher, frames: u32, emit: Event -> ()) -> bool {
     if !l.playing || l.frame + frames.to_u64() > LAST { return false }
     let limit = l.frame + frames.to_u64()
-    let c = l.clock
     while l.frame < limit {
-        let next = limit
-        for t in mut l.tracks {
-            if t.waiting is .Some(w) && w.target == l.frame {
-                emit(transition(mut t, l.frame, l.song, l.rate.to_f64(), c.bpm))
-            }
-        }
-        for t in mut l.tracks {
-            if t.end <= l.frame {
-                emit(transition(mut t, l.frame, l.song, l.rate.to_f64(), c.bpm))
-            }
-            next = std.num.min(next, t.end)
-            if t.waiting is .Some(w) { next = std.num.min(next, w.target) }
-        }
+        while l.due() is .Some(e) { emit(e) }
+        let next = std.num.min(limit, l.next())
+        let c = l.clock
         // Only the song wraps. Both live sources and pending choices use elapsed render frames.
         let to = l.song + (next - l.frame)
         l.wrapped = false

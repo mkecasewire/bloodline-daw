@@ -261,3 +261,23 @@ test('each plugin of a group gets its own lanes at the place where the sound lea
   sockets[0].onmessage({ data: sent[1].slice() })
   assert.equal(heard[0].serial, 2)
 })
+
+test('while the song plays, an instrument and the plugins after it follow their lanes in place', () => {
+  const asked = []
+  const port = { postMessage: (message) => asked.push(message), close() {} }
+  const line = (setting) => ({ setting, points: [0, 0, 1, 1] })
+  const stream = new PlayedStream({ port, rate: RATE, lead: 2, bpm: 120, beatsPerBar: 4, held: [], lanes: [[line(7)], [], [line(8)]] })
+  const read = (data, from) => Array.from({ length: (data.byteLength - from) / 16 }, (_, i) => {
+    const view = new DataView(data, from + i * 16)
+    return [view.getUint32(0, true), view.getUint32(4, true), Math.round(view.getFloat64(8, true) * RATE)]
+  })
+  const pull = (at) => {
+    stream.pull(new Float32Array(BLOCK), new Float32Array(BLOCK), at)
+    const { data, moves } = asked.pop()
+    assert.equal(new DataView(data).getUint32(40, true), (data.byteLength - 48 - BLOCK * 8) / 16)
+    return [read(data, 48 + BLOCK * 8), ...moves.map((list) => read(list, 0))]
+  }
+  const at = 10000 + 2 * BLOCK
+  assert.deepEqual(pull(10000), [[[0, 7, at], [127, 7, at + 127]], [], [[0, 8, at], [127, 8, at + 127]]])
+  assert.deepEqual(pull(undefined), [[], [], []])
+})

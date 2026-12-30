@@ -1,5 +1,7 @@
 name: CI
 
+# Finished pull requests are joined and go into main together. The one that carries them has the label "round" before the
+# push and gets every check. The others get the build with the Node tests and the old songs, so that the queue stays short.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -76,7 +78,7 @@ jobs:
       # The comparisons with main run only when a change can alter what they check. A skipped job counts as passed.
       - name: Decide whether to compare with main
         id: scope
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'round')
         run: node tools/affected.mjs compare
 
       - &llvm
@@ -175,6 +177,7 @@ jobs:
 
   # Runs beside the build, which does not wait for it.
   package-tests:
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'round')
     # The large packages have a machine each, so that all tests take a third of the time.
     strategy:
       fail-fast: false
@@ -278,6 +281,7 @@ jobs:
       # Firefox starts no sound on a machine without an output, so it gets one that goes nowhere.
       - name: Make a whole song in Firefox
         if: always()
+        timeout-minutes: 4
         env:
           BLOODLINE_BROWSER: firefox
         run: |

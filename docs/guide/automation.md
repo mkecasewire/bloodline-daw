@@ -84,6 +84,8 @@ Everything from play to stop is one step for **Undo**, unless you change somethi
 
 - **In a loop** you can hold on past the end. The next round writes over the one before.
 - **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **In the window of a VST3 plugin** you can turn a knob too. While you hold it, the lane is silent, and letting go writes it. This
+  needs a Bloodline Companion that is new enough; Bloodline says so once if yours is not.
 - **While you record** sound or notes, moves are not written.
 
 ## Choose what to change
@@ -142,8 +144,16 @@ The blue band on the slider shows how far it swings, and the red mark where it i
 slider to move the middle. If the setting has a lane too, it swings around the lane. Right-click
 and choose **Stop moving** to end it.
 
+## Automate arpeggios and other effects on notes
+
+The settings of the effects in front of an instrument, such as **Arpeggiator**, **Chord** and **Scale**, have lanes too, and
+**Write** records them. A note takes the settings that hold when it starts and keeps them to its end. An arpeggio
+changes with its next step, so a lane for **Step** can go from eighths to sixteenths within one held chord. Keys that you
+play while the song runs follow the lanes in the same way. Clips in the launcher do not: they use the values you
+set by hand. These settings cannot **Move by itself**.
+
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
+- While the song plays, the open window of a VST3 plugin shows its knobs moving with their lanes.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

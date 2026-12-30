@@ -1224,21 +1224,21 @@ test "cutting selected time trims edges and includes the silent end when pasting
     assert clips(r) == "0:0+4 0:8+4 1:4+4 1:12+2 1:17+2" && r.m.marker == 22.0
 }
 
-test "arrows move clips in rows and grid steps without moving past zero" {
+test "arrows with Ctrl move clips in rows and grid steps without moving past zero" {
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     let rev = r.m.song.revision()
-    r.key(0, LEFT)
+    r.key(CTRL, LEFT)
     assert clips(r) == START && r.m.song.revision() == rev && !r.m.notice.is_empty()
-    r.key(0, 63235.0)
-    r.key(SHIFT, LEFT)
+    r.key(CTRL, 63235.0)
+    r.key(CTRL | SHIFT, LEFT)
     assert clips(r) == "0:0.9+4 0:8+4 1:4+4"
     r.m.grid = .Off
-    r.key(0, 63235.0)
+    r.key(CTRL, 63235.0)
     assert clips(r) == "0:1.15+4 0:8+4 1:4+4"
-    r.key(0, 63233.0)
+    r.key(CTRL, 63233.0)
     assert clips(r) == "0:8+4 1:1.15+4 1:5.15+2.85"
-    r.key(0, 63232.0)
+    r.key(CTRL, 63232.0)
     assert clips(r) == "0:1.15+4 0:8+4 1:5.15+2.85"
 }
 
@@ -1570,7 +1570,7 @@ test "a triangle folds its track, with Alt all of them, and folded rows are hit"
     assert r.m.marker == 20.0 && r.m.track == .Some(r.m.song.project().tracks[0].id)
     // Sliders have no room, the other controls still work.
     assert r.controls("A volume").is_empty() && r.controls("B volume").len() == 1
-    r.click_on(0, "M")
+    r.click_on(0, "Mute A")
     assert r.m.song.project().tracks[0].mute
     r.click_on(ALT, "Fold B")
     assert heights(r) == "A27 B27 "
@@ -2441,7 +2441,7 @@ priv fn Rig.refuses(mut r: Rig, move msg: Msg, what: str) {
 priv fn ready() -> Rig {
     let r = Rig.new()
     r.m.marker = 2.0
-    let (x, y, _, _) = r.controls("R")[0]
+    let (x, y, _, _) = r.control("Arm A for recording")
     r.click(0, x + 5.0, y + 5.0)
     assert r.m.rec.open && asked(mut r) == "8:1"
     r.m.input_names("Interface\nWebcam", 0)
@@ -2528,7 +2528,7 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     assert r.m.rec.open && r.m.dock.is_none()
     r.key(0, 109.0)
     assert r.m.mixer && r.controls("Start recording").len() == 1
-    let (_, below, _, high) = r.control("M")
+    let (_, below, _, high) = r.control("Mute A")
     assert below + high <= 900.0 - STATUS_H - DETAIL_H
 }
 
@@ -2583,8 +2583,8 @@ test "every mixer control changes what the arrangement shows, one undo step each
     assert std.f64.abs(gain(r, "A") - 0.5012) < 0.001
     hit(mut r, "A pan", 0.99, 0.5)
     assert r.m.knob(.Pan { id: id_of(r, "A") }) > 0.95
-    hit(mut r, "M", 0.5, 0.5)
-    hit(mut r, "S", 0.5, 0.5)
+    hit(mut r, "Mute A", 0.5, 0.5)
+    hit(mut r, "Solo A", 0.5, 0.5)
     let a = id_of(r, "A")
     assert r.m.song.track(a) is .Some(t) && t.mute && t.solo
     // The same values in the arrangement.
@@ -2600,7 +2600,7 @@ test "every mixer control changes what the arrangement shows, one undo step each
 test "a level is typed, and nonsense changes nothing" {
     let r = desk()
     let what = Editing.Level { knob: .Volume { id: id_of(r, "B") } }
-    let (x, y, w, h) = r.controls("0.0 dB")[1]
+    let (x, y, w, h) = r.control("Type the B level")
     r.click(0, x + w / 2.0, y + h / 2.0)
     assert r.m.edit is .Some(e) && e.what == what && r.controls("B level").len() == 2
     let field = ui.TextField {}
@@ -2620,7 +2620,7 @@ test "sends turn on, move, reset and go" {
     let r = desk()
     let a = id_of(r, "A")
     let room = id_of(r, "Room")
-    assert r.controls("Off").len() == 6
+    assert r.controls("Off").len() == 8
     hit(mut r, "Off", 0.5, 0.5)
     assert r.m.send(a, room) == .Some(1.0)
     hit(mut r, "A to Room", 0.0, 0.5)
@@ -2723,7 +2723,7 @@ test "a hundred strips scroll, and the selected one comes into view" {
     let r = Rig.empty()
     for i in 0..100 { assert r.m.song.add_track("T$i").is_some() }
     r.key(0, 109.0)
-    let shown = r.controls("M").len()
+    let shown = [i for i in 0..100 if !r.controls("Mute T$i").is_empty()].len()
     assert shown >= 9 && shown <= 11 && r.controls("T0").len() == 1
     assert r.m.wheel(600.0, 400.0, 0.0, 550.0, SHIFT)
     r.redraw()
@@ -2750,7 +2750,7 @@ test "small windows keep every fader above the buttons, and many sends scroll to
         let small = Rig { m: r.m, s, t: 0 }
         small.redraw()
         let (_, y, _, tall) = small.control("A level")
-        let (_, below, _, high) = small.control("M")
+        let (_, below, _, high) = small.control("Mute A")
         assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
         if h < 640.0 {
             hit(mut small, "0 sends", 0.5, 0.5)
@@ -2779,7 +2779,7 @@ test "the mixer lists the effects of a track and opens them in the panel under t
     r.click(0, x + w / 2.0, y + h / 2.0)
     assert r.m.mixer && r.m.dock is .Some(d) && d.track == a && d.device == third
     // The strips end above the panel, which follows the strip that is clicked.
-    let (_, below, _, high) = r.control("M")
+    let (_, below, _, high) = r.control("Mute A")
     assert below + high <= 900.0 - STATUS_H - r.m.dock_h()
     hit(mut r, "B", 0.5, 0.01)
     assert r.m.dock is .Some(d) && d.track == id_of(r, "B")
@@ -2912,7 +2912,6 @@ test "more tracks than channels, and more parts than fit" {
 }
 
 test "a hundred thousand notes" {
-    // The reader and writer take 200,000 events, two for a note.
     let r = Rig.empty()
     let song = midi.Song { tracks: [part("Long", 0, run(99_990))] }
     assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
@@ -2921,11 +2920,12 @@ test "a hundred thousand notes" {
     assert r.m.effects.len() == 1
     let .Ok(back) = midi.read(r.m.midi_file) else { assert false; return }
     assert back.song.tracks[0].notes == song.tracks[0].notes
-    // Twice as many are stored, but no longer fit in a file. A third time is beyond a project.
-    assert r.m.import_midi("long", r.m.midi_file, -1.0, -1.0)
+    // Twice as many still fit, in the song and in a file. Of a third time, the first 20 notes do.
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0)
     on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
-    assert r.m.effects.len() == 1 && r.m.notice.contains("exceeds")
-    assert !r.m.import_midi("long", r.m.midi_file, -1.0, -1.0) && r.m.song.project().tracks.len() == 2
+    assert r.m.effects.len() == 2
+    assert r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.notice.contains("99970 notes more than the 200000 of a song")
+    assert !r.m.import_midi("long", file_of(song), -1.0, -1.0) && r.m.song.project().tracks.len() == 3
 }
 
 test "files without a tempo or an end, with several channels in a track, and with nothing to use" {

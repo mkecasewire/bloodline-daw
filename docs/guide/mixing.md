@@ -47,14 +47,28 @@ mute and effects to change them together.
    **Reverb**. Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
    **Send to…** in the track menu. Start low. The send follows the track fader,
-   so turning down the track also reduces what reaches the reverb.
+   so turning down the track also reduces what reaches the reverb. Click the
+   send's level and choose **Before the fader** to keep it as it is, even with
+   the fader all the way down. **Mute** still silences it.
 3. Adjust the return fader to change how much reverb reaches Main.
-   Returns have **Mute** in the mixer and go straight to Main.
+   Returns have **Mute** in the mixer and go straight to Main. A return can
+   also send to another return, such as an echo into a reverb. One that would
+   come back to itself is refused, and the line at the bottom says why.
 
 Click **Off** to enable a send at 0 dB. In the full mixer, click its level
 for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
 its sends. In a short window, open the sends with the button showing their count.
+
+## Move a track a little earlier or later
+
+Choose **Track delay…** in the menu of a track, group or return. Type
+milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
+all other tracks wait for it. Exports, single tracks and frozen tracks have
+the same timing. The mixer shows a delay beside where the track goes.
+
+Your microphone does not wait for these delays. An instrument that you play
+by hand does wait when another track is earlier, so set delays after recording.
 
 ## Put a track in a room
 

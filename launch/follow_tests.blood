@@ -1,0 +1,130 @@
+/// Chains of cells and rows, chance, and the tempo of a row.
+namespace launch
+
+priv const NEXT: Then = Then { after: 4.0, first: .Next }
+
+// Two tracks and rows 100 to 104. Row 103 is empty, so track 10 has a block of three and a cell of its own below.
+priv fn chain(thens: [Option<Then>; 5], rules: [Rule; 5], bpm: f64) -> Launcher fails { std.NotFound } {
+    let l = Launcher.with_clock(44100, 1, [10, 20], [100, 101, 102, 103, 104], [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(4.0) },
+        Cell { id: 2, track: 10, row: 101, duration: .Beats(1.5) },
+        Cell { id: 3, track: 10, row: 102, duration: .Seconds(0.7), once: true },
+        Cell { id: 4, track: 10, row: 104, duration: .Beats(4.0) },
+        Cell { track: 20, row: 101 }
+    ], Clock { bpm }).get()?
+    assert l.set_rules(thens, rules)
+    l
+}
+
+priv fn switches(events: [Event]) -> Vec<(u64, u32, Source)> { [(e.frame, e.track, e.after) for e in events if e.follows] }
+
+test "a chain stays on the bar to the frame over 100 bars, whatever the size of a block" {
+    let all: Vec<Vec<Event>> = []
+    for size in [1u32, 64, 128, 1000, 4096] {
+        let l = chain([.Some(NEXT), .Some(NEXT), .Some(NEXT), .None, .None], [Rule {}; 5], 127.0)?
+        let _ = schedule(mut l, 1, .Now, .Go(1))?
+        let events: Vec<Event> = []
+        let bar = 4.0 * 60.0 * 44100.0 / 127.0
+        while l.frame().to_f64() < 100.5 * bar { let _ = l.process(size) { e => events.push(e) } }
+        let made = switches(events)
+        for i in 1..101u64 {
+            let (frame, _, after) = made[i - 1]
+            assert frame == (i.to_f64() * bar + 0.5001).to_u64()
+            assert after == .Cell((i % 3).to_u32() + 1)
+        }
+        events.retain { e => e.frame.to_f64() < 100.5 * bar }
+        all.push(move events)
+    }
+    for x in all { assert x == all[0] }
+}
+
+test "a cell that plays once waits in silence for its turn, and one that stays plays on" {
+    let after = Then { after: 1.0, rounds: true, first: .Previous }
+    let l = chain([.Some(Then { first: .Stay, ..NEXT }), .Some(Then { after: 2.0, ..after }), .Some(NEXT), .Some(NEXT), .None], [Rule {}; 5], 120.0)?
+    let _ = schedule(mut l, 1, .Now, .Go(3))?
+    let events = advance(mut l, 88199)
+    assert l.source(10) == .Some(.Stopped) && l.follows(10) == .Some((.Cell(1), 88200))
+    assert switches(events).is_empty()
+    assert switches(advance(mut l, 4 * 88200)) == [(88200, 10, .Cell(1))]
+    // Two rounds of a beat and a half, then back.
+    let _ = schedule(mut l, 2, .Now, .Go(2))?
+    let from = l.frame()
+    assert switches(advance(mut l, 66151)) == [(from + 66150, 10, .Cell(1))]
+    // Alone in its block, it starts again.
+    let _ = schedule(mut l, 3, .Now, .Go(4))?
+    let from = l.frame()
+    assert switches(advance(mut l, 88201)) == [(from + 88200, 10, .Cell(4))]
+}
+
+test "a launch by hand takes over and a removed cell is left out" {
+    let thens = [Option<Then>.Some(NEXT); 5]
+    let l = chain(thens, [Rule {}; 5], 120.0)?
+    let _ = schedule(mut l, 1, .Now, .Go(1))?
+    let _ = advance(mut l, 30000)
+    let _ = schedule(mut l, 2, .Beat, .Go(3))?
+    assert l.follows(10).is_none()
+    assert switches(advance(mut l, 100000)).is_empty() && l.follows(10) == .Some((.Cell(1), 44100 + 88200))
+    let _ = schedule(mut l, 3, .Now, .Go(1))?
+    let _ = advance(mut l, 1000)
+    let next = Launcher.new(44100, 1, [10, 20], [100, 101, 102], [
+        Cell { id: 1, track: 10, row: 100, duration: .Beats(4.0) }, Cell { id: 3, track: 10, row: 102, duration: .Seconds(0.7) }
+    ]).get()?
+    assert next.set_rules([thens[0], thens[1]], [Rule {}; 3])
+    next.adopt(l, [true, true])
+    // The gap makes a block of one.
+    assert switches(advance(mut next, 88200)) == [(130000 + 88200, 10, .Cell(1))]
+    next.set_ready([false, true])
+    assert switches(advance(mut next, 88200)).is_empty() && next.source(10) == .Some(.Cell(1))
+}
+
+test "chance follows a seed and keeps to its share" {
+    let some = Option<Then>.Some(Then { first: .Other, second: .Stay, chance: 0.25, ..NEXT })
+    let runs: Vec<Vec<(u64, u32, Source)>> = []
+    for seed in [7u64, 7, 8] {
+        let l = chain([some; 5], [Rule {}; 5], 120.0)?
+        l.set_seed(seed)
+        let _ = schedule(mut l, 1, .Now, .Go(1))?
+        let made = switches(advance(mut l, 400 * 88200 + 1))
+        for i in 1..made.len() { assert made[i].2 != made[i - 1].2 && made[i].2 != .Cell(4) }
+        assert made.len() > 270 && made.len() < 330
+        runs.push(move made)
+    }
+    assert runs[0] == runs[1] && runs[0] != runs[2]
+}
+
+test "rows follow one another with their Stops and tempos, and the song brings its own tempo back" {
+    let rules = [Rule { tempo: 150.0, then: .Some(NEXT) }, Rule { tempo: 90.0, then: .Some(Then { after: 2.0, rounds: true, first: .First }) }, Rule {}, Rule {}, Rule {}]
+    let l = chain([.None; 5], rules, 120.0)?
+    l.seek(88200)
+    l.start()
+    // On the third bar of the song. Track 20 follows the song and falls silent.
+    let _ = advance(mut l, 1000)
+    assert schedule(mut l, 1, .Bar, .Row(100))? == 2 * 88200
+    let made = advance(mut l, 88200)
+    assert [(e.frame, e.track, e.after) for e in made] == [(176400, 10, .Cell(1)), (176400, 20, .Stopped)]
+    assert l.tempo() == 150.0 && (l.beat_at(l.frame()) - 8.0 - 1000.0 * 150.0 / 60.0 / 44100.0).abs() < 1.0e-9
+    // Four beats at 150 are 70560 frames. The next row has two rounds of a beat and a half at 90, then it goes on in turn.
+    assert l.follows(10) == .Some((.Cell(2), 176400 + 70560)) && l.follows(20) == .Some((.Stopped, 176400 + 70560))
+    let made = switches(advance(mut l, 70560 + 88200))
+    assert [x for x in made if x.1 == 10] == [(246960, 10, .Cell(2)), (246960 + 88200, 10, .Cell(1))]
+    // Bars go on: 8 + 4 + 3 beats have passed at the last switch, so the bar comes one beat later.
+    assert schedule(mut l, 2, .Bar, .Back(10))? == 335160 + 17640
+    let back = advance(mut l, 17640)
+    assert back.len() == 1 && back[0].after == .Song && back[0].song_frame == 16 * 22050
+    assert l.tempo() == 0.0 && l.follows(20) == .Some((.Stopped, 335160 + 17640 + 3 * 22050))
+    // A stop ends it all.
+    l.stop()
+    assert l.follows(20).is_none()
+}
+
+test "rules out of range change nothing and the rest allocates nothing" {
+    let l = chain([.Some(NEXT); 5], [Rule { tempo: 140.0, then: .Some(NEXT) }; 5], 120.0)?
+    for bad in [Then { after: 0.0, ..NEXT }, Then { after: 1.5, rounds: true, ..NEXT }, Then { chance: 2.0, ..NEXT }, Then { after: std.f64.NAN, ..NEXT }] {
+        assert !l.set_rules([.Some(bad); 5], [Rule {}; 5]) && !l.set_rules([.None; 5], [Rule { then: .Some(bad) }; 5])
+    }
+    assert !l.set_rules([.None; 5], [Rule { tempo: 10.0 }; 5]) && !l.set_rules([], [])
+    let _ = schedule(mut l, 1, .Now, .Row(100))?
+    let before = std.perf.heap_allocs()
+    for _ in 0..200 { let _ = l.process(4096) { _ => } }
+    assert std.perf.heap_allocs() == before
+}
