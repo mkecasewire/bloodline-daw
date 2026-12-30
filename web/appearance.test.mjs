@@ -63,6 +63,26 @@ test('damaged settings fall back to the standard look', () => {
   assert.deepEqual(page(store).appearance.now(), [0, 0, 100])
 })
 
+test('custom themes persist in the browser, clear cleanly, and yield to system high contrast', () => {
+  const store = disk()
+  const queries = computer({ contrast: false })
+  const first = page(store, queries)
+  first.appearance.useTheme(4)
+  assert.equal(first.appearance.ownTheme(), 'warm-dark')
+  assert.equal(first.root.dataset.ownTheme, 'warm-dark')
+  const second = page(store, queries)
+  assert.equal(second.appearance.ownTheme(), 'warm-dark')
+  queries.contrast.tell(true)
+  assert.equal(second.appearance.ownTheme(), '')
+  assert.equal(second.appearance.now()[1], 2)
+  assert.equal(second.root.dataset.theme, 'contrast')
+  queries.contrast.tell(false)
+  assert.equal(second.appearance.ownTheme(), 'warm-dark')
+  second.appearance.useTheme(0)
+  assert.equal(second.appearance.ownTheme(), '')
+  assert.equal(second.root.dataset.ownTheme, undefined)
+})
+
 // The tables of app/theme.blood and app/themes.blood.
 const light = Object.fromEntries([...read('../app/theme.blood').matchAll(/^pub const (\w+): u32 = 0x(\w{6})$/gm)].map(([, name, hex]) => [name, hex.toLowerCase()]))
 function table(name) {

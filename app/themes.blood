@@ -87,6 +87,150 @@ pub fn Repaint.of(theme: Theme) -> Option<Repaint> {
     .Some(Repaint { areas, inks })
 }
 
+/// A ready-made custom theme shown beside the colour controls.
+pub struct OwnPreset {
+    pub name: str
+    pub key: str
+    pub theme: OwnTheme
+}
+
+/// Four ready custom themes derived from the same readable palette rules.
+pub const READY_OWN: [OwnPreset; 4] = [
+    OwnPreset {
+        name: "Warm dark"
+        key: "warm-dark"
+        theme: OwnTheme { base: .Dark, background: 0x221E1B, brightness: 0, accent: 0xE59A4B, grid: 0x3A332E, tracks: 85 }
+    }
+    OwnPreset {
+        name: "Cool light"
+        key: "cool-light"
+        theme: OwnTheme { base: .Light, background: 0xEEF2F7, brightness: 0, accent: 0x246BCE, grid: 0xCFD8E3, tracks: 85 }
+    }
+    OwnPreset {
+        name: "Soft evening"
+        key: "soft-evening"
+        theme: OwnTheme { base: .Dark, background: 0x1F242C, brightness: 4, accent: 0x6FB8AD, grid: 0x343C48, tracks: 65 }
+    }
+    OwnPreset {
+        name: "Stage black"
+        key: "stage-black"
+        theme: OwnTheme { base: .Contrast, background: 0x000000, brightness: 0, accent: 0xFFD04A, grid: 0x2D3138, tracks: 100 }
+    }
+]
+
+/// Finds one of the four ready custom themes by its short key.
+pub fn find_ready_own(key: str) -> Option<OwnTheme> {
+    for preset in READY_OWN {
+        if preset.key == key { return .Some(preset.theme) }
+    }
+    .None
+}
+
+/// Builds a frame repaint table from a person's own colour settings.
+pub fn Repaint.of_own(o: OwnTheme) -> Repaint {
+    let p = derive_palette(o)
+    let dark = !(o.base is .Light)
+    let contrast_mode = o.base is .Contrast
+    let lane = rgb(p.lane)
+    let paper = rgb(theme_colour(o.base, PAPER))
+    let areas: Map<u32, u32> = Map.new()
+
+    // Track mixes first so explicit surface/text/accent rows below always win on collisions.
+    for i in 0..12 {
+        let light = rgb(TRACK_COLOURS[i])
+        let base_hue_hex = match o.base {
+            .Light => TRACK_COLOURS[i]
+            .Dark => DARK_TRACKS[i]
+            .Contrast => CONTRAST_TRACKS[i]
+        }
+        let hue = rgb(mix_track_strength(base_hue_hex, p.base_col, p.tracks))
+        let bright = if dark {
+            ui.Color.mix_srgb(light, rgb(0xFFFFFF), if contrast_mode { 0.5 } else { 0.35 })
+        } else {
+            ui.Color.mix_srgb(hue, rgb(0x000000), 0.25)
+        }
+        for quiet in [true, false] {
+            let from = ClipInks.of(light, quiet)
+            let pale = if quiet { 0.6 } else { 0.0f32 }
+            areas.insert(hex(from.head), hex(ui.Color.mix_srgb(hue, lane, pale)))
+            areas.insert(hex(from.body), hex(ui.Color.mix_srgb(ui.Color.mix_srgb(hue, lane, if dark { 0.6 } else { 0.72 }), lane, pale)))
+            let edge_col = if contrast_mode {
+                light
+            } else if dark {
+                ui.Color.mix_srgb(hue, rgb(0x000000), 0.6)
+            } else {
+                ui.Color.mix_srgb(hue, rgb(0x000000), 0.28)
+            }
+            areas.insert(hex(from.edge), hex(ui.Color.mix_srgb(edge_col, lane, pale)))
+            areas.insert(hex(from.wave), hex(ui.Color.mix_srgb(bright, lane, pale)))
+        }
+        let from = TrackInks.of(light)
+        areas.insert(hex(from.pale), hex(ui.Color.mix_srgb(hue, paper, 0.6)))
+        areas.insert(hex(from.column), hex(if dark { light } else { hue }))
+        areas.insert(hex(from.map), hex(if dark { light } else { hue }))
+        areas.insert(hex(from.bar), hex(hue))
+        areas.insert(hex(from.beat), hex(ui.Color.mix_srgb(hue, lane, 0.35)))
+        areas.insert(hex(detail_ink(light)), hex(bright))
+        areas.insert(TRACK_COLOURS[i], hex(hue))
+    }
+
+    // Start from the base theme's full table so secondary colours stay harmonious.
+    for (light, a, b) in SHADES {
+        let col = match o.base {
+            .Light => light
+            .Dark => a
+            .Contrast => b
+        }
+        areas.insert(light, col)
+    }
+
+    // Override surfaces, text, grid, and accent from the derived readable palette.
+    areas.insert(BASE, p.base_col)
+    areas.insert(PANEL, p.panel)
+    areas.insert(FIELD, p.field)
+    areas.insert(WHITE, p.white)
+    areas.insert(BUTTON, p.button)
+    areas.insert(BUTTON_HOVER, p.button_hover)
+    areas.insert(BUTTON_EDGE, p.button_edge)
+    areas.insert(TEXT, p.text)
+    areas.insert(OFF_TEXT, p.off_text)
+    areas.insert(DIM_TEXT, p.dim_text)
+    areas.insert(DARK, p.dark)
+    areas.insert(LINK, p.link)
+    areas.insert(RULE, p.rule)
+    areas.insert(DETAIL_RULE, p.detail_rule)
+    areas.insert(SOFT_RULE, p.soft_rule)
+    areas.insert(ON, p.on)
+    areas.insert(ON_EDGE, p.on_edge)
+    areas.insert(LANE, p.lane)
+    areas.insert(LANE_LOOP, p.lane_loop)
+    areas.insert(GRID_MINOR, p.grid_minor)
+    areas.insert(GRID_MAJOR, p.grid_major)
+    areas.insert(ROW_RULE, p.row_rule)
+    areas.insert(ROW_PICKED, p.row_picked)
+    areas.insert(MAIN, p.main)
+    areas.insert(MAP, p.map)
+    areas.insert(MAP_VIEW, p.map_view)
+    areas.insert(TROUGH, p.trough)
+    areas.insert(FILL, p.fill)
+
+    let inks: Map<u32, u32> = Map.new()
+    for (light, a, b) in INKS {
+        let col = match o.base {
+            .Light => light
+            .Dark => a
+            .Contrast => b
+        }
+        inks.insert(light, col)
+    }
+    inks.insert(WHITE, if dark { 0xFFFFFF } else { p.white })
+    inks.insert(DARK, p.text)
+    inks.insert(ON, p.link)
+    inks.insert(FILL, p.dim_text)
+    inks.insert(RULE, p.dim_text)
+    Repaint { areas, inks }
+}
+
 /// What a colour of app/theme.blood is in a theme, as an area.
 pub fn theme_colour(theme: Theme, c: u32) -> u32 {
     if theme is .Light { return c }

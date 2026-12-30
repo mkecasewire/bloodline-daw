@@ -64,6 +64,9 @@ pub struct Prefs {
     pub size: u32 = 100
     /// The chosen interface language; English is the source and fallback.
     pub lang: Language = .En
+    /// Active custom theme key or share text (empty for standard themes), and any readability note.
+    pub own_key: str = ""
+    pub own_note: str = ""
 }
 
 priv const W: f64 = 540.0
@@ -99,7 +102,8 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
 /// The panel grows with the number of devices, so that all of them are in it.
 pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
-    std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
+    let base = if m.menu is .Preferences { page: .Appearance } { 386.0 } else { H }
+    std.f64.max(std.f64.max(std.f64.max(base, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
 }
 
 /// The width of the panel.
@@ -161,25 +165,39 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
     let lang = p.lang
     let size_label = tr(lang, "prefs.appearance.size")
     heading(mut v, tr(lang, "prefs.appearance.colours"))
-    write(mut v, size_label, TEXT_X, 144.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, tr(lang, "prefs.appearance.language"), TEXT_X, 204.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    if !language_reviewed(lang) {
-        note(mut v, tr(lang, "prefs.appearance.unreviewed"), 256.0)
+    write(mut v, "Your own colours", TEXT_X, 138.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    if !p.own_note.is_empty() {
+        note(mut v, p.own_note, 188.0)
     }
-    note(mut v, tr(lang, "prefs.appearance.note"), 274.0)
+    write(mut v, size_label, TEXT_X, 206.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    write(mut v, tr(lang, "prefs.appearance.language"), TEXT_X, 264.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+    if !language_reviewed(lang) {
+        note(mut v, tr(lang, "prefs.appearance.unreviewed"), 316.0)
+    }
+    note(mut v, tr(lang, "prefs.appearance.note"), 334.0)
     placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
         for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-            choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
+            choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
         } }
     }
-    placed(mut v, "sizes", TEXT_X, 168.0) { mut v => group(mut v, "box") { mut v =>
+    placed(mut v, "own_themes", TEXT_X, 160.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+            for i in 0..READY_OWN.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                let preset = READY_OWN[i]
+                let on = p.own_key == preset.key
+                button(mut v, "own", preset.name, if on { .On } else { .Plain }, 88.0, 24.0, false, Msg.UseTheme { theme: 4 + i.to_u32() })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Your own colours")
+            } }
+        }
+    }
+    placed(mut v, "sizes", TEXT_X, 228.0) { mut v => group(mut v, "box") { mut v =>
         for i in 0..SIZES.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
             let on = p.size == SIZES[i]
             button(mut v, "size", "${SIZES[i]}%", if on { .On } else { .Plain }, 45.0, 24.0, true, Msg.UseSize { percent: SIZES[i] })
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
         } }
     } }
-    placed(mut v, "languages", TEXT_X, 226.0) { mut v =>
+    placed(mut v, "languages", TEXT_X, 286.0) { mut v =>
         let langs = all_languages()
         v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
             for i in 0..langs.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>

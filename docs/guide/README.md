@@ -78,7 +78,10 @@ that as **Time › Groove…**. Up and Down go through a menu and **Left** goes 
 and the line at the bottom left says what it needs.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, and sizes from 80% to 150%.
+It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+(**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%. Custom
+colours are kept in your browser (not in the song), can be shared as text, move automatically when needed
+to keep text readable, and yield to your system's high contrast setting.
 
 | I want to… | Read |
 | --- | --- |

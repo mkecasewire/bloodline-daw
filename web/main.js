@@ -3469,6 +3469,10 @@ folderPicker.addEventListener('change', () => {
 function sendAppearance() {
   if (!ui || appFailed) return
   ui.exports.app_appearance(ui.handle, ...appearance.now())
+  if (ui.exports.app_own_theme) {
+    const bytes = new TextEncoder().encode(appearance.ownTheme())
+    lend(ui.exports, [bytes], (p, n) => ui.exports.app_own_theme(ui.handle, p, n))
+  }
   ui.exports.app_language(ui.handle, language.code())
   ui.wake()
 }

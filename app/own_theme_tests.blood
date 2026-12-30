@@ -1,0 +1,94 @@
+/// Tests for custom colour theme derivation, WCAG readability and share text codec.
+namespace app;
+
+priv fn next_rand(seed: u64) -> u64 {
+    let x = seed
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    x
+}
+
+priv fn check_palette_readable(o: OwnTheme, min_text: f64, min_off: f64) {
+    let p = derive_palette(o)
+    let surfaces = [p.base_col, p.panel, p.field, p.button, p.lane, p.main]
+    for s in surfaces {
+        assert wcag_contrast(p.text, s) >= min_text - 0.05
+        assert wcag_contrast(p.dim_text, s) >= min_text - 0.05
+        assert wcag_contrast(p.link, s) >= min_text - 0.05
+        assert wcag_contrast(p.off_text, s) >= min_off - 0.05
+    }
+}
+
+test "a thousand random custom themes always keep text and accent readable" {
+    let seed: u64 = 0x123456789ABCDEF0
+    for i in 0..1000u64 {
+        seed = next_rand(seed)
+        let b_idx = (seed >> 40) % 3
+        let base = if b_idx == 0 { Theme.Light } else if b_idx == 1 { Theme.Dark } else { Theme.Contrast }
+        seed = next_rand(seed)
+        let background = (seed >> 16).to_u32() & 0xFFFFFF
+        seed = next_rand(seed)
+        let brightness = ((seed >> 32) % 61).to_i32() - 30
+        seed = next_rand(seed)
+        let accent = (seed >> 16).to_u32() & 0xFFFFFF
+        seed = next_rand(seed)
+        let grid = (seed >> 16).to_u32() & 0xFFFFFF
+        seed = next_rand(seed)
+        let tracks = ((seed >> 32) % 101).to_u32()
+        let o = OwnTheme { base, background, brightness, accent, grid, tracks }
+        if base is .Contrast {
+            check_palette_readable(o, 7.0, 4.5)
+        } else {
+            check_palette_readable(o, 4.5, 3.0)
+        }
+        let _ = i
+    }
+}
+
+test "low contrast inputs are moved and explained" {
+    let bad = OwnTheme { base: .Dark, background: 0x101010, brightness: 0, accent: 0x141414, grid: 0x202020, tracks: 80 }
+    let p = derive_palette(bad)
+    assert p.moved && !p.note.is_empty()
+    assert wcag_contrast(p.link, p.base_col) >= 4.45
+    assert wcag_contrast(p.text, p.base_col) >= 4.45
+
+    let (moved_col, did_move) = nudge_contrast(0x000000, 0x000000, 4.5)
+    assert did_move && wcag_contrast(moved_col, 0x000000) >= 4.5
+}
+
+test "share text round trips cleanly and rejects damaged input" {
+    let o = OwnTheme { base: .Dark, background: 0x1B1C1F, brightness: -12, accent: 0x4A9EFF, grid: 0x3A3D45, tracks: 80 }
+    let text = encode_own_theme(o)
+    assert text == "bloodline-theme-1:dark:1b1c1f:-12:4a9eff:3a3d45:80"
+    let .Some(back) = decode_own_theme(text) else { assert false; return }
+    assert back == o
+
+    for bad in [
+        "",
+        "wrong-prefix:dark:1b1c1f:0:4a9eff:3a3d45:80",
+        "bloodline-theme-1:neon:1b1c1f:0:4a9eff:3a3d45:80",
+        "bloodline-theme-1:dark:1b1c1:0:4a9eff:3a3d45:80",
+        "bloodline-theme-1:dark:1b1c1z:0:4a9eff:3a3d45:80",
+        "bloodline-theme-1:dark:1b1c1f:40:4a9eff:3a3d45:80",
+        "bloodline-theme-1:dark:1b1c1f:-40:4a9eff:3a3d45:80",
+        "bloodline-theme-1:dark:1b1c1f:0:4a9eff:3a3d45:101",
+        "bloodline-theme-1:dark:1b1c1f:0:4a9eff:3a3d45:80:extra",
+        "bloodline-theme-1:dark:1b1c1f:+5:4a9eff:3a3d45:80",
+    ] {
+        assert decode_own_theme(bad).is_none()
+    }
+}
+
+test "all four ready custom themes pass WCAG readability checks" {
+    assert READY_OWN.len() == 4
+    for preset in READY_OWN {
+        let o = preset.theme
+        if o.base is .Contrast {
+            check_palette_readable(o, 7.0, 4.5)
+        } else {
+            check_palette_readable(o, 4.5, 3.0)
+        }
+        assert decode_own_theme(encode_own_theme(o)) == .Some(o)
+    }
+}
