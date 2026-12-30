@@ -17,6 +17,7 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
         m.stale = true
         return true
     }
+    if m.mixer && x >= 0.0 && !m.launch.open { return m.import_on_strip(sample, x, y, first) }
     let on_lanes = m.on_lanes(x, y)
     let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
     let target = if on_lanes { m.track_at(y) } else { empty_track(m) }
@@ -30,6 +31,35 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     m.heed_tempo(sample, first)
     if m.song.clip(m.picked[0]) is .Some(c) { m.dropped = .Some(Dropped { x, y, track: c.track, beat: c.end(m.bpm()) }) }
     m.stale = true
+    true
+}
+
+// Audio dropped on the mixer goes to the track of the strip, at the start marker. In a group it gets a track of its own.
+// Returns and the main track hold no clips, so there it only joins the files of the project.
+priv fn Model.import_on_strip(mut m: Model, sample: u32, x: f64, y: f64, first: bool) -> bool {
+    let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
+    let again = m.dropped is .Some(d) && d.x == x && d.y == y
+    let beat = if m.dropped is .Some(d) && again { d.beat } else if m.clock.playing { m.playhead() } else { m.marker }
+    let id = if m.dropped is .Some(d) && again { d.track } else if y < TITLE_END - 25.0 { 0 } else { m.strip_at(x) ?? 0 }
+    let kind = if m.song.track(id) is .Some(t) { t.kind } else { session.RETURN }
+    m.stale = true
+    if kind == session.RETURN {
+        m.notice = "Audio needs a track. $name is in the list of project audio; drop files on the strip of a track or a group."
+        return true
+    }
+    let frozen = !m.song.frozen_tracks(id).is_empty()
+    m.song.begin()
+    let target: Option<u32> = if kind == session.TRACK && !frozen { .Some(id) } else { .None }
+    if !m.place_clip(sample, target, beat) { m.song.cancel(); return false }
+    if kind == session.GROUP && m.track is .Some(made) { let _ = m.song.set_track_group(made, id) }
+    m.song.commit()
+    m.heed_tempo(sample, first)
+    if m.song.clip(m.picked[0]) is .Some(c) {
+        let track = if m.song.track(c.track) is .Some(t) { t.name.clone() } else { "" }
+        m.dropped = .Some(Dropped { x, y, track: c.track, beat: c.end(m.bpm()) })
+        m.notice = "$name is on $track${if m.clock.playing { "" } else { ", at the start marker" }}. ${m.notice}".trim()
+    }
+    m.reveal_strip()
     true
 }
 
