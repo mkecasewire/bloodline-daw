@@ -91,6 +91,7 @@ pub fn Model.duplicate_tracks(mut m: Model, all: Vec<u32>) {
 /// Deletes several tracks. A group takes the tracks in it along.
 pub fn Model.delete_tracks(mut m: Model, ids: Vec<u32>) {
     let before = m.song.project().tracks.len()
+    let layered = m.layered()
     m.song.begin()
     for id in ids {
         // It may have gone with its group.
@@ -101,4 +102,5 @@ pub fn Model.delete_tracks(mut m: Model, ids: Vec<u32>) {
     }
     m.song.commit()
     m.notice = "Deleted ${before - m.song.project().tracks.len()} tracks. Undo brings them back."
+    m.say_lost_notes(layered)
 }

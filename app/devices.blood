@@ -138,10 +138,13 @@ pub enum DeviceMsg {
     Nudge { index: u32, up: bool, fine: bool }
     Follow { track: u32 }
     KeyBefore { before: bool }
+    /// Gives Boom the key of the song.
+    TuneBoom
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
 pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .TuneBoom { m.tune_boom(); return }
     let .Some(d) = m.dock else { return }
     match msg {
         .Add { kind } => {
@@ -166,6 +169,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
                 m.notice = "A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}. Remove one first."
             }
         }
+        .TuneBoom => ()
         .Pick { id } => m.pick_device(id)
         .Step { down } => {
             let chain = m.chain(d.track)
@@ -329,6 +333,16 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         if index.to_u64() == catalog.AMP_CHARACTER { return catalog.AMP_CHARACTERS[value.to_u64()].clone() }
         if index.to_u64() == catalog.AMP_CABINET { return catalog.AMP_CABINETS[value.to_u64()].clone() }
     }
+    if kind == catalog.SPACE {
+        if index.to_u64() == catalog.SPACE_INTERVAL { return catalog.SPACE_INTERVALS[value.to_u64()].clone() }
+        if index.to_u64() == catalog.SPACE_SHAPE { return catalog.SPACE_SHAPES[value.to_u64()].clone() }
+        if index.to_u64() == catalog.SPACE_START_IN { return catalog.SPACE_STARTS[value.to_u64()].clone() }
+    }
+    if kind == catalog.GRAINS {
+        if index.to_u64() == catalog.GRAINS_IN_TIME { return catalog.GRAINS_STEP_NAMES[value.to_u64()].clone() }
+        if index.to_u64() == catalog.GRAINS_SCALE { return catalog.GRAINS_SCALES[value.to_u64()].clone() }
+    }
+    if kind == catalog.DISTORTION { return if index == catalog.DIST_BANDS { catalog.DIST_COUNTS[value.to_u64()].clone() } else { catalog.DIST_KINDS[value.to_u64()].clone() } }
     if catalog.pressure_setting(kind) == .Some(index) {
         let names = ["Vibrato", if kind == catalog.FM { "Brightness" } else { "Filter" }, "Level", "Nothing"]
         return names[value.to_u64()].clone()
@@ -343,11 +357,17 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
         else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
         else if kind == catalog.VOCODER && index == catalog.VOC_CHORD { [x.clone() for x in catalog.VOC_CHORDS] }
+        else if kind == catalog.SHIFTER { catalog.shifter_choices(index) }
         else if kind == catalog.TREMOLO && index == catalog.TRM_MODE { [x.clone() for x in catalog.TREMOLO_MODES] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SYNC { [x.clone() for x in catalog.TREMOLO_SYNCS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_DIVISION { [x.clone() for x in catalog.TRM_DIVISIONS] }
         else if kind == catalog.TREMOLO && index == catalog.TRM_SHAPE { [x.clone() for x in catalog.TREMOLO_SHAPES] }
+        else if kind == catalog.CLIPPER && index == catalog.CLIP_OVERSAMPLE { [x.clone() for x in catalog.CLIP_OVERSAMPLES] }
+        else if kind == catalog.CLIPPER && (index == catalog.CLIP_TRUE_PEAK || index == catalog.CLIP_DELTA) { [x.clone() for x in catalog.CLIP_SWITCH] }
+        else if kind == catalog.CLIPPER && index == catalog.CLIP_LINK { [x.clone() for x in catalog.CLIP_LINKS] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
+        else if kind == catalog.ROTARY && index == catalog.ROTARY_SPEED { ["Slow", "Fast", "Stop"] }
+        else if kind == catalog.DRUM_BUS && index == catalog.DB_CHARACTER { [x.clone() for x in catalog.DB_CHARACTERS] }
         else if kind == catalog.STRINGS && index == 0 { ["String", "Struck bar", "Electric piano"] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_TYPE { [x.clone() for x in catalog.FLT_TYPES] }
         else if kind == catalog.FILTER && index.to_u64() == catalog.FLT_SLOPE { [x.clone() for x in catalog.FLT_SLOPES] }
@@ -407,31 +427,45 @@ pub fn Model.drag_device(mut m: Model, y: f64) {
 
 // The equaliser's curve
 
-/// How much an equaliser with these settings changes a frequency, in decibels. The same filters as `fx/`, which this
-/// package cannot use.
+/// A band of the equaliser: the cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
+/// The same filters as `fx/`, which this package cannot use.
+@derive(Copy)
+struct Filter { g: f64, damp: f64, dry: f64, band: f64, low: f64 }
+
+/// A band with these settings; none if it is off.
+fn band_filter(v: [f64], b: u64, rate: f64) -> Option<Filter> {
+    let at = b * catalog.BAND_PARAMS
+    if v[at + catalog.BAND_ON] == 0.0 { return .None }
+    let w = warped(std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate), rate)
+    let k = 1.0 / v[at + catalog.BAND_Q]
+    let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
+    .Some(match v[at + catalog.BAND_SHAPE].to_u32() {
+        catalog.LOW_SHELF => Filter { g: w / std.f64.sqrt(a), damp: k, dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
+        catalog.BELL => Filter { g: w, damp: k / a, dry: 1.0, band: k / a * (a * a - 1.0), low: 0.0 }
+        catalog.HIGH_SHELF => Filter { g: w * std.f64.sqrt(a), damp: k, dry: a * a, band: k * (1.0 - a) * a, low: 1.0 - a * a }
+        catalog.LOW_CUT => Filter { g: w, damp: k, dry: 1.0, band: -k, low: -1.0 }
+        _ => Filter { g: w, damp: k, dry: 0.0, band: 0.0, low: 1.0 }
+    })
+}
+
+/// A frequency on the scale of the filters.
+fn warped(hz: f64, rate: f64) -> f64 { std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) }
+
+/// What the band makes of the power at a warped frequency.
+fn Filter.power(f: Filter, at: f64) -> f64 {
+    // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
+    let x = at / f.g
+    let re = 1.0 - x * x
+    let im = f.damp * x
+    let top = (f.dry * re + f.low) * (f.dry * re + f.low) + (f.dry * im + f.band * x) * (f.dry * im + f.band * x)
+    top / (re * re + im * im)
+}
+
+/// How much an equaliser with these settings changes a frequency, in decibels.
 pub fn equaliser_db(v: [f64], hz: f64, rate: f64) -> f64 {
+    let at = warped(hz, rate)
     let sum: f64 = 0.0
-    for b in 0..catalog.BANDS {
-        let at = b * catalog.BAND_PARAMS
-        if v[at + catalog.BAND_ON] == 0.0 { continue }
-        let w = std.f64.tan(std.f64.PI * std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate) / rate)
-        let k = 1.0 / v[at + catalog.BAND_Q]
-        let a = std.f64.pow(10.0, v[at + catalog.BAND_GAIN] / 40.0)
-        // The cutoff, the damping, and how much of the input, the band-pass and the low-pass make up the output.
-        let (g, damp, dry, band, low): (f64, f64, f64, f64, f64) = match v[at + catalog.BAND_SHAPE].to_u32() {
-            catalog.LOW_SHELF => (w / std.f64.sqrt(a), k, 1.0, k * (a - 1.0), a * a - 1.0)
-            catalog.BELL => (w, k / a, 1.0, k / a * (a * a - 1.0), 0.0)
-            catalog.HIGH_SHELF => (w * std.f64.sqrt(a), k, a * a, k * (1.0 - a) * a, 1.0 - a * a)
-            catalog.LOW_CUT => (w, k, 1.0, -k, -1.0)
-            _ => (w, k, 0.0, 0.0, 1.0)
-        }
-        // s = jx in H = dry + (band s + low) / (s² + damp s + 1).
-        let x = std.f64.tan(std.f64.PI * std.f64.min(hz, 0.499 * rate) / rate) / g
-        let re = 1.0 - x * x
-        let im = damp * x
-        let top = (dry * re + low) * (dry * re + low) + (dry * im + band * x) * (dry * im + band * x)
-        sum += 10.0 * std.f64.log10(std.f64.max(1e-12, top / (re * re + im * im)))
-    }
+    for b in 0..catalog.BANDS { if band_filter(v, b, rate) is .Some(f) { sum += 10.0 * std.f64.log10(std.f64.max(1e-12, f.power(at))) } }
     sum
 }
 
@@ -451,7 +485,7 @@ priv fn Model.curve_frame(m: Model) -> Frame {
     Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - BAND_W - 32.0), h: m.editor_h() - above - 10.0 }
 }
 
-priv fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
+fn Model.rate(m: Model) -> f64 { if m.host.rate > 0.0 { m.host.rate } else { 48000.0 } }
 
 /// The middle of a band's handle. It sits on the curve.
 pub fn Model.handle(m: Model, d: session.Device, band: u64) -> (f64, f64) {
@@ -506,6 +540,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                     draw_effect_meters(mut v, m, d)
                     v.row("end", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
                         draw_compare(mut v, m, d)
+                        draw_add_layer(mut v, m, d)
                         button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseEffects)
                     }
                 }
@@ -641,6 +676,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
+        if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
@@ -764,6 +800,8 @@ priv fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         // Character and cabinet first, then drive, tone and levels.
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]
     }
+    // Only the bands in use, each with five settings.
+    if x.kind == catalog.DISTORTION { return [i for i in 0..catalog.DIST_ONE_BAND + 5 * x.params[0].to_u32()] }
     if x.kind == catalog.MULTIBAND {
         let bands = x.params[0].to_u64()
         let shown: Vec<u32> = []
@@ -803,7 +841,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     let rows = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
     let columns = if x.kind == catalog.MULTIBAND { x.params[0].to_u64() + 1 }
         else if x.kind == catalog.AMP { 3 }
-        else if x.kind == catalog.HARDWARE { 5 }
+        else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }
         else { std.num.max(1, rows_of(x.params.len(), rows)) }

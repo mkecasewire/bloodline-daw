@@ -1,0 +1,70 @@
+/// Copies of a clip that change together: making them, setting them free, and how they look in the lanes.
+namespace app;
+
+/// The commands of linked clips.
+@derive(Copy)
+pub enum LinkedMsg { Duplicate, ToLauncher, Free, FreeCell }
+
+/// Handles a command of linked clips.
+pub fn Model.on_linked(mut m: Model, msg: LinkedMsg) {
+    match msg {
+        .Duplicate => {
+            if m.range is .Some(r) {
+                let made = m.song.duplicate_range_linked(r.tracks, r.from, r.to)
+                if !made.is_empty() { m.range = .Some(Range { from: r.to, to: r.to + r.to - r.from, tracks: r.tracks.clone() }) }
+            } else {
+                let made = m.song.duplicate_linked(m.picked)
+                if !made.is_empty() { m.picked = made }
+            }
+        }
+        .ToLauncher => m.clips_to_launcher(true)
+        .Free => m.set_free(if m.range is .Some(r) { m.linked_in(r) } else { m.picked.clone() })
+        .FreeCell => {
+            if m.clip_at(m.cursor_place()) is .Some(id) { m.set_free([id]) }
+            m.launch.focus = m.launch.open
+        }
+    }
+}
+
+priv fn Model.set_free(mut m: Model, ids: [u32]) {
+    if m.song.unlink_clips(ids) { m.notice = if ids.len() == 1 { "It now changes on its own." } else { "They now change on their own." } }
+}
+
+// The linked clips that a time selection touches.
+fn Model.linked_in(m: Model, r: Range) -> Vec<u32> {
+    let p = m.song.project()
+    [c.id for c in p.clips if c.link.is_some() && r.tracks.view_of().any({ id => id == c.track }) && c.start < r.to && c.end(p.bpm) > r.from]
+}
+
+/// Whether one of these clips is linked to another one.
+pub fn Model.has_link(m: Model, ids: [u32]) -> bool {
+    let links = m.song.project().links()
+    ids.any({ id => m.song.link_of(id) is .Some(x) && x is .Some(link) && links.contains(link) })
+}
+
+/// The links of the selected clips.
+pub fn Model.picked_links(m: Model) -> Set<u32> {
+    let out = Set.new<u32>()
+    for id in m.picked { if m.song.clip(id) is .Some(c) && c.link is .Some(x) { let _ = out.insert(x) } }
+    out
+}
+
+/// Pixels that the mark needs in the name strip.
+pub const MARK_W: f64 = 13.0
+
+/// Two squares that overlap, the mark of a linked clip. `x` and `y` are its top left corner.
+pub fn link_mark<M>(mut v: ui.View<M>, x: f64, y: f64, ink: ui.Color) {
+    for (dx, dy) in [(0.0f64, 0.0f64), (3.0, 3.0)] {
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new((x + dx).to_f32(), (y + dy).to_f32(), 6.0, 6.0), fill: ui.Color.clear(), border_w: 1.0, border_color: ink
+        })
+    }
+}
+
+/// Outlines a copy of a selected clip faintly.
+pub fn faint_outline(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64) {
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
+        fill: rgb(ON).with_alpha(0.12), border_w: 1.0, border_color: rgb(ON)
+    })
+}
