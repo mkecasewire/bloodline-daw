@@ -11,6 +11,7 @@ Package {
         Dep { name: "fx", caps: [.Fs] },
         Dep { name: "synth", caps: [.Fs] },
         Dep { name: "launch", caps: [] },
+        Dep { name: "sounds", caps: [.Fs] },
     ]
     ffi: Ffi { symbols: ["bl_*"] }
 }

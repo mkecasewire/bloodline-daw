@@ -41,6 +41,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             let _ = m.filter.apply_change(change)
             m.files_of = .None
             m.files_top = 0
+            m.list_builtin()
         }
         .TypeCode { change } => {
             let _ = m.prefs.code.apply_change(change)
@@ -53,6 +54,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
+        .Builtin { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_builtin(asked, mut cmds)
+        }
         .OpenRepeat => if m.drag.is_none() { open_repeat(mut m, mut cmds) }
         .RepeatCount { change } => if m.menu is .Repeat { let _ = m.repeat_count.apply_change(change) }
         .EditDone => m.finish_edit()
@@ -108,6 +115,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     check_tool(mut m)
     check_idea(mut m)
+    check_builtin(mut m)
     m.hush_finish()
     m.check_tracks()
     m.list_files()

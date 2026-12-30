@@ -316,6 +316,7 @@ const CALLS = {
     bl_meters: ['h', 'out'],
     bl_demo_sample: ['channel', 'bpm', 'rate', 'out', 'same'],
     bl_tempo: ['f32', 'same', 'rate'],
+    bl_sound: ['text', 'bpm', 'semitones', 'rate', 'out', 'same'],
     bl_warp: ['map', 'semitones', 'rate', 'f32', 'same', 'out', 'same'],
   },
   app: {
@@ -339,6 +340,9 @@ const CALLS = {
     app_idea: ['h', 'time'],
     app_idea_request: ['h', 'out8'],
     app_idea_place: ['h', 'ids'],
+    app_builtin_request: ['h', 'id', 'out8'],
+    app_builtin_state: ['h', 'time', 'channel'],
+    app_builtin_place: ['h', 'id', 'id'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

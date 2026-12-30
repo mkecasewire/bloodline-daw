@@ -23,7 +23,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
-| `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
+| `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
+| `flac/`, `notes/`, `repair/` | pure Blood packages, not connected yet | file formats, note editing, clean-up |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
@@ -241,6 +242,7 @@ bl_measure(h, on: bool) -> bool                  measures the main track, from n
 bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
+bl_sound(id: [u8], bpm: f64, semitones: i32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
@@ -248,6 +250,10 @@ bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per min
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
 the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
 worker, like `bl_tempo`, which the page asks about every imported file.
+
+`bl_sound` makes a built-in sound by its id. With an empty `left` it only returns the frames needed. Otherwise both slices must
+hold exactly those, `right` none for a mono sound, or it returns 0. It needs no handle and runs in a worker: a loop of chords
+takes one to four seconds.
 
 `bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
@@ -359,6 +365,9 @@ app_job(h, progress: f64)                                 0 to 1, negative when 
 app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 without an active request
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
+app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
+app_builtin_state(h, position_s: f64, playing: bool)      the built-in sound in the file player
+app_builtin_place(h, wish: u32, sample: u32) -> bool      hands over the sample of a wish, 0 gives it up; false if it is not wanted
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
@@ -443,6 +452,8 @@ Clip tool effects use **67** with argument **0** to start a job or **1** to appl
 **68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
 
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
+
+Built-in sounds: `75` play the chosen one, `76` stop it, `77` make the one of wish arg and place it.
 
 Finishing effects: `148` starts, with 1000 × target (0 streaming, 1 loud, 2 quiet, 3 keep the level) + percent, `149` plays
 the result (0 stop, 1 before, 2 after), `150` gives up the work or the result (0) or saves it to a WAV file (1).
@@ -638,6 +649,21 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
 - Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
 - `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
+
+## Built-in sounds
+
+`app/builtin.blood` lists `sounds.SOUNDS` in the column of the project's files, and `web/builtin.js` has them made by `bl_sound`
+in one worker. Which list shows, the open groups and the key belong to the window and are not saved.
+
+- A request holds `{ id, name, bpm, semitones, stereo, repeats }`. Its text says all that the audio depends on, so the app and
+  the host compare texts to see whether the tempo of the song has changed since.
+- Listening goes through `web/preview.js` under a negative id, like an idea. A playing loop is made again for a new tempo or key.
+- Each drop, double click or Enter is a *wish* with its own number and goal: a place on a track, a cell or a slot of a sampler.
+  The host makes them one after another. If the project has a recording with the same audio, that one is used (`findSame` in
+  `web/exchange.js`), also after a reload. Otherwise it is imported like a file.
+- The app places finished wishes in order, each as one undo step, and waits while there is a drag, an open menu or a take.
+  Another project forgets all wishes.
+- New lists, such as a person's own sounds, fit in as more groups of `BuiltinRow`.
 
 ### Edit audio
 

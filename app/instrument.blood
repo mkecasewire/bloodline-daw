@@ -67,7 +67,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Page { page } => m.dock = .Some(Dock { page: page.to_u32(), ..d })
         .Pad { pad } => select_pad(mut m, pad)
         .Layer { layer } => select_layer(mut m, layer)
-        .Assign { sample } => assign_sample(mut m, sample)
+        .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
     }
 }
@@ -389,6 +389,7 @@ priv fn reveal_sample(mut m: Model) {
     let .Some(dev) = m.song.device(d.device) else { return }
     let .Some(id) = dev.samples.get_cloned(sample_slot(d, dev.kind).to_u64()) else { return }
     if id == 0 { return }
+    m.show_builtin(false)
     if !m.files.view_of().any({ file => file == id }) {
         m.filter.set("")
         m.files_of = .None
@@ -402,9 +403,8 @@ priv fn reveal_sample(mut m: Model) {
 }
 
 // The assignment and enabling sample playback on the pad are a single edit.
-priv fn assign_sample(mut m: Model, sample: u32) {
-    let .Some(d) = m.dock else { return }
-    let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return }
+priv fn assign_sample(mut m: Model, d: Dock, sample: u32) -> bool {
+    let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     let slot = sample_slot(d, kind)
     m.song.begin()
     let ok = m.song.set_device_sample(d.device, slot, sample)
@@ -422,6 +422,7 @@ priv fn assign_sample(mut m: Model, sample: u32) {
         m.song.cancel()
         m.notice = "Cannot use that audio file. Choose another file."
     }
+    ok
 }
 
 priv const PAD_W: f64 = 48.0
@@ -435,7 +436,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     if !d.instrument || t.x < 0.0 { return false }
     let y = t.y - (m.h - STATUS_H - m.dock_h() + 1.0 + TABS_H)
     if y < 0.0 || t.y >= m.h - STATUS_H { return false }
-    let sample = if m.drag is .Some(drag) && drag.grab is .File { sample } { sample } else { return false }
+    let grab = if m.drag is .Some(drag) && drag.grab is .File { .. } | .Builtin { .. } { drag.grab } else { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS { return false }
     m.cancel_drag()
@@ -457,7 +458,8 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
         } else { left }
         if !wave && !file { return true }
     }
-    assign_sample(mut m, sample)
+    if grab is .Builtin { index } { m.assign_builtin(index) }
+    else if grab is .File { sample } && m.dock is .Some(x) { let _ = assign_sample(mut m, x, sample) }
     true
 }
 

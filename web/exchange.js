@@ -112,7 +112,7 @@ export async function addTracks({ json, samples }, song, signal) {
 }
 
 /** The id of the song's recording with the same audio, if it has one. */
-async function findSame(sample, song, signal) {
+export async function findSame(sample, song, signal) {
   for (const item of song.samples()) {
     if (!sameFormat(item, describe(sample))) continue
     const other = await song.read(item.id)

@@ -101,6 +101,7 @@ double-click do the same for these controls too.
 | Control | Enter or double-click |
 | --- | --- |
 | File in Project audio | Add the file at the start marker. |
+| Sound in Sounds | Add the sound at the start marker. |
 | Track name | Enter renames the track. Double-click opens its effects. |
 | Song map | Fit the song in the window. |
 | Volume slider | Reset to 0 dB (no boost or cut). |
