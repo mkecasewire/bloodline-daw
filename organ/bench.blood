@@ -1,0 +1,27 @@
+/// Native cost of sixteen held voices at 48 kHz. Each step adds one 128-frame stereo block.
+namespace organ
+
+priv fn render_cost(mut b: std.perf.Bencher, kind: Kind, patch: u32) -> u64 {
+    let .Some(i) = Instrument.new(kind, 48000.0) else { return 0 }
+    let _ = i.load_preset(patch)
+    for key in 40..56u32 { let _ = i.note_on(key, 0.8) }
+    let left = [0.0f32; 128]
+    let right = [0.0f32; 128]
+    let count = 0u64
+    let total = 0.0f32
+    while b.step() {
+        if count % 375 == 374 {
+            for key in 40..56u32 { let _ = i.note_on(key, 0.8) }
+        }
+        let _ = i.render(mut left, mut right, [], [])
+        total += left[127] + right[127]
+        count += 1
+    }
+    total.to_bits().to_u64()
+}
+
+/// Organ with overdrive and a fast rotor.
+pub fn bench_organ(mut b: std.perf.Bencher) -> u64 { render_cost(mut b, .Organ, 2) }
+
+/// Struck tines with strong pickup colour and tremolo.
+pub fn bench_piano(mut b: std.perf.Bencher) -> u64 { render_cost(mut b, .Piano, 7) }

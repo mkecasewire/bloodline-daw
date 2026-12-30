@@ -101,8 +101,9 @@ priv fn swing_of(set: Set) -> f64 {
     }
 }
 
-priv fn build_loop(set: Set, part: Part, beats: u32, frames: u64) -> Bus {
+priv fn build_loop(set: Set, part: Part, beats: u32, frames: u64, shift: f32) -> Bus {
     let b = Bus.new(frames, true)
+    b.shift = shift
     let steps = beats.to_u64() * 4
     let g = Grid { step: frames.to_f64() / steps.to_f64(), swing: swing_of(set), steps }
     match part {

@@ -1,0 +1,64 @@
+namespace catalog
+
+test "every setting moves along its slider, stays in range and comes back to its value" {
+    for list in [EFFECTS[..], INSTRUMENTS[..]] { for kind in list { for p in params(kind) {
+        assert p.slider().at(p.slider().travel(p.min)) == p.min && p.slider().at(p.slider().travel(p.max)) == p.max
+        assert std.f64.abs(p.slider().at(p.slider().travel(p.default)) - p.default) <= 1e-6 * std.f64.max(1.0, std.f64.abs(p.default))
+        for by in [-2.0f64, -0.3, -0.01, 0.0, 0.01, 0.3, 2.0] { assert p.accepts(p.slider().moved(p.default, by)) }
+        assert p.slider().moved(p.default, 2.0) == p.max && p.slider().moved(p.default, -2.0) == p.min
+    } } }
+}
+
+test "a frequency moves in octaves, and nought has its own part of a slider in octaves" {
+    let hz = Param { name: "", unit: "Hz", min: 20.0, max: 20480.0, default: 640.0 }
+    assert std.f64.abs(hz.slider().moved(640.0, 0.1) - 1280.0) < 1e-6 && std.f64.abs(hz.slider().moved(640.0, -0.1) - 320.0) < 1e-6
+    let time = Param { name: "", unit: "ms", min: 0.0, max: 100.0, default: 0.0 }
+    assert time.slider().moved(0.0, 0.02) == 0.0 && time.slider().moved(0.0, 0.04) > 0.0 && time.slider().moved(50.0, -1.0) == 0.0
+}
+
+test "each shape goes round in its beats" {
+    // At 0, 1, 2 and 3 of 4 beats, two rounds on.
+    let want: [[f64; 4]; 5] = [[0.0, 1.0, 0.0, -1.0], [0.0, 1.0, 0.0, -1.0], [-1.0, -0.5, 0.0, 0.5], [1.0, 0.5, 0.0, -0.5], [1.0, 1.0, -1.0, -1.0]]
+    for shape in 0..5u32 {
+        for i in 0..4u64 { assert std.f64.abs(swing(shape, 4.0, 0, [], 8.0 + i.to_f64(), 0.0) - want[shape.to_u64()][i]) < 1e-9 }
+    }
+    for (shape, beats, depth) in [(7u32, 1.0f64, 0.5f64), (STEPS, 1.0, 0.5), (0, 0.2, 0.5), (0, 129.0, 0.5), (0, std.f64.NAN, 0.5), (0, 1.0, -0.1), (0, 1.0, 1.1), (0, 1.0, std.f64.NAN)] {
+        assert !is_motion(shape, beats, depth, [])
+    }
+    assert is_motion(STEPS, 1.0, 0.5, [-1.0, 1.0]) && !is_motion(STEPS, 1.0, 0.5, [1.1]) && !is_motion(0, 1.0, 0.5, [std.f64.NAN])
+    assert is_motion(STEPS, 1.0, 0.5, Vec.filled(32, 0.0f64)) && !is_motion(STEPS, 1.0, 0.5, Vec.filled(33, 0.0f64))
+}
+
+test "steps share the round, and a jump becomes a slope that ends on the beat" {
+    let steps = [1.0f64, 0.0, -1.0, 0.5]
+    for (beat, want) in [(0.0f64, 1.0f64), (0.99, 1.0), (1.0, 0.0), (2.5, -1.0), (3.5, 0.5), (4.0, 1.0)] { assert swing(STEPS, 4.0, 0, steps, beat, 0.0) == want }
+    for (beat, want) in [(0.7f64, 1.0f64), (0.9, 0.5), (1.0, 0.0), (3.9, 0.75), (4.0, 1.0)] {
+        assert std.f64.abs(swing(STEPS, 4.0, 0, steps, beat, 0.2) - want) < 1e-9
+    }
+    // The fall at the end of a rising round, and steps that are shorter than the slope.
+    assert std.f64.abs(swing(2, 1.0, 0, [], 0.99, 0.1) - (0.98 - 1.98 * 0.9)) < 1e-9
+    assert swing(STEPS, 0.5, 0, [1.0, -1.0], 0.1, 9.0) == 1.0 && std.f64.abs(swing(STEPS, 0.5, 0, [1.0, -1.0], 0.1875, 9.0)) < 1e-9
+}
+
+test "random values stay the same for one place and one seed, and differ between them" {
+    let row = [swing(RANDOM, 1.0, 7, [], i.to_f64(), 0.0) for i in 0..64u64]
+    let least = 1.0f64
+    let most = -1.0f64
+    for i in 0..64u64 {
+        assert row[i] >= -1.0 && row[i] <= 1.0 && swing(RANDOM, 1.0, 7, [], i.to_f64() + 0.5, 0.0) == row[i]
+        assert i == 0 || row[i] != row[i - 1]
+        assert swing(RANDOM, 1.0, 8, [], i.to_f64(), 0.0) != row[i]
+        least = std.f64.min(least, row[i])
+        most = std.f64.max(most, row[i])
+    }
+    assert least < -0.7 && most > 0.7
+    assert swing(RANDOM, 1.0, 4294967295, [], 1e300, 0.0).is_finite()
+}
+
+test "a level moves along its slider, and one above the slider's end is not pulled down" {
+    let up = LEVEL_SLIDER.moved(1.0, 0.1)
+    assert std.f64.abs(std.f64.sqrt(up) * UNITY - (UNITY + 0.1)) < 1e-9 && LEVEL_SLIDER.moved(1.0, -1.0) == 0.0
+    assert std.f64.abs(LEVEL_SLIDER.moved(1.0, 1.0) - 1.0 / (UNITY * UNITY)) < 1e-12
+    assert std.f64.abs(LEVEL_SLIDER.moved(4.0, 0.1) - 4.0) < 1e-9 && LEVEL_SLIDER.moved(4.0, -0.1) < 4.0
+    assert PAN_SLIDER.moved(0.0, 0.25) == 0.5 && PAN_SLIDER.moved(0.9, 0.25) == 1.0
+}

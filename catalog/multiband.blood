@@ -1,0 +1,104 @@
+/// Multiband compressor settings and factory presets in saved order.
+namespace catalog
+
+/// Band count, three borders and mix precede the first band.
+pub const MULTIBAND_GLOBALS: u64 = 5
+/// Number of controls in each band, ordered from low to high frequency.
+pub const MULTIBAND_BAND_PARAMS: u64 = 10
+/// All stored controls, including inactive bands.
+pub const MULTIBAND_PARAM_COUNT: u32 = 45
+
+/// One multiband control, with literal names to avoid allocations during playback.
+pub fn multiband_param(index: u32) -> Option<Param> {
+    if index >= MULTIBAND_PARAM_COUNT { return .None }
+    let names = [
+        "Bands", "Low border", "Mid border", "High border", "Mix",
+        "1 Threshold", "1 Ratio", "1 Attack", "1 Release", "1 Knee", "1 Gain", "1 On", "1 Solo", "1 Upwards", "1 Max lift",
+        "2 Threshold", "2 Ratio", "2 Attack", "2 Release", "2 Knee", "2 Gain", "2 On", "2 Solo", "2 Upwards", "2 Max lift",
+        "3 Threshold", "3 Ratio", "3 Attack", "3 Release", "3 Knee", "3 Gain", "3 On", "3 Solo", "3 Upwards", "3 Max lift",
+        "4 Threshold", "4 Ratio", "4 Attack", "4 Release", "4 Knee", "4 Gain", "4 On", "4 Solo", "4 Upwards", "4 Max lift",
+    ]
+    let i = index.to_u64()
+    let name = names[i]
+    if i == 0 {
+        return .Some(Param { name: name.clone(), unit: "", min: 2.0, max: 4.0, default: 3.0, whole: true })
+    }
+    if i <= 3 { return .Some(knob(name, "Hz", 40.0, 16000.0, [160.0f64, 1400.0, 5000.0][i - 1])) }
+    if i == 4 { return .Some(knob(name, "%", 0.0, 100.0, 100.0)) }
+    .Some(match (i - MULTIBAND_GLOBALS) % MULTIBAND_BAND_PARAMS {
+        0 => knob(name, "dB", -72.0, 0.0, -18.0)
+        1 => knob(name, "", 1.0, 20.0, 1.0)
+        2 => knob(name, "ms", 0.1, 200.0, 10.0)
+        3 => knob(name, "ms", 5.0, 2000.0, 150.0)
+        4 => knob(name, "dB", 0.0, 24.0, 6.0)
+        5 => knob(name, "dB", -24.0, 24.0, 0.0)
+        6 => choice(name, 1.0, 1.0)
+        9 => knob(name, "dB", 0.0, 24.0, 9.0)
+        _ => choice(name, 1.0, 0.0)
+    })
+}
+
+/// Default compressor settings, also used as the base for starting sounds.
+pub fn multiband_defaults() -> [f64; 45] {
+    let values: [f64; 45] = [0.0; 45]
+    for i in 0..MULTIBAND_PARAM_COUNT {
+        if multiband_param(i) is .Some(p) { values[i.to_u64()] = p.default }
+    }
+    values
+}
+
+/// Number of starting points.
+pub const MULTIBAND_PRESET_COUNT: u32 = 8
+
+/// A name and settings to apply in order to a fresh device.
+pub struct MultibandPreset {
+    pub name: str
+    pub values: [f64; 45]
+}
+
+/// Named starting points for mixes, voices, bass and drums.
+pub fn multiband_preset(index: u32) -> Option<MultibandPreset> {
+    if index >= MULTIBAND_PRESET_COUNT { return .None }
+    let names = [
+        "Mix gentle", "Mix clarity", "Voice even", "Voice soften S",
+        "Bass steady", "Bass detail", "Drum punch", "Drum glue",
+    ]
+    let v = multiband_defaults()
+    let (count, low, mid, high): (f64, f64, f64, f64) = match index {
+        0 => (3.0, 150.0, 1800.0, 5000.0)
+        1 => (4.0, 100.0, 900.0, 6000.0)
+        2 => (3.0, 250.0, 2500.0, 5000.0)
+        3 => (2.0, 5500.0, 1400.0, 5000.0)
+        4 => (2.0, 120.0, 1400.0, 5000.0)
+        5 => (3.0, 90.0, 650.0, 5000.0)
+        6 => (3.0, 180.0, 3000.0, 5000.0)
+        _ => (4.0, 120.0, 800.0, 4500.0)
+    }
+    v[0] = count
+    v[1] = low
+    v[2] = mid
+    v[3] = high
+    for i in 0..count.to_u64() {
+        let (threshold, ratio, attack, release): (f64, f64, f64, f64) = match index {
+            0 => (-18.0, 1.4, 30.0, 220.0)
+            1 => (-24.0, if i == 1 { 2.0 } else { 1.3 }, 15.0, 160.0)
+            2 => (-22.0, 2.5, 5.0, 90.0)
+            3 => (-30.0, if i == 0 { 1.0 } else { 5.0 }, 0.5, 50.0)
+            4 => (-16.0, if i == 0 { 4.0 } else { 2.0 }, 12.0, 170.0)
+            5 => (-26.0, 2.0, 8.0, 110.0)
+            6 => (-18.0, 3.0, if i == 2 { 9.0 } else { 40.0 }, 80.0)
+            _ => (-22.0, 4.0, 7.0, 125.0)
+        }
+        let first = MULTIBAND_GLOBALS + MULTIBAND_BAND_PARAMS * i
+        v[first] = threshold
+        v[first + 1] = ratio
+        v[first + 2] = attack
+        v[first + 3] = release
+    }
+    if index == 5 {
+        v[33] = 1.0 // Lift quiet upper harmonics.
+        v[34] = 4.0
+    }
+    if index == 7 { v[4] = 45.0 }
+    .Some(MultibandPreset { name: names[index.to_u64()].clone(), values: v })
+}

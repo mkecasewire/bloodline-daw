@@ -1,0 +1,66 @@
+# Bring in a song from Ableton Live
+
+[First song and guide index](README.md) · [Files and formats](files.md) · [Mixing](mixing.md)
+
+Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session View. This replaces the song
+you have open, and you cannot undo it, so [keep a copy](storage.md) first.
+
+1. Click the project name at the top left and choose **Import from Ableton…**, or drop
+   the `.als` file on the page.
+2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
+   those that are still where the set says, also when their drive has another letter now. For the rest, the window
+   shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
+   **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
+   close or reload the page.
+3. Click **Import**. A list then says what came in, what changed and what was left out.
+
+In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
+project first, so that one folder is enough.
+
+| In Live | In Bloodline |
+| --- | --- |
+| Tracks, groups, returns | The same, with names, colours, volume, pan, mute, solo and sends |
+| Warped clips | Follow the tempo, also when you change it later |
+| Clips that are not warped | Keep their speed |
+| Looped clips | One clip for each time round |
+| Note clips | Note clips |
+| Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
+| Other instruments of Live | The Synth, with a sound that fits the name of the track |
+| Common effects, such as EQ Eight, Compressor, Reverb and Delay | The closest effect, with its settings |
+| The sidechain of Compressor | The same, listening to the same track |
+| Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
+| Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
+| Envelopes inside audio clips for gain, and for a pitch that stays the same | Part of the clip, or of the automation of the track |
+| The pan of Main | A Stereo tool after the effects of Main |
+| Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
+
+Press **G** to see the launcher. If the arrangement of the set is empty, it opens by itself. As in Live, starting a
+scene silences a track whose slot is empty. Tracks without any clip in the Session View go on with the song.
+Warped clips and clips with notes follow the tempo there too.
+
+Colours are the nearest that Bloodline has. All clips are stretched in one way, which is
+closest to **Complex** in Live. Clips in **Beats**, **Tones** or **Texture** can sound
+different. After the import, clips with dashes under their name are still being stretched.
+Those that you can hear come first, then those on muted tracks.
+
+## Plugins
+
+Start the Bloodline Companion and connect it in **Preferences**, **Plugins**, before you import. Bloodline then puts
+your VST3 plugins back on their tracks, groups, returns and Main, with the settings that Live saved.
+
+- A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
+  the list after the import says whether it did.
+- An instrument that you do not have is played by our Synth.
+- A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
+  **Plugins** and click **Look for new plugins**.
+- Plugins in racks with several chains side by side are kept, but switched off.
+
+## What stays behind
+
+- Follow actions, and the tempo and time signature of scenes. Launch modes and quantisation of single clips become
+  what you choose at the top of the launcher.
+- Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
+- Other envelopes inside clips: a pitch that moves, MIDI controllers, devices, envelopes with a loop of their own, and a
+  moving gain on a track with effects.
+- Changes of tempo during the song, and sends from one return to another.
+- Notes and clips that are switched off.

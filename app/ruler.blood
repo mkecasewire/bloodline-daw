@@ -37,11 +37,13 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         }
         let from = std.f64.floor(m.x_of(p.loop_start))
         let to = std.f64.floor(m.x_of(p.loop_end))
-        let ink = rgb(if p.loop_on { DARK } else { RULE })
+        let ink = rgb(if p.loop_on { DARK } else { LOOP_OFF })
         block(mut v, from, 0.0, to - from, 13.0, ink)
         block(mut v, from, 0.0, 4.0, 18.0, ink)
         block(mut v, to - 4.0, 0.0, 4.0, 18.0, ink)
         block(mut v, 0.0, RULER_H - 1.0, w, 1.0, rgb(RULE))
+        let names = part_names(m)
+        paint_parts(mut v, m, names)
         // The start marker points right.
         let at = std.f64.floor(m.x_of(m.marker))
         for i in 0..9 {
@@ -50,12 +52,14 @@ pub fn draw_ruler(mut v: ui.View<Msg>, m: Model) {
         }
         for i in 0..count {
             let beat = (first + i.to_f64()) * tick
-            if std.f64.rem_euclid(beat, label) != 0.0 { continue }
+            // A name takes the place of the numbers under it.
+            if std.f64.rem_euclid(beat, label) != 0.0 || names.view_of().any({ n => n.1 < m.x_of(beat) + 26.0 && n.2 > m.x_of(beat) }) { continue }
             write(mut v, ruler_label(beat, p.beats_per_bar), std.f64.floor(m.x_of(beat)) + 3.0, 15.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
         let bars = (p.loop_end - p.loop_start) / bar
         let text = "Loop ${short_number(bars, 2)} ${if bars == 1.0 { "bar" } else { "bars" }}"
         if to - from > 70.0 { write(mut v, text, from + 5.0, 0.0, to - from - 10.0, 13.0, WHITE, ui.Font.aligned(10.5, 0, .Center)) }
+        draw_parts(mut v, m, names)
     }
     v.on_input(|move e| { pointer(m, e, .Ruler) })
 }

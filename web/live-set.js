@@ -1,5 +1,7 @@
 // Unpacking an Ableton Live set and finding the audio files it names.
 
+import { toBase64 } from './plugin-tracks.js'
+
 // The limit of `ableton.read`.
 const MAX_BYTES = 128 * 1024 * 1024
 
@@ -34,7 +36,7 @@ export async function unpackSet(file) {
 const split = (path) => path.normalize('NFC').split('/').filter(Boolean)
 
 /** Other songs have a `vocals.wav` too, so a file found by its name alone must also have the size the set gives. */
-const trusted = (file, matched, size) => matched > 1 || !size || file.size === size
+const trusted = (file, matched, size) => matched > 1 || file.size === size
 
 /** Looks for each wanted `{ path, size }` in a folder handle by the end of its path, longest first. */
 export async function findInFolder(folder, wanted) {
@@ -52,6 +54,9 @@ export async function findInFolder(folder, wanted) {
   }
   return found
 }
+
+/** Asks the companion app for each file by the path the set gives. */
+export const findOnComputer = (companion, wanted) => Promise.all(wanted.map(({ path }) => companion.file(path).catch(() => undefined)))
 
 async function openPath(folder, names) {
   try {
@@ -85,4 +90,28 @@ export function findInList(files, wanted) {
     }
     return best
   })
+}
+
+/**
+ * Only the matching VST3 effect can confirm that it understands the old settings.
+ * Use a fresh instance per device. A refused chunk must never reach normal VST3 playback.
+ */
+export async function convertPluginSettings(companion, requests, rate, keep) {
+  for (const { source, original, replacement, state } of requests) {
+    let plugin
+    let converted
+    try {
+      const bytes = Uint8Array.from(atob(state), c => c.charCodeAt(0))
+      const opened = await companion.open(replacement, rate)
+      plugin = opened.plugin
+      await companion.setState(plugin, bytes, Number.parseInt(original, 16))
+      const saved = await companion.state(plugin)
+      if (saved.length && saved.length <= 3 * 1024 * 1024) converted = toBase64(saved)
+    } catch {
+      // The import report says this replacement uses its defaults. The project keeps the original.
+    } finally {
+      if (plugin !== undefined) await companion.close(plugin).catch(() => {})
+    }
+    if (converted) keep(source, converted)
+  }
 }

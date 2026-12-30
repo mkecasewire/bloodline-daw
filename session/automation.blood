@@ -1,0 +1,625 @@
+/// Automation: lanes of points that move a control through the song.
+namespace session
+
+/// Most lanes in a project.
+pub const MAX_LANES: u64 = 2048
+/// Most points in a project, in all lanes together.
+pub const MAX_POINTS: u64 = 100000
+
+/// `Lane.param` of a track's volume, or of the level of a send.
+pub const VOLUME: u32 = 0
+/// `Lane.param` of a track's pan.
+pub const PAN: u32 = 1
+
+/// A value at a beat. Values run straight from point to point.
+@derive(Copy, Eq, std.Json)
+pub struct Point {
+    pub beat: f64
+    pub value: f64
+}
+
+/// The course of one control. While there is a lane, the stored value of its control is not used.
+@derive(Eq, std.Json)
+pub struct Lane {
+    /// 0 for the track itself, or one of its devices or sends.
+    pub target: u32
+    /// `VOLUME` or `PAN` of a track, `VOLUME` of a send, the place of a device's setting in `catalog`, or a plugin's own
+    /// number for its setting.
+    pub param: u32
+    /// At least one, in order. Two on one beat are a jump: the first counts before it, the second from it on.
+    pub points: Vec<Point>
+    /// What a plugin calls the setting, for when the plugin is not there. Empty for all other lanes.
+    pub name: str = ""
+}
+
+/// Names a control and its lane, if it has one. `track` is 0 for the main track, which has a volume but no pan.
+@derive(Copy, Eq, Show)
+pub struct Control {
+    pub track: u32
+    pub target: u32
+    pub param: u32
+}
+
+/// The values a control can have; `whole` for a switch or choice.
+@derive(Copy, Eq, Show)
+pub struct ControlRange {
+    pub min: f64
+    pub max: f64
+    pub whole: bool
+}
+
+// The value in range that is nearest.
+priv fn fitted(r: ControlRange, value: f64) -> f64 {
+    std.f64.clamp(if r.whole { std.f64.round(value) } else { value }, r.min, r.max)
+}
+
+/// The value at a beat: that of the nearest point before the first and after the last one. A switch or choice is
+/// rounded when it is played.
+pub fn Lane.value_at(l: Lane, beat: f64) -> f64 { leaving(l.points, beat) }
+
+/// The lane of a control. `.None` if it has none.
+pub fn Session.lane(s: Session, id: Control) -> Option<view Lane> {
+    let lanes: view Vec<Lane> = if id.track == 0 { s.p.main_lanes } else {
+        s.p.tracks[track_index(s.p, id.track) ?? return .None].lanes
+    }
+    lanes.get_view(lane_index(lanes, id) ?? std.u64.MAX)
+}
+
+/// The range of a control. `.None` if there is no such control. Every number of a plugin's setting counts as one, from 0 to 1:
+/// only the plugin knows which it has.
+pub fn Session.control_range(s: Session, id: Control) -> Option<ControlRange> { limits_of(s.p, id) }
+
+priv fn limits_of(p: Project, id: Control) -> Option<ControlRange> {
+    let level = Option<ControlRange>.Some(ControlRange { min: 0.0, max: MAX_GAIN, whole: false })
+    if id.track == 0 {
+        if id.target == 0 { return if id.param == VOLUME { level } else { .None } }
+        return range_in(p.main_effects, id)
+    }
+    let .Some(i) = track_index(p, id.track) else { return .None }
+    let t: view Track = p.tracks[i]
+    if id.target == 0 {
+        return if id.param == PAN { .Some(ControlRange { min: -1.0, max: 1.0, whole: false }) } else if id.param == VOLUME { level } else { .None }
+    }
+    if t.sends.find_index({ x => x.id == id.target }).is_some() { return if id.param == VOLUME { level } else { .None } }
+    if t.instrument is .Some(d) && d.id == id.target { return setting_range(d.kind, id.param) }
+    range_in(t.effects, id)
+}
+
+priv fn range_in(chain: Vec<Device>, id: Control) -> Option<ControlRange> {
+    let .Some(k) = chain.find_index({ d => d.id == id.target }) else { return .None }
+    setting_range(chain[k].kind, id.param)
+}
+
+priv fn setting_range(kind: u32, index: u32) -> Option<ControlRange> {
+    if kind == PLUGIN { return .Some(ControlRange { min: 0.0, max: 1.0, whole: false }) }
+    let .Some(x) = catalog.param(kind, index) else { return .None }
+    .Some(ControlRange { min: x.min, max: x.max, whole: x.whole })
+}
+
+priv fn lane_index(lanes: Vec<Lane>, id: Control) -> Option<u64> {
+    lanes.find_index { l => l.target == id.target && l.param == id.param }
+}
+
+// Edits
+
+/// Replaces all points of a control; none removes the lane. Of more than two on one beat the first and the last stay.
+/// Values and beats are clamped. False for an unknown control, points out of order or not finite, and beyond
+/// `MAX_LANES` or `MAX_POINTS`.
+pub fn Session.set_lane_points(mut s: Session, id: Control, xs: [Point]) -> bool {
+    in_order(xs) && edit_lane(mut s, id, { _, _ => xs.to_vec() })
+}
+
+/// Adds a point, and the lane if there is none. On the beat of another it makes a jump, and a third one there replaces the
+/// second. Beat and value are clamped. False for an unknown control, a number that is not finite, and in a full project.
+pub fn Session.add_point(mut s: Session, id: Control, beat: f64, value: f64) -> bool {
+    beat.is_finite() && value.is_finite() && edit_lane(mut s, id, { xs, _ => with_point(xs, Point { beat, value }) })
+}
+
+priv fn with_point(xs: [Point], x: Point) -> Vec<Point> {
+    let k = first_after(xs, x.beat)
+    let out = xs[0..k].to_vec()
+    out.push(x)
+    for y in xs[k..] { out.push(y) }
+    out
+}
+
+/// Moves points, named by their places in the lane, by `beats` and by `value`. They stop together at the ends of the
+/// timeline, and each stops at the ends of the range. Points they pass are removed; in a drag, `restart` brings them back.
+/// False if none is known.
+pub fn Session.move_points(mut s: Session, id: Control, picks: [u64], beats: f64, value: f64) -> bool {
+    let n = if s.lane(id) is .Some(l) { l.points.len() } else { return false }
+    let .Some(picked) = marks(picks, n) else { return false }
+    beats.is_finite() && value.is_finite() && edit_lane(mut s, id, { xs, _ => moved_points(xs, picked, beats, value) })
+}
+
+// Which of `n` points are picked. `.None` if none is.
+priv fn marks(picks: [u64], n: u64) -> Option<Vec<bool>> {
+    let picked = Vec.filled(n, false)
+    let any = false
+    for i in picks { if i < n { picked[i] = true; any = true } }
+    if any { .Some(picked) } else { .None }
+}
+
+priv fn moved_points(xs: [Point], picked: [bool], beats: f64, value: f64) -> Vec<Point> {
+    let n = xs.len()
+    let first = MAX_BEATS
+    let last: f64 = 0.0
+    for i in 0..n { if picked[i] { first = std.f64.min(first, xs[i].beat); last = std.f64.max(last, xs[i].beat) } }
+    let by = std.f64.clamp(beats, -first, MAX_BEATS - last)
+    let ys = [if picked[i] { Point { beat: xs[i].beat + by, value: xs[i].value + value } } else { xs[i] } for i in 0..n]
+    // What a moved point has passed is out of order with it. Without that, the order holds.
+    let keep = Vec.filled(n, true)
+    let reach = std.f64.NEG_INFINITY
+    for i in 0..n { if picked[i] { reach = ys[i].beat } else if ys[i].beat < reach { keep[i] = false } }
+    reach = std.f64.INFINITY
+    for k in 0..n {
+        let i = n - 1 - k
+        if picked[i] { reach = ys[i].beat } else if ys[i].beat > reach { keep[i] = false }
+    }
+    [ys[i] for i in 0..n if keep[i]]
+}
+
+/// Deletes points, named by their places in the lane. The lane goes with its last point. False if none is known.
+pub fn Session.delete_points(mut s: Session, id: Control, picks: [u64]) -> bool {
+    let n = if s.lane(id) is .Some(l) { l.points.len() } else { return false }
+    let .Some(picked) = marks(picks, n) else { return false }
+    edit_lane(mut s, id, { xs, _ => [xs[i] for i in 0..n if !picked[i]] })
+}
+
+/// Draws a curve by hand over what is there between its first and last point; the rest of the lane keeps its course.
+/// Points that change the curve by no more than `share` of the control's range are left out. False for an unknown control,
+/// points out of order or not finite, a negative share, and in a full project.
+pub fn Session.draw_points(mut s: Session, id: Control, xs: [Point], share: f64) -> bool {
+    if xs.is_empty() || !in_order(xs) || !(share >= 0.0) { return false }
+    let from = xs[0].beat
+    let to = xs[xs.len() - 1].beat
+    edit_lane(mut s, id) { old, r =>
+        if from == to { with_point(old, xs[xs.len() - 1]) } else {
+            let clean = [Point { beat: x.beat, value: fitted(r, x.value) } for x in xs]
+            splice(old, from, to, thin_points(clean, share * (r.max - r.min)))
+        }
+    }
+}
+
+/// Removes the points between two beats, both included, and runs straight across. The rest of the lane keeps its course; the
+/// lane goes if it has no other points. False without a lane and for a range that is empty or not on the timeline.
+pub fn Session.clear_lane_range(mut s: Session, id: Control, from: f64, to: f64) -> bool {
+    if s.lane(id).is_none() || !is_range(from, to) { return false }
+    edit_lane(mut s, id, { xs, _ => without_range(xs, from, to) })
+}
+
+/// Moves the curve between two beats by `beats`, or copies it, over what is there. It stops at the ends of the timeline.
+/// Where it was, the lane runs straight across. False without a lane and for a range that is empty or not on the timeline.
+pub fn Session.move_lane_range(mut s: Session, id: Control, from: f64, to: f64, beats: f64, copy: bool) -> bool {
+    if s.lane(id).is_none() || !is_range(from, to) || !beats.is_finite() { return false }
+    let by = std.f64.clamp(beats, -from, MAX_BEATS - to)
+    if by == 0.0 { return true }
+    edit_lane(mut s, id) { xs, _ =>
+        let rest = if copy { xs.to_vec() } else { without_range(xs, from, to) }
+        splice(rest, from + by, to + by, later(piece(xs, from, to), by))
+    }
+}
+
+/// The points of a curve without those that change it by no more than `most` anywhere. The ends and jumps stay.
+pub fn thin_points(xs: [Point], most: f64) -> Vec<Point> {
+    if most >= 0.0 { thin_by(xs, { _ => most }) } else { xs.to_vec() }
+}
+
+// The same, with how much each point may be off.
+priv fn thin_by(xs: [Point], slack: (Point) -> f64) -> Vec<Point> {
+    if xs.is_empty() { return [] }
+    let out: Vec<Point> = [xs[0]]
+    // The last point kept, and the slopes from it that pass all points since closely enough.
+    let kept: u64 = 0
+    let lo = std.f64.NEG_INFINITY
+    let hi = std.f64.INFINITY
+    for i in 1..xs.len() {
+        let slope = (xs[i].value - xs[kept].value) / (xs[i].beat - xs[kept].beat)
+        // Never true at a jump, where the slope is not finite.
+        if !(slope.is_finite() && slope >= lo && slope <= hi) {
+            if kept != i - 1 {
+                kept = i - 1
+                out.push(xs[kept])
+            }
+            lo = std.f64.NEG_INFINITY
+            hi = std.f64.INFINITY
+            if xs[i].beat <= xs[kept].beat {
+                kept = i
+                out.push(xs[i])
+                continue
+            }
+        }
+        let run = xs[i].beat - xs[kept].beat
+        let most = slack(xs[i])
+        lo = std.f64.max(lo, (xs[i].value - most - xs[kept].value) / run)
+        hi = std.f64.min(hi, (xs[i].value + most - xs[kept].value) / run)
+    }
+    if kept != xs.len() - 1 { out.push(xs[xs.len() - 1]) }
+    out
+}
+
+// Moves made while the song plays
+
+/// The value that counts for a control without a lane. `.None` for an unknown one, and for a plugin's, which only it knows.
+pub fn Session.control_value(s: Session, id: Control) -> Option<f64> { stored_value(s.p, id) }
+
+priv fn setting_of(d: Device, index: u32) -> Option<f64> {
+    if index.to_u64() < d.params.len() { .Some(d.params[index.to_u64()]) } else { .None }
+}
+
+priv fn stored_value(p: Project, id: Control) -> Option<f64> {
+    if limits_of(p, id).is_none() { return .None }
+    if id.track == 0 && id.target == 0 { return .Some(p.master_gain) }
+    for d in p.main_effects { if d.id == id.target { return setting_of(d, id.param) } }
+    let t: view Track = p.tracks[track_index(p, id.track) ?? return .None]
+    for d in track_devices(t) { if d.id == id.target { return setting_of(d, id.param) } }
+    if id.target == 0 { return .Some(if id.param == PAN { t.pan } else { t.gain }) }
+    .Some(t.sends[t.sends.find_index({ x => x.id == id.target }) ?? return .None].gain)
+}
+
+/// Holds a control at a value in the plan, whatever its lane says, until `let_go`. It changes neither the project nor its
+/// history. Returns the value, clamped; `.None` for an unknown control, one of a plugin and a value that is not finite.
+pub fn Session.hold(mut s: Session, id: Control, value: f64) -> Option<f64> {
+    if !value.is_finite() { return .None }
+    let .Some(r) = limits_of(s.p, id) else { return .None }
+    if stored_value(s.p, id).is_none() { return .None }
+    let v = fitted(r, value)
+    if s.held.find_index({ h => h.0 == id }) is .Some(i) {
+        if s.held[i].1 == v { return .Some(v) }
+        s.held[i] = (id, v)
+    } else {
+        s.held.push((id, v))
+        // The engine hears the hand only without the lane.
+        if s.lane(id).is_some() { new_material(mut s) }
+    }
+    s.rev += 1
+    .Some(v)
+}
+
+/// Ends `hold`: the lane has the say again.
+pub fn Session.let_go(mut s: Session, id: Control) {
+    if !s.held.view_of().any({ h => h.0 == id }) { return }
+    s.held.retain { h => h.0 != id }
+    if s.lane(id).is_some() { new_material(mut s) }
+    s.rev += 1
+}
+
+// The project as it sounds while controls are held.
+priv fn with_held(p: Project, held: [(Control, f64)]) -> Project {
+    let out = p.clone()
+    for (id, value) in held {
+        if limits_of(out, id).is_none() { continue }
+        if id.track == 0 {
+            put_lane(mut out.main_lanes, id, [])
+            if id.target == 0 { out.master_gain = value }
+            for d in mut out.main_effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+        } else if track_index(out, id.track) is .Some(i) {
+            put_lane(mut out.tracks[i].lanes, id, [])
+            put_control(mut out.tracks[i], id, value)
+        }
+    }
+    out
+}
+
+priv fn put_control(mut t: Track, id: Control, value: f64) {
+    if id.target == 0 { if id.param == PAN { t.pan = value } else { t.gain = value }; return }
+    for x in mut t.sends { if x.id == id.target { x.gain = value } }
+    for d in mut t.effects { if d.id == id.target { d.params[id.param.to_u64()] = value } }
+    if t.instrument is .Some(d) && d.id == id.target {
+        let played = d.clone()
+        played.params[id.param.to_u64()] = value
+        t.instrument = .Some(played)
+    }
+}
+
+/// Points of a hand's moves without those that nobody would hear missing. `coarse` above 1 leaves out more. Jumps stay.
+pub fn Session.thin_moves(s: Session, id: Control, xs: [Point], coarse: f64) -> Vec<Point> {
+    let .Some(r) = limits_of(s.p, id) else { return xs.to_vec() }
+    let level = r.max == MAX_GAIN && id.param == VOLUME && s.device(id.target).is_none()
+    let octaves = if s.device(id.target) is .Some(d) && catalog.param(d.kind, id.param) is .Some(p) {
+        p.unit == "Hz" || p.unit == "ms" || p.unit == "s"
+    } else { false }
+    // A fixed part, and a share of the value where the ear counts in ratios: 0.3 dB for a level, about a pixel of a slider.
+    let (least, share): (f64, f64) = if r.whole { (0.0, 0.0) } else if level { (0.0005, 0.03) }
+        else if octaves { ((r.max - r.min) / 20000.0, 0.01) } else { ((r.max - r.min) * 0.003, 0.0) }
+    thin_by(xs, { x => coarse * std.f64.max(least, share * std.f64.abs(x.value)) })
+}
+
+/// Writes runs of moves over the lane of a control, the later over the earlier. After a run the value goes back to the lane
+/// within `back` beats; with `keep` it stays where it is if no point follows. Without a lane the control had its stored
+/// value all along. Writes with the same `pass`, not 0, are one undo step unless another edit came between them. False
+/// for an unknown control, no runs, points out of order or not finite, and in a full project.
+pub fn Session.write_moves(mut s: Session, id: Control, runs: [Vec<Point>], back: f64, keep: bool, pass: u64) -> bool {
+    if runs.is_empty() || !runs.all({ xs => !xs.is_empty() && in_order(xs) }) || !(back >= 0.0) { return false }
+    let base = s.control_value(id) ?? return false
+    let joins = pass != 0 && s.wrote == pass
+    s.wrote = pass
+    let done = edit_lane(mut s, id) { old, r =>
+        let xs = if old.is_empty() { [Point { beat: 0.0, value: base }] } else { old.to_vec() }
+        for run in runs {
+            let to = run[run.len() - 1].beat
+            if keep && first_after(xs, to) == xs.len() {
+                xs = joined([head(xs, run[0].beat), run.clone()])
+            } else {
+                xs = splice(xs, run[0].beat, std.f64.min(MAX_BEATS, to + if r.whole { 0.0 } else { back }), run.clone())
+            }
+        }
+        xs
+    }
+    // Recording a step has cleared the mark, and the step before it already leads back to where the pass began.
+    let recorded = s.wrote == 0
+    s.wrote = if joins || recorded { pass } else { 0 }
+    if joins && recorded { let _ = s.undos.pop() catch { NotFound { .. } => return done } }
+    done
+}
+
+/// Says what a plugin calls one of its settings, for the lane that it has or gets next.
+pub fn Session.name_setting(mut s: Session, id: Control, name: str) {
+    s.named.retain { x => x.0 != id }
+    s.named.push((id, clean_name(name) ?? ""))
+}
+
+// Gives a control the points that `f` makes of those it has. False for an unknown control.
+priv fn edit_lane(mut s: Session, id: Control, f: ([Point], ControlRange) -> Vec<Point>) -> bool {
+    let .Some(r) = limits_of(s.p, id) else { return false }
+    let old = if s.lane(id) is .Some(l) { l.points.clone() } else { [] }
+    let xs = tidy_points(r, f(old, r))
+    let before = s.p.clone()
+    if id.track == 0 {
+        put_lane(mut s.p.main_lanes, id, move xs)
+        name_lane(mut s.p.main_lanes, id, s.named)
+    } else if track_index(s.p, id.track) is .Some(i) {
+        put_lane(mut s.p.tracks[i].lanes, id, move xs)
+        name_lane(mut s.p.tracks[i].lanes, id, s.named)
+    }
+    finish(mut s, move before)
+}
+
+priv fn put_lane(mut lanes: Vec<Lane>, id: Control, move points: Vec<Point>) {
+    if points.is_empty() {
+        lanes.retain { l => l.target != id.target || l.param != id.param }
+    } else if lane_index(lanes, id) is .Some(k) {
+        lanes[k].points = points
+    } else {
+        lanes.push(Lane { target: id.target, param: id.param, points })
+    }
+}
+
+priv fn name_lane(mut lanes: Vec<Lane>, id: Control, named: [(Control, str)]) {
+    let .Some(k) = lane_index(lanes, id) else { return }
+    for (of, name) in named { if of == id { lanes[k].name = name.clone() } }
+}
+
+// Finite, in order, and not more than a project may hold.
+priv fn in_order(xs: [Point]) -> bool {
+    if xs.len() > MAX_POINTS { return false }
+    for i in 0..xs.len() {
+        if !xs[i].beat.is_finite() || !xs[i].value.is_finite() || (i > 0 && xs[i].beat < xs[i - 1].beat) { return false }
+    }
+    true
+}
+
+// Clamped, with at most two points on a beat. Points closer than `TOUCH` share one, so they stay apart in seconds.
+priv fn tidy_points(r: ControlRange, xs: [Point]) -> Vec<Point> {
+    let out = Vec.with_capacity<Point>(xs.len())
+    for x in xs {
+        let p = Point { beat: std.f64.clamp(x.beat, 0.0, MAX_BEATS), value: fitted(r, x.value) }
+        let n = out.len()
+        if n > 0 && p.beat < out[n - 1].beat + TOUCH {
+            p.beat = out[n - 1].beat
+            if n > 1 && out[n - 2].beat == p.beat {
+                out[n - 1] = p
+                continue
+            }
+        }
+        out.push(p)
+    }
+    out
+}
+
+// Pieces of a curve
+
+// The first point later than a beat.
+priv fn first_after(xs: [Point], beat: f64) -> u64 {
+    let lo: u64 = 0
+    let hi = xs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if xs[mid].beat <= beat { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// The value from a beat on. There must be a point.
+priv fn leaving(xs: [Point], beat: f64) -> f64 { between(xs, first_after(xs, beat), beat) }
+
+// The value just before a beat. It differs from `leaving` at a jump.
+priv fn arriving(xs: [Point], beat: f64) -> f64 {
+    let k = first_after(xs, beat)
+    while k > 0 && xs[k - 1].beat == beat { k -= 1 }
+    between(xs, k, beat)
+}
+
+// The value at a beat on the line that ends at point `k`.
+priv fn between(xs: [Point], k: u64, beat: f64) -> f64 {
+    if k == 0 { return xs[0].value }
+    let a = xs[k - 1]
+    if k == xs.len() { return a.value }
+    let b = xs[k]
+    let v = a.value + (b.value - a.value) * ((beat - a.beat) / (b.beat - a.beat))
+    std.f64.clamp(v, std.f64.min(a.value, b.value), std.f64.max(a.value, b.value))
+}
+
+// The curve up to a beat, ending with a point there. Nothing lies before beat 0.
+priv fn head(xs: [Point], beat: f64) -> Vec<Point> {
+    if xs.is_empty() || beat <= 0.0 { return [] }
+    let out = [x for x in xs if x.beat < beat]
+    out.push(Point { beat, value: arriving(xs, beat) })
+    out
+}
+
+// The curve from a beat on, beginning with a point there.
+priv fn tail(xs: [Point], beat: f64) -> Vec<Point> {
+    if xs.is_empty() { return [] }
+    let out = [Point { beat, value: leaving(xs, beat) }]
+    for x in xs[first_after(xs, beat)..] { out.push(x) }
+    out
+}
+
+priv fn piece(xs: [Point], from: f64, to: f64) -> Vec<Point> { tail(head(xs, to), from) }
+
+priv fn later(xs: [Point], by: f64) -> Vec<Point> { [Point { beat: x.beat + by, value: x.value } for x in xs] }
+
+// Puts parts of a curve one after the other. A part that begins as the one before it ends adds no point for that.
+priv fn joined(parts: [Vec<Point>]) -> Vec<Point> {
+    let out: Vec<Point> = []
+    for part in parts {
+        for x in part { if out.is_empty() || out[out.len() - 1] != x { out.push(x) } }
+    }
+    out
+}
+
+// The curve with other points between two beats.
+priv fn splice(xs: [Point], from: f64, to: f64, move inner: Vec<Point>) -> Vec<Point> {
+    joined([head(xs, from), inner, tail(xs, to)])
+}
+
+priv fn without_range(xs: [Point], from: f64, to: f64) -> Vec<Point> {
+    if !xs.any({ x => within(x.beat, from, to) }) { return xs.to_vec() }
+    if xs.all({ x => within(x.beat, from, to) }) { return [] }
+    splice(xs, from, to, [])
+}
+
+// Follows an edit of time across all tracks. The curve moves with the bars it belongs to, and holds its value through
+// inserted silence.
+priv fn ripple_points(edit: Ripple, xs: [Point], from: f64, to: f64) -> Vec<Point> {
+    let first = xs[0].beat
+    let last = xs[xs.len() - 1].beat
+    let by = to - from
+    match edit {
+        .Insert => {
+            if last < from { return xs.to_vec() }
+            if first >= from { return later(xs, by) }
+            joined([head(xs, from), [Point { beat: to, value: arriving(xs, from) }], later(tail(xs, from), by)])
+        }
+        .Remove => {
+            if last <= from { return xs.to_vec() }
+            if first >= to { return later(xs, -by) }
+            // On the cut itself, not a rounding error before it.
+            joined([head(xs, from), [Point { beat: std.f64.max(from, x.beat - by), value: x.value } for x in tail(xs, to)]])
+        }
+        .Repeat => {
+            if last <= from { return xs.to_vec() }
+            if first >= to { return later(xs, by) }
+            joined([head(xs, to), later(piece(xs, from, to), by), later(tail(xs, to), by)])
+        }
+    }
+}
+
+// Every lane with the control it belongs to, for `f` to change. The main track comes last.
+priv fn each_lane(mut p: Project, f: (Control, mut Lane) -> ()) {
+    for t in mut p.tracks {
+        for l in mut t.lanes { f(Control { track: t.id, target: l.target, param: l.param }, mut l) }
+    }
+    for l in mut p.main_lanes { f(Control { track: 0, target: l.target, param: l.param }, mut l) }
+}
+
+// Moves all automation along with `ripple`. False if a point would leave the timeline.
+priv fn ripple_lanes(mut p: Project, old: Project, edit: Ripple, from: f64, to: f64) -> bool {
+    let fits = true
+    each_lane(mut p) { id, mut l =>
+        if limits_of(old, id) is .Some(r) {
+            let xs = ripple_points(edit, l.points, from, to)
+            if xs[xs.len() - 1].beat > MAX_BEATS { fits = false }
+            l.points = tidy_points(r, xs)
+        }
+    }
+    fits
+}
+
+// Copies the lanes of an effect to the track of its copy, 0 for the main track.
+priv fn copy_lanes(mut p: Project, id: u32, new: u32, track: u32) {
+    let made: Vec<Lane> = []
+    for t in p.tracks { for l in t.lanes { if l.target == id { made.push(Lane { target: new, ..l.clone() }) } } }
+    for l in p.main_lanes { if l.target == id { made.push(Lane { target: new, ..l.clone() }) } }
+    if track == 0 { p.main_lanes.append_move(move made) } else if track_index(p, track) is .Some(i) {
+        p.tracks[i].lanes.append_move(move made)
+    }
+}
+
+// Forgets the lanes of devices and sends that are gone.
+priv fn prune_lanes(mut p: Project) {
+    for t in mut p.tracks {
+        if t.lanes.is_empty() { continue }
+        let ids = [d.id for d in track_devices(t)]
+        for x in t.sends.view_of() { ids.push(x.id) }
+        t.lanes.retain { l => l.target == 0 || has(ids, l.target) }
+    }
+    if p.main_lanes.is_empty() { return }
+    let ids = [d.id for d in p.main_effects]
+    p.main_lanes.retain { l => l.target == 0 || has(ids, l.target) }
+}
+
+priv fn lane_count(p: Project) -> u64 {
+    let n = p.main_lanes.len()
+    for t in p.tracks { n += t.lanes.len() }
+    n
+}
+
+// Those on the lines over clips count too.
+priv fn point_count(p: Project) -> u64 {
+    let n: u64 = 0
+    for l in p.main_lanes { n += l.points.len() }
+    for t in p.tracks { for l in t.lanes { n += l.points.len() } }
+    n + line_points(p)
+}
+
+// Loading and the plan
+
+priv fn check_automation(p: Project) fails { LoadError } {
+    check(lane_count(p) <= MAX_LANES && point_count(p) <= MAX_POINTS, "too much automation")?
+    for t in p.tracks { check_lanes(p, t.id, t.lanes)? }
+    check_lanes(p, 0, p.main_lanes)?
+}
+
+priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError } {
+    let places = [l.target.to_u64() * 4294967296 + l.param.to_u64() for l in lanes]
+    places.sort()
+    for i in 1..places.len() { check(places[i] != places[i - 1], "two lanes automate one control")? }
+    for l in lanes {
+        let .Some(r) = limits_of(p, Control { track, target: l.target, param: l.param }) else {
+            fail LoadError { reason: "automation of a missing control" }
+        }
+        check(!l.points.is_empty() && in_order(l.points) && l.name.len() <= MAX_NAME, "invalid automation")?
+        for i in 0..l.points.len() {
+            let x = l.points[i]
+            check(within(x.beat, 0.0, MAX_BEATS) && fitted(r, x.value) == x.value, "invalid automation")?
+            check(i < 2 || x.beat - l.points[i - 2].beat >= TOUCH, "three points of automation on a beat")?
+        }
+    }
+}
+
+// The rows of the plan's lane table, each with its points. `devices` are the rows of the device table; a device that is
+// not there has no automation.
+priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
+    let rows: Vec<([f64; 3], [Point])> = []
+    let sends: u64 = 0
+    for i in 0..p.tracks.len() + 1 {
+        let main = i == p.tracks.len()
+        let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
+        for l in lanes {
+            let send = if main { Option<u64>.None } else { p.tracks[i].sends.find_index({ x => x.id == l.target }) }
+            let device = devices.find_index({ d => d.id == l.target })
+            let (what, index): (f64, u64) = if l.target == 0 {
+                (0.0, i)
+            } else if device is .Some(k) {
+                (1.0, k)
+            } else if send is .Some(k) {
+                (2.0, sends + k)
+            } else { continue }
+            rows.push(([what, index.to_f64(), l.param.to_f64()], l.points.view_of()))
+        }
+        if !main { sends += p.tracks[i].sends.len() }
+    }
+    rows
+}

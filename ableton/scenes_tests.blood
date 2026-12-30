@@ -1,0 +1,70 @@
+/// Tests for reading the Session View. The XML is written by hand: scenes and slots after a Live 11 set, clips in slots
+/// after its clips in the arrangement.
+namespace ableton
+
+priv fn slot(stop: str, held: str) -> str { "<ClipSlot Id=\"0\"><ClipSlot><Value>$held</Value></ClipSlot>${v("HasStop", stop)}</ClipSlot>" }
+
+priv fn scene(name: str, on: str) -> str {
+    "<Scene Id=\"0\"><FollowAction>${v("FollowActionEnabled", on)}</FollowAction>${v("Name", name)}${v("Tempo", "90")}${v("IsTempoEnabled", on)}</Scene>"
+}
+
+// A set at 120 bpm with one track of audio.
+priv fn session_set(slots: str, scenes: str) -> str {
+    live(audio_track("", "").replace("<MainSequencer>", "<MainSequencer><ClipSlotList>$slots</ClipSlotList>"), "", "<Scenes>$scenes</Scenes>")
+}
+
+priv fn loops(content: (str, str, str), looped: str, beats: str, seconds: str, frames: str, more: str) -> str {
+    clip(("0", "4"), content, looped, "true", "${markers([("0", "0"), (seconds.clone(), beats.clone())])}${sample("a.wav", frames)}$more")
+}
+
+priv fn heard(s: Set, k: u64) -> (Clip, bool, Source) {
+    if s.tracks[0].slots[k].held is .Audio { clip, once, .. } { return (clip.clone(), once, s.sources[clip.source].clone()) }
+    assert false
+    (Clip { source: 0, name: "", start: 0.0, offset: 0.0, dur: 0.0, gain: 0.0, fade_in: 0.0, fade_out: 0.0 }, false, Source { file: 0, map: [], semitones: 0.0 })
+}
+
+test "scenes and the clips in their slots" {
+    let own = "${v("LaunchMode", "1")}<FollowAction>${v("FollowActionEnabled", "true")}</FollowAction>"
+    // At the tempo of the set; at 100 bpm; a recording of 1.9 seconds in a loop of 2; one that ends by itself.
+    let slots: Vec<str> = [
+        slot("true", loops(("1", "3", "0"), "true", "4", "2", "88200", own)), slot("true", "")
+        slot("false", loops(("0", "4", "1"), "true", "4", "2.4", "105840", "").replace("a.wav", "b.wav")), slot("false", "")
+        slot("true", loops(("0", "4", "0"), "true", "4", "2", "83790", "").replace("a.wav", "c.wav")), slot("true", loops(("0", "4", "0"), "false", "4", "2", "83790", "").replace("a.wav", "c.wav"))
+        slot("true", loops(("0", "4", "0"), "true", "4", "2", "88200", v("Disabled", "true")))
+    ]
+    let s = read(std.bytes.of_str(session_set(std.text.join(slots, ""), "${scene("Verse &amp; hook", "true")}${scene("", "false")}")))?
+    assert s.scenes == ["Verse & hook", ""] && s.tracks[0].slots.len() == 7 && s.files.len() == 3
+    assert [x.stops for x in s.tracks[0].slots] == [true, true, false, false, true, true, true]
+    let (a, once, plain) = heard(s, 0)
+    assert a.offset == 0.5 && a.dur == 1.0 && a.gain == 0.5 && a.name == "Kick & <snare>" && a.tempo == 120.0 && !once && plain.map.is_empty()
+    assert s.tracks[0].slots[1].held is .Nothing && s.tracks[0].slots[6].held is .Nothing
+    // It plays the recording itself and follows the song.
+    let (b, _, moved) = heard(s, 2)
+    assert (b.dur - 2.4).abs() < 0.000001 && b.tempo == 100.0 && moved.map.is_empty()
+    // Silence fills a loop up, so that it stays in time.
+    let (c, _, filled) = heard(s, 4)
+    assert c.dur == 2.0 && filled.map.len() == 4 && (filled.map[2] - 2.0).abs() < 0.000001 && (filled.map[3] - 2.0).abs() < 0.000001
+    let (d, end, _) = heard(s, 5)
+    assert end && (d.dur - 1.9).abs() < 0.000001
+    for text in ["1 clip with a launch mode", "1 clip of the Session View that Live starts"] {
+        assert s.changed.view_of().any({ x => x.contains(text) })
+    }
+    for text in ["tempo or time signature of 1 scene", "2 clips or scenes", "1 audio clip that is switched off"] { assert says(s, text) }
+}
+
+test "damaged slots never stop the program" {
+    let good = session_set(slot("true", loops(("1", "3", "2"), "true", "4", "2", "83790", "")), scene("A", "true"))
+    let checked: u64 = 0
+    for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "x", "999999"] {
+        for old in ["\"120\"", "\"1\"", "\"2\"", "\"3\"", "\"4\"", "\"0\"", "\"83790\"", "\"44100\"", "\"0.5\""] {
+            let s = read(std.bytes.of_str(good.replace(old, "\"$value\""))) catch { Refused { .. } => continue }
+            for t in s.tracks { for x in t.slots {
+                if x.held is .Audio { clip, .. } {
+                    checked += 1
+                    assert clip.offset >= 0.0 && clip.dur > 0.0 && clip.dur.is_finite() && clip.source < s.sources.len()
+                }
+            } }
+        }
+    }
+    assert checked > 0
+}

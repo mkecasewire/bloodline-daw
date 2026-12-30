@@ -103,3 +103,18 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 - `session` is the only owner of project state. Loading a file is untrusted input.
 - MIT licence: copy no code from GPL or AGPL projects, and no artwork, colours or icons from other products.
 - Plain English in comments, commits and messages to the user.
+
+## Browser checks
+
+After building, run `node tools/page_check.mjs` with Chrome or Chromium installed.
+Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
+selects a different build. Add `--compare ../other/dist` to take both sets of
+pictures on this machine. Inspect `out/page-check/` for failures and marked
+differences. Visual changes alone do not fail CI. Review each accessibility
+change against `tools/page_check/known.json`, removing fixed faults and giving
+a reason for any accepted exception. Run `node --test tools/page_check.test.mjs`
+for the PNG and accessibility rules without launching Chrome.
+
+`node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
+opens and exports it. After a failure, look at `out/song-check/`. If a control was moved
+or renamed on purpose, change the step that uses it.

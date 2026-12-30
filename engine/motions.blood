@@ -1,0 +1,126 @@
+/// Motions: controls that move by themselves, in time with the song.
+namespace engine
+
+// Each is followed by its steps.
+priv const MOTION_WORDS: u64 = 8
+priv const MAX_MOTIONS: u64 = 1024
+/// How long before a jump the volume, pan or level of a send starts towards the new value, in seconds. Devices glide by themselves.
+priv const SLOPE_S: f64 = 0.01
+
+/// One control that swings around its own value, or around that of its lane.
+@derive(Eq)
+priv struct Motion {
+    /// As in a lane: a track (0), a device (1) or a send (2), in the engine's order.
+    what: u64
+    index: u64
+    param: u64
+    slider: catalog.Slider
+    /// The stored value.
+    base: f64
+    shape: u32
+    beats: f64
+    depth: f64
+    seed: u32
+    /// Its run in `Plan.steps`.
+    first: u64
+    count: u64
+}
+
+// Whether these are whole rows, each with as many steps as it says.
+priv fn fills_motions(words: [f64]) -> bool {
+    let at: u64 = 0
+    while at < words.len() {
+        if words.len() - at < MOTION_WORDS { return false }
+        let .Some(count) = whole(words[at + MOTION_WORDS - 1], catalog.MAX_STEPS) else { return false }
+        at += MOTION_WORDS + count
+    }
+    at == words.len()
+}
+
+// Reads the table of motions, which `fills_motions`, into the plan, or says what is wrong with it.
+priv fn read_motions(mut p: Plan, words: [f64]) -> u32 {
+    let taken = std.Set.new<u64>()
+    let at: u64 = 0
+    while at < words.len() {
+        let row = words[at..at + MOTION_WORDS]
+        at += MOTION_WORDS
+        let .Some(what) = whole(row[0], 2) else { return PLAN_AUTOMATION }
+        let .Some(index) = whole(row[1], if what == 0 { p.tracks.len() } else { MAX_SENDS }) else { return PLAN_AUTOMATION }
+        let .Some(param) = whole(row[2], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(shape) = whole(row[3], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(seed) = whole(row[6], 4_294_967_295) else { return PLAN_AUTOMATION }
+        let .Some(count) = whole(row[7], catalog.MAX_STEPS) else { return PLAN_LENGTH }
+        let steps = words[at..at + count]
+        at += count
+        if !catalog.is_motion(shape.to_u32(), row[4], row[5], steps) { return PLAN_AUTOMATION }
+        if p.motions.len() == MAX_MOTIONS || !taken.insert((what * 1024 + index) * 4_294_967_296 + param) { return PLAN_AUTOMATION }
+        let slider = catalog.LEVEL_SLIDER
+        let base = 0.0f64
+        if what == 1 {
+            if index >= p.devices.len() || param >= p.devices[index].count { return PLAN_AUTOMATION }
+            let .Some(x) = catalog.param(p.devices[index].kind, param.to_u32()) else { return PLAN_AUTOMATION }
+            slider = x.slider()
+            base = p.params[p.devices[index].first + param]
+        } else if what == 2 {
+            let .Some(place) = p.sends.find_index({ s => s.row == index }) else { return PLAN_AUTOMATION }
+            if param != 0 { return PLAN_AUTOMATION }
+            index = place
+            base = p.sends[place].gain.to_f64()
+        } else if index == p.tracks.len() {
+            if param != 0 { return PLAN_AUTOMATION }
+            base = p.gain.to_f64()
+        } else if param == 1 {
+            slider = catalog.PAN_SLIDER
+        } else if param != 0 { return PLAN_AUTOMATION }
+        let first = p.steps.len()
+        for x in steps { p.steps.push(x) }
+        p.motions.push(Motion {
+            what, index, param, slider, base, shape: shape.to_u32(), beats: row[4], depth: row[5], seed: seed.to_u32(), first, count
+        })
+    }
+    PLAN_OK
+}
+
+/// Brings every control that a lane or a motion moves to its value at `at`. `clock` runs on while the song is stopped.
+priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
+    for k in 0..p.motions.len() {
+        let i = p.motions[k].index
+        let base = p.motions[k].base
+        match p.motions[k].what {
+            1 => p.params[p.devices[i].first + p.motions[k].param] = base
+            2 => p.sends[i].gain = base.to_f32()
+            _ => if i == p.tracks.len() { p.gain = base.to_f32() } else {
+                p.tracks[i].gain_now = p.tracks[i].gain
+                p.tracks[i].pan_now = p.tracks[i].pan
+            }
+        }
+    }
+    read_lanes(mut p, at.to_f64() / rate)
+    let beat = clock.to_f64() / rate * p.bpm / 60.0
+    let glide = SLOPE_S * p.bpm / 60.0
+    for k in 0..p.motions.len() {
+        let m = p.motions[k].clone()
+        let i = m.index
+        let steps = p.steps[m.first..m.first + m.count]
+        let by = m.depth * catalog.swing(m.shape, m.beats, m.seed, steps, beat, if m.what == 1 { 0.0 } else { glide })
+        if m.what == 1 {
+            let place = p.devices[i].first + m.param
+            p.params[place] = m.slider.moved(p.params[place], by)
+        } else if m.what == 2 {
+            p.sends[i].gain = m.slider.moved(p.sends[i].gain.to_f64(), by).to_f32()
+        } else if i == p.tracks.len() {
+            p.gain = m.slider.moved(p.gain.to_f64(), by).to_f32()
+        } else {
+            let t = p.tracks[i]
+            if m.param == 0 { t.gain_now = m.slider.moved(t.gain_now.to_f64(), by).to_f32() }
+            else { t.pan_now = m.slider.moved(t.pan_now.to_f64(), by).to_f32() }
+            let (left, right) = stereo_levels(t.gain_now, t.pan_now, t.audible)
+            t.left = left
+            t.right = right
+            p.tracks[i] = t
+        }
+    }
+}
+
+/// Where motions are: the playhead, and what has rung out since a stop.
+fn Engine.clock(e: Engine) -> u64 { e.pos + if e.tailing { e.tail } else { 0 } }
