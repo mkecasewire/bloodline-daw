@@ -45,25 +45,99 @@ pub fn Track.ramp(mut t: Track, from: i64, start: f32, stop: f32) {
 }
 
 /// Two halves of a signal that overlap: `weight` is the sum of the windows added so far.
+/// Uses a power-of-two ring buffer so `take` never shifts remaining frames.
 priv struct Overlap {
     sum: Track
     weight: Vec<f32>
+    head: u64
+    len: u64
 }
 
-pub fn Overlap.new(base: i64) -> Overlap { Overlap { sum: Track.new(base), weight: [] } }
+pub fn Overlap.new(base: i64) -> Overlap { Overlap { sum: Track.new(base), weight: [], head: 0, len: 0 } }
+
+/// Ensures the ring buffer can hold `need` frames from `head`.
+priv fn Overlap.ensure(mut o: Overlap, need: u64) {
+    let old_cap = o.weight.len()
+    if need <= old_cap { return }
+    let cap: u64 = 16
+    while cap < need { cap *= 2 }
+    let new_l = Vec.filled(cap, 0.0f32)
+    let new_r = Vec.filled(cap, 0.0f32)
+    let new_w = Vec.filled(cap, 0.0f32)
+    if old_cap > 0 {
+        let mask = old_cap - 1
+        for i in 0..o.len {
+            let k = (o.head + i) & mask
+            new_l[i] = o.sum.left[k]
+            new_r[i] = o.sum.right[k]
+            new_w[i] = o.weight[k]
+        }
+    }
+    o.sum.left = move new_l
+    o.sum.right = move new_r
+    o.weight = move new_w
+    o.head = 0
+}
 
 /// Adds a windowed frame that starts at `from`. `window` is the product of the analysis and synthesis windows and
 /// `left` and `right` already carry the first of them.
 pub fn Overlap.add(mut o: Overlap, from: i64, left: [f32], right: [f32], window: [f32], weights: [f32]) {
     let skip = if from < o.sum.base { std.num.min((o.sum.base - from).to_u64(), window.len()) } else { 0 }
+    let count = window.len() - skip
+    if count == 0 { return }
     let start = Track.at(o.sum, from + skip.to_i64())
-    while o.weight.len() < start + window.len() - skip {
-        Track.push(mut o.sum, 0.0, 0.0)
-        o.weight.push(0.0)
+    let need = start + count
+    o.ensure(need)
+    if need > o.len { o.len = need }
+    let cap = o.weight.len()
+    let pos = (o.head + start) & (cap - 1)
+    let first = std.num.min(count, cap - pos)
+    add_product(mut o.sum.left[pos..], left[skip..skip + first], window[skip..skip + first])
+    add_product(mut o.sum.right[pos..], right[skip..skip + first], window[skip..skip + first])
+    add_slice(mut o.weight[pos..], weights[skip..skip + first])
+    if first < count {
+        let s2 = skip + first
+        add_product(mut o.sum.left[0..], left[s2..], window[s2..])
+        add_product(mut o.sum.right[0..], right[s2..], window[s2..])
+        add_slice(mut o.weight[0..], weights[s2..])
     }
-    add_product(mut o.sum.left[start..], left[skip..], window[skip..])
-    add_product(mut o.sum.right[start..], right[skip..], window[skip..])
-    for i in skip..window.len() { o.weight[start + i - skip] += weights[i] }
+}
+
+/// Like `Overlap.add`, but subtracts `right * window` from the right channel (for `Fft.synthesise_neg`).
+pub fn Overlap.add_neg(mut o: Overlap, from: i64, left: [f32], right: [f32], window: [f32], weights: [f32]) {
+    let skip = if from < o.sum.base { std.num.min((o.sum.base - from).to_u64(), window.len()) } else { 0 }
+    let count = window.len() - skip
+    if count == 0 { return }
+    let start = Track.at(o.sum, from + skip.to_i64())
+    let need = start + count
+    o.ensure(need)
+    if need > o.len { o.len = need }
+    let cap = o.weight.len()
+    let pos = (o.head + start) & (cap - 1)
+    let first = std.num.min(count, cap - pos)
+    add_product(mut o.sum.left[pos..], left[skip..skip + first], window[skip..skip + first])
+    sub_product(mut o.sum.right[pos..], right[skip..skip + first], window[skip..skip + first])
+    add_slice(mut o.weight[pos..], weights[skip..skip + first])
+    if first < count {
+        let s2 = skip + first
+        add_product(mut o.sum.left[0..], left[s2..], window[s2..])
+        sub_product(mut o.sum.right[0..], right[s2..], window[s2..])
+        add_slice(mut o.weight[0..], weights[s2..])
+    }
+}
+
+/// Adds `b` to `out`, value by value, as far as `b` goes.
+priv fn add_slice(mut out: [f32], b: [f32]) {
+    let n = b.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) + std.simd.f32x4.load_slice(b, i), mut out, i)
+        i += 4
+    }
+    while i < n {
+        out[i] += b[i]
+        i += 1
+    }
 }
 
 /// Adds `a * b` to `out`, value by value, as far as `b` goes.
@@ -81,18 +155,48 @@ priv fn add_product(mut out: [f32], a: [f32], b: [f32]) {
     }
 }
 
+/// Subtracts `a * b` from `out`, value by value, as far as `b` goes.
+priv fn sub_product(mut out: [f32], a: [f32], b: [f32]) {
+    let n = b.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        let x = std.simd.f32x4.load_slice(a, i) * std.simd.f32x4.load_slice(b, i)
+        std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(out, i) - x, mut out, i)
+        i += 4
+    }
+    while i < n {
+        out[i] -= a[i] * b[i]
+        i += 1
+    }
+}
+
 /// Moves everything before `end`, which no later frame may touch, to `out`.
 pub fn Overlap.take(mut o: Overlap, end: i64, mut out: Track) {
     if end <= o.sum.base { return }
-    let n = std.num.min((end - o.sum.base).to_u64(), o.weight.len())
-    for i in 0..n {
-        let scale = if o.weight[i] > 1.0e-6 { 1.0 / o.weight[i] } else { 0.0 }
-        Track.push(mut out, o.sum.left[i] * scale, o.sum.right[i] * scale)
+    let n = std.num.min((end - o.sum.base).to_u64(), o.len)
+    if n == 0 { return }
+    let cap = o.weight.len()
+    let first = std.num.min(n, cap - o.head)
+    take_chunk(mut o, o.head, first, mut out)
+    if first < n {
+        take_chunk(mut o, 0, n - first, mut out)
     }
-    o.sum.left.drop_front(n)
-    o.sum.right.drop_front(n)
-    o.weight.drop_front(n)
+    o.head = (o.head + n) & (cap - 1)
+    o.len -= n
     o.sum.base += n.to_i64()
+}
+
+/// Normalizes, appends, and clears `count` contiguous slots starting at `start` in `o`.
+priv fn take_chunk(mut o: Overlap, start: u64, count: u64, mut out: Track) {
+    let end = start + count
+    for i in start..end {
+        let w = o.weight[i]
+        let scale = if w > 1.0e-6 { 1.0 / w } else { 0.0 }
+        Track.push(mut out, o.sum.left[i] * scale, o.sum.right[i] * scale)
+        o.sum.left[i] = 0.0
+        o.sum.right[i] = 0.0
+        o.weight[i] = 0.0
+    }
 }
 
 /// What lies beyond the ends of the source.

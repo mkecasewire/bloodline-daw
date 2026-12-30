@@ -2,63 +2,48 @@
 /// shape. Lanes 2 and 3 measure the controlling sound at exactly the same frequencies.
 namespace vocoder
 
-@derive(Copy)
-priv struct State {
-    one: simd<f32, 4>
-    two: simd<f32, 4>
-}
-
-priv struct Filter {
-    first: State
-    second: State
-    a: f32
-    b: f32
-    g: f32
-    width: f32
-    out: simd<f32, 4>
-}
-
 @inline(always)
 priv fn splat(x: f32) -> simd<f32, 4> { std.simd.f32x4.splat(x) }
 
-priv fn filter(hz: f64, rate: f64, spacing: f64) -> Filter {
-    let omega = std.f64.TAU * hz / rate
-    let g = std.f64.tan(0.5 * omega)
-    // Use the distance to the next centre as the bandwidth in log Hz.
-    // The bilinear transform narrows high bands, hence omega / sin(omega).
-    let k = 2.0 * std.f64.sinh(0.5 * spacing * omega / std.f64.sin(omega))
-    let norm = 1.0 / (1.0 + g * (g + k))
-    let rest = State { one: splat(0.0), two: splat(0.0) }
-    Filter { first: rest, second: rest, a: norm.to_f32(), b: (norm * g).to_f32(), g: g.to_f32(), width: k.to_f32(), out: splat(0.0) }
-}
-
 // Trapezoidal state-variable band pass with unity gain at its centre.
 @inline(always)
-priv fn step(mut s: State, x: simd<f32, 4>, a: f32, b: f32, g: f32, width: f32) -> simd<f32, 4> {
-    let bp = splat(a) * s.one + splat(b) * (x - s.two)
-    s.one = bp + bp - s.one
-    s.two += splat(2.0 * g) * bp
-    splat(width) * bp
+priv fn svf_step(one: simd<f32, 4>, two: simd<f32, 4>, x: simd<f32, 4>,
+    sa: simd<f32, 4>, sb: simd<f32, 4>, sg2: simd<f32, 4>, sw: simd<f32, 4>)
+    -> (simd<f32, 4>, simd<f32, 4>, simd<f32, 4>) {
+    let bp = sa * one + sb * (x - two)
+    (bp + bp - one, two + sg2 * bp, sw * bp)
 }
 
+priv const CHUNK: u64 = 64
+
 priv struct Bank {
-    filters: Vec<Filter>
+    first_one: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    first_two: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    second_one: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    second_two: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    sa: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    sb: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    sg2: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    sw: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    out: [simd<f32, 4>; 32] = [std.simd.f32x4.splat(0.0); 32]
+    envelope: [f32; 32] = [0.0; 32]
     count: u64 = 0
     age: u64 = 0
     treble: u64 = 0
     per_semitone: f32 = 0.0
     level: f32 = 0.0
     hiss: f32 = 0.0
-    envelope: [f32; 32] = [0.0; 32]
+    quiet: bool = true
 }
 
 priv fn bank() -> Bank {
-    Bank { filters: Vec.filled(32, filter(100.0, 48000.0, 0.25)) }
+    Bank {}
 }
 
 priv fn tune(mut b: Bank, rate: f64, count: u64) {
     let top = std.num.min(9000.0, rate * 0.375)
     let spacing = std.f64.ln(top / 80.0) / (count - 1).to_f64()
+    let zero = splat(0.0)
     b.count = count
     b.age = 0
     b.per_semitone = (std.f64.ln(2.0) / (12.0 * spacing)).to_f32()
@@ -66,9 +51,24 @@ priv fn tune(mut b: Bank, rate: f64, count: u64) {
     b.level = std.f32.sqrt(count.to_f32() * 0.5)
     b.hiss = 0.0
     b.treble = 0
+    b.quiet = true
     for i in 0..count {
         let hz = 80.0 * std.f64.exp(spacing * i.to_f64())
-        b.filters[i] = filter(hz, rate, spacing)
+        let omega = std.f64.TAU * hz / rate
+        let g = std.f64.tan(0.5 * omega)
+        // Use the distance to the next centre as the bandwidth in log Hz.
+        // The bilinear transform narrows high bands, hence omega / sin(omega).
+        let k = 2.0 * std.f64.sinh(0.5 * spacing * omega / std.f64.sin(omega))
+        let norm = 1.0 / (1.0 + g * (g + k))
+        b.first_one[i] = zero
+        b.first_two[i] = zero
+        b.second_one[i] = zero
+        b.second_two[i] = zero
+        b.out[i] = zero
+        b.sa[i] = splat(norm.to_f32())
+        b.sb[i] = splat((norm * g).to_f32())
+        b.sg2[i] = splat((2.0 * g).to_f32())
+        b.sw[i] = splat(k.to_f32())
         b.envelope[i] = 0.0
         if hz < top * 0.4 { b.treble = i + 1 }
     }
@@ -80,73 +80,561 @@ priv fn amplitude(b: Bank, i: i64) -> f32 {
 }
 
 // Transfer the shape to new centres, including when the user is holding it.
-priv fn transfer(mut to: Bank, from: Bank) {
-    to.hiss = from.hiss
-    for i in 0..to.count {
-        let pos = i.to_f32() * (from.count - 1).to_f32() / (to.count - 1).to_f32()
+priv fn transfer_at(mut banks: [Bank], to: u64, from: u64) {
+    let from_count = banks[from].count
+    let from_hiss = banks[from].hiss
+    let env: [f32; 32] = [0.0; 32]
+    for i in 0..from_count { env[i] = banks[from].envelope[i] }
+    let to_count = banks[to].count
+    banks[to].hiss = from_hiss
+    let nz = from_hiss != 0.0
+    for i in 0..to_count {
+        let pos = i.to_f32() * (from_count - 1).to_f32() / (to_count - 1).to_f32()
         let j = pos.to_i64()
         let weight = pos - j.to_f32()
-        to.envelope[i] = amplitude(from, j) * (1.0 - weight) + amplitude(from, j + 1) * weight
+        let a0 = if j < 0 || j >= from_count.to_i64() { 0.0 } else { env[j.to_u64()] }
+        let j1 = j + 1
+        let a1 = if j1 < 0 || j1 >= from_count.to_i64() { 0.0 } else { env[j1.to_u64()] }
+        let v = a0 * (1.0 - weight) + a1 * weight
+        banks[to].envelope[i] = v
+        if v != 0.0 { nz = true }
     }
+    if nz { banks[to].quiet = false }
 }
 
 // Stop quiet filter tails before they enter the slow subnormal range.
-@inline
+@inline(always)
 priv fn settle(x: simd<f32, 4>) -> simd<f32, 4> {
     std.simd.f32x4.select(std.simd.f32x4.abs(x) < splat(1.0e-20), splat(0.0), x)
 }
 
-priv fn speak(mut b: Bank, x: simd<f32, 4>, noise: f32, attack: f32, release: f32,
-    shift: f32, hold: bool) -> simd<f32, 4> {
+@inline(always)
+priv fn vec_zero(v: simd<f32, 4>) -> bool {
+    let a = std.simd.f32x4.to_array(v)
+    a[0] == 0.0 && a[1] == 0.0 && a[2] == 0.0 && a[3] == 0.0
+}
+
+priv fn settle_bank(mut b: Bank) {
+    let count = b.count
+    let all_zero = b.hiss == 0.0
+    for i in 0..count {
+        let f1 = settle(b.first_one[i])
+        let f2 = settle(b.first_two[i])
+        let s1 = settle(b.second_one[i])
+        let s2 = settle(b.second_two[i])
+        b.first_one[i] = f1
+        b.first_two[i] = f2
+        b.second_one[i] = s1
+        b.second_two[i] = s2
+        if all_zero {
+            if b.envelope[i] != 0.0 || !vec_zero(f1) || !vec_zero(f2) || !vec_zero(s1) || !vec_zero(s2) {
+                all_zero = false
+            }
+        }
+    }
+    b.quiet = all_zero
+}
+
+@inline(always)
+priv fn speak_band_hold(mut b: Bank, i: u64, input: simd<f32, 4>) {
+    let sa = b.sa[i]
+    let sb = b.sb[i]
+    let sg2 = b.sg2[i]
+    let sw = b.sw[i]
+    let (f1, f2, y) = svf_step(b.first_one[i], b.first_two[i], input, sa, sb, sg2, sw)
+    let (s1, s2, z) = svf_step(b.second_one[i], b.second_two[i], y, sa, sb, sg2, sw)
+    b.first_one[i] = f1
+    b.first_two[i] = f2
+    b.second_one[i] = s1
+    b.second_two[i] = s2
+    b.out[i] = z
+}
+
+@inline(always)
+priv fn speak_band_env(mut b: Bank, i: u64, input: simd<f32, 4>,
+    attack: f32, release: f32) -> f32 {
+    let sa = b.sa[i]
+    let sb = b.sb[i]
+    let sg2 = b.sg2[i]
+    let sw = b.sw[i]
+    let (f1, f2, y) = svf_step(b.first_one[i], b.first_two[i], input, sa, sb, sg2, sw)
+    let (s1, s2, z) = svf_step(b.second_one[i], b.second_two[i], y, sa, sb, sg2, sw)
+    b.first_one[i] = f1
+    b.first_two[i] = f2
+    b.second_one[i] = s1
+    b.second_two[i] = s2
+    b.out[i] = z
+    let p2 = std.simd.f32x4.lane(z, 2).abs()
+    let p3 = std.simd.f32x4.lane(z, 3).abs()
+    let peak = std.num.max(p2, p3)
+    let old = b.envelope[i]
+    let speed = if peak > old { attack } else { release }
+    let next = old + speed * (peak - old)
+    b.envelope[i] = if next < 1.0e-15 { 0.0 } else { next }
+    next * next
+}
+
+@inline(always)
+priv fn speak_band_env_lr(mut b: Bank, i: u64, input: simd<f32, 4>,
+    attack: f32, release: f32) -> (f32, f32, f32, f32) {
+    let sa = b.sa[i]
+    let sb = b.sb[i]
+    let sg2 = b.sg2[i]
+    let sw = b.sw[i]
+    let (f1, f2, y) = svf_step(b.first_one[i], b.first_two[i], input, sa, sb, sg2, sw)
+    let (s1, s2, z) = svf_step(b.second_one[i], b.second_two[i], y, sa, sb, sg2, sw)
+    b.first_one[i] = f1
+    b.first_two[i] = f2
+    b.second_one[i] = s1
+    b.second_two[i] = s2
+    let p2 = std.simd.f32x4.lane(z, 2).abs()
+    let p3 = std.simd.f32x4.lane(z, 3).abs()
+    let peak = std.num.max(p2, p3)
+    let old = b.envelope[i]
+    let speed = if peak > old { attack } else { release }
+    let next = old + speed * (peak - old)
+    let env = if next < 1.0e-15 { 0.0 } else { next }
+    b.envelope[i] = env
+    (next * next, env, std.simd.f32x4.lane(z, 0), std.simd.f32x4.lane(z, 1))
+}
+
+@inline(always)
+priv fn shift_params(b: Bank, shift: f32) -> (i64, f32, f32) {
+    let offset = shift * b.per_semitone
+    let whole = std.f32.floor(offset).to_i64()
+    let blend = offset - whole.to_f32()
+    (whole, blend, 1.0 - blend)
+}
+
+// Fast unshifted path: needs no env_buf at all because each band uses its own envelope.
+priv fn speak_chunk_noshift(mut b: Bank, xs: [simd<f32, 4>], noises: [f32], len: u64,
+    mut wet_l: [f32], mut wet_r: [f32], attack: f32, release: f32, hold: bool) {
+    let count = b.count
+    let treble_idx = b.treble
+    let low_total: [f32; 64] = [0.0; 64]
+    for t in 0..len {
+        wet_l[t] = 0.0
+        wet_r[t] = 0.0
+    }
+
+    if hold {
+        for i in 0..treble_idx {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let gain = if (i & 1) == 0 { b.envelope[i] } else { -b.envelope[i] }
+            for t in 0..len {
+                let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                f1 = nf1
+                f2 = nf2
+                s1 = ns1
+                s2 = ns2
+                wet_l[t] += std.simd.f32x4.lane(z, 0) * gain
+                wet_r[t] += std.simd.f32x4.lane(z, 1) * gain
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+        }
+        let hiss = b.hiss
+        for i in treble_idx..count {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let gain = if (i & 1) == 0 { b.envelope[i] } else { -b.envelope[i] }
+            for t in 0..len {
+                let h = noises[t] * hiss
+                let input = if h == 0.0 { xs[t] } else { xs[t] + std.simd.f32x4.from_array([h, h, 0.0, 0.0]) }
+                let (nf1, nf2, y) = svf_step(f1, f2, input, sa, sb, sg2, sw)
+                let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                f1 = nf1
+                f2 = nf2
+                s1 = ns1
+                s2 = ns2
+                wet_l[t] += std.simd.f32x4.lane(z, 0) * gain
+                wet_r[t] += std.simd.f32x4.lane(z, 1) * gain
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+        }
+    } else {
+        for i in 0..treble_idx {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let env = b.envelope[i]
+            if (i & 1) == 0 {
+                for t in 0..len {
+                    let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                    let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                    f1 = nf1
+                    f2 = nf2
+                    s1 = ns1
+                    s2 = ns2
+                    let peak = std.num.max(std.simd.f32x4.lane(z, 2).abs(), std.simd.f32x4.lane(z, 3).abs())
+                    let speed = if peak > env { attack } else { release }
+                    let next = env + speed * (peak - env)
+                    env = if next < 1.0e-15 { 0.0 } else { next }
+                    low_total[t] += next * next
+                    wet_l[t] += std.simd.f32x4.lane(z, 0) * env
+                    wet_r[t] += std.simd.f32x4.lane(z, 1) * env
+                }
+            } else {
+                for t in 0..len {
+                    let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                    let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                    f1 = nf1
+                    f2 = nf2
+                    s1 = ns1
+                    s2 = ns2
+                    let peak = std.num.max(std.simd.f32x4.lane(z, 2).abs(), std.simd.f32x4.lane(z, 3).abs())
+                    let speed = if peak > env { attack } else { release }
+                    let next = env + speed * (peak - env)
+                    env = if next < 1.0e-15 { 0.0 } else { next }
+                    low_total[t] += next * next
+                    wet_l[t] -= std.simd.f32x4.lane(z, 0) * env
+                    wet_r[t] -= std.simd.f32x4.lane(z, 1) * env
+                }
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+            b.envelope[i] = env
+        }
+        for t in 0..len {
+            let hiss = noises[t] * b.hiss
+            let x = xs[t]
+            let high = if hiss == 0.0 { x } else { x + std.simd.f32x4.from_array([hiss, hiss, 0.0, 0.0]) }
+            let total = low_total[t]
+            let treble: f32 = 0.0
+            let sl = wet_l[t]
+            let sr = wet_r[t]
+            for i in treble_idx..count {
+                let (p, env, zl, zr) = speak_band_env_lr(mut b, i, high, attack, release)
+                total += p
+                treble += p
+                if (i & 1) == 0 {
+                    sl += zl * env
+                    sr += zr * env
+                } else {
+                    sl -= zl * env
+                    sr -= zr * env
+                }
+            }
+            wet_l[t] = sl
+            wet_r[t] = sr
+            b.hiss = std.num.clamp((treble / (total + 1.0e-12) - 0.2) * 2.0, 0.0, 1.0)
+        }
+    }
+
+    let lv = b.level
+    for t in 0..len {
+        wet_l[t] *= lv
+        wet_r[t] *= lv
+    }
+    b.age += len
+    if b.age >= 64 {
+        b.age = 0
+        settle_bank(mut b)
+    }
+}
+
+// Process a chunk of up to CHUNK frames with whole >= 0 (no settle boundary inside).
+// Runs bands 0..treble band-outer/sample-inner so their SVF state and coefficients
+// stay in registers across all frames of the chunk.
+priv fn speak_chunk_pos(mut b: Bank, xs: [simd<f32, 4>], noises: [f32], len: u64,
+    mut wet_l: [f32], mut wet_r: [f32], mut env_buf: [f32], attack: f32, release: f32,
+    whole: i64, blend: f32, inv_blend: f32, hold: bool) {
+    let count = b.count
+    let treble_idx = b.treble
+    let low_total: [f32; 64] = [0.0; 64]
+    let w_u = whole.to_u64()
+
+    for t in 0..len {
+        wet_l[t] = 0.0
+        wet_r[t] = 0.0
+    }
+
+    if hold {
+        for i in 0..treble_idx {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let j = i.to_i64() - whole
+            let gain_abs = amplitude(b, j) * inv_blend + amplitude(b, j - 1) * blend
+            let gain = if (i & 1) == 0 { gain_abs } else { -gain_abs }
+            for t in 0..len {
+                let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                f1 = nf1
+                f2 = nf2
+                s1 = ns1
+                s2 = ns2
+                wet_l[t] += std.simd.f32x4.lane(z, 0) * gain
+                wet_r[t] += std.simd.f32x4.lane(z, 1) * gain
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+        }
+        let hiss = b.hiss
+        for i in treble_idx..count {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let j = i.to_i64() - whole
+            let gain_abs = amplitude(b, j) * inv_blend + amplitude(b, j - 1) * blend
+            let gain = if (i & 1) == 0 { gain_abs } else { -gain_abs }
+            for t in 0..len {
+                let h = noises[t] * hiss
+                let input = if h == 0.0 { xs[t] } else { xs[t] + std.simd.f32x4.from_array([h, h, 0.0, 0.0]) }
+                let (nf1, nf2, y) = svf_step(f1, f2, input, sa, sb, sg2, sw)
+                let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                f1 = nf1
+                f2 = nf2
+                s1 = ns1
+                s2 = ns2
+                wet_l[t] += std.simd.f32x4.lane(z, 0) * gain
+                wet_r[t] += std.simd.f32x4.lane(z, 1) * gain
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+        }
+    } else {
+        // Bands 0..treble_idx do not depend on b.hiss: keep state & coeffs in registers.
+        for i in 0..treble_idx {
+            let f1 = b.first_one[i]
+            let f2 = b.first_two[i]
+            let s1 = b.second_one[i]
+            let s2 = b.second_two[i]
+            let sa = b.sa[i]
+            let sb = b.sb[i]
+            let sg2 = b.sg2[i]
+            let sw = b.sw[i]
+            let env = b.envelope[i]
+            let row = i * CHUNK
+            if i >= w_u + 1 {
+                let row0 = (i - w_u) * CHUNK
+                let row1 = (i - w_u - 1) * CHUNK
+                if (i & 1) == 0 {
+                    for t in 0..len {
+                        let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                        let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                        f1 = nf1
+                        f2 = nf2
+                        s1 = ns1
+                        s2 = ns2
+                        let peak = std.num.max(std.simd.f32x4.lane(z, 2).abs(), std.simd.f32x4.lane(z, 3).abs())
+                        let speed = if peak > env { attack } else { release }
+                        let next = env + speed * (peak - env)
+                        env = if next < 1.0e-15 { 0.0 } else { next }
+                        env_buf[row + t] = env
+                        low_total[t] += next * next
+                        let amt = env_buf[row0 + t] * inv_blend + env_buf[row1 + t] * blend
+                        wet_l[t] += std.simd.f32x4.lane(z, 0) * amt
+                        wet_r[t] += std.simd.f32x4.lane(z, 1) * amt
+                    }
+                } else {
+                    for t in 0..len {
+                        let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                        let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                        f1 = nf1
+                        f2 = nf2
+                        s1 = ns1
+                        s2 = ns2
+                        let peak = std.num.max(std.simd.f32x4.lane(z, 2).abs(), std.simd.f32x4.lane(z, 3).abs())
+                        let speed = if peak > env { attack } else { release }
+                        let next = env + speed * (peak - env)
+                        env = if next < 1.0e-15 { 0.0 } else { next }
+                        env_buf[row + t] = env
+                        low_total[t] += next * next
+                        let amt = env_buf[row0 + t] * inv_blend + env_buf[row1 + t] * blend
+                        wet_l[t] -= std.simd.f32x4.lane(z, 0) * amt
+                        wet_r[t] -= std.simd.f32x4.lane(z, 1) * amt
+                    }
+                }
+            } else {
+                let has_j0 = i >= w_u && (i - w_u) < count
+                let row0 = if has_j0 { (i - w_u) * CHUNK } else { 0 }
+                let odd = (i & 1) != 0
+                for t in 0..len {
+                    let (nf1, nf2, y) = svf_step(f1, f2, xs[t], sa, sb, sg2, sw)
+                    let (ns1, ns2, z) = svf_step(s1, s2, y, sa, sb, sg2, sw)
+                    f1 = nf1
+                    f2 = nf2
+                    s1 = ns1
+                    s2 = ns2
+                    let peak = std.num.max(std.simd.f32x4.lane(z, 2).abs(), std.simd.f32x4.lane(z, 3).abs())
+                    let speed = if peak > env { attack } else { release }
+                    let next = env + speed * (peak - env)
+                    env = if next < 1.0e-15 { 0.0 } else { next }
+                    env_buf[row + t] = env
+                    low_total[t] += next * next
+                    let amt = if has_j0 { env_buf[row0 + t] * inv_blend } else { 0.0 }
+                    if odd {
+                        wet_l[t] -= std.simd.f32x4.lane(z, 0) * amt
+                        wet_r[t] -= std.simd.f32x4.lane(z, 1) * amt
+                    } else {
+                        wet_l[t] += std.simd.f32x4.lane(z, 0) * amt
+                        wet_r[t] += std.simd.f32x4.lane(z, 1) * amt
+                    }
+                }
+            }
+            b.first_one[i] = f1
+            b.first_two[i] = f2
+            b.second_one[i] = s1
+            b.second_two[i] = s2
+            b.envelope[i] = env
+        }
+        // Upper bands depend on sample-by-sample b.hiss.
+        for t in 0..len {
+            let hiss = noises[t] * b.hiss
+            let x = xs[t]
+            let high = if hiss == 0.0 { x } else { x + std.simd.f32x4.from_array([hiss, hiss, 0.0, 0.0]) }
+            let total = low_total[t]
+            let treble: f32 = 0.0
+            let sl = wet_l[t]
+            let sr = wet_r[t]
+            for i in treble_idx..count {
+                let (p, env, zl, zr) = speak_band_env_lr(mut b, i, high, attack, release)
+                total += p
+                treble += p
+                env_buf[i * CHUNK + t] = env
+                let e0 = if i >= w_u { env_buf[(i - w_u) * CHUNK + t] } else { 0.0 }
+                let e1 = if i >= w_u + 1 { env_buf[(i - w_u - 1) * CHUNK + t] } else { 0.0 }
+                let amt = e0 * inv_blend + e1 * blend
+                if (i & 1) == 0 {
+                    sl += zl * amt
+                    sr += zr * amt
+                } else {
+                    sl -= zl * amt
+                    sr -= zr * amt
+                }
+            }
+            wet_l[t] = sl
+            wet_r[t] = sr
+            b.hiss = std.num.clamp((treble / (total + 1.0e-12) - 0.2) * 2.0, 0.0, 1.0)
+        }
+    }
+
+    let lv = b.level
+    for t in 0..len {
+        wet_l[t] *= lv
+        wet_r[t] *= lv
+    }
+    b.age += len
+    if b.age >= 64 {
+        b.age = 0
+        settle_bank(mut b)
+    }
+}
+
+@inline(always)
+priv fn speak_with_shift(mut b: Bank, x: simd<f32, 4>, noise: f32, attack: f32, release: f32,
+    whole: i64, blend: f32, inv_blend: f32, hold: bool) -> simd<f32, 4> {
+    let count = b.count
+    let treble_idx = b.treble
     // Send extra excitation only through the upper synthesis filters.
     let hiss = noise * b.hiss
-    let high = x + std.simd.f32x4.from_array([hiss, hiss, 0.0, 0.0])
+    let high = if hiss == 0.0 { x } else { x + std.simd.f32x4.from_array([hiss, hiss, 0.0, 0.0]) }
     let treble: f32 = 0.0
     let total: f32 = 0.0
-    for i in 0..b.count {
-        let input = if i >= b.treble { high } else { x }
-        let f = b.filters[i]
-        let y = step(mut b.filters[i].first, input, f.a, f.b, f.g, f.width)
-        let z = step(mut b.filters[i].second, y, f.a, f.b, f.g, f.width)
-        b.filters[i].out = z
-        if !hold {
-            let v = std.simd.f32x4.to_array(z)
-            let peak = std.num.max(v[2].abs(), v[3].abs())
-            let old = b.envelope[i]
-            let speed = if peak > old { attack } else { release }
-            let next = old + speed * (peak - old)
-            b.envelope[i] = if next < 1.0e-15 { 0.0 } else { next }
-            total += next * next
-            if i >= b.treble { treble += next * next }
+    if hold {
+        for i in 0..treble_idx {
+            speak_band_hold(mut b, i, x)
+        }
+        for i in treble_idx..count {
+            speak_band_hold(mut b, i, high)
+        }
+    } else {
+        for i in 0..treble_idx {
+            total += speak_band_env(mut b, i, x, attack, release)
+        }
+        for i in treble_idx..count {
+            let p = speak_band_env(mut b, i, high, attack, release)
+            total += p
+            treble += p
         }
     }
     // Count frames here, independent of the caller's block boundaries.
     b.age += 1
     if b.age == 64 {
         b.age = 0
-        for i in 0..b.count {
-            b.filters[i].first.one = settle(b.filters[i].first.one)
-            b.filters[i].first.two = settle(b.filters[i].first.two)
-            b.filters[i].second.one = settle(b.filters[i].second.one)
-            b.filters[i].second.two = settle(b.filters[i].second.two)
-        }
+        settle_bank(mut b)
     }
     if !hold {
         // Sibilants concentrate energy at the top of the voice spectrum.
         b.hiss = std.num.clamp((treble / (total + 1.0e-12) - 0.2) * 2.0, 0.0, 1.0)
     }
 
-    let offset = shift * b.per_semitone
-    let whole = std.f32.floor(offset).to_i64()
-    let blend = offset - whole.to_f32()
     let sum = splat(0.0)
-    for i in 0..b.count {
-        let j = i.to_i64() - whole
-        let amount = amplitude(b, j) * (1.0 - blend) + amplitude(b, j - 1) * blend
-        // At the overlap two cascaded band passes approach opposite phase.
-        // Alternate polarity to keep neighbouring bands from cancelling there.
-        let gain = if i % 2 == 0 { amount } else { -amount }
-        sum += b.filters[i].out * splat(gain)
+    if whole == 0 && blend == 0.0 {
+        let i: u64 = 0
+        while i + 1 < count {
+            sum += b.out[i] * splat(b.envelope[i])
+            sum -= b.out[i + 1] * splat(b.envelope[i + 1])
+            i += 2
+        }
+        if i < count {
+            sum += b.out[i] * splat(b.envelope[i])
+        }
+    } else {
+        let i: u64 = 0
+        while i + 1 < count {
+            let j0 = i.to_i64() - whole
+            let a0 = amplitude(b, j0) * inv_blend + amplitude(b, j0 - 1) * blend
+            let j1 = j0 + 1
+            let a1 = amplitude(b, j1) * inv_blend + amplitude(b, j1 - 1) * blend
+            // At the overlap two cascaded band passes approach opposite phase.
+            // Alternate polarity to keep neighbouring bands from cancelling there.
+            sum += b.out[i] * splat(a0)
+            sum -= b.out[i + 1] * splat(a1)
+            i += 2
+        }
+        if i < count {
+            let j = i.to_i64() - whole
+            let a = amplitude(b, j) * inv_blend + amplitude(b, j - 1) * blend
+            sum += b.out[i] * splat(a)
+        }
     }
     sum * splat(b.level)
+}
+
+priv fn speak(mut b: Bank, x: simd<f32, 4>, noise: f32, attack: f32, release: f32,
+    shift: f32, hold: bool) -> simd<f32, 4> {
+    let (whole, blend, inv_blend) = shift_params(b, shift)
+    speak_with_shift(mut b, x, noise, attack, release, whole, blend, inv_blend, hold)
 }

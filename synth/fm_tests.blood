@@ -1,8 +1,8 @@
 namespace synth
 
 test "FM presets are complete, audible and finite" {
-    assert fm_preset_count() == 11
-    assert fm_preset(11) is .None
+    assert fm_preset_count() == 51
+    assert fm_preset(51) is .None
     // `voicing_tests` measures the later ones, some of which rise slowly.
     for k in 0..6u32 {
         let patch = fm_preset(k) ?? catalog.Preset { name: "", values: [] }
