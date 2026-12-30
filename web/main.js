@@ -7,6 +7,7 @@ import { connectClipJobs } from './clip-job.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
 import { addTracks, packTracks, unpackTracks } from './exchange.js'
+import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
@@ -24,6 +25,7 @@ import { createRecorder, startTake } from './recorder.js'
 import { openRenders } from './render-store.js'
 import { openSettings } from './settings.js'
 import { openStore, savedSampleIds } from './store.js'
+import { createStretches } from './stretches.js'
 import { openTuner } from './tuner-panel.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
@@ -79,6 +81,7 @@ const EFFECT = {
   trackFile: 144,
   tryTracks: 145,
   addTracks: 146,
+  render: 181,
   reload: 147,
   takeNotes: 171,
   useKeys: 169,
@@ -236,13 +239,14 @@ const trying = new Map()
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
-  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => pluginTracks.sample(id),
+  store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
   },
   onEngineError: error => problems.notice('engine', error),
 })
+const stretches = createStretches({ app: stretchCalls(), store, audio, wasm: loadEngine, report: show })
 
 // A trap outside the frame callback (wheel, transport, etc.) can also reach the window.
 function markTrap(event) {
@@ -316,6 +320,19 @@ const finish = createFinish({
 })
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const freezer = createFreezer({
+  app: renderCalls(),
+  audio,
+  make: async (job, transfer) => ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+  ready: async () => {
+    syncPlugins()
+    await pluginTracks.settled()
+  },
+  importSample,
+  store,
+  status,
+  report: show,
+})
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
 let companionTried = false
 const liveTake = createLiveTake({
@@ -437,6 +454,7 @@ function update() {
   // The engine crossfades from plan to plan, so it gets at most one per frame.
   planFrame ||= requestAnimationFrame(() => {
     planFrame = 0
+    stretches.sync()
     syncPlugins()
     audio.planChanged()
   })
@@ -530,6 +548,7 @@ function perform(effect, argument) {
       return saveMidi(MIDI_NAMES[argument])
     case EFFECT.newProject:
       opening = null
+      stretches.forget()
       audio.dropSamples()
       return store.clear()
     case EFFECT.tuner: return openTuner(audio.context(), settings)
@@ -557,6 +576,8 @@ function perform(effect, argument) {
       const json = tracksJson()
       return enqueue(() => addFriendsTracks({ json, samples }))
     }
+    case EFFECT.render:
+      return enqueue(freezer.run)
     case EFFECT.preferences:
       settle(output.refresh())
       return settle(sendStorage())
@@ -659,6 +680,39 @@ function pluginCalls() {
   }
 }
 
+/** The functions of the app for freezing and bouncing. */
+function renderCalls() {
+  const read = (name, Type, ...args) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ...args, ptr, length))
+  return {
+    request: () => JSON.parse(new TextDecoder().decode(read('app_render_request', Uint8Array)) || '[]'),
+    input: (place) => read('app_render_input', Float64Array, place),
+    done(ids) {
+      const answer = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_render_done(ui.handle, ptr, length))
+      ui.wake()
+      return answer
+    },
+    cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  }
+}
+
+/** The functions of the app for clips that follow the tempo. */
+function stretchCalls() {
+  const read = (name, Type) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return !!answer
+  }
+  return {
+    ready: () => read('app_stretches', Uint32Array),
+    next() {
+      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones }
+    },
+    done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
+    drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
+  }
+}
+
 function useCompanion(companion, list = []) {
   pluginTracks.use(companion, list)
   if (!companion || !ui) return
@@ -675,8 +729,13 @@ function syncPlugins() {
   settle(plugins.find())
 }
 
-/** The plan once every track with plugins is processed. */
+/** The plan once all audio is stretched and every track with plugins is processed. */
 async function finishedPlan() {
+  if (stretches.busy()) {
+    status('Stretching clips to the tempo…')
+    await stretches.settled()
+    status('')
+  }
   syncPlugins()
   await pluginTracks.settled()
   const unheard = pluginTracks.unheard()
@@ -1352,6 +1411,7 @@ async function openProjectFile(file) {
     if (!stored) return saveNow()
     audio.stop()
     audio.seek(0)
+    stretches.forget()
     audio.dropSamples()
     // Without the empty project in between, opening the same arrangement again would look like no change, and the
     // engine would not get its audio back.
@@ -1649,6 +1709,7 @@ async function restore(id) {
     audio.seek(0)
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
+    stretches.forget()
     audio.dropSamples()
     if (!(await store.restoreVersion(id))) throw Error('Could not restore this version.')
     if (!loadInto(ui.handle, await store.project())) throw Error('Could not open the restored project.')

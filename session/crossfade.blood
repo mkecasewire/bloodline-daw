@@ -16,6 +16,8 @@ pub enum Blend {
     Apart
     /// Neither recording has sound beyond the edge, or no room is left between other fades.
     NoSound
+    /// The track is frozen.
+    Locked
 }
 
 /// Two clips that blend into each other around the beat where they touch.
@@ -78,7 +80,8 @@ priv fn blends(samples: Vec<Sample>, p: Project) -> Vec<(u64, u64, Crossfade)> {
     out
 }
 
-// Ends the crossfades whose clips no longer meet, and shortens those that have lost some of their room.
+// Ends the crossfades whose clips no longer meet, and shortens those that have lost some of their room. Those on a
+// frozen track wait until it is unfrozen, so that another tempo is no change to it; `blends` leaves them out meanwhile.
 priv fn fit_crossfades(samples: Vec<Sample>, mut p: Project) {
     if !p.clips.view_of().any({ c => c.cross_in > 0.0 || c.cross_out > 0.0 }) { return }
     let ins = Vec.filled(p.clips.len(), 0.0f64)
@@ -88,6 +91,8 @@ priv fn fit_crossfades(samples: Vec<Sample>, mut p: Project) {
         ins[b] = x.before + x.after
     }
     for i in 0..p.clips.len() {
+        let row = track_index(p, p.clips[i].track) ?? 0
+        if p.tracks[row].frozen.is_some() { continue }
         // A rounding error is not a change.
         if p.clips[i].cross_in > ins[i] + 0.000000001 || ins[i] == 0.0 { p.clips[i].cross_in = ins[i] }
         if p.clips[i].cross_out > outs[i] + 0.000000001 || outs[i] == 0.0 { p.clips[i].cross_out = outs[i] }
@@ -152,6 +157,5 @@ pub fn Session.crossfade(mut s: Session, a: u32, b: u32, seconds: f64) -> Blend 
             return .NoSound
         }
     }
-    finish(mut s, move before)
-    .Done
+    if finish(mut s, move before) { .Done } else { .Locked }
 }
