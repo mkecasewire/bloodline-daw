@@ -74,6 +74,8 @@ test "the costliest effects of ordinary tracks go first, an eighth at each level
 
 test "at most 32 and then 16 voices play, and the quietest go first on every instrument" {
     for kind in synth.KINDS {
+        // It has one voice; see `bass_line_tests`.
+        if kind == catalog.ACID { continue }
         let e = open()
         // Granular and the winds have eight voices, so three tracks of them stay below the first limit.
         let few = kind == catalog.GRANULAR || kind == catalog.WINDS

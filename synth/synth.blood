@@ -25,8 +25,10 @@ pub const SAMPLED: u32 = catalog.SAMPLED
 pub const CHOIR: u32 = catalog.CHOIR
 /// Flutes, reeds and brass made by calculation, one voice that slurs or up to eight.
 pub const WINDS: u32 = catalog.WINDS
+/// One voice with a steep filter, accents and slides.
+pub const ACID: u32 = catalog.ACID
 /// Every kind of instrument.
-pub const KINDS: [u32; 12] = catalog.INSTRUMENTS
+pub const KINDS: [u32; 13] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
@@ -62,6 +64,7 @@ pub struct Instrument {
     priv tables: Vec<Wavetable>
     priv choirs: Vec<Choir>
     priv winds: Vec<Winds>
+    priv basses: Vec<BassLine>
     /// Like the keyboards, it handles its own voices.
     priv sampled: Vec<Sampled>
     /// The keyboards handle their own note slots, smoothing and rendering.
@@ -88,6 +91,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     let tables: Vec<Wavetable> = []
     let choirs: Vec<Choir> = []
     let winds: Vec<Winds> = []
+    let basses: Vec<BassLine> = []
     let sampled: Vec<Sampled> = []
     let keys: Vec<organ.Instrument> = []
     let strings_inst: Vec<strings.Instrument> = []
@@ -120,6 +124,9 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
     } else if kind == WINDS {
         winds.push(Winds.new(hz, values))
         voices = WINDS_VOICES
+    } else if kind == ACID {
+        basses.push(BassLine.new(hz, mut values))
+        voices = ACID_VOICES
     } else if kind == SAMPLED {
         sampled.push(Sampled.new(hz))
     } else if kind == ORGAN || kind == PIANO {
@@ -147,6 +154,7 @@ pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
         tables: move tables
         choirs: move choirs
         winds: move winds
+        basses: move basses
         sampled: move sampled
         keys: move keys
         strings_inst: move strings_inst
@@ -255,6 +263,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
+    for b in mut i.basses { b.press(pitch, velocity, live) }
     let (one, glide) = i.leading()
     if one && glide > 0.0 && i.lead.slide_to(mut i.notes, pitch, place) is .Some(way) {
         i.slide_by(way)
@@ -276,6 +285,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     for c in mut i.choirs { c.start(slot, n, i.values, slide) }
     for f in mut i.fm { fm_start(mut f, slot, n, i.values, slide) }
     for w in mut i.winds { w.start(slot, n, i.values) }
+    for b in mut i.basses { b.start(slot, n, i.values) }
     if one { i.notes.leave_alone(slot) }
     i.values.leave()
     true
@@ -289,6 +299,7 @@ priv fn Instrument.leading(i: Instrument) -> (bool, f64) {
         else if i.kind == FM { (catalog.FM_ONE_VOICE, catalog.FM_GLIDE) }
         else if i.kind == WAVETABLE { (catalog.WT_ONE_VOICE, catalog.WT_GLIDE) }
         else if i.kind == CHOIR { (catalog.VOICES_ONE_VOICE, catalog.VOICES_GLIDE) }
+        else if i.kind == ACID { return (true, i.values.target(catalog.ACID_SLIDE)) }
         else { return (false, 0.0) }
     (i.values.target(one) == 1.0, i.values.target(glide))
 }
@@ -302,6 +313,7 @@ priv fn Instrument.slide_by(mut i: Instrument, way: (u64, f64)) {
     for w in mut i.tables { w.voices[slot].motion.slide_by(semitones, i.values.target(catalog.WT_GLIDE) * w.rate / TICK.to_f64()) }
     for c in mut i.choirs { c.voices[slot].motion.slide_by(semitones, i.values.target(catalog.VOICES_GLIDE) * c.rate / TICK.to_f64()) }
     for w in mut i.winds { w.voices[slot].motion.slide_by(semitones, i.values.target(catalog.WINDS_SLUR) * w.rate / TICK.to_f64()) }
+    for b in mut i.basses { b.slide_by(slot, semitones, mut i.notes, i.values) }
 }
 
 /// When one holder lets go, the remaining holder determines whether the key follows the wheels.
@@ -310,6 +322,7 @@ pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for s in mut i.strings_inst { s.hold_as(pitch, live) }
     for g in mut i.grains_inst { g.hold_as(pitch, live) }
     for s in mut i.sampled { s.hold_as(pitch, live) }
+    for b in mut i.basses { b.hold_as(pitch, live) }
     for n in mut i.notes.slots { if n.held && n.pitch == pitch { n.live = live } }
 }
 
@@ -354,7 +367,7 @@ pub fn Instrument.silence(mut i: Instrument) {
 
 /// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
 pub fn Instrument.active(i: Instrument) -> bool {
-    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.keys.any({ k => k.active() }) ||
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 }) || i.basses.any({ b => b.tail > 0 }) || i.keys.any({ k => k.active() }) ||
         i.strings_inst.any({ s => s.active() }) || i.grains_inst.any({ g => g.active() }) ||
         i.sampled.any({ s => s.active() })
 }
@@ -364,6 +377,7 @@ priv fn Instrument.settle(mut i: Instrument) {
     i.values.settle()
     i.at = 0
     for a in mut i.analogs { a.settle(i.values) }
+    for b in mut i.basses { b.settle(i.values) }
     for f in mut i.fm { f.sub.aim(i.values.now(catalog.FM_SUB).to_f32(), TICK.to_f32(), true) }
     for s in mut i.samplers { s.settle(i.values) }
     for s in mut i.sampled { s.settle(i.values) }
@@ -376,6 +390,7 @@ priv fn loudness_of(kind: u32, values: Values) -> (f64, f64) {
     if kind == FM { return (values.now(FM_VELOCITY), values.now(FM_LEVEL)) }
     if kind == WINDS { return (values.now(catalog.WINDS_VELOCITY), values.now(catalog.WINDS_LEVEL)) }
     if kind == DRUMS || kind == WAVETABLE || kind == SAMPLED || kind == CHOIR { return (0.0, 1.0) }
+    if kind == ACID { return (0.0, values.now(catalog.ACID_LEVEL)) }
     if kind == SYNTH {
         (values.now(SYNTH_VELOCITY), values.now(SYNTH_LEVEL))
     } else {
@@ -514,6 +529,7 @@ priv fn render_block(mut i: Instrument, mut left: [f32], mut right: [f32], sampl
         }
         for f in mut i.fm { fm_render(mut f, mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for s in mut i.sampled { s.render(i.at, mut left[done..to], mut right[done..to], sample_l, sample_r, bank) }
+        for b in mut i.basses { b.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.tables { wavetable_render(mut w, mut i.notes, mut left[done..to], mut right[done..to]) }
         for c in mut i.choirs { c.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
         for w in mut i.winds { w.render(mut i.notes, i.at, mut left[done..to], mut right[done..to]) }
@@ -540,6 +556,10 @@ priv fn Instrument.tick(mut i: Instrument) {
     for a in mut i.analogs {
         aim_gains(mut i.notes, mut i.values, i.kind, a.steps().to_f64())
         a.tick(i.notes, mut i.values)
+    }
+    for b in mut i.basses {
+        aim_gains(mut i.notes, mut i.values, i.kind, b.steps().to_f64())
+        b.tick(i.notes, i.values)
     }
     for s in mut i.samplers {
         aim_gains(mut i.notes, mut i.values, i.kind, TICK.to_f64())
