@@ -1,4 +1,5 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
+import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
 import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
