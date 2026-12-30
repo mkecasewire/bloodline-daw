@@ -29,6 +29,13 @@ pub fn Model.select_file(mut m: Model, id: u32, direct: bool) {
     if direct && m.preview.auto { m.preview_play(true) }
 }
 
+/// Drops a file that nothing uses, which must not stay chosen: it can no longer be heard.
+pub fn Model.drop_file(mut m: Model, id: u32) -> bool {
+    if !m.song.drop_sample(id) { return false }
+    if id == m.preview.sample { m.select_file(0, false) }
+    true
+}
+
 /// Starts or stops the independent file player.
 pub fn Model.preview_play(mut m: Model, play: bool) {
     if m.preview.sample == 0 && m.preview.sound.is_none() { m.notice = if m.builtin.shown { "Select a sound first." } else { "Select an audio file first." }; return }
@@ -65,8 +72,7 @@ pub fn Model.remove_unused(mut m: Model) {
     let unused = [s.id for s in m.song.samples() if s.complete() && !in_song(m, s.id)]
     let removed: u64 = 0
     for id in unused {
-        if m.song.drop_sample(id) {
-            if id == m.preview.sample { m.select_file(0, false) }
+        if m.drop_file(id) {
             m.ask(23, id.to_f64())
             removed += 1
         }
@@ -86,9 +92,10 @@ pub fn Model.list_files(mut m: Model) {
     m.files_of = .Some(stamp)
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
+    let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) { found.push((name, s.id)) }
+        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
