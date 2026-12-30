@@ -296,14 +296,14 @@ priv fn clip_setting(mut v: ui.View<Msg>, e: ClipEffect, i: u64, p: catalog.Para
             } }
             return
         }
-        placed(mut v, "track", 0.0, 21.0) { mut v => v.stack("slider", ui.Box { w: px(w), h: px(14.0) }) { mut v =>
+        placed(mut v, "track", 0.0, 20.0) { mut v => v.stack("slider", ui.Box { w: px(w), h: px(18.0) }) { mut v =>
             let at = std.f64.round(w * travel_of(p, value))
             // A setting with a middle fills from there.
             let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
-            block(mut v, 0.0, 4.0, w, 6.0, rgb(RULE))
-            block(mut v, 1.0, 5.0, w - 2.0, 4.0, rgb(TROUGH))
-            block(mut v, std.f64.min(at, zero), 4.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
-            block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 2.0, 3.0, 10.0, rgb(TEXT))
+            block(mut v, 0.0, 5.0, w, 6.0, rgb(RULE))
+            block(mut v, 1.0, 6.0, w - 2.0, 4.0, rgb(TROUGH))
+            block(mut v, std.f64.min(at, zero), 5.0, std.f64.abs(at - zero), 6.0, rgb(FILL))
+            block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 3.0, 3.0, 10.0, rgb(TEXT))
             let clear = invisible(mut v)
             v.button_box("press", p.name, .Fill, .Fill, clear, Msg.ClipEffect { msg: .Ignore })
             describe_slider(mut v, travel_of(p, value), setting_text(p, value))
