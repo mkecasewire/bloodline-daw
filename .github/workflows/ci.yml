@@ -81,7 +81,11 @@ jobs:
           if [[ -f tools/app_smoke.mjs ]]; then
             node tools/app_smoke.mjs
           fi
-          node --test web/ tools/ .github/red.test.mjs
+
+      - name: Run Node tests
+        run: |
+          node --test web/ tools/
+          node --test .github/red.test.mjs || { echo "::error::Deliberate test failed in .github/red.test.mjs"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
