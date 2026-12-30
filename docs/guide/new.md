@@ -14,6 +14,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Keyboard and mouse shortcuts](shortcuts.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it **Sidechain**, at the top right of
   the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app) Read more in [Mixing](mixing.md).
+- **Play from the clip you click.** Clicking the name of a clip now also moves the start marker to its beginning, so **Space** plays from
+  there. To split a clip, click it first and then place the marker inside it. Read more in [The arrangement](arrangement.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

@@ -580,7 +580,9 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
             } else if d.was_picked {
                 m.picked = [clip]
             }
+            if !d.shift && !d.copy { start_at_clip(mut m, clip) }
         }
+        .Edge { clip, right: _ } | .Fade { clip, right: _ } => start_at_clip(mut m, clip)
         .Body { clip: _ } => place_marker(mut m, d, t)
         .TakeLane { track, take: _ } => pick_piece(mut m, track, d.beat)
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
@@ -598,6 +600,11 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
+}
+
+// Playback starts at a clip that was clicked. What plays now goes on, and a recording keeps its place.
+priv fn start_at_clip(mut m: Model, clip: u32) {
+    if !m.taking() && m.song.clip(clip) is .Some(c) { m.marker = c.start }
 }
 
 priv fn place_marker(mut m: Model, d: Drag, t: Touch) {
