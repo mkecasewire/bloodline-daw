@@ -141,8 +141,9 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     alone.clips = [c.clone() for c in s.p.clips if c.track == track]
     alone.tracks = [Track {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
-        instrument: t.instrument.clone(), effects: [d.clone() for d in t.effects[from..at]]
+        instrument: t.instrument.clone(), effects: [d.clone() for d in t.effects[from..at]], lanes: [l.clone() for l in t.lanes if l.target != 0]
     }]
+    prune_lanes(mut alone)
     write_plan(alone, s.lists, renders, 1.0, true, 0, mut out)
 }
 
