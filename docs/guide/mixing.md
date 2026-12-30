@@ -144,6 +144,19 @@ In the mixer, the strip itself lists the effects:
 - The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
   strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
 
+## Use an effect on another track
+
+Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Hold **Ctrl** when you let go to copy it instead.
+
+Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
+**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
+To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+
+Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
+goes back to its own sound, and the line at the bottom says so.
+
 ## Start from ready settings
 
 Every built-in effect but **Room** has settings to start from, and so do the effects on notes. Open the effect and click the
@@ -157,19 +170,6 @@ had. After a change of your own the button says **Modified**.
   change the tempo.
 - **Make room for a track** needs that track under **Follows**. It keeps the track that you chose before.
 - **For a return** plays only the room, for a reverb that several tracks share.
-
-## Use an effect on another track
-
-Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
-Hold **Ctrl** when you let go to copy it instead.
-
-Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
-**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
-To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
-
-Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
-along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
-goes back to its own sound, and the line at the bottom says so.
 
 ## Compare two settings
 
