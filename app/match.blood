@@ -187,6 +187,12 @@ pub fn Model.match_report(mut m: Model, state: u32, values: [f64], text: str) ->
         m.stale = true
         return true
     }
+    if state == 0 && m.match_song.stage is .Settings {
+        m.match_song.file_name = ""
+        m.match_song.problem = text.clone()
+        m.stale = true
+        return true
+    }
     if !(m.match_song.stage is .Mixing | .Working) { return false }
     match state {
         0 => m.match_song = MatchSong {

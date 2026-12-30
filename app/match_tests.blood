@@ -100,9 +100,13 @@ test "stopping halfway cancels cleanly, errors show plainly, and late reports ar
     assert r.m.effects[r.m.effects.len() - 1] == (167, 1.0)
     r.click_on(0, "Start")
     assert r.m.match_song.problem.contains("Choose a song file first")
-    // Host reports a chosen file, then a failure reason.
+    // Host reports a chosen file, then a refused file pick while still in Settings clears file_name and shows the reason.
     assert r.m.match_report(4, [], "reference.wav")
     assert r.m.match_song.file_name == "reference.wav"
+    assert r.m.match_report(0, [], "That file could not be used: That song is silent or too short to measure.")
+    assert r.m.match_song.file_name == "" && r.m.match_song.problem.contains("silent")
+    // Host reports a valid file, then a failure after starting.
+    assert r.m.match_report(4, [], "reference.wav")
     r.click_on(0, "Start")
     assert r.m.match_report(0, [], "That song is silent or too short to measure.")
     assert r.m.match_song.problem.contains("silent")
