@@ -60,6 +60,24 @@ reaches the clip boundary or another note of the same pitch.
 You hear a note while you draw, hold or drag it. Switch off **Hear** to write in silence. The
 piano keys on the left always play, and you can slide along them.
 
+## Step by step
+
+With playback stopped, turn on **Step by step** in the note editor header to write notes one
+grid step at a time. When the grid is **Off**, each step is a sixteenth note.
+
+- Play single notes or chords on a MIDI keyboard or with the computer keys. You can press the
+  keys of a chord one at a time; Bloodline writes the whole chord with each note's velocity
+  once you let go, then moves the marker on by one step.
+- Press **0** (**Rest**) to leave a step empty and move forward.
+- Press **I** (**Tie**) to lengthen the previous step's notes by one step.
+- Press **B** (**Back**) to move back one step and remove the notes that start there.
+
+At the end of an arrangement clip, the clip grows by one bar if there is room. If another clip
+is in the way, or you are editing a launcher clip, Step by step stops and tells you.
+
+Each step counts as one undo step (**Ctrl+Z**). Step by step ends when you turn it off, start
+playback, or close the editor.
+
 ## Enter exact values
 
 Click a selected note's value on the left. Press **Enter** to accept it or **Esc** to

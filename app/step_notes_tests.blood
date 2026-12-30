@@ -1,0 +1,202 @@
+/// Tests for step-by-step note entry into the open note editor.
+namespace app;
+
+priv fn step_rig(dur: f64) -> (Rig, u32, u32) {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Synth") ?? 0
+    let _ = r.m.song.set_instrument(track, catalog.SYNTH)
+    let clip = r.m.song.add_note_clip(track, "Notes", 0.0, dur, []) ?? 0
+    r.m.open_notes(clip)
+    r.m.marker = 0.0
+    r.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    (r, track, clip)
+}
+
+priv fn step_notes_at(r: Rig, clip: u32) -> Vec<notes.Note> {
+    (r.m.song.clip_notes(clip) ?? []).to_vec()
+}
+
+priv fn step_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001 }
+
+test "step notes build a chord across slow presses and keep each velocity" {
+    let (r, _, clip) = step_rig(4.0)
+    assert r.m.step_notes.on
+    assert r.m.step_note(60, 0.35, true)
+    assert r.m.step_note(64, 0.82, true)
+    // Releasing the first key while the second is still held must not commit yet.
+    assert r.m.step_note(60, 0.0, false)
+    assert step_notes_at(r, clip).is_empty()
+    assert step_near(r.m.marker, 0.0)
+    // Pressing a third note before releasing the second joins the same chord.
+    assert r.m.step_note(67, 0.61, true)
+    assert r.m.step_note(64, 0.0, false)
+    assert step_notes_at(r, clip).is_empty()
+    // Releasing the last held key commits the whole chord and advances by 1/16 (0.25).
+    assert r.m.step_note(67, 0.0, false)
+    let xs = step_notes_at(r, clip)
+    assert xs.len() == 3
+    assert step_near(r.m.marker, 0.25)
+    assert xs[0].pitch == 60 && step_near(xs[0].start, 0.0) && step_near(xs[0].length, 0.25) && step_near(xs[0].velocity, 0.35)
+    assert xs[1].pitch == 64 && step_near(xs[1].start, 0.0) && step_near(xs[1].length, 0.25) && step_near(xs[1].velocity, 0.82)
+    assert xs[2].pitch == 67 && step_near(xs[2].start, 0.0) && step_near(xs[2].length, 0.25) && step_near(xs[2].velocity, 0.61)
+    // Entire chord is a single undo step.
+    assert r.m.song.undo()
+    assert step_notes_at(r, clip).is_empty()
+}
+
+test "step notes handle rest, tie and back" {
+    let (r, _, clip) = step_rig(4.0)
+    // Enter a two-note chord at beat 0.
+    assert r.m.step_note(60, 0.7, true)
+    assert r.m.step_note(64, 0.5, true)
+    assert r.m.step_note(60, 0.0, false)
+    assert r.m.step_note(64, 0.0, false)
+    assert step_near(r.m.marker, 0.25)
+    // Tie twice: length grows from 0.25 to 0.5 to 0.75.
+    r.m.step_tie()
+    assert step_near(r.m.marker, 0.5)
+    r.m.step_tie()
+    assert step_near(r.m.marker, 0.75)
+    let xs = step_notes_at(r, clip)
+    assert xs.len() == 2
+    assert step_near(xs[0].length, 0.75) && step_near(xs[1].length, 0.75)
+    // Rest advances marker and clears last_notes so a following tie does nothing.
+    r.m.step_rest()
+    assert step_near(r.m.marker, 1.0)
+    r.m.step_tie()
+    assert step_near(r.m.marker, 1.0)
+    let xs2 = step_notes_at(r, clip)
+    assert step_near(xs2[0].length, 0.75)
+    // Enter a note at beat 1.0, then Back removes it and returns to beat 1.0.
+    assert r.m.step_note(72, 0.9, true)
+    assert r.m.step_note(72, 0.0, false)
+    assert step_near(r.m.marker, 1.25)
+    assert step_notes_at(r, clip).len() == 3
+    r.m.step_back()
+    assert step_near(r.m.marker, 1.0)
+    assert step_notes_at(r, clip).len() == 2
+}
+
+test "step notes auto-grow at clip end in one undo step" {
+    let (r, _, clip) = step_rig(4.0)
+    r.m.marker = 3.75
+    // Step fits exactly inside the clip: no grow needed yet.
+    assert r.m.step_note(60, 0.8, true)
+    assert r.m.step_note(60, 0.0, false)
+    assert step_near(r.m.marker, 4.0)
+    assert r.m.song.clip(clip) is .Some(c1) && step_near(c1.dur, 4.0)
+    // Next step crosses the clip end and grows by one bar (4 beats) in one undo step.
+    assert r.m.step_note(62, 0.8, true)
+    assert r.m.step_note(62, 0.0, false)
+    assert r.m.step_notes.on
+    assert step_near(r.m.marker, 4.25)
+    assert r.m.song.clip(clip) is .Some(c2) && step_near(c2.dur, 8.0)
+    assert step_notes_at(r, clip).len() == 2
+    // Single undo reverts both the note and the clip auto-grow.
+    assert r.m.song.undo()
+    assert r.m.song.clip(clip) is .Some(c3) && step_near(c3.dur, 4.0)
+    assert step_notes_at(r, clip).len() == 1
+}
+
+test "step notes stop with a notice when blocked by another clip, song end or cell clip" {
+    // Blocked by the next clip on the same track.
+    let (r, track, clip) = step_rig(4.0)
+    let _ = r.m.song.add_note_clip(track, "Next", 4.0, 4.0, [])
+    r.m.marker = 4.0
+    assert r.m.step_note(60, 0.8, true)
+    assert r.m.step_note(60, 0.0, false)
+    assert !r.m.step_notes.on
+    assert !r.m.notice.is_empty()
+    assert r.m.song.clip(clip) is .Some(c) && step_near(c.dur, 4.0)
+
+    // Blocked at MAX_BEATS.
+    let r2 = Rig.empty()
+    let t2 = r2.m.song.add_track("Synth") ?? 0
+    let _ = r2.m.song.set_instrument(t2, catalog.SYNTH)
+    let c2 = r2.m.song.add_note_clip(t2, "End", session.MAX_BEATS - 4.0, 4.0, []) ?? 0
+    r2.m.open_notes(c2)
+    r2.m.marker = session.MAX_BEATS
+    r2.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    assert r2.m.step_notes.on
+    r2.m.step_rest()
+    assert !r2.m.step_notes.on
+    assert !r2.m.notice.is_empty()
+
+    // Blocked on a cell clip.
+    let r3 = Rig.empty()
+    let t3 = r3.m.song.add_track("Synth") ?? 0
+    let _ = r3.m.song.set_instrument(t3, catalog.SYNTH)
+    let row = r3.m.song.add_row("Row 1") ?? 0
+    let cell = r3.m.song.set_cell_notes(row, t3, "Cell", 4.0, []) ?? 0
+    r3.m.launch.open = true
+    r3.m.open_cell_notes(cell)
+    r3.m.with_notes { mut n => n.marker = 4.0 }
+    r3.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    assert r3.m.step_notes.on
+    r3.m.step_rest()
+    assert !r3.m.step_notes.on
+    assert !r3.m.notice.is_empty()
+}
+
+test "step notes follow triplet grids and fall back to sixteenth when Off" {
+    let (r, _, clip) = step_rig(4.0)
+    // 1/8 triplet is index 2 (1.0 / 3.0)
+    r.m.with_notes { mut n => n.roll.step = 2 }
+    assert r.m.step_note(60, 0.8, true)
+    assert r.m.step_note(60, 0.0, false)
+    assert step_near(r.m.marker, 1.0 / 3.0)
+    // 1/16 triplet is index 4 (1.0 / 6.0)
+    r.m.with_notes { mut n => n.roll.step = 4 }
+    assert r.m.step_note(62, 0.8, true)
+    assert r.m.step_note(62, 0.0, false)
+    assert step_near(r.m.marker, 0.5)
+    // Off is index 6 (0.0) -> fallback 0.25
+    r.m.with_notes { mut n => n.roll.step = 6 }
+    assert r.m.step_note(64, 0.8, true)
+    assert r.m.step_note(64, 0.0, false)
+    assert step_near(r.m.marker, 0.75)
+    let xs = step_notes_at(r, clip)
+    assert xs.len() == 3
+    assert step_near(xs[0].length, 1.0 / 3.0)
+    assert step_near(xs[1].length, 1.0 / 6.0)
+    assert step_near(xs[2].length, 0.25)
+}
+
+test "step notes release held keys on unplug and end on toggle, play or close" {
+    let (r, _, clip) = step_rig(4.0)
+    assert r.m.step_note(60, 0.6, true)
+    assert r.m.step_note(64, 0.7, true)
+    // Simulate MIDI unplug before note-off arrives.
+    r.m.release_all_step_notes()
+    assert !r.m.step_notes.held[60] && !r.m.step_notes.held[64]
+    assert !r.m.step_notes.entered
+    assert step_notes_at(r, clip).len() == 2
+    assert step_near(r.m.marker, 0.25)
+
+    // Toggle off ends step mode.
+    r.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    assert !r.m.step_notes.on
+
+    // Playback start ends step mode.
+    r.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    assert r.m.step_notes.on
+    play(mut r.m, 0.0)
+    assert !r.m.step_notes.on
+
+    // Closing the note editor ends step mode.
+    r.m.clock.playing = false
+    r.m.on_step_notes(.Toggle, mut ui.Cmds.new())
+    assert r.m.step_notes.on
+    let _ = on(mut r.m, .CloseNotes, ui.Cmds.new())
+    assert !r.m.step_notes.on && r.m.notes.is_none()
+}
+
+test "app_step_note export refuses damaged input" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert !app_step_note(0, 60, 0.8, true)
+    assert !app_step_note(h, 128, 0.8, true)
+    assert !app_step_note(h, 60, std.f64.NAN, true)
+    assert !app_step_note(h, 60, 1.5, true)
+    assert !app_step_note(h, 60, -0.1, true)
+    let _ = close_surface(h)
+}

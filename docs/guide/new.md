@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Write notes one step at a time.** Turn on **Step by step** in the note editor when stopped, then play single notes or chords
+  on a MIDI keyboard or computer keys. [Step by step](app) Read more in [Writing notes](notes.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
   Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
 - **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
