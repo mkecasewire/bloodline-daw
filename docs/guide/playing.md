@@ -2,26 +2,51 @@
 
 [First song and guide index](README.md) · [Writing notes](notes.md) · [Shortcuts](shortcuts.md)
 
-Play the instrument of a track with the keys of your computer or a MIDI keyboard. You hear it
-with the sound, effects and volume of that track, while the song plays or stands still.
+You can play along with the song or try a sound while playback is stopped.
+Your notes go through the selected track's instrument, effects and volume control.
 
-## With the computer keys
+## Choose a track
 
-1. Click the **piano button** at the top right, or choose **Play an instrument** in the project menu.
-2. Select a track with an instrument. In an empty song, click **Add a synth**. If the track has
-   no instrument yet, click **Choose one**.
-3. Play. The middle row from **A** is the white keys, and the row above has the black ones.
-   **Z** and **X** change the octave, **C** and **V** how loud the notes are.
+1. Click the piano button near the top right. On a narrow screen, open the project menu
+   and choose **Play an instrument**.
+2. Click a track name or one of its clips. The panel shows which track you're playing.
+3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
+   In an empty song, click **Add a synth** to make a track.
 
-Those keys are not shortcuts now. Press **Esc** or click the piano button again to get the
-shortcuts back. Many computer keyboards can't tell more than a few keys held together.
+Changing tracks ends the notes you're holding. You can leave the panel open as you
+work on the song.
 
-## With a MIDI keyboard
+## Use the computer keyboard
 
-1. Connect the keyboard, click the piano button and choose **Use a MIDI keyboard**.
-2. Allow MIDI when the browser asks. The panel then shows the name of the keyboard.
+Click outside any text field. At first, **A** plays middle C (C4) at 80% loudness.
+The piano picture shows which keys are down. Clicking it doesn't play a note.
 
-From then on it plays the selected track, also with the panel closed. The sustain pedal works.
+| Keys | What they play |
+| --- | --- |
+| A S D F G H J | The white keys from C to B. |
+| K L semicolon apostrophe | C, D, E and F in the next octave. |
+| W E T Y U | The black keys above C, D, F, G and A. |
+| O P | The next two black keys. |
+| Z and X | Move down or up an octave. |
+| C and V | Play the next notes softer or louder. |
+
+The letters show the positions on a QWERTY keyboard. The same positions work on
+other layouts. For the drum machine, press **Z** twice from C4. Its pads use
+MIDI notes 36 to 51, starting at C2.
+
+While the panel is open, these keys play the instrument or change how you play.
+Use **Close**, **Esc** or the piano button to get the usual shortcuts back.
+
+## Use a MIDI keyboard
+
+Connect your keyboard. Open the piano panel and click **Use a MIDI keyboard**.
+Allow MIDI access if the browser asks. The panel lists the connected inputs.
+If your browser doesn't offer MIDI access, you can still use the computer keys.
+
+Once connected, the MIDI keyboard plays the selected track even with the panel
+closed. The sustain pedal holds notes until you lift it.
+Bloodline tries to reconnect when you reload if the browser still allows access.
+
 Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
 
 ## Bend a note or add vibrato
@@ -43,12 +68,6 @@ the middle, vibrato from the bottom up. To take them out, right-click the clip a
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
-## Choosing an instrument
-
-Bloodline includes **Strings** (plucked strings, struck bars and electric piano, chosen with **Model**)
-and **Granular** (turns a recording into a cloud of grains). **Granular** needs an audio file on the
-left side of the **Instrument** tab and stays silent until one is assigned.
-
 ## Play a VST3 instrument
 
 Select a track with a VST3 instrument and play. The Bloodline Companion app must be running and connected. The
@@ -61,12 +80,11 @@ effect on the track adds a little more.
 
 ## If you hear nothing
 
-- Look at the panel. It says when the track is muted, has no instrument, or is a **Sampler** or
-  **Granular** track without a recording yet.
-- If another track has **S** on, only that one is heard.
-- For a VST3 instrument, check that the Bloodline Companion app is open.
+Check the track name in the panel. Look for a missing or switched-off instrument,
+a muted track or another track playing solo. If some notes of a chord are missing, try fewer
+keys together. Many computer keyboards have a limit.
 
-If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
-that Bloodline can't remove.
+If the sound comes late, use wired headphones or speakers. Bluetooth adds a delay that
+Bloodline can't remove. For a VST3 instrument, check that the companion is running.
 
-To keep what you play, see [Record notes and sound](recording.md).
+To keep what you play, [record it as notes](recording.md).

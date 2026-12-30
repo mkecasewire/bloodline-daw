@@ -1,55 +1,105 @@
-# SF2 and SFZ instruments
+# Choose an instrument
 
-[First song and guide index](README.md) · [Play an instrument](playing.md) · [Writing notes](notes.md)
+[First song and guide index](README.md) · [Writing notes](notes.md) · [Mixing](mixing.md)
 
-SF2 and SFZ files hold recorded instruments: a piano, strings, a drum kit. Bloodline plays them
-on a track. Many are free to download. Check the licence before you publish music made with one.
+An ordinary track can have one instrument. It plays the track’s notes.
+Recordings on the same track pass through the same effects. Groups, returns
+and Main mix other tracks and can’t play instruments.
 
-## Load an instrument
+## Pick a sound
 
-1. Drop an `.sf2` file on Bloodline. For SFZ, drop the **whole folder** or a ZIP of it, because
-   the recordings are separate files beside the `.sfz` file.
-2. If the file has more than one sound, click the one you want.
-3. The sound gets a track of its own. If the **Instrument** tab of a track is open, that track
-   gets the sound instead. Undo brings back what was there.
+1. Press **Alt+Shift+T** for a new instrument track. For an existing track,
+   choose **Instrument** in its track menu, or click **FX** then **Instrument**.
+   The little keys beside **FX** reopen an existing instrument.
+2. Choose a kind of instrument. If one is already there, click its name to switch.
+   **Replace instrument** discards the old settings and file assignments.
+   **Cancel** keeps them.
+3. Click the sound name to see the presets. In a long list use **Earlier sounds**
+   and **More sounds**. **Previous** and **Next** step through the sounds.
+4. [Write notes](notes.md) or [play the instrument](playing.md) to hear it.
+   Click **On** to silence it and **Off** to bring it back.
 
-You can also start from the panel: open the **Instrument** tab, click the name of the instrument
-and choose **SF2 / SFZ**. **SF2 or SFZ file…** picks another sound from the same file.
+Drag a slider, or double-click its value, type and press **Enter**. You can also
+use **Tab** to reach a control and the arrows to adjust a slider. Hold **Shift**
+for smaller steps. **Earlier** and **More** show other settings.
 
-Only the recordings of the sound you choose are kept. They are part of the song, so a saved
-project file opens on another computer without the SF2 or SFZ file. Two tracks with the same
-instrument share its recordings.
+**Modified** means the settings no longer match a preset. Choose **Replace sound**
+to discard those edits when switching presets. **Undo** takes back a whole
+preset change or drag.
 
-## Use it in other songs
+**Remove instrument** leaves the notes and effects in place. The notes stay
+silent until you choose an instrument again.
 
-Click the name of the sound in the panel and choose **Save sound…**. The instrument is then in that
-list in every song, with its settings and recordings, and you do not need the file any more.
-[Shape the sound](sound.md) says more about your own sounds.
+## Synths and keyboards
 
-## Settings
+- **Synth** mixes two oscillators and noise. Choose **Saw**, **Pulse**, **Triangle**
+  or **Sine** for each oscillator. Pulse width only affects a pulse wave.
+  Lower **Cutoff** for a darker sound. The filter envelope changes the tone
+  over time. The amplitude envelope changes the loudness.
+- **FM synth** uses four oscillators called operators. **Two pairs**, **Three mods**
+  and **Stack** change which operators alter the pitch of others. **Additive**
+  mixes the four directly. Try changing one operator’s ratio for a different tone.
+- **Wavetable** moves through a set of wave shapes. Try a preset, then change
+  the position in a table or the mix between the two oscillators.
+- **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
+  **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
+  means slow and **On** means fast. **Spin time** sets how long the change
+  takes. Try **Soft reed** and **Spinning brass**.
+- **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
+  a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
+  a pulse. Compare **Felt hammers** and **Bell attack**.
+- **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
+- **Granular** turns a recording into a cloud of short grains. It is silent until you choose
+  an audio file on the left of the panel.
 
-- **Tune** moves the pitch, in cents. 100 cents are one key.
-- **Release length** makes notes ring shorter or longer after you let go.
-- **Velocity** at 0 plays soft and hard notes equally loud. They still use different recordings.
-- **Level** is the volume.
+## Play a recording
 
-## What is not played
+**Sampler** plays one recording at different pitches. Drag a file from
+**Project audio** to the waveform or click **Choose file**. **Import audio**
+adds a file to the project. **Previous files** and **More files** page through
+a long list. Choose a recording to assign it.
 
-The left end of the panel lists the settings of the file that Bloodline skipped. These are not
-supported yet:
+- Set **Root** to the key that should play at the original pitch.
+  Type a note such as `C4` or its MIDI number, `60`.
+- Drag **Start** and **End** on the waveform. With **Loop** on, the sound
+  repeats from the loop point. Move the loop handle to change what repeats.
+  Loop edits take effect on the next note. With a handle selected, use the
+  left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- Try **Natural** for a quick attack or **Slow swell** for a gradual start.
 
-- Compressed SoundFonts (SF3) and encrypted instruments.
-- Vibrato, tremolo and other slow movement (LFOs), and the envelope that bends the pitch.
-- Filters other than low-pass, and equalisers, reverb and chorus set in the file.
-- Sounds that play when you let go of a key, or only with the pedal or a connected note.
-- Switching between ways of playing with special keys. The first or preset one is used.
-- Pitch bend, the modulation wheel and other controllers.
-- Editing the zones.
+**Replace** lets you pick another recording. **Clear assignment** disconnects
+it from the instrument. **Reveal file** finds it in the project list.
+These actions leave the original recording intact. If the file is missing,
+use **Replace** to choose an available one.
 
-## If it does not load
+## Build a drum kit
 
-- **The recordings are not in the selection:** you chose just the `.sfz` file. Drop its folder.
-- **It needs too much memory:** one sound can use 512 MB. Look for a smaller version, often called
-  light or 16-bit.
-- **Some recordings were not found:** the keys that need them are silent. Check that the folder is complete.
-- MP3, OGG and FLAC recordings work if your browser can read them.
+**Drum machine** has 16 pads on MIDI keys 36 to 51. Choose a pad to edit it.
+Pick **Kick**, **Snare**, **Hat**, **Clap**, **Tom** or **Cymbal** as the source
+for a built-in sound. **Tight kit** has shorter hits than **Studio kit**.
+
+Choose a pad and layer, then assign a recording as for the sampler.
+This sets the source to **Sample**. A drop on another pad fills its first
+layer. A drop on the current pad fills the selected layer. You can also
+drop directly on a layer number.
+
+Each pad can use up to eight layers. Fill every layer in use to avoid silent hits.
+Normally harder hits choose higher layers. Turn on **Round robin** to cycle
+through them instead. Give two pads the same nonzero **Choke group** to let
+one hit cut off the other, as with a closed and open hi-hat.
+**Cut previous** stops an earlier hit on the same pad.
+
+## Load an SF2 or SFZ instrument
+
+Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
+piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
+
+## Use a VST3 instrument
+
+Choose **VST3 instrument…** in the list of kinds to play notes through a plugin on
+your Windows computer. See [VST3 plugins](plugins.md).
+
+## Keep a sound you made
+
+Click the name of the sound and choose **Save sound…**. Your sounds come first in the same
+list, in every song. See [Save your own sounds](sound.md).

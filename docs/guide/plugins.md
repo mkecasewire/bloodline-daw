@@ -1,0 +1,61 @@
+# Use VST3 plugins
+
+[First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
+
+Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
+plugins installed on your Windows computer, run **Bloodline Companion** on that computer.
+
+## Connect the companion
+
+1. Start **BloodlineCompanion.exe**. Click the project name in Bloodline and choose
+   **Preferences**, then **Plugins**.
+2. If the browser asks, allow Bloodline to reach apps on this computer. If the
+   companion is missing, check that it’s running and click **Look again**.
+3. Click **Show a code**. Copy the six digits from the companion’s window into
+   **Code** and click **Pair**. Use **Show a new code** if you need another one.
+   The browser remembers the pairing.
+4. Wait for the scan. The panel lists any files it couldn’t open. After installing
+   another plugin, click **Look for new plugins**. Click **Close** to return to the song.
+
+## Put an effect on a track
+
+1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
+   **Connect** opens the Plugins preferences if you still need to pair.
+2. Type part of the name or maker to narrow the list. Use **More** and **Back**
+   to change pages. Click an effect to add it or **Cancel** to leave the list.
+3. Adjust the sound in the plugin’s own window. To get back to it, select the
+   effect in the chain and click **Open its window**. The project remembers
+   the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
+
+## Play notes with a VST3 instrument
+
+1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
+   **Instrument** in its menu.
+2. Click the kind of instrument and choose **VST3 instrument…**. Pick one from the list.
+3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
+
+You can also [play it by hand](playing.md), and it plays notes in the
+[clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
+instruments, get the newest one.
+
+To make a knob change during the song, click **Automate a setting…** beside the plugin. See
+[Automation](automation.md).
+
+## Check the sound before exporting
+
+The companion processes the track ahead of playback. While it works you may hear
+the track without the plugin. Wait for the panel to say the track plays through it.
+If the plugin stopped unexpectedly, try **Open its window** to restart it.
+An effect that rings on for more than ten seconds after the last clip gets cut off.
+
+Without the companion, Bloodline can play a matching result stored in this browser.
+Changing the sound going into the plugin can make that result unusable. The browser
+can also clear it. A saved project file doesn’t include this stored sound.
+To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+
+## What does not work yet
+
+- The pitch and modulation wheels do not reach VST3 instruments. The sustain pedal works.
+- Plugins on groups, returns and Main are left out while you play by hand or a launcher cell plays.
+- VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the
+  VST3 version of a VST2 plugin.
