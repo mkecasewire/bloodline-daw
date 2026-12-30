@@ -39,7 +39,7 @@ priv fn touch(p: Project, a: Clip, b: Clip) -> bool {
 
 // The crossfade of up to `length` seconds between two clips that touch. It lies half on each side of the edge, unless a
 // recording ends sooner; then the other one plays further. `taken` seconds of the left clip belong to the blend before it.
-priv fn blend(samples: Vec<Sample>, bpm: f64, a: Clip, b: Clip, taken: f64, length: f64) -> Option<Crossfade> {
+priv fn blend(samples: Vec<Sample>, bpm: Tempo, a: Clip, b: Clip, taken: f64, length: f64) -> Option<Crossfade> {
     let .Some(i) = sample_index(samples, a.sample) else { return .None }
     if sample_index(samples, b.sample).is_none() || a.fade_out > 0.0 || b.fade_in > 0.0 { return .None }
     let left = a.speed(bpm)

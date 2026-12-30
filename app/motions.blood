@@ -9,7 +9,7 @@ priv const COUNTS: [u64; 6] = [2, 4, 8, 12, 16, 32]
 
 // The lengths to choose from, in beats: parts of a whole note, then bars.
 priv fn rounds(m: Model) -> Vec<(str, f64)> {
-    let bar = m.song.project().beats_per_bar.to_f64()
+    let bar = m.bars().at(m.marker).to_f64()
     let all: Vec<(str, f64)> = [("1/16", 0.25), ("1/8", 0.5), ("1/4", 1.0), ("1/2", 2.0)]
     for (name, n) in [("1 bar", 1.0f64), ("2 bars", 2.0), ("4 bars", 4.0), ("8 bars", 8.0)] { all.push((name.clone(), n * bar)) }
     all
@@ -19,7 +19,7 @@ priv fn rounds(m: Model) -> Vec<(str, f64)> {
 /// either way.
 pub fn Model.open_motion(mut m: Model, of: session.Control, x: f64, y: f64) {
     if m.song.motion(of).is_none() {
-        let beats = m.song.project().beats_per_bar.to_f64()
+        let beats = m.bars().at(m.marker).to_f64()
         if !m.set_motion(of, session.Motion { param: of.param, shape: 0, beats, depth: 0.25 }) { return }
     }
     m.menu = .Motion { of, x, y }

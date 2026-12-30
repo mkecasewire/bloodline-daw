@@ -187,8 +187,8 @@ test "positions read as bar, beat and sixteenth" {
         (0.0, 4, "1.1.1"), (0.25, 4, "1.1.2"), (3.99, 4, "1.4.4"), (4.0, 4, "2.1.1"), (3.9999999, 4, "2.1.1"),
         (7.5, 3, "3.2.3"), (-5.0, 4, "1.1.1"), (std.f64.NAN, 4, "1.1.1"), (2.0, 0, "3.1.1"),
     ]
-    for c in cases { assert position_text(c.0, c.1) == c.2 }
-    assert beats_to_seconds(3.0, 90.0) == 2.0 && seconds_to_beats(2.0, 90.0) == 3.0
+    for c in cases { assert position_text(c.0, Meter.steady(c.1)) == c.2 }
+    assert beats_to_seconds(3.0, Tempo.steady(90.0)) == 2.0 && seconds_to_beats(2.0, Tempo.steady(90.0)) == 3.0
 }
 
 test "grid steps" {

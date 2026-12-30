@@ -40,6 +40,22 @@ To change a clip just once, right-click it. **Tempo and pitch…** makes a new r
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
+## Change the tempo within a song
+
+Right-click the numbered ruler where the change should come and choose **Tempo and time
+signature…**, then **Change the tempo at…**, and type the new tempo. It holds until the next change. For a gradual change, open
+the same menu and choose **Glide to…**: the tempo then moves there in a straight line from
+the change before.
+
+The same menu sets the **time signature** from that bar on.
+
+Each change has a flag at the bottom, beside **Main**. Click it to go there and open the
+menu, which also removes it. The tempo and **4/4** at the top always show and edit what
+holds at the start marker. With the keyboard, open **4/4** and choose **Change within the song…**.
+
+Two things need one tempo: a clip that follows the tempo, while it plays, and the clip
+launcher, for the whole song. Bloodline tells you when one of them is in the way.
+
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose

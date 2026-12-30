@@ -96,8 +96,8 @@ priv fn read_controls(mut p: Plan, at: u64, clock: u64, rate: f64) {
         }
     }
     read_lanes(mut p, at.to_f64() / rate)
-    let beat = clock.to_f64() / rate * p.bpm / 60.0
-    let glide = SLOPE_S * p.bpm / 60.0
+    let (beat, bpm) = beat_at(p.paces, clock.to_f64(), rate)
+    let glide = SLOPE_S * bpm / 60.0
     for k in 0..p.motions.len() {
         let m = p.motions[k].clone()
         let i = m.index

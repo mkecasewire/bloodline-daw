@@ -116,8 +116,8 @@ pub struct Clip {
 @derive(Eq, std.Json)
 pub struct Project {
     pub name: str
-    pub bpm: f64
-    pub beats_per_bar: u32
+    pub bpm: Tempo
+    pub beats_per_bar: Meter
     pub loop_on: bool
     pub loop_start: f64
     pub loop_end: f64
@@ -179,8 +179,8 @@ pub struct Session {
 priv fn empty_project() -> Project {
     Project {
         name: "Untitled"
-        bpm: DEFAULT_BPM
-        beats_per_bar: 4
+        bpm: Tempo.steady(DEFAULT_BPM)
+        beats_per_bar: Meter.steady(4)
         loop_on: false
         loop_start: 0.0
         loop_end: 16.0
@@ -239,16 +239,16 @@ pub fn Session.clip(s: Session, id: u32) -> Option<view Clip> {
 }
 
 /// The beat a clip ends on.
-pub fn Clip.end(c: Clip, bpm: f64) -> f64 { c.beat_at(c.dur, bpm) }
+pub fn Clip.end(c: Clip, bpm: Tempo) -> f64 { c.beat_at(c.dur, bpm) }
 
 /// The beat of a place inside a clip, counted in its source from its left edge.
-pub fn Clip.beat_at(c: Clip, inside: f64, bpm: f64) -> f64 {
-    c.start + if c.tempo == 0.0 { seconds_to_beats(inside, bpm) } else { inside * (c.tempo / 60.0) }
+pub fn Clip.beat_at(c: Clip, inside: f64, bpm: Tempo) -> f64 {
+    if c.tempo == 0.0 { bpm.after(c.start, inside) } else { c.start + inside * (c.tempo / 60.0) }
 }
 
 /// The place inside a clip at a beat, counted in its source from its left edge. The reverse of `beat_at`.
-pub fn Clip.inside(c: Clip, beat: f64, bpm: f64) -> f64 {
-    if c.tempo == 0.0 { beats_to_seconds(beat - c.start, bpm) } else { (beat - c.start) * (60.0 / c.tempo) }
+pub fn Clip.inside(c: Clip, beat: f64, bpm: Tempo) -> f64 {
+    if c.tempo == 0.0 { bpm.between(c.start, beat) } else { (beat - c.start) * (60.0 / c.tempo) }
 }
 
 /// The beat the last clip ends on; 0 without clips.
@@ -256,6 +256,24 @@ pub fn Project.length(p: Project) -> f64 {
     let end: f64 = 0.0
     for c in p.clips { end = std.f64.max(end, c.end(p.bpm)) }
     end
+}
+
+/// The beat each clip is heard until, in the order of `clips`: its end, or where a later clip on its track begins. Clips
+/// overlap when the tempo rises, because audio keeps its length in seconds. Their stored lengths stay, for when it falls.
+pub fn Project.heard_ends(p: Project) -> Vec<f64> {
+    let ends = [c.end(p.bpm) for c in p.clips]
+    let rows = [i for i in 0..p.clips.len()]
+    rows.sort_by { i, j =>
+        let a: view Clip = p.clips[i]
+        let b: view Clip = p.clips[j]
+        if a.track != b.track { a.track.cmp(b.track) } else { a.start.cmp(b.start) }
+    }
+    for k in 1..rows.len() {
+        let next: view Clip = p.clips[rows[k]]
+        let i = rows[k - 1]
+        if p.clips[i].track == next.track && next.start < ends[i] - TOUCH { ends[i] = next.start }
+    }
+    ends
 }
 
 /// Whether a track is heard: neither it nor a group around it is muted and, if anything is soloed, so is it, a group
@@ -331,7 +349,9 @@ priv fn changed(mut s: Session, other: Project) {
     let same_tracks = p.tracks.len() == other.tracks.len() && for i in 0..p.tracks.len() {
         if !same_routes(p.tracks[i], other.tracks[i]) { break false }
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
-    if !same_tracks || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells { new_material(mut s) }
+    // One signature is in the head of every plan, several only in a whole one.
+    let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {
@@ -480,23 +500,21 @@ pub fn Session.set_name(mut s: Session, name: str) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets the tempo, clamped to 20 to 400. Clips keep their start beat. Audio keeps its length in seconds, so clips may
+/// Sets the tempo the song begins with, clamped to 20 to 400. Clips keep their start beat. Audio keeps its length in seconds, so clips may
 /// overlap; notes and audio that follows the tempo keep theirs in beats. False during a take, if a cell would last less than
 /// `MIN_CELL_BEATS`, and if a clip that follows would play slower than `MIN_SPEED` or faster than `MAX_SPEED`.
 pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
-    if !bpm.is_finite() || s.take.is_some() { return false }
-    let before = s.p.clone()
-    s.p.bpm = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
-    finish(mut s, move before)
+    s.set_tempo(0.0, bpm, false)
 }
 
-/// Sets the tempo for an outside clock, without adding an undo step. Same clamps and checks as `set_bpm`.
+/// Sets the tempo for an outside clock, without adding an undo step. Same clamps and checks as `set_bpm`; false also for a
+/// song whose tempo changes.
 pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
-    if !bpm.is_finite() || s.take.is_some() { return false }
+    if !bpm.is_finite() || s.take.is_some() || !s.p.bpm.is_steady() { return false }
     let next = std.f64.clamp(bpm, MIN_BPM, MAX_BPM)
-    if s.p.bpm == next { return true }
+    if s.p.bpm.start() == next { return true }
     let before = s.p.clone()
-    s.p.bpm = next
+    s.p.bpm = Tempo.steady(next)
     if !keeps_frozen(s.p, before) || !cells_fit(s.p) || !speeds_fit(s.lists, s.p) {
         s.p = before
         return false
@@ -505,12 +523,8 @@ pub fn Session.follow_bpm(mut s: Session, bpm: f64) -> bool {
     true
 }
 
-/// Sets the beats in a bar, clamped to 1 to 16.
-pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool {
-    let before = s.p.clone()
-    s.p.beats_per_bar = std.num.clamp(n, 1, MAX_BEATS_PER_BAR)
-    finish(mut s, move before)
-}
+/// Sets the beats in a bar that the song begins with, clamped to 1 to 16.
+pub fn Session.set_beats_per_bar(mut s: Session, n: u32) -> bool { s.set_signature(0, n) }
 
 /// Sets the loop to the beats between `a` and `b`, in either order. False when shorter than `MIN_LOOP`,
 /// and during a take.
@@ -569,7 +583,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         for r in renders { if r.is_some() { clips += 1 } }
         if main.is_some() { clips += 1 }
     }
-    let rows = if whole { note_rows(lists, p, take) } else { [] }
+    let ends = if whole { p.heard_ends() } else { [] }
+    let rows = if whole { note_rows(lists, p, take, ends) } else { [] }
     for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } }
     let placed: u64 = 0
     for r in rows { placed += r.len() }
@@ -607,6 +622,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for (place, param, xs) in turned { lanes.push(([4.0, place.to_f64(), param.to_f64()], xs.view_of())) }
     let points: u64 = 0
     for (_, xs) in lanes { points += xs.len() }
+    // Where the tempo and the time signature change; nothing at all if they do not.
+    let changes = if whole { changes_of(p) } else { [] }
     let lined = whole && p.clips.view_of().any({ c => !c.line.is_empty() })
     let blended = if lined { heard_clips(samples, p) } else { [] }
     // The lines over clips, each with the clip's place in the table.
@@ -628,12 +645,12 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         }
     }
     let motions = motion_words(p, devices)
-    let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 12 * cells
+    let need = changes.len() + 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed + 4 * (lanes.len() + lines.len()) + 2 * points + motions.len() + 4 * looped + 12 * cells
     if out.len() < need { return need }
     let head: [f64; 20] = [
-        2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on),
+        2.0, p.bpm.start(), p.beats_per_bar.at(0.0).to_f64(), flag(p.metronome), flag(p.loop_on),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
-        tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, flag(whole),
+        tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, if whole { 1.0 + changes.len().to_f64() } else { 0.0 },
         clips.to_f64(), placed.to_f64(), (lanes.len() + lines.len()).to_f64(), points.to_f64(), cells.to_f64(),
     ]
     let at: u64 = 0
@@ -668,11 +685,14 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         // The length and the fades count in seconds of the song.
         let pace = c.speed(p.bpm)
         let x = if blended.is_empty() { Heard {} } else { blended[i] }
+        // A later clip cuts this one off, with its fade out.
+        let cut = ends[i] < c.end(p.bpm) - TOUCH
+        let dur = if cut { p.bpm.between(c.start, ends[i]) } else { c.dur / pace }
         put(mut out, mut at, [
             track.to_f64(), sample.to_f64(), std.f64.max(0.0, beats_to_seconds(c.start, p.bpm) - x.before)
-            std.f64.max(0.0, offset - x.before * speed), c.dur / pace + x.before + x.after, c.gain
+            std.f64.max(0.0, offset - x.before * speed), dur + x.before + x.after, c.gain
             if x.fade_in != 0.0 { x.fade_in } else { c.fade_in / pace }
-            if x.fade_out != 0.0 { x.fade_out } else { c.fade_out / pace }, speed,
+            if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { c.fade_out / pace }, speed,
         ])
     }
     renders.push(main)
@@ -707,7 +727,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
             let in_beats = x.tempo != 0.0
             // Its sound was made to repeat, so nothing is to hide the place where it does.
             let seamless = !x.once && stretches.view_of().any({ y => y.id == sample && y.from == x.offset && y.dur == x.dur })
-            let pace = if in_beats { p.bpm / x.tempo } else { 1.0 }
+            let pace = if in_beats { p.bpm.start() / x.tempo } else { 1.0 }
             put(mut out, mut at, [
                 track, c.row.to_f64(), x.id.to_f64(), sample.to_f64(), offset, if in_beats { x.beats(p.bpm) } else { x.dur }, x.gain
                 x.fade_in / pace, x.fade_out / pace, if seamless { 2.0 } else { flag(x.once) }, speed, flag(in_beats),
@@ -716,7 +736,18 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
             put(mut out, mut at, [track, c.row.to_f64(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
         }
     }
+    put(mut out, mut at, changes)
     need
+}
+
+priv fn changes_of(p: Project) -> Vec<f64> {
+    if is_even(p) { return [] }
+    let tempos = p.bpm.points()[1..]
+    let bars = p.beats_per_bar.list[1..]
+    let words = [tempos.len.to_f64(), bars.len.to_f64()]
+    for x in tempos { for w in [x.beat, x.bpm, flag(x.ramp)] { words.push(w) } }
+    for x in bars { for w in [p.beats_per_bar.beat_of(x.bar.to_f64()), x.beats.to_f64()] { words.push(w) } }
+    words
 }
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }

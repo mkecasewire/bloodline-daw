@@ -65,7 +65,7 @@ priv fn draw_clip_rows(mut v: ui.View<Msg>, r: Roll) {
     for i in from..to { v.row_ix(i, ui.Box { h: px(CLIP_ROW_H - 2.0) }) { mut v =>
         let c = r.clips[i]
         let on = c.id == r.clip
-        button(mut v, "clip", "${c.name}, bar ${ruler_label(c.from, r.beats_per_bar)}", if on { .On } else { .Plain }, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, Msg.EditNotes { clip: c.id })
+        button(mut v, "clip", "${c.name}, bar ${ruler_label(c.from, r.meter)}", if on { .On } else { .Plain }, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, Msg.EditNotes { clip: c.id })
         if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
     } }
     if all > fits { button(mut v, "more", "${all - (to - from)} more clips", .Plain, FILES_W - 21.0, CLIP_ROW_H - 2.0, false, ask(.MoreClips)) }
@@ -143,12 +143,10 @@ priv fn draw_roll_ruler(mut v: ui.View<Msg>, r: Roll) {
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.stack("ruler", ui.Box { h: px(ROLL_RULER_H), style: bg }) { mut v =>
         block(mut v, 0.0, ROLL_RULER_H - 1.0, KEYS_W + r.grid_w(), 1.0, rgb(RULE))
-        let label = ruler_steps(r.beats_per_bar, r.zoom).0
-        let beats: Vec<f64> = []
-        lines(r, label) { beat => if beat >= r.left { beats.push(beat) } }
+        let beats = [x.0 for x in ruler_lines(r.meter, r.zoom, r.left, r.left + r.grid_w() / r.zoom) if x.1 && x.0 >= r.left]
         for beat in beats { block(mut v, KEYS_W + std.f64.floor(r.x_of(beat)), 6.0, 1.0, ROLL_RULER_H - 7.0, rgb(RULE)) }
         for beat in beats {
-            write(mut v, ruler_label(beat, r.beats_per_bar), KEYS_W + std.f64.floor(r.x_of(beat)) + 4.0, 4.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
+            write(mut v, ruler_label(beat, r.meter), KEYS_W + std.f64.floor(r.x_of(beat)) + 4.0, 4.0, 60.0, 13.0, DARK, ui.Font.sized(10.5, ui.FACE_MONO))
         }
     }
     v.on_input(|move e| {
@@ -270,10 +268,12 @@ priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
 
 // The lines of the grid's steps, beats and bars, none closer than 8 pixels.
 priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
-    let bar = std.f64.max(r.beats_per_bar.to_f64(), ruler_steps(r.beats_per_bar, r.zoom).0)
-    for (step, ink) in [(ROLL_STEPS[r.step].1, LINE_STEP), (1.0, LINE_BEAT), (bar, RULE)] {
+    for (step, ink) in [(ROLL_STEPS[r.step].1, LINE_STEP), (1.0, LINE_BEAT)] {
         if step * r.zoom < 8.0 { continue }
         lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }
+    }
+    for (beat, _) in r.meter.lines(r.left, r.left + r.grid_w() / r.zoom, { n => let bar = std.f64.max(n.to_f64(), ruler_steps(n, r.zoom).0); (bar, bar) }) {
+        block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(RULE))
     }
     // What lies outside the clips of the track is not heard. Those beside the edited one are a little darker than it.
     let heard = [(c.from, c.to, c.id != r.clip) for c in r.row()]

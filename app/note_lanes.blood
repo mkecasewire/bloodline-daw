@@ -68,7 +68,7 @@ pub fn Roll.place_curve(mut r: Roll) {
     if !r.on_curve() || r.zoom <= 0.0 { return }
     r.curve.colour = r.colour
     r.curve.drawing = r.drawing
-    r.curve.place(r.grid_w(), r.zoom, r.left, r.beats_per_bar, r.unit(false), r.playhead ?? r.marker)
+    r.curve.place(r.grid_w(), r.zoom, r.left, session.Lines { meter: r.meter.clone(), every: r.unit(false) }, r.playhead ?? r.marker)
 }
 
 /// Handles a message to the curve. The wheels to store, if it changed them.

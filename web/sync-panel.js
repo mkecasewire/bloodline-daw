@@ -85,26 +85,27 @@ export function createSyncPanel({
   function readTransport() {
     const ui = getUi?.()
     if (ui?.exports?.app_transport_state) {
-      const data = new Float64Array(5)
+      const data = new Float64Array(6)
       const got = pull(ui.exports, Float64Array, (ptr, len) => ui.exports.app_transport_state(ui.handle, ptr, len))
       if (got.length >= 5) {
-        data.set(got.subarray(0, 5))
+        data.set(got.subarray(0, 6))
         if (data[1] > 0 && Number.isFinite(data[1])) lastBpm = data[1]
         return {
           playing: data[0] > 0.5,
           bpm: lastBpm,
+          from: data[5],
           loop: data[2] > 0.5 && data[4] - data[3] >= 0.25 ? { start: data[3], end: data[4] } : undefined,
         }
       }
     }
     const head = audio.playhead()
-    return { playing: !!head.playing, bpm: lastBpm, loop: undefined }
+    return { playing: !!head.playing, bpm: lastBpm, from: 0, loop: undefined }
   }
 
   const player = {
     position() {
-      const { bpm } = readTransport()
-      return Math.max(0, (audio.playhead().position * bpm) / 60)
+      const { bpm, from } = readTransport()
+      return Math.max(0, from + (audio.playhead().position * bpm) / 60)
     },
     tempo(value) {
       if (value !== undefined) {
@@ -126,8 +127,8 @@ export function createSyncPanel({
     playing: () => !!audio.playhead().playing,
     loop: () => readTransport().loop,
     seek(beat) {
-      const bpm = readTransport().bpm
-      const seconds = Math.max(0, (beat * 60) / bpm)
+      const { bpm, from } = readTransport()
+      const seconds = Math.max(0, ((beat - from) * 60) / bpm)
       lastSeekSeconds = seconds
       audio.seek?.(seconds)
     },

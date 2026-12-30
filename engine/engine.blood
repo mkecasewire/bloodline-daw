@@ -219,6 +219,8 @@ pub struct Engine {
     priv count_left: u64 = 0
     priv count_pos: u64 = 0
     priv count_period: f64 = 0.0
+    /// Beats in a bar of the count-in.
+    priv count_bar: u64 = 4
     priv click_left: u64 = 0
     priv click_hz: f32 = 0.0
     priv mix_l: Vec<f32>
@@ -277,8 +279,10 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    let cells_at = words.len() - words[19].to_u64() * CELL_WORDS
-    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..], e.rate) else { return PLAN_CELL }
+    // Without cells, what follows is changes of the tempo.
+    let last = if words[19] == 0.0 { plan.cell_notes_at } else { words.len() }
+    let cells_at = last - words[19].to_u64() * CELL_WORDS
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..last], e.rate) else { return PLAN_CELL }
     e.sweep_units()
     read_controls(mut plan, e.pos, e.clock(), e.rate)
     // Before the first frame the incoming side can be replaced outright.
@@ -347,13 +351,17 @@ priv fn Engine.begin_change(mut e: Engine) {
     if e.dip_left == 0 { e.activate() }
 }
 
-/// The clips, notes and automation, which a short plan leaves as they are.
+/// The clips, notes, automation and tempo changes, which a short plan leaves as they are.
 priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.clips, mut b.clips)
     std.mem.swap(mut a.notes, mut b.notes)
     std.mem.swap(mut a.note_rows, mut b.note_rows)
     std.mem.swap(mut a.lanes, mut b.lanes)
     std.mem.swap(mut a.points, mut b.points)
+    std.mem.swap(mut a.paces, mut b.paces)
+    std.mem.swap(mut a.bars, mut b.bars)
+    settle(mut a)
+    settle(mut b)
 }
 
 /// Rotate prepared buffers, leaving the retired mix for set_plan to reclaim.
@@ -578,7 +586,7 @@ pub fn Engine.play(mut e: Engine, at: f64) -> bool {
 pub fn Engine.count_in(mut e: Engine, at: f64, beats: u32) -> u32 {
     if beats == 0 || !in_range(at, 0.0, MAX_SECONDS) { return 0 }
     // Use the newest accepted plan. Edits during the count cannot move the promised start.
-    let bpm = if e.pending { e.next.plan.bpm } else { e.current.plan.bpm }
+    let (bpm, bar) = if e.pending { pulse(e.next.plan, at) } else { pulse(e.current.plan, at) }
     let period = 60.0 * e.rate / bpm
     let frames = beat_frame(beats.to_u64(), period)
     if frames > std.u32.MAX.to_u64() { return 0 }
@@ -586,6 +594,7 @@ pub fn Engine.count_in(mut e: Engine, at: f64, beats: u32) -> u32 {
     e.count_left = frames
     e.count_pos = 0
     e.count_period = period
+    e.count_bar = bar
     frames.to_u32()
 }
 
@@ -864,7 +873,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         }
     }
     if (if e.playing { e.pos } else { e.tail }) % STEP == 0 { e.limit_voices() }
-    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate, bpm: e.current.plan.bpm,
+    let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
     for bus in mut e.current.buses {
         std.slice.fill(mut bus.left[0..n], 0.0)
@@ -912,7 +921,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
         }
         feed_keys(mut e.current.keys, i, false, e.mix_l[0..n], e.mix_r[0..n])
         read_keys(mut e.current.keys, e.current.key_of, e.current.strips[i].chain, n)
-        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock,
+        let heard = run_chain(mut e.current.strips[i].chain, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
                               e.current.keys, e.current.key_of, e.current.late, mut e.mix_l[0..n], mut e.mix_r[0..n])
         feed_keys(mut e.current.keys, i, true, e.mix_l[0..n], e.mix_r[0..n])
         if !heard && e.current.strips[i].is_steady() { continue }
@@ -941,7 +950,7 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     }
     for _ in 0..n { let _ = ramp_next(mut e.stand) }
     read_keys(mut e.current.keys, e.current.key_of, e.current.main, n)
-    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock,
+    let _ = run_chain(mut e.current.main, e.current.slots, mut e.units, rest, clock, e.current.plan.paces,
                       e.current.keys, e.current.key_of, e.current.late,
                       mut e.current.buses[0].left[0..n], mut e.current.buses[0].right[0..n])
     for i in 0..n {
@@ -1207,17 +1216,19 @@ priv fn Engine.delay_clicks(mut e: Engine, clicking: bool, mut left: [f32], mut 
 /// Starts a click on each beat of this run and adds whatever is still ringing.
 priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let counting = e.count_left > 0
-    let per_beat = if counting { e.count_period } else { 60.0 * e.rate / e.current.plan.bpm }
     let pos = if counting { e.count_pos } else { e.pos }
     let length = to_frame(CLICK_S, e.rate)
     // Rounding can put the beat before this one on or after `pos`, never two.
-    let beat = (pos.to_f64() / per_beat).to_u64()
-    if beat_frame(beat, per_beat) < pos { beat += 1 }
+    let beat = if counting { pos.to_f64() / e.count_period } else { beat_at(e.current.plan.paces, pos.to_f64(), e.rate).0 }.to_u64()
+    if e.click_frame(beat) < pos { beat += 1 }
+    let next = e.click_frame(beat)
     for i in 0..left.len() {
-        if (counting || e.current.plan.metronome) && pos + i == beat_frame(beat, per_beat) {
-            e.click_hz = if beat % e.current.plan.beats_per_bar == 0 { 1600.0 } else { 1000.0 }
+        if (counting || e.current.plan.metronome) && pos + i == next {
+            let first = if counting { beat % e.count_bar == 0 } else { is_first(e.current.plan.bars, beat) }
+            e.click_hz = if first { 1600.0 } else { 1000.0 }
             e.click_left = length
             beat += 1
+            next = e.click_frame(beat)
         }
         if e.click_left > 0 {
             let t = (length - e.click_left).to_f32() / e.rate.to_f32()
@@ -1229,6 +1240,11 @@ priv fn Engine.render_clicks(mut e: Engine, mut left: [f32], mut right: [f32]) {
             e.click_left -= 1
         }
     }
+}
+
+/// The frame of a beat, of the count-in or of the song.
+priv fn Engine.click_frame(e: Engine, beat: u64) -> u64 {
+    if e.count_left > 0 { beat_frame(beat, e.count_period) } else { song_beat_frame(e.current.plan.paces, beat, e.rate) }
 }
 
 priv fn beat_frame(beat: u64, per_beat: f64) -> u64 { (beat.to_f64() * per_beat + 0.5).to_u64() }

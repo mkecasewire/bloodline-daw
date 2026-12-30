@@ -46,10 +46,10 @@ pub struct CellClip {
 }
 
 /// The length of a cycle in beats.
-pub fn CellClip.beats(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { seconds_to_beats(x.dur, bpm) } }
+pub fn CellClip.beats(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / 60.0) } else { seconds_to_beats(x.dur, bpm) } }
 
 /// The length of a cycle in seconds.
-pub fn CellClip.seconds(x: CellClip, bpm: f64) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm) } else { x.dur } }
+pub fn CellClip.seconds(x: CellClip, bpm: Tempo) -> f64 { if x.tempo != 0.0 { x.dur * (x.tempo / bpm.start()) } else { x.dur } }
 
 /// Whether a cell holds notes and not audio.
 pub fn Session.has_notes(s: Session, x: CellClip) -> bool { list_index(s.lists, x.sample).is_some() }
@@ -79,9 +79,12 @@ priv fn cell_clips(p: Project) -> u64 {
     n
 }
 
+// Whether tempo and time signature stay the same, which the clip launcher needs.
+priv fn is_even(p: Project) -> bool { p.bpm.is_steady() && p.beats_per_bar.is_steady() }
+
 // Stop cells are bounded by the size of the grid, because no two cells share a place.
 priv fn cells_fit(p: Project) -> bool {
-    p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
+    (p.cells.is_empty() || is_even(p)) && p.rows.len() <= MAX_ROWS && p.clips.len() + cell_clips(p) <= MAX_CLIPS && !p.cells.view_of().any({ c =>
         c.clip is .Some(x) && !(x.seconds(p.bpm) >= MIN_CELL_S && x.beats(p.bpm) >= MIN_CELL_BEATS)
     })
 }
@@ -335,5 +338,6 @@ priv fn check_grid(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fails
             check(x.fade_in + x.fade_out <= x.dur + SLACK_S, "invalid cell fade")?
         }
     }
+    check(p.cells.is_empty() || is_even(p), "the clip launcher needs one tempo and time signature")?
     check(cells_fit(p), "a cell is too short, or there are too many clips")?
 }

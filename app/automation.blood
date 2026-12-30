@@ -152,9 +152,8 @@ pub struct AutoLane {
     priv w: f64 = 1.0
     priv zoom: f64 = 24.0
     priv left: f64 = 0.0
-    priv beats_per_bar: u32 = 4
-    // Beats between grid lines, 0 for off.
-    priv step: f64 = 0.0
+    // What points snap to.
+    priv lines: session.Lines = session.Lines { meter: session.Meter.steady(4) }
     priv playhead: f64 = 0.0
     // In order of beat, at most two on one; `picked` has one entry for each.
     priv list: Vec<session.Point> = []
@@ -212,15 +211,14 @@ pub fn AutoLane.take(mut l: AutoLane) -> Option<Vec<session.Point>> { std.mem.re
 /// What the controls asked for, once.
 pub fn AutoLane.wish(mut l: AutoLane) -> Option<LaneWish> { std.mem.replace(mut l.wished, .None) }
 
-/// Puts it under the same view of the song as the lanes above: `w` pixels from beat `left` on. `step` is what points snap
-/// to, 0 for nothing. What is held stays under the pointer.
-pub fn AutoLane.place(mut l: AutoLane, w: f64, zoom: f64, left: f64, beats_per_bar: u32, step: f64, playhead: f64) {
+/// Puts it under the same view of the song as the lanes above: `w` pixels from beat `left` on. Points snap to
+/// `lines`. What is held stays under the pointer.
+pub fn AutoLane.place(mut l: AutoLane, w: f64, zoom: f64, left: f64, move lines: session.Lines, playhead: f64) {
     let same = l.zoom == zoom && l.left == left
     l.w = std.f64.max(1.0, w)
     l.zoom = std.f64.max(0.001, zoom)
     l.left = left
-    l.beats_per_bar = beats_per_bar
-    l.step = step
+    l.lines = move lines
     l.playhead = playhead
     if !same && l.drag is .Some(d) {
         let at = d.at
@@ -478,7 +476,11 @@ priv fn AutoLane.value_of(l: AutoLane, y: f64) -> f64 {
     if l.knob is .Bend && std.f64.abs(value) * l.plot_h() < 5.0 { 0.0 } else { value }
 }
 
-priv fn AutoLane.some_step(l: AutoLane) -> f64 { if l.step > 0.0 { l.step } else { 0.25 } }
+// How far a key moves the selected points, by the grid where the first of them is.
+priv fn AutoLane.some_step(l: AutoLane) -> f64 {
+    let step = l.lines.step(if l.picked.view_of().find_index({ x => x }) is .Some(i) { l.list[i].beat } else { l.left })
+    if step > 0.0 { step } else { 0.25 }
+}
 
 priv fn lane_hit(l: AutoLane, x: f64, y: f64) -> LaneGrab {
     let p = l.knob.param()
@@ -629,7 +631,7 @@ priv fn press_lane(mut l: AutoLane, t: Touch) {
 // Adds a point under the pointer, which the rest of the gesture moves.
 priv fn add_point(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
     let raw = l.beat_at(t.x)
-    let beat = std.f64.min(session.MAX_BEATS, session.snap(raw, if t.alt { 0.0 } else { l.step }))
+    let beat = std.f64.min(session.MAX_BEATS, if t.alt { std.f64.max(0.0, raw) } else { l.lines.near(raw) })
     let (list, ix) = inserted(l.list, session.Point { beat, value: l.value_of(t.y) }, raw < beat)
     l.list = list
     l.pick_none()
@@ -653,14 +655,13 @@ priv fn drag_lane(mut l: AutoLane, t: Touch) {
 
 // Applies the whole movement since the press.
 priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
-    let step = if t.alt { 0.0 } else { l.step }
     let up = if d.tall { d.lift } else { 0.0 }
     match d.grab {
         .Point { ix } => {
             // The selection at the press, or only this one if it was not part of it.
             let mine = [i == ix || ((d.was_picked || (d.from.shift && !d.added)) && i < d.picked.len() && d.picked[i]) for i in 0..d.list.len()]
             let beat = d.list[ix].beat
-            let by = if d.wide { session.snap(beat + l.beat_at(t.x) - d.beat, step) - beat } else { 0.0 }
+            let by = if d.wide { (if t.alt { std.f64.max(0.0, beat + l.beat_at(t.x) - d.beat) } else { l.lines.near(beat + l.beat_at(t.x) - d.beat) }) - beat } else { 0.0 }
             if l.moved(d.list, mine, by, up) && d.was_picked && d.span is .Some(s) {
                 let shift = sideways(d.list, mine, by)
                 l.span = .Some((std.f64.max(0.0, s.0 + shift), std.f64.min(session.MAX_BEATS, s.1 + shift)))
@@ -673,8 +674,8 @@ priv fn follow_lane(mut l: AutoLane, mut d: LaneDrag, t: Touch) {
                 return
             }
             let at = l.beat_at(t.x)
-            let from = line_before(std.f64.min(d.beat, at), step)
-            let to = std.f64.min(session.MAX_BEATS, line_after(std.f64.max(d.beat, at), step))
+            let (from, to) = (std.f64.min(d.beat, at), std.f64.max(d.beat, at))
+            if !t.alt { from = l.lines.before(from); to = std.f64.min(session.MAX_BEATS, l.lines.after(to)) }
             if to - from < SAME { return }
             l.span = .Some((from, to))
             l.picked = [p.beat >= from - SAME && p.beat <= to + SAME for p in l.list]
@@ -758,7 +759,7 @@ priv fn cancel_lane(mut l: AutoLane) {
 // Typing
 
 priv fn AutoLane.field_text(l: AutoLane, p: session.Point, field: PointField) -> str {
-    if field is .Beat { session.position_text(p.beat, l.beats_per_bar) } else { l.text(p.value) }
+    if field is .Beat { session.position_text(p.beat, l.lines.meter) } else { l.text(p.value) }
 }
 
 priv fn start_point(mut l: AutoLane, field: PointField) {
@@ -780,7 +781,7 @@ priv fn finish_point(mut l: AutoLane) {
     let before = l.list.clone()
     if x.field is .Value {
         if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
-    } else if session.parse_position(text, l.beats_per_bar) is .Some(beat) {
+    } else if session.parse_position(text, l.lines.meter) is .Some(beat) {
         let rest = [before[i] for i in 0..before.len() if i != ix]
         let (list, at) = inserted(rest, session.Point { beat, ..old }, false)
         l.list = list
@@ -930,7 +931,8 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
     let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), clip_children: true })
     v.stack("auto", ui.Box { w: px(l.w), h: px(l.h), style: bg }) { mut v =>
         let stamp = l.revision
-        for x in [l.w, l.h, l.zoom, l.left, l.step, l.base, l.beats_per_bar.to_f64()] { stamp = mix(stamp, x.to_bits()) }
+        for x in [l.w, l.h, l.zoom, l.left, l.lines.step(l.left), l.base] { stamp = mix(stamp, x.to_bits()) }
+        for x in l.lines.meter.signatures() { stamp = mix(mix(stamp, x.bar.to_u64()), x.beats.to_u64()) }
         if v.begin_memo("curve", stamp) is .Some(memo) {
             v.stack("curve", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_curve(mut v, l) }
             v.end_memo(move memo)
@@ -998,13 +1000,8 @@ priv fn lane_pointer(l: AutoLane, e: ui.InputEvent) -> ui.Reply<Msg> {
 priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
     let tall = l.h - 1.0
     for i in 1..4 { block(mut v, 0.0, std.f64.floor(tall * i.to_f64() / 4.0), l.w, 1.0, rgb(LINE_LANE)) }
-    let bar = std.num.max(1, l.beats_per_bar).to_f64()
-    let step = if l.step * l.zoom >= 8.0 { l.step } else { session.Grid.Adaptive.step(l.beats_per_bar, l.zoom) }
-    let major = if step < bar { bar } else { 4.0 * std.f64.max(bar, step / 2.0) }
-    let first = std.f64.floor(l.left / step)
-    for i in 0..std.f64.ceil(l.w / (step * l.zoom)).to_u64() + 1 {
-        let beat = (first + i.to_f64()) * step
-        block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if std.f64.rem_euclid(beat, major) == 0.0 { LINE_BAR } else { LINE_LANE }))
+    for (beat, strong) in grid_lines(l.lines, l.left, l.left + l.w / l.zoom) {
+        block(mut v, std.f64.floor(l.x_of(beat)), 0.0, 1.0, tall, rgb(if strong { LINE_BAR } else { LINE_LANE }))
     }
     if l.span is .Some(s) {
         let from = std.f64.clamp(l.x_of(s.0), 0.0, l.w)

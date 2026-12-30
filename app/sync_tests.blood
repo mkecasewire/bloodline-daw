@@ -56,7 +56,7 @@ test "follow_bpm leaves undo history unchanged" {
     assert m.song.can_undo()
     let rev_before = m.song.revision()
     assert m.song.follow_bpm(145.5)
-    assert m.bpm() == 145.5
+    assert m.bpm().start() == 145.5
     assert m.song.revision() > rev_before
     // Undo reverts the user's set_bpm edit, not the followed tempo change.
     assert m.song.undo()
@@ -64,4 +64,6 @@ test "follow_bpm leaves undo history unchanged" {
     // NaN / Inf are refused safely.
     assert !m.song.follow_bpm(0.0 / 0.0)
     assert !m.song.follow_bpm(1.0 / 0.0)
+    // A song that changes its tempo itself follows nobody.
+    assert m.song.set_tempo(8.0, 90.0, false) && !m.song.follow_bpm(100.0)
 }

@@ -211,7 +211,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleSnap => m.snapping = !m.snapping
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
-        .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
+        .SetBeats { n } => m.change_signature(n)
         .Undo => { m.settle_moves(); let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
@@ -330,6 +330,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Template { msg: asked } => m.on_template(asked)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .Reaper { msg: action } => reaper_command(mut m, action)
+        .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
@@ -591,7 +592,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
     let text = match what {
         .Name => m.song.project().name.clone()
         .Row { id } => if m.song.project().rows.find_index({ r => r.id == id }) is .Some(i) { m.song.project().rows[i].name.clone() } else { return }
-        .Tempo => std.text.fmt_f64_fixed(m.bpm(), 2)
+        .Tempo => std.text.fmt_f64_fixed(m.tempo_here().bpm, 2)
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
@@ -714,6 +715,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         m.menu = .Track { id }
         return
     }
+    if area is .Tempo { m.menu = .Time { x, y }; return }
     if area is .Ruler { m.part_context(x, y); return }
     if !(area is .Lanes) { return }
     m.menu = .Lane { x, y }

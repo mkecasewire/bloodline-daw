@@ -307,18 +307,22 @@ pub fn app_follow_tempo(handle: u64, bpm: f64) -> bool {
     true
 }
 
-/// Writes `[playing, bpm, loop_on, loop_start_beats, loop_end_beats]` for MIDI clock sync; returns 5.
+/// Writes `[playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]` for MIDI clock sync; returns 6. The tempo is that
+/// at the playhead, and `beat_at_0` where the song would begin if it had been so from the start.
 @export("app_transport_state")
 pub fn app_transport_state(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let p = s.model.song.project()
-    if out.len() >= 5 {
+    if out.len() >= 6 {
         out[0] = if s.model.clock.playing { 1.0 } else { 0.0 }
-        out[1] = p.bpm
+        let beat = s.model.playhead()
+        let bpm = p.bpm.at(beat)
+        out[1] = bpm
         out[2] = if p.loop_on { 1.0 } else { 0.0 }
         out[3] = p.loop_start
         out[4] = p.loop_end
+        out[5] = beat - s.model.position() * bpm / 60.0
     }
-    5
+    6
 }

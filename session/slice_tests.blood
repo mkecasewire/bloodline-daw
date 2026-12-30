@@ -68,10 +68,10 @@ test "a clip that follows the tempo is cut in its own seconds" {
     // The recording is at 120 bpm, so four beats of the song are two of its seconds.
     assert s.set_clip_tempo(4, 120.0)
     let .Some(c) = s.clip(4) else { assert false; return }
-    let end = c.end(60.0)
+    let end = c.end(s.project().bpm)
     assert s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 0.5, start: 3.0, hit: true }]).len() == 2
     let last: f64 = 0.0
-    for x in s.project().clips { if x.tempo == 120.0 { last = std.f64.max(last, x.end(60.0)) } }
+    for x in s.project().clips { if x.tempo == 120.0 { last = std.f64.max(last, x.end(s.project().bpm)) } }
     assert std.f64.abs(last - end) < 0.000001 && s.clip(4) is .Some(x) && x.dur == 0.5
 }
 

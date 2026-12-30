@@ -7,7 +7,7 @@ priv fn fit_fades(mut c: Clip) {
 }
 
 // Keeps the part of a clip before `beat`. A cut edge loses its fade.
-priv fn keep_head(mut c: Clip, beat: f64, bpm: f64) {
+priv fn keep_head(mut c: Clip, beat: f64, bpm: Tempo) {
     c.dur = c.inside(beat, bpm)
     c.fade_out = 0.0
     c.cross_out = 0.0
@@ -15,7 +15,7 @@ priv fn keep_head(mut c: Clip, beat: f64, bpm: f64) {
 }
 
 // Keeps the part of a clip after `beat`.
-priv fn keep_tail(mut c: Clip, beat: f64, bpm: f64) {
+priv fn keep_tail(mut c: Clip, beat: f64, bpm: Tempo) {
     let skip = c.inside(beat, bpm)
     c.start = beat
     c.offset += skip
@@ -27,7 +27,7 @@ priv fn keep_tail(mut c: Clip, beat: f64, bpm: f64) {
 
 // Puts clips into the project, clearing the space under each one. `placed` must not be in the project.
 priv fn place(mut p: Project, move placed: Vec<Clip>) {
-    let bpm = p.bpm
+    let bpm = p.bpm.clone()
     for w in placed {
         let from = w.start
         let to = w.end(bpm)
@@ -137,7 +137,7 @@ pub fn Session.copy_clips(mut s: Session, ids: [u32], beats: f64, tracks: i64) -
 pub fn Session.trim_start(mut s: Session, id: u32, beat: f64) -> bool {
     let .Some(i) = clip_index(s.p, id) else { return false }
     if !beat.is_finite() { return false }
-    let bpm = s.p.bpm
+    let bpm = s.p.bpm.clone()
     let c = s.p.clips[i].clone()
     let lo = std.f64.max(0.0, c.beat_at(before_take(c) - c.offset, bpm))
     let hi = std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))
@@ -177,7 +177,7 @@ priv fn replace_clip(mut s: Session, i: u64, move c: Clip) -> bool {
 /// `.None` unless both parts reach the minimum length.
 pub fn Session.split(mut s: Session, id: u32, beat: f64) -> Option<u32> {
     let .Some(i) = clip_index(s.p, id) else { return .None }
-    let bpm = s.p.bpm
+    let bpm = s.p.bpm.clone()
     let c = s.p.clips[i].clone()
     if !within(beat, c.beat_at(MIN_CLIP_S, bpm), std.f64.min(MAX_BEATS, c.beat_at(c.dur - MIN_CLIP_S, bpm))) { return .None }
     let before = s.p.clone()

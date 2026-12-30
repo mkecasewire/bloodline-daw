@@ -230,7 +230,7 @@ priv fn trim_notes(mut s: Session) {
 }
 
 // Where a note of a clip's window begins and ends on the timeline, in beats. It ends with the clip at the latest.
-priv fn heard_from_to(c: Clip, n: notes.Note, bpm: f64) -> (f64, f64) {
+priv fn heard_from_to(c: Clip, n: notes.Note, bpm: Tempo) -> (f64, f64) {
     (c.beat_at(std.f64.max(0.0, n.start - c.offset), bpm), c.beat_at(std.f64.min(c.dur, n.start + n.length - c.offset), bpm))
 }
 
@@ -250,9 +250,9 @@ pub fn Session.placed_notes(s: Session, c: Clip) -> Vec<notes.Note> {
 
 // The plan's note table, track by track: placed, cut at the end of their clip, without muted ones and without the tracks
 // being recorded.
-priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
+priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = [[] for _ in p.tracks]
-    let bpm = p.bpm
+    let bpm = p.bpm.clone()
     let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
     for i in clips {
@@ -264,7 +264,8 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
         for n in xs[from..to] {
             if n.mute { continue }
             let (start, end) = heard_from_to(c, n, bpm)
-            rows[t].push([beats_to_seconds(start, bpm), beats_to_seconds(end, bpm), n.pitch.to_f64(), n.velocity])
+            if start >= ends[i] - TOUCH { continue }
+            rows[t].push([beats_to_seconds(start, bpm), beats_to_seconds(std.f64.min(end, ends[i]), bpm), n.pitch.to_f64(), n.velocity])
         }
     }
     // Only clips that overlap, in a file made elsewhere, leave a track out of order.

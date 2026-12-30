@@ -22,7 +22,7 @@ priv fn heard_wheel(s: Session, param: f64) -> str {
     for i in 0..lanes {
         let l = w[row + 4 * i..row + 4 * i + 4]
         if l[0] == 3.0 && l[2] == param {
-            return std.text.join(["${(seconds_to_beats(w[at + 2 * k], w[1]) * 1000.0).round() / 1000.0}=${(w[at + 2 * k + 1] * 1000.0).round() / 1000.0}" for k in 0..l[3].to_u64()], " ")
+            return std.text.join(["${(seconds_to_beats(w[at + 2 * k], Tempo.steady(w[1])) * 1000.0).round() / 1000.0}=${(w[at + 2 * k + 1] * 1000.0).round() / 1000.0}" for k in 0..l[3].to_u64()], " ")
         }
         at += 2 * l[3].to_u64()
     }
@@ -95,7 +95,7 @@ test "wheels come back from a file, one without them still opens, and damaged on
     assert s.set_clip_wheels(id, Wheels {})
     let plain = s.save()
     assert !plain.contains("\"bend\"") && !plain.contains("\"modulation\"")
-    assert load_reason(mut other, plain.replace("\"version\":22", "\"version\":10")) == ""
+    assert load_reason(mut other, plain.replace("\"version\":23", "\"version\":10")) == ""
     assert !other.has_wheels(id)
 }
 

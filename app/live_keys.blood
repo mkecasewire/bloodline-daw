@@ -80,7 +80,7 @@ priv fn kept_wheels(m: Model, first: u64, dur: f64) -> session.Wheels {
     let bend: Vec<session.Point> = []
     let modulation: Vec<session.Point> = []
     for x in m.rec.turned {
-        let beat = session.seconds_to_beats(x.at, m.bpm()) - from
+        let beat = beats_in(m, x.at) - from
         if beat >= dur { break }
         bend.push(session.Point { beat, value: x.bend })
         modulation.push(session.Point { beat, value: x.modulation })
@@ -94,12 +94,28 @@ priv fn loop_of(m: Model) -> Option<(f64, f64)> {
     if m.rec.loops { .Some((p.loop_start, p.loop_end)) } else { .None }
 }
 
+// The beats that pass in the first `seconds` of a take, over all rounds of the loop. The count-in, before 0, has one tempo.
+priv fn beats_in(m: Model, seconds: f64) -> f64 {
+    let bpm = m.bpm()
+    let from = m.rec.from
+    if seconds < 0.0 { return seconds * bpm.at(from) / 60.0 }
+    if loop_of(m) is .Some((a, b)) && !bpm.is_steady() {
+        let first = bpm.between(from, b)
+        if seconds > first {
+            let round = bpm.between(a, b)
+            let k = std.f64.floor((seconds - first) / round)
+            return b - from + k * (b - a) + bpm.after(a, seconds - first - k * round) - a
+        }
+    }
+    bpm.after(from, seconds) - from
+}
+
 /// The beats since the take began, over all rounds of the loop.
 priv fn elapsed(m: Model) -> f64 {
     let here = m.playhead() - m.rec.from
     let .Some((a, b)) = loop_of(m) else { return here }
     // The clock says how often the playhead went round, the playhead where exactly it is.
-    let clock = session.seconds_to_beats((m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0, m.bpm())
+    let clock = beats_in(m, (m.clock.now - std.num.min(m.clock.now, m.rec.began)).to_f64() / 1000000000.0)
     here + std.f64.max(0.0, std.f64.round((clock - here) / (b - a))) * (b - a)
 }
 
@@ -125,13 +141,13 @@ pub fn Model.kept_notes(m: Model, whole: f64) -> session.PlayedNotes { kept_roun
 
 // The same, and the first round it has.
 priv fn kept_rounds(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
-    let bpm = m.bpm()
-    let step = if !m.rec.on_grid { 0.0 } else if m.step() > 0.0 { m.step() } else { 0.25 }
+    let lines = m.fine_lines()
+    let step = if m.rec.on_grid { lines.step(m.rec.from) } else { 0.0 }
     let last = 0u64
     let xs: Vec<(u64, notes.Note)> = []
     for p in m.rec.played {
-        let from = session.seconds_to_beats(p.from, bpm)
-        let to = if p.to is .Some(t) { session.seconds_to_beats(t, bpm) } else { whole }
+        let from = beats_in(m, p.from)
+        let to = if p.to is .Some(t) { beats_in(m, t) } else { whole }
         if from < 0.0 {
             // Played in the count-in: only what was meant for the first beat, or is still held there, counts.
             if from < -EARLY_START && to <= 0.0 { continue }
@@ -151,7 +167,7 @@ priv fn kept_rounds(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
     let kept: Vec<notes.Note> = []
     for (round, n) in xs {
         if round < first { continue }
-        let at = if step > 0.0 { std.f64.max(0.0, std.f64.round((start + n.start) / step) * step - start) } else { n.start }
+        let at = if step > 0.0 { std.f64.max(0.0, lines.near(start + n.start) - start) } else { n.start }
         // The grid can pull a note over the end.
         if at >= dur { at = if now > 0 { 0.0 } else { std.f64.max(0.0, dur - step) } }
         let length = std.f64.max(notes.MIN_LENGTH, std.f64.min(n.length, dur - at))
@@ -164,13 +180,12 @@ priv fn kept_rounds(m: Model, whole: f64) -> (session.PlayedNotes, u64) {
 
 // A clip ends on a bar line, so that it can be repeated, but it does not reach over the next clip.
 priv fn linear_end(m: Model, stop: f64) -> f64 {
-    let bar = m.song.project().beats_per_bar.to_f64()
-    let end = std.f64.max(m.rec.from + 0.25, std.f64.ceil((stop - 0.000001) / bar) * bar)
+    let end = std.f64.max(m.rec.from + 0.25, m.bars().beat_of(std.f64.ceil(m.bars().bars(stop - 0.000001))))
     let track = m.rec.keys ?? 0
     for c in m.song.project().clips {
         if c.track == track && c.start >= stop { end = std.f64.min(end, c.start) }
     }
-    std.f64.min(std.f64.max(end, m.rec.from + 0.25), session.MAX_BEATS + bar)
+    std.f64.min(std.f64.max(end, m.rec.from + 0.25), session.MAX_BEATS + m.bars().at(stop).to_f64())
 }
 
 /// Fixes the notes of the take as it ends. Held keys end with it. Stopped during the count-in, there are none.

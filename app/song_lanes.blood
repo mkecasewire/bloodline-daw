@@ -306,8 +306,9 @@ pub fn Model.sync_autos(mut m: Model) {
     let open = std.mem.replace(mut m.autos.open, [])
     let changed = m.autos.seen != m.song.revision()
     m.autos.seen = m.song.revision()
-    let (w, step, at) = (m.timeline_w(), if m.snapping { m.step() } else { 0.0 }, m.playhead())
-    let beats = m.song.project().beats_per_bar
+    let (w, at) = (m.timeline_w(), m.playhead())
+    let lines = m.lines()
+    if !m.snapping { lines.grid = .Off }
     for o in mut open {
         if changed {
             o.known = m.song.control_range(o.of).is_some()
@@ -323,7 +324,7 @@ pub fn Model.sync_autos(mut m: Model) {
             if !o.auto.shows(xs) { let _ = o.auto.show(xs) }
         }
         if !m.autos.visible(o) { continue }
-        o.auto.place(w, m.zoom, m.left, beats, step, at)
+        o.auto.place(w, m.zoom, m.left, lines.clone(), at)
         m.autos.heights.insert(o.of.track, (m.autos.heights.get_cloned(o.of.track) ?? 0.0) + o.auto.h)
     }
     m.autos.open = move open

@@ -39,7 +39,7 @@ priv fn Model.heed_tempo(mut m: Model, sample: u32, first: bool) {
     let bpm = if m.song.sample(sample) is .Some(s) { s.bpm } else { 0.0 }
     if bpm == 0.0 { return }
     let name = tempo_text(bpm)
-    if first && !m.taking() && m.bpm() == session.DEFAULT_BPM && bpm != m.bpm() {
+    if first && !m.taking() && m.bpm() == session.Tempo.steady(session.DEFAULT_BPM) && bpm != session.DEFAULT_BPM {
         m.use_tempo(bpm)
         m.notice = "Recognised $name and set the project to it. Undo goes back to ${short_number(session.DEFAULT_BPM, 2)}."
     } else {
@@ -57,7 +57,7 @@ pub fn Model.scale_tempo(mut m: Model, sample: u32, by: f64) {
     if m.detail_clip() is .Some(id) && m.song.clip(id) is .Some(c) && c.sample == sample && c.tempo == bpm {
         let _ = m.song.set_clip_tempo(id, bpm * by)
     }
-    if m.song.set_sample_bpm(sample, bpm * by) && m.bpm() == bpm { m.use_tempo(bpm * by) }
+    if m.song.set_sample_bpm(sample, bpm * by) && m.tempo_here().bpm == bpm { m.use_tempo(bpm * by) }
 }
 
 /// Makes an audio clip or a cell follow the song's tempo by the tempo recognised in its file, or by the song's if none was. One that
@@ -67,9 +67,11 @@ pub fn Model.toggle_follow(mut m: Model, clip: u32) {
     let (tempo, sample) = if m.song.clip(clip) is .Some(c) { (c.tempo, c.sample) }
         else if m.song.cell_of(clip) is .Some(c) && c.clip is .Some(x) { (x.tempo, x.sample) } else { return }
     let known = if m.song.sample(sample) is .Some(s) { s.bpm } else { return }
-    let new = if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else { m.bpm() }
+    let new = if tempo != 0.0 { 0.0 } else if known > 0.0 { known } else if m.song.clip(clip) is .Some(c) { m.bpm().change(c.start).bpm } else { m.bpm().start() }
     if !(if place is .Some((row, track)) { m.song.set_cell_tempo(row, track, new) } else { m.song.set_clip_tempo(clip, new) }) {
-        m.notice = "The song's tempo is too far from that of the clip."
+        m.notice = if m.song.clip(clip) is .Some(c) && !m.bpm().holds(c.start, c.end(m.bpm())) {
+            "This clip cannot follow the tempo, because the tempo changes while it plays."
+        } else { "The song's tempo is too far from that of the clip." }
     }
 }
 
@@ -157,7 +159,7 @@ pub fn Model.demo(mut m: Model, ids: [u32]) -> bool {
         let .Some(track) = m.song.add_track(name) else { continue }
         m.song.set_track_gain(track, gain)
         m.song.set_track_pan(track, pan)
-        let length = if m.song.sample(ids[i]) is .Some(s) { session.seconds_to_beats(s.seconds(), DEMO_BPM) } else { continue }
+        let length = if m.song.sample(ids[i]) is .Some(s) { session.seconds_to_beats(s.seconds(), session.Tempo.steady(DEMO_BPM)) } else { continue }
         for (from, to) in spans {
             let beat = from * 4.0
             // Loop lengths are whole frames, so they may miss the bar by a hair.

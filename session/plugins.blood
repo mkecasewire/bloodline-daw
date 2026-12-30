@@ -260,8 +260,8 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     if !runs(chain[at]) { return 0 }
     let (from, after) = plugin_before(chain, at)
     let alone = empty_project()
-    alone.bpm = s.p.bpm
-    alone.beats_per_bar = s.p.beats_per_bar
+    alone.bpm = s.p.bpm.clone()
+    alone.beats_per_bar = s.p.beats_per_bar.clone()
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
@@ -353,8 +353,8 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let own: view Vec<Lane> = if track == 0 { s.p.main_lanes } else { s.p.tracks[track_index(s.p, track) ?? return 0].lanes }
     let lanes = [l.clone() for l in own if l.target != 0]
     let alone = empty_project()
-    alone.bpm = s.p.bpm
-    alone.beats_per_bar = s.p.beats_per_bar
+    alone.bpm = s.p.bpm.clone()
+    alone.beats_per_bar = s.p.beats_per_bar.clone()
     if after is .Some(id) {
         // Its sound stands in for everything before it, so nothing else is needed.
         let t = plain_track(FIRST_RENDER, TRACK, move effects)

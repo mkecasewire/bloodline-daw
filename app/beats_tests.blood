@@ -23,7 +23,7 @@ test "Use this tempo sets the song to the beats and puts the clip on a bar in on
     assert beats_reply(mut r.m, id, 1.0, some_beats()) && !beats_reply(mut r.m, id, 1.0, some_beats())
     r.redraw()
     r.press_button("Use this tempo")
-    assert r.m.bpm() == 150.0 && r.m.menu is .Beats
+    assert r.m.bpm().start() == 150.0 && r.m.menu is .Beats
     // The bar line at 0.6 seconds is 1.5 beats in.
     let start = clip_with(r, id).start
     assert (start - 2.5).abs() < 1e-9
@@ -36,7 +36,7 @@ test "Half and Double change the beats and a press on a beat begins a bar there"
     r.redraw()
     r.press_button("Double")
     r.press_button("Use this tempo")
-    assert r.m.bpm() == 300.0
+    assert r.m.bpm().start() == 300.0
     r.press_button("Half")
     r.press_button("Half")
     let b = r.m.beating.found ?? beats.Beats { times: [], place: [], beats_per_bar: 4, stretches: [] }
@@ -94,8 +94,10 @@ test "damaged or late beats are refused, and a failure closes the panel" {
 }
 
 test "a clip goes to the nearest bar that does not begin before the song" {
-    assert bar_start(5.0, 1.0, 4.0) == 7.0 && bar_start(3.0, 0.5, 4.0) == 3.5
-    assert bar_start(0.0, 1.0, 4.0) == 3.0 && bar_start(0.0, 9.0, 4.0) == 3.0
+    // At 60 bpm, where a second is a beat.
+    let (tempo, meter) = (session.Tempo.steady(60.0), session.Meter.steady(4))
+    assert bar_start(tempo, meter, 5.0, 1.0) == 7.0 && bar_start(tempo, meter, 3.0, 0.5) == 3.5
+    assert bar_start(tempo, meter, 0.0, 1.0) == 3.0 && bar_start(tempo, meter, 0.0, 9.0) == 3.0
 }
 
 test "other takes can be found by typing" {

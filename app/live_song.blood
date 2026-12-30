@@ -441,7 +441,7 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
                 return .None
             }
             let dur = std.f64.min(clip.place.length, session.MAX_BEATS)
-            if !b.is_long(session.beats_to_seconds(dur, b.song.bpm)) || !b.fits(0.0) { return .None }
+            if !b.is_long(dur * 60.0 / b.song.bpm) || !b.fits(0.0) { return .None }
             let list = b.list(clip, clip.place.offset, dur, devices)
             if b.shown + list.len() > session.MAX_NOTES {
                 b.full_clips += 1
@@ -461,7 +461,7 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
 // Whether the launcher can play something so short, which it counts otherwise.
 fn Builder.is_long(mut b: Builder, seconds: f64) -> bool {
     let bpm = b.song.bpm
-    if seconds >= session.MIN_CELL_S && session.seconds_to_beats(seconds, bpm) >= session.MIN_CELL_BEATS { return true }
+    if seconds >= session.MIN_CELL_S && seconds * bpm / 60.0 >= session.MIN_CELL_BEATS { return true }
     b.short += 1
     false
 }

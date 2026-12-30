@@ -90,7 +90,7 @@ pub fn Session.set_clip_wheels(mut s: Session, id: u32, w: Wheels) -> bool {
 }
 
 // The part of a curve that a clip shows, in beats of the song, with a point at both ends.
-priv fn placed_turns(xs: [Point], c: Clip, bpm: f64) -> Vec<Point> {
+priv fn placed_turns(xs: [Point], c: Clip, bpm: Tempo) -> Vec<Point> {
     if xs.is_empty() { return [] }
     let first = Point { beat: c.offset, value: leaving(xs, c.offset) }
     let last = Point { beat: c.offset + c.dur, value: arriving(xs, c.offset + c.dur) }

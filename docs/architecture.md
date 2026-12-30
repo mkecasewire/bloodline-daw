@@ -58,7 +58,13 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's offset, duration and fades count in its source:
   **seconds** for audio and **beats** for notes. A clip whose `tempo` is not 0 keeps its length in beats, others in seconds. `Clip.beat_at` and
   `Clip.inside` convert between the two; use them for anything inside a clip. The plan is all seconds, so the engine
-  never converts beats, except for the metronome.
+  never converts beats, except for the metronome and effects that keep to the beat.
+- **Tempo:** `Project.bpm` is a `Tempo`, and `session/tempo.blood` is the one place that converts between beats of the song and
+  seconds. `beats_to_seconds` and `seconds_to_beats` take *places* in the song. For a *length*, say where it begins:
+  `Tempo.between` and `Tempo.after`. A point of the tempo holds until the next one. One with `ramp` is reached in a straight
+  line over the beats since the one before. The first point is on beat 0 and cannot be deleted.
+- **Time signatures:** `Project.beats_per_bar` is a `Meter`. Changes are stored by bar, so they stay on bar lines. Bars, their
+  numbers and the lines of a grid come from it: `bars`, `beat_of`, `lines` and `Lines`.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
   `bl_sample_begin` may.
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
@@ -79,7 +85,7 @@ device (6)   id, owner, role, kind, param_count, sample_count              × de
 param  (1)   value                                                         × param_count
 device sample (1)  sample_id, 0 for an empty slot                          × device_sample_count
 send   (4)   id, from, to, gain                                            × send_count
------------- only when whole = 1 ------------
+------------ only when whole > 0 ------------
 clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed   × clip_count
 note count (1)  notes of each track, in track order                        × track_count
 note   (4)   start_s, end_s, pitch, velocity                               × note_count
@@ -88,7 +94,14 @@ point  (2)   at_s, value                                                   × po
 motion (8+n) what, index, param, shape, beats, depth, seed, n, n steps      until the notes of cells
 cell note (4)  start_beat, end_beat, pitch, velocity                       × notes of all cells
 cell   (12)  track_index, row_id, id, sample_id, offset_s, dur, gain, fade_in_s, fade_out_s, once, speed, in_beats   × cell_count
+------------ whole - 1 words, only if the tempo or signature changes; never with cells ------------
+counts (2)   tempo_count, signature_count
+tempo  (3)   beat, bpm, ramp (0 or 1)                                      × tempo_count
+signature (2)  first beat, beats_per_bar                                   × signature_count
 ```
+
+The header holds the first tempo and signature, and the last tables those after them. `engine/tempo.blood` has a small copy of
+the conversion for the metronome and the effects; its tests use the same table of times as those of `session/tempo.blood`.
 
 `gain` is linear. `audible` combines mute and solo, also through groups. The length must match the counts exactly.
 `material` is a positive integer local to a session. The session compares tempo, clips, cells, automation, and the ids, order, kinds and
@@ -101,7 +114,8 @@ samples may differ.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
 the fades count in the song. A fade below 0 has the length of its absolute value and
-follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound.
+follows a sine instead of a straight line, for crossfades. Clips of one track may overlap; both sound. Where a faster tempo
+makes clips overlap in the project, `session` ends the earlier one in the plan (`heard_ends`) and leaves its stored length.
 A speed from 1/16 to 16 is accepted.
 Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
@@ -171,7 +185,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 22, and versions 1 to 21 still open. The number must rise with every new stored field, because
+- Saved files have version 23, and versions 1 to 22 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -306,7 +320,7 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
 
 - An audio clip with a `tempo`, that of its audio, follows the song: it lasts `dur * tempo / 60` beats and plays at
   `Clip.speed`, the song's tempo divided by its own. `pitch` is in semitones. A tempo change that would take the speed of a
-  clip outside 0.25 to 4 is refused, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
+  clip outside 0.25 to 4 is refused, and so is one while such a clip plays, and such a file too. `set_clip_tempo` and `set_clip_pitch` set them.
 - The host makes the stretched audio, always of the whole sample, and keeps it under an id from the sequence of the samples.
   Clips that need the same sample, speed and pitch share one. It is saved as `renders` and not undone. `stretches` lists what
   there is: the host keeps the audio of those ids and may throw away the rest.
@@ -682,7 +696,7 @@ app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u
 app_sync(h, state: u32, json: [u8]) -> bool      state 0 off, 1 unavailable, 2 on; JSON with ports, following name and problem
 app_sync_config(h, mut out: [u8]) -> u32         JSON of chosen input and outputs with offsets in ms; writes only if `out` holds it
 app_follow_tempo(h, bpm: f64) -> bool            sets song tempo from an outside clock without adding an undo step
-app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats]; writes only if `out` holds 5
+app_transport_state(h, mut out: [f64]) -> u32    [playing, bpm, loop_on, loop_start_beats, loop_end_beats, beat_at_0]; bpm at the playhead, a beat is beat_at_0 + seconds × bpm / 60; writes only if `out` holds 6
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -804,11 +818,12 @@ arrangement, by its button or the G key, and closes the mixer.
 - `app/capture.blood` writes down the launches that the engine accepted, with the frame and the beat of the switch. A launch
   drops what its tracks still waited for from the frame it was asked on, as in the engine. At the end the rest becomes
   spans for `Session.capture`. A performance that would replace something waits in `Model.capture` for an answer.
+- Set the tempo with `change_bpm`, not `set_bpm`: it changes the tempo in force at the start marker and says why one is refused.
+- Cells need one tempo and one time signature for the whole song, so with cells there can be no changes, and the other way round.
 - `open_cell` shows a cell of notes in the note editor, below the grid. `NotesPanel.cell` tells it from a clip of the song: its
   beats start at 0 and its playhead is that of the cell.
 - A drag goes from one view to the other when it reaches the Launch button, or with G. `carry_over` switches the view and
   `hold_pointer` keeps an empty element with the id of the one that was pressed, since that one has the pointer.
-- Set the tempo with `change_bpm`, not `set_bpm`: it says why a tempo is refused when a cell would become too short.
 
 ## Earlier versions
 
