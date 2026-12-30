@@ -72,8 +72,8 @@ until you move them. Click **Scale** again to turn it off.
 ## Copy between clips
 
 1. Select notes and press **Ctrl+C** to copy or **Ctrl+X** to cut.
-2. Click another note clip's name strip. Click the ruler over the notes to set the
-   start marker where the first copied note should go.
+2. Right-click the destination clip and choose **Edit notes**. Click the ruler
+   over the notes where the first copied note should go.
 3. Press **Ctrl+V**. During playback the paste follows the playhead instead.
 
 If that point is outside the clip or out of view, the paste starts at the first grid
@@ -99,5 +99,5 @@ Choose **Import MIDI** in the project menu to place notes at the start marker,
 or [drop a MIDI file](files.md) on the timeline. Each imported part starts on
 its own track at about −6 dB. Double-click a clip to edit the notes.
 
-To [export MIDI](export.md), choose **Export MIDI** in the project menu for
-the whole song, or right-click a track name or selected note clips for just that part.
+Choose **Export MIDI** in the project menu for the whole song.
+To [export just one part](export.md), right-click a track name or selected note clips.

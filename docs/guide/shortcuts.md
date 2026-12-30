@@ -37,7 +37,7 @@ For a whole track, click its name on the right.
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
 | Left or Right | Move selected clips by one grid step, or a sixteenth with the grid off. Hold Shift for a tenth of that distance. |
-| Up or Down | Move selected clips to the track above or below. |
+| Up or Down | Move selected clips to the track above or below. Holding Shift does the same. |
 | F2 | Rename one selected clip or track. |
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
@@ -73,6 +73,7 @@ again. This browser remembers your view when you reload the page.
 | Shift+click or Ctrl+click a clip's name strip | Add it to the selection or remove it. |
 | Ctrl+drag a name strip | Copy the selected clips. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
+| Alt+click the ruler | Place the start marker between grid lines. |
 | Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
 | Double-click empty space on an instrument track | Create a note clip. |
 | Double-click a note clip | Edit its notes. |
@@ -89,7 +90,7 @@ using the letter keys. See [Writing notes](notes.md).
 | Keys | What happens |
 | --- | --- |
 | D or V | Switch to Draw or Select. |
-| Left or Right | Move notes one grid step earlier or later. With the grid off, use a sixteenth. |
+| Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
 | Up or Down | Move one semitone, or one scale step with Scale on. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
 | Ctrl+A | Select all notes in the clip. |
