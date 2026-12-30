@@ -111,3 +111,9 @@ test "distortion keeps its number, twelve kinds, three bands and six sounds" {
         }
     }
 }
+
+test "human touch keeps its number and the order of its settings" {
+    assert NOTE_HUMAN == 210 && is_note_effect(NOTE_HUMAN) && !is_effect(NOTE_HUMAN) && kind_name(NOTE_HUMAN) == .Some("Human touch")
+    assert [x.name.clone() for x in params(NOTE_HUMAN)] == ["Strum", "Stroke", "Getting faster", "Getting louder", "Later by chance", "Strength by chance", "Length by chance", "Softer left hand", "Seed"]
+    for x in params(NOTE_HUMAN) { assert x.accepts(x.default) }
+}

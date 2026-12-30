@@ -2,6 +2,7 @@
 #include "common.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -31,7 +32,8 @@ using namespace Steinberg::Vst;
 namespace {
 
 constexpr int BLOCK = 512;
-constexpr int METERS_MS = 33;
+// Some plugins draw their analyser only when told such a value. Windows rounds this up to its next tick, each 15.6 ms.
+constexpr int METERS_MS = 15;
 
 struct Host : HostApplication {
 	tresult PLUGIN_API getName (String128 name) override {
@@ -99,6 +101,7 @@ private:
 	uint32_t edit_count {0};
 	// Whether the window will soon be told what is in `meters`.
 	bool telling {false};
+	int meters_ms {METERS_MS};
 	// The knobs that the user holds in the window.
 	std::set<ParamID> held;
 	// The knobs that have moved in the window since the last audio. In some plugins that is heard, so their lanes speak again.
@@ -308,7 +311,7 @@ void Plugin::tell_window (const std::map<ParamID, ParamValue>& values) {
 	for (auto& v : values) meters[v.first] = v.second;
 	if (telling || meters.empty ()) return;
 	telling = true;
-	post_to_main_after_drawing (METERS_MS, [this] { show_meters (); });
+	post_to_main_after_drawing (meters_ms, [this] { show_meters (); });
 }
 
 void Plugin::restart (int32 flags) {
@@ -717,10 +720,14 @@ void Plugin::show_meters () {
 		telling = false;
 		for (auto id : held) now.erase (id);
 	}
+	auto begun = std::chrono::steady_clock::now ();
 	showing = true;
 	for (auto& m : now) controller->setParamNormalized (m.first, m.second);
 	showing = false;
+	auto took = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now () - begun).count ();
 	std::lock_guard<std::mutex> guard (edits_lock);
+	// At least half of the time stays for the rest of its window.
+	meters_ms = std::max (METERS_MS, static_cast<int> (std::min<long long> (took, 1000)));
 	for (auto& m : now) shown.insert (m.first);
 }
 
