@@ -251,6 +251,7 @@ pub enum Msg {
     StopImport
     Export
     ExportAct { act: ExportAct }
+    ExportText { detail: ExportDetail, change: ui.FieldChange }
     NewProject
     /// Starts a song from a template; see `on_template`.
     Template { msg: TemplateMsg }

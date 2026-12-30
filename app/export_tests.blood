@@ -1,0 +1,113 @@
+/// The export dialog for the parts of a song, several formats and the details of the files.
+namespace app;
+
+priv fn dialog() -> Rig {
+    let r = Rig.new()
+    r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
+    r.m.set_export_formats(FORMAT_OPUS | FORMAT_AAC)
+    r.redraw()
+    r
+}
+
+priv fn fill_in(mut r: Rig, detail: ExportDetail, text: str) {
+    let typed = ui.TextField {}
+    typed.set(text)
+    match detail {
+        .Title => r.m.export_ui.title = move typed
+        .Artist => r.m.export_ui.artist = move typed
+        .Album => r.m.export_ui.album = move typed
+        .Year => r.m.export_ui.year = move typed
+        .Key => r.m.export_ui.key = move typed
+    }
+}
+
+test "every named part is a file, and what plays before the first is one too" {
+    let r = dialog()
+    r.m.on_export(.EachPart)
+    assert r.m.menu is .None && r.m.notice.contains("Name the parts")
+    r.click_on(0, "Export\u{2026}")
+    r.m.on_export(.Range { range: .Parts })
+    assert r.m.export_effective_range() is .Song
+    // The song of the rig lasts 12 beats, 6 seconds. A part after its end has nothing to play.
+    assert r.m.song.add_marker(4.0, "Verse").is_some() && r.m.song.add_marker(8.0, "Verse").is_some() && r.m.song.add_marker(40.0, "Late").is_some()
+    r.redraw()
+    r.click_on(0, "Each part")
+    assert r.m.export_parts() == [("Start", 0.0, 4.0), ("Verse", 4.0, 8.0), ("Verse", 8.0, 12.0)]
+    assert r.m.export_files() == 3 && r.m.export_expected_bytes() == (3 * 44 + 6 * 48000 * 6, true)
+    let json = r.m.export_settings_json()
+    assert json.contains("\"range\":\"parts\"") && json.contains("{\"name\":\"Verse\",\"start_s\":2.0,\"end_s\":4.0,\"bpm\":120.0}") && json.contains("\"rings\":false")
+    r.click_on(0, "Let it ring")
+    assert r.m.export_settings_json().contains("\"rings\":true")
+    // Tracks on their own have no parts.
+    r.click_on(0, "Every track on its own")
+    assert r.m.export_effective_range() is .Song && r.controls("Each part").is_empty()
+    r.click_on(0, "Close")
+    r.m.on_export(.EachPart)
+    assert r.m.export_effective_range() is .Parts
+}
+
+test "more formats join the first, each with its own quality" {
+    let r = dialog()
+    r.click_on(0, "Export\u{2026}")
+    assert r.controls("Also WAV").is_empty() && r.controls("192 kbps").is_empty()
+    r.click_on(0, "32-bit float")
+    r.click_on(0, "Also FLAC")
+    r.click_on(0, "Also Opus")
+    assert r.m.export_files() == 3 && r.controls("192 kbps").len() == 1 && r.controls("32-bit float").len() == 1
+    assert r.m.export_settings_json().contains("\"also\":[\"flac\",\"opus\"]")
+    let (_, y, _, h) = r.control("Export")
+    assert y + h < r.m.h
+    // Without a WAV file nothing holds 32 bits.
+    r.click_on(0, "FLAC")
+    assert r.m.export_effective_bits() == 24 && r.controls("32-bit float").is_empty() && r.controls("Also FLAC").is_empty()
+    assert r.m.export_settings_json().contains("\"bits\":24")
+    // What the browser cannot write is left out.
+    r.m.set_export_formats(0)
+    r.redraw()
+    assert r.m.export_files() == 1 && r.controls("Also Opus").is_empty()
+}
+
+test "details go into the files, and only artist and album are remembered" {
+    let r = dialog()
+    assert r.m.song.set_name("Night")
+    r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "Title, artist, picture\u{2026}")
+    // A click beside a field leaves the dialog open.
+    let (x, y, _, _) = r.controls("Artist")[0]
+    r.click(0, x - 60.0, y + 5.0)
+    assert r.m.menu is .Export && r.m.export_ui.details
+    // Typing goes into the field and leaves the dialog open.
+    let change = ui.FieldChange {
+        operation: .Type, selection: ui.FieldSelection { anchor: 0, caret: 0 }, text: "Ada", time_ns: r.t
+        basis: .Some(r.m.export_ui.artist.rev)
+    }
+    let _ = on(mut r.m, Msg.ExportText { detail: .Artist, change }, ui.Cmds.new())
+    assert r.m.menu is .Export && r.m.export_ui.artist.value == "Ada"
+    fill_in(mut r, .Album, "First")
+    for (typed, key) in [("f#m", "F#m"), ("Bb minor", "Bbm"), ("C", "C"), ("g\u{266f} major", "G#"), ("H", ""), ("\u{6708}", ""), ("Cx", "")] {
+        fill_in(mut r, .Key, typed)
+        assert r.m.export_settings_json().contains("\"key\":\"$key\"")
+    }
+    for (typed, year) in [("2026", "2026"), (" 1999 ", "1999"), ("26", ""), ("20x6", "")] {
+        fill_in(mut r, .Year, typed)
+        assert r.m.export_settings_json().contains("\"year\":\"$year\"")
+    }
+    r.m.effects.clear()
+    r.redraw()
+    r.click_on(0, "Choose picture\u{2026}")
+    assert r.m.effects == [(226, 0.0)]
+    r.m.set_export_picture("front.png")
+    r.redraw()
+    r.click_on(0, "Remove picture")
+    assert r.m.effects == [(226, 0.0), (226, 1.0)]
+    r.click_on(0, "Done")
+    assert r.controls("Export").len() == 1
+    let json = r.m.export_settings_json()
+    assert json.contains("\"title\":\"Night\"") && json.contains("\"bpm\":120.0") && !json.contains("front.png")
+
+    let other = dialog()
+    assert other.m.load_export_prefs(std.bytes.of_str(json))
+    assert other.m.export_ui.artist.value == "Ada" && other.m.export_ui.album.value == "First" && other.m.export_ui.title.value.is_empty()
+    app_export_picture(0, [0xff])
+    app_export_picture(0, [])
+}

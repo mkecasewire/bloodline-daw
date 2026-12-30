@@ -259,7 +259,7 @@ async function exportMix() {
   const wav = await readFile(await download(async () => { await click('Export…'); await click('Export') }, 'Song.wav'))
   assert.equal(wav.toString('latin1', 0, 4), 'RIFF')
   const rate = wav.readUInt32LE(24)
-  const frames = (wav.length - 44) / 6
+  const frames = wav.readUInt32LE(40) / 6
   // Twelve bars at 120 BPM, and what still rings after them.
   assert(frames >= 24 * rate && frames < 40 * rate, `Expected 24 seconds or a little more, got ${frames / rate}`)
   for (let bar = 0; bar < 12; bar++) {
