@@ -251,7 +251,7 @@ test "other takes can be found by typing" {
     let c = clip_with(r, id)
     assert r.m.song.trim_end(id, c.start + 1.0)
     let long = sample(mut r.m, "Rounds", 1.5)
-    let made = r.m.song.rescue_take(long, 20.0, 0.0, .Some(session.Takes { count: 3, take: 1, pass: 0.5 })) ?? 0
+    let made = r.m.song.rescue_takes([long], 20.0, 0.0, .Some(session.Takes { count: 3, take: 1, pass: 0.5 }))[0]
     r.m.picked = [made]
     let names = [x.name.clone() for x in commands(r.m)]
     assert names.contains("Play take 3 of 3") && names.contains("Play take 1 of 3")

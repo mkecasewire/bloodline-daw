@@ -14,6 +14,12 @@ you have open, and you cannot undo it, so [keep a copy](storage.md) first.
    close or reload the page.
 3. Click **Import**. A list then says what came in, what changed and what was left out.
 
+Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes
+such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
+the window and the list after the import say where a file of the same name is. If you know that
+those are the right ones, for example in a folder of sounds that you share between songs, click **Use all** in the window. If you renamed the project, choose its own
+folder, with the `.als` file in it.
+
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
 project first, so that one folder is enough.
 
@@ -27,8 +33,13 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
+| More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
 | A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
+| Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, filter and glide come along where ours has them |
+| Analog | The Synth, with both oscillators, one filter and the envelopes |
+| Wavetable | Our wavetable synth with its pitch, level, envelope and filter, but with one of our tables, so it sounds different |
 | Other instruments of Live | The Synth, with a sound that fits the name of the track |
 | Racks | One chain: its devices, in place. Several chains: see below |
 | Macros | What they set and automate, on the devices themselves |

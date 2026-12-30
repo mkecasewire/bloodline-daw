@@ -1,0 +1,63 @@
+namespace convolve
+
+// Feed one impulse to each side independently. Compare the streamed generator against a recording
+// of all the same paths, including fading, pre-delay and one common level across channels.
+@timeout(ms: 30000)
+test "preparing a preset in steps gives the same response as its recording" {
+    let settings = Settings { length: 87.0, fade: 30.0, pre_delay: 4.0, match_level: true }
+    for index in 0..PRESET_COUNT {
+        let .Some(ir) = move preset(index, 48_000.0) else { assert false; return }
+        let .Some(a) = move prepare(48_000.0, ir, settings) else { assert false; return }
+        let .Some(job) = move Preparation.new(48_000.0, index, settings, 0, 0) else { assert false; return }
+        assert job.step([]) == 1 && job.take().is_none()
+        let steps = 1u64
+        while job.step([]) == 1 { steps += 1; assert steps < 1000 }
+        assert job.step([]) == 2
+        let .Some(b) = move job.take() else { assert false; return }
+        assert job.take().is_none() && b.settings() == settings
+        let .Some(recorded) = move Device.new(48_000.0) else { assert false; return }
+        let .Some(generated) = move Device.new(48_000.0) else { assert false; return }
+        assert recorded.install(mut a) && generated.install(mut b)
+        let l = Vec.filled<f32>(ir[0].len() + 512, 0.0)
+        let r = l.clone()
+        l[0] = 1.0
+        r[200] = -0.25
+        let x = l.clone()
+        let y = r.clone()
+        let at = 0u64
+        while at < l.len() {
+            let end = std.num.min(at + 128, l.len())
+            recorded.process(mut l[at..end], mut r[at..end])
+            generated.process(mut x[at..end], mut y[at..end])
+            at = end
+        }
+        assert l == x && r == y
+    }
+}
+
+test "recording preparation respects the frame count and fails safely on bad or missing data" {
+    let s = Settings {}
+    assert Preparation.new(8000.0, PRESET_COUNT + 1, s, 1, 1).is_none()
+    assert Preparation.new(8000.0, PRESET_COUNT, s, 0, 1).is_none()
+    let .Some(job) = move Preparation.new(8000.0, PRESET_COUNT, s, 2, 2) else { assert false; return }
+    assert job.step([]) == 0 && job.step([[1.0], [1.0]]) == 0
+    let ir: Vec<Vec<f32>> = [[1.0, 0.5, 0.5], [0.25, 0.0, 0.0]]
+    while job.step(ir) == 1 {}
+    let .Some(response) = move job.take() else { assert false; return }
+    let d = test_device()
+    assert d.can_install(response) && d.install(mut response)
+    assert !d.can_install(response) && d.fade_left() == 0
+    let l: [f32; 3] = [1.0, 0.0, 0.0]
+    let r = l
+    d.process(mut l, mut r)
+    assert l == [1.0, 0.5, 0.0] && r == [0.25, 0.0, 0.0]
+    d.clear()
+    l = [0.5, 0.25, -0.5]
+    r = l
+    d.process(mut l, mut r)
+    assert l == [0.5, 0.25, -0.5] && r == l
+    let .Some(mono) = move Preparation.new(8000.0, PRESET_COUNT, s, 9000, 1) else { assert false; return }
+    let broken = [Vec.filled<f32>(9000, 0.0)]
+    broken[0][8999] = std.f32.NAN
+    assert mono.step(broken) == 1 && mono.step(broken) == 0 && mono.take().is_none()
+}

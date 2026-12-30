@@ -439,3 +439,15 @@ test "what our effects on notes cannot do is named" {
     assert told(x.changed, "style") && told(x.changed, "rate in milliseconds") && told(x.changed, "milliseconds became beats")
     assert told(x.left_out, "Groove, Offset of Arpeggiator") && told(x.left_out, "MIDI effect")
 }
+
+test "a pad with a reverb gets a track that plays the pad through it" {
+    let pads = "${pad_xml("Kick", 36, 0, "<DrumSynth />")}${pad_xml("Snare", 38, 0, "<DrumSynth />${device_xml("Reverb", [], "")}")}"
+    let set = set_with("Kit", rack_xml("DrumGroupDevice", pads), "", "${note_xml(36, 100)}${note_xml(38, 100)}")
+    set.unpack_racks(256)
+    assert set.tracks.len() == 2 && set.groups.len() == 1
+    let kit = live_devices(set, set.tracks[0].strip, set.tracks[0].note_clips, [])
+    let snare = live_devices(set, set.tracks[1].strip, set.tracks[1].note_clips, [])
+    assert kit.effects.is_empty() && [e.kind for e in snare.effects] == [catalog.REVERB]
+    let (a, b) = (kit.instrument ?? new_device(catalog.LIMITER), snare.instrument ?? new_device(catalog.LIMITER))
+    assert a.kind == catalog.DRUMS && b.kind == catalog.DRUMS && a.params[6] > 0.0 && a.params[32] == 0.0 && b.params[6] == 0.0 && b.params[32] > 0.0
+}
