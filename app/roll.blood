@@ -142,6 +142,8 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
     pub drums: Vec<str> = []
+    /// The keys that choose a playing style, with its name.
+    pub styles: Vec<(i32, str)> = []
     /// Whether pressed, drawn and dragged notes are heard.
     pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.

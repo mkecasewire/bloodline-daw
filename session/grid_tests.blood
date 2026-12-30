@@ -170,7 +170,7 @@ test "a saved grid loads back the same, and older files have none" {
     assert s.save() == text && grid(s) == "4/1:6 5/2:stop"
     assert s.cell(4, 1) is .Some(c) && c.clip is .Some(x) && x.once
     // A file from before the clip launcher.
-    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":26", "\"version\":4")
+    let old = saved_song().replace("\"rows\":[],\"cells\":[],", "").replace("\"version\":29", "\"version\":4")
     assert !old.contains("cells")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -281,7 +281,7 @@ test "notes in cells are saved, planned in beats and counted with those of the s
     }
     // A file from before cells could hold notes.
     let old = saved_grid()
-    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0,\"pitch\":0.0}}", "}}").replace("\"version\":26", "\"version\":10")))?
+    other.load(std.bytes.of_str(old.replace(",\"tempo\":0.0,\"pitch\":0.0}}", "}}").replace("\"version\":29", "\"version\":10")))?
     assert other.save() == old
     // The song and a cell share one budget.
     let many = [beat_note(i.to_f64() * 0.01, 0.005, 60) for i in 0..MAX_NOTES / 2]

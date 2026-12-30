@@ -255,6 +255,7 @@ priv fn Model.follow_clips(mut m: Model) {
         n.roll.colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
         n.roll.drums = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.DRUMS { m.pad_names(x) } else { [] }
+        n.roll.styles = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) { style_keys(x) } else { [] }
         n.roll.clip = n.clip
         n.roll.clips = if shown.len() < 2 { [] } else { m.roll_clips(shown) }
         let picked = n.shown != shown

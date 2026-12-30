@@ -176,6 +176,11 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
                 if key >= 0 && key.to_u64() < r.drums.len() { write(mut v, r.drums[key.to_u64()], 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
                 continue
             }
+            if r.styles.find_index({ s => s.0 == p }) is .Some(i) {
+                let ink = if is_black(p) || r.key == .Some(p) { WHITE } else { TEXT }
+                write(mut v, r.styles[i].1, 4.0, r.y_of(p) + 1.0, KEYS_W - 6.0, 13.0, ink, ui.Font.sized(10.5, 0))
+                continue
+            }
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
             write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, font)

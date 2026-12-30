@@ -758,6 +758,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"
+    } else if x.kind == catalog.SAMPLED && index >= catalog.SAMPLED_SLIDER {
+        slider_name(x, index) ?? p.name.clone()
     } else { p.name.clone() }
     // Cuts have no gain. A sampler uses the loop points only when looping.
     let idle = x.kind == catalog.SAMPLER && x.params[catalog.SAMPLER_LOOP.to_u64()] == 0.0

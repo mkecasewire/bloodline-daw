@@ -252,6 +252,7 @@ priv fn drain_one(mut players: Vec<Player>) {
 priv fn Player.compare(mut p: Player, notes: [Note], now: u64, late: bool, long: u64) {
     if p.soonest == NEVER && !late { return }
     if p.stale { p.drain() }
+    if late && p.instrument.has_styles() { p.find_style(notes, now) }
     let seen = [false; 128]
     let under: [Option<u64>; 128] = [.None; 128]
     let i = first_note(notes, now)
@@ -273,6 +274,15 @@ priv fn Player.compare(mut p: Player, notes: [Note], now: u64, late: bool, long:
         }
     }
     p.find_soonest()
+}
+
+/// Takes the playing style that the song chose last before `now`, so that it also sounds right from the middle.
+priv fn Player.find_style(mut p: Player, notes: [Note], now: u64) {
+    let i = first_note(notes, now)
+    while i > 0 {
+        i -= 1
+        if p.instrument.is_switch(notes[i].pitch) { p.instrument.switch_to(notes[i].pitch); return }
+    }
 }
 
 /// The first note that starts at `now` or later.

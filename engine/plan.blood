@@ -43,7 +43,7 @@ priv const MAX_SENDS: u64 = 1024
 priv const MAX_CLIPS: u64 = 10_000
 priv const MAX_DEVICES: u64 = 512
 /// More than any kind has, a sampled instrument with all its zones included.
-priv const MAX_DEVICE_PARAMS: u64 = 1024 + multisample.MAX_STORED * multisample.ZONE_WORDS
+priv const MAX_DEVICE_PARAMS: u64 = 1024 + multisample.MAX_ROWS * multisample.ZONE_WORDS
 priv const MAX_CHAIN: u64 = 16
 /// The longest time the engine accepts anywhere, in seconds (about 11 days).
 priv const MAX_SECONDS: f64 = 1_000_000.0

@@ -340,8 +340,15 @@ priv fn place_sampled(mut m: Model, track: u32, from: session.Device, pairs: [(u
     }
     let words = from.zones()
     let zones: Vec<f64> = []
+    let kept = false
     for i in 0..words.len() / multisample.ZONE_WORDS {
         let zone = words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]
+        if !multisample.is_zone(zone) {
+            // What belongs to a zone goes with it.
+            if kept || !multisample.is_more(zone) { for x in zone { zones.push(x) } }
+            continue
+        }
+        kept = places[zone[0].to_u64()].is_some()
         let .Some(place) = places[zone[0].to_u64()] else { continue }
         zones.push(place.to_f64())
         for x in zone[1..] { zones.push(x) }
@@ -681,7 +688,7 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     if !(catalog.is_effect(d.kind) || catalog.is_note_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
     let settings = catalog.params(d.kind)
     if d.kind == catalog.SAMPLED {
-        if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) { return false }
+        if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) || multisample.zone_count(d.zones()) == 0 { return false }
     } else if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
     for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
     if !d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) }) { return false }
@@ -715,7 +722,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         seen.insert(s.id, true)
         if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else { 1 }) { return .None }
         for d in mut s.devices {
-            d = session.fill_sampler(d.clone())
+            d = session.fill_settings(d.clone())
             d.id = 0
             if !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }

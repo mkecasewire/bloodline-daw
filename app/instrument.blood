@@ -22,6 +22,8 @@ pub enum InstrumentMenu {
     Sounds { first: u32 }
     Confirm { kind: u32, index: u32 }
     Samples { page: u64 }
+    /// The playing styles of a sampled instrument.
+    Styles { first: u64 }
 }
 
 priv fn check_instrument(mut m: Model, d: Dock) {
@@ -164,6 +166,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     if voice_grid(m, kind) { left = 8.0 }
     match menu {
         .Samples { page } => sample_menu(mut v, m, page)
+        .Styles { first } => style_menu(mut v, m, d, left + 172.0, y, first)
         .Kinds => panel(mut v, m, left, y, 160.0, (catalog.INSTRUMENTS.len() + 1).to_f64() * ITEM_H) { mut v =>
             for k in catalog.INSTRUMENTS { v.col_ix(k.to_u64(), ui.Box {}) { mut v =>
                 item(mut v, "kind", catalog.kind_name(k) ?? "", 160.0, k == kind, Msg.Instrument { msg: .Choose { kind: k } })
@@ -221,6 +224,7 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         }
         return [0, 6, 9, 13, 17, 1, 7, 10, 14, 18, 2, 8, 11, 15, 19, 3, 23, 12, 16, 20, 4, 23, 23, 23, 21, 5, 23, 23, 23, 22]
     }
+    if x.kind == catalog.SAMPLED { return sampled_settings(x) }
     let drums = x.kind == catalog.DRUMS
     let size = page_size(m, x.kind)
     let count = if drums { catalog.PAD_PARAMS.to_u64() } else { catalog.param_count(x.kind).to_u64() }
