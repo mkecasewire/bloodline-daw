@@ -3,6 +3,7 @@ import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
+import { connectListening } from './clip-listen.js'
 import { connectClipJobs } from './clip-job.js'
 import { createGuide } from './help.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
@@ -115,6 +116,7 @@ document.getElementById('dismiss').addEventListener('click', () => {
 })
 
 const store = await openStore(show)
+const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const settings = openSettings()
@@ -187,6 +189,7 @@ function update() {
 }
 
 function perform(effect, argument) {
+  if (effect >= 60 && effect <= 64) return listening(effect, argument)
   if (effect >= 67 && effect <= 69) return clipJobs.perform(effect, argument, audio.preview)
   switch (effect) {
     case EFFECT.preview:

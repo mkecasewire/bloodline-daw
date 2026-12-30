@@ -348,6 +348,24 @@ the project. Only Apply imports the new audio using `app_import_begin` and `app_
 and drops failed imports. `Session.replace_audio` changes the clip in one undo step. If the new range
 is longer, it clears space like `trim_end`. Other clips can still play the original recording.
 
+### Key, chords and parts
+
+The context menu of one audio clip sends its clip id with effect `60` for key and chords, `61` for hits, tones
+and remainder, `62` for centre and sides (stereo only), or `63` for repeating and changing sounds. Effect `64`
+stops the job. The panel closes on Escape, deletion or a change to the source. The worker is disposable.
+
+`web/clip-listen.js` reads the clip through `app_clip_source`. For harmony it sends the played window to
+`web/listen.js`. The harmony result of `listen_finish` starts with 0, then primary and runner-up keys, each
+a triple of tonic (C is 0, −1 for none), mode (0 major, 1 minor) and confidence from 0 to 1. Chords follow
+as start and end in seconds from the clip start, root (−1 for none) and kind.
+
+`app_listen(h, clip: u32, progress: f64, data: [f64]) -> bool` refuses a stale result. Negative progress
+closes a failed job. Below 1 the panel shows progress. At 1, data holds the harmony result without its leading
+0 or the new sample ids in part order. A split processes the entire recording so each part can keep the original
+offset, length, gain and fades. The host withholds each final chunk until all parts can be completed together.
+The session adds tracks directly below the source and sets only the original clip's gain to zero in one gesture.
+Failed and stopped jobs discard their imports. Only successful placements reach storage.
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
