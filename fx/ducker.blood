@@ -1,0 +1,62 @@
+/// Turns the sound down on every beat and lets it back, along the curve of `catalog.duck_level`.
+///
+/// The level depends on the place in the song alone, so it is right after a seek and in a loop. It moves to the curve
+/// over a few milliseconds, which keeps the drop on the beat from clicking.
+namespace fx
+
+/// Time for the level to go all the way down or up at least, in seconds.
+priv const DUCK_SLEW_S: f64 = 0.003
+
+priv struct Ducker {
+    rate: f64
+    beats: f64 = 1.0
+    depth: f64 = 0.0
+    hold: f64 = 0.0
+    recover: f64 = 1.0
+    shape: f64 = 0.0
+    level: f64 = 1.0
+    /// The frame of the song that comes next, and the tempo.
+    next: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_ducker(rate: f64) -> Ducker { Ducker { rate } }
+
+priv fn ducker_set(mut u: Ducker, index: u64, value: f64) {
+    match index {
+        catalog.DUCK_EVERY => { u.beats = catalog.DUCK_BEATS[value.to_u64()] }
+        catalog.DUCK_DEPTH => { u.depth = value }
+        catalog.DUCK_HOLD => { u.hold = value }
+        catalog.DUCK_RECOVER => { u.recover = value }
+        _ => { u.shape = value }
+    }
+}
+
+/// Keeps the beat it is at.
+priv fn ducker_set_tempo(mut u: Ducker, bpm: f64) {
+    u.next = std.f64.round(u.next * u.bpm / bpm)
+    u.bpm = bpm
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn ducker_place(u: Ducker) -> (f64, f64) { (u.next * u.bpm / (60.0 * u.rate), u.bpm) }
+
+priv fn ducker_reduction(u: Ducker) -> f32 { (-20.0 * std.f64.log10(std.f64.max(u.level, 1.0e-5))).to_f32() }
+
+priv fn ducker_process(mut u: Ducker, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    // Counted in whole frames, so that the size of a block changes nothing.
+    let first = std.f64.round(beat * 60.0 * u.rate / bpm)
+    let step = 1.0 / (DUCK_SLEW_S * u.rate)
+    for i in 0..left.len() {
+        // The bit more keeps rounding from putting the beat one frame late.
+        let round = (first + i.to_f64()) * bpm / (60.0 * u.rate * u.beats) + 1.0e-9
+        let want = catalog.duck_level(round - std.f64.floor(round), u.depth, u.hold, u.recover, u.shape)
+        u.level = if fresh && i == 0 { want } else { std.f64.clamp(want, u.level - step, u.level + step) }
+        let gain = u.level.to_f32()
+        left[i] *= gain
+        right[i] *= gain
+    }
+    u.next = first + left.len().to_f64()
+    u.bpm = bpm
+}

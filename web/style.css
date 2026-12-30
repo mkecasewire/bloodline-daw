@@ -15,3 +15,8 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #error { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
 #dismiss { flex: none; font: inherit; color: inherit; background: none; border: 1px solid #8e9092; padding: 1px 8px;
   cursor: pointer }
+
+/* Between the base painting and Blood's overlay, which carries the playhead and fade handles. */
+#clip-spectrum, #spectrum-reading { position: absolute; pointer-events: none; background: #edeeee }
+#spectrum-reading { left: 10px; right: 175px; bottom: 2px; height: 18px; padding-left: 2px;
+  background: #c8c9ca; color: #2b2c2d; font: 11px/18px system-ui, sans-serif; white-space: nowrap; overflow: hidden }

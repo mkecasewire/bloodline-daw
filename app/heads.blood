@@ -16,6 +16,7 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
                 let on = !m.autos.heights.is_empty()
                 button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
+                draw_write(mut v, m, 22.0)
             }
         }
         let rule = fill(mut v, RULE)
@@ -79,7 +80,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let hidden = if folded { m.autos_of(id).len() } else { 0 }
-                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if audible { "" } else { "Silent" }
+                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) { "Frozen" } else { "Live" }
                             let room = if status.is_empty() { wide } else { wide - 42.0 }
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
                             write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
@@ -87,7 +88,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     }
                     if t.kind == session.TRACK {
-                        let armed = m.rec.armed == .Some(id)
+                        let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
                         button(mut v, "arm", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, false, Msg.Arm { id })
                         v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
                     }

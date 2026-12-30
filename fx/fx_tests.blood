@@ -104,6 +104,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
         catalog.GLITCH => [(glitch.MODE.to_u64(), 4.0), (glitch.PATTERN.to_u64(), 43690.0), (glitch.MIX.to_u64(), 0.7)]
         catalog.DYNAMIC_EQ => [(dyneq.ON, 1.0), (dyneq.THRESHOLD, -48.0), (dyneq.ATTACK, 1.0)]
+        catalog.DUCKER => [(catalog.DUCK_EVERY, 0.0), (catalog.DUCK_DEPTH, 90.0), (catalog.DUCK_RECOVER, 80.0), (catalog.DUCK_SHAPE, 40.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -117,7 +118,7 @@ test "the kinds and their parameters keep their numbers" {
     }
     let want = [
         "1 Equaliser: Band 1 on, Band 1 shape, Band 1 frequency Hz, Band 1 gain dB, Band 1 Q, Band 2 on, Band 2 shape, Band 2 frequency Hz, Band 2 gain dB, Band 2 Q, Band 3 on, Band 3 shape, Band 3 frequency Hz, Band 3 gain dB, Band 3 Q, Band 4 on, Band 4 shape, Band 4 frequency Hz, Band 4 gain dB, Band 4 Q",
-        "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %",
+        "2 Compressor: Threshold dB, Ratio, Attack ms, Release ms, Knee dB, Makeup dB, Mix %, Key low cut Hz, Key high cut Hz, Listen to key",
         "3 Delay: Time s, Feedback %, Low cut Hz, High cut Hz, Ping-pong, Mix %",
         "4 Reverb: Size %, Decay s, Pre-delay ms, Damping %, Low cut Hz, Mix %",
         "5 Limiter: Ceiling dB, Release ms",
@@ -132,6 +133,7 @@ test "the kinds and their parameters keep their numbers" {
         "14 Transient shaper: Attack %, Sustain %",
         "15 Glitch: Mode, Division, Stop, Tape time beats, Gate pattern, Swing, Sweep period beats, Start cutoff Hz, End cutoff Hz, Mix",
         "16 Dynamic EQ: ${std.text.join(bands, ", ")}",
+        "20 Duck to the beat: Every, Depth %, Hold %, Recover %, Shape %",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -379,7 +381,8 @@ test "a mix turned to 0 while playing ends up exactly dry" {
     for kind in [COMPRESSOR, DELAY, REVERB, CHORUS, FLANGER, PHASER, BITCRUSHER] {
         let d = device(kind, RATE, lively(kind))
         let _ = both(mut d, input)
-        assert d.set(params(kind).len().to_u32() - 1, 0.0)
+        let mix = if kind == COMPRESSOR { COMP_MIX.to_u32() } else { params(kind).len().to_u32() - 1 }
+        assert d.set(mix, 0.0)
         let (l, r) = both(mut d, input)
         assert l[0..500] != input[0..500]
         assert l[1000..4000] == input[1000..4000]
@@ -480,6 +483,8 @@ priv fn rest_seconds(kind: u32, values: [f64]) -> f64 {
         catalog.FLANGER => 0.5 + 0.007 * (2.0 - 6.0 / std.f64.log10(std.num.max(1.0e-6, std.f64.abs(values[FLANGER_FEEDBACK]) / 100.0)))
         catalog.PHASER => 0.6 + 20.0 * std.f64.abs(values[PHASER_FEEDBACK]) / 90.0
         catalog.DE_ESSER => 0.1
+        // Listening to the key brings its cuts, down to 20 Hz.
+        catalog.COMPRESSOR => 0.3
         catalog.STEREO_TOOL => 0.5
         _ => 0.01
     }
@@ -550,6 +555,7 @@ test "long random movement stays bounded: gate" (seed: u64) { wander(GATE, seed)
 test "long random movement stays bounded: de-esser" (seed: u64) { wander(DE_ESSER, seed) }
 test "long random movement stays bounded: stereo tool" (seed: u64) { wander(STEREO_TOOL, seed) }
 test "long random movement stays bounded: transient shaper" (seed: u64) { wander(TRANSIENT_SHAPER, seed) }
+test "long random movement stays bounded: ducker" (seed: u64) { wander(DUCKER, seed) }
 
 /// The sharpest corner: the largest second difference. A smooth low tone has almost none; a jump has its own height.
 priv fn sharpest(xs: [f32]) -> f32 {

@@ -52,8 +52,7 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
 /// The x where a clip's fade in ends and where its fade out begins.
 pub fn fade_ends(m: Model, c: session.Clip) -> (f64, f64) {
     let bpm = m.bpm()
-    let a = m.x_of(c.start + session.seconds_to_beats(c.fade_in, bpm))
-    (a, m.x_of(c.end(bpm) - session.seconds_to_beats(c.fade_out, bpm)))
+    (m.x_of(c.beat_at(c.fade_in, bpm)), m.x_of(c.beat_at(c.dur - c.fade_out, bpm)))
 }
 
 /// What is under a point of the ruler.
@@ -85,7 +84,7 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
     match t.phase {
         .Down => press(mut m, area, t)
         .Move => drag_to(mut m, t)
-        .Up => release(mut m, t)
+        .Up => { release(mut m, t); m.let_go() }
         .Cancel => m.cancel_drag()
     }
 }
@@ -139,6 +138,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
     })
     m.song.begin()
+    m.grasp(grab)
     match grab {
         .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
@@ -178,7 +178,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.moved = true
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
-    m.follow_paused = true
+    if !m.holds() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
 }
@@ -202,12 +202,12 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds(by, d.bpm)
+            let s = c.inside(c.start + by, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .DetailFade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
-            let s = session.beats_to_seconds((t.x - d.x) / m.detail_zoom(c), d.bpm)
+            let s = c.inside(c.start + (t.x - d.x) / m.detail_zoom(c), d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
         .File { sample } => {
@@ -262,7 +262,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
-            let y = t.top + FADER_PAD + long * (1.0 - fader_at(m.knob(knob)))
+            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
+            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
             // The handle keeps its place under the pointer; a press on the rail brings it there.
             let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
             if held && t.y == d.y { return }
@@ -485,6 +486,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     m.song.cancel()
+    m.drop_moves()
     m.picked = d.picked
     m.heights = d.heights
     if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
@@ -495,7 +497,7 @@ pub fn Model.cancel_drag(mut m: Model) {
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
-    if m.control_of(knob) is .Some(of) && m.refuse_led(of) { return }
+    if m.control_of(knob) is .Some(of) && (m.write_value(of, value) || m.refuse_led(of)) { return }
     let _ = match knob {
         .Preview => {
             m.preview.gain = value
@@ -505,7 +507,11 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
-        .Send { track, to } => m.song.set_send(track, to, value)
+        .Send { track, to } => {
+            let sent = m.song.set_send(track, to, value)
+            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            sent
+        }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }

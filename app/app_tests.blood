@@ -840,7 +840,7 @@ test "exports: import, demo, plan, effects in order, save and load" {
     assert close_surface(h) && close_surface(other) && !close_surface(h)
 }
 
-// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` is 250 pixels per beat there.
+// A field of the clip detail, and a point of its waveform. The first clip of `Rig.new` fills it with four beats.
 priv const DETAIL_Y: f64 = 900.0 - STATUS_H - DETAIL_H
 
 priv fn Rig.type_in(mut r: Rig, x: f64, y: f64, text: str) {
@@ -936,11 +936,12 @@ test "the detail's handles fade, a click in it places the marker, and its button
     let r = Rig.new()
     r.click(0, at(1.0), strip(0.0))
     let y = DETAIL_Y + 25.0
-    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 253.0, y))
-    r.drag(0, (DETAIL_X + 997.0, y), (DETAIL_X + 747.0, y))
+    let w = 1440.0 - DETAIL_X
+    r.drag(0, (DETAIL_X + 3.0, y), (DETAIL_X + 3.0 + w / 4.0, y))
+    r.drag(0, (1437.0, y), (1437.0 - w / 4.0, y))
     let .Some(c) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
     assert short_number(c.fade_in, 2) == "0.5" && short_number(c.fade_out, 2) == "0.5"
-    r.click(0, DETAIL_X + 510.0, DETAIL_Y + 100.0)
+    r.click(0, DETAIL_X + w * 0.51, DETAIL_Y + 100.0)
     assert r.m.marker == 2.0 && r.m.picked.len() == 1
     r.click(0, 40.0, DETAIL_Y + 135.0)
     assert clips(r) == "0:0+2 0:2+2 0:8+4 1:4+4" && r.m.picked.len() == 2
@@ -949,6 +950,39 @@ test "the detail's handles fade, a click in it places the marker, and its button
     r.click(0, at(9.0), strip(0.0))
     r.click(0, 100.0, DETAIL_Y + 135.0)
     assert clips(r) == "0:8+4 0:12+4 1:4+4"
+}
+
+test "a clip follows the tempo from the detail, keeps its picture and shows that it waits" {
+    let r = Rig.new()
+    r.click(0, at(1.0), strip(0.0))
+    let id = r.m.picked[0]
+    let third = FILES_W + 280.0
+    // At its own tempo it needs nothing. The song's stands in, because none was recognised in the file.
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 120.0 && !r.m.song.clip_waits(c)
+    r.m.song.set_bpm(60.0)
+    r.redraw()
+    assert clips(r) == "0:0+4 0:8+2 1:4+2"
+    assert r.m.song.clip(id) is .Some(c) && r.m.song.clip_waits(c)
+    // A fade is typed and dragged in seconds of the song, twice those of the file.
+    r.type_in(FILES_W + 60.0, DETAIL_Y + 126.0, "1")
+    assert r.m.song.clip(id) is .Some(c) && short_number(c.fade_in, 2) == "0.5" && r.m.clip_text(c, .FadeIn) == "1.00 s"
+    for (row, text, tempo, pitch, ok) in [
+        (1.0f64, "90", 90.0f64, 0.0f64, true), (1.0, "off", 0.0, 0.0, true), (1.0, "fast", 120.0, 0.0, false), (1.0, "10", 120.0, 0.0, false)
+        (1.0, "300", 120.0, 0.0, false), (2.0, "-0.5 st", 120.0, -0.5, true), (2.0, "+3", 120.0, 3.0, true), (2.0, "high", 120.0, 0.0, false),
+    ] {
+        r.m.song.begin()
+        r.type_in(third, DETAIL_Y + 36.0 + 45.0 * row, text)
+        let .Some(c) = r.m.song.clip(id) else { assert false; return }
+        assert "$text ${c.tempo} ${c.pitch} ${r.m.notice.is_empty()}" == "$text $tempo $pitch $ok"
+        r.m.song.cancel()
+        r.m.notice = ""
+        r.redraw()
+    }
+    // The song's tempo stops where the clip cannot follow.
+    assert !r.m.song.set_bpm(20.0)
+    r.click(0, third, DETAIL_Y + 36.0)
+    assert r.m.song.clip(id) is .Some(c) && c.tempo == 0.0
 }
 
 test "ruler labels get finer with the zoom" {
@@ -1312,7 +1346,7 @@ test "a right click inside a range keeps the range and a focused slider owns Shi
 }
 
 // Holds a drag still for some frames of 16 ms.
-priv fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
+pub fn Rig.wait(mut r: Rig, frames: u64) { for _ in 0..frames { r.send(0, 0, 0.0, 0.0) } }
 
 // The beat under a surface x, on a quarter-note grid.
 priv fn near(r: Rig, x: f64) -> f64 { std.f64.round(r.m.beat_at(x)) }
@@ -1995,6 +2029,106 @@ test "removing unused files asks first and protects the song and its history" {
     assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
     assert r.m.notice.contains("Kept 1")
     assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
+
+test "the project menu asks for earlier versions and Escape returns to the song" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    assert r.controls("Earlier versions…").len() == 1
+    r.press_button("Earlier versions…")
+    assert r.m.effects.len() == 1 && r.m.effects[0] == (50, 0.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .None && clips(r) == START
+}
+
+priv fn Rig.versions(mut r: Rig, writable: bool) {
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..7 {
+        rows.push("{\"id\":${40-i},\"name\":\"Mix ${i}\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":${writable},\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "versions page by date and ask before deleting the displayed version" {
+    let r = Rig.new()
+    r.versions(true)
+    assert r.controls("Restore").len() == 6
+    let (_, y, _, h) = r.control("Close")
+    assert y + h <= (r.m.h + 390.0) / 2.0
+    r.press_button("Older")
+    assert r.controls("Restore").len() == 1
+    r.press_button("Delete…")
+    assert r.m.effects.len() == 1
+    r.press_button("Cancel")
+    assert r.controls("Delete version").is_empty()
+    r.press_button("Delete…")
+    r.press_button("Delete version")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (53, 34.0)
+    r.key(0, 27.0)
+    assert r.m.menu is .Versions && clips(r) == START
+}
+
+test "restore uses the version id and the newest version comes first" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Restore")
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (52, 40.0)
+    assert r.m.versions.busy && clips(r) == START
+}
+
+test "keeping a version needs a name and Enter submits it" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Keep this version")
+    assert r.m.effects.len() == 1
+    r.press_button("Version name")
+    r.m.versions.field.set("Bridge")
+    r.redraw()
+    r.key(0, 13.0)
+    assert r.m.effects.len() == 2 && r.m.effects[1] == (51, 0.0)
+    assert r.m.versions.field.value == "Bridge"
+}
+
+test "a read-only tab can page through versions but cannot change history" {
+    let r = Rig.new()
+    r.versions(false)
+    assert r.controls("Restore").is_empty() && r.controls("Delete…").is_empty()
+    assert r.controls("Keep this version").is_empty()
+    r.press_button("Older")
+    r.press_button("Newer")
+    r.press_button("Close")
+    assert r.m.menu is .None && r.m.effects.len() == 1
+}
+
+test "malformed version lists and ids that cannot round trip are refused" {
+    let r = Rig.new()
+    r.versions(false)
+    assert !r.m.show_versions([255])
+    assert !r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":9007199254740993,\"name\":\"\",\"time\":\"\",\"tracks\":0,\"clips\":0,\"seconds\":0}]}"))
+    r.redraw()
+    assert r.controls("Restore").is_empty() && clips(r) == START
+}
+
+test "restoring an earlier version is refused while a take is in progress" {
+    let r = ready()
+    r.push("Record")
+    assert asked(mut r) == "86:4 9:1"
+    r.m.transport(1.5, true)
+    r.redraw()
+    r.versions(true)
+    assert asked(mut r) == "50:0"
+    r.press_button("Restore")
+    assert asked(mut r) == "" && r.m.taking() && !r.m.versions.busy
+    assert r.m.notice == "Stop recording before you open another project."
+    r.key(0, 27.0)
+    r.key(0, 32.0)
+    assert asked(mut r) == "2:0"
 }
 
 // Recording, with the test in the place of the host.
