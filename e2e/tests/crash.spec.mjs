@@ -143,13 +143,15 @@ const stored = (page) =>
     return { json, seconds }
   })
 
+/** The empty song is saved at the start too, so any save is not enough to know that a file is stored. */
+const withAudio = (saves) => saves.some(({ json }) => JSON.parse(json).samples.length > 0)
 const notice = (page) => page.locator('#error').textContent()
 const log = (text) => console.log(`${test.info().project.name}: ${text}`)
 
 test('a clip that is being dragged keeps the place it had two seconds before at the latest', async ({ browserName }) => {
   let app = await open(browserName)
   await app.page.locator('#files').setInputFiles(tone('loop.wav', 4))
-  await expect.poll(() => app.saves.length).toBeGreaterThan(0)
+  await expect.poll(() => withAudio(app.saves)).toBe(true)
   await app.page.waitForTimeout(1500)
   await app.page.mouse.move(260, 104)
   await app.page.mouse.down()
@@ -175,7 +177,7 @@ test('a clip that is being dragged keeps the place it had two seconds before at 
 test('a browser that stops during a save leaves the song before or after it, whole', async ({ browserName }) => {
   let app = await open(browserName)
   await app.page.locator('#files').setInputFiles(tone('loop.wav', 4))
-  await expect.poll(() => app.saves.length).toBeGreaterThan(0)
+  await expect.poll(() => withAudio(app.saves)).toBe(true)
   let tracks = 1
   for (const wait of [0, 0, 2, 5, 10]) {
     await app.page.waitForTimeout(1000)
@@ -241,7 +243,7 @@ test('a large file that is still coming in leaves the song as it was', async ({ 
   const large = tone('large.wav', 600)
   let app = await open(browserName)
   await app.page.locator('#files').setInputFiles(tone('loop.wav', 4))
-  await expect.poll(() => app.saves.length).toBeGreaterThan(0)
+  await expect.poll(() => withAudio(app.saves)).toBe(true)
   await app.page.waitForTimeout(1000)
   for (const wait of [300, 1500, 3000]) {
     await app.page.locator('#files').setInputFiles(large)

@@ -45,8 +45,8 @@ pub fn draw_spectrum_view(mut v: ui.View<Msg>, m: Model) {
     let bottom = m.h - STATUS_H
     let pad = ui.Insets { left: (FILES_W + 12.0).to_f32(), top: (bottom - 18.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.row("detail-view", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        button(mut v, "waveform", "Waveform", if m.spectrum { .Plain } else { .On }, 103.0, 17.0, true, Msg.Spectrum { on: false })
-        button(mut v, "frequency", "Frequencies", if m.spectrum { .On } else { .Plain }, 103.0, 17.0, true, Msg.Spectrum { on: true })
+        button(mut v, "waveform", "Waveform", if m.spectrum { .Plain } else { .On }, 103.0, 18.0, true, Msg.Spectrum { on: false })
+        button(mut v, "frequency", "Frequencies", if m.spectrum { .On } else { .Plain }, 103.0, 18.0, true, Msg.Spectrum { on: true })
     }
     if !m.spectrum { return }
     let .Some(c) = m.song.clip(id) else { return }
