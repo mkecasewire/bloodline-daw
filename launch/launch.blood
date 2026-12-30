@@ -1,2 +1,410 @@
-/// Decides which clip plays when in a clip launcher.
+/// Source decisions for a clip launcher, measured on the input side of the engine.
 namespace launch
+
+/// Plain recordings run in seconds. Beat windows change speed with the song.
+@derive(Copy, Eq, Show)
+pub enum Duration { Stop, Seconds(f64), Beats(f64) }
+
+/// Omit a coordinate to hold. An explicit Stop has id zero and no source.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    pub track: u32
+    pub row: u32
+    pub id: u32 = 0
+    pub duration: Duration = .Stop
+    pub once: bool = false
+    pub ready: bool = true
+}
+
+/// Frame of a downbeat in this segment and optional half-open arrangement loop (zeroes disable it).
+@derive(Copy, Eq, Show)
+pub struct Clock {
+    pub bpm: f64 = 120.0
+    pub beats_per_bar: u32 = 4
+    pub origin: u64 = 0
+    pub loop_start: u64 = 0
+    pub loop_end: u64 = 0
+}
+
+/// Boundaries include the first unrendered frame itself.
+@derive(Copy, Eq, Show)
+pub enum Grid { Now, Beat, Bar }
+
+/// Go takes a cell id, Row a row id, Stop and Back a track id. Cancel names the queued sequence.
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Go(u32), Row(u32), Stop(u32), Back(u32), StopAll, BackAll
+    Cancel { track: u32, expected: u64 }
+}
+
+/// Sequence numbers start at one and increase within a transport generation.
+@derive(Copy, Eq, Show)
+pub struct Command {
+    pub generation: u64
+    pub material: u64
+    pub seq: u64
+    pub action: Action
+    pub grid: Grid = .Now
+}
+
+/// Why a command left the performance unchanged.
+@derive(Copy, Eq, Show)
+pub enum Refused { Generation, Material, Sequence, Unknown, Missing(u32), StaleCancel, AtRest }
+
+/// A track follows the arrangement, is silent, or plays one cell.
+@derive(Copy, Eq, Show)
+pub enum Source { Song, Stopped, Cell(u32) }
+
+/// One switch at an absolute frame. Phase is the departing cycle's position in its own units.
+/// Sequence zero marks a natural end or repeat. The incoming cell begins at zero.
+@derive(Copy, Eq, Show)
+pub struct Event {
+    pub frame: u64
+    pub song_frame: u64
+    pub track: u32
+    pub before: Source
+    pub after: Source
+    pub seq: u64
+    pub phase: f64
+}
+
+@derive(Copy)
+priv struct Choice {
+    source: Source
+    duration: Duration = .Stop
+    once: bool = false
+}
+
+@derive(Copy)
+priv struct Waiting {
+    choice: Choice
+    grid: Grid
+    seq: u64
+    target: u64
+}
+
+priv struct Track {
+    id: u32
+    current: Choice = Choice { source: .Song }
+    waiting: Option<Waiting> = .None
+    // Anchor and period stay unrounded across repeats. Only the next boundary is rounded.
+    anchor: f64 = 0.0
+    period: f64 = 0.0
+    cycle: u64 = 0
+    end: u64 = std.u64.MAX
+}
+
+/// One prepared grid and its live transport. Construction allocates all slots and indexes.
+pub struct Launcher {
+    priv rate: u32
+    priv material: u64
+    priv tracks: Vec<Track>
+    priv columns: Map<u32, u64>
+    priv rows: Map<u32, u64>
+    priv cells: Vec<Cell>
+    priv by_id: Map<u32, u64>
+    priv slots: Vec<Option<u64>>
+    priv clock: Clock = Clock {}
+    priv frame: u64 = 0
+    priv song: u64 = 0
+    priv generation: u64 = 1
+    priv sequence: u64 = 0
+    priv playing: bool = false
+    priv wrapped: bool = false
+}
+
+// Keep integer positions well inside the exact range of an f64, including the next boundary.
+priv const LAST: u64 = 1u64 << 48
+
+priv fn valid(duration: Duration, bpm: f64) -> bool {
+    match duration {
+        .Stop => true
+        .Beats(n) => n >= 0.0625 && n <= 1000000.0 && n * 60.0 / bpm >= 0.020
+        .Seconds(n) => n >= 0.020 && n <= 1000000.0 && n * bpm / 60.0 >= 0.0625
+    }
+}
+
+/// Prepare ordinary tracks in event order. Track, row and playable cell ids share one positive id space.
+pub fn Launcher.new(rate: u32, material: u64, tracks: [u32], rows: [u32], cells: [Cell]) -> Option<Launcher> {
+    Launcher.with_clock(rate, material, tracks, rows, cells, Clock {})
+}
+
+/// Prepare a grid at a specific tempo, including windows that would be too short at 120 bpm.
+pub fn Launcher.with_clock(rate: u32, material: u64, tracks: [u32], rows: [u32], cells: [Cell], clock: Clock) -> Option<Launcher> {
+    if !valid_clock(clock) || rate < 8000 || rate > 192000 || material == 0 || tracks.len > 256 || rows.len > 64 ||
+        cells.len > tracks.len * rows.len { return .None }
+    let columns = Map.new<u32, u64>()
+    let row_ids = Map.new<u32, u64>()
+    let by_id = Map.new<u32, u64>()
+    for i in 0..tracks.len {
+        let id = tracks[i]
+        if id == 0 || columns.contains(id) { return .None }
+        columns.insert(id, i)
+    }
+    for i in 0..rows.len {
+        let id = rows[i]
+        if id == 0 || columns.contains(id) || row_ids.contains(id) { return .None }
+        row_ids.insert(id, i)
+    }
+    let slots = Vec.filled(tracks.len * rows.len, Option<u64>.None)
+    for i in 0..cells.len {
+        let c = cells[i]
+        let .Some(col) = columns.lookup(c.track) else { return .None }
+        let .Some(row) = row_ids.lookup(c.row) else { return .None }
+        let at = row * tracks.len + col
+        if slots[at].is_some() || !valid(c.duration, clock.bpm) { return .None }
+        slots[at] = .Some(i)
+        if c.duration is .Stop {
+            if c.id != 0 { return .None }
+        } else {
+            if c.id == 0 || columns.contains(c.id) || row_ids.contains(c.id) || by_id.contains(c.id) ||
+                by_id.len() >= 10000 { return .None }
+            by_id.insert(c.id, i)
+        }
+    }
+    .Some(Launcher {
+        rate, material, clock, tracks: [Track { id } for id in tracks], cells: cells.to_vec()
+        columns: move columns, rows: move row_ids, by_id: move by_id, slots: move slots
+    })
+}
+
+/// First unrendered frame on the continuous performance clock.
+pub fn Launcher.frame(l: Launcher) -> u64 { l.frame }
+
+/// First unrendered frame on the wrapping song clock.
+pub fn Launcher.song_frame(l: Launcher) -> u64 { l.song }
+
+/// Commands from before a seek or transport stop have a different generation.
+pub fn Launcher.generation(l: Launcher) -> u64 { l.generation }
+
+/// The source selected on the last processed frame.
+pub fn Launcher.source(l: Launcher, track: u32) -> Option<Source> {
+    let .Some(i) = l.columns.lookup(track) else { return .None }
+    .Some(l.tracks[i].current.source)
+}
+
+/// Sequence and absolute target frame for the one queued command, also after clock edits.
+pub fn Launcher.pending(l: Launcher, track: u32) -> Option<(u64, u64)> {
+    let .Some(i) = l.columns.lookup(track) else { return .None }
+    let .Some(w) = l.tracks[i].waiting else { return .None }
+    .Some((w.seq, w.target))
+}
+
+/// Local seconds or beats at the next frame, zero for Song and Stopped.
+pub fn Launcher.phase(l: Launcher, track: u32) -> Option<f64> {
+    let .Some(i) = l.columns.lookup(track) else { return .None }
+    .Some(position(l.tracks[i], l.frame))
+}
+
+/// Starts the song at the current marker without launching a cell.
+pub fn Launcher.start(mut l: Launcher) { l.playing = true }
+
+/// Resets all tracks to Song and invalidates commands in flight. Running transport keeps running.
+pub fn Launcher.seek(mut l: Launcher, frame: u64) {
+    if frame > LAST { return }
+    l.frame = frame
+    l.song = frame
+    l.wrapped = false
+    l.sequence = 0
+    l.generation = if l.generation == std.u64.MAX { 1 } else { l.generation + 1 }
+    for t in mut l.tracks { t = Track { id: t.id } }
+}
+
+/// Stops the transport and clears live choices at the current playhead.
+pub fn Launcher.stop(mut l: Launcher) {
+    l.playing = false
+    l.seek(l.song)
+}
+
+priv fn valid_clock(c: Clock) -> bool {
+    c.bpm >= 20.0 && c.bpm <= 400.0 && c.beats_per_bar >= 1 && c.beats_per_bar <= 16 &&
+        c.origin <= LAST && c.loop_end <= LAST &&
+        ((c.loop_start == 0 && c.loop_end == 0) || c.loop_start < c.loop_end)
+}
+
+// Match engine/plan.blood at half-frame ties. Compare rounded boundaries, including equality.
+priv fn Launcher.target(l: Launcher, grid: Grid) -> u64 {
+    if grid is .Now || l.wrapped { return l.frame }
+    let c = l.clock
+    let beats = if grid is .Beat { 1.0f64 } else { c.beats_per_bar.to_f64() }
+    let step = beats * 60.0 * l.rate.to_f64() / c.bpm
+    let index = std.f64.floor((l.song.to_f64() - c.origin.to_f64()) / step)
+    let boundary = c.origin.to_f64() + index * step
+    if boundary + 0.5001 < l.song.to_f64() { boundary = c.origin.to_f64() + (index + 1.0) * step }
+    let at = (boundary + 0.5001).to_u64()
+    if l.song < c.loop_end { at = std.num.min(at, c.loop_end) }
+    l.frame + (at - l.song)
+}
+
+priv fn cycle_end(t: Track) -> u64 {
+    (t.anchor + (t.cycle + 1).to_f64() * t.period + 0.5001).to_u64()
+}
+
+priv fn position(t: Track, frame: u64) -> f64 {
+    let length = match t.current.duration {
+        .Stop => return 0.0
+        .Beats(n) | .Seconds(n) => n
+    }
+    if frame >= t.end { return length }
+    let elapsed = frame.to_f64() - (t.anchor + t.cycle.to_f64() * t.period)
+    std.f64.clamp(elapsed / t.period, 0.0, 1.0) * length
+}
+
+/// Install timing at the first unrendered frame. Read pending again for the revised targets.
+pub fn Launcher.set_clock(mut l: Launcher, clock: Clock) -> bool {
+    if l.clock == clock { return true }
+    if !valid_clock(clock) { return false }
+    let tempo = l.clock.bpm
+    if tempo != clock.bpm {
+        for c in l.cells { if !valid(c.duration, clock.bpm) { return false } }
+    }
+    if clock.loop_start != l.clock.loop_start || clock.loop_end != l.clock.loop_end { l.wrapped = false }
+    l.clock = clock
+    let beat = l.target(.Beat)
+    let bar = l.target(.Bar)
+    for t in mut l.tracks {
+        if t.waiting is .Some(w) {
+            let target = match w.grid { .Now => l.frame, .Beat => beat, .Bar => bar }
+            t.waiting = .Some(Waiting { target, ..w })
+        }
+        if tempo != clock.bpm && t.current.duration is .Beats(n) {
+            // Preserve the beats played so far, including the fractional part of a rounded frame.
+            let now = l.frame.to_f64()
+            let start = t.anchor + t.cycle.to_f64() * t.period
+            t.anchor = now - (now - start) * tempo / clock.bpm
+            t.cycle = 0
+            t.period = n * 60.0 * l.rate.to_f64() / clock.bpm
+            t.end = cycle_end(t)
+        }
+    }
+    true
+}
+
+priv fn choice(c: Cell) -> Choice {
+    if c.duration is .Stop { return Choice { source: .Stopped } }
+    Choice { source: .Cell(c.id), duration: c.duration, once: c.once }
+}
+
+/// Accept or reject the whole command. Returns the actual switch frame, or the current frame for a cancellation.
+pub fn Launcher.command(mut l: Launcher, cmd: Command) -> u64 fails { Refused } {
+    if cmd.generation != l.generation { fail .Generation }
+    if cmd.material != l.material { fail .Material }
+    if cmd.seq <= l.sequence { fail .Sequence }
+    if !l.playing && !(cmd.action is .Go(_) | .Row(_)) { fail .AtRest }
+    let grid = if l.playing { cmd.grid } else { Grid.Now }
+    let target = l.target(grid)
+    let w = Waiting { choice: Choice { source: .Song }, grid, seq: cmd.seq, target }
+    match cmd.action {
+        .Go(id) => {
+            let .Some(i) = l.by_id.lookup(id) else { fail .Unknown }
+            let c = l.cells[i]
+            if !c.ready { fail .Missing(id) }
+            let .Some(col) = l.columns.lookup(c.track) else { fail .Unknown }
+            l.tracks[col].waiting = .Some(Waiting { choice: choice(c), ..w })
+        }
+        .Row(id) => {
+            let .Some(row) = l.rows.lookup(id) else { fail .Unknown }
+            let base = row * l.tracks.len()
+            // Check every source before replacing any member of an older row.
+            for j in base..base + l.tracks.len() {
+                if l.slots[j] is .Some(i) {
+                    let c = l.cells[i]
+                    if !(c.duration is .Stop) && !c.ready { fail .Missing(c.id) }
+                }
+            }
+            for col in 0..l.tracks.len() {
+                if l.slots[base + col] is .Some(i) {
+                    l.tracks[col].waiting = .Some(Waiting { choice: choice(l.cells[i]), ..w })
+                }
+            }
+        }
+        .Stop(id) | .Back(id) => {
+            let .Some(col) = l.columns.lookup(id) else { fail .Unknown }
+            if cmd.action is .Stop(_) { w.choice.source = .Stopped }
+            l.tracks[col].waiting = .Some(w)
+        }
+        .StopAll | .BackAll => {
+            if cmd.action is .StopAll { w.choice.source = .Stopped }
+            for t in mut l.tracks {
+                // Back need not disturb a track already following Song with no override on its way.
+                if cmd.action is .StopAll || t.current.source != .Song || t.waiting.is_some() {
+                    t.waiting = .Some(w)
+                }
+            }
+        }
+        .Cancel { track, expected } => {
+            let .Some(col) = l.columns.lookup(track) else { fail .Unknown }
+            if !(l.tracks[col].waiting is .Some(old) && old.seq == expected) { fail .StaleCancel }
+            l.tracks[col].waiting = .None
+            target = l.frame
+        }
+    }
+    l.playing = true
+    l.sequence = cmd.seq
+    target
+}
+
+priv fn switch_to(mut t: Track, next: Choice, frame: u64, rate: f64, bpm: f64) {
+    t.current = next
+    t.anchor = frame.to_f64()
+    t.cycle = 0
+    t.period = match next.duration {
+        .Stop => 0.0
+        .Seconds(n) => n * rate
+        .Beats(n) => n * 60.0 * rate / bpm
+    }
+    t.end = if t.period == 0.0 { std.u64.MAX } else { cycle_end(t) }
+}
+
+// An explicit choice at an end replaces the natural transition, even when it retriggers the same clip.
+priv fn transition(mut t: Track, frame: u64, song: u64, rate: f64, bpm: f64) -> Event {
+    let before = t.current.source
+    let phase = position(t, frame)
+    let seq = 0u64
+    if t.waiting is .Some(w) && w.target == frame {
+        seq = w.seq
+        t.waiting = .None
+        switch_to(mut t, w.choice, frame, rate, bpm)
+    } else if t.current.once {
+        switch_to(mut t, Choice { source: .Stopped }, frame, rate, bpm)
+    } else {
+        t.cycle += 1
+        t.end = cycle_end(t)
+    }
+    Event { frame, song_frame: song, track: t.id, before, after: t.current.source, seq, phase }
+}
+
+/// Emit switches in [frame, frame + frames), explicit choices before natural ends, then in track order.
+/// The callback must not allocate on the audio thread.
+pub fn Launcher.process(mut l: Launcher, frames: u32, emit: Event -> ()) -> bool {
+    if !l.playing || l.frame + frames.to_u64() > LAST { return false }
+    let limit = l.frame + frames.to_u64()
+    let c = l.clock
+    while l.frame < limit {
+        let next = limit
+        for t in mut l.tracks {
+            if t.waiting is .Some(w) && w.target == l.frame {
+                emit(transition(mut t, l.frame, l.song, l.rate.to_f64(), c.bpm))
+            }
+        }
+        for t in mut l.tracks {
+            if t.end <= l.frame {
+                emit(transition(mut t, l.frame, l.song, l.rate.to_f64(), c.bpm))
+            }
+            next = std.num.min(next, t.end)
+            if t.waiting is .Some(w) { next = std.num.min(next, w.target) }
+        }
+        // Only the song wraps. Both live sources and pending choices use elapsed render frames.
+        let to = l.song + (next - l.frame)
+        l.wrapped = false
+        if l.song < c.loop_end && to >= c.loop_end {
+            let offset = (to - c.loop_end) % (c.loop_end - c.loop_start)
+            l.song = c.loop_start + offset
+            l.wrapped = offset == 0
+        } else {
+            l.song = to
+        }
+        l.frame = next
+    }
+    true
+}
