@@ -28,6 +28,7 @@ pub struct KeptView {
 }
 
 /// What waits for an answer, because it reaches tracks that are out of sight.
+@derive(Copy)
 pub enum HiddenToo { Time { edit: session.Ripple }, Tracks }
 
 /// Which tracks are left out. It belongs to the page: not in the saved file and no undo step.
