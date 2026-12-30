@@ -362,9 +362,9 @@ priv fn Engine.activate(mut e: Engine) {
     }
     if e.swap_left == 0 { std.mem.swap(mut e.old, mut e.current) }
     std.mem.swap(mut e.current, mut e.next)
-    read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
+    read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_players(e.current, mut e.players, e.samples)
