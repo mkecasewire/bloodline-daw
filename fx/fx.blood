@@ -77,6 +77,8 @@ pub const DISTORTION: u32 = catalog.DISTORTION
 pub const VOWEL: u32 = catalog.VOWEL
 /// Oversampled stereo peak clipper with variable soft knee and true-peak ceiling guard.
 pub const CLIPPER: u32 = catalog.CLIPPER
+/// Makes a sound wide and keeps what is heard in mono.
+pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
@@ -84,7 +86,7 @@ pub const STEP_FX: u32 = catalog.STEP_FX
 /// Freezes, blurs, thins out and moves the spectrum.
 pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 38] = catalog.EFFECTS
+pub const KINDS: [u32; 39] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -140,6 +142,7 @@ priv enum Unit {
     StepFx(StepFx)
     Warmth(Warmth)
     Spectral(Spectral)
+    SurroundWidth(SurroundWidth)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -211,6 +214,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.STEP_FX => .StepFx(new_step_fx(hz))
         catalog.WARMTH => .Warmth(new_warmth(hz))
         catalog.SPECTRAL => .Spectral(new_spectral(hz))
+        catalog.SURROUND_WIDTH => .SurroundWidth(new_surround_width(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -397,6 +401,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Spectral(u) => {
             spectral_set(mut u, i, value, snap)
             d.unit = .Spectral(move u)
+        }
+        .SurroundWidth(u) => {
+            surround_width_set(mut u, i, value, snap)
+            d.unit = .SurroundWidth(move u)
         }
     }
     true
@@ -655,6 +663,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             spectral_process(mut u, mut left, mut right)
             d.unit = .Spectral(move u)
         }
+        .SurroundWidth(u) => {
+            surround_width_process(mut u, mut left, mut right)
+            d.unit = .SurroundWidth(move u)
+        }
     }
 }
 
@@ -841,6 +853,10 @@ pub fn Device.reset(mut d: Device) {
             spectral_reset(mut u)
             d.unit = .Spectral(move u)
         }
+        .SurroundWidth(u) => {
+            surround_width_reset(mut u)
+            d.unit = .SurroundWidth(move u)
+        }
     }
 }
 
@@ -860,6 +876,7 @@ pub fn Device.latency(d: Device) -> u32 {
 }
 
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
+/// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {
     match d.unit {
         .Compressor(u) => compressor_reduction(u)
@@ -876,6 +893,7 @@ pub fn Device.reduction(d: Device) -> f32 {
         .Ducker(u) => ducker_reduction(u)
         .DrumBus(u) => drum_bus_reduction(u)
         .Clipper(u) => clipper_reduction(u)
+        .SurroundWidth(u) => surround_width_lost(u)
         _ => 0.0
     }
 }

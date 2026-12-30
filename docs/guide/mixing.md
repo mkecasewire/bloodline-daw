@@ -250,6 +250,7 @@ In a narrow window some of the numbers are left out.
 | **Vowels** | Make a synth, a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
+| **Width** | Make a mono sound wide so that nothing is lost on a phone, or tame one that is too wide. |
 | **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
@@ -360,6 +361,20 @@ Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under 
   Double-click a step to type its value, or right-click it to automate it.
 
 **Pitch** suits single notes and short chords best. When it goes up, the sound of a step begins up to 40 milliseconds late.
+
+## Make a sound wide
+
+**Width** works on mono tracks too. What it adds cancels out in mono, so a phone plays the sound as it was.
+
+1. Add **Width** from **Space and voice** and choose a starting point such as **Mono synth or guitar** or **Backing voices**.
+2. Turn up one of the four ways, or mix them. **Wide by phase** is the least noticed. **Wide by pitch** shimmers like two players.
+   **Wide by time** sounds like a room, and **Wide by tone** gives each side a tone of its own.
+3. **Middle below** keeps the bass in the middle. Raise **Widen above** to spread only the highs.
+4. **Turn** moves the whole picture to the left or right.
+5. Look at **Mono loses** at the top of the panel. It says how much quieter the sound is on one speaker than on two. Around 3 dB is common for a wide
+   sound. If it is much more, turn up **Narrow if too wide**, which turns the sides down whenever they are louder than the middle.
+
+**Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
 
 ## Hold and blur a sound
 

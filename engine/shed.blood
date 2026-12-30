@@ -26,6 +26,7 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.AMP => 65
         catalog.VOCODER => 44
         catalog.DRUM_BUS => 29
+        catalog.SURROUND_WIDTH => 28
         catalog.PITCHER => 25
         catalog.PHASER => 40
         catalog.REVERB => 23
