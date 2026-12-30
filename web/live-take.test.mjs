@@ -7,7 +7,8 @@ const RATE = 48000
 
 function rig() {
   const sent = []
-  const take = createLiveTake({ rate: () => RATE, send: (at, ...rest) => sent.push([Math.round(at * 1000), ...rest].join(' ')) })
+  const take = createLiveTake({ rate: () => RATE, send: (at, ...rest) => sent.push([Math.round(at * 1000), ...rest].join(' ')),
+    turn: (at, ...rest) => sent.push(['wheels', Math.round(at * 1000), ...rest].join(' ')) })
   const note = (type, pitch, time) => take.note({ type, pitch, velocity: 0.5, time, track: 1, source: 'midi' })
   return { take, note, sent }
 }
@@ -39,4 +40,16 @@ test('a song that cannot start is reported, and an older take sends nothing into
   await old
   note('on', 64, 3)
   assert.deepEqual(sent, ['1000 64 0.5 true'])
+})
+
+test('a take knows where the wheels stood when it began, and hears their moves in order with the notes', async () => {
+  const { take, note, sent } = rig()
+  take.wheels({ bend: 1, modulation: 0, time: 1 })
+  take.wheels({ bend: 0.5, modulation: 0, time: 2 })
+  await take.begin(Promise.resolve({ frame: 10 * RATE, latency: 0 }))
+  note('on', 60, 11)
+  take.wheels({ bend: 0, modulation: 0.25, time: 12 })
+  take.end()
+  take.wheels({ bend: -1, modulation: 0, time: 13 })
+  assert.deepEqual(sent, ['wheels -8000 0.5 0', '1000 60 0.5 true', 'wheels 2000 0 0.25'])
 })

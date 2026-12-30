@@ -73,9 +73,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
         .Tool { action } => if action is .Retry && m.menu is .TempoPitch && m.tool.request.is_empty() { open_tempo_pitch(mut m, false) } else { tool_action(mut m, action) }
+        .Beats { action } => if m.drag.is_none() { on_beats(mut m, action) }
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
+        .Cleanup { msg: act } => on_cleanup(mut m, act)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
+        .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
             m.notice = ""
             // The grid gets its keys back from a menu or a name.
@@ -131,7 +134,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.finish_edit()
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
-                || m.menu is .CellDetails && other is .Nudge { .. } | .ResetKnob { .. } | .Launcher { .. }
+                || m.menu is .CellDetails && other is .Nudge { .. } | .Follow { .. } | .Edit { what: .Clip { .. } } | .ResetKnob { .. } | .Launcher { .. }
                 || m.menu is .Motion { .. } && other is .SetMotion { .. }
             if !stays { m.menu = .None }
             let track = m.track
@@ -207,6 +210,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
+        .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => { let _ = m.song.set_beats_per_bar(n) }
         .Undo => { m.settle_moves(); let _ = m.song.undo() }
@@ -246,9 +250,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleWrite => m.toggle_write()
         .ToggleCarry => { let on = !m.song.carries(); m.song.set_carries(on) }
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
-        .OpenMotion { of, x } => m.open_motion(of, x)
+        .OpenMotion { of, x, y } => m.open_motion(of, x, y)
         .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
-        .StopMotion { of } => { let _ = m.song.clear_motion(of.target, of.param) }
+        .StopMotion { of } => { let _ = m.song.clear_motion(of) }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => m.use_tempo(bpm)
         .Follow { clip } => m.toggle_follow(clip)
@@ -288,13 +292,14 @@ priv fn command(mut m: Model, move msg: Msg) {
         .RemoveUnused => m.remove_unused()
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
-        .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .Colour { id, colour } => m.colour_tracks(id, colour)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
+        .DropWheels => m.drop_wheels()
         .CloseNotes => m.notes = .None
         .CloseEffects => m.dock = .None
         .ShowClip => {
@@ -305,8 +310,8 @@ priv fn command(mut m: Model, move msg: Msg) {
             if m.picked.is_empty() { m.pick_track_clip() }
             if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
         }
-        .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
-        .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
+        .ToggleMute { id } => m.switch_tracks(id, false)
+        .ToggleSolo { id } => m.switch_tracks(id, true)
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }
@@ -329,6 +334,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Sampled { msg: action } => sampled_command(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
+        .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
         .SaveFile => m.ask(SAVE_FILE, 0.0)
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
@@ -378,7 +384,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.target_effects(track)
             m.menu = .AddEffect
         }
-        .Group { id } => group_track(mut m, id)
+        .Group { id } => if m.along(id).len() > 1 { m.add_group() } else { group_track(mut m, id) }
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
         .AddGroup => m.add_group()
@@ -504,9 +510,12 @@ pub fn choose_track(mut m: Model, id: u32) {
     m.range = .None
     m.track = .Some(id)
     m.on_track = true
+    m.tracks_picked.clear()
 }
 
 priv fn duplicate_track(mut m: Model, id: u32) {
+    let all = m.along(id)
+    if all.len() > 1 { m.duplicate_tracks(all); return }
     if m.song.duplicate_track(id) is .Some(copy) {
         m.set_height(copy, m.height(id))
         choose_track(mut m, copy)
@@ -515,6 +524,8 @@ priv fn duplicate_track(mut m: Model, id: u32) {
 
 // Asks before a group takes its members along, and says which sends a return takes along.
 priv fn delete_track(mut m: Model, id: u32) {
+    let all = m.along(id)
+    if all.len() > 1 { m.delete_tracks(all); return }
     let tracks = m.song.project().tracks.view_of()
     if tracks.any({ t => t.group == id }) { m.menu = .DeleteGroup { id }; return }
     let from = [t.name.clone() for t in tracks if t.sends.view_of().any({ x => x.to == id })]
@@ -581,7 +592,8 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Part { id } => if m.song.marker(id) is .Some(x) { x.name.clone() } else { return }
-        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) }
+            else if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) { clip_sound_text(field, x.tempo, x.pitch) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
         .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
@@ -695,7 +707,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
         return
     }
     if area is .Head { id } | .Strip { id } {
-        choose_track(mut m, id)
+        if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         m.menu = .Track { id }
         return
     }

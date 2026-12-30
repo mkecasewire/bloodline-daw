@@ -238,10 +238,23 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
-        if m.song.device(d.device) is .Some(x) && x.kind == catalog.SAMPLED { sampled_strip(mut v, m, x.to_owned()) }
-        if m.song.device(d.device) is .Some(x) && voice_grid(m, x.kind) {
-            voice_strip(mut v, m, x.to_owned())
-            if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
+        if m.song.device(d.device) is .Some(x) {
+            if x.kind == catalog.SAMPLED {
+                sampled_strip(mut v, m, x.to_owned())
+            } else if voice_grid(m, x.kind) {
+                voice_strip(mut v, m, x.to_owned())
+                if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
+            } else if x.kind == catalog.GRANULAR {
+                if x.samples[0] == 0 {
+                    let dim = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(8.0, 6.0) })
+                    v.col("empty", ui.Box { h: .Fill }) { mut v =>
+                        v.text_box("note", "Silent without a recording.", .Fill, px(18.0), dim)
+                    }
+                } else {
+                    v.rect("space", ui.Box { h: .Fill })
+                }
+                sample_file(mut v, m, d, x.to_owned())
+            }
         }
     }
 }
@@ -499,7 +512,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     let grab = drag.grab
     if !(grab is .File { .. } | .Builtin { .. }) && dropped.is_none() { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
-    if kind != catalog.SAMPLER && kind != catalog.DRUMS { return false }
+    if kind != catalog.SAMPLER && kind != catalog.DRUMS && kind != catalog.GRANULAR { return false }
     m.cancel_drag()
     let left = t.x >= 8.0 && t.x < FILES_W - 8.0
     let file = left && t.y >= m.h - STATUS_H - 58.0
@@ -564,7 +577,9 @@ priv fn draw_samples(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device
 
 priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device) {
     let id = dev.samples[sample_slot(d, dev.kind).to_u64()]
-    let name = if id == 0 { "Drop a file here" } else if m.song.sample(id) is .Some(s) {
+    let name = if id == 0 {
+        if dev.kind == catalog.GRANULAR { "Silent without a recording" } else { "Drop a file here" }
+    } else if m.song.sample(id) is .Some(s) {
         if s.complete() { s.name.clone() } else { "Missing: ${s.name}" }
     } else { "Missing file $id" }
     v.stack("sample", ui.Box { h: px(24.0) }) { mut v =>
@@ -573,7 +588,7 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
     v.row("files", ui.Box { h: px(34.0), pad: ui.Insets.xy(8.0, 0.0), gap: 8.0, align: .Center }) { mut v =>
         button(mut v, "choose", if id == 0 { "Choose file" } else { "Replace" }, .Plain, 92.0, 23.0, false,
             Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
-        v.describe(0, name)
+        v.describe(0, if id == 0 && dev.kind == catalog.GRANULAR { "Silent without a recording — drop an audio file here." } else { name })
         if id != 0 { button(mut v, "reveal", "Reveal file", .Plain, 92.0, 23.0, false, Msg.Instrument { msg: .Reveal }) }
     }
 }

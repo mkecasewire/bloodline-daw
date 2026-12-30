@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine } from './audio.js'
+import { connectBeats } from './beats.js'
 import { start } from './blood-ui/host.js'
 import { Engine } from './engine.js'
 import { packProject, unpackProject } from './bundle.js'
@@ -80,6 +81,9 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  findBeats: 112,
+  pluginSettings: 195,
+  pluginTexts: 196,
   hearNotes: 163,
   stopHearing: 164,
   clipPitch: 192,
@@ -106,6 +110,7 @@ const EFFECT = {
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
+  saveSheet: 168,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -140,6 +145,8 @@ const MAX_MIDI_BYTES = 32_000_000
 const isMidi = (file) => /\.midi?$/i.test(file.name)
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
+// Fallback names for `saveSheet` when the project has none.
+const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
 const settings = openSettings()
@@ -377,7 +384,10 @@ function storageProblem(error) {
 const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
+const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
+clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0
 const finish = createFinish({
   context: audio.context,
@@ -427,6 +437,7 @@ let liveCompanion
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
   send: (...note) => ui.exports.app_take_note(ui.handle, ...note),
+  turn: (...wheels) => ui.exports.app_take_wheels(ui.handle, ...wheels),
 })
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const livePlay = createLivePlay({
@@ -438,6 +449,7 @@ const livePlay = createLivePlay({
     liveTake.note(note)
     ui.wake()
   },
+  onWheels: liveTake.wheels,
   onKeys({ octave, velocity }) {
     ui.exports.app_live_keys(ui.handle, octave, velocity)
     ui.wake()
@@ -683,6 +695,8 @@ function perform(effect, argument) {
       return midiPicker.click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
+    case EFFECT.saveSheet:
+      return saveSheet(argument)
     case EFFECT.newProject:
       opening = null
       stretches.forget()
@@ -700,6 +714,7 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.findBeats: return findBeats(argument)
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
     case EFFECT.clipPitch: return findPitch(argument)
@@ -753,6 +768,11 @@ function perform(effect, argument) {
     case EFFECT.pluginWindow:
       pluginTracks.show(argument)
       return settle(plugins.find())
+    case EFFECT.pluginSettings:
+      return pluginTracks.list(argument)
+    case EFFECT.pluginTexts:
+      // The device, and above it the place of the setting in the list.
+      return pluginTracks.word(argument % 2 ** 31, Math.floor(argument / 2 ** 31))
     case EFFECT.reload:
       // Playback or an autosave can start between the click and worker activation.
       if (canReload()) switchVersion?.(canReload)
@@ -832,6 +852,11 @@ function pluginCalls() {
     keep: (device, state) =>
       woken(lend(ui.exports, [new TextEncoder().encode(state)], (ptr, length) => ui.exports.app_plugin_keep(ui.handle, device, ptr, length))),
     sound: (device, sample, seconds) => woken(ui.exports.app_plugin_sound(ui.handle, device, sample, seconds)),
+    settings: (device, all) =>
+      woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_settings(ui.handle, device, ptr, length))),
+    texts: (device, setting, all) =>
+      woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_texts(ui.handle, device, setting, ptr, length))),
+    moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
     cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),
@@ -864,8 +889,8 @@ function stretchCalls() {
   return {
     ready: () => read('app_stretches', Uint32Array),
     next() {
-      const [id, sample, speed, semitones] = read('app_stretch_next', Float64Array)
-      return id && { id, sample, speed, semitones }
+      const [id, sample, speed, semitones, from, dur] = read('app_stretch_next', Float64Array)
+      return id && { id, sample, speed, semitones, from, dur }
     },
     done: (id, frames) => woken(ui.exports.app_stretch_done(ui.handle, id, frames)),
     drop: (id) => woken(ui.exports.app_stretch_drop(ui.handle, id)),
@@ -1345,6 +1370,21 @@ function saveMidi(name) {
   const { exports, handle } = ui
   const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_midi_file(handle, ptr, length))
   download(new Blob([bytes], { type: 'audio/midi' }), name)
+}
+
+function saveSheet(kind) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
+  if (!bytes.length) return
+  const fallback = SHEET_NAMES[kind] ?? SHEET_NAMES[0]
+  let base = ''
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(projectJson(handle))).project.name.trim()
+    if (raw && raw !== 'Untitled') base = fileTitle(raw).trim()
+  } catch {}
+  const suffix = kind === 1 ? ' track' : kind === 2 ? ' clips' : ''
+  const name = `${base ? `${base}${suffix}` : fallback}.musicxml`
+  download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
 }
 
 async function loadDemo() {

@@ -334,9 +334,9 @@ for (const before of [false, true]) {
 
     // One clip from the middle.
     await turnIntoAudio(app, () => {
-      // The second one begins at beat 2, 408 from the left. Its name strip selects it.
+      // The second one begins at beat 2, 408 from the left. Its name picks it.
       const lane = app.controls().find(({ name }) => name === 'Bass menu')
-      for (const kind of [3, 4, 5]) app.step(kind, 0, 414 * 16, (lane.y + 2) * 16)
+      for (const kind of [3, 4, 5]) app.step(kind, 0, 414 * 16, lane.y * 16)
       app.step(7, 2, 63245)
       app.step()
       app.press('Bounce in place')

@@ -43,6 +43,20 @@ Prepared cells are kept in this browser and also play without the companion app.
 
 Plugins on groups, returns and the main track are not heard while a cell plays.
 
+## Follow the tempo
+
+A loop plays at its own speed until you double-click it and choose **Follow**. It then lasts the same
+number of beats at every tempo. **Clip tempo** is the tempo of its recording: Bloodline fills in the
+one it recognised, and you can type another or **off**. **Pitch** raises or lowers the loop by up to
+24 semitones and leaves its length alone.
+
+A clip dragged between the song and the launcher keeps both. After a change, Bloodline prepares the
+new sound. Until that is ready the loop stays on the beat but sounds higher or lower, and the bottom line
+says so for the selected cell.
+
+You can change the tempo while loops play. They go on from the same beat. The song can be up to four
+times slower or faster than a loop that follows it.
+
 ## Play
 
 1. Choose **Now**, **Beat** or **Bar** at the top. Loops wait for the next beat or bar, so they
@@ -79,8 +93,8 @@ replaced; the rest stays. **Undo** takes the whole performance out again.
 
 ## Change a cell
 
-Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume or to
-play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
+Double-click a recorded loop, or right-click a cell and choose **Details…**, to set its volume, tempo and pitch
+or to play it once instead of repeating it. Notes have a length there instead of a volume. Double-click a
 row or track name to rename it. Right-click for more.
 
 A loop must last at least a sixteenth of a beat. If a slower tempo would make one shorter,
