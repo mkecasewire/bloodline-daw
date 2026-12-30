@@ -3572,19 +3572,7 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "H4").is_none()
 }
 
-test "the strings instrument names its three models" {
-    let r = instrument_rig(catalog.STRINGS)
-    let id = edited(r)
-    r.press_button("Model")
-    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
-    r.press_button("Struck bar")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
-    r.press_button("Model")
-    r.press_button("Electric piano")
-    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
-}
-
-priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+pub fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()

@@ -7,6 +7,7 @@ import { textFaults, watchText } from './text.mjs'
 
 /**
  * A line is a name and the steps to it. A step is a command of the search (Ctrl+K), `{ click }` for a control by its name,
+ * `{ maybe }` for one that only a narrow window has,
  * `audio` or `notes` for selecting a clip of that kind, or `{ press }` for a key. Escape closes the panel;
  * `after` has the steps that are needed besides.
  */
@@ -15,6 +16,8 @@ const notes = { name: 'Melody', about: 'Clip at' }
 const undo = { press: 'z', modifiers: 2 }
 const effect = (name, on = '') => ({ name: `effect ${name}`, open: [audio, `Add effect${on}: ${name}`], after: [undo] })
 const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use instrument: ${name}`, 'Instrument of the track'] })
+// The second page of an instrument whose sections do not all fit beside each other. A window with room for all shows them again.
+const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
@@ -82,6 +85,7 @@ export const PANELS = [
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
+  morePages('Strings'),
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder'].map((name) => effect(name)),
 ]
@@ -157,7 +161,10 @@ async function step(page, what) {
       dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
     })()`)
   } else if (what.click) await page.click(...await find(page, what.click))
-  else {
+  else if (what.maybe) {
+    const at = await spot(page, what.maybe, '', 'body')
+    if (at) await page.click(...at)
+  } else {
     const { name, about } = what.name ? what : { name: what }
     await page.press('k', 2)
     await frame(page)
