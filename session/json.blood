@@ -64,7 +64,7 @@ priv fn encoded(s: Session, p: Project) -> str {
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     let renders = [x for x in s.stretches if x.frames > 0]
-    std.json.encode(Saved { version: VERSION, notes: save_lists(s), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone() })
+    std.json.encode(Saved { version: VERSION, notes: save_lists(s, p), renders, project: with_texts(s, p), samples, notepad: s.notepad.clone() })
 }
 
 /// Replaces everything with a saved project and forgets the undo history. On failure nothing changes.
@@ -276,4 +276,5 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    if p.video is .Some(v) { check(valid_video(v), "invalid video")? }
 }

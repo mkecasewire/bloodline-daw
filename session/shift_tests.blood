@@ -1,0 +1,35 @@
+/// Tests for small moves of the pieces of a loop.
+namespace session
+
+// The clip of `sliceable` in four pieces on beats 2 to 5, their ids in order.
+priv fn cut_loop() -> (Session, Vec<u32>) {
+    let s = sliceable()
+    let made = s.slice_clip(4, [Slice { inside: 0.0, start: 2.0 }, Slice { inside: 1.0, start: 3.0, hit: true }, Slice { inside: 2.0, start: 4.0 }, Slice { inside: 3.0, start: 5.0, hit: true }])
+    (s, made)
+}
+
+test "pieces move together, without overlaps or bare edges, as one undo step" {
+    let (s, ids) = cut_loop()
+    let old = s.project().to_owned()
+    // The second goes earlier and the third later.
+    assert s.shift_clips([Shift { id: ids[1], start: 2.9, gain: 0.5 }, Shift { id: ids[2], start: 4.2, gain: 1.0 }])
+    // The first ends where the second begins. The third no longer touches the second, so both fade, and it stops at the fourth.
+    assert slices_of(s) == "2.000:1.000+0.900 0.000/0.002 0.000/0.000, 2.900:2.000+1.000 0.001/0.002 0.000/0.000, 4.200:3.000+0.800 0.001/0.002 0.000/0.000, 5.000:4.000+1.000 0.001/0.000 0.000/0.000, 6.000:1.000+2.000 0.000/0.000 0.000/0.000"
+    assert s.clip(ids[1]) is .Some(c) && c.gain == 0.5 && s.crossfades().is_empty()
+    assert s.undo() && s.project() == old
+    // The same places and gains are no change.
+    let same = [Shift { id: c.id, start: c.start, gain: c.gain } for c in s.project().clips if ids.contains(c.id)]
+    assert s.shift_clips(same) && s.project() == old
+}
+
+test "a piece stops beside its neighbours, and bad shifts change nothing" {
+    let (s, ids) = cut_loop()
+    let old = s.project().to_owned()
+    assert s.shift_clips([Shift { id: ids[1], start: 0.0, gain: 1.0 }, Shift { id: ids[2], start: 9.0, gain: 1.0 }])
+    let starts = [fixed(c.start) for id in ids if s.clip(id) is .Some(c)]
+    assert std.text.join(starts, " ") == "2.000 2.004 4.996 5.000"
+    assert s.undo()
+    assert !s.shift_clips([Shift { id: 999, start: 1.0, gain: 1.0 }]) && !s.shift_clips([Shift { id: ids[0], start: std.f64.NAN, gain: 1.0 }])
+    assert !s.shift_clips([Shift { id: ids[0], start: -1.0, gain: 1.0 }]) && !s.shift_clips([Shift { id: ids[0], start: 2.0, gain: 5.0 }])
+    assert s.project() == old
+}

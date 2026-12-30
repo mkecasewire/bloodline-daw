@@ -76,7 +76,7 @@ test "motions survive saving, and damaged ones are refused" {
     assert load_reason(mut copy, s.save()) == "" && copy.project() == s.project()
     // Version 10 had none.
     let still = rack()
-    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":33", "\"version\":10")))?
+    copy.load(std.bytes.of_str(still.save().replace(",\"motions\":[]", "").replace(",\"main_motions\":[]", "").replace("\"version\":$VERSION", "\"version\":10")))?
     assert copy.project() == still.project()
 }
 

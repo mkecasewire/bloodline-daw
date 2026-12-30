@@ -1,0 +1,52 @@
+namespace notes
+
+priv fn at(start: f64, pitch: i32, chance: f64) -> Note { Note { start, length: 0.25, pitch, chance } }
+
+priv fn word(x: f64) -> u64 { x.to_u64() }
+
+test "a note plays about as often as its chance says" {
+    for chance in [0.0f64, 0.1, 0.25, 0.5, 0.9, 1.0] {
+        // With a range, so that a certain one is thrown too.
+        let w = word(odds_words([Note { range: -0.2, ..at(1.0, 60, chance) }], 7)[0])
+        assert valid_odds(w) && odds_key(w) == 60
+        let played = [r for r in 0..1000u64 if plays(w, r)].len().to_f64() / 1000.0
+        assert std.f64.abs(played - chance) < 0.05
+        if chance == 0.0 || chance == 1.0 { assert played == chance }
+    }
+}
+
+test "plain notes are only their pitch" {
+    assert odds_words([at(0.0, 60, 1.0), at(1.0, 61, 1.0)], 3) == [60.0, 61.0]
+}
+
+test "exactly one of a group plays in every round" {
+    let xs = [Note { group: 4, ..at(0.0, 42, 1.0) }, Note { group: 4, ..at(0.0, 44, 0.5) }, Note { group: 4, ..at(0.0, 46, 0.5) }, Note { group: 4, mute: true, ..at(0.0, 47, 1.0) }]
+    let words = [word(x) for x in odds_words(xs, 1)]
+    let counts = [0u64; 3]
+    for r in 0..1000u64 {
+        let on = [i for i in 0..3u64 if plays(words[i], r)]
+        assert on.len() == 1
+        counts[on[0]] += 1
+    }
+    assert counts[0] > 440 && counts[0] < 560 && counts[1] > 190 && counts[2] > 190
+}
+
+test "the strength stays between the two ends and other seeds throw differently" {
+    let n = Note { range: -0.5, velocity: 0.8, ..at(2.0, 60, 0.5) }
+    let (a, b) = (word(odds_words([n], 1)[0]), word(odds_words([n], 2)[0]))
+    let (low, high, same) = (1.0f64, 0.0f64, 0u64)
+    for r in 0..1000u64 {
+        let v = strength_in(a, 0.8, r)
+        low = std.f64.min(low, v)
+        high = std.f64.max(high, v)
+        if plays(a, r) == plays(b, r) { same += 1 }
+    }
+    assert low >= 0.3 && low < 0.32 && high <= 0.8 && high > 0.78
+    assert same > 400 && same < 600
+}
+
+test "files get the likely notes and copies get groups of their own" {
+    let xs = [at(0.0, 60, 0.5), at(1.0, 60, 0.6), Note { group: 1, ..at(2.0, 42, 0.2) }, Note { group: 1, ..at(2.0, 46, 0.3) }]
+    assert [n.pitch for n in likely(xs)] == [60, 46]
+    assert [n.group for n in regroup(xs, xs)] == [0, 0, 2, 2]
+}

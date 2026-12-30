@@ -80,9 +80,9 @@ test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
     let cases: Vec<(str, str, str)> = [
-        ("\"version\":33", "\"version\":34", "made by a different version of Bloodline"),
-        ("\"version\":33", "\"version\":0", "made by a different version of Bloodline"),
-        ("\"version\":33", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"version\":$VERSION", "\"version\":${VERSION + 1}", "made by a different version of Bloodline"),
+        ("\"version\":$VERSION", "\"version\":0", "made by a different version of Bloodline"),
+        ("\"version\":$VERSION", "\"version\":\"1\"", "not a Bloodline project"),
         ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
         ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
         ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),
@@ -236,7 +236,7 @@ test "an older sampler gets the settings that came later, at rest" {
     let rest = std.text.join(["${std.json.encode(x)}" for x in all[13..]], ",")
     let saved = s.save()
     assert saved.contains(rest)
-    let old = saved.replace(",$rest", "").replace("\"version\":33", "\"version\":25")
+    let old = saved.replace(",$rest", "").replace("\"version\":$VERSION", "\"version\":25")
     let opened = Session.new()
     opened.load(std.bytes.of_str(old))?
     assert opened.device(id) is .Some(d) && d.params == all

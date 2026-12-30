@@ -39,7 +39,7 @@ test "an older sampled instrument gets the settings that came later, at rest" {
     let s = fixture()
     let id = s.set_sampled(1, sampled_zones(), [1, 1]) ?? 0
     let params = if s.device(id) is .Some(d) { d.params.clone() } else { [] }
-    let old = s.save().replace("[0.0,1.0,1.0,0.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,", "[0.0,1.0,1.0,0.5,").replace("\"version\":33", "\"version\":26")
+    let old = s.save().replace("[0.0,1.0,1.0,0.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,", "[0.0,1.0,1.0,0.5,").replace("\"version\":$VERSION", "\"version\":26")
     let opened = Session.new()
     opened.load(std.bytes.of_str(old))?
     assert params.len() == 13 + 4 * 38 && opened.device(id) is .Some(d) && d.params == params

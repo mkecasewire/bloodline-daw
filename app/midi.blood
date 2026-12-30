@@ -270,7 +270,7 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
         for c in p.clips {
             if c.track != t.id || (scope is .Clips && !m.is_picked(c.id)) { continue }
             shown.push(c.clone())
-            for n in m.song.placed_notes(c) {
+            for n in notes.likely(m.song.placed_notes(c)) {
                 out.push(midi.Note {
                     start: std.f64.max(0.0, n.start - from), length: n.length, pitch: n.pitch.to_u8()
                     velocity: std.f64.clamp(std.f64.round(n.velocity * 127.0), 1.0, 127.0).to_u8()
@@ -290,6 +290,17 @@ pub fn Model.midi_song(m: Model, scope: MidiScope, whole_bars: bool) -> midi.Son
     song
 }
 
+/// What the status bar says if some of the exported notes play by chance, or nothing.
+pub fn Model.chance_note(m: Model, scope: MidiScope) -> str {
+    for c in m.song.project().clips {
+        let wanted = match scope { .Song => true, .Track { id } => id == c.track, .Clips => m.is_picked(c.id) }
+        if wanted && m.song.placed_notes(c).any({ n => n.varies() }) {
+            return "Of the notes that play by chance, it has those above 50% and the likeliest of each group."
+        }
+    }
+    ""
+}
+
 /// Makes a MIDI file of notes as they are placed and heard, and asks the host to save it. Selected clips begin at beat 0,
 /// tracks and songs keep their place. The status bar says why there is none.
 pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
@@ -297,6 +308,7 @@ pub fn Model.export_midi(mut m: Model, scope: MidiScope) {
     if song.tracks.is_empty() { m.notice = "There are no notes to export."; return }
     match midi.write(song) {
         .Ok(file) => {
+            m.notice = m.chance_note(scope)
             // Within one track nothing overlaps.
             if file.repairs.view_of().any({ r => r == .Overlap }) {
                 m.notice = "Some notes were shortened: a MIDI file has 16 channels, and tracks that share one also share its keys."
