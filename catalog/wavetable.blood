@@ -81,10 +81,12 @@ pub const WT_SOURCE: u32 = 37
 pub const WT_DESTINATION: u32 = 38
 /// Fraction of the destination's range. Cutoff frequencies move on a logarithmic scale.
 pub const WT_AMOUNT: u32 = 39
+/// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
+pub const WT_PRESSURE: u32 = 55
 /// Number of settings including the six connections.
-pub const WT_COUNT: u32 = 55
+pub const WT_COUNT: u32 = 56
 
-priv const WT_PARAMS: [Param; 55] = [
+priv const WT_PARAMS: [Param; 56] = [
     Param { name: "Osc A table", unit: "", min: 0.0, max: 20.0, default: 0.0, whole: true },
     Param { name: "Osc A position", unit: "", min: 0.0, max: 1.0, default: 0.5 },
     Param { name: "Osc A warp", unit: "", min: 0.0, max: 2.0, default: 0.0 },
@@ -140,4 +142,5 @@ priv const WT_PARAMS: [Param; 55] = [
     Param { name: "Mod 6 source", unit: "", min: 0.0, max: 5.0, default: 5.0, whole: true },
     Param { name: "Mod 6 destination", unit: "", min: 0.0, max: 36.0, default: 1.0, whole: true },
     Param { name: "Mod 6 amount", unit: "", min: -1.0, max: 1.0, default: 0.0 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]

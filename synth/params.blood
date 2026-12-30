@@ -119,7 +119,8 @@ struct Values {
 
 fn Values.new(kind: u32, tick_rate: f64) -> Values {
     let count = param_count(kind)
-    let v = Values { wheels: Wheels { seconds: 1.0 / tick_rate }, written: Wheels { seconds: 1.0 / tick_rate }, all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
+    let still = Wheels { seconds: 1.0 / tick_rate, press: press_of(kind, 0.0) }
+    let v = Values { wheels: still, written: still, all: Vec.filled(count.to_u64(), Smooth {}), ticks: std.f64.ceil(SMOOTH_S * tick_rate).to_u32() }
     for i in 0..count {
         if param(kind, i) is .Some(p) { v.all[i.to_u64()] = Smooth { now: p.default, target: p.default } }
     }

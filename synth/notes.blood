@@ -88,6 +88,11 @@ struct Note {
 // A key can have a written and a live holder. The latest attack decides whose wheels it follows.
 fn Note.bend(n: Note, values: Values) -> f64 { if n.live { values.wheels.offset } else { values.written.offset } }
 
+/// What the pressure of the same holder adds: octaves of the filter, and a gain.
+fn Note.brighter(n: Note, values: Values) -> f64 { if n.live { values.wheels.brighter() } else { values.written.brighter() } }
+
+fn Note.louder(n: Note, values: Values) -> f64 { if n.live { values.wheels.louder() } else { values.written.louder() } }
+
 /// The next value of everything that shapes the note's level, except `gain`. Frees the note at its end.
 @inline
 fn Note.step(mut n: Note, r: Rates, sustain: f64, fade_step: f64) -> f64 {
@@ -218,7 +223,7 @@ priv fn aim_gains(mut n: Notes, mut values: Values, kind: u32, steps: f64) {
             values.leave()
         }
         s.gain += s.gain_step * steps
-        s.gain_step = (s.target_gain(now.0, now.1) - s.gain) / steps
+        s.gain_step = (s.target_gain(now.0, now.1) * s.louder(values) - s.gain) / steps
         n.slots[k] = s
     }
 }

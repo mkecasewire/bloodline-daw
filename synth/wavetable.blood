@@ -289,9 +289,10 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, ranges: [ControlRange], 
     v.sub_step = hz * 0.5 / rate
     let sub = if v.sub_step < 0.5 { p[catalog.WT_SUB.to_u64()] } else { 0.0 }
     v.sub_gain.aim(sub.to_f32(), jump)
-    let gain = n.target_gain(p[catalog.WT_VELOCITY.to_u64()], p[catalog.WT_LEVEL.to_u64()])
+    let gain = n.target_gain(p[catalog.WT_VELOCITY.to_u64()], p[catalog.WT_LEVEL.to_u64()]) * n.louder(values)
     v.level.aim(gain.to_f32(), jump)
-    let low = std.f64.exp2(p[catalog.WT_CUTOFF.to_u64()]).to_f32()
+    let cutoff = catalog.WT_CUTOFF.to_u64()
+    let low = std.f64.exp2(std.f64.min(ranges[cutoff].high, p[cutoff] + n.brighter(values))).to_f32()
     let high = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
     v.low.set_params_at_sr(low, (0.707 + 3.0 * p[catalog.WT_RESONANCE.to_u64()]).to_f32(), rate.to_f32())
     v.high.set_params_at_sr(high, (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32(), rate.to_f32())

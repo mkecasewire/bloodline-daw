@@ -184,7 +184,7 @@ priv fn aim_tone(mut t: Tone, n: Note, v: Values, rate: f64) {
     let key = n.pitch.to_f64() + n.bend(v) + t.slide + lfo * v.now(SYNTH_LFO_PITCH) / 100.0
     t.speed[0] = cycle_speed(key, rate)
     t.speed[1] = cycle_speed(key + v.now(SYNTH_DETUNE) / 100.0, rate)
-    let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + lfo * v.now(SYNTH_LFO_FILTER)
+    let octaves = v.now(SYNTH_CUTOFF) + t.sweep.level * v.now(SYNTH_FILTER_AMOUNT) + lfo * v.now(SYNTH_LFO_FILTER) + n.brighter(v)
     // Q from 0.71, which has no peak, to 16.
     let q = audio.fast_exp2((4.5 * v.now(SYNTH_RESONANCE) - 0.5).to_f32())
     t.filter.set_params_at_sr(audio.fast_exp2(octaves.to_f32()), q, rate.to_f32())

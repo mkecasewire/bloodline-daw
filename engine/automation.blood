@@ -3,10 +3,10 @@ namespace engine
 
 priv const LANE_WORDS: u64 = 4
 priv const POINT_WORDS: u64 = 2
-// Two for the wheels of every track and every cell, besides those of automation.
-priv const MAX_LANES: u64 = 35_328
+// Three for the wheels of every track and every cell, besides those of automation.
+priv const MAX_LANES: u64 = 51_968
 priv const MAX_POINTS: u64 = 200_000
-/// `Lane.what` of the bend (0) and modulation (1) of the written notes on a track.
+/// `Lane.what` of the bend (0), modulation (1) and pressure (2) of the written notes on a track.
 priv const WHEELS: u64 = 3
 /// The same for the notes of a cell, by its place among the cells, with times from its beginning.
 priv const CELL_WHEELS: u64 = 4
@@ -66,7 +66,7 @@ priv fn read_automation(rows: [f64], data: [f64], tracks: u64, devices: [DeviceS
         } else if what == LINES {
             if index >= clips || param != 0 { return .None }
         } else if what >= WHEELS {
-            if index >= limit || param > 1 { return .None }
+            if index >= limit || param > 2 { return .None }
             min = if param == 0 { -1.0 } else { 0.0 }
             max = 1.0
         } else {
@@ -228,10 +228,11 @@ priv fn turn_wheels(mut e: Engine, end: u64, frames: u32) {
         let time = at.to_f64() / e.rate
         let bend = turn_at(e.current.plan, what, index, 0, time)
         let modulation = turn_at(e.current.plan, what, index, 1, time)
-        let turned = bend != 0.0 || modulation != 0.0
+        let pressure = turn_at(e.current.plan, what, index, 2, time)
+        let turned = bend != 0.0 || modulation != 0.0 || pressure != 0.0
         if !turned && !e.players[slot].led { continue }
         e.players[slot].led = turned
-        let _ = e.players[slot].instrument.song_wheels(bend, modulation)
+        let _ = e.players[slot].instrument.song_wheels(bend, modulation, pressure)
     }
 }
 

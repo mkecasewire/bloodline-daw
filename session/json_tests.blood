@@ -80,9 +80,9 @@ test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
     let cases: Vec<(str, str, str)> = [
-        ("\"version\":26", "\"version\":27", "made by a different version of Bloodline"),
-        ("\"version\":26", "\"version\":0", "made by a different version of Bloodline"),
-        ("\"version\":26", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"version\":32", "\"version\":33", "made by a different version of Bloodline"),
+        ("\"version\":32", "\"version\":0", "made by a different version of Bloodline"),
+        ("\"version\":32", "\"version\":\"1\"", "not a Bloodline project"),
         ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
         ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
         ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),
@@ -236,8 +236,26 @@ test "an older sampler gets the settings that came later, at rest" {
     let rest = std.text.join(["${std.json.encode(x)}" for x in all[13..]], ",")
     let saved = s.save()
     assert saved.contains(rest)
-    let old = saved.replace(",$rest", "").replace("\"version\":26", "\"version\":25")
+    let old = saved.replace(",$rest", "").replace("\"version\":32", "\"version\":25")
     let opened = Session.new()
     opened.load(std.bytes.of_str(old))?
     assert opened.device(id) is .Some(d) && d.params == all
+}
+
+test "an older synth gets the setting for pressure, where it is" {
+    for kind in [catalog.SYNTH, catalog.FM, catalog.WAVETABLE] {
+        let s = Session.new()
+        let track = s.add_track("Keys") ?? 0
+        let id = s.set_instrument(track, kind) ?? 0
+        let all = [x.default for x in catalog.params(kind)]
+        let saved = s.save()
+        let row = std.text.join(["${std.json.encode(x)}" for x in all], ",")
+        let short = std.text.join(["${std.json.encode(x)}" for x in all[..all.len() - 1]], ",")
+        assert saved.contains(row)
+        let opened = Session.new()
+        opened.load(std.bytes.of_str(saved.replace(row, short).replace("\"version\":32", "\"version\":26")))?
+        assert opened.device(id) is .Some(d) && d.params == all && opened.save() == saved
+        // A song of today must have it.
+        assert load_reason(mut opened, saved.replace(row, short)) != ""
+    }
 }

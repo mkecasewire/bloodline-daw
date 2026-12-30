@@ -204,6 +204,7 @@ test('parseMidiMessage parses note-on, note-off, vel-0 note-off, sustain, bend, 
   assert.deepEqual(parseMidiMessage([0xb1, 1, 0]), { kind: 'modulation', channel: 1, value: 0 })
   assert.deepEqual(parseMidiMessage([0xb1, 1, 127]), { kind: 'modulation', channel: 1, value: 1 })
 
+  assert.deepEqual(parseMidiMessage([0xa3, 60, 127]), { kind: 'keyPressure', channel: 3, pitch: 60, value: 1 })
   assert.deepEqual(parseMidiMessage([0xd3, 0]), { kind: 'pressure', channel: 3, value: 0 })
   assert.deepEqual(parseMidiMessage([0xd3, 127]), { kind: 'pressure', channel: 3, value: 1 })
 
@@ -234,7 +235,6 @@ test('parseMidiMessage safely ignores truncated, system, unsupported and out-of-
     [0xf8], // timing clock
     [0xfe], // active sensing
     [0xff], // system reset
-    [0xa0, 60, 80], // poly pressure
     [0xc0, 5], // program change
     [0xb0, 7, 100], // unrelated CC
   ]) {
@@ -373,6 +373,22 @@ test('closing while requestMIDIAccess is pending ignores the late result', async
 })
 
 // --- MIDI velocity, controls and sustain pedal
+
+test('the pressure of single keys is that of the hardest pressed one', async () => {
+  const dev = makeMidiInput('1')
+  midiAccess = makeMidiAccess([dev])
+  const { input, controls } = setup()
+  await input.connectMidi()
+  dev.send([0xa0, 60, 90], 1000) // not down
+  dev.send([0x90, 60, 100], 1010)
+  dev.send([0x90, 64, 100], 1010)
+  dev.send([0xa0, 60, 40], 1020)
+  dev.send([0xa0, 64, 100], 1030)
+  dev.send([0xa0, 60, 50], 1040) // still softer
+  dev.send([0x80, 64, 0], 1050)
+  dev.send([0x80, 60, 0], 1060)
+  assert.deepEqual(controls.map(({ type, value }) => [type, value]), [40, 100, 50, 0].map((x) => ['pressure', x / 127]))
+})
 
 test('MIDI note-on velocity 0, pitch bend, modulation and channel pressure convert accurately', async () => {
   const dev = makeMidiInput('1')

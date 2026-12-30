@@ -287,8 +287,12 @@ if (keys) {
   // They stay there until the next move.
   assert.equal((await press([])).left[1999], 0.75)
   assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  // Pressure is controller 128, and goes the same way. The test instrument takes it away.
+  const pressure = 2 ** 31 + 128
+  const pressed = await turn([[pressure, 0, 0], [pressure, 1000, 0.125]])
+  assert.deepEqual([0, 500, 1000, 1999].map((i) => pressed.left[i]), [0.25, 0.1875, 0.125, 0.125])
   await companion.close(number)
-  step('it follows the bend and modulation wheels exactly')
+  step('it follows the bend and modulation wheels and the pressure of the keyboard exactly')
 }
 
 await companion.close(second.plugin)

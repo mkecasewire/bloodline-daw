@@ -6,9 +6,9 @@ test "instrument names and recording slots follow the saved codes" {
     assert kind_name(STRINGS) == .Some("Strings") && kind_name(GRANULAR) == .Some("Granular")
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
-    assert param_count(DRUMS) == 208 && param_count(FM) == 30
+    assert param_count(DRUMS) == 208 && param_count(FM) == 31
     assert param_count(STRINGS) == 11 && param_count(GRANULAR) == 23
-    assert param(DRUMS, 208) is .None && param(FM, 30) is .None
+    assert param(DRUMS, 208) is .None && param(FM, 31) is .None
     assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 6

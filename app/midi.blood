@@ -56,7 +56,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if made.len() < parts { left_out.push("${counted(parts - made.len(), "part")} without room") }
     if lost > 0 { left_out.push("${counted(lost, "note")} beyond the end of the timeline") }
     if silent > 0 { left_out.push("the sound of ${counted(silent, "drum note")} that no pad plays") }
-    if still { left_out.push("pitch bends and modulation without room") }
+    if still { left_out.push("pitch bends, modulation and pressure without room") }
     list_expression(song, mut left_out)
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
     m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."
@@ -205,17 +205,15 @@ priv fn has_pad(pitch: i32) -> bool {
 
 // Lists what else a file has that a note clip does not.
 priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
-    let (sounds, controls, bends, pressures) = (false, false, false, false)
+    let (sounds, controls, bends) = (false, false, false)
     for t in song.tracks {
         if t.program.is_some() { sounds = true }
         if t.controls.any({ c => !is_kept(c.number) }) { controls = true }
         if has_wide_bends(t) { bends = true }
-        if !t.pressures.is_empty() { pressures = true }
     }
     if sounds { left_out.push("its choice of instruments") }
     if controls { left_out.push("other controllers than the pedal and modulation") }
     if bends { left_out.push("what bends go beyond two semitones") }
-    if pressures { left_out.push("aftertouch") }
     if !song.markers.is_empty() { left_out.push("markers") }
     if !song.lyrics.is_empty() { left_out.push("lyrics") }
 }

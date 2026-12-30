@@ -158,7 +158,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == FM {
         let p = FM_PRESETS[i]
-        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+        return .Some(Preset { name: p.name.clone(), values: with_pressure(p.values) })
     }
     if kind == STRINGS {
         let p = STRINGS_PRESETS[i]
@@ -169,5 +169,12 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     let p = PRESETS[i]
-    .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    .Some(Preset { name: p.name.clone(), values: with_pressure(p.values) })
+}
+
+// The table's values and, last, a little vibrato for a key that is pressed harder.
+priv fn with_pressure(values: [f64]) -> Vec<f64> {
+    let all = values.to_vec()
+    all.push(0.0)
+    all
 }

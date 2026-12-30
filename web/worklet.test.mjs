@@ -320,7 +320,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
-  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
+  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2, 0.0]
   const words = [...PLAN.slice(0, 26), 9, 0, 1, 101, params.length, 0, ...params, 0]
   words[9] = 1
   words[10] = params.length
@@ -423,18 +423,25 @@ test('both wheels reach a live instrument, leave transport alone and refuse inva
   const bent = withSynth()
   const modulated = withSynth()
   const reference = withSynth()
-  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0 })
+  bent.send({ type: 'wheels', track: 1, bend: 1, modulation: 0, pressure: 0 })
   for (const player of [bent, modulated, reference]) {
     player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
   }
-  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1 })
-  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity })
+  modulated.send({ type: 'wheels', track: 0x100000001, bend: -1, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: NaN, modulation: 1, pressure: 0 })
+  modulated.send({ type: 'wheels', track: 1, bend: 1, modulation: Infinity, pressure: 0 })
   const plain = reference.render(20)
   assert.deepEqual(modulated.render(20), plain)
   assert.notDeepEqual(bent.render(20), plain)
-  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1 })
+  modulated.send({ type: 'wheels', track: 1, bend: 0, modulation: 1, pressure: 0 })
   assert.notDeepEqual(modulated.render(40), reference.render(40))
+  const pressed = withSynth()
+  const loose = withSynth()
+  for (const player of [pressed, loose]) player.send({ type: 'live', track: 1, pitch: 69, velocity: 1, on: true })
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: NaN })
+  assert.deepEqual(pressed.render(20), loose.render(20))
+  pressed.send({ type: 'wheels', track: 1, bend: 0, modulation: 0, pressure: 1 })
+  assert.notDeepEqual(pressed.render(40), loose.render(40))
   assert.ok(posted.every(message => message.type === 'state' && !message.playing))
 })
 

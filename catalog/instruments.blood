@@ -47,6 +47,8 @@ pub const SYNTH_GLIDE: u32 = 20
 pub const SYNTH_VELOCITY: u32 = 21
 /// Linear gain.
 pub const SYNTH_LEVEL: u32 = 22
+/// What pressing a held key harder does: 0 vibrato, 1 filter, 2 level, 3 nothing.
+pub const SYNTH_PRESSURE: u32 = 23
 
 /// The key that plays the sample at its own pitch. Read when a note starts.
 pub const SAMPLER_ROOT: u32 = 0
@@ -125,7 +127,7 @@ pub const SAMPLED_VELOCITY: u32 = 2
 pub const SAMPLED_LEVEL: u32 = 3
 
 /// Attack is a straight line to full level. Decay and release are the time to fall by 60 dB.
-priv const SYNTH_PARAMS: [Param; 23] = [
+priv const SYNTH_PARAMS: [Param; 24] = [
     Param { name: "Osc 1 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
     Param { name: "Osc 2 wave", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
     Param { name: "Detune", unit: "cents", min: -2400.0, max: 2400.0, default: 8.0 },
@@ -149,6 +151,7 @@ priv const SYNTH_PARAMS: [Param; 23] = [
     Param { name: "Glide", unit: "s", min: 0.0, max: 5.0, default: 0.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.7 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.2 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]
 
 priv const SAMPLER_PARAMS: [Param; 32] = [
@@ -192,3 +195,14 @@ priv const SAMPLED_PARAMS: [Param; 4] = [
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.5 },
 ]
+
+/// The setting of a kind that says what pressing a held key harder does. The others always get a little vibrato, except
+/// drums, whose hits it does not touch.
+pub fn pressure_setting(kind: u32) -> Option<u32> {
+    match kind {
+        SYNTH => .Some(SYNTH_PRESSURE)
+        FM => .Some(FM_PRESSURE)
+        WAVETABLE => .Some(WT_PRESSURE)
+        _ => .None
+    }
+}

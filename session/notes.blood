@@ -27,6 +27,8 @@ priv struct SavedList {
     bend: Vec<f64> = []
     @std.Json(omit_empty)
     modulation: Vec<f64> = []
+    @std.Json(omit_empty)
+    pressure: Vec<f64> = []
 }
 
 // Lists are in order of id.
@@ -328,7 +330,7 @@ priv fn save_lists(s: Session) -> Vec<SavedList> {
         for n in s.lists[k].notes {
             for x in [n.start, n.length, n.pitch.to_f64(), n.velocity, flag(n.mute)] { words.push(x) }
         }
-        saved.push(SavedList { id: s.lists[k].id, notes: words, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation) })
+        saved.push(SavedList { id: s.lists[k].id, notes: words, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure) })
     }
     saved
 }

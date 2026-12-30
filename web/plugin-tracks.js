@@ -1,5 +1,5 @@
 // Runs tracks through VST3 plugins ahead of playback. See "Plugins on tracks" in docs/architecture.md.
-import { BEND, MODULATION, movesIn } from './played-stream.js'
+import { BEND, MODULATION, PRESSURE, movesIn } from './played-stream.js'
 import { breathe, chunks, planNotes, planSamples, renameClips } from './wasm.js'
 
 // The numbers of `app_plugin_status`.
@@ -86,7 +86,7 @@ export function pressesOf(words, rate) {
 // `TEXTS` of app/plugin_lanes.blood.
 const TEXTS = Array.from({ length: 1001 }, (_, i) => i / 1000)
 
-const isWheel = ({ setting }) => setting === BEND || setting === MODULATION
+const isWheel = ({ setting }) => setting === BEND || setting === MODULATION || setting === PRESSURE
 
 /**
  * `app` calls the `app_plugin_*` functions, `audio` is what `createAudio` returns, `newEngine()` resolves to an `Engine` at
@@ -573,7 +573,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if (companion.settings && !stage.moves.every(isWheel)) settle(learn(stage))
     if (leavesOut(stage) && !stage.told) {
       stage.told = true
-      report(`${stage.name} plays without its ${stage.moves.every(isWheel) || companion.settings ? 'bends and modulation' : 'automation'}, which needs a newer Bloodline Companion.`)
+      report(`${stage.name} plays without its ${stage.moves.every(isWheel) || companion.settings ? 'bends, modulation and pressure' : 'automation'}, which needs a newer Bloodline Companion.`)
     }
     if (windows.delete(stage.device)) {
       if (stage.window) {

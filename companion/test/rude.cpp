@@ -99,7 +99,7 @@ private:
 };
 
 /** Every key held adds its number / 128 times its loudness, so a test can tell on which frame each begins and ends. The bend
- * wheel multiplies that, by 1 in its middle and by 2 at its top, and the modulation wheel adds its value. */
+ * wheel multiplies that, by 1 in its middle and by 2 at its top, and the modulation wheel adds its value, and the pressure of the keyboard takes its value away. */
 class Keys : public SingleComponentEffect, public IMidiMapping {
 public:
 	static FUnknown* create (void*) { return static_cast<IAudioProcessor*> (new Keys); }
@@ -108,12 +108,13 @@ public:
 		addEventInput (STR16 ("Keys"), 1);
 		parameters.addParameter (STR16 ("Bend"), nullptr, 0, 0.5, ParameterInfo::kIsHidden, 7);
 		parameters.addParameter (STR16 ("Modulation"), nullptr, 0, 0, ParameterInfo::kIsHidden, 8);
+		parameters.addParameter (STR16 ("Pressure"), nullptr, 0, 0, ParameterInfo::kIsHidden, 9);
 		addAudioOutput (STR16 ("Out"), SpeakerArr::kStereo);
 		return result;
 	}
 	tresult PLUGIN_API getMidiControllerAssignment (int32 bus, int16 channel, CtrlNumber number, ParamID& id) override {
-		if (bus || channel || (number != kPitchBend && number != kCtrlModWheel)) return kResultFalse;
-		id = number == kPitchBend ? 7 : 8;
+		if (bus || channel || (number != kPitchBend && number != kCtrlModWheel && number != kAfterTouch)) return kResultFalse;
+		id = number == kPitchBend ? 7 : number == kCtrlModWheel ? 8 : 9;
 		return kResultTrue;
 	}
 	OBJ_METHODS (Keys, SingleComponentEffect)
@@ -126,6 +127,7 @@ public:
 		int32 next = 0, count = data.inputEvents ? data.inputEvents->getEventCount () : 0;
 		bend.begin (data);
 		modulation.begin (data);
+		pressure.begin (data);
 		for (int32 i = 0; i < data.numSamples; i++) {
 			for (Event e; next < count && data.inputEvents->getEvent (next, e) == kResultOk && e.sampleOffset == i; next++) {
 				if (e.type == Event::kNoteOnEvent) held[e.noteOn.pitch] = e.noteOn.velocity;
@@ -133,7 +135,7 @@ public:
 			}
 			float level = 0;
 			for (int key = 0; key < 128; key++) level += held[key] * key / 128;
-			level = static_cast<float> (level * 2 * bend.step (i) + modulation.step (i));
+			level = static_cast<float> (level * 2 * bend.step (i) + modulation.step (i) - pressure.step (i));
 			for (int32 c = 0; c < 2; c++) data.outputs[0].channelBuffers32[c][i] = level;
 		}
 		return kResultOk;
@@ -143,7 +145,7 @@ public:
 
 private:
 	float held[128] {};
-	Course bend {7, 0.5}, modulation {8, 0};
+	Course bend {7, 0.5}, modulation {8, 0}, pressure {9, 0};
 };
 
 BEGIN_FACTORY_DEF ("Bloodline", "", "")

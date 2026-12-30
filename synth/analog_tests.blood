@@ -219,7 +219,7 @@ test "every preset is complete and has a sensible level" {
     assert preset(preset_count()) is .None
     for p in 0..preset_count() {
         let q = preset(p) ?? catalog.Preset { name: "", values: [] }
-        assert q.values.len() == 23
+        assert q.values.len() == 24
         let i = make(SYNTH, 48_000.0)
         for k in 0..param_count(SYNTH) { assert i.set(k, q.values[k.to_u64()]) }
         let bass = p < 2

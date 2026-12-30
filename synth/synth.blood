@@ -156,6 +156,11 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     let .Some(p) = synth.param(i.kind, param) else { return false }
     if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
+    if catalog.pressure_setting(i.kind) == .Some(param) {
+        let (press, playing) = (press_of(i.kind, value), i.active())
+        i.values.wheels.press_for(press, playing)
+        i.values.written.press_for(press, playing)
+    }
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
     for f in mut i.fm { f.amp = Rates.new(0.001, 0.1, i.values.target(FM_RELEASE), f.rate) }
@@ -178,18 +183,22 @@ pub fn Instrument.live_note(mut i: Instrument, pitch: u32, velocity: f64) -> boo
     i.start_note(pitch, velocity, true)
 }
 
-/// Sets the two wheels for live voices. The pitch wheel is bipolar and modulation is unipolar.
-pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
-    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
-    i.values.wheels.set(bend, modulation, i.active())
+/// Sets the two wheels and the pressure of the keyboard for live voices. The pitch wheel is bipolar, the others are unipolar.
+pub fn Instrument.wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
+    if !turnable(bend, modulation, pressure) { return false }
+    i.values.wheels.set(bend, modulation, pressure, i.active())
     true
 }
 
 /// The same for written voices.
-pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64) -> bool {
-    if !(bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0) { return false }
-    i.values.written.set(bend, modulation, i.active())
+pub fn Instrument.song_wheels(mut i: Instrument, bend: f64, modulation: f64, pressure: f64) -> bool {
+    if !turnable(bend, modulation, pressure) { return false }
+    i.values.written.set(bend, modulation, pressure, i.active())
     true
+}
+
+priv fn turnable(bend: f64, modulation: f64, pressure: f64) -> bool {
+    bend >= -1.0 && bend <= 1.0 && modulation >= 0.0 && modulation <= 1.0 && pressure >= 0.0 && pressure <= 1.0
 }
 
 priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
@@ -217,7 +226,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     let (sensitivity, level) = i.loudness()
     let n = i.notes.slots[slot]
     n.live = live
-    n.gain = n.target_gain(sensitivity, level)
+    n.gain = n.target_gain(sensitivity, level) * n.louder(i.values)
     i.notes.slots[slot] = n
     for a in mut i.analogs { a.start(slot, n, i.values) }
     for s in mut i.samplers {

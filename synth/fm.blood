@@ -37,13 +37,16 @@ priv fn new_fm(rate: f64, values: Values) -> Fm {
 priv fn fm_levels(n: Note, values: Values, rate: f64, route: audio.FmAlgo) -> [f32; 4] {
     let hz = 440.0 * std.f64.exp2((n.pitch.to_f64() - 69.0) / 12.0)
     let scale = std.f64.exp2(-values.now(FM_KEY_SCALE) * std.f64.max(0.0, n.pitch.to_f64() - 60.0) / 12.0)
+    // More modulation sounds brighter, as an open filter does.
+    let pressed = std.f64.exp2(n.brighter(values))
     let levels: [f32; 4] = [0.0; 4]
     for k in 0..4u64 {
         let base = FM_OP + k.to_u32() * 6
         let carrier = k == 0 || route == .Additive4 || (route == .TwoTwo && k == 2)
         let headroom = std.f64.clamp((0.34 - hz * (1.0 + values.now(base)) / rate) * 4.5, 0.0, 1.0)
         let gain = if carrier { 1.0 } else { scale * headroom * (0.5 + 0.5 * n.velocity) }
-        levels[k] = (values.now(base + 1) * gain).to_f32()
+        let level = values.now(base + 1) * gain
+        levels[k] = (if carrier || pressed == 1.0 { level } else { std.f64.min(1.0, level * pressed) }).to_f32()
     }
     levels
 }

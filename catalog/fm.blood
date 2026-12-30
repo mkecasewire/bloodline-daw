@@ -16,7 +16,10 @@ pub const FM_RELEASE: u32 = 5
 /// Four blocks of six settings follow the global controls, starting at this index.
 pub const FM_OP: u32 = 6
 
-priv const FM_PARAMS: [Param; 30] = [
+/// What pressing a held key harder does: 0 vibrato, 1 brightness, 2 level, 3 nothing.
+pub const FM_PRESSURE: u32 = 30
+
+priv const FM_PARAMS: [Param; 31] = [
     Param { name: "Routing", unit: "", min: 0.0, max: 3.0, default: 1.0, whole: true },
     Param { name: "Feedback", unit: "", min: 0.0, max: 0.5, default: 0.05 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 0.75 },
@@ -47,4 +50,5 @@ priv const FM_PARAMS: [Param; 30] = [
     Param { name: "Op 4 decay", unit: "s", min: 0.005, max: 20.0, default: 0.6 },
     Param { name: "Op 4 sustain", unit: "", min: 0.0, max: 1.0, default: 0.0 },
     Param { name: "Op 4 release", unit: "s", min: 0.005, max: 20.0, default: 0.2 },
+    Param { name: "Pressure", unit: "", min: 0.0, max: 3.0, default: 0.0, whole: true },
 ]
