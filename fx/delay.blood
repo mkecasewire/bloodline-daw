@@ -1,0 +1,179 @@
+/// Stereo echo. The first echo is the clean input; each repeat after it goes through a low cut and a high cut
+/// (`audio.CytomicSvf`, 12 dB per octave, no resonance) and the feedback gain. With ping-pong, both channels
+/// start on the left and every repeat changes sides. At the end of its range a cut is fully off, so repeats can be
+/// exact copies.
+///
+/// `audio.PingPongDelay` counts time at 48 kHz, stops at 1.3 s, jumps when the time changes, always saturates and
+/// has fixed filters, no mix and no plain stereo mode.
+namespace fx
+
+priv const DELAY_TIME: u64 = 0
+priv const DELAY_FEEDBACK: u64 = 1
+priv const DELAY_LOW_CUT: u64 = 2
+priv const DELAY_HIGH_CUT: u64 = 3
+priv const DELAY_PING_PONG: u64 = 4
+priv const DELAY_MIX: u64 = 5
+
+priv const DELAY_MAX_S: f64 = 2.0
+/// Flat passband: Q is 1/sqrt(2), so the filters never add gain to the loop.
+priv const FLAT_Q: f32 = 0.7071
+priv const LOW_CUT_OFF: f64 = 20.0
+priv const HIGH_CUT_OFF: f64 = 20_000.0
+
+priv fn delay_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DELAY_TIME => .Some(knob("Time", "s", 0.001, DELAY_MAX_S, 0.375))
+        DELAY_FEEDBACK => .Some(knob("Feedback", "%", 0.0, 95.0, 35.0))
+        DELAY_LOW_CUT => .Some(knob("Low cut", "Hz", LOW_CUT_OFF, 2000.0, 100.0))
+        DELAY_HIGH_CUT => .Some(knob("High cut", "Hz", 200.0, HIGH_CUT_OFF, 8000.0))
+        DELAY_PING_PONG => .Some(choice("Ping-pong", 1.0, 0.0))
+        DELAY_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
+        _ => .None
+    }
+}
+
+priv struct Delay {
+    rate: f64
+    left: Vec<f32>
+    right: Vec<f32>
+    pos: u64 = 0
+    frame: u64 = 0
+    time: Tap
+    feedback: Glide
+    low_cut: Glide
+    high_cut: Glide
+    cross: Glide
+    mix: Glide
+    low_l: audio.CytomicSvf
+    low_r: audio.CytomicSvf
+    high_l: audio.CytomicSvf
+    high_r: audio.CytomicSvf
+    /// How much passes around each filter, 0..1.
+    around_low: Glide
+    around_high: Glide
+}
+
+priv fn new_delay(rate: f64) -> Delay {
+    let size = frames_in(DELAY_MAX_S, rate) + 1
+    let still = audio.CytomicSvf {}
+    Delay {
+        rate
+        left: Vec.filled(size, 0.0)
+        right: Vec.filled(size, 0.0)
+        time: Tap {}
+        feedback: Glide {}
+        low_cut: Glide {}
+        high_cut: Glide {}
+        cross: Glide {}
+        mix: Glide {}
+        low_l: still
+        low_r: still
+        high_l: still
+        high_r: still
+        around_low: Glide {}
+        around_high: Glide {}
+    }
+}
+
+priv fn delay_set(mut d: Delay, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, d.rate) }
+    match index {
+        DELAY_TIME => tap_to(mut d.time, frames_in(value, d.rate), snap)
+        DELAY_FEEDBACK => glide_to(mut d.feedback, value / 100.0, n)
+        DELAY_LOW_CUT => {
+            glide_to(mut d.low_cut, value, n)
+            glide_to(mut d.around_low, if value == LOW_CUT_OFF { 1.0 } else { 0.0 }, n)
+        }
+        DELAY_HIGH_CUT => {
+            glide_to(mut d.high_cut, value, n)
+            glide_to(mut d.around_high, if value == HIGH_CUT_OFF { 1.0 } else { 0.0 }, n)
+        }
+        DELAY_PING_PONG => glide_to(mut d.cross, value, n)
+        _ => glide_to(mut d.mix, value / 100.0, n)
+    }
+    d.tune()
+}
+
+/// Sets the filters to where the cut frequencies are now.
+priv fn Delay.tune(mut d: Delay) {
+    let rate = d.rate.to_f32()
+    let low = d.low_cut.now.to_f32()
+    let high = d.high_cut.now.to_f32()
+    d.low_l.set_params_at_sr(low, FLAT_Q, rate)
+    d.low_r.set_params_at_sr(low, FLAT_Q, rate)
+    d.high_l.set_params_at_sr(high, FLAT_Q, rate)
+    d.high_r.set_params_at_sr(high, FLAT_Q, rate)
+}
+
+priv fn delay_reset(mut d: Delay) {
+    std.slice.fill(mut d.left, 0.0)
+    std.slice.fill(mut d.right, 0.0)
+    d.pos = 0
+    d.frame = 0
+    tap_to(mut d.time, d.time.want, true)
+    glide_to(mut d.feedback, d.feedback.target, 0)
+    glide_to(mut d.low_cut, d.low_cut.target, 0)
+    glide_to(mut d.high_cut, d.high_cut.target, 0)
+    glide_to(mut d.around_low, d.around_low.target, 0)
+    glide_to(mut d.around_high, d.around_high.target, 0)
+    glide_to(mut d.cross, d.cross.target, 0)
+    glide_to(mut d.mix, d.mix.target, 0)
+    let still = audio.CytomicSvf {}
+    d.low_l = still
+    d.low_r = still
+    d.high_l = still
+    d.high_r = still
+    d.tune()
+}
+
+priv fn delay_process(mut d: Delay, mut left: [f32], mut right: [f32]) {
+    let size = d.left.len()
+    let fade = frames_in(TAP_FADE_S, d.rate)
+    for i in 0..left.len() {
+        if d.low_cut.left > 0 || d.high_cut.left > 0 {
+            let _ = glide_next(mut d.low_cut)
+            let _ = glide_next(mut d.high_cut)
+            d.tune()
+        }
+        let blend = tap_blend(mut d.time, fade)
+        let from = back(d.pos, d.time.now, size)
+        let echo_l = d.left[from]
+        let echo_r = d.right[from]
+        if d.time.left > 0 {
+            let to = back(d.pos, d.time.next, size)
+            echo_l = mixed(echo_l, d.left[to], blend)
+            echo_r = mixed(echo_r, d.right[to], blend)
+            tap_advance(mut d.time)
+        }
+
+        let around_low = glide_next(mut d.around_low).to_f32()
+        let around_high = glide_next(mut d.around_high).to_f32()
+        let low_l = mixed(d.low_l.step(.HighPass, echo_l), echo_l, around_low)
+        let low_r = mixed(d.low_r.step(.HighPass, echo_r), echo_r, around_low)
+        let again_l = mixed(d.high_l.step(.LowPass, low_l), low_l, around_high)
+        let again_r = mixed(d.high_r.step(.LowPass, low_r), low_r, around_high)
+        let l = left[i]
+        let r = right[i]
+        let in_l = within(l, LOUDEST)
+        let in_r = within(r, LOUDEST)
+        let cross = glide_next(mut d.cross).to_f32()
+        let gain = glide_next(mut d.feedback).to_f32()
+        let to_l = mixed(in_l, 0.5 * (in_l + in_r), cross) + gain * mixed(again_l, again_r, cross)
+        let to_r = mixed(in_r, 0.0, cross) + gain * mixed(again_r, again_l, cross)
+        d.left[d.pos] = audio.denorm_guard(within(to_l, LOUDEST))
+        d.right[d.pos] = audio.denorm_guard(within(to_r, LOUDEST))
+        d.pos = if d.pos + 1 == size { 0 } else { d.pos + 1 }
+
+        let mix = glide_next(mut d.mix).to_f32()
+        left[i] = mixed(l, echo_l, mix)
+        right[i] = mixed(r, echo_r, mix)
+
+        d.frame += 1
+        if d.frame % 64 == 0 {
+            d.low_l.flush_denorm()
+            d.low_r.flush_denorm()
+            d.high_l.flush_denorm()
+            d.high_r.flush_denorm()
+        }
+    }
+}
