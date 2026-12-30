@@ -9,7 +9,7 @@ const report = (position, playing = true) => ({ position, playing, at: 1000 })
 test('uses the age of a playing report, but holds the exact stopped frame', () => {
   assert.deepEqual(videoStep(report(1), 1200, 0, video), { play: true, seek: 1.2, rate: 1 })
   assert.deepEqual(videoStep(report(1.001, false), 1200, 0, video), { play: false, seek: 1.001, rate: 1 })
-  assert.equal(videoStep(report(1.001, false), 1300, 0, video, 1.001).seek, null)
+  assert.equal(videoStep(report(1.001, false), 1300, 0, video, { held: 1.001 }).seek, null)
 })
 
 test('holds either end outside the picture and catches up when the song enters it', () => {
@@ -51,12 +51,24 @@ test('recovers from a stall, a forward jump and a loop back across the start', (
 
 test('a slow seek allows for decoding time only while playing', () => {
   const lag = 0.09
-  const jump = videoStep(report(5), 1000, 0, video, null, lag)
+  const jump = videoStep(report(5), 1000, 0, video, { seekLead: lag })
   assert.equal(jump.seek, 5.09)
   const after = { ...video, currentTime: jump.seek }
-  assert.deepEqual(videoStep(report(5), 1090, 0, after, null, lag), { play: true, rate: 1, seek: null })
-  assert.equal(videoStep(report(5, false), 1090, 0, after, null, lag).seek, 5)
-  assert.equal(videoStep(report(9.99), 1000, 0, video, null, lag).seek, 9.99)
+  assert.deepEqual(videoStep(report(5), 1090, 0, after, { seekLead: lag }), { play: true, rate: 1, seek: null })
+  assert.equal(videoStep(report(5, false), 1090, 0, after, { seekLead: lag }).seek, 5)
+  assert.equal(videoStep(report(9.99), 1000, 0, video, { seekLead: lag }).seek, 9.99)
+})
+
+test('a slow clock after a seek can catch up without restarting the decoder', () => {
+  const clock = { ...video, currentTime: 0.9 }
+  for (let i = 0; i < 15; i++) {
+    const { rate, seek } = videoStep(report(1), 1000 + i * 1000 / 30, 0, clock, { ended: 1000 })
+    assert.equal(seek, null)
+    clock.currentTime += rate / 30
+  }
+  assert.ok(Math.abs(clock.currentTime - 1.5) < 0.04)
+  // A new loop still wins during that grace period.
+  assert.equal(videoStep(report(0), 1000, 0, clock, { ended: 990 }).seek, 0)
 })
 
 class Picture extends EventTarget {

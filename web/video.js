@@ -1,12 +1,13 @@
 // Only the picture follows the transport. All positions are seconds except for the two performance clock readings.
 
 // At 5% speed correction we can recover 25 ms in half a second, leaving at most 40 ms of drift.
-// Allow one report after seeking for playback to resume before making another correction.
+// A seek can finish before the media clock starts. Give it time to run before seeking again.
 const SEEK_ERROR = 0.065
 const REPORT_SECONDS = 1 / 30
 
 /** Decide what to do on this report. A seek in flight finishes before we act on the newest target. */
-export function videoStep({ position, playing, at }, now, offset, video, held, seekLead = 0) {
+export function videoStep({ position, playing, at }, now, offset, video, lastSeek = {}) {
+  const { held, seekLead = 0, ended = -Infinity } = lastSeek
   const { currentTime, duration, paused, seeking } = video
   const time = position - offset + (playing ? (now - at) / 1000 : 0)
   const play = playing && time >= 0 && time < duration
@@ -17,10 +18,13 @@ export function videoStep({ position, playing, at }, now, offset, video, held, s
     return { play, rate: 1, seek: !seeking && target !== held && error !== 0 ? target : null }
   }
   if (seeking) return { play, rate: 1, seek: null }
-  if (Math.abs(error) > SEEK_ERROR || (paused && error !== 0)) {
+  const settling = now - ended < 400
+  if (Math.abs(error) > (settling ? 0.2 : SEEK_ERROR) || (paused && error !== 0)) {
     return { play, rate: 1, seek: target + seekLead < duration ? target + seekLead : target }
   }
-  const correction = Math.abs(error) < 0.003 ? 0 : Math.max(-0.05, Math.min(0.05, 4 * error))
+  // Only use faster catch-up outside the tolerance while the first frames are decoding.
+  const limit = settling && Math.abs(error) > 0.04 ? 0.25 : 0.05
+  const correction = Math.abs(error) < 0.003 ? 0 : Math.max(-limit, Math.min(limit, 6 * error))
   return { play, rate: 1 + correction, seek: null }
 }
 
@@ -32,13 +36,15 @@ export function createVideo({ element, onProblem }) {
   let held = null
   let name
   let seekStart
+  let ended
   let seekLead = REPORT_SECONDS
 
   function sought() {
     // A slow decoder otherwise spends all its time chasing the clock. Allow for the last
     // seek on the next jump, capped so a single long stall cannot throw us far ahead.
     if (seekStart !== undefined) {
-      seekLead = Math.min(0.15, (performance.now() - seekStart) / 1000 + REPORT_SECONDS)
+      ended = performance.now()
+      seekLead = Math.min(0.15, (ended - seekStart) / 1000 + REPORT_SECONDS)
       seekStart = undefined
     }
     sync()
@@ -47,7 +53,7 @@ export function createVideo({ element, onProblem }) {
   function sync() {
     if (!url || !element.readyState || !Number.isFinite(element.duration)) return
     const now = performance.now()
-    const { play, rate, seek } = videoStep(report, now, offset, element, held, seekLead)
+    const { play, rate, seek } = videoStep(report, now, offset, element, { held, seekLead, ended })
     if (!play && !element.paused) element.pause()
     if (play) held = null
     if (seek !== null) {
@@ -89,6 +95,7 @@ export function createVideo({ element, onProblem }) {
     url = null
     held = null
     seekStart = undefined
+    ended = undefined
     name = undefined
   }
 
@@ -100,6 +107,8 @@ export function createVideo({ element, onProblem }) {
       name = file.name
       url = URL.createObjectURL(file)
       element.muted = true
+      // Muted sound needs no pitch correction when we vary the playback rate.
+      element.preservesPitch = false
       element.playsInline = true
       element.addEventListener('loadedmetadata', loaded)
       element.addEventListener('seeked', sought)
