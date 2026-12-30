@@ -1,0 +1,126 @@
+/// Tests for Live's synths. The XML is written by hand with the names seen in real sets; expected values are worked out by
+/// hand from the units named at the top of `live_synths.blood`.
+namespace app;
+
+// Writes settings such as `Globals.Volume` as elements inside each other.
+priv fn nested(settings: [(str, str)]) -> str {
+    let all = ""
+    for (name, value) in settings {
+        let parts = name.split(".")
+        let xml = knob_xml(parts[parts.len() - 1], value, "")
+        for i in 1..parts.len() { xml = "<${parts[parts.len() - 1 - i]}>$xml</${parts[parts.len() - 1 - i]}>" }
+        all.push(xml)
+    }
+    all
+}
+
+priv fn synth_of(kind: str, settings: [(str, str)], more: [(str, str)], envelopes: str) -> LiveDevices {
+    live_devices_of(set_with("Lead", "<$kind>${nested(more)}${nested(settings)}</$kind>", envelopes, note_xml(60, 100)), [])
+}
+
+// What is not as wanted, or nothing.
+priv fn wrong(x: LiveDevices, kind: u32, want: [(u32, f64)]) -> str {
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    if d.kind != kind { return "kind ${d.kind}" }
+    let all = ""
+    for (index, value) in want {
+        let v = d.params[index.to_u64()]
+        if (v - value).abs() > 0.001 * std.f64.max(1.0, value.abs()) { all.push("$index is $v, not $value. ") }
+    }
+    all
+}
+
+priv const SINE: [(str, str); 22] = [
+    ("Operator.0.Envelope.AttackTime", "20"), ("Operator.0.Envelope.DecayTime", "600"), ("Operator.0.Envelope.DecayLevel", "0.8")
+    ("Operator.0.Envelope.SustainLevel", "0.4"), ("Operator.0.Envelope.ReleaseTime", "50"), ("Operator.0.Tune.Coarse", "2"), ("Operator.0.Tune.Fine", "0")
+    ("Operator.0.Volume", "0.5"), ("Operator.0.VelScale", "30"), ("Operator.0.WaveForm", "0"), ("Operator.1.Volume", "0.004"), ("Operator.1.IsOn", "true")
+    ("Globals.Volume", "0.5"), ("Globals.Transpose", "-12"), ("Globals.PortamentoOn", "true"), ("Globals.PortamentoTime", "150"), ("Filter.OnOff", "true")
+    ("Filter.Frequency", "150"), ("Filter.Resonance", "0.5"), ("Filter.EnvelopeAmount", "50"), ("Filter.Envelope.DecayLevel", "1"), ("Filter.Envelope.SustainLevel", "0.25")
+]
+
+test "an Operator that plays one wave becomes the Synth with its settings" {
+    let x = synth_of("Operator", SINE, [], moves_xml("Frequency", [("0", "150"), ("4", "1500")]))
+    // Level 0.5 · 0.8 · 0.5. An octave up in the operator and one down for all is the key itself. Half of six octaves.
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_WAVE_2, 3.0), (catalog.SYNTH_MIX, 1.0), (catalog.SYNTH_DETUNE, 0.0), (catalog.SYNTH_ATTACK, 0.02), (catalog.SYNTH_DECAY, 0.6)
+        (catalog.SYNTH_SUSTAIN, 0.5), (catalog.SYNTH_RELEASE, 0.05), (catalog.SYNTH_LEVEL, 0.2), (catalog.SYNTH_VELOCITY, 0.3), (catalog.SYNTH_GLIDE, 0.15)
+        (catalog.SYNTH_CUTOFF, 150.0), (catalog.SYNTH_RESONANCE, 0.4), (catalog.SYNTH_FILTER_AMOUNT, 3.0), (catalog.SYNTH_FILTER_SUSTAIN, 0.25)
+    ]) == ""
+    assert x.effects.is_empty() && x.changed.len() == 1 && told(x.changed, "a faint modulation")
+    assert x.lanes.len() == 1 && x.lanes[0].effect.is_none() && x.lanes[0].param == catalog.SYNTH_CUTOFF
+    // A ratio of 3 is 1902 cents. The filter that is off is open.
+    let saw = synth_of("Operator", SINE, [("Operator.0.WaveForm", "10"), ("Operator.0.Tune.Coarse", "3"), ("Filter.OnOff", "false"), ("Globals.Transpose", "0")], "")
+    assert wrong(saw, catalog.SYNTH, [(catalog.SYNTH_WAVE_2, 0.0), (catalog.SYNTH_DETUNE, 1901.955), (catalog.SYNTH_CUTOFF, 20000.0), (catalog.SYNTH_FILTER_AMOUNT, 0.0)]) == ""
+}
+
+test "an Operator whose operators modulate each other becomes our FM" {
+    let x = synth_of("Operator", SINE, [
+        ("Operator.1.Volume", "0.5"), ("Operator.1.Tune.Coarse", "0"), ("Operator.1.Tune.Fine", "500"), ("Operator.1.Envelope.DecayLevel", "0.4")
+        ("Operator.1.Envelope.SustainLevel", "0.1"), ("Operator.1.Envelope.DecayTime", "300"), ("Operator.2.IsOn", "false"), ("Operator.2.Volume", "1")
+        ("Operator.3.IsOn", "true"), ("Operator.3.Volume", "1")
+    ], "")
+    // The fourth is heard only through the third, which is off. The step below 1 is a half, and 500 thousandths make it 1.
+    assert wrong(x, catalog.FM, [
+        (catalog.FM_ROUTE, 2.0), (catalog.FM_LEVEL, 0.2), (catalog.FM_OP, 2.0), (catalog.FM_OP + 1, 1.0), (catalog.FM_OP + 4, 0.5), (catalog.FM_OP + 6, 1.0)
+        (catalog.FM_OP + 7, 0.2), (catalog.FM_OP + 9, 0.3), (catalog.FM_OP + 10, 0.25), (catalog.FM_OP + 13, 0.0), (catalog.FM_OP + 19, 0.0)
+    ]) == ""
+    assert told(x.changed, "the filter") && told(x.changed, "the glide")
+    // All an octave lower.
+    assert x.effects.len() == 1 && x.effects[0].kind == catalog.NOTE_PITCH && x.effects[0].params[0] == -12.0
+}
+
+priv const TWO_SAWS: [(str, str); 21] = [
+    ("Volume", "0.5"), ("Octave", "-1"), ("SignalChain1.OscillatorToggle", "true"), ("SignalChain1.OscillatorWaveShape", "1"), ("SignalChain1.OscillatorLevel", "0.6")
+    ("SignalChain1.OscillatorDetune", "0.5"), ("SignalChain1.OscillatorBalance", "1"), ("SignalChain1.AmplifierToggle", "true"), ("SignalChain1.AmplifierLevel", "0.8")
+    ("SignalChain1.Envelope.1.AttackTime", "0"), ("SignalChain1.Envelope.1.DecayTime", "0.5"), ("SignalChain1.Envelope.1.SustainLevel", "0.7")
+    ("SignalChain1.FilterToggle", "true"), ("SignalChain1.FilterType", "1"), ("SignalChain1.FilterCutoffFrequency", "0.5"), ("SignalChain1.FilterQFactor", "0.25")
+    ("SignalChain2.OscillatorToggle", "true"), ("SignalChain2.OscillatorWaveShape", "2"), ("SignalChain2.OscillatorLevel", "0.2"), ("SignalChain2.OscillatorSemi", "7")
+    ("SignalChain2.OscillatorBalance", "1")
+]
+
+test "Analog becomes the Synth with both oscillators" {
+    let x = synth_of("UltraAnalog", TWO_SAWS, [], moves_xml("Volume", [("0", "0.5"), ("4", "1")]))
+    // Half way from 20 Hz to 20 kHz, and from 5 ms to 20 s, in even ratios: 632 Hz and 0.316 s. Level 0.8 · 0.8 · 0.5.
+    assert wrong(x, catalog.SYNTH, [
+        (catalog.SYNTH_WAVE_1, 0.0), (catalog.SYNTH_WAVE_2, 1.0), (catalog.SYNTH_MIX, 0.25), (catalog.SYNTH_DETUNE, 700.0), (catalog.SYNTH_CUTOFF, 632.456)
+        (catalog.SYNTH_RESONANCE, 0.25), (catalog.SYNTH_ATTACK, 0.005), (catalog.SYNTH_DECAY, 0.31623), (catalog.SYNTH_SUSTAIN, 0.7), (catalog.SYNTH_LEVEL, 0.32)
+    ]) == ""
+    assert x.effects.len() == 1 && x.effects[0].kind == catalog.NOTE_PITCH && x.effects[0].params[0] == -12.0
+    assert x.lanes.len() == 1 && x.lanes[0].param == catalog.SYNTH_LEVEL && x.changed.len() == 1
+    // The second one leads only to a path that is off, so the first is tuned by itself.
+    let one = synth_of("UltraAnalog", TWO_SAWS, [("SignalChain2.OscillatorBalance", "0")], "")
+    assert wrong(one, catalog.SYNTH, [(catalog.SYNTH_WAVE_2, 0.0), (catalog.SYNTH_MIX, 1.0), (catalog.SYNTH_DETUNE, -1200.0)]) == "" && one.effects.is_empty()
+}
+
+test "Wavetable becomes ours and says that the tables are not Live's" {
+    let x = synth_of("InstrumentVector", [
+        ("Voice_Oscillator1_On", "true"), ("Voice_Oscillator1_Gain", "1"), ("Voice_Oscillator1_Pitch_Transpose", "-12"), ("Voice_Oscillator1_Wavetables_WavePosition", "0.25")
+        ("Voice_Oscillator2_On", "true"), ("Voice_Oscillator2_Gain", "0.5"), ("Voice_Oscillator2_Pitch_Detune", "0.1"), ("Voice_Filter1_On", "true"), ("Voice_Filter1_Type", "0")
+        ("Voice_Filter1_Frequency", "1300"), ("Voice_Filter1_Resonance", "0.25"), ("Voice_Modulators_AmpEnvelope_Times_Attack", "0.1")
+        ("Voice_Modulators_AmpEnvelope_Times_Decay", "6"), ("Voice_Modulators_AmpEnvelope_Times_Release", "1.5"), ("Voice_Modulators_AmpEnvelope_Sustain", "0.9"), ("Volume", "0.2")
+    ], [], "")
+    assert wrong(x, catalog.WAVETABLE, [
+        (catalog.WT_POSITION_A, 0.25), (catalog.WT_TUNE_A, -1200.0), (catalog.WT_TUNE_B, 10.0), (catalog.WT_MIX, 1.0 / 3.0), (catalog.WT_CUTOFF, 1300.0), (catalog.WT_RESONANCE, 0.2)
+        (catalog.WT_ATTACK, 0.1), (catalog.WT_DECAY, 6.0), (catalog.WT_SUSTAIN, 0.9), (catalog.WT_RELEASE, 1.5), (catalog.WT_LEVEL, 0.3)
+    ]) == ""
+    assert x.changed.len() == 1 && told(x.changed, "its tables")
+}
+
+test "a synth that cannot be read keeps the sound by the name of its track, and damaged values stay in range" {
+    // Another algorithm, and versions that name their settings in another way.
+    for (kind, settings) in [("Operator", SINE.to_vec()), ("Operator", []), ("UltraAnalog", []), ("InstrumentVector", []), ("Drift", [])] {
+        let x = synth_of(kind, settings, [("Globals.Algorithm", "3"), ("Volume", "1")], "")
+        assert told(x.changed, "is replaced by our Synth with the sound")
+    }
+    for value in ["NaN", "1e300", "-1e300", "inf", ""] {
+        for (kind, all) in [("Operator", SINE.to_vec()), ("UltraAnalog", TWO_SAWS.to_vec())] {
+            let bad = [(name.clone(), value.clone()) for (name, _) in all]
+            let x = synth_of(kind, bad, [], "")
+            let d = x.instrument ?? new_device(catalog.LIMITER)
+            assert d.kind != catalog.LIMITER
+            for i in 0..d.params.len() {
+                if catalog.param(d.kind, i.to_u32()) is .Some(p) { assert d.params[i] >= p.min && d.params[i] <= p.max }
+            }
+        }
+    }
+}
