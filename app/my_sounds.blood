@@ -152,9 +152,9 @@ priv fn Model.own_sound(m: Model, id: u32) -> Option<OwnSound> {
     if m.own.book.sounds.find_index({ s => s.id == id }) is .Some(i) { .Some(m.own.book.sounds[i].clone()) } else { .None }
 }
 
-// The sounds that fit a device, by name.
-priv fn Model.own_for(m: Model, x: session.Device) -> Vec<OwnSound> {
-    [s.clone() for s in m.own.book.sounds if !s.chain && same_kind(s.devices[0], x)]
+// The places of the sounds that fit a device, by name. Not copies: a sampled instrument can hold 150,000 numbers.
+priv fn Model.own_for(m: Model, x: session.Device) -> Vec<u64> {
+    [i for i in 0..m.own.book.sounds.len() if !m.own.book.sounds[i].chain && same_kind(m.own.book.sounds[i].devices[0], x)]
 }
 
 priv fn Model.own_chains(m: Model) -> Vec<OwnSound> { [s.clone() for s in m.own.book.sounds if s.chain] }
@@ -173,7 +173,7 @@ pub fn Model.sound_total(m: Model, x: session.Device) -> u32 { m.own_for(x).len(
 /// Where the sound of an instrument is in that list; none once it is modified.
 pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
     let own = m.own_for(x)
-    if own.find_index({ s => m.holds(x, s.devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
+    if own.find_index({ k => m.holds(x, m.own.book.sounds[k].devices[0]) }) is .Some(i) { return .Some(i.to_u32()) }
     if current_sound(x) is .Some(i) { .Some(own.len().to_u32() + i) } else { .None }
 }
 
@@ -181,7 +181,7 @@ pub fn Model.sound_place(m: Model, x: session.Device) -> Option<u32> {
 pub fn Model.sound_at(m: Model, x: session.Device, place: u32) -> (str, Msg) {
     let own = m.own_for(x)
     let i = place.to_u64()
-    if i < own.len() { return (own[i].name.clone(), Msg.MySound { msg: .Use { id: own[i].id, here: true } }) }
+    if i < own.len() { return (m.own.book.sounds[own[i]].name.clone(), Msg.MySound { msg: .Use { id: m.own.book.sounds[own[i]].id, here: true } }) }
     let index = place - own.len().to_u32()
     let name = if sound(x.kind, index) is .Some(p) { p.name } else { "" }
     (name, Msg.Instrument { msg: .Sound { index } })
@@ -190,9 +190,9 @@ pub fn Model.sound_at(m: Model, x: session.Device, place: u32) -> (str, Msg) {
 /// What an instrument or an effect sounds like by name, or "Modified".
 pub fn Model.sound_label(m: Model, x: session.Device) -> str {
     if catalog.is_instrument(x.kind) {
-        return if m.sound_place(x) is .Some(i) { m.sound_at(x, i).0 } else { "Modified" }
+        return if m.sound_place(x) is .Some(i) { m.sound_at(x, i).0 } else if x.kind == catalog.SAMPLED { sampled_name(m, x) } else { "Modified" }
     }
-    for s in m.own_for(x) { if m.holds(x, s.devices[0]) { return s.name.clone() } }
+    for k in m.own_for(x) { if m.holds(x, m.own.book.sounds[k].devices[0]) { return m.own.book.sounds[k].name.clone() } }
     if x.plugin.is_some() { return "Sounds" }
     if x.params == [p.default for p in catalog.params(x.kind)] { "Default" } else { "Modified" }
 }
@@ -257,11 +257,20 @@ priv fn Model.namesake(m: Model, name: str, chain: bool, like: session.Device) -
     .None
 }
 
+// Whether so many more bytes leave a list that can be read again; otherwise says why not.
+priv fn Model.sounds_fit(mut m: Model, more: u64) -> bool {
+    // Its name and recordings need far less than this.
+    let fits = std.json.encode(m.own.book).len() + more + 1_000_000 <= session.MAX_FILE
+    if !fits { m.notice = "Your sounds take too much space. Delete some first." }
+    fits
+}
+
 // Saves what is open, over the sound `over` if that is not 0.
 priv fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
     let from = m.open_devices(chain)
     if from.is_empty() { return }
     if over == 0 && m.own.book.sounds.len() >= MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete one first."; return }
+    if !m.sounds_fit(std.json.encode(from).len()) { return }
     let devices = m.take_devices(from, chain)
     let id = if over == 0 { m.new_sound_id() } else { over }
     m.own.book.sounds.retain { s => s.id != id }
@@ -296,6 +305,28 @@ priv fn add_saved(mut m: Model, track: u32, from: session.Device, at: u64) -> Op
     if fill_device(mut m, id, from, []) { .Some(id) } else { .None }
 }
 
+// Makes a sampled instrument like a saved one, without the zones whose recording is missing.
+priv fn place_sampled(mut m: Model, track: u32, from: session.Device, pairs: [(u32, u32)]) -> Option<u32> {
+    let samples: Vec<u32> = []
+    let places: Vec<Option<u64>> = []
+    for id in from.samples {
+        let found = pairs.find_index({ p => p.0 == id })
+        places.push(if found.is_some() { .Some(samples.len()) } else { .None })
+        if found is .Some(k) { samples.push(pairs[k].1) }
+    }
+    let words = from.zones()
+    let zones: Vec<f64> = []
+    for i in 0..words.len() / multisample.ZONE_WORDS {
+        let zone = words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]
+        let .Some(place) = places[zone[0].to_u64()] else { continue }
+        zones.push(place.to_f64())
+        for x in zone[1..] { zones.push(x) }
+    }
+    let .Some(id) = m.song.set_sampled(track, zones, samples) else { return .None }
+    for i in 0..catalog.param_count(from.kind) { if !m.song.set_device_param(id, i, from.params[i.to_u64()]) { return .None } }
+    .Some(id)
+}
+
 // The device that shows the sound afterwards; none if it does not fit.
 priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> Option<u32> {
     let first = s.devices[0].clone()
@@ -309,6 +340,7 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
         }
         return .Some(shown)
     }
+    if first.kind == catalog.SAMPLED { return place_sampled(mut m, goal.track, first, pairs) }
     if m.song.device(goal.device) is .Some(x) && same_kind(x, first) {
         return if fill_device(mut m, goal.device, first, pairs) { .Some(goal.device) } else { .None }
     }
@@ -322,6 +354,10 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
 
 /// Puts a sound where it goes, as one undo step. `pairs` are ids of recordings here and in the song.
 pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, u32)]) -> bool {
+    if s.devices[0].kind == catalog.SAMPLED && !recordings_of(s.devices).view_of().any({ id => pairs.any({ p => p.0 == id }) }) {
+        m.notice = "The recordings of “${s.name}” are missing, so it was not used."
+        return false
+    }
     m.song.begin()
     let made = place_devices(mut m, s, goal, pairs)
     let .Some(device) = made else {
@@ -511,7 +547,7 @@ priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) 
     let .Some(d) = m.dock else { return }
     let open = m.open_devices(chain)
     if !chain && open.is_empty() { return }
-    let sounds = if chain { m.own_chains() } else { m.own_for(open[0]) }
+    let sounds = if chain { m.own_chains() } else { [m.own.book.sounds[k].clone() for k in m.own_for(open[0])] }
     let plain = !chain && open[0].plugin.is_none()
     let end = std.num.min(first + LIST_ROWS, sounds.len())
     let rows = std.u64.saturating_sub(end, first) + 2 + (if plain { 1 } else { 0 }) + (if first > 0 { 1 } else { 0 }) + (if end < sounds.len() { 1 } else { 0 })
@@ -615,7 +651,9 @@ priv fn valid_saved(mut scratch: session.Session, track: u32, d: session.Device,
     }
     if !(catalog.is_effect(d.kind) || (!chain && catalog.is_instrument(d.kind))) { return false }
     let settings = catalog.params(d.kind)
-    if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
+    if d.kind == catalog.SAMPLED {
+        if d.params.len() <= settings.len() || !multisample.valid_zones(d.zones(), d.samples.len()) { return false }
+    } else if d.params.len() != settings.len() || d.samples.len() != catalog.sample_count(d.kind).to_u64() { return false }
     for i in 0..settings.len() { if !settings[i].accepts(d.params[i]) { return false } }
     d.samples.view_of().all({ id => id == 0 || (known.get(id) ?? false) })
 }
@@ -683,6 +721,7 @@ pub fn Model.load_sounds(mut m: Model, json: [u8], add: bool) -> bool {
     }
     let new = [s.clone() for s in b.sounds if !m.own.book.sounds.view_of().any({ x => same_sound(m.own.book, x, b, s) })]
     if m.own.book.sounds.len() + new.len() > MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete some first."; return false }
+    if !m.sounds_fit(json.len()) { return false }
     let ids: Map<u32, u32> = Map.new()
     for s in mut new {
         for d in mut s.devices { for k in mut d.samples {

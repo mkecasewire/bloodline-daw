@@ -2,6 +2,7 @@
 import { Engine } from './engine.js'
 import { createLoad } from './load.js'
 import { PlayedStream } from './played-stream.js'
+import { warmUp } from './warm.js'
 import { alloc, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
@@ -41,7 +42,13 @@ class Player extends AudioWorkletProcessor {
       }
     }
     try {
-      this.engine = new Engine(new WebAssembly.Module(processorOptions.wasm), sampleRate)
+      const module = new WebAssembly.Module(processorOptions.wasm)
+      this.engine = new Engine(module, sampleRate)
+      try {
+        warmUp(module, sampleRate)
+      } catch {
+        // It only saves time later.
+      }
       this.launchPtr = alloc(this.engine.x, 16)
     } catch (error) {
       this.fail(error)

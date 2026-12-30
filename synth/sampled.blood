@@ -21,6 +21,10 @@ priv struct Placement {
     loop_end: f64
     /// The filter would let everything through.
     open: bool
+    damping: f64
+    /// For one recording on both sides.
+    pan_l: f64
+    pan_r: f64
 }
 
 @derive(Copy, Eq)
@@ -57,6 +61,9 @@ priv struct Voice {
     pitch: f64 = 1.0
     speed: f64 = 1.0
     kernel: u64 = 0
+    /// The semitones of tuning in `speed`, and the envelope in the filter's factors.
+    tuned: Option<f64> = .None
+    swept: Option<f64> = .None
     gain: f64 = 0.0
     amp: Contour = Contour {}
     attack: f64 = 1.0
@@ -96,10 +103,14 @@ fn Sampled.set_zones(mut s: Sampled, words: [f64]) -> bool {
     for i in 0..count {
         let .Some(p) = multisample.read_zone(words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]) else { return false }
         let open = if p.zone.filter is .Some(f) { f.cutoff >= 20_000.0 && f.depth >= 0.0 && f.resonance == 0.0 } else { true }
+        let turn = std.f64.PI / 4.0 * (p.zone.pan + 1.0)
         plain.push(p.zone.clone())
         zones.push(Placement {
             zone: p.zone.clone(), start: p.start * s.rate, end: p.end * s.rate
             loop_start: p.loop_start * s.rate, loop_end: p.loop_end * s.rate, open
+            // A peak of 0 dB is a Butterworth filter.
+            damping: if p.zone.filter is .Some(f) { 1.4142135623730951 / std.f64.pow(10.0, f.resonance / 20.0) } else { 1.0 }
+            pan_l: std.f64.cos(turn), pan_r: std.f64.sin(turn)
         })
     }
     s.instrument = multisample.Instrument { zones: move plain }
@@ -240,14 +251,18 @@ fn Sampled.silence(mut s: Sampled) { for v in mut s.voices { if v.used { v.held 
 /// Works out what holds for one tick: the pitch and the filter.
 priv fn Sampled.aim(s: Sampled, mut v: Voice, values: Values) {
     let bend = if v.live { values.wheels.offset } else { values.written.offset }
-    v.speed = v.pitch * std.f64.exp2((values.now(SAMPLED_TUNE) / 100.0 + bend) / 12.0)
-    v.kernel = filter_for(v.speed)
-    if s.zones[v.zone].open { return }
+    let tune = values.now(SAMPLED_TUNE) / 100.0 + bend
+    if v.tuned != .Some(tune) {
+        v.tuned = .Some(tune)
+        v.speed = v.pitch * std.f64.exp2(tune / 12.0)
+        v.kernel = filter_for(v.speed)
+    }
+    if s.zones[v.zone].open || v.swept == .Some(v.sweep.level) { return }
+    v.swept = .Some(v.sweep.level)
     let .Some(f) = s.zones[v.zone].zone.filter else { return }
     let hz = std.f64.clamp(f.cutoff * std.f64.exp2(f.depth * v.sweep.level / 1200.0), 10.0, 0.45 * s.rate)
     let g = std.f64.tan(std.f64.PI * hz / s.rate)
-    // A peak of 0 dB is a Butterworth filter.
-    let k = 1.4142135623730951 / std.f64.pow(10.0, f.resonance / 20.0)
+    let k = s.zones[v.zone].damping
     let a = 1.0 / (1.0 + g * (g + k))
     v.filter.a = [a.to_f32(), (g * a).to_f32(), (g * g * a).to_f32()]
 }
@@ -336,9 +351,8 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
         let seam = if looping { std.f64.min(SEAM_S * s.rate, std.f64.min(cycle / 2.0, r.loop_start)) } else { 0.0 }
         // One recording for both sides goes to them as a mono track does; two are balanced, untouched in the middle.
         let stereo = sample.right.len != 0
-        let turn = std.f64.PI / 4.0 * (r.zone.pan + 1.0)
-        let pan_l = if stereo { std.f64.min(1.0, 1.0 - r.zone.pan) } else { std.f64.cos(turn) }
-        let pan_r = if stereo { std.f64.min(1.0, 1.0 + r.zone.pan) } else { std.f64.sin(turn) }
+        let pan_l = if stereo { std.f64.min(1.0, 1.0 - r.zone.pan) } else { r.pan_l }
+        let pan_r = if stereo { std.f64.min(1.0, 1.0 + r.zone.pan) } else { r.pan_r }
         let hold = r.zone.amp.hold * s.rate
         let sustain = r.zone.amp.sustain
         let filtered = !r.open
@@ -363,14 +377,10 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
             }
             let turnover = if looping { std.num.max(1, std.f64.round(cycle).to_i64()) } else { 0 }
             let around = Around { cycle: turnover, looped: v.looped }
-            let taps = Kernel.weigh(s.kernel, v.kernel, v.speed, v.pos, mut s.weights)
-            let x = tone(sample.left, taps, s.weights, mut s.window, around)
-            let y = if stereo { tone(sample.right, taps, s.weights, mut s.window, around) } else { x }
+            let (x, y) = read_at(s.kernel, v, v.pos, sample, mut s.weights, mut s.window, around)
             if seam > 0.0 && v.pos > loop_end - seam {
                 let part = ((v.pos - (loop_end - seam)) / seam).to_f32()
-                let before = Kernel.weigh(s.kernel, v.kernel, v.speed, v.pos - cycle, mut s.weights)
-                let x2 = tone(sample.left, before, s.weights, mut s.window, around)
-                let y2 = if stereo { tone(sample.right, before, s.weights, mut s.window, around) } else { x2 }
+                let (x2, y2) = read_at(s.kernel, v, v.pos - cycle, sample, mut s.weights, mut s.window, around)
                 x += (x2 - x) * part
                 y += (y2 - y) * part
             }
@@ -391,6 +401,63 @@ fn Sampled.render(mut s: Sampled, at: u64, mut left: [f32], mut right: [f32], a:
 @derive(Copy)
 priv struct Around { cycle: i64, looped: bool }
 
+/// Both sides of a recording at `pos`, the same twice for one side. It weighs and adds in one pass, which takes most of the
+/// time of a voice; only the edges of a recording need `weights` and `window`.
+@inline
+priv fn read_at(k: Kernel, v: Voice, pos: f64, sample: DrumSample, mut weights: [f32], mut window: [f32], around: Around) -> (f32, f32) {
+    let whole = std.f64.floor(pos)
+    let between = pos - whole
+    let count = k.taps[v.kernel]
+    let first = whole.to_i64() + 1 - (count / 2).to_i64()
+    let stereo = sample.right.len != 0
+    if first < 0 || first + count.to_i64() > sample.left.len().to_i64() || (v.speed == 1.0 && between == 0.0) {
+        let taps = Kernel.weigh(k, v.kernel, v.speed, pos, mut weights)
+        let x = tone(sample.left, taps, weights, mut window, around)
+        return (x, if stereo { tone(sample.right, taps, weights, mut window, around) } else { x })
+    }
+    let place = between * k.phases[v.kernel].to_f64()
+    let row = place.to_u64()
+    let a = k.table[k.start[v.kernel] + row * count..][0..count]
+    let b = k.table[k.start[v.kernel] + (row + 1) * count..][0..count]
+    let part = std.simd.f32x4.splat((place - row.to_f64()).to_f32())
+    let l = sample.left[first.to_u64()..][0..count]
+    let even = std.simd.f32x4.splat(0.0)
+    let odd = even
+    let i: u64 = 0
+    if !stereo {
+        while i + 8 <= count {
+            let p = std.simd.f32x4.load_slice(a, i)
+            let q = std.simd.f32x4.load_slice(a, i + 4)
+            even = even + std.simd.f32x4.load_slice(l, i) * (p + (std.simd.f32x4.load_slice(b, i) - p) * part)
+            odd = odd + std.simd.f32x4.load_slice(l, i + 4) * (q + (std.simd.f32x4.load_slice(b, i + 4) - q) * part)
+            i += 8
+        }
+        let x = within(std.simd.f32x4.reduce_add(even + odd))
+        return (x, x)
+    }
+    let r = sample.right[first.to_u64()..][0..count]
+    let even_r = even
+    let odd_r = even
+    while i + 8 <= count {
+        let p = std.simd.f32x4.load_slice(a, i)
+        let q = std.simd.f32x4.load_slice(a, i + 4)
+        let w = p + (std.simd.f32x4.load_slice(b, i) - p) * part
+        let z = q + (std.simd.f32x4.load_slice(b, i + 4) - q) * part
+        even = even + std.simd.f32x4.load_slice(l, i) * w
+        odd = odd + std.simd.f32x4.load_slice(l, i + 4) * z
+        even_r = even_r + std.simd.f32x4.load_slice(r, i) * w
+        odd_r = odd_r + std.simd.f32x4.load_slice(r, i + 4) * z
+        i += 8
+    }
+    (within(std.simd.f32x4.reduce_add(even + odd)), within(std.simd.f32x4.reduce_add(even_r + odd_r)))
+}
+
+/// A damaged recording must not reach the filter.
+@inline
+priv fn within(x: f32) -> f32 {
+    if x.abs() <= MAX_SAMPLE { x } else if x > 0.0 { MAX_SAMPLE } else if x < 0.0 { -MAX_SAMPLE } else { 0.0 }
+}
+
 @inline
 priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Around) -> f32 {
     let x = if taps.first >= 0 && taps.first + taps.count.to_i64() <= sample.len().to_i64() {
@@ -399,14 +466,20 @@ priv fn tone(sample: [f32], taps: Taps, weights: [f32], mut window: [f32], a: Ar
         for k in 0..taps.count {
             let i = taps.first + k.to_i64()
             if a.cycle > 0 {
-                if i >= sample.len().to_i64() { i -= a.cycle * ((i - sample.len().to_i64()) / a.cycle + 1) }
-                else if i < 0 && a.looped { i += a.cycle * ((-1 - i) / a.cycle + 1) }
+                // Once around is nearly always enough, and dividing is slow.
+                if i >= sample.len().to_i64() {
+                    i -= a.cycle
+                    if i >= sample.len().to_i64() { i -= a.cycle * ((i - sample.len().to_i64()) / a.cycle + 1) }
+                } else if i < 0 && a.looped {
+                    i += a.cycle
+                    if i < 0 { i += a.cycle * ((-1 - i) / a.cycle + 1) }
+                }
             }
             window[k] = frame_or_zero(sample, i)
         }
         dot(window[0..taps.count], weights)
     }
-    if x.abs() <= MAX_SAMPLE { x } else if x > 0.0 { MAX_SAMPLE } else if x < 0.0 { -MAX_SAMPLE } else { 0.0 }
+    within(x)
 }
 
 @inline
