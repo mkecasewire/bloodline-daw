@@ -1,0 +1,139 @@
+/// Tests for the lyrics, driven through the panel, the lane, the keys and the files. All words are made up.
+namespace app;
+
+priv const LYRIC_Y: f64 = LANES_Y + 10.0
+
+priv fn Rig.lyrics(mut r: Rig, move msg: LyricsMsg) {
+    let _ = on(mut r.m, .Lyrics { msg: move msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+priv fn Rig.words(mut r: Rig, text: str) {
+    let end = r.m.lyrics.field.value.len()
+    r.lyrics(.Type { change: ui.FieldChange { operation: .Paste, selection: ui.FieldSelection { anchor: end, caret: end }, text: text.clone(), time_ns: r.t, basis: .Some(r.m.lyrics.field.rev) } })
+}
+
+// Every line as `words@beat`.
+priv fn lyric_lines_of(m: Model) -> str {
+    std.text.join(["${x.text}@${if x.beat is .Some(b) { short_number(b, 2) } else { "-" }}" for x in m.song.lyrics()], "|")
+}
+
+test "words are pasted, and T gives each line its time while the song plays" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.key(0, 116.0)
+    assert r.m.notice.contains("no lyrics yet") && r.m.song.save() == before
+    r.lyrics(.Toggle)
+    r.words("Paper boats\r\nCopper sea\r\n\r\nHarbour lights")
+    assert lyric_lines_of(r.m) == "Paper boats@-|Copper sea@-|@-|Harbour lights@-" && r.m.lyrics.lane && r.m.lanes_y() == LANES_Y + LYRICS_H
+    r.m.transport(0.5, true)
+    r.key(0, 116.0)
+    let first = r.m.song.lyrics()[0].beat ?? 0.0
+    assert first >= 1.0 && first < 1.5 && r.m.lyrics.chosen == .Some(1) && r.m.notice == "Next: Copper sea"
+    r.m.transport(2.0, false)
+    // While nothing plays, the start marker counts.
+    r.m.marker = 4.0
+    r.key(0, 116.0)
+    r.m.marker = 6.0
+    r.press_button("Pause")
+    r.m.marker = 8.0
+    r.press_button("Set time (T)")
+    assert lyric_lines_of(r.m).contains("|Copper sea@4|@6|Harbour lights@8") && r.m.notice == "That was the last line."
+    r.key(0, 116.0)
+    assert r.m.notice.contains("Every line has its time")
+    assert r.m.song.undo() && r.m.song.undo() && lyric_lines_of(r.m).ends_with("|Copper sea@4|@-|Harbour lights@-")
+    for _ in 0..3 { assert r.m.song.undo() }
+    assert r.m.song.save() == before
+}
+
+test "lines are typed, changed and deleted in the panel" {
+    let r = Rig.new()
+    r.lyrics(.Toggle)
+    r.words("One")
+    r.lyrics(.Enter)
+    r.words("Two")
+    // Leaving the field keeps what was typed.
+    r.lyrics(.Left)
+    assert lyric_lines_of(r.m) == "One@-|Two@-"
+    r.press_button("One")
+    assert r.m.lyrics.chosen == .Some(0) && r.m.lyrics.field.value == "One"
+    r.words(" <b>more</b>")
+    r.lyrics(.Enter)
+    assert lyric_lines_of(r.m) == "One <b>more</b>@-|Two@-" && r.m.lyrics.chosen == .Some(1)
+    assert r.m.song.undo() && r.m.song.undo()
+    r.redraw()
+    assert lyric_lines_of(r.m) == "One@-" && r.m.lyrics.chosen.is_none() && r.m.lyrics.field.value == ""
+    r.press_button("One")
+    r.press_button("Delete line")
+    assert r.m.song.lyrics().is_empty()
+    r.words("x\n".repeat(session.MAX_LYRICS + 1))
+    assert r.m.song.lyrics().is_empty() && r.m.notice.contains("at most 2000")
+    r.key(0, 27.0)
+    assert !r.m.lyrics.open
+}
+
+test "lines are dragged in the lane, which can be hidden" {
+    let r = Rig.new()
+    r.lyrics(.Lane)
+    assert r.m.song.set_lyrics([session.LyricLine { text: "One", beat: .Some(2.0) }, session.LyricLine { text: "Two", beat: .Some(6.0) }])
+    r.redraw()
+    r.drag(0, (at(3.0), LYRIC_Y), (at(4.0), LYRIC_Y))
+    assert lyric_lines_of(r.m) == "One@3|Two@6" && r.m.song.undo() && lyric_lines_of(r.m) == "One@2|Two@6"
+    // Not past the next one.
+    r.drag(0, (at(3.0), LYRIC_Y), (at(20.0), LYRIC_Y))
+    assert lyric_lines_of(r.m) == "One@6|Two@6" && r.m.song.undo()
+    r.redraw()
+    r.click(0, at(7.0), LYRIC_Y)
+    assert r.m.marker == 6.0 && r.m.lyrics.chosen == .Some(1)
+    r.click(0, at(1.0), LYRIC_Y)
+    assert r.m.marker == 1.0
+    r.press_button("Hide the lyrics lane")
+    assert r.m.lanes_y() == LANES_Y && !r.m.lyrics.lane
+    // A song that is opened shows it if there is something in it.
+    let saved = r.m.song.save()
+    let other = Rig.new()
+    assert !other.m.lyrics.lane
+    other.m.song.load(std.bytes.of_str(saved))?
+    other.m.reset_view()
+    assert other.m.lyrics.lane
+}
+
+test "the large view fits long lines in any script, and stays while recording" {
+    for (text, rows) in [("Paper boats", 1u64), ("Counting all the lights we pass until the harbour sleeps", 2), ("القمر فوق البيت", 1), ("雨の歌を歌う".repeat(6), 2)] {
+        let (size, all) = fit_lyric(text, 1300.0, 400.0, 150.0)
+        assert size >= 60.0 && all.len() >= rows && all.len() <= 3
+        assert std.text.join(all, "").replace(" ", "") == text.replace(" ", "")
+    }
+    let (size, all) = fit_lyric("語".repeat(333), 300.0, 200.0, 150.0)
+    assert size == 18.0 && std.text.join(all, "") == "語".repeat(333) && fit_lyric("", 1300.0, 400.0, 150.0).1.is_empty()
+    let r = Rig.new()
+    assert r.m.song.insert_lyrics(0, ["One", "Two"])
+    r.lyrics(.Large)
+    r.m.rec.open = true
+    r.redraw()
+    assert r.m.lyrics.large && r.controls("Close the large view").len() == 1
+    r.m.rec.open = false
+    r.key(0, 27.0)
+    assert !r.m.lyrics.large
+}
+
+test "files come in and go out, and bad ones change nothing" {
+    let r = Rig.new()
+    assert r.m.import_lyrics("Song.LRC", std.bytes.of_str("[00:01.00]One\n[00:02.00]Two\nThree"))
+    assert lyric_lines_of(r.m) == "One@2|Two@4|Three@-" && r.m.notice == "Imported 3 lines of lyrics, 2 with a time."
+    r.lyrics(.Save { kind: .Srt })
+    assert r.m.notice.contains("without 1 line that has no time") && r.m.effects.view_of().any({ e => e.0 == SAVE_LYRICS && e.1 == 1.0 })
+    assert r.m.lyrics.file == "1\n00:00:01,000 --> 00:00:02,000\nOne\n\n2\n00:00:02,000 --> 00:00:07,000\nTwo\n\n"
+    // Subtitles count from the first picture of the video, both ways.
+    assert r.m.song.set_video("Film.mp4", 1000.0, 2.0)
+    r.lyrics(.Save { kind: .Srt })
+    let file = r.m.lyrics.file.clone()
+    assert file.starts_with("1\n00:00:00,000 --> 00:00:01,000\nOne")
+    assert r.m.import_lyrics("a.srt", std.bytes.of_str(file)) && lyric_lines_of(r.m) == "One@2|Two@4" && r.m.notice.contains("Undo brings")
+    let before = r.m.song.save()
+    assert !r.m.import_lyrics("a.srt", [0xff, 0x00]) && r.m.notice == "a.srt was not imported: it is not text in UTF-8."
+    assert !r.m.import_lyrics("a.srt", []) && r.m.song.save() == before
+    r.lyrics(.DeleteAll)
+    r.lyrics(.Save { kind: .Lrc })
+    assert r.m.notice.contains("no lyrics yet") && r.m.song.undo() && r.m.song.save() == before
+}

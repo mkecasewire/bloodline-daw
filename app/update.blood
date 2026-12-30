@@ -97,6 +97,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Hear { action } => if m.drag.is_none() { hear_action(mut m, action) }
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
+        .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
@@ -129,6 +130,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.rec.open { m.rec.open = false }
             else if m.mixing.open { m.mixing.open = false }
             else if m.ideas.open { close_ideas(mut m) }
+            else if m.lyrics.large { m.lyrics.large = false }
+            else if m.lyrics.open { m.keep_words(); m.lyrics.open = false }
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
@@ -232,6 +235,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_harmony()
     m.check_groove()
     m.check_chords()
+    m.check_lyrics()
     m.check_mix()
     m.follow_song_key()
     check_slices(mut m)
