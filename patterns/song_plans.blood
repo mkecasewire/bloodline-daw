@@ -1,0 +1,168 @@
+/// Plans of whole songs, for making one from a loop: which kind of track plays in which part, and for how long.
+namespace patterns
+
+/// What a track does in a song.
+@derive(Copy, Eq, Show)
+pub enum Role { Drums, Bass, Chords, Lead, Voice, Other }
+
+/// All roles, in the order of `SongPart.plays`.
+pub const ROLES: [Role; 6] = [.Drums, .Bass, .Chords, .Lead, .Voice, .Other]
+
+/// One part of a plan. `share` is its length beside the others.
+@derive(Eq)
+pub struct SongPart {
+    pub name: str
+    pub share: u32
+    /// One digit for each role: 0 none of its tracks play, 1 half of them, 2 all.
+    pub plays: str
+    /// It leads up to the next part.
+    pub build: bool
+    /// It begins with a hit.
+    pub hit: bool
+}
+
+/// A plan. `seconds` is how long the song should last.
+pub struct SongPlan {
+    pub name: str
+    pub seconds: f64
+    /// Rather shorter than `seconds` than longer.
+    pub most: bool
+    /// Parts last a multiple of this many bars, where the song is long enough.
+    pub unit: u32
+    pub parts: Vec<SongPart>
+}
+
+/// Number of plans, indexed from zero.
+pub const SONG_PLAN_COUNT: u32 = 6
+
+priv fn part(name: str, share: u32, plays: str) -> SongPart { SongPart { name: name.clone(), share, plays: plays.clone(), build: false, hit: false } }
+priv fn build(name: str, share: u32, plays: str) -> SongPart { SongPart { build: true, ..part(name, share, plays) } }
+priv fn hit(name: str, share: u32, plays: str) -> SongPart { SongPart { hit: true, ..part(name, share, plays) } }
+
+/// A plan by its number. The digits stand for drums, bass, chords, lead, voice and other.
+pub fn song_plan(index: u32) -> Option<SongPlan> {
+    match index {
+        0 => .Some(SongPlan { name: "Club, 5 minutes", seconds: 300.0, most: false, unit: 8, parts: [
+            part("Intro", 2, "100001"), part("Verse", 3, "220001"), build("Build", 1, "102101"), hit("Drop", 4, "222202")
+            part("Break", 2, "002121"), build("Build", 1, "102221"), hit("Drop", 4, "222222"), part("End", 2, "210001"),
+        ] })
+        1 => .Some(SongPlan { name: "Pop, 3 minutes", seconds: 180.0, most: false, unit: 4, parts: [
+            part("Intro", 1, "002001"), part("Verse", 4, "121020"), build("Build", 1, "102120"), hit("Chorus", 4, "222222")
+            part("Verse", 3, "221021"), build("Build", 1, "102120"), hit("Chorus", 4, "222222"), part("Break", 2, "002120")
+            hit("Chorus", 4, "222222"), part("End", 1, "002101"),
+        ] })
+        2 => .Some(SongPlan { name: "Hip-hop, 2:30", seconds: 150.0, most: false, unit: 4, parts: [
+            build("Intro", 1, "002101"), hit("Verse", 4, "221020"), part("Chorus", 2, "222222"), part("Verse", 4, "221021")
+            hit("Chorus", 2, "222222"), part("End", 1, "012001"),
+        ] })
+        3 => .Some(SongPlan { name: "Dance, 3:30", seconds: 210.0, most: false, unit: 4, parts: [
+            part("Intro", 2, "101001"), part("Verse", 4, "221021"), build("Build", 2, "102121"), hit("Drop", 4, "222202")
+            part("Break", 3, "001121"), build("Build", 2, "102221"), hit("Drop", 4, "222222"), part("End", 1, "211001"),
+        ] })
+        4 => .Some(SongPlan { name: "Calm, 4 minutes", seconds: 240.0, most: false, unit: 4, parts: [
+            build("Intro", 2, "001001"), part("Verse", 4, "012001"), part("Chorus", 4, "122101"), part("Break", 2, "002120")
+            part("Chorus", 4, "222222"), part("End", 2, "001001"),
+        ] })
+        5 => .Some(SongPlan { name: "Short video, 30 s", seconds: 30.0, most: true, unit: 2, parts: [
+            part("Intro", 2, "101101"), build("Build", 1, "102121"), hit("Drop", 4, "222222"), part("End", 1, "012101"),
+        ] })
+        _ => .None
+    }
+}
+
+/// How many bars each part of a plan lasts, when a bar lasts so many seconds. Each has one at least, and together they come as
+/// near to the length of the plan as whole parts can.
+pub fn SongPlan.lengths(p: SongPlan, bar_seconds: f64) -> Vec<u32> {
+    if !(bar_seconds > 0.0 && bar_seconds < 1000.0) { return [] }
+    let count = p.parts.len()
+    let unit = p.unit
+    let whole = p.seconds / bar_seconds
+    // Long bars leave too few steps for all parts, so the steps become shorter.
+    while unit > 1 && std.f64.floor(whole / unit.to_f64()) < count.to_f64() { unit /= 2 }
+    let steps = std.num.max(count, (if p.most { std.f64.floor(whole / unit.to_f64() + 0.0001) } else { std.f64.round(whole / unit.to_f64()) }).to_u64())
+    let shares: u64 = 0
+    for x in p.parts { shares += x.share.to_u64() }
+    let out: Vec<u64> = [1u64 for _ in p.parts]
+    // One step at a time to the part that lacks most.
+    for _ in count..steps {
+        let next: u64 = 0
+        let most = -std.f64.INFINITY
+        for i in 0..count {
+            let lack = (p.parts[i].share.to_u64() * steps).to_f64() / shares.to_f64() - out[i].to_f64()
+            if lack > most + 0.000001 { most = lack; next = i }
+        }
+        out[next] += 1
+    }
+    [n.to_u32() * unit for n in out]
+}
+
+/// Whether a track plays in a part: number `place` of the `count` tracks with its role.
+pub fn SongPart.has(p: SongPart, role: Role, place: u64, count: u64) -> bool {
+    let at = ROLES.find_index({ r => r == role }) ?? return false
+    let level = (p.plays.byte(at) - '0').to_u64()
+    place * 2 < count * level
+}
+
+/// Where the loop goes on at the beginning of each part, in bars. A part that holds the whole loop starts it anew; shorter ones
+/// after each other play the loop on, so that all of it is heard.
+pub fn loop_places(lengths: [u32], long: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let next: u32 = 0
+    let short = false
+    for n in lengths {
+        let from = if n < long && short { next } else { 0 }
+        out.push(from)
+        next = (from + n) % long
+        short = n < long
+    }
+    out
+}
+
+/// What a track most likely does, from its name and what it plays. `kit` is set for a drum machine, and `pitches` has the start
+/// and the key of each note, in order; audio has none.
+pub fn likely_role(name: str, kit: bool, pitches: [(f64, i32)]) -> Role {
+    if kit { return .Drums }
+    if named_role(name) is .Some(role) { return role }
+    if pitches.is_empty() { return .Other }
+    // Notes that start together with two others or more are chords.
+    let (together, sum): (u64, f64) = (0, 0.0)
+    let i: u64 = 0
+    while i < pitches.len() {
+        let end = i + 1
+        while end < pitches.len() && pitches[end].0 - pitches[i].0 < 0.06 { end += 1 }
+        if end - i >= 3 { together += end - i }
+        for x in pitches[i..end] { sum += x.1.to_f64() }
+        i = end
+    }
+    if together * 2 >= pitches.len() { return .Chords }
+    if sum / pitches.len().to_f64() < 50.0 { .Bass } else { .Lead }
+}
+
+// The first list with a word of the name wins, so a "lead vocal" is a voice and a "bass drum" belongs to the drums.
+priv const NAMES: [(Role, str); 5] = [
+    (.Voice, "vocal voice vox sing singer singing rap choir verse adlib")
+    (.Drums, "drum kick snare hat hihat hats clap tom cymbal ride crash shaker perc percussion beat break breakbeat conga bongo rim kit tambourine")
+    (.Bass, "bass sub reese bassline")
+    (.Lead, "lead melody arp arpeggio pluck hook solo bell flute sax trumpet riff theme")
+    (.Chords, "chord pad key keys piano organ rhodes guitar string strings stab synth brass harmony epiano")
+]
+
+/// The role that a name tells. A word may be longer or have a number behind it, as in "Kick2" or "Drums".
+pub fn named_role(name: str) -> Option<Role> {
+    let words: Vec<str> = [""]
+    for b in std.bytes.of_str(std.text.lower(name)) {
+        if b >= 'a' && b <= 'z' { words[words.len() - 1].push_byte(b) } else if !words[words.len() - 1].is_empty() { words.push("") }
+    }
+    for (role, known) in NAMES {
+        for k in known.split(" ") {
+            for w in words { if w == k || w == "${k}s" || (k.len() >= 4 && w.starts_with(k)) { return .Some(role) } }
+        }
+    }
+    .None
+}
+
+/// Two beats or one of a drum fill that get louder, as start and velocity. It plays one drum.
+pub fn fill_hits(beats: f64) -> Vec<(f64, f64)> {
+    let steps = (std.f64.clamp(beats, 0.0, 16.0) * 4.0).to_u64()
+    [(0.25 * i.to_f64(), 0.55 + 0.45 * (i + 1).to_f64() / steps.to_f64()) for i in 0..steps if i % 4 != 1]
+}

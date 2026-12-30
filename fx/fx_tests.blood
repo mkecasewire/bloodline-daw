@@ -117,6 +117,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.VOCODER => [(0, 24.0), (3, 2.5), (5, 1.0), (9, 80.0)]
         catalog.FILTER => [(catalog.FLT_CUTOFF, 800.0), (catalog.FLT_RESONANCE, 35.0), (catalog.FLT_DRIVE, 25.0), (catalog.FLT_LFO_AMOUNT, 1.5), (catalog.FLT_LFO_RATE, 2.0), (catalog.FLT_STEREO, 60.0), (catalog.FLT_MIX, 80.0)]
         catalog.TREMOLO => [(catalog.TRM_DEPTH.to_u64(), 80.0), (catalog.TRM_RATE.to_u64(), 5.0), (catalog.TRM_OFFSET.to_u64(), 90.0), (catalog.TRM_HARMONIC.to_u64(), 40.0)]
+        catalog.ROTARY => [(ROTARY_SPEED, 1.0), (ROTARY_MIX, 80.0), (ROTARY_DRIVE, 40.0), (ROTARY_MIC_ANGLE, 140.0), (ROTARY_MIC_DIST, 50.0)]
         catalog.LIVE_CLEAN => [(catalog.CLEAN_AMOUNT.to_u64(), 30.0), (catalog.CLEAN_CARE.to_u64(), 20.0), (catalog.CLEAN_HUM.to_u64(), 1.0), (catalog.CLEAN_MIX.to_u64(), 90.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
@@ -159,6 +160,7 @@ test "the kinds and their parameters keep their numbers" {
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
+        "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "41 Noise remover: Follow, Amount dB, Care %, Floor dB, Hum, Overtones, Quick, Mix %, 25 Hz dB, 40 Hz dB, 63 Hz dB, 100 Hz dB, 160 Hz dB, 250 Hz dB, 400 Hz dB, 630 Hz dB, 1 kHz dB, 1.6 kHz dB, 2.5 kHz dB, 4 kHz dB, 6.3 kHz dB, 10 kHz dB, 16 kHz dB",
     ]
     assert KINDS.len() == want.len()

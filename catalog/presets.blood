@@ -204,6 +204,7 @@ pub fn preset_count(kind: u32) -> u32 {
         VOCODER => VOCODER_SOUNDS.len().to_u32()
         FILTER => FILTER_SOUNDS.len().to_u32()
         TREMOLO => TREMOLO_SOUNDS.len().to_u32()
+        ROTARY => ROTARY_SOUNDS.len().to_u32()
         LIVE_CLEAN => CLEAN_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
         FM => FM_PRESETS.len().to_u32() + FM_NEW
@@ -240,6 +241,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind == LIVE_CLEAN { return .Some(clean_sound(i)) }
     if kind == TREMOLO {
         let p = TREMOLO_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == ROTARY {
+        let p = ROTARY_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {
