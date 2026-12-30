@@ -23,6 +23,7 @@ priv fn conversation_song(mut m: Model) {
     choose_track(mut m, host)
 }
 
+/// A level to aim for on a complete mix of speech.
 @derive(Copy, Eq)
 pub enum SpokenGoal { Off, Podcast, Mono, Book }
 
@@ -31,7 +32,7 @@ priv fn spoken_name(goal: SpokenGoal) -> str {
 }
 
 // The aim is for one complete mix, never for stems or separate parts.
-priv fn Model.spoken_goal(m: Model) -> SpokenGoal {
+fn Model.spoken_goal(m: Model) -> SpokenGoal {
     if m.export_ui.stems || m.export_ui.dawproject || m.export_is_film() || !(m.export_effective_range() is .Song) { .Off }
     else { m.export_ui.goal }
 }
