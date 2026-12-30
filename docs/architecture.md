@@ -2263,13 +2263,17 @@ plugins do not keep wheels among their settings.
 
 A finished track plays from its sound, so its plugins get nothing while the song plays. While one of them shows its window, the
 track goes through them again just ahead of the playhead (`watch`), only for the meters in that window: what comes out is
-dropped. Other tracks may be processed meanwhile, and work on the track itself goes first. At the same pace the page moves the
+dropped. Other tracks may be processed meanwhile. If something changes on the track, what comes out is kept instead, and the track
+is processed whole only once the song stops or the window is closed (`hold` and `catchUp`). At the same pace the page moves the
 knobs in open windows to where the lanes have them at the playhead (`showLanes`).
 
 What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and the song plays, the app keeps the course at
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
 place of the lane, and nothing is kept in the settings of the plugin. The release writes the lane before it returns, so the new lane
 follows without a gap. A plugin that never says when a hand comes and goes has let go after half a second without a move.
+
+A plugin that has not opened after half a minute may be asking the user something. The others go on without it, and its track is processed
+again once it is open. When another song takes the place of this one, `leave` closes all plugins, also those that are still opening.
 
 A plugin with a second input can listen to a track. `Session.plugin_key_input` gives the plan of that track, before or after its
 effects, with the results of the plugins in it, and with its and our track delay. An engine of its own plays it (`stage.side`), started earlier
