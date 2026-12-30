@@ -229,7 +229,7 @@ test "a held vowel goes on while the song plays, fades after a stop and stays he
 }
 
 /// The plan of the voice with Make room in place of the vocoder, a release of 20 ms and this mix.
-priv fn space_plan(role: f64, voice_late: bool, mix: f64) -> Vec<f64> {
+priv fn make_room_plan(role: f64, voice_late: bool, mix: f64) -> Vec<f64> {
     let words = plan([1.0, 2.0], [clip(1.0, 2.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
     words[23] = 0.0
     let devices: Vec<(f64, f64, u32)> = []
@@ -246,12 +246,12 @@ priv fn space_plan(role: f64, voice_late: bool, mix: f64) -> Vec<f64> {
 
 test "make room turns a synth down for a muted voice, in time and only while it sounds, at every block size" {
     for role in [2.0f64, 3.0] { for voice_late in [false, true] {
-        let words = space_plan(role, voice_late, 100.0)
+        let words = make_room_plan(role, voice_late, 100.0)
         let e = voice_engine(words)
         let (l, r) = render(mut e, 8000, 128)
         let late = if voice_late { limiter_delay() } else { 0 }
         assert e.latency() == late && l == r
-        let dry = render(mut voice_engine(space_plan(role, voice_late, 0.0)), 8000, 128).0
+        let dry = render(mut voice_engine(make_room_plan(role, voice_late, 0.0)), 8000, 128).0
         assert l[..1000 + late] == dry[..1000 + late] && l[1200 + late..1300 + late] != dry[1200 + late..1300 + late]
         assert loudest(dry[1200..4000]) > 0.2 && l[7500..] == dry[7500..]
         for block in [7u64, 4096] { assert render(mut voice_engine(words), 8000, block).0 == l }
@@ -260,5 +260,5 @@ test "make room turns a synth down for a muted voice, in time and only while it 
         assert std.perf.heap_allocs() == before
     } }
     // Without a track to follow the sound passes as it is.
-    assert render(mut voice_engine(space_plan(0.0, false, 100.0)), 4000, 128).0 == render(mut voice_engine(space_plan(2.0, false, 0.0)), 4000, 128).0
+    assert render(mut voice_engine(make_room_plan(0.0, false, 100.0)), 4000, 128).0 == render(mut voice_engine(make_room_plan(2.0, false, 0.0)), 4000, 128).0
 }

@@ -1,7 +1,7 @@
 namespace fx
 
 /// Runs both sides through a device in blocks of `block`, with the same key on both sides.
-priv fn follow(mut d: Device, mut left: [f32], mut right: [f32], key: [f32], block: u64) {
+priv fn make_room_follow(mut d: Device, mut left: [f32], mut right: [f32], key: [f32], block: u64) {
     let at: u64 = 0
     while at < left.len() {
         let to = std.num.min(at + block, left.len())
@@ -11,56 +11,56 @@ priv fn follow(mut d: Device, mut left: [f32], mut right: [f32], key: [f32], blo
 }
 
 /// What it makes of the same input on both sides, on the left.
-priv fn followed(mut d: Device, input: [f32], key: [f32]) -> Vec<f32> {
+priv fn make_room_followed(mut d: Device, input: [f32], key: [f32]) -> Vec<f32> {
     let left = input.to_vec()
     let right = input.to_vec()
-    follow(mut d, mut left, mut right, key, 480)
+    make_room_follow(mut d, mut left, mut right, key, 480)
     left
 }
 
 /// By how many dB a tone of `hz` comes out lower once a steady key was heard for a third of a second.
-priv fn hole_at(rate: f64, key: [f32], hz: f64, more: [(u64, f64)]) -> f64 {
+priv fn make_room_hole_at(rate: f64, key: [f32], hz: f64, more: [(u64, f64)]) -> f64 {
     let d = device(MAKE_ROOM, rate.to_f32(), more)
     // The start of the key is a click, which opens all bands for a moment.
     assert d.set(catalog.MAKE_RELEASE.to_u32(), 20.0)
     let from = (rate / 3.0).to_u64()
     let input = sine(key.len(), hz, 0.25, rate)
-    let out = followed(mut d, input, key)
+    let out = make_room_followed(mut d, input, key)
     -db(spectrum_at(out[from..], hz, rate) / spectrum_at(input[from..], hz, rate))
 }
 
-test "a tone from the other track opens a hole of the set depth there and nowhere else" {
+test "make room: a tone from the other track opens a hole of the set depth there and nowhere else" {
     for rate in [44_100.0f64, 48_000.0, 96_000.0] {
-        for tone in [room_hz(3), 440.0, 1000.0, 2500.0, 7000.0] {
+        for tone in [make_room_hz(3), 440.0, 1000.0, 2500.0, 7000.0] {
             let key = sine((rate * 0.5).to_u64(), tone, 0.3, rate)
             for depth in [6.0f64, 12.0] {
                 let more: Vec<(u64, f64)> = [(catalog.MAKE_AMOUNT, depth), (catalog.MAKE_FROM, 20.0), (catalog.MAKE_TO, 20_000.0)]
-                let there = hole_at(rate, key, tone, more)
+                let there = make_room_hole_at(rate, key, tone, more)
                 // In the middle of a band to a tenth of a dB, and between two of them nearly.
-                assert there > (if tone == room_hz(3) { depth - 0.1 } else { 0.85 * depth }) && there < depth + 0.5
+                assert there > (if tone == make_room_hz(3) { depth - 0.1 } else { 0.85 * depth }) && there < depth + 0.5
                 // An octave and a half away it is nearly gone, and two and a half away it cannot be heard.
                 for (ratio, most) in [(0.35f64, 0.8f64), (2.83, 0.8), (0.177, 0.2), (5.66, 0.2)] {
                     let hz = tone * ratio
-                    if hz < 0.4 * rate && hz > 30.0 { assert hole_at(rate, key, hz, more).abs() < most }
+                    if hz < 0.4 * rate && hz > 30.0 { assert make_room_hole_at(rate, key, hz, more).abs() < most }
                 }
             }
         }
     }
 }
 
-test "a voice all over the range is made room for by the set depth and hardly more" {
+test "make room: a voice all over the range is made room for by the set depth and hardly more" {
     let rate = 48_000.0
     let key = noise(24_000, 0.9, 5)
     for depth in [6.0f64, 12.0, 18.0] {
         for i in 0..12u64 {
             let hz = 300.0 * std.f64.pow(2.0, 0.4 * i.to_f64())
-            let hole = hole_at(rate, key, hz, [(catalog.MAKE_AMOUNT, depth), (catalog.MAKE_THRESHOLD, -60.0)])
+            let hole = make_room_hole_at(rate, key, hz, [(catalog.MAKE_AMOUNT, depth), (catalog.MAKE_THRESHOLD, -60.0)])
             assert hole > 0.8 * depth && hole < depth + 0.6
         }
     }
 }
 
-test "without the other track, or while it is silent or quiet, the sound passes bit for bit" {
+test "make room: without the other track, or while it is silent or quiet, the sound passes bit for bit" {
     let input = noise(20_000, 0.9, 3)
     input[100] = std.f32.MAX
     input[101] = -std.f32.MAX
@@ -69,70 +69,70 @@ test "without the other track, or while it is silent or quiet, the sound passes 
     assert l == input && r == input && alone.reduction() == 0.0 && alone.latency() == 0
     for level in [0.0f64, 0.0005] {
         let d = device(MAKE_ROOM, RATE, [])
-        assert followed(mut d, input, sine(20_000, 500.0, level, 48_000.0)) == input && d.reduction() == 0.0
+        assert make_room_followed(mut d, input, sine(20_000, 500.0, level, 48_000.0)) == input && d.reduction() == 0.0
     }
     // So it does again some time after the voice has ended.
     let d = device(MAKE_ROOM, RATE, [(catalog.MAKE_RELEASE, 20.0)])
     let key = sine(20_000, 500.0, 0.5, 48_000.0)
     for i in 4000..20_000u64 { key[i] = 0.0 }
-    let out = followed(mut d, input, key)
+    let out = make_room_followed(mut d, input, key)
     assert out[3000..4000] != input[3000..4000] && out[19_000..] == input[19_000..]
 }
 
-test "what is left and what is taken away are together the whole sound" {
+test "make room: what is left and what is taken away are together the whole sound" {
     let input = noise(12_000, 0.8, 7)
     let key = noise(12_000, 0.5, 8)
     let more: Vec<(u64, f64)> = [(catalog.MAKE_AMOUNT, 18.0), (catalog.MAKE_THRESHOLD, -70.0), (catalog.MAKE_FROM, 20.0), (catalog.MAKE_MIX, 70.0)]
     let kept = device(MAKE_ROOM, RATE, more)
     let gone = device(MAKE_ROOM, RATE, more)
     assert gone.set(catalog.MAKE_LISTEN.to_u32(), 1.0)
-    let (a, b) = (followed(mut kept, input, key), followed(mut gone, input, key))
+    let (a, b) = (make_room_followed(mut kept, input, key), make_room_followed(mut gone, input, key))
     for i in 0..12_000u64 { assert (a[i] + b[i] - input[i]).abs() < 1.0e-6 }
     assert peak(b) > 0.2
     // Nothing is taken away while the other track is silent.
     gone.reset()
-    assert peak(followed(mut gone, input, silence(12_000))) == 0.0
+    assert peak(make_room_followed(mut gone, input, silence(12_000))) == 0.0
 }
 
-test "a mix of 0 returns the input, also when it gets there while playing" {
+test "make room: a mix of 0 returns the input, also when it gets there while playing" {
     let input = noise(12_000, 0.8, 7)
     let key = noise(12_000, 0.5, 8)
     let d = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
     assert d.set(catalog.MAKE_MIX.to_u32(), 0.0)
-    assert followed(mut d, input, key) == input && d.reduction() == 0.0
+    assert make_room_followed(mut d, input, key) == input && d.reduction() == 0.0
     let e = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
-    let _ = followed(mut e, input, key)
+    let _ = make_room_followed(mut e, input, key)
     assert e.set(catalog.MAKE_MIX.to_u32(), 0.0)
-    let out = followed(mut e, input, key)
+    let out = make_room_followed(mut e, input, key)
     assert out[..500] != input[..500] && out[1000..] == input[1000..]
 }
 
-test "with Mid only the sides stay as they are" {
+test "make room: with Mid only the sides stay as they are" {
     let d = device(MAKE_ROOM, RATE, [(catalog.MAKE_AMOUNT, 12.0), (catalog.MAKE_MIDDLE, 1.0)])
     let key = sine(24_000, 1000.0, 0.5, 48_000.0)
     let middle = sine(24_000, 1000.0, 0.2, 48_000.0)
     let side = sine(24_000, 1010.0, 0.2, 48_000.0)
     let left = [middle[i] + side[i] for i in 0..24_000u64]
     let right = [middle[i] - side[i] for i in 0..24_000u64]
-    follow(mut d, mut left, mut right, key, 128)
+    make_room_follow(mut d, mut left, mut right, key, 128)
     for i in 0..24_000u64 { assert (0.5 * (left[i] - right[i]) - side[i]).abs() < 1.0e-6 }
     let heard = [0.5 * (left[i] + right[i]) for i in 0..24_000u64]
     assert peak(heard[19_200..]) < 0.06
 }
 
-test "From and To keep what lies outside of them, whichever way round they are" {
+test "make room: From and To keep what lies outside of them, whichever way round they are" {
     let rate = 48_000.0
     for (from, to) in [(800.0f64, 3000.0f64), (3000.0, 800.0)] {
         let more: Vec<(u64, f64)> = [(catalog.MAKE_AMOUNT, 12.0), (catalog.MAKE_FROM, from), (catalog.MAKE_TO, to)]
         for (tone, cut) in [(300.0f64, false), (1500.0, true), (6000.0, false)] {
-            let hole = hole_at(rate, sine(24_000, tone, 0.3, rate), tone, more)
+            let hole = make_room_hole_at(rate, sine(24_000, tone, 0.3, rate), tone, more)
             assert if cut { hole > 10.5 } else { hole.abs() < 0.3 }
         }
     }
 }
 
 /// Seconds until the hole for a tone that begins after a tenth of a second is `share` of 12 dB deep, or gone again to that after it ends.
-priv fn seconds_to(more: [(u64, f64)], share: f64, back: bool) -> f64 {
+priv fn make_room_seconds_to(more: [(u64, f64)], share: f64, back: bool) -> f64 {
     let rate = 48_000.0
     let d = device(MAKE_ROOM, RATE, [(catalog.MAKE_AMOUNT, 12.0)])
     for (index, value) in more { assert d.set(index.to_u32(), value) }
@@ -150,54 +150,54 @@ priv fn seconds_to(more: [(u64, f64)], share: f64, back: bool) -> f64 {
     9.0
 }
 
-test "Attack and Release are the times to cover 63% of the way" {
+test "make room: Attack and Release are the times to cover 63% of the way" {
     // The filters and the measurement add a few milliseconds.
     for ms in [20.0f64, 100.0] {
-        let down = seconds_to([(catalog.MAKE_ATTACK, ms)], 0.632, false)
+        let down = make_room_seconds_to([(catalog.MAKE_ATTACK, ms)], 0.632, false)
         assert down > 0.001 * ms - 0.002 && down < 0.001 * ms + 0.008
     }
     for ms in [50.0f64, 300.0] {
-        let up = seconds_to([(catalog.MAKE_RELEASE, ms)], 0.368, true)
+        let up = make_room_seconds_to([(catalog.MAKE_RELEASE, ms)], 0.368, true)
         assert up > 0.001 * ms - 0.002 && up < 0.001 * ms + 0.025
     }
 }
 
 /// Noise beside a key that comes and goes, with all settings changed on the way.
-priv fn keyed_journey(rate: f32, block: u64) -> (Vec<f32>, Vec<f32>) {
+priv fn make_room_journey(rate: f32, block: u64) -> (Vec<f32>, Vec<f32>) {
     let d = device(MAKE_ROOM, rate, lively(MAKE_ROOM))
     let left = noise(9000, 0.7, 11)
     let right = noise(9000, 0.4, 12)
     let key = noise(9000, 0.6, 13)
     for i in 5000..9000u64 { key[i] = 0.0 }
-    follow(mut d, mut left[0..2000], mut right[0..2000], key[0..2000], block)
+    make_room_follow(mut d, mut left[0..2000], mut right[0..2000], key[0..2000], block)
     let list = params(MAKE_ROOM)
     for i in 0..list.len() { assert d.set(i.to_u32(), if list[i].whole { 1.0 } else { 0.7 * list[i].min + 0.3 * list[i].max }) }
-    follow(mut d, mut left[2000..2500], mut right[2000..2500], key[2000..2500], block)
+    make_room_follow(mut d, mut left[2000..2500], mut right[2000..2500], key[2000..2500], block)
     for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
-    follow(mut d, mut left[2500..9000], mut right[2500..9000], key[2500..9000], block)
+    make_room_follow(mut d, mut left[2500..9000], mut right[2500..9000], key[2500..9000], block)
     (left, right)
 }
 
-test "with a key the result does not depend on the block size, and reset makes the device like new" {
+test "make room: with a key the result does not depend on the block size, and reset makes the device like new" {
     for rate in [44_100.0f32, 48_000.0, 96_000.0] {
-        let (left, right) = keyed_journey(rate, 4096)
+        let (left, right) = make_room_journey(rate, 4096)
         for block in [1u64, 37, 128] {
-            let (l, r) = keyed_journey(rate, block)
+            let (l, r) = make_room_journey(rate, block)
             assert l == left && r == right
         }
     }
     let input = noise(6000, 0.7, 9)
     let key = noise(6000, 0.7, 10)
     let used = device(MAKE_ROOM, RATE, [])
-    let _ = followed(mut used, input, key)
+    let _ = make_room_followed(mut used, input, key)
     for (index, value) in lively(MAKE_ROOM) { assert used.set(index.to_u32(), value) }
-    let _ = followed(mut used, input[..77], key[..77])
+    let _ = make_room_followed(mut used, input[..77], key[..77])
     used.reset()
     let fresh = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
-    assert used.reduction() == 0.0 && followed(mut used, input, key) == followed(mut fresh, input, key)
+    assert used.reduction() == 0.0 && make_room_followed(mut used, input, key) == make_room_followed(mut fresh, input, key)
 }
 
-test "no setting clicks when it jumps across its range while a voice sounds" {
+test "make room: no setting clicks when it jumps across its range while a voice sounds" {
     let tone = sine(24_000, 110.0, 0.5, 48_000.0)
     let key = sine(24_000, 130.0, 0.5, 48_000.0)
     let list = params(MAKE_ROOM)
@@ -208,15 +208,15 @@ test "no setting clicks when it jumps across its range while a voice sounds" {
             assert d.set(i.to_u32(), if up { p.min } else { p.max })
             let left = tone.clone()
             let right = tone.clone()
-            follow(mut d, mut left[..12_000], mut right[..12_000], key[..12_000], 128)
+            make_room_follow(mut d, mut left[..12_000], mut right[..12_000], key[..12_000], 128)
             assert d.set(i.to_u32(), if up { p.max } else { p.min })
-            follow(mut d, mut left[12_000..], mut right[12_000..], key[12_000..], 128)
+            make_room_follow(mut d, mut left[12_000..], mut right[12_000..], key[12_000..], 128)
             assert std.num.max(sharpest(left[11_000..]), sharpest(right[11_000..])) / 0.5 < 0.006
         }
     }
 }
 
-test "ten seconds of full noise with every setting at its ends stay finite, and the tail ends in exact zeros" {
+test "make room: ten seconds of full noise with every setting at its ends stay finite, and the tail ends in exact zeros" {
     let list = params(MAKE_ROOM)
     // Two seconds a time, at the lowest, the highest and mixed settings.
     for (round, rate) in [(0u64, 44_100.0f32), (1, 48_000.0), (2, 96_000.0), (3, 48_000.0), (4, 8000.0)] {
@@ -228,15 +228,15 @@ test "ten seconds of full noise with every setting at its ends stay finite, and 
         }
         let left = noise(frames, 1.0, round)
         let right = noise(frames, 1.0, round + 20)
-        follow(mut d, mut left, mut right, noise(frames, 1.0, round + 40), 4096)
+        make_room_follow(mut d, mut left, mut right, noise(frames, 1.0, round + 40), 4096)
         assert peak(left) <= 4.0 && peak(right) <= 4.0
         for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
-        let _ = followed(mut d, silence(frames), silence(frames))
-        assert peak(followed(mut d, silence(4096), silence(4096))) == 0.0
+        let _ = make_room_followed(mut d, silence(frames), silence(frames))
+        assert peak(make_room_followed(mut d, silence(4096), silence(4096))) == 0.0
     }
 }
 
-test "a key that is not finite counts as silence, and the largest one does no harm" {
+test "make room: a key that is not finite counts as silence, and the largest one does no harm" {
     let input = noise(6000, 0.5, 31)
     let bad = noise(6000, 0.5, 32)
     let holes = bad.clone()
@@ -246,17 +246,17 @@ test "a key that is not finite counts as silence, and the largest one does no ha
     }
     let a = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
     let b = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
-    assert followed(mut a, input, bad) == followed(mut b, input, holes)
-    assert std.f32.is_finite(peak(followed(mut a, Vec.filled(6000, std.f32.MAX), Vec.filled(6000, std.f32.MAX))))
+    assert make_room_followed(mut a, input, bad) == make_room_followed(mut b, input, holes)
+    assert std.f32.is_finite(peak(make_room_followed(mut a, Vec.filled(6000, std.f32.MAX), Vec.filled(6000, std.f32.MAX))))
 }
 
 @budget(max_heap_allocs: 0)
-priv fn follow_without_heap(mut d: Device, mut left: [f32], mut right: [f32], key: [f32]) { follow(mut d, mut left, mut right, key, 128) }
+priv fn make_room_without_heap(mut d: Device, mut left: [f32], mut right: [f32], key: [f32]) { make_room_follow(mut d, mut left, mut right, key, 128) }
 
-test "following a key allocates nothing" {
+test "make room: following a key allocates nothing" {
     let d = device(MAKE_ROOM, RATE, lively(MAKE_ROOM))
     let left = noise(4096, 0.9, 1)
     let right = noise(4096, 0.9, 2)
-    follow_without_heap(mut d, mut left, mut right, noise(4096, 0.9, 3))
+    make_room_without_heap(mut d, mut left, mut right, noise(4096, 0.9, 3))
     assert d.reduction() > 1.0
 }

@@ -27,7 +27,7 @@ priv const MAKE_COVER_FADE: f64 = 2.0
 /// Bands whose centre is above this share of the sample rate are left out.
 priv const MAKE_TOP: f64 = 0.45
 
-priv struct RoomBand {
+priv struct MakeRoomBand {
     /// The bell for the two sides.
     a: f64
     b: f64
@@ -64,7 +64,7 @@ priv struct RoomBand {
 
 priv struct MakeRoom {
     rate: f64
-    bands: Vec<RoomBand>
+    bands: Vec<MakeRoomBand>
     /// How much of bell `i` reaches the centre of band `j`, at `i * bands + j`.
     reach: Vec<f64>
     /// By how many dB band `i` covers band `j` less than itself, at the same place.
@@ -84,28 +84,28 @@ priv struct MakeRoom {
 }
 
 /// The damping that keeps a width in octaves near the top, where the bilinear transform narrows filters.
-priv fn kept_width(q: f64, omega: f64) -> f64 {
+priv fn make_room_width(q: f64, omega: f64) -> f64 {
     let half = std.f64.ln(0.5 / q + std.f64.sqrt(0.25 / (q * q) + 1.0))
     2.0 * std.f64.sinh(half * omega / std.f64.sin(omega))
 }
 
-priv fn room_hz(i: u64) -> f64 { MAKE_LOWEST * std.f64.pow(MAKE_HIGHEST / MAKE_LOWEST, i.to_f64() / (MAKE_BANDS - 1).to_f64()) }
+priv fn make_room_hz(i: u64) -> f64 { MAKE_LOWEST * std.f64.pow(MAKE_HIGHEST / MAKE_LOWEST, i.to_f64() / (MAKE_BANDS - 1).to_f64()) }
 
 priv fn new_make_room(rate: f64) -> MakeRoom {
     // About 0.7 ms.
     let look: u64 = if rate <= 50_000.0 { 32 } else if rate <= 100_000.0 { 64 } else { 128 }
-    let bands: Vec<RoomBand> = []
+    let bands: Vec<MakeRoomBand> = []
     for i in 0..MAKE_BANDS {
-        let hz = room_hz(i)
+        let hz = make_room_hz(i)
         if hz > MAKE_TOP * rate { break }
         let omega = TAU_F64 * hz / rate
         let g = std.f64.tan(0.5 * omega)
-        let width = kept_width(MAKE_BELL_Q, omega)
+        let width = make_room_width(MAKE_BELL_Q, omega)
         let a = 1.0 / (1.0 + g * (g + width))
-        let key_width = kept_width(MAKE_KEY_Q, omega)
+        let key_width = make_room_width(MAKE_KEY_Q, omega)
         let key_a = 1.0 / (1.0 + g * (g + key_width))
         let none = std.simd.f32x4.splat(0.0)
-        bands.push(RoomBand {
+        bands.push(MakeRoomBand {
             a, b: g * a, g, width, one: std.simd.f64x2.splat(0.0), two: std.simd.f64x2.splat(0.0)
             key_a: key_a.to_f32(), key_b: (g * key_a).to_f32(), key_g: g.to_f32(), key_width: key_width.to_f32()
             key_one: none, key_two: none, key_out: none, sum: none
@@ -176,12 +176,12 @@ priv fn make_room_reduction(u: MakeRoom) -> f32 {
 }
 
 @inline
-priv fn settle_pair(x: simd<f64, 2>) -> simd<f64, 2> {
+priv fn make_room_settle_two(x: simd<f64, 2>) -> simd<f64, 2> {
     std.simd.f64x2.select(std.simd.f64x2.abs(x) < std.simd.f64x2.splat(1.0e-30), std.simd.f64x2.splat(0.0), x)
 }
 
 @inline
-priv fn settle_four(x: simd<f32, 4>) -> simd<f32, 4> {
+priv fn make_room_settle_four(x: simd<f32, 4>) -> simd<f32, 4> {
     std.simd.f32x4.select(std.simd.f32x4.abs(x) < std.simd.f32x4.splat(1.0e-15), std.simd.f32x4.splat(0.0), x)
 }
 
@@ -224,19 +224,19 @@ priv fn MakeRoom.listen_to_key(mut u: MakeRoom) {
     if any { u.set_bells() }
     for x in mut u.bands {
         x.share = x.goal
-        x.goal = if x.wish > 0.0 { 1.0 - bell_gain(x.bell) } else { 0.0 }
+        x.goal = if x.wish > 0.0 { 1.0 - make_room_gain(x.bell) } else { 0.0 }
         x.slope = (x.goal - x.share) / u.look.to_f64()
-        x.one = settle_pair(x.one)
-        x.two = settle_pair(x.two)
-        x.key_one = settle_four(x.key_one)
-        x.key_two = settle_four(x.key_two)
-        x.key_out = settle_four(x.key_out)
+        x.one = make_room_settle_two(x.one)
+        x.two = make_room_settle_two(x.two)
+        x.key_one = make_room_settle_four(x.key_one)
+        x.key_two = make_room_settle_four(x.key_two)
+        x.key_out = make_room_settle_four(x.key_out)
     }
 }
 
 /// 0.16609640474 = log2(10) / 20
 @inline
-priv fn bell_gain(db: f64) -> f64 { audio.fast_exp2((db * -0.16609640474).to_f32()).to_f64() }
+priv fn make_room_gain(db: f64) -> f64 { audio.fast_exp2((db * -0.16609640474).to_f32()).to_f64() }
 
 /// Finds bells that together turn down each centre as far as wished. Three rounds come within half a dB.
 priv fn MakeRoom.set_bells(mut u: MakeRoom) {
@@ -247,7 +247,7 @@ priv fn MakeRoom.set_bells(mut u: MakeRoom) {
         let left: [f64; 24] = [1.0; 24]
         for i in 0..n {
             if u.bands[i].wish == 0.0 { continue }
-            let m = bell_gain(u.bands[i].bell)
+            let m = make_room_gain(u.bands[i].bell)
             let taken = 1.0 - m * m
             for j in 0..n { left[j] *= 1.0 - taken * u.reach[i * n + j] }
         }
