@@ -97,7 +97,7 @@ chain, and one instrument on an ordinary track. Device ids are unique across tra
 - `begin_take(track, beat)` starts a take and `end_take(sample, offset)` places the recording as one undo step.
   In between, `session` refuses undo, redo, tempo and loop changes, loading, replacing the project and deleting the
   track. The plan then leaves out the loop and that track's clips.
-- Saved files have version 5, and versions 1 to 4 still open. The number must rise with every new stored field, because
+- Saved files have version 6, and versions 1 to 5 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -227,6 +227,13 @@ app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
+app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track, plugin, name, stamp, end, sound }, track by track in chain order
+app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
+app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
+app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
+app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
+app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
 app_storage(h, used: f64, room: f64, kept: u32) -> bool          bytes, negative if unknown; kept 0 may be cleared, 1 kept, 2 refused, 3 unknown
 app_input(h, state: u32)                         the recording input: 0 closed, 1 open, 2 refused
 app_inputs(h, names: [u8], device: u32)          names of the inputs, one per line, and the place of the one in use
@@ -251,7 +258,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins. `10` is kept for the
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Recording effects: `8` close the input (0) or open it with channel 1, channel 2 or both in stereo (3), `9` record from arg
@@ -355,6 +362,28 @@ is longer, it clears space like `trim_end`. Other clips can still play the origi
 A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
 Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
 
+## Plugins on tracks
+
+A VST3 effect is a device of kind `session.PLUGIN` in the chain of an ordinary track. The engine never sees it: the page
+processes the track ahead of playback with the [companion app](design/companion.md) and gives the engine the result as a sample.
+
+1. `web/plugin-tracks.js` compares `app_plugin_list` and `app_plugin_input` with what it has after every change. An engine
+   of its own plays what goes into each plugin: the track alone, or the result of the plugin before it as sample
+   `FIRST_RENDER` (2^30).
+2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
+   `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
+   and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
+3. After a change it starts again 10 ms after the playhead, writes over the same sample, and does the part before the
+   playhead last. Half a second after the last turn of a knob the plugin's settings go into the project.
+
+A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
+twice, at 23 MB a minute each at 48 kHz.
+
+`web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
+the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
+changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
+cleared when the browser runs out of space.
+
 ## Settings
 
 Settings belong to the person and this browser, not to the project: they are not saved with it and are not undo steps.
@@ -363,6 +392,14 @@ Settings belong to the person and this browser, not to the project: they are not
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
 [companion app](design/companion.md) and its key. It connects only when the Plugins page is opened, because a browser may
 ask the user for permission then.
+
+### Tuner
+
+The project menu asks `web/tuner-panel.js` to open a browser dialog. Only the open dialog requests
+the microphone. Its source feeds the analyser in `web/tuner.js` on the existing audio context, with no
+connection to the speakers, recorder, sample store or offline mix. Closing the dialog stops its tracks,
+including any granted after closure. The instrument and A4 reference use the same browser settings
+store as the output device. Pitch readings never enter the project.
 
 ## Host glue
 
