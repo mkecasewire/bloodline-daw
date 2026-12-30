@@ -292,7 +292,7 @@ priv fn busy_effects(block: u64) -> Vec<f32> {
             1 => { assert e.seek(0.02) }
             2 => { e.stop() }
             3 => { assert e.set_plan(first) == PLAN_OK }
-            4 => { assert e.count_in(0.0, 1) == 4000 }
+            4 => { assert e.count_in(0.0, 1.0) == 4000 }
             5 => {
                 // Sleep for real, wake up inside a step.
                 let (rest, _) = render(mut e, 90_000, block)

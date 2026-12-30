@@ -477,8 +477,10 @@ void Plugin::process (Bytes& message) {
 			context.projectTimeMusic = beat;
 			context.barPositionMusic = bar + std::floor ((beat - bar) / beats) * beats;
 			context.tempo = tempo;
-			context.timeSigNumerator = static_cast<int32> (beats);
+			// A bar can end in half or a quarter of a beat, as in 7/8 and 5/16.
 			context.timeSigDenominator = 4;
+			for (; beats != std::floor (beats) && context.timeSigDenominator < 16; beats *= 2) context.timeSigDenominator *= 2;
+			context.timeSigNumerator = static_cast<int32> (beats);
 			if (data.numInputs) {
 				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
 				data.inputs[0].silenceFlags = 0;
