@@ -27,17 +27,17 @@ test "a changed part of a curve goes back into the whole of it" {
     // Beats 2 to 4 of the list, from beat 12 of the song on.
     let seen = window(all, 2.0, 4.0, 10.0)
     assert curve_text(seen) == "12=0.25 14=0.5"
-    assert curve_text(joined(all, seen, 2.0, 4.0, 10.0)) == "0=0 2=0.25 4=0.5 8=1"
-    assert curve_text(joined(all, [turn(13.0, 1.0)], 2.0, 4.0, 10.0)) == "0=0 2=0.25 2=1 3=1 4=1 4=0.5 8=1"
+    assert curve_text(put_back(all, seen, 2.0, 4.0, 10.0)) == "0=0 2=0.25 4=0.5 8=1"
+    assert curve_text(put_back(all, [turn(13.0, 1.0)], 2.0, 4.0, 10.0)) == "0=0 2=0.25 2=1 3=1 4=1 4=0.5 8=1"
     // Taking everything out leaves the wheel at rest there, and only there.
-    assert curve_text(joined(all, [], 2.0, 4.0, 10.0)) == "0=0 2=0.25 2=0 4=0 4=0.5 8=1"
+    assert curve_text(put_back(all, [], 2.0, 4.0, 10.0)) == "0=0 2=0.25 2=0 4=0 4=0.5 8=1"
     // What the clip shows after that is what was put in.
-    let whole = joined(all, [turn(12.0, 0.0), turn(12.0, -1.0), turn(14.0, -1.0)], 2.0, 4.0, 10.0)
+    let whole = put_back(all, [turn(12.0, 0.0), turn(12.0, -1.0), turn(14.0, -1.0)], 2.0, 4.0, 10.0)
     assert curve_text(window(whole, 2.0, 4.0, 10.0)) == "12=-1 14=-1"
     // A clip without a cut keeps the points as they are, and one beyond its end counts up to there.
-    assert joined([], [], 0.0, 4.0, 10.0).is_empty() && window([], 0.0, 4.0, 10.0).is_empty()
-    assert curve_text(joined([], [turn(11.0, 1.0), turn(11.0, 0.0)], 0.0, 4.0, 10.0)) == "1=1 1=0"
-    assert curve_text(joined([], [turn(12.0, 0.0), turn(16.0, 1.0)], 0.0, 4.0, 10.0)) == "2=0 4=0.5"
+    assert put_back([], [], 0.0, 4.0, 10.0).is_empty() && window([], 0.0, 4.0, 10.0).is_empty()
+    assert curve_text(put_back([], [turn(11.0, 1.0), turn(11.0, 0.0)], 0.0, 4.0, 10.0)) == "1=1 1=0"
+    assert curve_text(put_back([], [turn(12.0, 0.0), turn(16.0, 1.0)], 0.0, 4.0, 10.0)) == "2=0 4=0.5"
 }
 
 test "a bend is drawn into a clip without one, dragged, typed, deleted and taken back" {

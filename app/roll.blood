@@ -44,7 +44,7 @@ pub enum RollPart { Grid, Velocity }
 pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Lane }
+pub enum RollMenu { None, Grid, Scale, Parts, Lane }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -53,6 +53,9 @@ pub enum NoteField { Pitch, Start, Length, Velocity }
 /// What the note editor's controls and keys ask for.
 pub enum RollMsg {
     Touch { part: RollPart, t: Touch }
+    /// Presses a key of the piano, or lets go.
+    Key { pitch: Option<i32> }
+    ToggleHear
     Hover { grab: RollGrab }
     Tool { drawing: bool }
     Open { menu: RollMenu }
@@ -106,7 +109,7 @@ priv struct Quantising { percent: f64, changed: u64, dropped: u64, list: Vec<not
 
 /// A clip shown in the editor: the one being edited, or another whose notes are pale behind it. `from` and `to` are its
 /// ends and `origin` is where beat 0 of its list lies, in beats of the song.
-pub struct RollClip { pub id: u32, pub name: str, pub colour: u32, pub from: f64, pub to: f64, pub origin: f64, pub list: Vec<notes.Note> }
+pub struct RollClip { pub id: u32, pub name: str, pub colour: u32, pub from: f64, pub to: f64, pub origin: f64, pub list: Vec<notes.Note>, pub track: u32 }
 
 priv struct Typing { field: NoteField, text: ui.TextField, focused: bool }
 
@@ -136,10 +139,17 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
     pub drums: Vec<str> = []
+    /// Whether pressed, drawn and dragged notes are heard.
+    pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.
     pub clips: Vec<RollClip> = []
     /// The clip being edited, by its id in `clips`.
     pub clip: u32 = 0
+    /// The notes of other tracks, only drawn.
+    pub behind: Vec<RollClip> = []
+    /// The other tracks with notes at this time.
+    pub parts: Vec<Part> = []
+    pub parts_on: bool = false
     /// The notes copied or cut last, from the start of the first one on.
     pub copied: Vec<notes.Note> = []
     // The first clip listed beside the grid.
@@ -157,6 +167,9 @@ pub struct Roll {
     // Pixels between the top of the highest pitch and that of the grid.
     priv top: f64 = 0.0
     priv drag: Option<RollDrag> = .None
+    // The pitch and velocity of the note that the drag holds, and the pitch of a pressed piano key.
+    priv held: Option<(i32, f64)> = .None
+    priv key: Option<i32> = .None
     // The last press drew a note, so a double click does not open it.
     priv drew: bool = false
     priv hover: RollGrab = .None
@@ -169,6 +182,8 @@ pub struct Roll {
     pub curve: AutoLane
     // Changes with everything painted in the grid.
     priv revision: u64 = 0
+    // Changes with the clips and parts shown.
+    priv laid: u64 = 0
 }
 
 /// An editor inside the element `home`.
@@ -260,6 +275,12 @@ pub fn Roll.shows(r: Roll, xs: [notes.Note], start: f64, offset: f64, dur: f64) 
 /// The new list after a finished gesture, once.
 pub fn Roll.take(mut r: Roll) -> Option<Vec<notes.Note>> { std.mem.replace(mut r.made, .None) }
 
+/// The pitch and velocity that should sound now, while something is held.
+pub fn Roll.sounding(r: Roll) -> Option<(i32, f64)> {
+    if r.key is .Some(p) { return .Some((p, NEW_VELOCITY)) }
+    if r.hear && r.drag.is_some() { r.held } else { .None }
+}
+
 /// Whether Escape has something to close or take back here.
 pub fn Roll.busy(r: Roll) -> bool {
     r.drag.is_some() || r.typing.is_some() || r.quantising.is_some() || !(r.menu is .None)
@@ -329,6 +350,36 @@ pub fn Roll.resize(mut r: Roll, w: f64, h: f64) {
 pub fn Roll.settle(mut r: Roll) {
     if r.zoom > 0.0 { r.clamp() }
     r.revision += 1
+    r.laid += 1
+}
+
+/// Shows the clips of the edited track in a row, from the first start to the last end, if one of them is out of view.
+pub fn Roll.show_row(mut r: Roll) {
+    let row = r.row()
+    if r.zoom <= 0.0 || row.len() < 2 || !(row.any({ c => c.from >= r.beat_at(r.grid_w()) - 0.000001 || c.to <= r.left + 0.000001 })) { return }
+    let (from, to) = (std.f64.INFINITY, 0.0f64)
+    for c in row {
+        from = std.f64.min(from, c.from)
+        to = std.f64.max(to, c.to)
+    }
+    r.zoom = r.grid_w() / (to - from)
+    r.left = from
+    r.clamp()
+}
+
+/// The shown clips on the track of the edited one.
+pub fn Roll.row(r: Roll) -> Vec<RollClip> {
+    let .Some(i) = r.clips.find_index({ c => c.id == r.clip }) else { return [] }
+    [c.clone() for c in r.clips if c.track == r.clips[i].track]
+}
+
+/// The clip of the same track that lies under a place in the grid, if it is another one than the edited clip.
+pub fn Roll.beside(r: Roll, part: RollPart, x: f64) -> Option<u64> {
+    if !(part is .Grid) || r.clips.len() < 2 { return .None }
+    let beat = r.beat_at(x)
+    let .Some(k) = r.clips.find_index({ c => c.id == r.clip }) else { return .None }
+    if beat >= r.from && beat < r.to { return .None }
+    r.clips.find_index({ c => c.id != r.clip && c.track == r.clips[k].track && beat >= c.from && beat < c.to })
 }
 
 /// The browser's wheel at a point of the editor; `mods` as in `app_wheel`. True if it used it.
@@ -387,6 +438,11 @@ pub fn Roll.scroll_drag(mut r: Roll, s: f64) -> bool {
     true
 }
 
+// What a press here would take hold of, also in the clip beside.
+priv fn roll_under(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
+    if r.beside(part, x) is .Some(i) { r.hit_note(r.clips[i].list, r.clips[i].origin, x, y) } else { roll_hit(r, part, x, y) }
+}
+
 priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
     if part is .Velocity {
         if r.drawing { return .Ramp }
@@ -402,12 +458,16 @@ priv fn roll_hit(r: Roll, part: RollPart, x: f64, y: f64) -> RollGrab {
         }
         return if best is .Some(ix) { .Velocity { ix } } else { .Ramp }
     }
+    r.hit_note(r.list, r.origin, x, y)
+}
+
+priv fn Roll.hit_note(r: Roll, list: [notes.Note], origin: f64, x: f64, y: f64) -> RollGrab {
     let pitch = r.pitch_at(y)
-    for i in 0..r.list.len() {
-        let n = r.list[i]
+    for i in 0..list.len() {
+        let n = list[i]
         if n.pitch != pitch { continue }
-        let from = r.x_of(n.start + r.origin)
-        let to = std.f64.max(from + 3.0, r.x_of(n.start + n.length + r.origin))
+        let from = r.x_of(n.start + origin)
+        let to = std.f64.max(from + 3.0, r.x_of(n.start + n.length + origin))
         if x < from || x >= to { continue }
         return if to - x <= std.f64.min(EDGE_PX, (to - from) / 3.0) { .End { ix: i } } else { .Note { ix: i } }
     }
@@ -587,6 +647,7 @@ priv fn press_roll(mut r: Roll, part: RollPart, t: Touch) {
         grab, from: t, at: t, beat, pitch: r.pitch_at(t.y), list: r.list.clone(), picked: r.picked.clone()
         was_picked, drawing, moved: drawing || (r.drawing && grab is .Ramp), clash: false
     })
+    r.held = if part is .Grid && held is .Some(ix) { .Some((r.list[ix].pitch, r.list[ix].velocity)) } else { .None }
     if held is .Some(ix) {
         if !was_picked {
             if !t.shift { r.pick_none() }
@@ -635,9 +696,10 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let start = std.f64.max(r.from, line_before(d.beat, r.unit(d.from.alt)))
             let end = std.f64.max(line_before(start, r.some_unit()) + r.some_unit(), line_after(r.beat_at(t.x), unit))
             let xs = [(n, false) for n in d.list]
+            let pitch = if r.lock { r.locked(d.pitch) } else { d.pitch }
+            r.held = .Some((pitch, NEW_VELOCITY))
             xs.push((notes.Note {
-                start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, end) - start)
-                pitch: if r.lock { r.locked(d.pitch) } else { d.pitch }, velocity: NEW_VELOCITY
+                start: start - r.origin, length: std.f64.max(notes.MIN_LENGTH, std.f64.min(r.to, end) - start), pitch, velocity: NEW_VELOCITY
             }, true))
             r.preview(move xs)
         }
@@ -649,6 +711,9 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             let sideways = std.f64.abs(t.x - d.from.x) >= CLICK_PX
             let shift = if sideways { r.within(mine, session.snap(at + by, unit) - at) } else { 0.0 }
             let moved = shifted(r.moved(mine, r.climb(n.pitch, r.pitch_at(t.y))), shift)
+            // `moved` has the notes of the drag in their order.
+            let own = [i for i in 0..ix if owns(d, i, ix)].len()
+            r.held = .Some((moved[own].pitch, n.velocity))
             let copy = d.from.cmd
             let xs = [(d.list[i], false) for i in 0..d.list.len() if copy || !owns(d, i, ix)]
             for m in moved { xs.push((m, true)) }
@@ -869,6 +934,8 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             .Up => release_roll(mut r)
             .Cancel => cancel_roll(mut r)
         }
+        .Key { pitch } => r.key = pitch
+        .ToggleHear => r.hear = !r.hear
         // Everything else waits for a drag to end.
         other => if r.drag.is_none() {
             r.notice = ""

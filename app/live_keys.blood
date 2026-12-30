@@ -198,7 +198,7 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     if to <= from { return }
     let y = m.row_y(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
     let tall = m.height(id) - 1.0
-    block(mut v, from, y, to - from, tall, ui.Color.mix_srgb(rgb(RED), rgb(WHITE), 0.8))
+    block(mut v, from, y, to - from, tall, rgb(TAKE))
     block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
     let x = m.kept_notes(whole)
     // The round before stays in view until the first key of this one, up to the playhead.
@@ -216,7 +216,7 @@ priv fn draw_played(mut v: ui.View<Msg>, m: Model) {
     for n in x.notes {
         let a = std.f64.max(from, std.f64.floor(m.x_of(x.start + n.start)))
         let b = std.f64.min(to, std.f64.max(a + 1.0, std.f64.floor(m.x_of(x.start + n.start + n.length)) - 1.0))
-        block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor(each) - 1.0), rgb(RED))
+        block(mut v, a, std.f64.floor(top + (high - n.pitch).to_f64() * each), b - a, std.f64.max(1.0, std.f64.floor(each) - 1.0), rgb(SIGNAL))
     }
     write(mut v, "Recording", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
 }

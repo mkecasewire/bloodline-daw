@@ -26,6 +26,14 @@ fn Wheels.size(w: Wheels) -> u64 { w.bend.len() + w.modulation.len() }
 /// Whether neither wheel moves.
 pub fn Wheels.is_empty(w: Wheels) -> bool { w.size() == 0 }
 
+// The same curves some beats later in the list.
+fn Wheels.later(w: Wheels, by: f64) -> Wheels {
+    Wheels {
+        bend: [Point { beat: std.f64.min(MAX_BEATS, x.beat + by), ..x } for x in w.bend]
+        modulation: [Point { beat: std.f64.min(MAX_BEATS, x.beat + by), ..x } for x in w.modulation]
+    }
+}
+
 /// The curve of a wheel that sends its position only when it moves. Positions are in order of time, and the last of those
 /// before beat 0 holds there. Empty if the wheel never leaves its rest.
 pub fn wheel_curve(moves: [Point]) -> Vec<Point> {

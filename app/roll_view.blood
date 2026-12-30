@@ -1,11 +1,6 @@
 /// Draws the note editor.
 namespace app;
 
-priv const PAPER: u32 = 0xE9EAEB
-priv const PAPER_DARK: u32 = 0xC6C7C8
-priv const PAPER_SCALE: u32 = 0xE3E7EF
-priv const LINE_STEP: u32 = 0xD0D2D5
-priv const LINE_BEAT: u32 = 0xAFB1B4
 priv const MENU_ITEM_H: f64 = 20.0
 
 priv fn ask(move msg: RollMsg) -> Msg { Msg.Roll { msg } }
@@ -130,8 +125,10 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
         button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 124.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
         button(mut v, "quantise", "Quantise", .Plain, 72.0, 23.0, false, ask(.Quantise))
+        value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 50.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))
         button(mut v, "out", "Zoom \u{2212}", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: false }))
         button(mut v, "in", "Zoom +", .Plain, 62.0, 23.0, false, ask(.Zoom { closer: true }))
+        draw_parts_tools(mut v, r, r.parts_on)
     }
 }
 
@@ -169,7 +166,8 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
         for p in low..high + 1 {
             let y = r.y_of(p)
-            if r.drums.is_empty() && is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(DARK)) }
+            let pressed = r.key == .Some(p)
+            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { EBONY })) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
@@ -181,8 +179,19 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
             }
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
-            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, TEXT, font)
+            write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, if r.key == .Some(p) { WHITE } else { TEXT }, font)
         }
+        let clear = invisible(mut v)
+        v.button_box("press", "Piano keys", .Fill, .Fill, clear, ask(.Key { pitch: .None }))
+        v.on_input(|move e| {
+            let pitch = r.pitch_at(std.f64.clamp(e.y.to_f64(), 0.0, r.grid_h() - 1.0))
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(ask(.Key { pitch: .Some(pitch) }))
+                .Move => if r.key.is_some() && r.key != .Some(pitch) { .Send(ask(.Key { pitch: .Some(pitch) })) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(ask(.Key { pitch: .None }))
+                _ => .Pass
+            }
+        })
     }
 }
 
@@ -212,6 +221,11 @@ priv fn roll_keys(mut v: ui.View<Msg>, r: Roll) {
 priv fn draw_roll_grid(mut v: ui.View<Msg>, r: Roll) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("grid", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+        // Apart, because a drag of notes leaves it as it is.
+        if v.begin_memo("paper", r.paper_key()) is .Some(memo) {
+            v.stack("paper", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_paper(mut v, r) }
+            v.end_memo(move memo)
+        }
         if v.begin_memo("notes", r.revision) is .Some(memo) {
             v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_roll(mut v, r) }
             v.end_memo(move memo)
@@ -249,7 +263,7 @@ priv fn spoken(r: Roll) -> str {
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
     let (from, to) = r.span()
     paint_dashes(mut v, r.x_of(r.marker), r.grid_w(), 0.0, h)
-    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(RED)) }
+    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(SIGNAL)) }
 }
 
 // The lines of the grid's steps, beats and bars, none closer than 8 pixels.
@@ -259,19 +273,28 @@ priv fn paint_lines(mut v: ui.View<Msg>, r: Roll, h: f64) {
         if step * r.zoom < 8.0 { continue }
         lines(r, step) { beat => block(mut v, std.f64.floor(r.x_of(beat)), 0.0, 1.0, h, rgb(ink)) }
     }
-    paint_outside(mut v, r, h)
+    // What lies outside the clips of the track is not heard. Those beside the edited one are a little darker than it.
+    let heard = [(c.from, c.to, c.id != r.clip) for c in r.row()]
+    if heard.is_empty() { heard.push((r.from, r.to, false)) }
+    heard.sort_by { a, b => a.0.cmp(b.0) }
+    let at: f64 = 0.0
+    for (from, to, beside) in heard {
+        let (x0, x1) = (std.f64.clamp(r.x_of(from), at, r.grid_w()), std.f64.clamp(r.x_of(to), at, r.grid_w()))
+        block(mut v, at, 0.0, x0 - at, h, rgb(LANE).with_alpha(0.6))
+        if beside { block(mut v, x0, 0.0, x1 - x0, h, rgb(LANE).with_alpha(0.25)) }
+        at = x1
+    }
+    block(mut v, at, 0.0, r.grid_w() - at, h, rgb(LANE).with_alpha(0.6))
 }
 
-// What lies outside the clip is not heard.
-priv fn paint_outside(mut v: ui.View<Msg>, r: Roll, h: f64) {
-    let shade = rgb(LANE).with_alpha(0.6)
-    let end = r.x_of(r.to)
-    if end < r.grid_w() { block(mut v, std.f64.max(0.0, end), 0.0, r.grid_w() - std.f64.max(0.0, end), h, shade) }
-    let start = std.f64.min(r.grid_w(), r.x_of(r.from))
-    if start > 0.0 { block(mut v, 0.0, 0.0, start, h, shade) }
+// Changes with everything that lies under the notes.
+priv fn Roll.paper_key(r: Roll) -> u64 {
+    let key = r.laid
+    for x in [r.left, r.top, r.zoom, r.w, r.h, r.lane_h(), r.from, r.to] { key = std.u64.wrapping_mul(key ^ x.to_bits(), 0x9E3779B97F4A7C15) ^ (key >> 29) }
+    std.u64.wrapping_mul(key ^ (r.step * 64 + r.scale * 1024 + r.tonic.to_u64() * 2 + if r.lock { 1 } else { 0 }), 0x9E3779B97F4A7C15)
 }
 
-priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
+priv fn paint_paper(mut v: ui.View<Msg>, r: Roll) {
     let (w, h) = (r.grid_w(), r.grid_h())
     let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
     let tones = r.in_scale()
@@ -281,10 +304,16 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
         block(mut v, 0.0, r.y_of(p) + PITCH_H - 1.0, w, 1.0, rgb(LINE_STEP))
     }
     paint_lines(mut v, r, h)
-    for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c) } }
+    paint_other_parts(mut v, r)
+}
+
+priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
+    let (w, h) = (r.grid_w(), r.grid_h())
+    let (low, high) = (r.pitch_at(h), r.pitch_at(0.0))
+    for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c, 0.4, 1.0) } }
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
-    let pale = ui.Color.mix_srgb(hue, rgb(PAPER), 0.7)
+    let pale = TrackInks.of(hue).pale
     // Selected notes come last, over their neighbours.
     for front in [false, true] {
         for i in 0..r.list.len() {
@@ -309,7 +338,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
 }
 
 // The notes of a clip that is not being edited, as far as they are heard.
-priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip) {
+priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip, strength: f64, border: f64) {
     let hue = track_colour(c.colour)
     let edge = ClipInks.of(hue, false).edge
     let (w, h) = (r.grid_w(), r.grid_h())
@@ -322,7 +351,7 @@ priv fn paint_behind(mut v: ui.View<Msg>, r: Roll, c: RollClip) {
         if x1 <= 0.0 || x0 >= w || y <= -PITCH_H || y >= h { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: ui.Rect.new(x0.to_f32(), y.to_f32(), (x1 - x0).to_f32(), (PITCH_H - 1.0).to_f32())
-            fill: hue.with_alpha(0.4), border_w: 1.0, border_color: edge.with_alpha(0.6)
+            fill: hue.with_alpha(strength.to_f32()), border_w: border.to_f32(), border_color: edge.with_alpha(0.6)
         })
     }
 }
@@ -349,7 +378,7 @@ priv fn draw_velocity(mut v: ui.View<Msg>, r: Roll) {
 priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
     paint_lines(mut v, r, VELOCITY_H)
     block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
-    let ink = ui.Color.mix_srgb(track_colour(r.colour), rgb(0), 0.3)
+    let ink = TrackInks.of(track_colour(r.colour)).column
     let n = r.grid_w().to_u64() + 1
     for front in [false, true] {
         // Of the columns on one pixel only the tallest shows.
@@ -372,6 +401,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                 for i in 0..ROLL_LANES.len() { roll_choice(mut v, i, ROLL_LANES[i].0, 124.0, r.lane == ROLL_LANES[i].2, ask(.Lane { lane: ROLL_LANES[i].2 })) }
             }
         }
+        .Parts => draw_parts_menu(mut v, r)
         .Grid => roll_menu(mut v, 134.0, ROLL_TOOLS_H - 4.0, 124.0, ROLL_STEPS.len()) { mut v =>
             v.col("steps", ui.Box { w: px(124.0) }) { mut v =>
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
@@ -417,7 +447,7 @@ priv fn roll_pointer(r: Roll, e: ui.InputEvent, part: RollPart) -> ui.Reply<Msg>
         .Down { button: .Left, clicks } => .Send(ask(.Touch { part, t: Touch { phase: .Down, clicks, ..t } }))
         .Move => {
             if r.drag.is_some() { return .Send(ask(.Touch { part, t })) }
-            let grab = roll_hit(r, part, t.x, t.y)
+            let grab = roll_under(r, part, t.x, t.y)
             if grab == r.hover { .Pass } else { .Send(ask(.Hover { grab })) }
         }
         .Up { .. } => .Send(ask(.Touch { part, t: Touch { phase: .Up, ..t } }))

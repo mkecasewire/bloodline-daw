@@ -1,7 +1,8 @@
-/// Changes the length and pitch of audio, and estimates its tempo.
+/// Changes the length and pitch of audio, estimates its tempo and finds its hits. Builds `stretch.wasm`.
 Package {
     name: "stretch"
     // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
     caps: [.Fs]
     deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["stretch_*"] }
 }

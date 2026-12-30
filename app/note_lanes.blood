@@ -86,7 +86,7 @@ pub fn on_curve(mut r: Roll, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> (ui.
     // One tool for the notes and what is under them.
     r.drawing = r.curve.drawing
     let made = r.curve.take() ?? return (out, .None)
-    let xs = joined(r.turns(), made, r.from - r.origin, r.to - r.origin, r.origin)
+    let xs = put_back(r.turns(), made, r.from - r.origin, r.to - r.origin, r.origin)
     let w = r.wheels.clone()
     if r.lane is .Bend { w.bend = xs } else { w.modulation = xs }
     (out, .Some(w))
@@ -104,7 +104,7 @@ priv fn window(xs: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.
 
 // The reverse of `window`: `made` takes the place of the curve between two beats, and what the clip does not show stays as it
 // was, for when its edges are pulled out again.
-priv fn joined(xs: [session.Point], made: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.Point> {
+priv fn put_back(xs: [session.Point], made: [session.Point], from: f64, to: f64, by: f64) -> Vec<session.Point> {
     let (before, after) = (xs.len > 0 && xs[0].beat < from - SAME, xs.len > 0 && xs[xs.len - 1].beat > to + SAME)
     let mine = [session.Point { beat: p.beat - by, ..p } for p in made]
     // Without points a wheel is at rest.
@@ -186,6 +186,15 @@ priv fn paint_ramp(mut v: ui.View<Msg>, r: Roll) {
     v.canvas_static("ramp", ui.Size { w: r.grid_w().to_f32(), h: VELOCITY_H.to_f32() }, |mut c| {
         c.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON) })
     })
+}
+
+// What lies outside the clip has no part in its curve.
+priv fn paint_outside(mut v: ui.View<Msg>, r: Roll, h: f64) {
+    let shade = rgb(LANE).with_alpha(0.6)
+    let end = r.x_of(r.to)
+    if end < r.grid_w() { block(mut v, std.f64.max(0.0, end), 0.0, r.grid_w() - std.f64.max(0.0, end), h, shade) }
+    let start = std.f64.min(r.grid_w(), r.x_of(r.from))
+    if start > 0.0 { block(mut v, 0.0, 0.0, start, h, shade) }
 }
 
 // The panel
