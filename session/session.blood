@@ -7,7 +7,7 @@ pub const PALETTE_SIZE: u32 = 12
 pub const MAX_BEATS: f64 = 100000.0
 /// Largest track, clip or master gain (linear).
 pub const MAX_GAIN: f64 = 4.0
-/// Shortest clip, in seconds.
+/// Shortest clip, in seconds, or in beats for a note clip.
 pub const MIN_CLIP_S: f64 = 0.001
 /// Shortest loop, in beats.
 pub const MIN_LOOP: f64 = 0.25
@@ -72,11 +72,13 @@ pub struct Track {
     pub effects: Vec<Device> = []
 }
 
-/// A piece of a sample on a track. `start` is in beats; `offset`, `dur` and the fades are in seconds.
+/// A piece of a sample, or a window on a list of notes, on a track. `start` is in beats; `offset`, `dur` and the fades
+/// count in the source, in seconds for audio and in beats for notes. `beat_at` and `inside` convert them.
 @derive(Eq, std.Json)
 pub struct Clip {
     pub id: u32
     pub track: u32
+    /// The sample or the list of notes; they share one id sequence.
     pub sample: u32
     pub name: str
     pub start: f64
@@ -85,6 +87,8 @@ pub struct Clip {
     pub gain: f64
     pub fade_in: f64
     pub fade_out: f64
+    /// `NOTE_TEMPO` for notes and 0 for audio, which keeps its own speed.
+    pub tempo: f64 = 0.0
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -110,7 +114,9 @@ pub struct Project {
 pub struct Session {
     priv p: Project
     priv samples: Vec<Sample>
+    // Samples and lists of notes share one id sequence.
     priv next_sample: u32
+    priv lists: Vec<NoteList> = []
     priv undos: Vec<Project>
     priv redos: Vec<Project>
     // The project as it was when the open gesture began.
@@ -160,6 +166,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.redos.clear()
     s.base = .None
     s.renders.clear()
+    sweep(mut s)
 }
 
 /// The current project, for reading.
@@ -179,7 +186,17 @@ pub fn Session.clip(s: Session, id: u32) -> Option<view Clip> {
 }
 
 /// The beat a clip ends on.
-pub fn Clip.end(c: Clip, bpm: f64) -> f64 { c.start + seconds_to_beats(c.dur, bpm) }
+pub fn Clip.end(c: Clip, bpm: f64) -> f64 { c.beat_at(c.dur, bpm) }
+
+/// The beat of a place inside a clip, counted in its source from its left edge.
+pub fn Clip.beat_at(c: Clip, inside: f64, bpm: f64) -> f64 {
+    c.start + if c.tempo == 0.0 { seconds_to_beats(inside, bpm) } else { inside * (c.tempo / 60.0) }
+}
+
+/// The place inside a clip at a beat, counted in its source from its left edge. The reverse of `beat_at`.
+pub fn Clip.inside(c: Clip, beat: f64, bpm: f64) -> f64 {
+    if c.tempo == 0.0 { beats_to_seconds(beat - c.start, bpm) } else { (beat - c.start) * (60.0 / c.tempo) }
+}
 
 /// The beat the last clip ends on; 0 without clips.
 pub fn Project.length(p: Project) -> f64 {
@@ -281,8 +298,9 @@ priv fn same_routes(a: Track, b: Track) -> bool {
 // An edit that outgrew the project limits is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
     if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
-        || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT {
+        || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT || !notes_fit(s.lists, s.p) {
         s.p = before
+        sweep(mut s)
         return false
     }
     if s.p == before { return true }
@@ -300,6 +318,7 @@ priv fn record(mut s: Session, move before: Project) {
         clips -= weight(s.undos[0])
         s.undos.drop_front(1)
     }
+    trim_notes(mut s)
 }
 
 // What a project adds to the history, in clips.
@@ -326,6 +345,7 @@ pub fn Session.restart(mut s: Session) -> bool {
     if s.p != b {
         changed(mut s, b)
         s.p = b
+        sweep(mut s)
     }
     true
 }
@@ -334,7 +354,7 @@ pub fn Session.restart(mut s: Session) -> bool {
 pub fn Session.commit(mut s: Session) {
     let base = std.mem.replace(mut s.base, .None)
     if move base is .Some(b) {
-        if s.p != b { record(mut s, move b) }
+        if s.p != b { record(mut s, move b) } else { sweep(mut s) }
     }
 }
 
@@ -387,8 +407,8 @@ pub fn Session.set_name(mut s: Session, name: str) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets the tempo, clamped to 20 to 400. Clips keep their start beat and length in seconds, so they may overlap.
-/// False during a take.
+/// Sets the tempo, clamped to 20 to 400. Clips keep their start beat. Audio keeps its length in seconds, so clips may
+/// overlap; notes keep theirs in beats. False during a take.
 pub fn Session.set_bpm(mut s: Session, bpm: f64) -> bool {
     if !bpm.is_finite() || s.take.is_some() { return false }
     let before = s.p.clone()
@@ -442,18 +462,24 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// Writes a v2 plan if the buffer fits, omitting material already posted. Returns the length it needs.
 /// During a take it leaves out the loop and the clips of the track being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
-    write_plan(s.p, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.recording() ?? 0, mut out)
+    write_plan(s.p, s.lists, s.renders, s.material.to_f64(), posted != s.material.to_f64(), s.recording() ?? 0, mut out)
 }
 
 // `armed` is the track being recorded, or 0.
-priv fn write_plan(p: Project, ready: Vec<Render>, material: f64, whole: bool, armed: u32, mut out: [f64]) -> u64 {
+priv fn write_plan(p: Project, lists: Vec<NoteList>, ready: Vec<Render>, material: f64, whole: bool, armed: u32, mut out: [f64]) -> u64 {
     let tracks = p.tracks.len()
     let renders = [if t.id == armed { Option<(Render, u64)>.None } else { render_of(t, ready) } for t in p.tracks]
     let clips: u64 = 0
     if whole {
-        for c in p.clips { if c.track != armed && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 } }
+        for c in p.clips {
+            if c.track != armed && list_index(lists, c.sample).is_none() && renders[track_index(p, c.track) ?? 0].is_none() { clips += 1 }
+        }
         for r in renders { if r.is_some() { clips += 1 } }
     }
+    let rows = if whole { note_rows(lists, p, armed) } else { [] }
+    for i in 0..rows.len() { if renders[i].is_some() { rows[i].clear() } }
+    let placed: u64 = 0
+    for r in rows { placed += r.len() }
     let sends = send_count(p)
     let chains = [live_devices(p.tracks[i], renders[i]) for i in 0..tracks]
     chains.push([d.clone() for d in p.main_effects if d.on])
@@ -465,13 +491,13 @@ priv fn write_plan(p: Project, ready: Vec<Render>, material: f64, whole: bool, a
         params += d.params.len()
         slots += d.samples.len()
     }
-    let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + if whole { tracks } else { 0 }
+    let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + rows.len() + 4 * placed
     if out.len() < need { return need }
     let head: [f64; 20] = [
         2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && armed == 0),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
         tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), material, flag(whole),
-        clips.to_f64(), 0.0, 0.0, 0.0, 0.0,
+        clips.to_f64(), placed.to_f64(), 0.0, 0.0, 0.0,
     ]
     let at: u64 = 0
     put(mut out, mut at, head)
@@ -493,7 +519,7 @@ priv fn write_plan(p: Project, ready: Vec<Render>, material: f64, whole: bool, a
     }
     if !whole { return need }
     for c in p.clips {
-        if c.track == armed { continue }
+        if c.track == armed || list_index(lists, c.sample).is_some() { continue }
         let track = track_index(p, c.track) ?? 0
         if renders[track].is_some() { continue }
         put(mut out, mut at, [
@@ -504,8 +530,8 @@ priv fn write_plan(p: Project, ready: Vec<Render>, material: f64, whole: bool, a
     for i in 0..tracks {
         if renders[i] is .Some((r, _)) { put(mut out, mut at, [i.to_f64(), r.sample.to_f64(), 0.0, 0.0, r.seconds, 1.0, 0.0, 0.0, 1.0]) }
     }
-    // Note counts, one per track.
-    for i in 0..tracks { out[at + i] = 0.0 }
+    for r in rows { put(mut out, mut at, [r.len().to_f64()]) }
+    for r in rows { for n in r { put(mut out, mut at, n) } }
     need
 }
 

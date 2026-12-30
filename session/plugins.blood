@@ -38,6 +38,8 @@ priv struct PluginRow {
     stamp: str
     // Where the last clip of the track ends, in seconds.
     end: f64
+    // The sample that holds its sound, 0 for none.
+    sound: u32
 }
 
 priv fn valid_plugin(x: Plugin) -> bool {
@@ -100,7 +102,9 @@ pub fn Session.plugin_list(s: Session) -> str {
         for d in t.effects {
             if runs(d) && d.plugin is .Some(x) {
                 let stamp = "${std.hash.xxh64(std.bytes.of_str(x.state), 0)}"
-                rows.push(PluginRow { device: d.id, track: t.id, plugin: x.id.clone(), name: x.name.clone(), stamp, end })
+                let sound: u32 = 0
+                for r in s.renders { if r.device == d.id { sound = r.sample } }
+                rows.push(PluginRow { device: d.id, track: t.id, plugin: x.id.clone(), name: x.name.clone(), stamp, end, sound })
             }
         }
     }
@@ -111,7 +115,7 @@ priv fn runs(d: Device) -> bool { d.on && d.kind == PLUGIN }
 
 priv fn track_end(p: Project, track: u32) -> f64 {
     let end: f64 = 0.0
-    for c in p.clips { if c.track == track { end = std.f64.max(end, beats_to_seconds(c.start, p.bpm) + c.dur) } }
+    for c in p.clips { if c.track == track { end = std.f64.max(end, beats_to_seconds(c.end(p.bpm), p.bpm)) } }
     end
 }
 
@@ -139,7 +143,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
         id: t.id, name: t.name.clone(), colour: 0, gain: 1.0, pan: 0.0, mute: false, solo: false
         instrument: t.instrument.clone(), effects: [d.clone() for d in t.effects[from..at]]
     }]
-    write_plan(alone, renders, 1.0, true, 0, mut out)
+    write_plan(alone, s.lists, renders, 1.0, true, 0, mut out)
 }
 
 // The sound that stands in for the clips of a track and its devices up to a plugin, and the place of that plugin.
