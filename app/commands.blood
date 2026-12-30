@@ -94,6 +94,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
         Command { name: "Export sheet music of the song", msg: .ExportSheet { scope: .Song } },
         Command { name: "Finish for release…", msg: .Finish { action: .Open } },
+        Command { name: "Tuning of the song…", msg: .Tuning { msg: .Open } },
         Command { name: "Match a song…", msg: .Match { action: .Open } },
         Command { name: "Loudness", msg: .ToggleLoudness, lanes: true },
         Command { name: "Rename the project", msg: .Edit { what: .Name } },
