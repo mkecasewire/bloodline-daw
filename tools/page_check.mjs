@@ -63,14 +63,19 @@ async function fourTracks(page) {
 async function loadDemo(page) {
   await click(page, 'Load the demo song')
   await fourTracks(page)
-  // Wait for the autosave transaction, including the toolbar's "Saved" state.
-  await until(page, 'the demo in IndexedDB', () => page.run(`new Promise((resolve, reject) => {
+  await saved(page, 4)
+}
+
+// Both new projects and the demo start with a transient "Saving" label.
+// Wait for the corresponding transaction before taking a picture.
+async function saved(page, tracks) {
+  await until(page, 'the project in IndexedDB', () => page.run(`new Promise((resolve, reject) => {
     const request = indexedDB.open('bloodline')
     request.onerror = () => reject(request.error)
     request.onsuccess = () => {
       const db = request.result
       const read = db.transaction('project').objectStore('project').get('current')
-      read.onsuccess = () => resolve(!!read.result && JSON.parse(new TextDecoder().decode(read.result)).project.tracks.length === 4)
+      read.onsuccess = () => resolve(!!read.result && JSON.parse(new TextDecoder().decode(read.result)).project.tracks.length === ${tracks})
       read.onerror = () => reject(read.error)
       db.close()
     }
@@ -178,6 +183,7 @@ async function accessibility(page) {
 }
 
 async function pictures(page) {
+  await saved(page, 0)
   const images = new Map()
   for (const state of ['empty', 'demo', 'menu']) {
     if (state === 'demo') await loadDemo(page)
