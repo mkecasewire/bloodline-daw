@@ -115,6 +115,18 @@ open, then **Use it for all parts of your MIDI file**. You can also do that late
 file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
 
+## Import from Guitar Pro
+
+Choose **Import › Import Guitar Pro…** or drop a `.gp3`, `.gp4`, `.gp5` or `.gp` file on the arrangement. Each track with
+notes gets its own track, with the nearest of our instruments. Drums play the drum machine. Repeats with their endings are
+written out, tempo and time signature come along as from a MIDI file, and section names become named parts of the song.
+
+Bends, slides and vibrato become [pitch bend](notes.md) of up to two semitones. It moves all strings of a track at once, also when only
+one string of a chord bends. Palm mutes and dead notes are short, ghost notes are soft, and hammer-ons overlap a little.
+
+Trills, fast picking, swing and jumps such as Da Capo do not carry over; the status line names them. Files of Guitar Pro 6
+(`.gpx`) cannot be read: save them as `.gp` or `.gp5` in Guitar Pro first.
+
 ## Import from Ableton Live
 
 Choose **Import › Import from Ableton…**, then **Open one set…** for a Live set (`.als`). It brings in the arrangement, the

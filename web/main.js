@@ -65,6 +65,7 @@ import { createSteps } from './steps.js'
 import { createStretches, stretchRows, workersFor } from './stretches.js'
 import { createSyncPanel } from './sync-panel.js'
 import { openTuner } from './tuner-panel.js'
+import { GUITAR_PRO, readGuitarPro } from './guitar-pro.js'
 import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
@@ -1342,6 +1343,7 @@ function perform(effect, argument) {
       return enqueue(() => openProjectFile(file))
     }
     case EFFECT.chooseMidi:
+      midiPicker.accept = argument ? GUITAR_PRO : '.mid,.midi'
       return midiPicker.click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
@@ -1908,7 +1910,7 @@ function addSteps({ steps, bars, meter, swing, grid }) {
 const media = connectFolders({
   picker: document.getElementById('import-folder'),
   enqueue: (job) => enqueue(() => { problems.step('import'); return job() }),
-  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importFile,
+  show, status, decode: audio.decode, openOurFile, openLiveSet, openVideo: (file) => film.open(file), importMidi, importGuitarPro, importFile,
 })
 
 /** Feeding the last frame already fills Project audio. A point also places the sample on the lanes. */
@@ -2297,11 +2299,19 @@ async function recover(starting = false) {
 /** Hands a MIDI file to the app, which says in the status bar what came of it. */
 async function importMidi(file, x, y) {
   if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
+  importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
+}
+
+/** Does the same with a Guitar Pro file. */
+async function importGuitarPro(file, x, y) {
+  importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
+}
+
+function importNotes(call, file, bytes, x, y) {
   const { exports, handle } = ui
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
-  const bytes = new Uint8Array(await file.arrayBuffer())
   status('')
-  lend(exports, [name, bytes], (...slices) => exports.app_midi_import(handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y))
   ui.wake()
 }
 

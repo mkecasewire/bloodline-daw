@@ -23,6 +23,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano, plucked or struck strings, and winds and brass |
 | `remix/` | pure Blood package | a new order for the slices of a loop |
 | `midi/` | pure Blood package | reading and writing MIDI files |
+| `guitarpro/` | pure Blood package | reading Guitar Pro files into the song of `midi/` |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
@@ -1197,7 +1198,7 @@ choose a project file, `26` open the chosen project file, `40` the preferences w
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
+`138` choose MIDI files (arg 0) or Guitar Pro files (1), `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
@@ -2350,6 +2351,12 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   Frozen, it needs neither. Only the whole of such a track can be bounced.
 - After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
   still once the song stops.
+
+## Guitar Pro files
+
+`guitarpro/` reads `.gp3`, `.gp4` and `.gp5`, and the `score.gpif` that `web/guitar-pro.js` takes out of a `.gp` file. Both readers make
+the same `Score`, the song as it is written. `write_out` writes its repeats out and gives a `midi.Song`, so `app/guitarpro_import.blood`
+shares tracks, instruments, mixer, tempos and named parts with MIDI files (`place_song`). A track has one wheel for all strings.
 
 ## MIDI files
 

@@ -97,6 +97,8 @@ test('the first bytes decide the kind, and the name only where they do not tell'
     ['video', 'a', '\0\0\0\x20ftypisom'],
     ['video', 'a.mov', '\0\0\0\x08wide'],
     ['midi', 'a.wav', 'MThd'],
+    ['guitarpro', 'a.bin', '\x18FICHIER GUITAR PRO v5.10'],
+    ['guitarpro', 'a.gp', `PK\x03\x04${'0'.repeat(26)}Content/`],
     ['live', 'a.zip', gzipSync('<?xml version="1.0"?><Ableton><LiveSet>')],
     ['other', 'a.adg', gzipSync('<?xml version="1.0"?><Ableton><GroupDevicePreset>')],
     ['project', 'a.zip', `PK\x03\x04${'0'.repeat(26)}bloodline.json`],

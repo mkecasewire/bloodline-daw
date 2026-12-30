@@ -1,0 +1,19 @@
+/// Guitar Pro files: `guitarpro` makes the song of them that a MIDI file would give, and it comes in the same way.
+namespace app;
+
+/// Adds a track with a note clip for every track of a Guitar Pro file, as one undo step, like `Model.import_midi`. `bytes` are a
+/// `.gp3`, `.gp4` or `.gp5` file, or the `score.gpif` inside a `.gp` file.
+pub fn Model.import_guitarpro(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -> bool {
+    if !can_import_notes(mut m, x, y, "import a Guitar Pro file") { return false }
+    let read = guitarpro.read(bytes) catch { guitarpro.Refused { reason } => { m.notice = "$name was not imported. $reason"; return false } }
+    place_song(mut m, name, read.song, read.left_out, x, y)
+}
+
+/// Imports a Guitar Pro file at a place on the lanes, or at the start marker for a negative one.
+@export("app_guitarpro_import")
+pub fn app_guitarpro_import(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.import_guitarpro(text, file, x.to_f64(), y.to_f64())
+}

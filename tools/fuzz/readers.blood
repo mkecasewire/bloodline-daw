@@ -202,3 +202,22 @@ pub fn read_dawproject(data: [u8]) -> u32 {
     }
     0
 }
+
+/// Reads a Guitar Pro file, and the `score.gpif` of a newer one. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_guitarpro")
+pub fn read_guitarpro(data: [u8]) -> u32 {
+    let got = guitarpro.read(data) catch { guitarpro.Refused { .. } => return 2 }
+    let song: view midi.Song = got.song
+    let notes: u64 = 0
+    for t in song.tracks {
+        notes += t.notes.len()
+        if t.channel > 15 || t.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 || n.velocity == 0 || n.velocity > 127 }) {
+            return BAD_OUTPUT
+        }
+        if t.controls.any({ c => !time(c.beat) || c.value > 127 }) || t.bends.any({ b => !time(b.beat) || b.value > 16383 }) { return BAD_OUTPUT }
+        if t.changes.any({ p => !time(p.beat) || p.number > 127 }) { return BAD_OUTPUT }
+    }
+    if notes > guitarpro.MAX_NOTES || song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if song.markers.any({ t => !time(t.beat) }) || song.signatures.any({ s => !time(s.beat) || s.numerator == 0 || s.denominator == 0 }) { return BAD_OUTPUT }
+    0
+}

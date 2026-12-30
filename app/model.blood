@@ -330,6 +330,7 @@ pub enum Msg {
     /// Opens the chosen project file without asking.
     OpenFileNow
     ImportMidi
+    ImportGuitarPro
     ExportMidi { scope: MidiScope }
     ExportSheet { scope: MidiScope }
     FindAudio

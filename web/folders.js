@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, openVideo, importMidi, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, openVideo, importMidi, importGuitarPro, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -60,17 +60,17 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         for (const item of files) {
           const { path, kind } = item
           if (kind === 'audio' || kind === 'video') sounds.push(item)
-          else if (!folder && kind === 'midi') midi.push(item)
+          else if (!folder && (kind === 'midi' || kind === 'guitarpro')) midi.push(item)
           else {
-            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file' }[kind] || 'not audio or video'
+            const reason = /\.rpp$/i.test(path) ? 'a REAPER project' : { live: 'a Live set', project: 'a project', midi: 'a MIDI file', guitarpro: 'a Guitar Pro file' }[kind] || 'not audio or video'
             messages.push(`${path} was skipped: ${reason}.`)
           }
         }
-        // Loose MIDI files make note clips, with their own import report from the app.
-        for (const { file, path } of midi) {
+        // Loose MIDI and Guitar Pro files make note clips, with their own import report from the app.
+        for (const { file, path, kind } of midi) {
           if (signal.aborted) break
           try {
-            await importMidi(file, ...point)
+            await (kind === 'midi' ? importMidi : importGuitarPro)(file, ...point)
           } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) throw error
             messages.push(`${path} was not imported: ${error.message}.`)

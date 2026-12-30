@@ -17,6 +17,7 @@ pub const MEASURE_FILE: u32 = 15
 priv const SAVE_FILE: u32 = 24
 priv const CHOOSE_FILE: u32 = 25
 priv const OPEN_FILE: u32 = 26
+// With 0 for MIDI files or 1 for Guitar Pro files.
 priv const CHOOSE_MIDI: u32 = 138
 priv const SAVE_MIDI: u32 = 139
 priv const PREFERENCES: u32 = 40
@@ -479,6 +480,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Sampled { msg: action } => sampled_command(mut m, action)
         .Tuning { msg: action } => on_tuning(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
+        .ImportGuitarPro => m.ask(CHOOSE_MIDI, 1.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .ExportSheet { scope } => m.export_sheet(scope)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)

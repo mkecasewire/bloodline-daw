@@ -13,6 +13,7 @@ const NAMES = [
   ['audio', AUDIO_NAME],
   ['video', /\.(mp4|m4v|mov|webm|mkv|avi|mpe?g|ogv|wmv|flv|mts|m2ts)$/i],
   ['midi', /\.(midi?|rmi)$/i],
+  ['guitarpro', /\.gp[345x]?$/i],
   ['live', /\.als$/i],
   ['dawproject', /\.dawproject$/i],
   ['project', /\.bloodline$/i],
@@ -130,7 +131,7 @@ async function holdsLiveSet(file) {
   }
 }
 
-/** 'audio', 'video', 'midi', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
+/** 'audio', 'video', 'midi', 'guitarpro', 'live', 'project' or 'other'. The name counts only where the first bytes do not tell. */
 export async function kindOf(file) {
   const b = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer())
   const text = new TextDecoder('latin1').decode(b)
@@ -146,6 +147,7 @@ export async function kindOf(file) {
   if (['fLaC', 'caff'].includes(word(0)) || text.startsWith('ID3')) return 'audio'
   if (word(0) === 'OggS') return text.includes('theora') ? 'video' : 'audio'
   if (word(0) === 'MThd') return 'midi'
+  if (text.startsWith('FICHIER GUITAR', 1)) return 'guitarpro'
   if (word(0) === 'PK\x03\x04' && text.startsWith('bloodline.json', 30)) return 'project'
   if (b[0] === 0x1f && b[1] === 0x8b && (await holdsLiveSet(file))) return 'live'
   if (word(4) === 'ftyp') return ['M4A ', 'M4B '].includes(word(8)) ? 'audio' : soundOr('video')

@@ -1,0 +1,308 @@
+/// Files made here byte by byte, in the form of each version.
+namespace guitarpro
+
+// A note: string from 0, fret, kind (1 played, 2 tied, 3 dead), its flags, the two bytes of effects and what follows them.
+priv struct Pluck { string: u32, fret: u8, kind: u8 = 1, flags: u8 = 0, one: u8 = 0, two: u8 = 0, rest: Vec<u8> = [] }
+// A beat: 0 is a quarter; `flags` 1 is dotted and 32 a triplet. `bpm` changes the tempo.
+priv struct Strum { value: i32, plucks: Vec<Pluck> = [], flags: u8 = 0, bpm: u32 = 0 }
+priv struct Made { version: u32, title: str, out: Vec<u8> = [] }
+
+priv fn Made.int(mut f: Made, x: u32) { f.out.push_u32_le(x) }
+priv fn Made.zeros(mut f: Made, n: u64) { for _ in 0..n { f.out.push(0) } }
+priv fn Made.fixed(mut f: Made, text: str, size: u64) {
+    f.out.push(text.len().to_u8())
+    for i in 0..size { f.out.push(if i < text.len() { text.byte(i) } else { 0 }) }
+}
+priv fn Made.text(mut f: Made, text: str) { f.int(text.len().to_u32() + 1); f.fixed(text, text.len()) }
+
+priv fn five(v: u32) -> bool { v >= 500 }
+
+/// Everything up to the bars. `bars` are the bytes of their headers as versions 3 and 4 have them, without the part names.
+priv fn begin(version: u32, bars: u32, tracks: u32) -> Made {
+    let f = Made { version, title: "" }
+    f.fixed(match version { 300 => "FICHIER GUITAR PRO v3.00", 406 => "FICHIER GUITAR PRO v4.06", 500 => "FICHIER GUITAR PRO v5.00", _ => "FICHIER GUITAR PRO v5.10" }, 30)
+    for i in 0..if five(version) { 9u64 } else { 8 } { f.text("text $i") }
+    f.int(1)
+    f.text("notice")
+    if !five(version) { f.zeros(1) }
+    if version > 300 {
+        f.int(1)
+        for i in 0..5u64 { f.int(1); if i == 0 { f.int(5); for b in std.bytes.of_str("La la") { f.out.push(b) } } else { f.int(0) } }
+    }
+    if five(version) {
+        if version > 500 { f.zeros(19) }
+        f.zeros(30)
+        for _ in 0..10u64 { f.text("%PAGE%") }
+        f.text("Moderate")
+    }
+    f.int(90)
+    if version > 500 { f.zeros(1) }
+    f.zeros(if version == 300 { 4 } else { 5 })
+    for i in 0..64u32 { f.int(if i == 0 { 30 } else { 0 }); f.out.push(13); f.out.push(8); f.zeros(6) }
+    if five(version) { for _ in 0..38u64 { f.out.push(255) }; f.zeros(4) }
+    f.int(bars)
+    f.int(tracks)
+    f
+}
+
+priv struct Head { flags: u8 = 0, meter: Vec<u8> = [], plays: u8 = 0, ending: u8 = 0, part: str = "" }
+
+priv fn Made.bars(mut f: Made, heads: [Head]) {
+    for i in 0..heads.len() {
+        let h = heads[i].clone()
+        if five(f.version) && i > 0 { f.zeros(1) }
+        f.out.push(h.flags)
+        f.out.append_copy(h.meter)
+        if h.flags & 8 != 0 { f.out.push(if five(f.version) { h.plays } else { h.plays - 1 }) }
+        if !five(f.version) && h.flags & 16 != 0 { f.out.push(h.ending) }
+        if h.flags & 32 != 0 { f.text(h.part); f.zeros(4) }
+        if h.flags & 64 != 0 { f.zeros(2) }
+        if five(f.version) {
+            if h.flags & 3 != 0 { f.zeros(4) }
+            // Here the ending is a bit for each round.
+            f.out.push(if h.ending == 0 { 0 } else { 1u8 << (h.ending - 1) })
+            f.zeros(1)
+        }
+    }
+}
+
+priv fn Made.track(mut f: Made, i: u32, name: str, channel: u32, tuning: [u32], capo: u32) {
+    if five(f.version) && (i == 0 || f.version == 500) { f.zeros(1) }
+    f.out.push(if channel == 10 { 1 } else { 0 })
+    f.fixed(name, 40)
+    f.int(tuning.len().to_u32())
+    for k in 0..7u64 { f.int(if k < tuning.len() { tuning[k] } else { 0 }) }
+    f.int(1)
+    f.int(channel)
+    f.int(channel)
+    f.int(24)
+    f.int(capo)
+    f.zeros(4)
+    if five(f.version) { f.zeros(if f.version > 500 { 49 } else { 44 }) }
+    if f.version > 500 { f.text("Amp"); f.text("Rock") }
+}
+
+priv fn Made.measure(mut f: Made, beats: [Strum]) {
+    f.int(beats.len().to_u32())
+    for b in beats {
+        f.out.push(b.flags | if b.bpm > 0 { 16 } else { 0 })
+        f.out.push(((b.value + 256) % 256).to_u8())
+        if b.flags & 32 != 0 { f.int(3) }
+        if b.bpm > 0 {
+            f.out.push(255)
+            if five(f.version) { f.zeros(16) }
+            for _ in 0..6u64 { f.out.push(255) }
+            if five(f.version) { f.text("") }
+            f.int(b.bpm)
+            f.zeros(if f.version > 500 { 2 } else { 1 })
+            if f.version > 300 { f.zeros(1) }
+            if five(f.version) { f.zeros(1) }
+            if f.version > 500 { f.text(""); f.text("") }
+        }
+        let strings: u32 = 0
+        for p in b.plucks { strings = strings | (64u32 >> p.string) }
+        f.out.push(strings.to_u8())
+        for p in b.plucks {
+            f.out.push(32 | 16 | p.flags | if p.one | p.two != 0 { 8 } else { 0 })
+            f.out.push(p.kind)
+            f.out.push(6)
+            f.out.push(p.fret)
+            if five(f.version) { f.zeros(1) }
+            if p.one | p.two != 0 { f.out.push(p.one); if f.version > 300 { f.out.push(p.two) }; f.out.append_copy(p.rest) }
+        }
+        if five(f.version) { f.zeros(2) }
+    }
+    if five(f.version) { f.int(0); f.zeros(1) }
+}
+
+priv const GUITAR: [u32; 6] = [64, 59, 55, 50, 45, 40]
+
+priv fn show(t: midi.Track) -> str {
+    std.text.join([ "${n.pitch}:${hundredths(n.start)}+${hundredths(n.length)}" for n in t.notes], " ")
+}
+priv fn hundredths(x: f64) -> str { "${std.f64.round(x * 100.0).to_i64()}" }
+
+// How far the wheel is from rest at a beat, in semitones.
+priv fn bent(t: midi.Track, beat: f64) -> f64 {
+    let value: u16 = 8192
+    for b in t.bends { if b.beat <= beat + 0.0001 { value = b.value } }
+    std.f64.round((value.to_f64() - 8192.0) / 8192.0 * 24.0 * 100.0) / 100.0
+}
+
+priv fn one_note(fret: u8) -> Vec<Strum> { [Strum { value: -2, plucks: [Pluck { string: 0, fret }] }] }
+
+/// Two tracks and four bars: a repeat with two endings, then a bar of 3/4.
+priv fn band(version: u32) -> Vec<u8> {
+    let f = begin(version, 4, 2)
+    f.bars([
+        Head { flags: 1 | 2 | 4 | 32 | 64, meter: [4, 4], part: "Verse" }
+        Head { flags: 8 | 16, plays: 2, ending: 1 }
+        Head { flags: 16, ending: 2 }
+        Head { flags: 1, meter: [3] }
+    ])
+    f.track(0, "Guitar", 1, GUITAR, 2)
+    f.track(1, "Kit", 10, [0, 0, 0, 0, 0, 0], 0)
+    if five(version) { f.zeros(if version > 500 { 1 } else { 2 }) }
+    // A dotted quarter, an eighth, a triplet of eighths, and a quarter tied into the next bar.
+    f.measure([
+        Strum { value: 0, flags: 1, plucks: [Pluck { string: 0, fret: 0 }, Pluck { string: 5, fret: 3 }] }
+        Strum { value: 1, plucks: [Pluck { string: 1, fret: 1 }] }
+        Strum { value: 1, flags: 32, plucks: [Pluck { string: 2, fret: 0 }] }
+        Strum { value: 1, flags: 32 }
+        Strum { value: 1, flags: 32, plucks: [Pluck { string: 2, fret: 2 }] }
+        Strum { value: 0, plucks: [Pluck { string: 0, fret: 5 }] }
+    ])
+    f.measure([Strum { value: 0, plucks: [Pluck { string: 0, fret: 36 }] }, Strum { value: 0, plucks: [Pluck { string: 1, fret: 38 }] }])
+    f.measure([Strum { value: -1, plucks: [Pluck { string: 0, fret: 0, kind: 2 }] }])
+    f.measure([])
+    f.measure(one_note(7))
+    f.measure([])
+    f.measure([Strum { value: 0, bpm: 140, plucks: [Pluck { string: 0, fret: 8 }] }])
+    f.measure([])
+    f.out.clone()
+}
+
+test "each version gives the same notes, with its repeat and endings written out" {
+    for version in [300u32, 406, 500, 510] {
+        let got = read(band(version))?
+        let song: view midi.Song = got.song
+        assert song.tracks.len() == 2 && song.tracks[0].name == "Guitar" && song.tracks[1].channel == 9
+        assert show(song.tracks[0]) == "66:0+150 45:0+150 62:150+50 57:200+33 59:267+33 71:300+300 66:800+150 45:800+150 62:950+50 57:1000+33 59:1067+33 71:1100+100 73:1200+400 74:1600+100"
+        assert show(song.tracks[1]) == "36:0+100 38:100+100 36:800+100 38:900+100"
+        assert song.tempos == [midi.Tempo { beat: 0.0, bpm: 90.0 }, midi.Tempo { beat: 16.0, bpm: 140.0 }]
+        assert [(s.beat, s.numerator, s.denominator) for s in song.signatures] == [(0.0, 4, 4), (16.0, 3, 4)]
+        assert song.markers.view_of().all({ m => m.text == "Verse" }) && [m.beat for m in song.markers] == [0.0, 8.0]
+        assert song.tracks[0].program is .Some(p) && p.number == 30 && got.left_out.is_empty()
+        assert song.lyrics.len() == if version == 300 { 0 } else { 1 }
+    }
+}
+
+priv fn bend_bytes(points: [(u32, u32)]) -> Vec<u8> {
+    let out: Vec<u8> = [1]
+    out.push_u32_le(100)
+    out.push_u32_le(points.len().to_u32())
+    for (at, value) in points { out.push_u32_le(at); out.push_u32_le(value); out.push(0) }
+    out
+}
+
+test "bends, slides and vibrato turn the wheel, and playing styles change length and loudness" {
+    let f = begin(406, 3, 1)
+    f.bars([Head {}, Head {}, Head {}])
+    f.track(0, "Lead", 1, GUITAR, 0)
+    f.measure([
+        Strum { value: -1, plucks: [Pluck { string: 2, fret: 7, one: 1, rest: bend_bytes([(0, 0), (30, 100), (60, 100)]) }] }
+        Strum { value: 0, plucks: [Pluck { string: 2, fret: 5, two: 8, rest: [1] }] }
+        Strum { value: 0, plucks: [Pluck { string: 2, fret: 6 }] }
+    ])
+    f.measure([Strum { value: -1, plucks: [Pluck { string: 0, fret: 0, two: 64 }] }, Strum { value: 0, plucks: [Pluck { string: 0, fret: 3, one: 2 }] }, Strum { value: 0, plucks: [Pluck { string: 0, fret: 5 }] }])
+    f.measure([
+        Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, two: 2 }] }
+        Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, flags: 4 }] }
+        Strum { value: 0, plucks: [Pluck { string: 5, fret: 0, kind: 3 }] }
+        // A grace note, and a trill that is left out.
+        Strum { value: 0, plucks: [Pluck { string: 5, fret: 3, one: 16, two: 32, rest: [1, 6, 0, 1, 5, 1] }] }
+    ])
+    let got = read(f.out)?
+    let t: view midi.Track = got.song.tracks[0]
+    assert bent(t, 0.0) == 0.0 && (bent(t, 0.5) - 1.0).abs() < 0.1 && bent(t, 1.0) == 2.0 && bent(t, 1.9) == 2.0 && bent(t, 2.0) == 0.0
+    // The slide reaches the next note as that begins.
+    assert bent(t, 2.7) == 0.0 && bent(t, 2.99) > 0.8 && bent(t, 3.0) == 0.0
+    assert t.bends.any({ b => b.beat > 4.0 && b.beat < 6.0 && b.value > 8192 }) && t.bends.any({ b => b.beat > 4.0 && b.beat < 6.0 && b.value < 8192 }) && bent(t, 6.0) == 0.0
+    assert show(t) == "62:0+200 60:200+100 61:300+100 64:400+200 67:600+103 69:700+100 40:800+25 40:900+100 40:1000+6 41:1088+13 43:1100+100"
+    assert t.notes[7].velocity < t.notes[6].velocity && got.left_out == ["trills and fast picking"]
+}
+
+test "a new bend in Guitar Pro 5 is read behind its other fields" {
+    let f = begin(510, 1, 1)
+    f.bars([Head {}])
+    f.track(0, "Lead", 1, GUITAR, 0)
+    f.zeros(1)
+    // A slide down out of the note as a bit, an artificial harmonic with its note, and a grace note on the beat.
+    f.measure([
+        Strum { value: 0, plucks: [Pluck { string: 0, fret: 5, two: 8, rest: [4] }] }
+        Strum { value: 0, plucks: [Pluck { string: 0, fret: 5, two: 16, rest: [2, 0, 0, 0] }] }
+        Strum { value: 0, plucks: [Pluck { string: 0, fret: 5, one: 16, rest: [3, 6, 0, 3, 2] }] }
+    ])
+    let got = read(f.out)?
+    assert show(got.song.tracks[0]) == "69:0+100 81:100+100 67:200+25 69:225+75"
+    assert bent(got.song.tracks[0], 0.99) < -1.5
+}
+
+test "damaged files are refused at every length, and others with a reason" {
+    for version in [300u32, 510] {
+        let whole = band(version)
+        let n: u64 = 0
+        // The last byte says how a line breaks, and some files do not have it.
+        while n + 1 < whole.len() {
+            assert (try read(whole[0..n])) is .Err(_)
+            n += 7
+        }
+    }
+    let gpx: Vec<u8> = Vec.filled(100, 0u8)
+    gpx[0] = 'B'
+    gpx[1] = 'C'
+    gpx[2] = 'F'
+    assert (try read(gpx)) is .Err(e) && e.reason.contains(".gpx")
+    assert (try read(Vec.filled(100, 7u8))) is .Err(e) && e.reason == "This is not a Guitar Pro file."
+    assert (try read(Vec.filled(MAX_BYTES + 1, 0u8))) is .Err(e) && e.reason == "The file is too large."
+}
+
+priv fn plain(open: bool, plays: u32, endings: u32) -> Bar { Bar { open, plays, endings } }
+
+test "repeats without an opening go back to the last end, and huge ones stop" {
+    assert played([plain(false, 0, 0), plain(false, 2, 0), plain(false, 2, 0), plain(false, 0, 0)]) == [0, 1, 0, 1, 2, 2, 3]
+    // Rounds 1 and 2 share an ending of two bars, and the third has its own.
+    assert played([plain(true, 0, 0), plain(false, 0, 3), plain(false, 3, 0), plain(false, 0, 4)]) == [0, 1, 2, 0, 1, 2, 0, 3]
+    assert played([plain(true, 255, 0) for _ in 0..1000u64]).len() == MAX_PLAYED
+}
+
+priv fn gpif() -> Vec<u8> {
+    std.bytes.of_str("""
+<?xml version="1.0" encoding="utf-8"?>
+<GPIF><Score><Title><![CDATA[A < B]]></Title></Score>
+<MasterTrack><Tracks>0 1</Tracks><Automations><Automation><Type>Tempo</Type><Bar>0</Bar><Position>0</Position><Value>100 2</Value></Automation>
+<Automation><Type>Tempo</Type><Bar>1</Bar><Position>0.5</Position><Value>60 3</Value></Automation></Automations></MasterTrack>
+<Tracks><Track id="0"><Name><![CDATA[Clean]]></Name><Sounds><Sound><MIDI><Program>27</Program></MIDI></Sound></Sounds>
+<Staves><Staff><Properties><Property name="CapoFret"><Fret>1</Fret></Property><Property name="Tuning"><Pitches>40 45 50 55 59 64</Pitches></Property></Properties></Staff></Staves></Track>
+<Track id="1"><Name>Drums</Name><InstrumentSet><Type>drumKit</Type><Elements><Element><Articulations><Articulation><OutputMidiNumber>38</OutputMidiNumber></Articulation></Articulations></Element>
+<Element><Articulations><Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element></Elements></InstrumentSet></Track></Tracks>
+<MasterBars><MasterBar><Time>4/4</Time><Bars>0 1</Bars><Repeat start="true" end="false" count="0"/><Section><Letter>A</Letter><Text><![CDATA[Intro]]></Text></Section></MasterBar>
+<MasterBar><Time>4/4</Time><Bars>2 -1</Bars><AlternateEndings>1</AlternateEndings><Repeat start="false" end="true" count="2"/></MasterBar>
+<MasterBar><Time>6/8</Time><Bars>0 1</Bars><AlternateEndings>2</AlternateEndings></MasterBar></MasterBars>
+<Bars><Bar id="0"><Voices>0 -1 -1 -1</Voices></Bar><Bar id="1"><Voices>1 -1 -1 -1</Voices></Bar><Bar id="2"><Voices>2 -1 -1 -1</Voices></Bar></Bars>
+<Voices><Voice id="0"><Beats>0 1</Beats></Voice><Voice id="1"><Beats>2</Beats></Voice><Voice id="2"><Beats>3</Beats></Voice></Voices>
+<Beats><Beat id="0"><Dynamic>FF</Dynamic><Rhythm ref="0"/><Notes>0</Notes></Beat><Beat id="1"><Rhythm ref="1"/><Notes>1</Notes></Beat>
+<Beat id="2"><Rhythm ref="1"/><Notes>2</Notes></Beat><Beat id="3"><Rhythm ref="0"/><Notes>3</Notes></Beat></Beats>
+<Notes><Note id="0"><Properties><Property name="Fret"><Fret>2</Fret></Property><Property name="String"><String>5</String></Property>
+<Property name="Bended"><Enable/></Property><Property name="BendDestinationOffset"><Float>50.0</Float></Property><Property name="BendDestinationValue"><Float>50.0</Float></Property>
+<Property name="BendOriginValue"><Float>0</Float></Property></Properties></Note>
+<Note id="1"><Properties><Property name="Fret"><Fret>0</Fret></Property><Property name="String"><String>0</String></Property><Property name="PalmMuted"><Enable/></Property></Properties></Note>
+<Note id="2"><InstrumentArticulation>1</InstrumentArticulation></Note>
+<Note id="3"><Tie origin="false" destination="true"/><Properties><Property name="Fret"><Fret>0</Fret></Property><Property name="String"><String>0</String></Property></Properties></Note></Notes>
+<Rhythms><Rhythm id="0"><NoteValue>Quarter</NoteValue><AugmentationDot count="1"/></Rhythm><Rhythm id="1"><NoteValue>Eighth</NoteValue><PrimaryTuplet><Num>3</Num><Den>2</Den></PrimaryTuplet></Rhythm></Rhythms>
+</GPIF>
+""")
+}
+
+test "a newer file gives its notes, tempo, parts and drums" {
+    let got = read(gpif())?
+    let song: view midi.Song = got.song
+    assert song.tracks[0].name == "Clean" && song.tracks[0].program is .Some(p) && p.number == 27
+    assert show(song.tracks[0]) == "67:0+150 41:150+17 41:400+150 67:800+150 41:950+17 67:1200+150 41:1350+17"
+    assert show(song.tracks[1]) == "36:0+33 36:800+33 36:1200+33" && song.tracks[1].channel == 9
+    assert bent(song.tracks[0], 0.75) == 1.0 && song.tracks[0].notes[0].velocity > song.tracks[0].notes[1].velocity
+    assert song.markers[0].text == "A Intro" && [(s.beat, s.numerator, s.denominator) for s in song.signatures] == [(0.0, 4, 4), (12.0, 6, 8)]
+    // 60 dotted quarters a minute are 90 quarters, from the middle of the second bar; the repeat goes back to 100.
+    assert [(t.beat, t.bpm) for t in song.tempos] == [(0.0, 100.0), (6.0, 90.0), (8.0, 100.0), (12.0, 90.0)]
+    assert got.left_out.is_empty()
+}
+
+test "a newer file that is cut or points nowhere is refused" {
+    let whole = gpif()
+    let n: u64 = 0
+    while n + 7 < whole.len() { assert (try read(whole[0..n])) is .Err(_); n += 61 }
+    let text = std.text.from_utf8(whole)?
+    assert (try read(std.bytes.of_str(text.replace("<Notes>3</Notes>", "<Notes>99</Notes>")))) is .Err(_)
+    assert (try read(std.bytes.of_str(text.replace("<Time>6/8</Time>", "<Time>6/7</Time>")))) is .Err(_)
+    assert (try read(std.bytes.of_str("<!DOCTYPE x [<!ENTITY a \"b\">]><GPIF></GPIF>"))) is .Err(_)
+}
