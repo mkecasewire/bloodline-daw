@@ -1225,7 +1225,7 @@ choose a project file, `26` open the chosen project file, `40` the preferences w
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app (0), start it (1) or open the page to download it from (2), `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `231` use language arg (the codes of `app_language`), `195` list the settings of the plugin with device id arg, `196` get the texts of one, with arg the device id plus 2^31 times its place in that list, `260` tell the fingers of a MIDI keyboard apart in the way arg says (see `app_finger_mode`), `90` open the tuner,
 `95` turn MIDI sync off, `96` turn MIDI sync on (asks the browser for MIDI devices), `97` apply the MIDI sync choices from `app_sync_config`,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `10` is kept for the
+`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the marked own sounds to a file (0), choose a file of them (1), store those just added from it (2), play the one to listen to (3), stop it (4) or let go of the file (5). `200` look for Live sets in a folder (arg 0) or on the computer (1), or connect to a known companion (2), `201` stop that (1) or go on (0), `202` open the set at place arg of the list, `203` read the backups too. `181` make the audio that `app_render_request` names. `268` record the instrument that `app_copy_request` describes (1) or stop that (0). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 `92` manages MIDI controllers (`0` connect, `1` disconnect, `2` refresh, `3` cancel learn, `100 + index` remove assignment), `93` starts learn mode for the key returned by `app_controller_learn`, `94` pairs a Mackie Control desk (`0` clears, otherwise `input + 1024 * output` counted from 1).
@@ -2404,6 +2404,30 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   Frozen, it needs neither. Only the whole of such a track can be bounced.
 - After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
   still once the song stops.
+
+## Sampled copies
+
+**Make a sampled copy…** (`app/capture_instrument.blood`) plays the instrument of a track note by note and puts the recordings
+in a sampled instrument on a new track. The song does not change until the last step.
+
+1. The panel says how many notes there will be, how long it takes and how large it gets, or why it cannot start. Start keeps
+   `Session.source_of` the track: a project with only that track, at one tempo, without its notes, automation, sends and
+   level, and without its effects unless they were asked for. Then it asks the host with effect `268`.
+2. `app_copy_request` gives the host the keys, the velocities, the lengths and one of three ways: `ours`, `plugin`, `outside`.
+3. `web/capture-instrument.js` records. For `ours` and `plugin`, `app_copy_notes` writes notes into the kept project and
+   `app_copy_input` returns its plan, which `web/capture-worker.js` plays with an engine of its own. For a plugin a second
+   `createPluginTracks` runs with instances apart from those of the song; `app_copy_plugins`, `app_copy_state` and
+   `app_copy_sound` are to it what `app_plugin_list`, `app_plugin_state` and `app_plugin_sound` are to the song. All notes of a
+   key are one render there. A plugin that does not answer within 30 s, or 120 s while it opens, ends the copy.
+4. For `outside` it plays up to three keys first and takes the middle of their delays. Each note is then recorded through the
+   open input and cut where it begins, or at the measured delay if no clear beginning is found near it. A note of which the
+   recorder lost a part is recorded again, at most twice.
+5. Each key gets one short note more. How it falls after it is let go, against the long note of the same key, gives the release
+   of the zone; how loud neighbouring velocities are gives how far its level follows velocity.
+6. What lies below -100 dB at the end is cut, for a synth on the desk what lies below the noise of the input. The recordings become samples
+   and `app_copy_done` takes them all: it doubles the track, exchanges the instrument, removes the effects that are in the
+   recordings and mutes the original, in one undo step. It returns 1 when done, 2 while a drag or a take must end first, and 0
+   when they are of no use; the host then removes the samples, as it does after a stop.
 
 ## MIDI files
 

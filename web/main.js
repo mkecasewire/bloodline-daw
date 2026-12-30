@@ -21,6 +21,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFlacStorage } from './flac-storage.js'
+import { createCapture } from './capture-instrument.js'
 import { createFreezer } from './freeze.js'
 import { createGuide, listNews, newsLine } from './help.js'
 import { createHarmonies } from './harmonies.js'
@@ -153,6 +154,7 @@ const EFFECT = {
   keepKeys: 230,
   copyImport: 228,
   findHits: 133,
+  copySound: 268,
   stopHits: 134,
   makeVoices: 241,
   stopVoices: 242,
@@ -783,7 +785,38 @@ const freezer = createFreezer({
   status,
   report: show,
 })
-const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const capture = createCapture({
+  app: captureCalls(),
+  audio,
+  wasm: loadEngine,
+  newEngine,
+  companion: () => liveCompanion && { companion: liveCompanion, plugins: livePlugins },
+  desk: {
+    problem(track) {
+      if (songPlaying) return 'the song began to play'
+      if (take || !recorder?.opened()) return 'the input is in use or closed'
+      return midiOut.ready(track) ? '' : 'the synth is not connected, or its track is muted'
+    },
+    play: (...note) => midiOut.play(...note),
+    start: (channels) => recorder.start(undefined, null, channels),
+    stop: (at) => recorder.stop(at),
+    time: () => audio.context().currentTime,
+    wait: (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)),
+  },
+  importSample,
+  store,
+  inTurn: (run) => new Promise((resolve) => enqueue(() => run().finally(resolve))),
+  report: show,
+})
+const plugins = createPlugins({
+  settings,
+  onChange: sendCompanion,
+  onEvent(event) {
+    pluginTracks.onEvent(event)
+    capture.onEvent(event)
+  },
+  onReady: useCompanion,
+})
 const controls = createControls({
   settings,
   readSnapshot: () => {
@@ -803,6 +836,7 @@ const controls = createControls({
 })
 let companionTried = false
 let liveCompanion
+let livePlugins = []
 let notesKept = 0
 const liveTake = createLiveTake({
   rate: audio.sampleRate,
@@ -1445,6 +1479,8 @@ function perform(effect, argument) {
       const json = tracksJson()
       return enqueue(() => addFriendsTracks({ json, samples }))
     }
+    case EFFECT.copySound:
+      return argument ? settle(capture.start()) : capture.stop()
     case EFFECT.render:
       return enqueue(freezer.run)
     case EFFECT.preferences:
@@ -1661,6 +1697,27 @@ function renderCalls() {
   }
 }
 
+/** The functions of the app for sampled copies of instruments. */
+function captureCalls() {
+  const text = (bytes) => new TextDecoder().decode(bytes)
+  const read = (name, Type, ...args) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ...args, ptr, length))
+  const woken = (answer) => {
+    ui.wake()
+    return answer
+  }
+  return {
+    request: () => JSON.parse(text(read('app_copy_request', Uint8Array)) || 'null'),
+    notes: (rows, seconds) => !!lend(ui.exports, [Float64Array.from(rows)], (ptr, length) => ui.exports.app_copy_notes(ui.handle, ptr, length, seconds)),
+    input: (device) => read('app_copy_input', Float64Array, device),
+    plugins: () => JSON.parse(text(read('app_copy_plugins', Uint8Array)) || '[]'),
+    state: (device) => text(read('app_copy_state', Uint8Array, device)),
+    sound: (device, sample, seconds) => !!ui.exports.app_copy_sound(ui.handle, device, sample, seconds),
+    progress: (done, left) => woken(!!ui.exports.app_copy_progress(ui.handle, done, left)),
+    done: (ids, rows) => woken(lend(ui.exports, [Uint32Array.from(ids), Float64Array.from(rows)], (...slices) => ui.exports.app_copy_done(ui.handle, ...slices))),
+    cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  }
+}
+
 /** The functions of the app for clips that follow the tempo. */
 function stretchCalls() {
   const read = (name, Type) => pull(ui.exports, Type, (ptr, length) => ui.exports[name](ui.handle, ptr, length))
@@ -1680,6 +1737,7 @@ function stretchCalls() {
 function useCompanion(companion, list = []) {
   const had = liveCompanion
   liveCompanion = companion
+  livePlugins = list
   pluginTracks.use(companion, list)
   if (!ui) return
   if (companion) trouble('companion', '')
@@ -2036,6 +2094,7 @@ function inputRoutes() {
 
 function onRecordingProblem(text, ended, passing) {
   lastProblem = text
+  if (capture.problem(text, ended)) return
   if (passing) inform(text)
   else show(text)
   if (!ended) return

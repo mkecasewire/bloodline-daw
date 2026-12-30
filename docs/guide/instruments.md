@@ -240,6 +240,28 @@ The song keeps the name of the output. On a computer without it, the panel says 
 Bends reach as far as the device is set to, often two semitones. Settings of a hardware synth cannot move by themselves,
 and keys you play live skip the effects on notes.
 
+## Make a sampled copy
+
+A copy made of recordings plays on any computer and costs little, whether the original is a heavy synth, a VST3 plugin or a
+synth on your desk.
+
+1. Click the instrument of the track and choose **Sampled copy…**, or press Ctrl+K and type "sampled copy".
+2. Set the lowest and the highest key. They start at the keys that your notes use. Choose how many keys share a recording: 1
+   sounds closest to the original, 6 is the smallest.
+3. Choose how many velocities to record, how long each note is held and how long its tail may ring. **Effects of the track**
+   go with the new track; click **On the new track** to have them in the recordings instead.
+4. Read below how many notes that makes, about how long it takes and how large it gets, then click **Make the copy**.
+
+You can go on working meanwhile; the status bar shows how far it is, and **Stop** leaves nothing behind. In the end the copy is
+on a new track below, with the same notes, and the original is muted. One undo takes all of it back.
+
+**A synth on your desk** is recorded through an input. Connect it, choose **Hardware synth** as the instrument, and open the
+input in the panel. Bloodline plays a few notes first to measure how late the synth is. This takes as long as the notes do, and
+nothing else can play or record until it is done.
+
+**What a copy cannot do:** a note longer than the recordings ends early, so make them at least as long as your longest note.
+Knobs that you automate, slides from note to note and drums that cut each other off stay with the original.
+
 ## Keep a sound you made
 
 Click the name of the sound and choose **Save sound…**. Your sounds come first in the same

@@ -158,6 +158,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Freeze and flatten", "Freeze", "Freeze track or its tracks")
     (.Track, "Freeze and flatten", "Unfreeze", "Unfreeze track or its tracks")
     (.Track, "Freeze and flatten", "Flatten to audio", "Flatten track to audio")
+    (.Track, "Freeze and flatten", "Make a sampled copy…", "Make a sampled copy of the instrument…")
     (.Track, "", "New note clip", "New note clip on the track")
     (.Track, "Layers and drums", "Add a layer", "Add a layer")
     (.Track, "Layers and drums", "Notes from…", "Notes from…")

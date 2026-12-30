@@ -381,6 +381,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Freeze track or its tracks", msg: .Render { msg: .Freeze { id } }, needs: .Track, track: true },
         Command { name: "Unfreeze track or its tracks", msg: .Render { msg: .Unfreeze { id } }, needs: .Frozen, track: true },
         Command { name: "Flatten track to audio", msg: .Render { msg: .Flatten { id } }, needs: .Frozen, track: true },
+        Command { name: "Make a sampled copy of the instrument…", msg: .CopySound { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Stop making the sampled copy", msg: .CopySound { msg: .Stop } },
         Command { name: "Group track", msg: .Group { id }, needs: .Plain, track: true },
         Command { name: "Split all drums", msg: .SplitDrums { track: id, only: .None }, needs: .Plain, track: true },
         Command { name: "Ungroup", msg: .Ungroup { id }, needs: .Group, track: true },
