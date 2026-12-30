@@ -1,0 +1,52 @@
+/// Settings and factory sounds of the effect that adds bass and air, in saved order.
+namespace catalog
+
+/// How strong the overtones of the bass are.
+pub const WARMTH_BASS: u64 = 0
+/// How strong the new octave under the bass is.
+pub const WARMTH_OCTAVE: u64 = 1
+/// What lies below this frequency counts as bass.
+pub const WARMTH_BASS_HZ: u64 = 2
+/// How strong the new overtones at the top are.
+pub const WARMTH_AIR: u64 = 3
+/// The new overtones at the top lie above this frequency.
+pub const WARMTH_AIR_HZ: u64 = 4
+/// From soft overtones close to the sound to sharp ones far above it.
+pub const WARMTH_EDGE: u64 = 5
+/// How much less air S sounds get.
+pub const WARMTH_SPARE: u64 = 6
+/// Plays only what is added.
+pub const WARMTH_LISTEN: u64 = 7
+/// How much of the result is heard.
+pub const WARMTH_MIX: u64 = 8
+
+priv fn warmth_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        WARMTH_BASS => .Some(knob("Bass overtones", "%", 0.0, 100.0, 40.0))
+        WARMTH_OCTAVE => .Some(knob("Octave below", "%", 0.0, 100.0, 0.0))
+        WARMTH_BASS_HZ => .Some(knob("Bass below", "Hz", 40.0, 250.0, 120.0))
+        WARMTH_AIR => .Some(knob("Air", "%", 0.0, 100.0, 30.0))
+        WARMTH_AIR_HZ => .Some(knob("Air above", "Hz", 3000.0, 12000.0, 6000.0))
+        WARMTH_EDGE => .Some(knob("Edge", "%", 0.0, 100.0, 30.0))
+        WARMTH_SPARE => .Some(knob("Spare S sounds", "%", 0.0, 100.0, 70.0))
+        WARMTH_LISTEN => .Some(choice("Listen", 1.0, 0.0))
+        WARMTH_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every setting, in index order.
+pub struct WarmthSound {
+    pub name: str
+    pub values: [f64; 9]
+}
+
+/// Six starting points, named after what they are for.
+pub const WARMTH_SOUNDS: [WarmthSound; 6] = [
+    WarmthSound { name: "Bass on small speakers", values: [80.0, 0.0, 120.0, 0.0, 6000.0, 30.0, 70.0, 0.0, 100.0] }
+    WarmthSound { name: "Deeper kick", values: [0.0, 70.0, 110.0, 0.0, 6000.0, 30.0, 70.0, 0.0, 100.0] }
+    WarmthSound { name: "Open up a voice", values: [0.0, 0.0, 120.0, 45.0, 7000.0, 20.0, 90.0, 0.0, 100.0] }
+    WarmthSound { name: "Wake up a dull recording", values: [15.0, 0.0, 100.0, 65.0, 4500.0, 45.0, 60.0, 0.0, 100.0] }
+    WarmthSound { name: "Sparkle for guitar and keys", values: [0.0, 0.0, 120.0, 55.0, 5500.0, 75.0, 30.0, 0.0, 100.0] }
+    WarmthSound { name: "Full mix, gently", values: [20.0, 0.0, 90.0, 18.0, 9000.0, 20.0, 70.0, 0.0, 100.0] }
+]

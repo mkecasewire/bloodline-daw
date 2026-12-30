@@ -12,13 +12,16 @@ pub struct Preset { pub name: str, pub bank: u16, pub program: u16 }
 /// A recording inside an SF2 file.
 @derive(Copy, Eq, Show)
 pub struct Samples {
+    /// 0 for a compressed one, whose length is not known.
     pub frames: u64
+    /// Bytes of a compressed recording (Ogg Vorbis in an SF3 file), otherwise 0.
+    pub bytes: u64 = 0
     /// Frames per second.
     pub rate: u32
     /// The other side of a stereo recording, if a zone plays it too: an index into `Instrument.recordings`.
     /// Each side has its own zones, so a key press sounds both.
     pub pair: Option<u64> = .None
-    /// Where the 16-bit values start in the file.
+    /// Where the 16-bit values, or the bytes, start in the file.
     priv at: u64
     /// Where the lowest 8 bits of 24 start.
     priv fine: Option<u64> = .None
@@ -37,6 +40,8 @@ pub struct Sf2 {
     priv size: u64
     priv sound: Table
     priv fine: Option<u64>
+    /// Its recordings can be compressed.
+    priv packs: bool
     priv upper: Tables
     priv lower: Tables
     priv samples: Table
@@ -53,8 +58,9 @@ pub fn open_sf2(bytes: [u8]) -> Result<Sf2, Error> { try open(bytes, .None) }
 /// need not be in memory. `frames` is how many values `smpl` held. `Samples.first` tells where a recording was.
 pub fn open_sf2_tables(bytes: [u8], frames: u64) -> Result<Sf2, Error> { try open(bytes, .Some(frames)) }
 
-/// The first frame of a recording, counted in the file's `smpl` chunk, for a file read with `open_sf2_tables`.
-pub fn Samples.first(s: Samples) -> u64 { s.at / 2 }
+/// The first frame of a recording, or byte if it is compressed, counted in the file's `smpl` chunk, for a file read with
+/// `open_sf2_tables`.
+pub fn Samples.first(s: Samples) -> u64 { if s.bytes > 0 { s.at } else { s.at / 2 } }
 
 priv fn u16_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u16_le(bytes, at).to_u64() }
 priv fn u32_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
@@ -98,13 +104,13 @@ priv fn open(bytes: [u8], outside: Option<u64>) -> Sf2 fails { Error } {
     }
     let version = chunk(chunks, "ifil")?
     if version.count < 4 { fail .Damaged }
-    if u16_at(bytes, version.at) == 3 { fail .Compressed }
-    if u16_at(bytes, version.at) != 2 { fail .NotSf2 }
+    let packs = u16_at(bytes, version.at) == 3
+    if !packs && u16_at(bytes, version.at) != 2 { fail .NotSf2 }
     let sound = if outside is .Some(frames) { Table { at: 0, count: std.num.min(frames, 4_294_967_295) * 2 } } else { chunk(chunks, "smpl")? }
     let frames = sound.count / 2
     let fine: Option<u64> = .None
     if chunks.lookup(id_of("sm24")) is .Some(f) {
-        if u16_at(bytes, version.at + 2) >= 4 && f.count >= frames { fine = .Some(f.at) }
+        if (packs || u16_at(bytes, version.at + 2) >= 4) && f.count >= frames { fine = .Some(f.at) }
     }
     let upper = Tables {
         heads: table(chunk(chunks, "phdr")?, 38)?
@@ -130,7 +136,7 @@ priv fn open(bytes: [u8], outside: Option<u64>) -> Sf2 fails { Error } {
         })
     }
     if presets.is_empty() { fail .Empty }
-    Sf2 { presets: move presets, size: bytes.len(), sound: Table { at: sound.at, count: frames }, fine, upper, lower, samples }
+    Sf2 { presets: move presets, size: bytes.len(), sound: Table { at: sound.at, count: frames }, fine, packs, upper, lower, samples }
 }
 
 priv fn id_of(name: str) -> u32 { std.bytes.load_u32_le(std.bytes.of_str(name), 0) }
@@ -326,7 +332,8 @@ priv fn load_sf2(bytes: [u8], file: Sf2, preset: u64) -> Loaded fails { Error } 
     for i in 0..numbers.len() {
         let sample = numbers.keys_view()[i]
         let head = file.samples.at + 46 * sample
-        let kind = u16_at(bytes, head + 44)
+        // Without the flag of a compressed one.
+        let kind = u16_at(bytes, head + 44) & 0xffef
         if kind != 2 && kind != 4 { continue }
         let other = numbers.lookup(u16_at(bytes, head + 42))
         if instrument.recordings[i].source is .Inside(s) {
@@ -346,6 +353,11 @@ priv fn Sf2.samples_at(file: Sf2, bytes: [u8], head: u64) -> Option<Samples> {
     let start = u32_at(bytes, head + 20)
     let end = u32_at(bytes, head + 24)
     let rate = std.bytes.load_u32_le(bytes, head + 36)
+    if file.packs && u16_at(bytes, head + 44) & 0x8010 == 0x10 {
+        // The end is the last byte. The size of the chunk is known to two bytes.
+        if start >= end || end / 2 > file.sound.count || rate == 0 || rate > 768_000 { return .None }
+        return .Some(Samples { frames: 0, bytes: end - start + 1, rate, at: file.sound.at + start })
+    }
     let in_rom = u16_at(bytes, head + 44) >= 0x8000
     if in_rom || start >= end || end > file.sound.count || rate == 0 || rate > 768_000 { return .None }
     let fine: Option<u64> = if file.fine is .Some(f) { .Some(f + start) } else { .None }
@@ -369,12 +381,15 @@ priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer)
         let r = range_of(id)
         sum[id] = std.num.clamp(lower.amounts[id] + upper.amounts[id], r.0, r.1)
     }
-    let own = u32_at(bytes, head + 20).to_i64()
-    let last = frames.to_i64()
+    // The loop of a compressed recording counts from its beginning, and nothing here knows where that ends.
+    let packed = frames == 0
+    let own = if packed { 0 } else { u32_at(bytes, head + 20).to_i64() }
+    let last = if packed { 4_294_967_295 } else { frames.to_i64() }
+    let past = sum[1] + 32768 * sum[12]
     let loop_start = u32_at(bytes, head + 28).to_i64() - own + sum[2] + 32768 * sum[45]
     let loop_end = u32_at(bytes, head + 32).to_i64() - own + sum[3] + 32768 * sum[50]
     let start = std.num.clamp(sum[0] + 32768 * sum[4], 0, last)
-    let end = std.num.clamp(last + sum[1] + 32768 * sum[12], start, last)
+    let end = std.num.clamp(last + past, start, last)
     let loops = loop_start >= 0 && loop_start < loop_end && loop_end <= last
     let written = bytes[head + 40]
     let root = if sum[ROOT] >= 0 && sum[ROOT] <= 127 {
@@ -389,7 +404,8 @@ priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer)
         tune: (100 * sum[51] + sum[52]).to_f64() + bytes[head + 41].to_i8().to_f64()
         key_track: sum[56].to_f64()
         start: start.to_u64()
-        end: .Some(end.to_u64())
+        end: if packed { .None } else { .Some(end.to_u64()) }
+        cut: if packed { std.num.max(0, -past).to_u64() } else { 0 }
         gain: from_db(sum[48].to_f64() / -10.0)
         pan: sum[PAN].to_f64() / 500.0
         velocity_curve: std.num.clamp(lower.velocity + upper.velocity, 0, 1440).to_f64() / 480.0
@@ -448,7 +464,7 @@ priv fn zone_of(bytes: [u8], head: u64, frames: u64, upper: Layer, lower: Layer)
 /// Copies frames of a recording, from frame `from` on, into `out` as values from -1 to 1. Returns how many
 /// there were. `bytes` is the SF2 file.
 pub fn read_samples(bytes: [u8], samples: Samples, from: u64, mut out: [f32]) -> u64 {
-    if from >= samples.frames || samples.at > bytes.len() || samples.frames > (bytes.len() - samples.at) / 2 { return 0 }
+    if samples.bytes > 0 || from >= samples.frames || samples.at > bytes.len() || samples.frames > (bytes.len() - samples.at) / 2 { return 0 }
     let count = std.num.min(out.len(), samples.frames - from)
     let fine: Option<u64> = samples.fine
     if fine is .Some(f) && (f > bytes.len() || samples.frames > bytes.len() - f) { return 0 }

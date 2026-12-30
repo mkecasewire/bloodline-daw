@@ -1,0 +1,115 @@
+/// Notes that bend on their own: the curves of written notes, and the fingers of a keyboard that tells them apart.
+namespace engine
+
+/// `Lane.what` of the curves of one note of the song, by its place in the plan: pitch in semitones (0), brightness (1) and
+/// pressure (2). Times count from the beginning of the note.
+priv const NOTE_CURVES: u64 = 6
+/// The same for the notes of the cells, by their place among those. Times are in beats.
+priv const CELL_CURVES: u64 = 7
+/// The points of all these curves together.
+priv const MAX_CURVE_POINTS: u64 = 200_000
+
+/// The curves of one note: the first point of each and how many it has.
+@derive(Copy)
+priv struct NoteCurve {
+    note: u64
+    first: [u64; 3] = [0; 3]
+    count: [u64; 3] = [0; 3]
+}
+
+/// Curves with the points they are made of. One unit of their times lasts `unit` frames.
+@derive(Copy)
+struct Curves {
+    rows: [NoteCurve]
+    points: [Point]
+    unit: f64
+}
+
+/// Takes the curves of notes off the end of sorted lanes, with their times multiplied by `scale`.
+priv fn take_curves(mut lanes: Vec<Lane>, mut points: Vec<Point>, what: u64, scale: f64) -> Vec<NoteCurve> {
+    let at = std.slice.partition_point(lanes.view_of()) { l => l.what < what }
+    let rows: Vec<NoteCurve> = []
+    for l in lanes[at..] {
+        if rows.is_empty() || rows[rows.len() - 1].note != l.index { rows.push(NoteCurve { note: l.index }) }
+        let last = rows.len() - 1
+        rows[last].first[l.param] = l.first
+        rows[last].count[l.param] = l.count
+        for k in l.first..l.first + l.count { points[k].at *= scale }
+    }
+    lanes.truncate(at)
+    rows
+}
+
+/// Copies the points of a note's curves behind those of another table, for the note at place `note` there.
+priv fn copy_curve(c: NoteCurve, from: [Point], note: u64, mut to: Vec<Point>) -> NoteCurve {
+    let out = NoteCurve { note }
+    for k in 0..3u64 {
+        out.first[k] = to.len()
+        out.count[k] = c.count[k]
+        for x in from[c.first[k]..c.first[k] + c.count[k]] { to.push(x) }
+    }
+    out
+}
+
+/// Tells each note which curves it has.
+priv fn link_curves(mut notes: Vec<Note>, rows: [NoteCurve]) {
+    for i in 0..rows.len() { notes[rows[i].note].own = (i + 1).to_u32() }
+}
+
+/// Where a note's curves are, `frames` after its beginning. `own` is as in `Note`.
+fn Curves.finger(c: Curves, own: u32, frames: u64) -> synth.Finger {
+    let i = own.to_u64()
+    if i == 0 || i > c.rows.len() { return synth.Finger {} }
+    let time = frames.to_f64() / c.unit
+    let now = [0.0f64; 3]
+    for k in 0..3u64 {
+        let (first, count) = (c.rows[i - 1].first[k], c.rows[i - 1].count[k])
+        if count > 0 { now[k] = lane_value(c.points[first..first + count], time) }
+    }
+    synth.Finger { bend: now[0], brightness: now[1], pressure: now[2] }
+}
+
+/// The curves that belong to what `notes_now` returns.
+priv fn curves_now(m: Mix, g: Grid, i: u64, rate: f64) -> Curves {
+    let k = m.strips[i].deck
+    if k != NO_UNIT && g.decks[k].now is .Notes(c) { return Curves { rows: g.curves, points: g.points, unit: 60.0 * rate / g.noted_at[c] } }
+    Curves { rows: m.plan.curves, points: m.plan.points, unit: 1.0 }
+}
+
+/// Moves the written notes that sound to where their curves are at the end of this step.
+fn Engine.bend_notes(mut e: Engine, frames: u64) {
+    if !e.playing || frames == 0 || !e.current.plan.bends { return }
+    for i in 0..e.current.strips.len() {
+        let slot = e.current.players[i]
+        if slot == NO_UNIT || !e.players[slot].bent { continue }
+        let (_, pos, _) = notes_now(e.current, e.grid, i, e.pos, e.round)
+        e.players[slot].follow_curves(curves_now(e.current, e.grid, i, e.rate), pos + frames)
+    }
+}
+
+fn Player.follow_curves(mut p: Player, curves: Curves, now: u64) {
+    for key in 0..128u64 {
+        if p.own[key] == 0 || p.ends[key] == 0 { continue }
+        let _ = p.instrument.touch(key.to_u32(), false, curves.finger(p.own[key], std.u64.saturating_sub(now, p.began[key])))
+    }
+}
+
+/// Moves the finger on one key of a live instrument, also before the note, which then starts there. It rests again once the key is let
+/// go. False, and no change, for an instrument that bends all its notes together, an unknown track or a value out of range.
+pub fn Engine.express(mut e: Engine, track: u32, key: u32, f: synth.Finger) -> bool {
+    if key > 127 || !f.is_valid() { return false }
+    let .Some(i) = e.current.strips.view_of().find_index({ s => s.id == track.to_u64() }) else { return false }
+    let slot = e.current.players[i]
+    if slot == NO_UNIT || !synth.bends_each(e.players[slot].kind) { return false }
+    e.players[slot].hand[key.to_u64()] = f
+    if e.players[slot].live[key.to_u64()] { let _ = e.players[slot].instrument.touch(key, true, f) }
+    true
+}
+
+/// Moves the finger on one key: pitch from −48 to 48 semitones, brightness from −1 to 1, pressure from 0 to 1.
+@export("bl_express")
+pub fn bl_express(handle: u64, track: u32, key: u32, bend: f64, brightness: f64, pressure: f64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.express(track, key, synth.Finger { bend, brightness, pressure })
+}
