@@ -156,6 +156,8 @@ pub struct Engine {
     /// Fades what still rings after a second stop or a long tail.
     priv fade: Ramp = Ramp { now: 1.0, target: 1.0 }
     priv gain: Ramp
+    /// Frames left in a step already sampled, including across calls to render.
+    priv automation_left: u64 = 0
     priv peak_l: f32 = 0.0
     priv peak_r: f32 = 0.0
     priv playing: bool = false
@@ -207,10 +209,6 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         e.sweep_units()
         // If a whole plan is waiting, keep its prepared voices and its mapping to the old strips.
         if e.pending && e.next.plan.whole {
-            for i in 0..plan.tracks.len() {
-                e.next.strips[i].left = ramp_at(plan.tracks[i].left)
-                e.next.strips[i].right = ramp_at(plan.tracks[i].right)
-            }
             plan.whole = true
             swap_material(mut e.next.plan, mut plan)
             e.next.plan = move plan
@@ -225,6 +223,7 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
     let table = words[words.len() - words[19].to_u64() * CELL_WORDS..]
     let .Some(grid) = new_grid(plan, table, e.rate) else { return PLAN_CELL }
     e.sweep_units()
+    read_lanes(mut plan, e.pos.to_f64() / e.rate)
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -287,17 +286,20 @@ priv fn Engine.begin_change(mut e: Engine) {
     if e.dip_left == 0 { e.activate() }
 }
 
-/// The clips and notes, which a plan without material leaves as they are.
+/// The clips, notes and automation, which a short plan leaves as they are.
 priv fn swap_material(mut a: Plan, mut b: Plan) {
     std.mem.swap(mut a.clips, mut b.clips)
     std.mem.swap(mut a.notes, mut b.notes)
     std.mem.swap(mut a.note_rows, mut b.note_rows)
+    std.mem.swap(mut a.lanes, mut b.lanes)
+    std.mem.swap(mut a.points, mut b.points)
 }
 
 /// Rotate prepared buffers, leaving the retired mix for set_plan to reclaim.
 /// Carry over the ramps and peaks as they are now, not as they were when queued.
 priv fn Engine.activate(mut e: Engine) {
     e.pending = false
+    e.automation_left = 0
     let live = e.live()
     let smooth = to_frame(SMOOTH_S, e.rate).to_u32()
     let rise = e.swap_frames().to_u32()
@@ -306,6 +308,7 @@ priv fn Engine.activate(mut e: Engine) {
         std.mem.swap(mut e.current.plan, mut e.next.plan)
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
+        read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
         apply_settings(e.current, mut e.units)
         apply_players(e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -330,6 +333,7 @@ priv fn Engine.activate(mut e: Engine) {
     }
     if e.swap_left == 0 { std.mem.swap(mut e.old, mut e.current) }
     std.mem.swap(mut e.current, mut e.next)
+    read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_players(e.current, mut e.players, e.samples)
@@ -341,6 +345,11 @@ priv fn Engine.activate(mut e: Engine) {
         ramp_to(mut e.current.main_dip, 1.0, rise)
     }
     for s in mut e.old.strips { s.kept = false }
+    for index in 0..e.current.strips.len() {
+        let t = e.current.plan.tracks[index]
+        e.current.strips[index].left = ramp_at(t.left)
+        e.current.strips[index].right = ramp_at(t.right)
+    }
     for s in mut e.current.strips {
         if s.previous is .Some(i) {
             e.old.strips[i].kept = true
@@ -547,6 +556,8 @@ fn Engine.land(mut e: Engine, to: Jump) {
         e.tail_from = 0
     }
     if !e.live() { e.settle() }
+    e.automation_left = 0
+    automate(mut e, 0)
 }
 
 /// Playback takes over from the tail, whose effects run on.
@@ -652,7 +663,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
     drain_one(mut e.players)
     let done = 0u64
     while done < n && (e.live() || e.count_left > 0) {
-        let take = n - done
+        let take = if e.live() { STEP } else { n - done }
         let counting = e.count_left > 0
         if counting { take = std.num.min(take, e.count_left) }
         if e.live() {
@@ -671,6 +682,15 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         let looping = e.playing && e.pos < e.current.plan.loop_end
         if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.playing { take = std.num.min(take, e.switch_decks()) }
+        if e.live() && !e.current.plan.lanes.is_empty() {
+            // Choose the endpoint before cutting the run to fit the caller's buffer.
+            if e.automation_left != take {
+                automate(mut e, take.to_u32())
+                e.automation_left = take
+            }
+            e.automation_left -= std.num.min(take, n - done)
+        }
+        take = std.num.min(take, n - done)
         if e.live() {
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             // Before the metronome, which is not part of the song.
@@ -706,6 +726,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
             if e.count_left == 0 {
                 e.click_left = 0
                 e.playing = true
+                e.automation_left = 0
                 e.landed = true
                 e.grid.launcher.start()
                 e.end_tail()
