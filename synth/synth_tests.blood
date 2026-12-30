@@ -64,6 +64,13 @@ priv fn pure(kind: u32) -> Instrument {
         assert i.set(7, 1.0)
         return i
     }
+    if kind == DRONE {
+        let i = make(DRONE, 48_000.0)
+        for p in [catalog.DRONE_BRIGHT, catalog.DRONE_THREAT, catalog.DRONE_WANDER, catalog.DRONE_BREATH, catalog.DRONE_RUMBLE, catalog.DRONE_SPARKS, catalog.DRONE_WHEEL] {
+            assert i.set(p, 0.0)
+        }
+        return i
+    }
     if kind == ACID {
         // Little is left of the saw but its lowest tone.
         let i = make(ACID, 48_000.0)
@@ -92,6 +99,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == SAMPLED { return SAMPLED_LEVEL }
     if kind == PIANO { return catalog.PIANO_LEVEL }
     if kind == WAVETABLE { return catalog.WT_LEVEL }
+    if kind == DRONE { return catalog.DRONE_LEVEL }
     if kind == STRINGS { return 10 }
     if kind == GRANULAR { return 21 }
     if kind == CHOIR { return catalog.VOICES_LEVEL }
