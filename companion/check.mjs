@@ -123,7 +123,7 @@ for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), jo
   writeFileSync(path, set)
 }
 assert.ok(companion.sets)
-const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
+const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what), { stdio: 'inherit' }).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
 const refused = /may not look for sets/
 const nobody = () => assert.fail('nothing may be listed')
 let asked = 0
@@ -191,8 +191,8 @@ assert.match(packs.id, /^[0-9a-f]{32}$/)
 const listed = []
 await companion.samples(packs.id, (paths) => listed.push(...paths))
 assert.deepEqual(listed.filter((path) => path !== 'link.wav').sort(), ['fake.wav', 'loose.wav', 'Ünï (1)/Deep/{kick}  1.WAV'])
-const deep = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
-assert.ok(wave.equals(Buffer.from(await deep.arrayBuffer())))
+const buried = await companion.sample(packs.id, 'Ünï (1)/Deep/{kick}  1.WAV')
+assert.ok(wave.equals(Buffer.from(await buried.arrayBuffer())))
 const noes = new Set()
 for (const path of ['../outside.wav', '../Packs 2/other.wav', 'Ünï (1)/../loose.wav', `${nearShown}/outside.wav`, '/outside.wav', '//127.0.0.1/c$/x.wav', 'notes.txt', 'fake.wav', 'none.wav', '', ...links])
   await companion.sample(packs.id, path).then(() => assert.fail(`${path} was read`), (error) => noes.add(error.message))
@@ -200,7 +200,7 @@ await companion.sample('0'.repeat(32), 'loose.wav').catch((error) => noes.add(er
 assert.deepEqual([...noes], ['There is no such audio file on this computer'])
 await press('take')
 await until(() => companion.sample(packs.id, 'loose.wav').then(() => false, () => true))
-await assert.rejects(deep.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
+await assert.rejects(buried.arrayBuffer(), /no such audio file/, 'also in the middle of a file')
 await assert.rejects(companion.samples(packs.id, nobody), /Choose this folder again/)
 rmSync(near, { recursive: true })
 step(`a chosen folder is listed and read, nothing beside it is (links tried: ${links.length}), and it can be taken back`)
