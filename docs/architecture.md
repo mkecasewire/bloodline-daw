@@ -87,7 +87,8 @@ only when its number, tempo, ordered track ids, kinds and outputs, ordered devic
 samples may differ.
 
 `speed` is how many seconds of the named sample one second of the song plays. `offset_s` counts in that sample; `dur_s` and
-the fades count in the song. `bl_plan` still refuses a speed other than 1 with code 6.
+the fades count in the song. A speed from 1/16 to 16 is accepted.
+Other speeds than 1 read between the frames of the sample, so the sound is higher or lower but in time.
 
 Up to 2,048 lanes share 100,000 points in lane order. Each targets a different parameter.
 For `what = 0`, `index` names a track (`param` 0 volume or 1 pan) or the main track at `track_count` (volume only).
@@ -199,6 +200,10 @@ A seek, a wrap or a stop clears its captured audio. Other devices keep their nor
   `drop_stretch` is also for audio that is no longer in storage.
 - Until its audio is ready a clip plays, in time, the audio of the same pitch nearest in speed, its sample included, or else its sample.
   `clip_waits` tells. Audio that no clip needs or plays instead goes when an edit or gesture ends. A project holds up to 1,000.
+- `web/stretches.js` does the host's part after every change: it asks `app_stretch_next`, has `web/stretch-worker.js` make it,
+  sends it to the engine, says `app_stretch_done` and only then stores it, because a save forgets audio that the project does
+  not name. Another id ends the worker. Exports wait until nothing is missing. Project files leave stretched audio out.
+- When the engine has no room for a sample, `web/audio.js` drops those that the newest whole plan does not use and tries once more.
 - A cell of the launcher cannot take such a clip, and tracks sent as a file arrive without their stretched audio.
 
 ## Clip launcher in `session`
@@ -242,6 +247,7 @@ bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that
 bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
+bl_stretch(sample_rate: f32, speed: f64, semitones: f64, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
 
@@ -252,6 +258,9 @@ worker, like `bl_tempo`, which the page asks about every imported file.
 `bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
 and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
 hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
+
+`bl_stretch` does the same with a whole recording at one speed, 0.25 to 4, and up to 24 semitones up or down, with the
+`stretch` package. For mono, `right` and `out_r` are empty.
 
 Render steps end at multiples of 64 timeline frames, or sooner for a loop, jump or change of plan. Tracks and groups run
 last to first, then returns, then the main track. The metronome comes after the main fader, so the main volume does not
@@ -349,6 +358,10 @@ app_preview_state(h, id: u32, position_s: f64, playing: bool)     file player st
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
+app_stretch_next(h, mut out: [f64]) -> u32       the stretched audio to make now: id, sample, speed, semitones; 0 when nothing is missing, otherwise 4
+app_stretch_done(h, id: u32, frames: u32) -> bool     it is in the engine; frames 0 means it cannot be made; false if nobody wants it now
+app_stretch_drop(h, id: u32) -> bool             stretched audio that is no longer in storage
+app_stretches(h, mut out: [u32]) -> u32          the ids of all stretched audio there is
 app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
 app_spectrum(h, mut out: [f64]) -> u32          8 words for the frequency view, 0 when hidden
