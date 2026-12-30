@@ -11,6 +11,16 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
         v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m) }
         v.end_memo(move memo)
     }
+    // Keep typing out of the memo so it need not rebuild the waveforms.
+    if m.edit is .Some(e) && e.what is .ClipName { id } && m.song.clip(id) is .Some(c) {
+        let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? 0
+        let width = std.f64.min(m.timeline_w(), std.f64.clamp(session.seconds_to_beats(c.dur, m.bpm()) * m.zoom, 110.0, 240.0))
+        let pad = ui.Insets {
+            left: std.f64.clamp(m.x_of(c.start), 0.0, m.timeline_w() - width).to_f32()
+            top: std.f64.max(0.0, m.row_y(row)).to_f32(), right: 0.0, bottom: 0.0
+        }
+        v.col("clip-name", ui.Box { h: .Fill, pad }) { mut v => edit_field(mut v, e, "Clip name", width, 21.0) }
+    }
 }
 
 /// Adds a value to a memo stamp.

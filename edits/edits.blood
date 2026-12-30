@@ -1,0 +1,2 @@
+/// Edits that make a new recording from an old one: reverse, fade, trim, join.
+namespace edits
