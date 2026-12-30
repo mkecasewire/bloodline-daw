@@ -1,0 +1,31 @@
+/// Tests for changing the zones of a sampled instrument.
+namespace session
+
+test "changed zones keep the instrument and its settings, are one undo step and ask for a whole plan" {
+    let s = fixture()
+    let _ = add_sample(mut s, 32_000)
+    let zones = sampled_zones()
+    let id = s.set_sampled(1, zones, [1, 2]) ?? 0
+    assert s.set_device_param(id, catalog.SAMPLED_TUNE, 50.0)
+    let before = read_words(s, 0.0)
+    let changed = zones.clone()
+    changed[2 + multisample.ZONE_WORDS * 3] = 61.0
+    assert s.set_zones(id, changed, [2, 1])
+    assert s.device(id) is .Some(d) && d.zones() == changed.view_of() && d.samples == [2, 1] && d.params[catalog.SAMPLED_TUNE.to_u64()] == 50.0
+    assert s.next_step(true) is .Some(x) && x.name.starts_with("Change the zones of ")
+    // The plan with the old material is no longer enough.
+    let after = read_words(s, before[13])
+    assert after[14] != 0.0 && after[13] != before[13]
+    assert s.undo() && s.device(id) is .Some(e) && e.zones() == zones.view_of() && e.samples == [1, 2]
+    let back = read_words(s, after[13])
+    assert back[14] != 0.0
+}
+
+test "zones that are not valid change nothing" {
+    let s = fixture()
+    let zones = sampled_zones()
+    let id = s.set_sampled(1, zones, [1, 1]) ?? 0
+    let rev = s.revision()
+    assert !s.set_zones(id, zones, [1]) && !s.set_zones(id, zones, [1, 9]) && !s.set_zones(id, zones[1..], [1, 1]) && !s.set_zones(id, [], [1, 1])
+    assert !s.set_zones(77, zones, [1, 1]) && s.set_zones(id, zones, [1, 1]) && s.revision() == rev
+}

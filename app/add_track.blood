@@ -45,13 +45,14 @@ pub fn Model.notes_at(mut m: Model, x: f64, y: f64) -> bool {
 }
 
 /// The kinds of track to add, side by side.
-priv fn draw_add(mut v: ui.View<Msg>) {
+priv fn draw_add(mut v: ui.View<Msg>, m: Model) {
     let font = ui.Font.aligned(11.0, ui.FACE_REGULAR, .Center)
     v.stack("plus", ui.Box { w: px(16.0), h: px(28.0) }) { mut v => icon_at(mut v, .Plus, 10.0, 28.0, TEXT) }
     group(mut v, "kinds") { mut v =>
         value_button(mut v, "audio", "Audio track", "Audio track", .Plain, 68.0, 26.0, font, Msg.AddTrack)
         value_button(mut v, "instrument", "Instrument track", "Instrument track", .Plain, 92.0, 26.0, font, Msg.AddInstrument)
-        value_button(mut v, "return", "Add a return", "Return", .Plain, 46.0, 26.0, font, Msg.AddReturn)
+        // Narrow headers have no room for it; the search adds one.
+        if m.heads_w() == HEADS_W { value_button(mut v, "return", "Add a return", "Return", .Plain, 46.0, 26.0, font, Msg.AddReturn) }
     }
 }
 
