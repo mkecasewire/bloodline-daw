@@ -69,3 +69,61 @@ pub fn Session.slice_clip(mut s: Session, id: u32, slices: [Slice]) -> Vec<u32> 
     place(mut s.p, move parts)
     if finish(mut s, move before) { made } else { [] }
 }
+
+/// A part of a clip that plays at a place of its own.
+@derive(Copy, Eq)
+pub struct Piece {
+    /// Where it begins in the clip and how long it is, counted in its source.
+    pub inside: f64
+    pub dur: f64
+    /// The beat it starts on.
+    pub start: f64
+    /// Multiplies the clip's gain.
+    pub gain: f64 = 1.0
+    /// It begins with a hit. If not, a crossfade joins it to the piece it touches.
+    pub hit: bool = false
+}
+
+/// Puts pieces of an audio clip on a track, as one undo step, and returns their ids. On its own track they replace the clip.
+/// Returns none, changing nothing, for another clip or track, pieces that overlap or reach outside the clip, a frozen track,
+/// or too many clips.
+pub fn Session.arrange_clip(mut s: Session, id: u32, track: u32, pieces: [Piece]) -> Vec<u32> {
+    let .Some(i) = clip_index(s.p, id) else { return [] }
+    let c = s.p.clips[i].clone()
+    let bpm = s.p.bpm
+    let end = c.end(bpm)
+    if is_notes(s, c) || kind_of(s.p, track) != .Some(TRACK) || pieces.is_empty() || pieces.len() > MAX_CLIPS { return [] }
+    let before = s.p.clone()
+    let speed = c.speed(bpm)
+    let parts: Vec<Clip> = []
+    let from = c.start
+    for x in pieces {
+        if !within(x.inside, 0.0, c.dur) || !within(x.dur, MIN_CLIP_S, c.dur - x.inside + 0.000001) { s.p = before; return [] }
+        if !within(x.start, from - TOUCH, end) || !within(x.gain, 0.0, 1.0) { s.p = before; return [] }
+        // The very start and end of the clip keep their own fades.
+        let own = parts.is_empty() && x.inside == 0.0
+        let part = Clip {
+            id: new_id(mut s.p), track, start: x.start, offset: c.offset + x.inside, dur: std.f64.min(x.dur, c.dur - x.inside), gain: c.gain * x.gain
+            fade_in: if own { c.fade_in } else { SLICE_FADE_IN_S * speed }, fade_out: SLICE_FADE_OUT_S * speed, cross_in: 0.0, cross_out: 0.0, ..c.clone()
+        }
+        from = part.end(bpm)
+        if from > end + TOUCH { s.p = before; return [] }
+        if !x.hit && !parts.is_empty() {
+            let prev = parts.len() - 1
+            if touch(s.p, parts[prev], part) {
+                parts[prev].fade_out = 0.0
+                parts[prev].cross_out = SLICE_BLEND_S
+                part.fade_in = 0.0
+                part.cross_in = SLICE_BLEND_S
+            }
+        }
+        parts.push(move part)
+    }
+    let last = parts.len() - 1
+    if std.f64.abs(parts[last].offset + parts[last].dur - c.offset - c.dur) <= 0.000001 { parts[last].fade_out = c.fade_out }
+    for part in mut parts { fit_fades(mut part) }
+    let made = [part.id for part in parts]
+    if track == c.track { s.p.clips.remove(i) catch { NotFound { .. } => return [] } }
+    place(mut s.p, move parts)
+    if finish(mut s, move before) { made } else { [] }
+}

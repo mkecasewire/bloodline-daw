@@ -1,0 +1,331 @@
+/// "New beat from this loop…": plays the slices of a loop in another order, chosen by `remix`.
+/// The cuts come from the panel of `slices.blood`, which finds the hits.
+namespace app
+
+/// Before and After play the loop of the clip, or stop it.
+@derive(Copy)
+pub enum BeatMsg { Open, Ignore, Far { index: u32 }, Dense { index: u32 }, Fill, Another { back: bool }, Below { on: bool }, Before, After, Apply }
+
+@derive(Copy, Eq)
+priv enum Trial { None, Before, After }
+
+/// The choices of the panel. They stay for the next loop; the same ones give the same beat.
+@derive(Copy)
+pub struct NewBeat {
+    far: u32 = 1
+    /// 0 for fewer hits, 1 for as many, 2 for more.
+    dense: u32 = 1
+    fill: bool = true
+    number: u32 = 1
+    /// On a new track below instead of in place of the loop.
+    below: bool = false
+    /// What plays. The song then holds it in a gesture that is always taken back.
+    trial: Trial = .None
+}
+
+priv const FAR: [(str, u64); 3] = [("A little", 35), ("Further", 70), ("A lot", 100)]
+priv const DENSE: [str; 3] = ["Sparser", "Same", "Denser"]
+/// Counts the package works in, for each beat.
+priv const UNITS: f64 = 4000000.0
+priv const MAX_CUTS: u64 = 128
+priv const MAX_UNITS: f64 = 4294967295.0
+/// Shortest rest of a slot that is filled, in seconds of the recording.
+priv const LEAST_REST_S: f64 = 0.004
+priv const BEAT_W: f64 = 900.0
+priv const BEAT_H: f64 = 388.0
+priv const BEAT_WAVE_H: f64 = 84.0
+
+/// Whether a beat is being tried in the song.
+pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_gesture() }
+
+/// The project to store: a beat that is only being tried is not part of it.
+pub fn Model.saved(m: Model) -> str { if m.trying_beat() { m.song.save_base() } else { m.song.save() } }
+
+/// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
+pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
+    if m.beat.trial == .None || msg is .Beat { .. } | .Slices { .. } | .Hover { .. } { return false }
+    quiet_beat(mut m)
+    msg is .PlayStop | .Continue | .Stop
+}
+
+priv fn quiet_beat(mut m: Model) {
+    if m.beat.trial == .None { return }
+    m.beat.trial = .None
+    if m.song.in_gesture() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    if m.slicing.source is .Some(c) && m.song.clip(c.id).is_some() { m.picked = [c.id] }
+    m.stale = true
+}
+
+// Something else, such as an import, may have closed the panel or the gesture.
+priv fn check_beat(mut m: Model) {
+    if !m.trying_beat() { quiet_beat(mut m) }
+}
+
+// Puts what is heard into the song, with the loop around it.
+priv fn try_beat(mut m: Model) {
+    if m.beat.trial == .None { return }
+    let .Some(c) = m.slicing.source.clone() else { return }
+    let _ = m.song.restart()
+    let _ = m.song.set_loop(c.start, c.end(m.bpm()))
+    let _ = m.song.set_loop_on(true)
+    if m.beat.trial == .After { let _ = put_beat(mut m, c) }
+}
+
+// The ids of the new clips, none if they do not fit.
+priv fn put_beat(mut m: Model, c: session.Clip) -> Vec<u32> {
+    let pieces = beat_pieces(m)
+    let track = if m.beat.below { track_below(mut m, c, "${c.name} beat") ?? return [] } else { c.track }
+    m.song.arrange_clip(c.id, track, pieces)
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_beat(mut m: Model, msg: BeatMsg) {
+    if msg is .Open { open_slicing(mut m, true); return }
+    if m.slicing.source.is_none() || !m.slicing.beat { return }
+    m.menu = .NewBeat
+    match msg {
+        .Open | .Ignore => ()
+        .Far { index } => m.beat.far = index % 3
+        .Dense { index } => m.beat.dense = index % 3
+        .Fill => m.beat.fill = !m.beat.fill
+        .Another { back } => m.beat.number = if back { std.num.max(2, m.beat.number) - 1 } else { m.beat.number % 1000000 + 1 }
+        .Below { on } => m.beat.below = on
+        .Before => { hear_beat(mut m, .Before); return }
+        .After => { hear_beat(mut m, .After); return }
+        .Apply => { apply_beat(mut m); return }
+    }
+    try_beat(mut m)
+}
+
+priv fn hear_beat(mut m: Model, what: Trial) {
+    if m.beat.trial == what { quiet_beat(mut m); return }
+    if m.taking() { m.notice = stop_first("hear a new beat"); return }
+    if what == .After && beat_pieces(m).is_empty() { return }
+    let fresh = m.beat.trial == .None
+    if fresh { m.song.begin() }
+    m.beat.trial = what
+    try_beat(mut m)
+    if fresh && m.slicing.source is .Some(c) {
+        let at = session.beats_to_seconds(c.start, m.bpm())
+        play(mut m, at)
+    }
+}
+
+priv fn apply_beat(mut m: Model) {
+    quiet_beat(mut m)
+    let .Some(c) = m.slicing.source.clone() else { return }
+    if !slicing_valid(m) || beat_pieces(m).is_empty() { return }
+    m.song.begin()
+    let made = put_beat(mut m, c)
+    if made.is_empty() {
+        m.song.cancel()
+        // A frozen track says so itself.
+        m.notice = "There is no room for this beat. A project holds up to ${session.MAX_CLIPS} clips and ${session.MAX_TRACKS} tracks."
+        return
+    }
+    m.song.commit()
+    m.menu = .None
+    end_slicing(mut m)
+    if m.beat.below && m.song.clip(made[0]) is .Some(x) {
+        let track = x.track
+        // An undone track may have had the same id.
+        m.heights.remove(track)
+        m.track = .Some(track)
+    }
+    m.notice = "New beat ${m.beat.number} from “${c.name}” is ${made.len()} clips."
+    m.picked = made
+}
+
+// A slice of the loop: its place in the clip and whether a hit begins it.
+@derive(Copy)
+priv struct Hit { inside: f64, dur: f64, hit: bool }
+
+// The slices and where `remix` finds them. A cut whose grid line is taken stays inside the slice before it.
+priv fn beat_cuts(m: Model, c: session.Clip) -> (Vec<Hit>, Vec<remix.Cut>) {
+    let step = if m.slicing.beats == 0.125 { 0.125 } else { HIT_GRID }
+    let bar = m.song.project().beats_per_bar.to_f64()
+    let total = c.end(m.bpm()) - c.start
+    let slices: Vec<Hit> = []
+    let cuts: Vec<remix.Cut> = []
+    if total * UNITS > MAX_UNITS { return (slices, cuts) }
+    let last_line = -1.0
+    let last_bar = -1.0
+    for x in slices_of_clip(m) {
+        let line = if cuts.is_empty() { 0.0 } else { session.snap(x.start - c.start, step) }
+        if line <= last_line || line > total - 0.01 { continue }
+        let in_bar = std.f64.floor((line + 0.000001) / bar)
+        let whole = std.f64.abs(line - std.f64.round(line)) < 0.000001
+        cuts.push(remix.Cut {
+            frame: ((x.start - c.start) * UNITS).to_u64(), grid: std.f64.round(line * UNITS).to_u64(), downbeat: in_bar != last_bar
+            // What stays: the hits on every beat, on every second one, or only the first of a bar.
+            strong: m.beat.far == 0 && whole || m.beat.far == 1 && whole && std.f64.round(line) % 2.0 == 0.0
+        })
+        slices.push(Hit { inside: x.inside, dur: 0.0, hit: x.hit })
+        last_line = line
+        last_bar = in_bar
+    }
+    for i in 0..slices.len() { slices[i].dur = (if i + 1 == slices.len() { c.dur } else { slices[i + 1].inside }) - slices[i].inside }
+    (slices, cuts)
+}
+
+// The slots of the new beat with their starts, none if the loop would stay as it is.
+priv fn beat_steps(m: Model, cuts: [remix.Cut], total: u64) -> Vec<(u64, remix.Step)> {
+    if cuts.len() < 2 || cuts.len() > MAX_CUTS { return [] }
+    let x = m.beat
+    let seed = x.number.to_u64() * 4
+    let .Some(steps) = remix.make(cuts, total, seed, remix.Settings { mode: .Shuffle, amount: FAR[x.far.to_u64()].1 }) else { return [] }
+    let out = with_starts(steps)
+    if x.dense != 1 {
+        let mode: remix.Mode = if x.dense == 0 { .Drop } else { .Roll }
+        let .Some(other) = remix.make(cuts, total, seed + 1, remix.Settings { mode, amount: 45 }) else { return [] }
+        for i in 0..out.len() {
+            out[i].1.silent = other[i].silent
+            out[i].1.repeats = other[i].repeats
+            out[i].1.gain = other[i].gain
+        }
+    }
+    if x.fill && remix.make(cuts, total, seed + 2, remix.Settings { mode: .Fill, amount: 100 }) is .Some(steps) {
+        // The last two beats, or one in a loop of up to a bar. Clips play forwards at one pitch, so of a fill they take the
+        // order and the repeats.
+        let long = total.to_f64() > (m.song.project().beats_per_bar.to_f64() + 0.5) * UNITS
+        let from = std.u64.saturating_sub(total, (if long { 2.0 } else { 1.0 } * UNITS).to_u64())
+        let fill = with_starts(steps)
+        for i in 1..out.len() { if cuts[i].grid >= from && !cuts[i].downbeat { out[i] = fill[i] } }
+    }
+    // A beat without its last slot would end early.
+    out[out.len() - 1].1.silent = false
+    let same = true
+    for i in 0..out.len() { if out[i].1.slice != i || out[i].1.silent || out[i].1.repeats != 1 { same = false } }
+    if same { [] } else { out }
+}
+
+priv fn with_starts(steps: [remix.Step]) -> Vec<(u64, remix.Step)> {
+    let at: u64 = 0
+    let out: Vec<(u64, remix.Step)> = []
+    for s in steps { out.push((at, s)); at += s.length }
+    out
+}
+
+/// The clips of the new beat, in order. None before the hits are known or if nothing would change.
+priv fn beat_pieces(m: Model) -> Vec<session.Piece> {
+    let .Some(c) = m.slicing.source else { return [] }
+    let bpm = m.bpm()
+    let end = c.end(bpm)
+    let (slices, cuts) = beat_cuts(m, c)
+    let total = std.f64.round((end - c.start) * UNITS).to_u64()
+    let steps = beat_steps(m, cuts, total)
+    let out: Vec<session.Piece> = []
+    for i in 0..steps.len() {
+        let (from, s) = steps[i]
+        if s.silent { continue }
+        let to = if i + 1 == steps.len() { total } else { steps[i + 1].0 }
+        if to <= from { continue }
+        for k in 0..s.repeats {
+            let a = c.start + (from + (to - from) * k / s.repeats).to_f64() / UNITS
+            let b = if to == total && k + 1 == s.repeats { end } else { c.start + (from + (to - from) * (k + 1) / s.repeats).to_f64() / UNITS }
+            fill_slot(mut out, c, slices[s.slice], a, b, s.gain.to_f64(), bpm)
+        }
+    }
+    out
+}
+
+// Plays a slice from one beat to another. If it is too short, its end goes on sounding, so that no hole opens.
+priv fn fill_slot(mut out: Vec<session.Piece>, c: session.Clip, x: Hit, a: f64, b: f64, gain: f64, bpm: f64) {
+    let want = c.inside(b, bpm) - c.inside(a, bpm)
+    if want < session.MIN_CLIP_S { return }
+    let rest = want - x.dur
+    let dur = std.f64.min(x.dur, want)
+    // A rounding error needs nothing. A very short rest takes a little of the slice.
+    if rest > 0.000001 && rest < LEAST_REST_S && dur > 3.0 * LEAST_REST_S {
+        dur -= LEAST_REST_S
+        rest += LEAST_REST_S
+    }
+    out.push(session.Piece { inside: x.inside, dur, start: a, gain, hit: x.hit })
+    let at = dur
+    while rest >= LEAST_REST_S {
+        let part = std.f64.min(rest, std.f64.max(LEAST_REST_S, x.dur / 2.0))
+        if rest - part < LEAST_REST_S && rest - part > 0.000001 { part = rest / 2.0 }
+        if part > x.dur { break }
+        out.push(session.Piece { inside: x.inside + x.dur - part, dur: part, start: c.beat_at(c.inside(a, bpm) + at, bpm), gain })
+        at += part
+        rest -= part
+    }
+}
+
+priv fn beat_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.slicing.source else { return }
+    let x = m.beat
+    let w = std.f64.min(BEAT_W, std.f64.floor(m.w) - 20.0)
+    let wave = w - 32.0
+    let (slices, _) = beat_cuts(m, c)
+    let pieces = beat_pieces(m)
+    let ready = !pieces.is_empty()
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - BEAT_H) / 2.0), w, BEAT_H) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Beat { msg: .Ignore })
+            v.decorative()
+            v.col("beat", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                line(mut v, "title", "New beat from “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                v.stack("wave", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_slices(mut v, m, c, slices_of_clip(m), wave, BEAT_WAVE_H) }
+                v.stack("result", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_beat(mut v, m, c, pieces, wave) }
+                cut_choices(mut v, m.slicing)
+                v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "far", "Change", 11.0, 0, TEXT)
+                    group(mut v, "fars") { mut v =>
+                        for i in 0..3u32 { beat_choice(mut v, FAR[i.to_u64()].0, 56.0, x.far == i, .Far { index: i }) }
+                    }
+                    line(mut v, "dense", "Density", 11.0, 0, TEXT)
+                    group(mut v, "densities") { mut v =>
+                        for i in 0..3u32 { beat_choice(mut v, DENSE[i.to_u64()], 56.0, x.dense == i, .Dense { index: i }) }
+                    }
+                    beat_choice(mut v, "Fill at the end", 92.0, x.fill, .Fill)
+                    v.space()
+                    line(mut v, "number", "Beat ${x.number}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+                    button(mut v, "previous", "Previous", if x.number > 1 { .Plain } else { .Off }, 70.0, 24.0, false, Msg.Beat { msg: .Another { back: true } })
+                    button(mut v, "another", "Another one", .Plain, 86.0, 24.0, false, Msg.Beat { msg: .Another { back: false } })
+                }
+                v.row("places-row", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                    group(mut v, "places-of-beat") { mut v =>
+                        beat_choice(mut v, "Replace the loop", 116.0, !x.below, .Below { on: false })
+                        beat_choice(mut v, "New track below", 116.0, x.below, .Below { on: true })
+                    }
+                    let text = if m.slicing.hits.is_none() { "Listening for hits…" }
+                        else if slices.len() > MAX_CUTS { "This loop has more than $MAX_CUTS slices. Choose fewer hits or a coarser grid." }
+                        else if slices.len() < 2 { "No hits found. Try more hits, or a grid." }
+                        else if !ready { "Beat ${x.number} is the same as the loop. Try another one, more hits or a grid." }
+                        else { "${pieces.len()} clips. The recording stays as it is." }
+                    line(mut v, "count", text, 11.0, 0, DIM_TEXT)
+                }
+                v.space()
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "before", if x.trial == .Before { "Stop listening" } else { "Hear before" }, if x.trial == .Before { .On } else { .Plain }, 96.0, 26.0, false, Msg.Beat { msg: .Before })
+                    button(mut v, "after", if x.trial == .After { "Stop listening" } else { "Hear after" }, if x.trial == .After { .On } else if ready { .Plain } else { .Off }, 96.0, 26.0, false, Msg.Beat { msg: .After })
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Use this beat", if ready { .On } else { .Off }, 100.0, 26.0, false, Msg.Beat { msg: .Apply })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn beat_choice(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: BeatMsg) {
+    button(mut v, label, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.Beat { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+// The new beat as it will look, with a line where each hit starts.
+priv fn paint_beat(mut v: ui.View<Msg>, m: Model, c: session.Clip, pieces: [session.Piece], w: f64) {
+    block(mut v, 0.0, 0.0, w, BEAT_WAVE_H, rgb(LANE))
+    let bpm = m.bpm()
+    let scale = w / c.dur
+    for x in pieces {
+        let at = std.f64.floor(c.inside(x.start, bpm) * scale)
+        let to = std.f64.min(w, std.f64.floor((c.inside(x.start, bpm) + x.dur) * scale))
+        if to > at { paint_part(mut v, m, c, x.inside, x.dur, at, to - at, BEAT_WAVE_H, x.gain) }
+        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(ON)) }
+    }
+}

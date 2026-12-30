@@ -17,7 +17,7 @@ pub enum SliceMsg {
     Apply
 }
 
-/// The panel and its choices. They stay for the next clip.
+/// The panel and its choices, which stay for the next clip. "New beat from this loop…" shares them; see `remix_panel.blood`.
 pub struct Slicing {
     /// The clip as it was when the panel opened. An edit of it closes the panel.
     source: Option<session.Clip> = .None
@@ -29,6 +29,8 @@ pub struct Slicing {
     /// 0 to cut at the hits.
     beats: f64 = 0.0
     to_grid: bool = false
+    /// The cuts are for a new beat.
+    beat: bool = false
 }
 
 priv const FIND_HITS: u32 = 133
@@ -44,13 +46,13 @@ priv const HIT_NEAR_S: f64 = 0.03
 priv const SLICE_GAP_S: f64 = 0.002
 
 priv fn slicing_valid(m: Model) -> bool {
-    m.menu is .Slices && m.slicing.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
+    (if m.slicing.beat { m.menu is .NewBeat } else { m.menu is .Slices }) && m.slicing.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
 }
 
 // Escape, a click outside and an edit of the clip end the panel.
 priv fn check_slices(mut m: Model) {
-    if m.slicing.source.is_none() || slicing_valid(m) { return }
-    if m.menu is .Slices { m.menu = .None }
+    if m.slicing.source.is_none() || slicing_valid(m) || m.trying_beat() { return }
+    if m.menu is .Slices | .NewBeat { m.menu = .None }
     end_slicing(mut m)
 }
 
@@ -64,17 +66,12 @@ priv fn end_slicing(mut m: Model) {
 /// Handles a message of the panel.
 pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
     if msg is .Open {
-        end_slicing(mut m)
-        if !one_recording(m) { m.notice = "Select one audio clip first."; return }
-        let .Some(c) = m.song.clip(m.picked[0]) else { return }
-        m.slicing.source = .Some(c.to_owned())
-        m.menu = .Slices
-        m.ask(FIND_HITS, c.id.to_f64())
+        open_slicing(mut m, false)
         return
     }
     // Every message closes the menu, so it opens again here.
     if m.slicing.source.is_none() { return }
-    m.menu = .Slices
+    m.menu = if m.slicing.beat { .NewBeat } else { .Slices }
     match msg {
         .Open | .Ignore => ()
         .Hits => m.slicing.beats = 0.0
@@ -84,8 +81,19 @@ pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
             m.slicing.sensitivity = if up { std.num.min(10, now + 1) } else { std.u32.saturating_sub(now, 1) }
         }
         .Move => m.slicing.to_grid = !m.slicing.to_grid
-        .Apply => apply_slices(mut m)
+        .Apply => if !m.slicing.beat { apply_slices(mut m) }
     }
+    try_beat(mut m)
+}
+
+priv fn open_slicing(mut m: Model, beat: bool) {
+    end_slicing(mut m)
+    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+    let .Some(c) = m.song.clip(m.picked[0]) else { return }
+    m.slicing.source = .Some(c.to_owned())
+    m.slicing.beat = beat
+    m.menu = if beat { .NewBeat } else { .Slices }
+    m.ask(FIND_HITS, c.id.to_f64())
 }
 
 priv fn apply_slices(mut m: Model) {
@@ -150,7 +158,7 @@ priv fn slices_of_clip(m: Model) -> Vec<session.Slice> {
             if cut.inside >= first && cut.inside <= last { cuts.push(cut) }
         }
     }
-    if m.slicing.to_grid { move_to_grid(mut cuts, if step == 0.0 { HIT_GRID } else { step }, c.end(bpm), session.seconds_to_beats(SLICE_GAP_S, bpm)) }
+    if m.slicing.to_grid && !m.slicing.beat { move_to_grid(mut cuts, if step == 0.0 { HIT_GRID } else { step }, c.end(bpm), session.seconds_to_beats(SLICE_GAP_S, bpm)) }
     cuts
 }
 
@@ -186,20 +194,8 @@ priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
             v.col("slices", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
                 line(mut v, "title", "Cut at hits", 14.0, ui.FACE_SEMIBOLD, TEXT)
                 line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-                v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave) }
-                v.row("where", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    group(mut v, "places") { mut v =>
-                        slice_choice(mut v, "hits", "Hits", 60.0, x.beats == 0.0, .Hits)
-                        for beats in [1.0f64, 0.5, 0.25, 0.125] {
-                            let label = grid_label(beats)
-                            slice_choice(mut v, label, label, 46.0, x.beats == beats, .Grid { beats })
-                        }
-                    }
-                    v.space()
-                    line(mut v, "sensitivity", "Sensitivity ${x.sensitivity * 10}%", 11.0, 0, TEXT)
-                    button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: false } })
-                    button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: true } })
-                }
+                v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave, SLICE_WAVE_H) }
+                cut_choices(mut v, x)
                 v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     let step = if x.beats == 0.0 { HIT_GRID } else { x.beats }
                     slice_choice(mut v, "move", "Move hits to the grid", 146.0, x.to_grid, .Move)
@@ -221,31 +217,52 @@ priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
+// Where to cut, for this panel and that of a new beat.
+priv fn cut_choices(mut v: ui.View<Msg>, x: Slicing) {
+    v.row("where", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        group(mut v, "places") { mut v =>
+            slice_choice(mut v, "hits", "Hits", 60.0, x.beats == 0.0, .Hits)
+            for beats in [1.0f64, 0.5, 0.25, 0.125] {
+                let label = grid_label(beats)
+                slice_choice(mut v, label, label, 46.0, x.beats == beats, .Grid { beats })
+            }
+        }
+        v.space()
+        line(mut v, "sensitivity", "Sensitivity ${x.sensitivity * 10}%", 11.0, 0, TEXT)
+        button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: false } })
+        button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, Msg.Slices { msg: .More { up: true } })
+    }
+}
+
 priv fn slice_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: SliceMsg) {
     button(mut v, key, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.Slices { msg })
     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
 // The waveform of the clip with a line for each cut: blue at a hit, red elsewhere.
-priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [session.Slice], w: f64) {
-    block(mut v, 0.0, 0.0, w, SLICE_WAVE_H, rgb(LANE))
-    let columns = std.num.max(1, w.to_u64())
-    let peaks = Vec.filled<session.Peak>(columns, session.Peak { min: 0.0, max: 0.0 })
-    if m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) {
-        let half = SLICE_WAVE_H * 0.46
-        for i in 0..columns {
-            let top = std.f64.min(half, half * std.f64.max(0.0, peaks[i].max.to_f64()))
-            let low = std.f64.min(half, half * std.f64.max(0.0, -peaks[i].min.to_f64()))
-            block(mut v, i.to_f64(), SLICE_WAVE_H / 2.0 - top, 1.0, 1.0 + top + low, rgb(DARK))
-        }
-    }
+priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [session.Slice], w: f64, h: f64) {
+    block(mut v, 0.0, 0.0, w, h, rgb(LANE))
+    paint_part(mut v, m, c, 0.0, c.dur, 0.0, w, h, 1.0)
     // More cuts than columns are one line in each.
     let drawn: f64 = 0.0
     for k in 1..cuts.len() {
         let at = std.f64.floor(cuts[k].inside / c.dur * w)
         if at <= drawn { continue }
         drawn = at
-        block(mut v, at, 0.0, 1.0, SLICE_WAVE_H, rgb(if cuts[k].hit { ON } else { RED }))
+        block(mut v, at, 0.0, 1.0, h, rgb(if cuts[k].hit { ON } else { RED }))
+    }
+}
+
+// The waveform of `dur` seconds from `inside` in the clip, `w` wide from `x`.
+priv fn paint_part(mut v: ui.View<Msg>, m: Model, c: session.Clip, inside: f64, dur: f64, x: f64, w: f64, h: f64, gain: f64) {
+    let columns = std.num.max(1, w.to_u64())
+    let peaks = Vec.filled<session.Peak>(columns, session.Peak { min: 0.0, max: 0.0 })
+    if !m.song.peaks(c.sample, c.offset + inside, c.offset + inside + dur, mut peaks) { return }
+    let half = h * 0.46
+    for i in 0..columns {
+        let top = std.f64.min(half, half * gain * std.f64.max(0.0, peaks[i].max.to_f64()))
+        let low = std.f64.min(half, half * gain * std.f64.max(0.0, -peaks[i].min.to_f64()))
+        block(mut v, x + i.to_f64(), h / 2.0 - top, 1.0, 1.0 + top + low, rgb(DARK))
     }
 }
 
