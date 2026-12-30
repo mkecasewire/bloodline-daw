@@ -106,50 +106,61 @@ pub fn Model.live_plugins(mut m: Model, track: u32, strip: ableton.Strip, before
     put_plugins(mut m, track, label, strip.devices, conversions, false, mut order, mut report)
 }
 
+priv fn PluginOrder.next(mut order: PluginOrder) -> u64 {
+    let ahead = if order.seen < order.before.len() { order.before[order.seen] } else { order.natives }
+    order.seen += 1
+    std.num.min(ahead, session.MAX_EFFECTS) + order.added
+}
+
+priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {
+    for c in conversions {
+        if c.source == source && c.replacement == id { return c.converted.clone() }
+    }
+    ""
+}
+
+priv fn match_plugin(vst: Vst, p: ableton.Plugin, enabled: bool, rack: bool, conversions: [LiveConversion]) -> (session.Plugin, bool, str) {
+    let name = if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
+    let plugin = session.Plugin {
+        id: p.id.clone(), vendor: p.vendor.clone(), name: name.clone(), state: p.state.clone()
+        vst2: p.vst2, instrument: p.instrument
+    }
+    let available = false
+    let reason = ""
+    if p.instrument { reason = "instrument, kept off" }
+    else if rack { reason = "rack, kept off" }
+    else if p.vst2 {
+        plugin.replacement = vst.replacement(p.name, p.vendor)
+        available = !plugin.replacement.is_empty()
+        if available {
+            plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
+            reason = if plugin.replacement_state.is_empty() { "replaced by VST3 with defaults" } else { "replaced by VST3 with converted settings" }
+        } else { reason = "no unique VST3 replacement, kept off" }
+    } else {
+        let found = installed(vst, p.id)
+        available = !found.is_empty()
+        if available { plugin.id = found }
+        else { reason = "missing VST3, kept off" }
+    }
+    let on = available && enabled
+    if available {
+        if !reason.is_empty() { reason.push(", ") }
+        reason.push(if on { "on" } else { "off in Live" })
+    }
+    if p.damaged { reason.push(", settings damaged or too large") }
+    (move plugin, on, move reason)
+}
+
 // A parallel rack cannot be reproduced by serial effects. Keep its devices switched off in source order.
 priv fn put_plugins(mut m: Model, track: u32, label: str, devices: [ableton.Device], conversions: [LiveConversion],
                     rack: bool, mut order: PluginOrder, mut report: Vec<str>) {
     for d in devices {
         if d.plugin is .Some(p) {
-            let name = if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
-            let plugin = session.Plugin {
-                id: p.id.clone(), vendor: p.vendor.clone(), name: name.clone(), state: p.state.clone()
-                vst2: p.vst2, instrument: p.instrument
-            }
-            let available = false
-            let reason = ""
-            if p.instrument { reason = "instrument, kept off" }
-            else if rack { reason = "rack, kept off" }
-            else if p.vst2 {
-                plugin.replacement = m.vst.replacement(p.name, p.vendor)
-                available = !plugin.replacement.is_empty()
-                if available {
-                    for c in conversions {
-                        if c.source == p.source && c.replacement == plugin.replacement {
-                            plugin.replacement_state = c.converted.clone()
-                            break
-                        }
-                    }
-                    reason = if plugin.replacement_state.is_empty() { "replaced by VST3 with defaults" } else { "replaced by VST3 with converted settings" }
-                } else { reason = "no unique VST3 replacement, kept off" }
-            } else {
-                let found = installed(m.vst, p.id)
-                available = !found.is_empty()
-                if available { plugin.id = found }
-                else { reason = "missing VST3, kept off" }
-            }
-            let on = available && d.on
-            if available {
-                if !reason.is_empty() { reason.push(", ") }
-                reason.push(if on { "on" } else { "off in Live" })
-            }
-            if p.damaged { reason.push(", settings damaged or too large") }
-            let ahead = if order.seen < order.before.len() { order.before[order.seen] } else { order.natives }
-            let at = std.num.min(ahead, session.MAX_EFFECTS) + order.added
-            order.seen += 1
+            let at = order.next()
+            let (plugin, on, reason) = match_plugin(m.vst, p, d.on, rack, conversions)
             if m.song.import_plugin(track, plugin, at, on).is_none() { reason = "left out, no room or invalid data" }
             else { order.added += 1 }
-            report.push("$label · $name · $reason.")
+            report.push("$label · ${plugin.name} · $reason.")
         } else if d.chains.is_empty() {
             order.natives += 1
         }
