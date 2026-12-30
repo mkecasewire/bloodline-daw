@@ -51,15 +51,19 @@ Run only what your change can break, once, when the work is finished. This table
 | the saved file | also `node tools/old_songs.mjs` |
 | a file reader or a wasm export | also `node tools/fuzz.mjs <target>`, that target only |
 | `ableton/` or `app/live_*.blood` | also `node tools/live_sets.mjs` |
-| a panel, or where things lie on the page | also `node tools/page_check.mjs` |
+| a panel | also `node tools/page_check.mjs --only name` (ten seconds), with a part of its name in `PANELS` |
+| where things lie on the whole page | also `node tools/page_check.mjs` (two minutes) |
 
 - **Not expected:** the tests of all packages, `node --test` without a file, `song_check`, `restless`, `bench`, `no_sound_check`,
   `e2e/`, `page_check --panels`, a second build to compare with. Run one of these only if the brief names it or it shows the fault you
   repair. The maintainer runs the long ones once, on finished pull requests joined together.
+- **Saved builds.** If several checkouts can reach one folder, set `BLOODLINE_BUILDS` to it. `tools/build.mjs` then takes a build of
+  exactly the same code from there instead of compiling again, and saves what it compiles.
 - **While you work,** run single tests: `blood test x/ -k "part of its name"`, or `node --test --test-name-pattern="…" web/x.test.mjs`.
-- **After a failure,** repeat only what failed (`blood test --failed`). Do not run a check again if nothing it reads has changed since it
+- **After a failure,** repeat only what failed: `blood test --failed`, `page_check --only`, `song_check --song`,
+  `old_songs check 22`. Do not run a check again if nothing it reads has changed since it
   passed. After taking in `main` without conflicts, `blood check` is enough.
-- **Leave Blood's cache on.** It runs again only the tests that a change can reach. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
+- **Leave Blood's cache on.** It runs again only the tests that a change can reach, except in `app/`, where `-k` picks those you need. Never set `BLOOD_NO_VERDICT_CACHE` or delete the cache.
 - **Tests in a brief** say what to prove. One short test for each is enough, and each measurement is made once unless the brief says
   how often. If it takes over five minutes in all, leave the rest out and say so in the Result.
 - **Build** only for a check that needs `dist/`: `node tools/build.mjs engine` or `app` builds one part. Most tests in `web/` need both.
@@ -115,6 +119,10 @@ CI fails only for a reported increase of at least 25% at the median and at least
 - Tests sit beside the code in `*_tests.blood`. A test may not have the same name as a function.
 - One package that does not compile stops every command in the workspace.
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
+- Names are shared by all files of a package, also those of tests. A new effect or instrument puts its own name into the names of its
+  functions, messages and tests (`shifter_reset`, not `reset_it`), or it clashes with another pull request.
+- An effect or instrument adds itself to lists that others extend too. If `main` conflicts only there, leave it: the maintainer joins
+  those lists with a script.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
 
 ## Check the sound
@@ -144,6 +152,7 @@ in the pull request. Non-finite values and length changes fail the comparison. A
 ## Browser checks
 
 After a change to a panel or the layout, build and run `node tools/page_check.mjs` with Chrome or Chromium installed (two minutes).
+`--only equaliser,limiter` checks just the panels with these words in their names, in ten seconds.
 Set `BLOODLINE_BROWSER` to the executable to override detection. An optional folder
 selects a different build. Add `--compare ../other/dist` to take both sets of
 pictures on this machine. Inspect `out/page-check/` for failures and marked
@@ -162,7 +171,8 @@ The maintainer runs the next two on joined pull requests.
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
 The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed, exported, saved and opened again.
-After a failure, look at `out/song-check/`. If a control was moved
+Chrome makes the three side by side; `--song second` makes only that one.
+After a failure, look in `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.
 
 `node tools/no_sound_check.mjs` presses Play on a computer without a sound output and reads what the app says. In Firefox with
