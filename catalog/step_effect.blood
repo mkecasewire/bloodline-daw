@@ -1,0 +1,161 @@
+/// Settings of the step effect, where its steps begin, and the patterns to start from. The engine and the app share these.
+namespace catalog
+
+/// How many steps the pattern has.
+pub const STEP_COUNT: u32 = 0
+/// How long a step is, a place in `STEP_LENGTHS`.
+pub const STEP_LENGTH: u32 = 1
+/// How much later every second step begins. At 100% that is half a step.
+pub const STEP_SWING: u32 = 2
+/// How far a step without a level turns the sound down.
+pub const STEP_DEPTH: u32 = 3
+/// How long a step takes to get to its level, in percent of the step. Hold and release follow one after the other.
+pub const STEP_ATTACK: u32 = 4
+/// How long it keeps its level.
+pub const STEP_HOLD: u32 = 5
+/// How long it takes to go down again.
+pub const STEP_RELEASE: u32 = 6
+/// What the steps move besides the level, one of the numbers below.
+pub const STEP_MOVES: u32 = 7
+/// How far a move of 100% goes: five octaves of cutoff, an octave of pitch, one side, or all of the sound to the echo.
+pub const STEP_RANGE: u32 = 8
+/// How much of the sound goes through the effect.
+pub const STEP_MIX: u32 = 9
+/// The cutoff of a step that moves nothing.
+pub const STEP_CUTOFF: u32 = 10
+/// Emphasis at the cutoff.
+pub const STEP_RESONANCE: u32 = 11
+/// The time between two echoes, in steps.
+pub const STEP_ECHO_TIME: u32 = 12
+/// How much of an echo comes back.
+pub const STEP_ECHO_REPEATS: u32 = 13
+/// The first of the levels, one for each of `STEP_MOST` steps.
+pub const STEP_LEVELS: u32 = 14
+/// The first of the moves.
+pub const STEP_WAYS: u32 = 46
+/// The first of the switches that tie a step to the one before.
+pub const STEP_TIES: u32 = 78
+/// Number of settings.
+pub const STEP_PARAMS: u32 = 110
+/// The most steps.
+pub const STEP_MOST: u32 = 32
+
+/// What `STEP_MOVES` can be: only the level.
+pub const STEP_NOTHING: u32 = 0
+/// The cutoff of a low pass.
+pub const STEP_FILTER: u32 = 1
+/// The place between left and right.
+pub const STEP_PAN: u32 = 2
+/// The pitch, in semitones.
+pub const STEP_PITCH: u32 = 3
+/// How much goes to the echo.
+pub const STEP_ECHO: u32 = 4
+/// Their names.
+pub const STEP_MOVE_NAMES: [str; 5] = ["Nothing", "Cutoff", "Pan", "Pitch", "Echo"]
+/// The length of a step in beats, for each choice.
+pub const STEP_BEATS: [f64; 4] = [0.125, 0.25, 0.5, 1.0]
+/// The names of the lengths.
+pub const STEP_LENGTHS: [str; 4] = ["1/32", "1/16", "1/8", "1/4"]
+
+/// One setting in saved order.
+pub fn step_param(index: u32) -> Option<Param> {
+    match index {
+        STEP_COUNT => .Some(Param { name: "Steps", unit: "", min: 1.0, max: STEP_MOST.to_f64(), default: 16.0, whole: true })
+        STEP_LENGTH => .Some(choice("Length", 3.0, 1.0))
+        STEP_SWING => .Some(knob("Swing", "%", 0.0, 100.0, 0.0))
+        STEP_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 100.0))
+        STEP_ATTACK => .Some(knob("Attack", "%", 0.0, 100.0, 5.0))
+        STEP_HOLD => .Some(knob("Hold", "%", 0.0, 100.0, 60.0))
+        STEP_RELEASE => .Some(knob("Release", "%", 0.0, 100.0, 30.0))
+        STEP_MOVES => .Some(choice("Moves", 4.0, 0.0))
+        STEP_RANGE => .Some(knob("Range", "%", 0.0, 100.0, 100.0))
+        STEP_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        STEP_CUTOFF => .Some(knob("Cutoff", "Hz", 40.0, 18_000.0, 1000.0))
+        STEP_RESONANCE => .Some(knob("Resonance", "%", 0.0, 100.0, 30.0))
+        STEP_ECHO_TIME => .Some(Param { name: "Echo gap", unit: "", min: 1.0, max: 8.0, default: 3.0, whole: true })
+        STEP_ECHO_REPEATS => .Some(knob("Repeats", "%", 0.0, 90.0, 40.0))
+        _ => {
+            if index >= STEP_PARAMS { return .None }
+            let step = (index - STEP_LEVELS) % STEP_MOST + 1
+            if index < STEP_WAYS { return .Some(knob("Step $step level", "%", 0.0, 100.0, if step % 2 == 1 { 100.0 } else { 0.0 })) }
+            if index < STEP_TIES { return .Some(knob("Step $step move", "%", -100.0, 100.0, 0.0)) }
+            .Some(choice("Step $step tied", 1.0, 0.0))
+        }
+    }
+}
+
+/// The step at a beat of the song, counted from its start and not from that of the pattern.
+pub fn step_at(beat: f64, length: f64, swing: f64) -> f64 {
+    let pair = std.f64.floor(beat / (2.0 * length))
+    2.0 * pair + if beat - pair * 2.0 * length < length * (1.0 + swing / 200.0) { 0.0 } else { 1.0 }
+}
+
+/// The beat on which such a step begins.
+pub fn step_start(step: f64, length: f64, swing: f64) -> f64 {
+    let late = step - 2.0 * std.f64.floor(step / 2.0)
+    (step + late * swing / 200.0) * length
+}
+
+/// The semitones that a step moves the pitch by, always whole.
+pub fn step_semitones(way: f64, range: f64) -> f64 { std.f64.round(way * range * 12.0 / 10_000.0) }
+
+/// The cutoff of a step in Hz.
+pub fn step_cutoff(cutoff: f64, way: f64, range: f64) -> f64 {
+    std.f64.clamp(cutoff * std.f64.exp2(way * range * 5.0 / 10_000.0), 20.0, 20_000.0)
+}
+
+// A pattern of sixteen steps. The levels are digits from 0 to 9, a dot is silence, and a dash is tied to the step before.
+priv struct StepSound {
+    name: str
+    // In the order of the settings before the steps.
+    first: [f64; 14]
+    levels: str
+    ways: [f64; 16]
+}
+
+priv const STILL: [f64; 16] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+priv const STEP_SOUNDS: [StepSound; 12] = [
+    //                      steps, length, swing, depth, attack, hold, release, moves, range, mix, cutoff, resonance, echo time, repeats
+    StepSound { name: "Gate for long chords", first: [16.0, 1.0, 0.0, 100.0, 5.0, 60.0, 20.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9.99.99.9.99.99.", ways: STILL }
+    StepSound { name: "Flowing pulse", first: [8.0, 2.0, 0.0, 80.0, 45.0, 5.0, 50.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9696969696969696", ways: STILL }
+    StepSound { name: "Only between the beats", first: [2.0, 2.0, 0.0, 100.0, 8.0, 72.0, 20.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: ".9.9.9.9.9.9.9.9", ways: STILL }
+    StepSound { name: "Long and short", first: [16.0, 1.0, 0.0, 100.0, 4.0, 45.0, 25.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9--.9.9-.9-.9.9.", ways: STILL }
+    StepSound { name: "Swinging hats", first: [4.0, 1.0, 45.0, 100.0, 0.0, 25.0, 45.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "3695369536953695", ways: STILL }
+    StepSound { name: "Roll into the drop", first: [32.0, 0.0, 0.0, 100.0, 0.0, 50.0, 30.0, 0.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "2233445566778899", ways: STILL }
+    StepSound { name: "Talking filter", first: [16.0, 1.0, 0.0, 0.0, 0.0, 100.0, 0.0, 1.0, 70.0, 100.0, 700.0, 65.0, 3.0, 40.0], levels: "9999999999999999"
+        ways: [80.0, -40.0, 20.0, -60.0, 60.0, 0.0, -50.0, 90.0, -20.0, 50.0, -70.0, 30.0, 100.0, -30.0, 10.0, -60.0] }
+    StepSound { name: "Filter that climbs", first: [16.0, 2.0, 0.0, 60.0, 0.0, 70.0, 30.0, 1.0, 80.0, 100.0, 900.0, 45.0, 3.0, 40.0], levels: "9999999999999999"
+        ways: [-100.0, -87.0, -73.0, -60.0, -47.0, -33.0, -20.0, -7.0, 7.0, 20.0, 33.0, 47.0, 60.0, 73.0, 87.0, 100.0] }
+    StepSound { name: "From side to side", first: [4.0, 2.0, 0.0, 30.0, 10.0, 60.0, 30.0, 2.0, 85.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9999999999999999"
+        ways: [-100.0, 100.0, -50.0, 50.0, -100.0, 100.0, -50.0, 50.0, -100.0, 100.0, -50.0, 50.0, -100.0, 100.0, -50.0, 50.0] }
+    StepSound { name: "Octave jumps", first: [16.0, 1.0, 0.0, 100.0, 3.0, 65.0, 20.0, 3.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9.99.99.9.99.99."
+        ways: [0.0, 0.0, 0.0, 100.0, 0.0, 0.0, 100.0, 0.0, 0.0, 0.0, -100.0, 0.0, 0.0, 100.0, 0.0, 0.0] }
+    StepSound { name: "Fifths and octaves", first: [8.0, 2.0, 0.0, 70.0, 3.0, 75.0, 20.0, 3.0, 100.0, 100.0, 1000.0, 30.0, 3.0, 40.0], levels: "9797979797979797"
+        ways: [0.0, 58.33, 100.0, 58.33, 0.0, -41.67, 0.0, 58.33, 0.0, 58.33, 100.0, 58.33, 0.0, -41.67, 0.0, 58.33] }
+    StepSound { name: "Echo on the last hits", first: [16.0, 1.0, 0.0, 0.0, 0.0, 100.0, 0.0, 4.0, 80.0, 100.0, 1000.0, 30.0, 3.0, 60.0], levels: "9999999999999999"
+        ways: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 60.0, 0.0, 100.0, 100.0] }
+]
+
+// The characters of a pattern.
+priv const TIED: u8 = 45
+priv const SILENT: u8 = 46
+priv const ZERO: u8 = 48
+
+priv fn step_sound(index: u32) -> Preset {
+    let s = STEP_SOUNDS[index.to_u64()]
+    let values = s.first[0..].to_vec()
+    let marks = std.bytes.of_str(s.levels)
+    let level: f64 = 0.0
+    let levels: Vec<f64> = []
+    for c in marks {
+        level = if c == TIED { level } else if c == SILENT { 0.0 } else { std.f64.round((c - ZERO).to_f64() * 100.0 / 9.0) }
+        levels.push(level)
+    }
+    // The second half repeats the first, but the roll goes on for all 32 steps.
+    let each: u64 = if s.first[0] > 16.0 { 2 } else { 1 }
+    for i in 0..STEP_MOST.to_u64() { values.push(levels[i / each % 16]) }
+    for i in 0..STEP_MOST.to_u64() { values.push(s.ways[i / each % 16]) }
+    for i in 0..STEP_MOST.to_u64() { values.push(if marks[i / each % 16] == TIED { 1.0 } else { 0.0 }) }
+    Preset { name: s.name.clone(), values }
+}

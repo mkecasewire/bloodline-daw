@@ -42,7 +42,7 @@ async function openBuild(root) {
   // Since version 22 a cell can repeat stretched audio. Before that, all of a recording was stretched.
   const loop = await web('stretch-loop.js').catch(() => null)
   const stretch = loop?.stretchPart ?? wasm.stretch
-  // Since version 67 the tempo may change under a clip.
+  // Since version 80 the tempo may change under a clip.
   const stretcher = loop?.wayThrough && await compile('stretch.wasm')
 
   function bend({ semitones, from, dur, map }, { rate, channels }) {

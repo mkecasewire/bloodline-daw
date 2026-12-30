@@ -1,6 +1,6 @@
 {
-  "version": 67,
-  "commit": "bb768e21ab598b9fc339daec8bc8a132ed6b09a8",
+  "version": 80,
+  "commit": "afceb995e2c4787539b43fa2919a47d28059d4ee",
   "date": "2026-12-30",
   "uses": "audio that follows the tempo through a jump and a slide in one piece",
   "sha256": "8ddf92af78297514cbacae9bbced9cdf550be718e2f94fa82ff7f693e313b9bc",
