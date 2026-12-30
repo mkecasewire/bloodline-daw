@@ -7,7 +7,7 @@ pub const PLAN_OK: u32 = 0
 pub const PLAN_NO_ENGINE: u32 = 1
 /// The word count does not match the counts in the header.
 pub const PLAN_LENGTH: u32 = 2
-/// The first word is not version 1.
+/// The first word is not version 2.
 pub const PLAN_VERSION: u32 = 3
 /// A header value is out of range.
 pub const PLAN_HEADER: u32 = 4
@@ -16,11 +16,22 @@ pub const PLAN_TRACK: u32 = 5
 /// A clip is invalid or names a track that does not exist.
 pub const PLAN_CLIP: u32 = 6
 
-priv const HEADER_WORDS: u64 = 12
+/// Devices, parameters and device samples are not supported yet.
+pub const PLAN_DEVICE: u32 = 7
+/// Groups and sends are not supported yet.
+pub const PLAN_ROUTING: u32 = 8
+/// Notes are not supported yet.
+pub const PLAN_NOTE: u32 = 9
+/// Automation is not supported yet.
+pub const PLAN_AUTOMATION: u32 = 10
+/// The engine needs a whole plan.
+pub const PLAN_MATERIAL: u32 = 11
+
+priv const HEADER_WORDS: u64 = 20
 priv const TRACK_WORDS: u64 = 6
 priv const CLIP_WORDS: u64 = 9
-priv const MAX_TRACKS: u64 = 512
-priv const MAX_CLIPS: u64 = 16_384
+priv const MAX_TRACKS: u64 = 256
+priv const MAX_CLIPS: u64 = 10_000
 /// The longest time the engine accepts anywhere, in seconds (about 11 days).
 priv const MAX_SECONDS: f64 = 1_000_000.0
 priv const MAX_GAIN: f64 = 100.0
@@ -53,6 +64,8 @@ priv struct Clip {
 }
 
 priv struct Plan {
+    material: u64 = 0
+    whole: bool = true
     bpm: f64 = 120.0
     beats_per_bar: u64 = 4
     metronome: bool = false
@@ -81,15 +94,25 @@ priv fn flag(x: f64) -> Option<bool> {
     if x == 0.0 { .Some(false) } else if x == 1.0 { .Some(true) } else { .None }
 }
 
-/// Reads a whole plan, or says which error code refuses it.
+/// Reads either form of plan, or says which error code refuses it.
 priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     if words.len() < HEADER_WORDS { return .Err(PLAN_LENGTH) }
-    if words[0] != 1.0 { return .Err(PLAN_VERSION) }
+    if words[0] != 2.0 { return .Err(PLAN_VERSION) }
     let .Some(track_count) = whole(words[8], MAX_TRACKS) else { return .Err(PLAN_HEADER) }
-    let .Some(clip_count) = whole(words[9], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
-    if words.len() != HEADER_WORDS + track_count * TRACK_WORDS + clip_count * CLIP_WORDS {
+    if words[9] != 0.0 || words[10] != 0.0 || words[11] != 0.0 { return .Err(PLAN_DEVICE) }
+    if words[12] != 0.0 { return .Err(PLAN_ROUTING) }
+    let .Some(material) = whole(words[13], 9_007_199_254_740_991) else { return .Err(PLAN_HEADER) }
+    let .Some(full) = flag(words[14]) else { return .Err(PLAN_HEADER) }
+    let .Some(clip_count) = whole(words[15], MAX_CLIPS) else { return .Err(PLAN_HEADER) }
+    if words[16] != 0.0 { return .Err(PLAN_NOTE) }
+    if words[17] != 0.0 || words[18] != 0.0 { return .Err(PLAN_AUTOMATION) }
+    if material == 0 || words[19] != 0.0 || (!full && clip_count != 0) { return .Err(PLAN_HEADER) }
+    let notes_at = HEADER_WORDS + track_count * TRACK_WORDS + clip_count * CLIP_WORDS
+    let counts = if full { track_count } else { 0 }
+    if words.len() != notes_at + counts {
         return .Err(PLAN_LENGTH)
     }
+    if words[notes_at..].any({ n => n != 0.0 }) { return .Err(PLAN_NOTE) }
     let .Some(beats_per_bar) = whole(words[2], 64) else { return .Err(PLAN_HEADER) }
     let .Some(metronome) = flag(words[3]) else { return .Err(PLAN_HEADER) }
     let .Some(looping) = flag(words[4]) else { return .Err(PLAN_HEADER) }
@@ -104,6 +127,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let tracks: Vec<TrackSpec> = Vec.with_capacity(track_count)
     for i in 0..track_count {
         let t = words[HEADER_WORDS + i * TRACK_WORDS..]
+        if t[4] != 0.0 || t[5] != words[8] { return .Err(PLAN_ROUTING) }
         let .Some(id) = whole(t[0], 9_007_199_254_740_991) else { return .Err(PLAN_TRACK) }
         let .Some(audible) = flag(t[3]) else { return .Err(PLAN_TRACK) }
         if !in_range(t[1], 0.0, MAX_GAIN) || !in_range(t[2], -1.0, 1.0) { return .Err(PLAN_TRACK) }
@@ -119,7 +143,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let c = words[HEADER_WORDS + track_count * TRACK_WORDS + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
-        if track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
+        if c[8] != 1.0 || track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
         for k in [2u64, 3, 4, 6, 7] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }
@@ -143,6 +167,8 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
     let loop_start = to_frame(words[5], rate)
     let shortest = std.num.max(1, to_frame(MIN_LOOP_S, rate))
     .Ok(Plan {
+        material
+        whole: full
         bpm: words[1]
         beats_per_bar
         metronome

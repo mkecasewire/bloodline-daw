@@ -3,6 +3,8 @@
 A free, open source digital audio workstation that runs in the browser, written in
 [Blood](https://github.com/anomalyco/blood).
 
+[User guide — make your first song in ten minutes](docs/guide/README.md)
+
 The audio engine, the project model and the interface are all Blood, compiled to WebAssembly. JavaScript only
 connects them to the browser: audio output, files and storage.
 
