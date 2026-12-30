@@ -9,6 +9,12 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 - **Record your own mix.** A track can record Main, a group, a return or another track, with every knob you turn and every clip you launch.
   [Choose track to record](app) Read more in [Recording](recording.md).
+- **Line up recordings of the same moment.** Select two or more, for example a microphone and a pickup, and they move to where they fit
+  the first. [Line up](app)
+- **Give each drum its own track.** Put a reverb on the snare alone, for example, and the song sounds as before until you do.
+  Select a drum machine track first. [Split all drums](app) Read more in [Choose an instrument](instruments.md).
+- **Build one good take from several.** Record with the loop on, then drag over the best part of each take. Select the clip
+  first. [Show or hide takes](app) Read more in [Record notes and sound](recording.md).
 - **Record a whole band at once.** Arm up to eight tracks, each with its own input of your audio interface, if the browser offers them.
   [Choose track to record](app) Read more in [Recording](recording.md).
 - **Put a sound in a real room.** The effect **Room** has three rooms, and takes a recording of any other.
