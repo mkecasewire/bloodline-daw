@@ -109,6 +109,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Roll { msg: asked } => cmds = m.on_notes(asked, move cmds)
+        .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.

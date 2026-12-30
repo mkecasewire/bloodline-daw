@@ -136,6 +136,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Remove unused audio files…", msg: .Open { menu: .RemoveUnused } },
         Command { name: "Draw notes", msg: .Roll { msg: .Tool { drawing: true } }, needs: .Notes, lanes: true },
         Command { name: "Select notes", msg: .Roll { msg: .Tool { drawing: false } }, needs: .Notes, lanes: true },
+        Command { name: "Other parts behind the notes, on or off", msg: .Parts { msg: .Toggle }, needs: .Notes, lanes: true },
         Command { name: "Quantise notes", msg: .Roll { msg: .Quantise }, needs: .Notes, lanes: true },
         Command { name: "Keep notes on the scale, on or off", msg: .Roll { msg: .ToggleLock }, needs: .Notes, lanes: true },
     ]

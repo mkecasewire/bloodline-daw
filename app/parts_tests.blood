@@ -1,0 +1,117 @@
+/// Shows other tracks behind the notes and edits several clips of one track, driven with pointer and keys.
+namespace app;
+
+// What is drawn of the other parts, as pitch:start+length in beats of the song.
+priv fn behind(r: Rig) -> str {
+    let .Some(n) = r.m.notes else { return "closed" }
+    let out: Vec<str> = []
+    for c in n.roll.behind { for x in c.list { out.push("${x.pitch}:${short_number(x.start + c.origin, 2)}+${short_number(x.length, 2)}") } }
+    std.text.join(out, " ")
+}
+
+priv fn in_hand(r: Rig) -> u32 { if r.m.notes is .Some(n) { n.clip } else { 0 } }
+
+priv fn notes_of(r: Rig, clip: u32) -> str { listed((r.m.song.clip_notes(clip) ?? []).to_vec()) }
+
+test "other parts show what is heard during the clip, for the chosen tracks" {
+    let (r, first, second) = two_clips()
+    // On B: one that begins before and ends inside, and one that is a window on its list. Track C lies later.
+    let b = r.m.song.project().tracks[1].id
+    let early = r.m.song.add_note_clip(b, "Early", 1.0, 5.0, [roll_note(0.0, 1.0, 40), roll_note(2.5, 1.0, 41), roll_note(4.0, 3.0, 42)]) ?? 0
+    let window = r.m.song.add_note_clip(b, "Window", 6.0, 4.0, [roll_note(0.0, 0.5, 50), roll_note(1.5, 1.0, 51), roll_note(3.5, 1.0, 52)]) ?? 0
+    assert r.m.song.trim_start(window, 7.0)
+    let c = r.m.song.add_track("Chords") ?? 0
+    assert r.m.song.add_note_clip(c, "Later", 8.0, 4.0, [roll_note(0.0, 1.0, 70)]).is_some()
+    let bass = r.m.song.add_track("Bass") ?? 0
+    assert r.m.song.add_note_clip(bass, "Long", 0.0, 16.0, [roll_note(0.0, 16.0, 30), roll_note(4.0, 1.0, 31), notes.Note { mute: true, ..roll_note(5.0, 1.0, 32) }]).is_some()
+    r.m.open_notes(first)
+    r.redraw()
+    assert behind(r) == ""
+    let before = r.m.song.revision()
+    r.pick("Other parts")
+    // The clip lasts from beat 4 to 8. What ends before it, starts after it or is muted stays away.
+    assert behind(r) == "41:3.5+1 42:5+3 51:7.5+1 30:0+16 31:4+1"
+    r.pick("Choose other parts")
+    assert r.controls("Show Chords").is_empty()
+    r.pick("Show Bass")
+    assert behind(r) == "41:3.5+1 42:5+3 51:7.5+1"
+    r.pick("Hide all")
+    assert behind(r) == ""
+    r.pick("Show Bass")
+    assert behind(r) == "30:0+16 31:4+1" && r.m.song.revision() == before
+    // Kept when the panel closes and opens again.
+    r.key(0, 27.0)
+    r.look(4.0, 0.0)
+    r.pick("Other parts")
+    r.pick("Other parts")
+    assert r.m.status_note() == "The other parts are lower. Scroll down to see them."
+    r.key(0, 27.0)
+    assert behind(r) == "closed"
+    r.key(0, 13.0)
+    assert behind(r) == "30:0+16 31:4+1"
+    // A name goes over to the clip; the first part is behind it now.
+    r.pick("Choose other parts")
+    r.pick("Show all")
+    let name = if r.m.song.track(b) is .Some(t) { t.name.clone() } else { "" }
+    // The track's header has the same name.
+    let all = r.controls(name)
+    let (x, y, _, _) = all[all.len() - 1]
+    r.click(0, x + 30.0, y + 8.0)
+    assert in_hand(r) == early && r.m.picked.len() == 1 && behind(r).starts_with("60:5+1") && second != early
+}
+
+test "a press goes through the notes of other parts" {
+    let (r, first, _) = two_clips()
+    let bass = r.m.song.add_track("Bass") ?? 0
+    let other = r.m.song.add_note_clip(bass, "Bass", 4.0, 4.0, [roll_note(0.0, 4.0, 62)]) ?? 0
+    r.redraw()
+    r.pick("Other parts")
+    assert behind(r) == "62:4+4"
+    let before = r.m.song.revision()
+    let p = r.spot(4.5, 62)
+    r.click(0, p.0, p.1)
+    r.key(0, DELETE)
+    assert r.m.song.revision() == before && in_hand(r) == first
+    // A double click there adds a note to the edited clip.
+    r.twice(p)
+    assert notes_of(r, first) == "D4:0.5+0.25 C4:1+1 E4:1.5+1" && notes_of(r, other) == "D4:0+4"
+}
+
+test "clips of one track stand in a row, and each can be edited" {
+    let (r, first, _) = two_clips()
+    let a = r.m.song.project().tracks[0].id
+    let next = r.m.song.add_note_clip(a, "Next", 20.0, 4.0, [roll_note(1.0, 1.0, 60)]) ?? 0
+    r.m.picked = [first, next]
+    r.redraw()
+    // Both are in view.
+    assert r.m.notes is .Some(n) && n.roll.x_of(4.0) == 0.0 && std.f64.abs(n.roll.x_of(24.0) - n.roll.grid_w()) < 0.001
+    let top = view(r).1
+    r.drag(0, r.spot(21.5, 60), r.spot(21.5, 62))
+    assert in_hand(r) == next && notes_of(r, next) == "D4:1+1" && r.m.picked.len() == 2 && view(r).1 == top
+    r.drag(0, r.spot(5.2, 60), r.spot(5.2, 59))
+    assert in_hand(r) == first && notes_of(r, first) == "B3:1+1 E4:1.5+1"
+    // Between the clips there is nothing to take hold of.
+    let gap = r.spot(12.0, 60)
+    r.click(0, gap.0, gap.1)
+    assert in_hand(r) == first
+    r.key(CTRL, 122.0)
+    assert notes_of(r, first) == "C4:1+1 E4:1.5+1" && notes_of(r, next) == "D4:1+1"
+    r.key(CTRL, 122.0)
+    assert notes_of(r, next) == "C4:1+1" && r.m.picked.len() == 2
+}
+
+test "a value being typed is kept when the clip beside is pressed" {
+    let (r, first, _) = two_clips()
+    let a = r.m.song.project().tracks[0].id
+    let next = r.m.song.add_note_clip(a, "Next", 8.0, 4.0, [roll_note(1.0, 1.0, 60)]) ?? 0
+    r.m.picked = [first, next]
+    r.redraw()
+    let p = r.spot(5.2, 60)
+    r.click(0, p.0, p.1)
+    on(mut r.m, .Roll { msg: .Edit { field: .Pitch } }, ui.Cmds.new())
+    r.m.with_notes { mut n => if n.roll.typing is .Some(t) { let text = t.text.clone(); text.set("A3"); n.roll.typing = .Some(Typing { field: t.field, text, focused: true }) } }
+    r.redraw()
+    let q = r.spot(9.2, 60)
+    r.click(0, q.0, q.1)
+    assert in_hand(r) == next && notes_of(r, first) == "A3:1+1 E4:1.5+1"
+}

@@ -263,6 +263,8 @@ pub enum Msg {
     CloseNotes
     /// Sends tracks as a file or adds a friend's; see `on_tracks`.
     Tracks { msg: TracksMsg }
+    /// For the parts behind the notes; see `on_parts`.
+    Parts { msg: PartsMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
     /// For an automation lane; see `on_lane`.
@@ -350,6 +352,7 @@ pub struct Model {
     pub clipboard: Option<session.Clipboard> = .None
     /// The notes copied in the note editor.
     pub copied_notes: Vec<notes.Note> = []
+    pub parts: Parts = Parts {}
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
@@ -457,6 +460,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.drag = .None
     m.dock = .None
     m.notes = .None
+    m.parts.hidden = []
     m.edit = .None
     m.dropped = .None
     m.marker = 0.0

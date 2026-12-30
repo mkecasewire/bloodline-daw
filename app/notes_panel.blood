@@ -24,7 +24,8 @@ pub fn Model.notes_h(m: Model) -> f64 {
     if m.notes.is_none() || m.mixer || m.launch.open { 0.0 } else if m.h < DETAIL_MIN_H { NOTES_LOW_H } else { NOTES_H }
 }
 
-priv fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
+/// Changes the open note editor, if there is one.
+pub fn Model.with_notes(mut m: Model, change: |mut NotesPanel| -> ()) {
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return }
     change(mut n)
@@ -132,18 +133,31 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     }
     let held = std.mem.replace(mut m.notes, .None)
     let .Some(n) = move held else { return cmds }
+    // A press on the clip beside the edited one goes on in that clip.
+    if msg is .Touch { part, t } && t.phase is .Down && n.roll.beside(part, t.x) is .Some(i) {
+        let (id, top) = (n.roll.clips[i].id, n.roll.top)
+        finish_typing(mut n.roll)
+        m.keep_notes(mut n)
+        n.turn_to(id)
+        n.roll.top = top
+    }
     if msg is .Mark { x, free } { m.mark(n.roll.marked(x, free)) }
     // The copied notes outlive the panel.
     n.roll.copied = std.mem.replace(mut m.copied_notes, [])
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
+    m.keep_notes(mut n)
+    m.notes = .Some(move n)
+    out
+}
+
+// Stores what the last gesture made.
+priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
     if n.roll.take() is .Some(xs) && !m.song.set_clip_notes(n.clip, xs) {
         n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes."
         // Shows the stored notes again.
         n.seen = 0
     }
-    m.notes = .Some(move n)
-    out
 }
 
 /// Brings the editor up to date with the project, the window and the playhead. It follows the selection to another note
@@ -166,9 +180,13 @@ pub fn Model.sync_notes(mut m: Model) {
         n.roll.beats_per_bar = m.song.project().beats_per_bar
         n.roll.clip = n.clip
         n.roll.clips = if shown.len() < 2 { [] } else { m.roll_clips(shown) }
+        let picked = n.shown != shown
         n.shown = move shown
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
+        if picked && m.drag.is_none() { n.roll.show_row() }
+        n.roll.parts_on = m.parts.on
+        m.lay_parts(mut n.roll, c.track, n.shown)
         n.roll.settle()
         n.seen = m.song.revision()
     }
@@ -184,7 +202,7 @@ priv fn Model.roll_clips(m: Model, ids: Vec<u32>) -> Vec<RollClip> {
         if !ids.contains(c.id) { continue }
         let list = (m.song.clip_notes(c.id) ?? []).to_vec()
         let colour = if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
-        out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list })
+        out.push(RollClip { id: c.id, name: c.name.clone(), colour, from: c.start, to: c.start + c.dur, origin: c.start - c.offset, list, track: c.track })
     }
     out
 }
