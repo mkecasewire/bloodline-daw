@@ -9,7 +9,6 @@ priv const IN_SYNTH: [str; 18] = [
     "Bass", "Bass", "Lead", "Pad", "Keys", "Pluck", "Strings", "Brass",
     "Lead", "Bass", "Pad", "Pluck", "Bass", "Bass", "Pad", "Keys", "Lead", "Keys",
 ]
-priv const IN_FM: [str; 11] = ["Keys", "Keys", "Bells", "Bells", "Bass", "Bass", "Bass", "Pad", "Keys", "Bass", "Pluck"]
 priv const IN_WAVETABLE: [str; 35] = [
     "Bass", "Bass", "Bass", "Bass", "Bass", "Bass", "Keys", "Keys", "Bells", "Bells", "Pluck", "Keys",
     "Lead", "Brass", "Lead", "Lead", "Lead", "Lead", "Strings", "Voice", "Pad", "Pad", "Pad", "Pad",
@@ -32,7 +31,8 @@ priv const IN_GRANULAR: [str; 8] = ["Pad", "Pad", "Effect", "Lead", "Effect", "B
 pub fn sound_group(kind: u32, index: u32) -> str {
     let group = match kind {
         SYNTH => placed(IN_SYNTH, index)
-        FM => placed(IN_FM, index)
+        FM => fm_group(index) ?? ""
+        ACID => if index < preset_count(ACID) { "Bass" } else { "" }
         WAVETABLE => placed(IN_WAVETABLE, index)
         ORGAN => placed(["Keys", "Keys", "Keys", "Keys"], index)
         PIANO => placed(IN_PIANO, index)
@@ -40,7 +40,7 @@ pub fn sound_group(kind: u32, index: u32) -> str {
         GRANULAR => placed(IN_GRANULAR, index)
         CHOIR => placed(IN_CHOIR, index)
         WINDS => placed(IN_WINDS, index)
-        DRUMS => "Drums"
+        DRUMS | DRUM_SYNTH => "Drums"
         _ => ""
     }
     for g in SOUND_GROUPS { if g == group { return group } }

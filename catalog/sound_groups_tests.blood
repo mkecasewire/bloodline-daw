@@ -1,11 +1,11 @@
 namespace catalog
 
 test "every factory sound has a group, and unknown ones stand under More" {
-    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS] {
+    for kind in [SYNTH, FM, WAVETABLE, ORGAN, PIANO, STRINGS, GRANULAR, CHOIR, WINDS, ACID] {
         for i in 0..preset_count(kind) { assert sound_group(kind, i) != "More" }
         assert sound_group(kind, preset_count(kind)) == "More" && sound_group(kind, std.u32.MAX) == "More"
     }
-    assert sound_group(0, 0) == "More" && sound_group(SAMPLER, 0) == "More" && sound_group(DRUMS, 1) == "Drums"
+    assert sound_group(0, 0) == "More" && sound_group(SAMPLER, 0) == "More" && sound_group(DRUMS, 1) == "Drums" && sound_group(DRUM_SYNTH, 0) == "Drums"
 }
 
 test "each list of groups belongs to its sounds" {

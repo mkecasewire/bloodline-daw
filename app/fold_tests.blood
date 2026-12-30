@@ -129,6 +129,12 @@ test "each track remembers its rows, and a drum machine begins with its pads" {
     assert r.m.song.set_instrument(b, catalog.DRUMS).is_some()
     r.redraw()
     assert r.m.notes is .Some(n) && n.roll.fold is .Used && n.roll.rows_shown.len() == 18 && n.roll.key_name(36) == "Kick"
+    // So does the drum synth.
+    assert r.m.song.set_instrument(b, catalog.DRUM_SYNTH).is_some()
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.fold is .Used && n.roll.key_name(36) == "Kick" && n.roll.key_name(46) == "Open"
+    assert r.m.song.undo()
+    r.redraw()
     r.pick("Fold the keys")
     assert r.m.notes is .Some(n) && n.roll.fold is .Off
     r.key(0, 27.0)
