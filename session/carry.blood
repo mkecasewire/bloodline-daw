@@ -9,8 +9,8 @@ namespace session
 enum Role {
     Track { param: u32 }
     Send { to: u32 }
-    // The `nth` device of its kind on the track.
-    Setting { kind: u32, nth: u64, param: u32 }
+    // The `nth` device of its sort on the track.
+    Setting { sort: (u32, u64), nth: u64, param: u32 }
 }
 
 // Part of a curve for the beats between two others, with a point at both.
@@ -33,12 +33,17 @@ pub fn Session.set_carries(mut s: Session, on: bool) { s.lanes_stay = !on }
 /// Says once whether the last edit of clips left automation behind, because the other track has nothing it could move.
 pub fn Session.take_left_behind(mut s: Session) -> bool { std.mem.replace(mut s.left_behind, false) }
 
+// Equal for devices with the same settings: those of a kind, or copies of one plugin.
+priv fn sort_of(d: Device) -> (u32, u64) {
+    (d.kind, if d.plugin is .Some(x) { std.hash.xxh64(std.bytes.of_str(x.active_id()), 0) } else { 0 })
+}
+
 priv fn lane_role(t: Track, l: Lane) -> Option<Role> {
     if l.target == 0 { return .Some(.Track { param: l.param }) }
     for x in t.sends { if x.id == l.target { return .Some(.Send { to: x.to }) } }
     let all = track_devices(t)
     let i = all.find_index({ d => d.id == l.target }) ?? return .None
-    .Some(.Setting { kind: all[i].kind, nth: [d.id for d in all[0..i] if d.kind == all[i].kind].len(), param: l.param })
+    .Some(.Setting { sort: sort_of(all[i]), nth: [d.id for d in all[0..i] if sort_of(d) == sort_of(all[i])].len(), param: l.param })
 }
 
 // The control with a role on a track.
@@ -46,8 +51,8 @@ priv fn control_as(t: Track, role: Role) -> Option<Control> {
     match role {
         .Track { param } => .Some(Control { track: t.id, target: 0, param })
         .Send { to } => .Some(Control { track: t.id, target: t.sends[t.sends.find_index({ x => x.to == to }) ?? return .None].id, param: VOLUME })
-        .Setting { kind, nth, param } => {
-            let same = [d.id for d in track_devices(t) if d.kind == kind]
+        .Setting { sort, nth, param } => {
+            let same = [d.id for d in track_devices(t) if sort_of(d) == sort]
             if nth < same.len() { .Some(Control { track: t.id, target: same[nth], param }) } else { .None }
         }
     }
@@ -221,7 +226,8 @@ priv fn is_idle(before: [Point], x: Point, after: [Point]) -> bool {
 // at the value that is there already is left out.
 priv fn put_stretches(mut p: Project, id: Control, over: [Laid]) {
     let .Some(i) = track_index(p, id.track) else { return }
-    let .Some(value) = stored_value(p, id) else { return }
+    // Without a lane a plugin has the setting where the first of these curves begins, for all that the song knows.
+    let value = stored_value(p, id) ?? if limits_of(p, id).is_some() && !over.is_empty() && !over[0].points.is_empty() { over[0].points[0].value } else { return }
     let xs: Vec<Point> = if lane_index(p.tracks[i].lanes, id) is .Some(k) { p.tracks[i].lanes[k].points.clone() } else { [Point { beat: 0.0, value }] }
     let news = [x.clone() for x in over if !stands_at(x.points, leaving(xs, x.from)) || !stands_at(stretch(xs, x.from, x.to), leaving(xs, x.from))]
     if !news.is_empty() { set_curve(mut p, id, laid_over(xs, news, xs)) }

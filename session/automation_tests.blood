@@ -294,7 +294,7 @@ test "the plan holds the lanes in seconds, after the notes" {
     for id in ids { assert s.set_lane_points(id, curve([(2.0, 0.5), (2.0, 1.0)])) }
     let whole = read_words(s, 0.0)
     assert whole[17] == 5.0 && whole[18] == 10.0 && whole[19] == 1.0
-    let end = whole.len() - 10
+    let end = whole.len() - 12
     let at = end - 20 - 20
     let .Some(last) = s.control_range(ids[4]) else { assert false; return }
     // Five tracks, then the main track; the devices are 6, 7, 8 and the limiter.
@@ -315,14 +315,15 @@ test "automation survives saving, and damaged automation is refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let lane = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":1.0,\"value\":0.5},{\"beat\":2.0,\"value\":0.75}]}"
-    let main = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":3.0,\"value\":1.5}]}"
+    let lane = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":1.0,\"value\":0.5},{\"beat\":2.0,\"value\":0.75}],\"name\":\"\"}"
+    let main = "{\"target\":0,\"param\":0,\"points\":[{\"beat\":3.0,\"value\":1.5}],\"name\":\"\"}"
     for (from, to, reason) in [
         (lane.clone(), lane.replace("\"target\":0", "\"target\":99"), "automation of a missing control"),
         (lane.clone(), lane.replace("\"param\":0", "\"param\":2"), "automation of a missing control"),
         (main.clone(), main.replace("\"param\":0", "\"param\":1"), "automation of a missing control"),
         (lane.clone(), "$lane,$lane", "two lanes automate one control"),
         ("[{\"beat\":3.0,\"value\":1.5}]", "[]", "invalid automation"),
+        ("\"name\":\"\"", "\"name\":\"${std.text.repeat("x", 300)}\"", "invalid automation"),
         ("\"beat\":3.0", "\"beat\":-3.0", "invalid automation"),
         ("\"beat\":3.0", "\"beat\":1e300", "invalid automation"),
         ("\"value\":1.5", "\"value\":4.5", "invalid automation"),
@@ -336,7 +337,7 @@ test "automation survives saving, and damaged automation is refused" {
     }
     // Files from before there was automation.
     let plain = saved_song()
-    let old = plain.replace("\"version\":17", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let old = plain.replace("\"version\":22", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     assert !old.contains("lanes")
     copy.load(std.bytes.of_str(old))?
     assert copy.save() == plain

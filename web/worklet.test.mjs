@@ -254,7 +254,7 @@ test('a stop before the next process cancels the pending count', () => {
 
 /** The stage of `loaded` with a cell of sample 5 at half volume, half a second long, on track 1 and in row 10. */
 function withCell(material = 2) {
-  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0])
+  const words = Float64Array.from([...PLAN, 0, 10, 20, 5, 0, 0.5, 0.5, 0, 0, 0, 1, 0])
   words[13] = material
   words[19] = 1
   return words

@@ -42,6 +42,8 @@ pub struct Recorder {
     /// The keys of the take under way, then the clip they make until the take is placed.
     pub played: Vec<Played> = []
     pub notes: Option<session.PlayedNotes> = .None
+    /// The wheels of the take under way.
+    pub turned: Vec<Turned> = []
     /// When the take's first beat sounded, on the UI clock.
     pub began: u64 = 0
     pub input: u32 = INPUT_CLOSED

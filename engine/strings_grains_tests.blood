@@ -1,0 +1,199 @@
+namespace engine
+
+priv fn sg_test_plan(kind: u32, notes: [Placed], sample_id: u32) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, kind)])
+    if kind == catalog.STRINGS {
+        words[settings_at(1) + 6] = 0.05
+    } else if kind == catalog.GRANULAR {
+        words[settings_at(1) + 19] = 0.05
+    }
+    if sample_id > 0 && catalog.sample_count(kind) > 0 {
+        let slot = settings_at(1) + catalog.param_count(kind).to_u64()
+        words[slot] = sample_id.to_f64()
+    }
+    words
+}
+
+priv fn sg_test_tone(rate: f64, frames: u64) -> Vec<f32> {
+    Vec.from_fn(frames) { i =>
+        (0.5 * std.f64.sin(std.f64.TAU * 220.0 * i.to_f64() / rate)).to_f32()
+    }
+}
+
+priv fn sg_test_run_blocks(kind: u32, block: u64) -> (Vec<f32>, Vec<f32>) {
+    let e = open()
+    if kind == catalog.GRANULAR {
+        assert e.begin_sample(7, 1, 8000)
+        assert e.write_sample(7, 0, 0, sg_test_tone(8000.0, 8000))
+    }
+    let words = sg_test_plan(kind, [note(100, 2000, 60), note(500, 10_000, 64)], 7)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l1, r1) = render(mut e, 1000, block)
+    assert e.seek(600.0 / 8000.0)
+    let (l2, r2) = render(mut e, 1000, block)
+    e.stop()
+    let (l3, r3) = render(mut e, 1000, block)
+    l1.append_copy(l2)
+    l1.append_copy(l3)
+    r1.append_copy(r2)
+    r1.append_copy(r3)
+    (l1, r1)
+}
+
+test "strings and granular play notes, release cleanly, and silence after bl_stop" {
+    for kind in [catalog.STRINGS, catalog.GRANULAR] {
+        let h = bl_open(8000.0)
+        assert h != 0
+        if kind == catalog.GRANULAR {
+            assert bl_sample_begin(h, 7, 1, 8000)
+            assert bl_sample_write(h, 7, 0, 0, sg_test_tone(8000.0, 8000))
+        }
+        assert bl_plan(h, sg_test_plan(kind, [note(100, 1500, 60)], 7)) == PLAN_OK
+        assert bl_play(h, 0.0)
+        let lead_l: [f32; 100] = [0.0; 100]
+        let lead_r: [f32; 100] = [0.0; 100]
+        assert bl_render(h, mut lead_l, mut lead_r) == 100
+        assert silent(lead_l)
+        let mid_l: [f32; 1400] = [0.0; 1400]
+        let mid_r: [f32; 1400] = [0.0; 1400]
+        assert bl_render(h, mut mid_l, mut mid_r) == 1400
+        assert loudest(mid_l) > 0.01 && loudest(mid_r) > 0.01
+        let tail_l: [f32; 3000] = [0.0; 3000]
+        let tail_r: [f32; 3000] = [0.0; 3000]
+        assert bl_render(h, mut tail_l, mut tail_r) == 3000
+        assert silent(tail_l[2500..])
+
+        // Play a long note and stop it via bl_stop; tail finishes and bl_ringing becomes false.
+        assert bl_plan(h, sg_test_plan(kind, [note(0, 20_000, 60)], 7)) == PLAN_OK
+        assert bl_play(h, 0.0)
+        let playing_l: [f32; 500] = [0.0; 500]
+        let playing_r: [f32; 500] = [0.0; 500]
+        assert bl_render(h, mut playing_l, mut playing_r) == 500
+        assert loudest(playing_l) > 0.01
+        assert bl_stop(h)
+        let stop_l: [f32; 4000] = [0.0; 4000]
+        let stop_r: [f32; 4000] = [0.0; 4000]
+        assert bl_render(h, mut stop_l, mut stop_r) == 4000
+        assert !bl_ringing(h)
+        assert silent(stop_l[3500..])
+        assert bl_close(h)
+    }
+}
+
+test "strings and granular handle bl_seek without stuck notes" {
+    for kind in [catalog.STRINGS, catalog.GRANULAR] {
+        let h = bl_open(8000.0)
+        assert h != 0
+        if kind == catalog.GRANULAR {
+            assert bl_sample_begin(h, 7, 1, 8000)
+            assert bl_sample_write(h, 7, 0, 0, sg_test_tone(8000.0, 8000))
+        }
+        let words = sg_test_plan(kind, [note(0, 2000, 60), note(4000, 14_000, 64)], 7)
+        assert bl_plan(h, words) == PLAN_OK
+        assert bl_play(h, 0.0)
+        let start_l: [f32; 500] = [0.0; 500]
+        let start_r: [f32; 500] = [0.0; 500]
+        assert bl_render(h, mut start_l, mut start_r) == 500
+        assert loudest(start_l) > 0.01
+
+        // Seek into the gap between notes: note 60 must release and not stick.
+        assert bl_seek(h, 2500.0 / 8000.0)
+        let gap_l: [f32; 1000] = [0.0; 1000]
+        let gap_r: [f32; 1000] = [0.0; 1000]
+        assert bl_render(h, mut gap_l, mut gap_r) == 1000
+        assert silent(gap_l[800..])
+
+        // Seek into the second long note: it plays cleanly at the target.
+        assert bl_seek(h, 4100.0 / 8000.0)
+        let target_l: [f32; 1000] = [0.0; 1000]
+        let target_r: [f32; 1000] = [0.0; 1000]
+        assert bl_render(h, mut target_l, mut target_r) == 1000
+        assert loudest(target_l[200..]) > 0.01
+
+        // Seek past the end: silent.
+        assert bl_seek(h, 15_000.0 / 8000.0)
+        let end_l: [f32; 2500] = [0.0; 2500]
+        let end_r: [f32; 2500] = [0.0; 2500]
+        assert bl_render(h, mut end_l, mut end_r) == 2500
+        assert silent(end_l[2000..])
+        assert bl_close(h)
+    }
+}
+
+test "strings and granular output is identical across block sizes" {
+    for kind in [catalog.STRINGS, catalog.GRANULAR] {
+        let (want_l, want_r) = sg_test_run_blocks(kind, 4096)
+        assert loudest(want_l) > 0.01
+        for block in [1u64, 7, 64, 128, 4096] {
+            let (l, r) = sg_test_run_blocks(kind, block)
+            assert l == want_l && r == want_r
+        }
+    }
+}
+
+test "granular with missing recording is silent with zero traps and zero allocs" {
+    let h = bl_open(8000.0)
+    assert h != 0
+    assert bl_plan(h, sg_test_plan(catalog.GRANULAR, [note(0, 4000, 60)], 0)) == PLAN_OK
+    assert bl_play(h, 0.0)
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    let before = std.perf.heap_allocs()
+    for _ in 0..10 {
+        assert bl_render(h, mut left, mut right) == 128
+        assert silent(left) && silent(right)
+    }
+    assert std.perf.heap_allocs() == before
+    assert bl_stop(h)
+    assert bl_render(h, mut left, mut right) == 128
+    assert !bl_ringing(h)
+    assert bl_close(h)
+}
+
+test "bl_render allocates nothing for strings and granular" {
+    for kind in [catalog.STRINGS, catalog.GRANULAR] {
+        let h = bl_open(48_000.0)
+        assert h != 0
+        if kind == catalog.GRANULAR {
+            assert bl_sample_begin(h, 7, 1, 48_000)
+            assert bl_sample_write(h, 7, 0, 0, sg_test_tone(48_000.0, 48_000))
+        }
+        let notes: Vec<Placed> = Vec.from_fn(8) { k => note(0, 16_000, 48 + k.to_u32()) }
+        assert bl_plan(h, sg_test_plan(kind, notes, 7)) == PLAN_OK
+        assert bl_play(h, 0.0)
+        let left: [f32; 128] = [0.0; 128]
+        let right: [f32; 128] = [0.0; 128]
+        // Warm up two blocks so any initial note-on state settles before counting allocations.
+        for _ in 0..2 { assert bl_render(h, mut left, mut right) == 128 }
+        let before = std.perf.heap_allocs()
+        for _ in 0..20 {
+            assert bl_render(h, mut left, mut right) == 128
+        }
+        assert std.perf.heap_allocs() == before
+        assert loudest(left) > 0.01
+        assert bl_close(h)
+    }
+}
+
+test "strings and granular 8-note 128-frame block time at 48 kHz" {
+    for kind in [catalog.STRINGS, catalog.GRANULAR] {
+        let h = bl_open(48_000.0)
+        assert h != 0
+        if kind == catalog.GRANULAR {
+            assert bl_sample_begin(h, 7, 1, 48_000)
+            assert bl_sample_write(h, 7, 0, 0, sg_test_tone(48_000.0, 48_000))
+        }
+        let notes: Vec<Placed> = Vec.from_fn(8) { k => note(0, 16_000, 48 + k.to_u32()) }
+        assert bl_plan(h, sg_test_plan(kind, notes, 7)) == PLAN_OK
+        assert bl_play(h, 0.0)
+        let left: [f32; 128] = [0.0; 128]
+        let right: [f32; 128] = [0.0; 128]
+        for _ in 0..10 { assert bl_render(h, mut left, mut right) == 128 }
+        let start = std.perf.now_ns()
+        for _ in 0..200 { assert bl_render(h, mut left, mut right) == 128 }
+        let ns_per_block = (std.perf.now_ns() - start) / 200
+        let _ = dbg("kind=$kind ns_per_128_block=$ns_per_block")
+        assert ns_per_block > 0 && loudest(left) > 0.01
+        assert bl_close(h)
+    }
+}

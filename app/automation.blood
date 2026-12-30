@@ -18,6 +18,8 @@ priv const REACH_PX: f64 = 7.0
 priv const THIN: f64 = 0.008
 // Beats closer than this are the same beat.
 priv const SAME: f64 = 0.000000001
+// Between the values whose texts the lane has.
+priv const PLUGIN_STEPS: f64 = 1000.0
 priv const MENU_ROWS: u64 = 16
 priv const MENU_GROUP_W: f64 = 130.0
 priv const MENU_NAME_W: f64 = 170.0
@@ -30,6 +32,8 @@ pub enum LaneKnob {
     Pan
     /// A setting of a kind of device in `catalog`.
     Setting { kind: u32, index: u32 }
+    /// A setting of a plugin, from 0 to 1, which only the plugin can put in words.
+    Plugin
 }
 
 /// A parameter in the lane's menu. Those of one group stand together.
@@ -128,6 +132,8 @@ pub struct AutoLane {
     /// Index of the track's colour.
     pub colour: u32 = 0
     pub knob: LaneKnob
+    /// How a plugin writes its values, evenly from the lowest to the highest. Empty for anything else.
+    pub texts: Vec<str> = []
     /// The parameter's own value, which counts while there are no points.
     pub base: f64
     /// The parameters to choose from.
@@ -273,6 +279,7 @@ pub fn LaneKnob.accepts(k: LaneKnob, value: f64) -> bool {
     match k {
         .Gain => value >= 0.0 && value <= session.MAX_GAIN
         .Pan => value >= -1.0 && value <= 1.0
+        .Plugin => value >= 0.0 && value <= 1.0
         .Setting { .. } => if k.param() is .Some(p) { p.accepts(value) } else { false }
     }
 }
@@ -282,6 +289,7 @@ pub fn LaneKnob.up(k: LaneKnob, p: Option<catalog.Param>, value: f64) -> f64 {
     match k {
         .Gain => fader_at(value)
         .Pan => (value + 1.0) / 2.0
+        .Plugin => value
         .Setting { .. } => if p is .Some(x) { std.f64.clamp(travel_of(x, value), 0.0, 1.0) } else { 0.0 }
     }
 }
@@ -291,6 +299,8 @@ pub fn LaneKnob.value(k: LaneKnob, p: Option<catalog.Param>, up: f64) -> f64 {
     match k {
         .Gain => fader_gain(up)
         .Pan => std.f64.clamp(up, 0.0, 1.0) * 2.0 - 1.0
+        // Where the plugin has said how it writes the value.
+        .Plugin => std.f64.round(std.f64.clamp(up, 0.0, 1.0) * PLUGIN_STEPS) / PLUGIN_STEPS
         .Setting { .. } => if p is .Some(x) { if x.whole { std.f64.round(value_at(x, up)) } else { value_at(x, up) } } else { 0.0 }
     }
 }
@@ -302,7 +312,7 @@ priv fn LaneKnob.settle(k: LaneKnob, value: f64) -> f64 { if k.param() is .Some(
 priv fn LaneKnob.straight(k: LaneKnob, p: Option<catalog.Param>) -> bool {
     match k {
         .Gain => false
-        .Pan => true
+        .Pan | .Plugin => true
         .Setting { .. } => if p is .Some(x) { !x.whole && std.f64.abs(travel_of(x, (x.min + x.max) / 2.0) - 0.5) < 0.01 } else { true }
     }
 }
@@ -314,6 +324,7 @@ pub fn LaneKnob.text(k: LaneKnob, value: f64) -> str {
     match k {
         .Gain => gain_text(value)
         .Pan => pan_text(value)
+        .Plugin => "${short_number(value * 100.0, 1)} %"
         .Setting { kind, index } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { if value >= 0.5 { "On" } else { "Off" } } else if p.whole { choice_text(kind, index, value) } else { setting_text(p, value) }
@@ -329,6 +340,7 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
         .Pan => if plain == "c" { .Some(0.0) }
             else if plain.ends_with("l") { if parse_number(plain, "l") is .Some(x) { .Some(-x / 50.0) } else { .None } }
             else if parse_number(plain, "r") is .Some(x) { .Some(x / 50.0) } else { .None }
+        .Plugin => if parse_number(plain, "%") is .Some(x) { .Some(x / 100.0) } else { .None }
         .Setting { .. } => {
             let .Some(p) = k.param() else { return .None }
             if is_switch(p) && plain == "on" { .Some(1.0) } else if is_switch(p) && plain == "off" { .Some(0.0) } else { parse_setting(p, plain) }
@@ -337,10 +349,25 @@ pub fn LaneKnob.parse(k: LaneKnob, text: str) -> Option<f64> {
     if x is .Some(value) && k.accepts(value) { x } else { .None }
 }
 
+/// A value as the lane shows it: in the words of the plugin, if it has any.
+pub fn AutoLane.text(l: AutoLane, value: f64) -> str {
+    if l.texts.len() < 2 { return l.knob.text(value) }
+    let x = l.texts[std.f64.round(std.f64.clamp(value, 0.0, 1.0) * (l.texts.len() - 1).to_f64()).to_u64()]
+    if x.trim().is_empty() { l.knob.text(value) } else { x.clone() }
+}
+
+/// The value that a text stands for, in the words of the plugin too.
+pub fn AutoLane.parse(l: AutoLane, text: str) -> Option<f64> {
+    let plain = std.text.lower(text.trim())
+    for i in 0..l.texts.len() { if !plain.is_empty() && std.text.lower(l.texts[i].trim()) == plain { return .Some(i.to_f64() / (l.texts.len() - 1).to_f64()) } }
+    l.knob.parse(text)
+}
+
 priv fn LaneKnob.help(k: LaneKnob) -> str {
     match k {
         .Gain => "Type a level in decibels, up to 12, or off."
         .Pan => "Type a position from 50L to 50R, or C."
+        .Plugin => "Type a value exactly as the plugin writes it, or a percentage from 0 to 100 %."
         .Setting { .. } => {
             let .Some(p) = k.param() else { return "" }
             if is_switch(p) { "Type on or off." } else if p.whole { "Type a number from ${short_number(p.min, 0)} to ${short_number(p.max, 0)}." }
@@ -715,7 +742,7 @@ priv fn cancel_lane(mut l: AutoLane) {
 // Typing
 
 priv fn AutoLane.field_text(l: AutoLane, p: session.Point, field: PointField) -> str {
-    if field is .Beat { session.position_text(p.beat, l.beats_per_bar) } else { l.knob.text(p.value) }
+    if field is .Beat { session.position_text(p.beat, l.beats_per_bar) } else { l.text(p.value) }
 }
 
 priv fn start_point(mut l: AutoLane, field: PointField) {
@@ -736,7 +763,7 @@ priv fn finish_point(mut l: AutoLane) {
     if text == l.field_text(old, x.field) { return }
     let before = l.list.clone()
     if x.field is .Value {
-        if l.knob.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
+        if l.parse(text) is .Some(value) { l.list[ix] = session.Point { value, ..old } } else { l.notice = l.knob.help() }
     } else if session.parse_position(text, l.beats_per_bar) is .Some(beat) {
         let rest = [before[i] for i in 0..before.len() if i != ix]
         let (list, at) = inserted(rest, session.Point { beat, ..old }, false)
@@ -911,7 +938,7 @@ pub fn draw_lane(mut v: ui.View<Msg>, l: AutoLane) {
 priv fn AutoLane.spoken(l: AutoLane) -> str {
     if l.shown() is .Some(ix) { return "${l.field_text(l.list[ix], .Beat)}, ${l.field_text(l.list[ix], .Value)}" }
     let count = l.chosen_count
-    if count > 0 { "$count points selected" } else { "${l.knob.text(l.now())}, ${count_text(l.list.len())}" }
+    if count > 0 { "$count points selected" } else { "${l.text(l.now())}, ${count_text(l.list.len())}" }
 }
 
 priv fn count_text(n: u64) -> str { if n == 0 { "No points" } else if n == 1 { "1 point" } else { "$n points" } }
@@ -1130,7 +1157,7 @@ pub fn draw_lane_head(mut v: ui.View<Msg>, l: AutoLane) {
 priv fn draw_lane_values(mut v: ui.View<Msg>, l: AutoLane) {
     let mine = l.chosen_count
     let .Some(ix) = l.shown() else {
-        write(mut v, l.knob.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, l.text(l.now()), 2.0, 2.0, 120.0, 15.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         write(mut v, if mine > 0 { "$mine selected" } else { count_text(l.list.len()) }, 124.0, 2.0, 98.0, 15.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
         return
     }

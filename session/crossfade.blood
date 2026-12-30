@@ -49,7 +49,7 @@ priv fn blend(samples: Vec<Sample>, bpm: f64, a: Clip, b: Clip, taken: f64, leng
     let before = std.f64.min(length - std.f64.min(length / 2.0, late), early)
     let after = std.f64.min(length - before, late)
     if !(before + after >= MIN_CROSSFADE_S) { return .None }
-    let straight = a.sample == b.sample && a.gain == b.gain && a.tempo == b.tempo && a.pitch == b.pitch
+    let straight = a.sample == b.sample && a.gain == b.gain && a.tempo == b.tempo && a.pitch == b.pitch && a.line == b.line
         && (a.offset + a.dur - b.offset).abs() <= TOUCH
     .Some(Crossfade { left: a.id, right: b.id, before, after, straight })
 }
