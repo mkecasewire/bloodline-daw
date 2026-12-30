@@ -70,7 +70,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
 }
 
 priv fn place_live(mut m: Model, x: LiveImport, ids: [u32]) -> bool {
-    if ids.len() != x.set.sources.len() { return false }
+    if ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
     let tracks: Vec<session.Track> = []
     let clips: Vec<session.Clip> = []
