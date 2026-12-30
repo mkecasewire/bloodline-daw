@@ -180,8 +180,8 @@ const EFFECT = {
   clicks: 194,
   soundNote: 193,
   hearChord: 245,
-  usePads: 246,
-  playPad: 247,
+  usePads: 280,
+  playPad: 281,
   chooseRecordings: 240,
   zoneJob: 243,
   saveZones: 244,
@@ -215,6 +215,8 @@ const EFFECT = {
   takeNotes: 171,
   lastPlayed: 215,
   takeLoop: 172,
+  takeFrom: 246,
+  takeTo: 247,
   useKeys: 169,
   useMidi: 170,
   fingers: 260,
@@ -1283,6 +1285,10 @@ function perform(effect, argument) {
       return void (takeNotes = argument)
     case EFFECT.takeLoop:
       return void (loopEnd = argument)
+    case EFFECT.takeFrom:
+      return void (takeMarks = { start: argument, end: argument })
+    case EFFECT.takeTo:
+      return void (takeMarks.end = argument)
     case EFFECT.takeSound:
       return void (takeSound = true)
     case EFFECT.songSources:
@@ -2077,6 +2083,8 @@ let takeNotes = 0
 let loopEnd = null
 // Whether the next take leaves the song alone and starts with its first sound.
 let takeSound = false
+// The two marks, in seconds of the song, if the next take is only what lies between them.
+let takeMarks = null
 
 /** The input used last and the measured delays by name. They belong to this computer, not to the project. */
 function inputSettings() {
@@ -2246,9 +2254,11 @@ function record(at) {
   const notes = takeNotes
   const loop = loopEnd === null ? null : { start: at, end: loopEnd }
   const sound = takeSound
+  const marks = takeMarks && { start: takeMarks.start - at, end: takeMarks.end - at }
   takeNotes = 0
   loopEnd = null
   takeSound = false
+  takeMarks = null
   const count = () => audio.count(at, countIn)
   const track = notes ? ui.exports.app_live_track(ui.handle) : 0
   if (notes === 2) {
@@ -2284,6 +2294,7 @@ function record(at) {
     }
     take = startTake(recorder, rate, both, delay, {
       loop,
+      marks,
       use,
       sound,
       keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
@@ -2419,7 +2430,7 @@ async function recover(starting = false) {
       const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
       const whole = Math.max(sounds ? (last - played) / rate : 0, notes.at(-1).seconds)
       const placed = lend(ui.exports, [events], (ptr, length) =>
-        ui.exports.app_rescue_notes(ui.handle, track, at, whole, loop ? 1 : 0, ptr, length))
+        ui.exports.app_rescue_notes(ui.handle, track, at, whole, loop?.end ?? 0, ptr, length))
       if (placed) back.push('the notes you played')
       else if (!sounds) return store.rescue.end()
     }

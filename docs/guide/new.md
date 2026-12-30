@@ -57,6 +57,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut and place many clips at once.** Cut clips at every bar or named part, put them one after another, spread them evenly, let two
   clips or whole stretches change places, or fill a stretch with a loop. Right-click clips and open **Time**.
   [Split at every…](app) [Place clips…](app) Read more in [The arrangement](arrangement.md).
+- **Repair one line of a recording.** Turn on **Only the selection** in the Recording panel and select the bad line. The song starts
+  up to four bars earlier, and only that part is recorded again. With the loop on, each round is a take. It works for notes too.
+  [Record only the selection, or everything](app) Read more in [Record notes and sound](recording.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

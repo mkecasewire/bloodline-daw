@@ -105,6 +105,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Select time from the start marker on", keys: "Shift+.", msg: .StepMarker { later: true, select: true }, lanes: true },
         Command { name: "Select less time", keys: "Shift+,", msg: .StepMarker { later: false, select: true }, lanes: true },
         Command { name: "Record or stop recording", keys: "R", msg: .Record },
+        Command { name: "Record only the selection, or everything", msg: .Between { msg: .Toggle } },
         Command { name: "Keep what I just played", keys: "Shift+R", msg: .KeepPlayed { act: .Ask }, lanes: true },
         Command { name: "Undo", keys: "Ctrl+Z", msg: .Undo },
         Command { name: "Redo", keys: "Ctrl+Shift+Z", also: "Ctrl+Y", msg: .Redo },

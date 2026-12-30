@@ -375,6 +375,8 @@ pub enum Msg {
     MeasureDelay
     /// Turns hearing the input through the armed track on or off.
     StartOnSound
+    /// For recording only the selection; see `on_between`.
+    Between { msg: BetweenMsg }
     HearInput
     LeaveLate
     /// Opens or closes the loudness panel.
@@ -751,6 +753,7 @@ pub fn Model.reset_view(mut m: Model) {
     if m.menu is .Versions { m.menu = .None; m.versions = Versions {} }
     if m.menu is .Songs { m.menu = .None; m.songs = Songs {} }
     m.disarm()
+    m.rec.between = Between {}
     m.capture = Capture {}
     m.fade = FadeBar { beats: m.fade.beats }
     m.forget_played()

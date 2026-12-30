@@ -46,40 +46,49 @@ priv fn place(mut p: Project, move placed: Vec<Clip>) {
         if rows.get_cloned(c.track) is .Some(k) { lying[k].push(Lying { at: i, from: c.start, to: c.end(bpm) }) }
     }
     for w in placed {
-        let from = w.start
-        let to = w.end(bpm)
-        let .Some(k) = rows.get_cloned(w.track) else { continue }
-        let tails: Vec<Clip> = []
-        for x in mut lying[k] {
-            if x.to <= from + TOUCH || x.from >= to - TOUCH { continue }
-            let c = p.clips[x.at].clone()
-            let head = c.inside(from, bpm) >= MIN_CLIP_S
-            let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
-            if head && tail {
-                let t = c.clone()
-                keep_tail(mut t, to, bpm)
-                tails.push(move t)
-            }
-            if head {
-                keep_head(mut c, from, bpm)
-            } else if tail {
-                keep_tail(mut c, to, bpm)
-            } else {
-                c.dur = 0.0
-            }
-            // One without length lies nowhere, and goes at the end.
-            x.from = if c.dur > 0.0 { c.start } else { std.f64.INFINITY }
-            x.to = c.end(bpm)
-            p.clips[x.at] = move c
-        }
-        for t in mut tails {
-            t.id = new_id(mut p)
-            lying[k].push(Lying { at: p.clips.len(), from: t.start, to: t.end(bpm) })
-            p.clips.push(t.clone())
-        }
+        if rows.get_cloned(w.track) is .Some(k) { clear_row(mut p, bpm, mut lying[k], w.start, w.end(bpm)) }
     }
     p.clips.retain { c => c.dur > 0.0 }
     p.clips.append_move(move placed)
+}
+
+// Clears the space between two beats of a track.
+priv fn clear_beats(mut p: Project, bpm: Tempo, track: u32, from: f64, to: f64) {
+    let row = [Lying { at: i, from: p.clips[i].start, to: p.clips[i].end(bpm) } for i in 0..p.clips.len() if p.clips[i].track == track]
+    clear_row(mut p, bpm, mut row, from, to)
+    p.clips.retain { c => c.dur > 0.0 }
+}
+
+// Trims the clips in `row`, all those of a track, so that nothing lies between two beats. One that is gone keeps no length.
+priv fn clear_row(mut p: Project, bpm: Tempo, mut row: Vec<Lying>, from: f64, to: f64) {
+    let tails: Vec<Clip> = []
+    for x in mut row {
+        if x.to <= from + TOUCH || x.from >= to - TOUCH { continue }
+        let c = p.clips[x.at].clone()
+        let head = c.inside(from, bpm) >= MIN_CLIP_S
+        let tail = c.dur - c.inside(to, bpm) >= MIN_CLIP_S && to <= MAX_BEATS
+        if head && tail {
+            let t = c.clone()
+            keep_tail(mut t, to, bpm)
+            tails.push(move t)
+        }
+        if head {
+            keep_head(mut c, from, bpm)
+        } else if tail {
+            keep_tail(mut c, to, bpm)
+        } else {
+            c.dur = 0.0
+        }
+        // One without length lies nowhere, and goes at the end.
+        x.from = if c.dur > 0.0 { c.start } else { std.f64.INFINITY }
+        x.to = c.end(bpm)
+        p.clips[x.at] = move c
+    }
+    for t in mut tails {
+        t.id = new_id(mut p)
+        row.push(Lying { at: p.clips.len(), from: t.start, to: t.end(bpm) })
+        p.clips.push(t.clone())
+    }
 }
 
 priv fn picked(p: Project, ids: [u32]) -> Vec<Clip> {

@@ -6,9 +6,9 @@ namespace app;
 pub const PAD_COUNT: u64 = 12
 /// How many of them are in the key.
 pub const OWN_PADS: u64 = 7
-priv const USE_PADS: u32 = 246
+priv const USE_PADS: u32 = 280
 // The number of a pad, counted from 1, holds it; 0 lets go. From 100 on it plays for a moment.
-priv const PLAY_PAD: u32 = 247
+priv const PLAY_PAD: u32 = 281
 priv const TAP: f64 = 100.0
 
 priv const CHORD_PADS_W: f64 = 468.0

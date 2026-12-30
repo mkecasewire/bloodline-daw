@@ -537,6 +537,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .MoreArmed => m.more_armed()
         .CountIn { bars } => m.rec.bars = bars
         .MeasureDelay => m.measure_delay()
+        .Between { msg: asked } => m.on_between(asked)
         .StartOnSound => m.rec.on_sound = !m.rec.on_sound
         .HearInput => m.hear(!m.rec.hear.on)
         .LeaveLate => m.leave_late()
