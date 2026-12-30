@@ -11,6 +11,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_bar(mut v, m)
             if m.launch.open {
                 draw_launcher(mut v, m)
+                draw_crossfader(mut v, m)
                 draw_notes(mut v, m)
                 draw_effects(mut v, m)
                 if m.rec.open { draw_recording(mut v, m) }
@@ -25,6 +26,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             }
             if m.mixer {
                 draw_mixer(mut v, m)
+                draw_crossfader(mut v, m)
                 draw_effects(mut v, m)
                 if m.rec.open { draw_recording(mut v, m) }
                 draw_status(mut v, m)

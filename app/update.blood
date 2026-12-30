@@ -552,6 +552,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Group { id } => if m.along(id).len() > 1 { m.add_group() } else { group_track(mut m, id) }
         .Launcher { act } => m.launcher_act(act)
         .Capture { act } => m.on_capture(act)
+        .Crossfader { msg: asked } => m.on_crossfader(asked)
         .KeepPlayed { act } => m.on_keep(act)
         .AddGroup => m.add_group()
         .SpreadTracks => { let _ = m.spread_tracks() }

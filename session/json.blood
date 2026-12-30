@@ -317,6 +317,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_markers(p)?
     check_chords(p)?
     check_macros(p)?
+    check_crossfader(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     check_mixes(p, samples)?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }

@@ -87,9 +87,9 @@ pub fn Model.control_ink(m: Model, of: Option<session.Control>, plain: u32) -> u
 
 /// A press takes hold of the controls under it, so that they stand still even before they are moved.
 pub fn Model.grasp(mut m: Model, grab: Grab) {
-    if !m.writes() { return }
     match grab {
-        .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) { take_hold(mut m, of, .None) }
+        .Knob { knob } | .Fader { knob } => if m.control_of(knob) is .Some(of) && m.writes_to(of) { take_hold(mut m, of, .None) }
+        _ if !m.writes() => ()
         .Setting { id, index, .. } => take_hold(mut m, m.setting_control(id, index), .None)
         .Handle { id, across, up } => for index in [across, up] { if index is .Some(i) { take_hold(mut m, m.setting_control(id, i), .None) } }
         .Band { id, band } => {
@@ -125,7 +125,7 @@ priv fn begin_hold(mut m: Model, of: session.Control, until: Option<u64>, now: f
 /// Sets a control that is being written. False if it is not, so that the caller sets it in the project.
 pub fn Model.write_value(mut m: Model, of: session.Control, value: f64) -> bool {
     if m.held_value(of).is_none() {
-        if !m.writes() || m.song.control_range(of).is_none() { return false }
+        if !m.writes_to(of) || m.song.control_range(of).is_none() { return false }
         take_hold(mut m, of, .Some(m.clock.now + KEY_NS))
     }
     let .Some(i) = m.moves.held.find_index({ h => h.of == of }) else { return false }
@@ -249,13 +249,26 @@ priv fn Held.end_run(mut h: Held, m: Model) {
     h.runs.push(move run)
 }
 
+// All courses of a control that is let go.
+priv fn held_runs(m: Model, move h: Held) -> Vec<Vec<session.Point>> {
+    h.end_run(m)
+    std.mem.replace(mut h.runs, [])
+}
+
 // Letting go
 
 /// Writes what the hand has let go of.
 pub fn Model.let_go(mut m: Model) { if m.is_writing() { release_moves(mut m, true) } }
 
+// Lets go of the crossfader, because a performance ends.
+fn Model.settle_fade(mut m: Model) {
+    for h in mut m.moves.held { if h.of.is_crossfader() { h.ended = true } }
+    release_moves(mut m, false)
+}
+
 /// Writes everything that is held, before an undo and before **Write** goes off.
 pub fn Model.settle_moves(mut m: Model) {
+    m.end_fade(true)
     for h in mut m.moves.held { h.ended = true }
     release_moves(mut m, true)
 }
@@ -279,19 +292,26 @@ pub fn Model.drop_moves(mut m: Model) {
 priv fn write_held(mut m: Model, move h: Held) {
     m.song.let_go(h.of)
     let of = h.of
+    if of.is_crossfader() && !m.moves.on && m.capture.on { m.keep_fade(move h); return }
     let had = m.song.lane(of).is_some()
     // A mere click writes nothing, and neither does holding still what stands still.
     if !h.moved && (!had || h.seen - h.since < (BACK_S * 1000000000.0).to_u64()) { return }
     h.end_run(m)
     let keep = m.moves.fresh.contains(of)
-    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
-    // In a project that is nearly full of points a rougher curve is better than none.
     let runs: Vec<Vec<session.Point>> = []
     // Only the hand knows where a plugin's knob was before.
     if !had && m.song.control_value(of).is_none() { runs.push([session.Point { beat: h.runs[0][0].beat, value: h.from }]) }
     for r in move std.mem.replace(mut h.runs, []) { runs.push(move r) }
+    m.write_runs(of, move runs, keep, m.moves.pass)
+}
+
+// Writes courses over the lane of a control and shows it. `keep` and `pass` are those of `write_moves`.
+fn Model.write_runs(mut m: Model, of: session.Control, move runs: Vec<Vec<session.Point>>, keep: bool, pass: u64) {
+    let had = m.song.lane(of).is_some()
+    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
+    // In a project that is nearly full of points a rougher curve is better than none.
     for coarse in [4.0f64, 16.0, 0.0] {
-        if m.song.write_moves(of, runs, back, keep, m.moves.pass) {
+        if m.song.write_moves(of, runs, back, keep, pass) {
             if !had { m.add_lane(of) }
             return
         }

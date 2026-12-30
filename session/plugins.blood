@@ -512,8 +512,14 @@ priv fn chain_input(s: Session, p: Project, track: u32, effects: Vec<Device>, af
 }
 
 priv fn finish_input(s: Session, p: Project, track: u32, known: Vec<Render>, end: f64, move alone: Project, take: Take, mut out: [f64]) -> u64 {
+    if p.has_sides() {
+        let sides = fading_sides(p)
+        // Its own fader comes after the plugin.
+        for t in mut alone.tracks { t.side = if t.id != track && track_index(p, t.id) is .Some(i) { sides[i] } else { .None } }
+    }
     let seconds = std.f64.max(end, add_keys(p, track, mut alone)) + RENDER_TAIL_S
     add_note_sources(p, mut alone)
+    take_fader(p, mut alone)
     // The sounds of plugins are as long as they can get, so that only a change of the song changes the plan.
     let renders = [Render { seconds, ..r } for r in known if r.cell == 0]
     prune_lanes(mut alone)

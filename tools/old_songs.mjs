@@ -7,8 +7,8 @@
 //
 // `add` also takes a .bloodline file. A project alone plays the recordings of the newest kept song. The build opens the song
 // and writes the file itself, so what is kept is what a person would have. `--build folder` has another built checkout do it:
-// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16 and 18 to 21 are missing
-// because main never wrote them; they were numbers of branches.
+// the first files come from the last commit in main that wrote each version. Versions 4, 13, 14, 16, 18 to 21, 57, 59, 64, 65 and 67
+// are missing because main never wrote them; they were numbers of branches.
 //
 // Beside each file, its .json says where it comes from, what the song uses and how it sounded in the build that wrote it. If a
 // sound changes on purpose, say so there, in seconds: "changed": [{ "from": 3.5, "to": 4.6, "why": "…" }].

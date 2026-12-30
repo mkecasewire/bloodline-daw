@@ -64,7 +64,7 @@ pub fn step_surface(
     }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
-    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() { h.wakeup = .Now }
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() { h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }
 

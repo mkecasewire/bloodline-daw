@@ -378,6 +378,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let value = match knob {
                 .Pan { .. } => if std.f64.abs(at - 0.5) < 0.04 { 0.0 } else { at * 2.0 - 1.0 }
                 .Macro { .. } | .Way { .. } => at
+                .Crossfader => if std.f64.abs(at - 0.5) < 0.015 { 0.5 } else { at }
                 _ => if std.f64.abs(at - UNITY) < 0.02 { 1.0 } else { at / UNITY * (at / UNITY) }
             }
             match knob {
@@ -726,6 +727,7 @@ pub fn Model.cancel_drag(mut m: Model) {
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
+    if knob is .Crossfader { m.end_fade(false) }
     if m.control_of(knob) is .Some(of) && (m.write_value(of, value) || m.refuse_led(of)) { return }
     let _ = match knob {
         .Preview => {
@@ -742,6 +744,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
             sent
         }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
+        .Crossfader => m.song.set_crossfader(value)
         .Macro { track, slot } => m.song.set_macro(macro_control(track, slot), value)
         .Way { .. } => m.set_way_end(knob, value)
     }
@@ -749,7 +752,7 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
 
 /// The value of a slider after a double click.
 pub fn reset_value(knob: Knob) -> f64 {
-    match knob { .Pan { .. } | .Macro { .. } => 0.0, .Way { high, .. } => if high { 1.0 } else { 0.0 }, _ => 1.0 }
+    match knob { .Pan { .. } | .Macro { .. } => 0.0, .Way { high, .. } => if high { 1.0 } else { 0.0 }, .Crossfader => 0.5, _ => 1.0 }
 }
 
 /// A slider's value.
@@ -762,6 +765,7 @@ pub fn Model.knob(m: Model, knob: Knob) -> f64 {
         .Pan { id } => if m.song.track(id) is .Some(t) { t.pan } else { 0.0 }
         .Send { track, to } => m.send(track, to) ?? 0.0
         .Cell { row, track } => if m.song.cell(row, track) is .Some(c) && c.clip is .Some(x) { x.gain } else { 1.0 }
+        .Crossfader => m.song.project().fader().place
         .Macro { track, slot } => if m.song.macro_at(macro_control(track, slot)) is .Some(x) { x.value } else { 0.0 }
         .Way { .. } => m.way_end(knob)
     }
@@ -773,7 +777,7 @@ pub fn Model.nudge(mut m: Model, knob: Knob, up: bool) {
     let sign = if up { 1.0 } else { -1.0 }
     m.set_knob(knob, if knob is .Pan { .. } {
         std.f64.round(old * 20.0 + sign * 2.0) / 20.0
-    } else if knob is .Macro { .. } | .Way { .. } {
+    } else if is_share(knob) {
         std.f64.clamp(std.f64.round(old * 50.0 + sign) / 50.0, 0.0, 1.0)
     } else if old < 0.001 {
         if up { 0.001 } else { 0.0 }
