@@ -48,6 +48,7 @@ test('a clip that is lost or moved is a fault', () => {
 test('sentences of different sets are counted together', () => {
   assert.equal(shared('Name, Name and 3 more: The effect Echo.'), 'The effect Echo.')
   assert.equal(shared('1 note clip that is switched off.'), shared('12 note clips that are switched off.'))
+  assert.equal(shared('1 audio clip that plays nothing.'), shared('12 audio clips that play nothing.'))
   const [a, b] = [results[0], { ...results[0], leftOut: ['The effect Echo.'], numbers: { ...results[0].numbers, tracks: 0 } }]
   assert.equal(differences([a], [{ ...a, ms: 9e9 }]), 'No set came out differently.')
   assert.match(differences([a], [b]), /1 {2}new, left out: The effect Echo\.[^]*fewer tracks/)
