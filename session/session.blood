@@ -127,6 +127,12 @@ pub struct Clip {
     /// Clips with the same number share their contents; see `linked.blood`.
     @std.Json(omit_empty)
     pub link: Option<u32> = .None
+    /// The curve of the fade or crossfade at its start, if it is not the usual one; see `Curve`.
+    @std.Json(omit_empty)
+    pub curve_in: Option<Curve> = .None
+    /// The same at its end.
+    @std.Json(omit_empty)
+    pub curve_out: Option<Curve> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.
@@ -516,7 +522,9 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     prune_others(mut s.p)
     cut_at_changes(s.lists, mut s.p)
     obey_macros(mut s.p)
+    keep_blends(mut s, before)
     fit_crossfades(s.samples, mut s.p)
+    tidy_curves(mut s.p)
     // Before the keys: one that is lost may be on a frozen track.
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
@@ -900,8 +908,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, curve
         put(mut out, mut at, [
             track.to_f64(), sample.to_f64(), std.f64.max(0.0, beats_to_seconds(c.start, p.bpm) - x.before)
             std.f64.max(0.0, offset - x.before * speed), dur + x.before + x.after, c.gain
-            if x.fade_in != 0.0 { x.fade_in } else { c.fade_in / pace }
-            if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { c.fade_out / pace }, speed,
+            if x.fade_in != 0.0 { x.fade_in } else { fade_word(c.fade_in / pace, c.curve_in ?? .Straight) }
+            if x.fade_out != 0.0 { x.fade_out } else if cut { 0.0 } else { fade_word(c.fade_out / pace, c.curve_out ?? .Straight) }, speed,
         ])
     }
     renders.push(main)

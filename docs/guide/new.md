@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **See and shape how clips blend.** The waves of a crossfade are as loud as they sound. Below the tracks you see how long it is, can
+  type another length and choose its curve: equal loudness, straight or quick. Drag the line of any fade up or down to bend it.
+  Blended clips now stay blended when the tempo changes. Read more in [The arrangement](arrangement.md).
 - **See that your Ableton track is loading.** A turning wheel appears as soon as you open a Live set and stays until the song is there. It also
   names the recording it is working on. [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Turn several tracks together.** Drag volume, pan, send or headers of chosen tracks together (hold **Alt** for one), arm them with **R**, select with **Shift+Left/Right** in the mixer, and spread pans with **Even spread**. Read more in [Mixing](mixing.md).
@@ -83,9 +86,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Build your own electronic drums.** The instrument **Drum synth** makes kicks, snares, claps, hats and more from scratch, without
   recordings. Start from one of sixteen kits, then tune, bend and drive each pad.
   Read more in [Choose an instrument](instruments.md).
-- **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or lowest note or every
-  second one, and can hold a chord while your hands are elsewhere. Find it under **Notes** in **Effects**. Read more in
-  [Writing notes](notes.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

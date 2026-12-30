@@ -1,0 +1,223 @@
+/// Fades and crossfades as they are heard: how loud a clip is in them, their lines over the waves, and the choice of their curve.
+namespace app;
+
+priv const CURVES: [session.Curve; 3] = [.Round, .Straight, .Quick]
+priv const CURVE_W: f64 = 34.0
+priv const CURVES_W: f64 = 130.0
+// How close a press must be to the line of a fade, and how wide the fade must be, in pixels.
+priv const CURVE_PX: f64 = 4.0
+priv const CURVE_LEAST: f64 = 16.0
+
+/// What the choice of a curve does.
+@derive(Copy)
+pub enum FadeMsg {
+    /// Opens the choice for the clip in the detail.
+    Open { right: bool }
+    Choose { clip: u32, right: bool, curve: session.Curve }
+}
+
+/// One fade of a clip. Both ends count in seconds of its source from the clip's start, and are equal without a fade.
+@derive(Copy)
+pub struct FadeSpan { pub silent: f64, pub full: f64, pub curve: session.Curve }
+
+/// Both fades of a clip.
+@derive(Copy)
+pub struct Fades { pub into: FadeSpan, pub out: FadeSpan }
+
+/// A line of a fade on the screen, from silence to full level.
+@derive(Copy)
+pub struct FadeLine { pub ax: f64, pub ay: f64, pub bx: f64, pub by: f64, pub curve: session.Curve }
+
+/// The fades of a clip, with the crossfades it is in. Those reach beyond its edges.
+pub fn fades_of(m: Model, c: session.Clip, blends: [session.Crossfade]) -> Fades {
+    let out = Fades {
+        into: FadeSpan { silent: 0.0, full: c.fade_in, curve: c.curve_in ?? .Straight }
+        out: FadeSpan { silent: c.dur, full: c.dur - c.fade_out, curve: c.curve_out ?? .Straight }
+    }
+    if c.cross_in == 0.0 && c.cross_out == 0.0 { return out }
+    let speed = c.speed(m.bpm())
+    for x in blends {
+        if x.right == c.id { out.into = FadeSpan { silent: -x.before * speed, full: x.after * speed, curve: x.heard() } }
+        if x.left == c.id { out.out = FadeSpan { silent: c.dur + x.after * speed, full: c.dur - x.before * speed, curve: x.heard() } }
+    }
+    out
+}
+
+/// The crossfades that a clip may be in; looking for them takes time in a long song.
+pub fn blends_of(m: Model, c: session.Clip) -> Vec<session.Crossfade> { if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] } }
+
+priv fn FadeSpan.level(f: FadeSpan, at: f64) -> f64 { if f.silent == f.full { 1.0 } else { f.curve.level((at - f.silent) / (f.full - f.silent)) } }
+
+/// How loud the fades leave a clip, some seconds of its source after its start.
+pub fn Fades.level(f: Fades, at: f64) -> f64 { f.into.level(at) * f.out.level(at) }
+
+priv fn FadeLine.at(l: FadeLine, x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new((l.ax + (l.bx - l.ax) * x).to_f32(), (l.ay + (l.by - l.ay) * y).to_f32()) }
+
+/// Draws a line of a fade with its real curve.
+pub fn draw_fade(mut ctx: ui.canvas.Ctx, l: FadeLine, pen: ui.canvas.StrokeStyle) {
+    match l.curve {
+        .Straight => ctx.line(l.at(0.0, 0.0), l.at(1.0, 1.0), pen)
+        // A quarter of a sine, to a five-thousandth of its height.
+        .Round => ctx.cubic_bezier(l.at(0.0, 0.0), l.at(0.32613, 0.51229), l.at(0.63809, 1.0), l.at(1.0, 1.0), pen)
+        .Quick => ctx.quad_bezier(l.at(0.0, 0.0), l.at(0.5, 0.0), l.at(1.0, 1.0), pen)
+    }
+}
+
+/// Adds the lines of a clip's own fades between two heights. A crossfade has two, which both come with its left clip.
+pub fn add_fade_lines(m: Model, c: session.Clip, blends: [session.Crossfade], top: f64, bottom: f64, mut out: Vec<FadeLine>) {
+    let f = fades_of(m, c, blends)
+    if c.fade_in > 0.0 { out.push(FadeLine { ax: m.x_of(c.beat_at(f.into.silent, m.bpm())), ay: bottom, bx: m.x_of(c.beat_at(f.into.full, m.bpm())), by: top, curve: f.into.curve }) }
+    if c.fade_out > 0.0 { out.push(FadeLine { ax: m.x_of(c.beat_at(f.out.silent, m.bpm())), ay: bottom, bx: m.x_of(c.beat_at(f.out.full, m.bpm())), by: top, curve: f.out.curve }) }
+    if c.cross_out > 0.0 && f.out.silent != f.out.full {
+        let (a, b) = (m.x_of(c.beat_at(f.out.full, m.bpm())), m.x_of(c.beat_at(f.out.silent, m.bpm())))
+        out.push(FadeLine { ax: b, ay: bottom, bx: a, by: top, curve: f.out.curve })
+        out.push(FadeLine { ax: a, ay: bottom, bx: b, by: top, curve: f.out.curve })
+    }
+}
+
+/// Paints what is heard of the neighbours of a clip inside it: the sound of a crossfade that is not the clip's own.
+pub fn paint_neighbours(mut v: ui.View<Msg>, m: Model, c: session.Clip, blends: [session.Crossfade], mid: f64, half: f64, ink: ui.Color, mut peaks: Vec<session.Peak>) {
+    let bpm = m.bpm()
+    for x in blends {
+        let (id, from, to) = if x.right == c.id { (x.left, c.start, bpm.after(c.start, x.after)) }
+            else if x.left == c.id { (x.right, bpm.after(c.end(bpm), -x.before), c.end(bpm)) } else { continue }
+        let .Some(other) = m.song.clip(id) else { continue }
+        let a = std.f64.max(0.0, std.f64.floor(m.x_of(from)))
+        let b = std.f64.min(m.timeline_w(), std.f64.floor(m.x_of(to)))
+        if b > a { paint_faded(mut v, m, other, fades_of(m, other, blends), a, (b - a).to_u64(), m.beat_at(a + m.timeline_x()), m.zoom, mid, half, ink, mut peaks) }
+    }
+}
+
+// The fade at one end of a clip: seconds of its source, and how high it is there from 0 to 1. `.None` without one.
+priv fn fade_at(m: Model, c: session.Clip, right: bool) -> Option<FadeSpan> {
+    let all = fades_of(m, c, blends_of(m, c))
+    let f = if right { all.out } else { all.into }
+    if f.silent == f.full { .None } else { .Some(f) }
+}
+
+/// The line of a fade that a point of a clip is on. `x` and `y` count from the corner of the lanes and of the clip.
+pub fn grab_fade_line(m: Model, c: session.Clip, x: f64, y: f64) -> Option<Grab> {
+    if m.has_notes(c) || m.is_folded(c.track) { return .None }
+    let blends = blends_of(m, c)
+    let lines: Vec<(u32, bool, FadeSpan)> = []
+    let f = fades_of(m, c, blends)
+    lines.push((c.id, false, f.into))
+    lines.push((c.id, true, f.out))
+    for b in blends {
+        let (id, right) = if b.right == c.id { (b.left, true) } else if b.left == c.id { (b.right, false) } else { continue }
+        if m.song.clip(id) is .Some(o) && fade_at(m, o, right) is .Some(s) { lines.push((id, right, s)) }
+    }
+    let least = m.reach(CURVE_PX, 14.0)
+    let best: Option<Grab> = .None
+    for (id, right, s) in lines {
+        let .Some(of) = m.song.clip(id) else { continue }
+        let a = m.x_of(of.beat_at(s.silent, m.bpm()))
+        let b = m.x_of(of.beat_at(s.full, m.bpm()))
+        if s.silent == s.full || (b - a).abs() < CURVE_LEAST { continue }
+        // The nearest of some points of the line.
+        for k in 0..33 {
+            let u = k.to_f64() / 32.0
+            let far = std.f64.hypot(x - a - (b - a) * u, (y - CLIP_HEAD_H - (1.0 - s.curve.level(u)) * wave_h(m, c.track)))
+            if far <= least { least = far; best = .Some(.FadeCurve { clip: id, right }) }
+        }
+    }
+    best
+}
+
+/// Gives a fade the curve that comes nearest to the pointer.
+pub fn drag_curve(mut m: Model, c: session.Clip, right: bool, x: f64, y: f64) {
+    let .Some(s) = fade_at(m, c, right) else { return }
+    let at = (c.inside(m.beat_at(x), m.bpm()) - s.silent) / (s.full - s.silent)
+    // Near its ends all curves are the same.
+    let u = std.f64.clamp(at, 0.25, 0.75)
+    let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? return
+    let high = 1.0 - (y - m.lanes_y() - m.row_y(row) - CLIP_HEAD_H) / wave_h(m, c.track)
+    let best: session.Curve = .Straight
+    for k in CURVES { if (k.level(u) - high).abs() < (best.level(u) - high).abs() { best = k } }
+    let _ = m.song.set_curve(c.id, right, best)
+}
+
+// The clip that a clip blends with at one end.
+priv fn blended_with(m: Model, c: session.Clip, right: bool) -> bool { (if right { c.cross_out } else { c.cross_in }) > 0.0 }
+
+/// The length of a fade or crossfade in seconds of the song.
+pub fn fade_seconds(m: Model, c: session.Clip, right: bool) -> f64 {
+    if blended_with(m, c, right) { if right { c.cross_out } else { c.cross_in } } else { (if right { c.fade_out } else { c.fade_in }) / c.speed(m.bpm()) }
+}
+
+/// Sets the length of the fade or crossfade at one end of a clip, in seconds of the song.
+pub fn set_fade_seconds(mut m: Model, id: u32, right: bool, seconds: f64) -> bool {
+    let .Some(c) = m.song.clip(id) else { return false }
+    if blended_with(m, c, right) && m.song.neighbour(id, right) is .Some(other) {
+        m.notice = blend_notice(m.song.crossfade(id, other, seconds))
+        return true
+    }
+    let s = seconds * c.speed(m.bpm())
+    if right { m.song.set_fade_out(id, s) } else { m.song.set_fade_in(id, s) }
+}
+
+// The curve that was chosen, or that the fade has by itself.
+priv fn chosen_curve(m: Model, c: session.Clip, right: bool) -> session.Curve {
+    (if right { c.curve_out } else { c.curve_in }) ?? if blended_with(m, c, right) { .Round } else { .Straight }
+}
+
+/// What a curve is called.
+pub fn curve_name(curve: session.Curve, blended: bool) -> str { match curve { .Round => if blended { "Equal loudness" } else { "Round" }, .Straight => "Straight", .Quick => "Quick" } }
+
+/// The curve of the fade at one end of a clip, in words.
+pub fn fade_curve_text(m: Model, c: session.Clip, right: bool) -> str { curve_name(chosen_curve(m, c, right), blended_with(m, c, right)) }
+
+/// Opens the choice or chooses.
+pub fn Model.on_fade(mut m: Model, msg: FadeMsg) {
+    m.menu = .None
+    match msg {
+        .Open { right } => {
+            let .Some(c) = m.song.clip(if m.picked.len() == 1 { m.picked[0] } else { m.detail_clip() ?? 0 }) else { return }
+            if fade_seconds(m, c, right) == 0.0 { m.notice = "There is no fade at this end. Pull the square below the name of the clip to make one."; return }
+            m.menu = .FadeCurve { clip: c.id, right }
+        }
+        .Choose { clip, right, curve } => { let _ = m.song.set_curve(clip, right, curve) }
+    }
+}
+
+/// Draws the choice of a curve above the button that opens it.
+pub fn draw_fade_curves(mut v: ui.View<Msg>, m: Model, clip: u32, right: bool) {
+    let .Some(c) = m.song.clip(clip) else { return }
+    let x = FILES_W + 12.0 + if right { 109.0 } else { 0.0 }
+    let now = chosen_curve(m, c, right)
+    panel(mut v, m, x, m.h - m.status_h() - 104.0, CURVES_W, CURVES.len().to_f64() * ITEM_H) { mut v =>
+        for i in 0..CURVES.len() { v.stack_ix(i, ui.Box { w: px(CURVES_W), h: px(ITEM_H) }) { mut v =>
+            let name = curve_name(CURVES[i], blended_with(m, c, right))
+            item(mut v, "curve", name, CURVES_W, CURVES[i] == now, Msg.Fade { msg: .Choose { clip, right, curve: CURVES[i] } })
+            curve_picture(mut v, CURVES_W - CURVE_W, ITEM_H, CURVES[i], right, if CURVES[i] == now { WHITE } else { TEXT })
+        } }
+    }
+}
+
+// A small picture of a curve, as high as the button it lies on.
+priv fn curve_picture(mut v: ui.View<Msg>, left: f64, h: f64, curve: session.Curve, right: bool, ink: u32) {
+    let (a, b) = if right { (left + CURVE_W - 8.0, left + 8.0) } else { (left + 8.0, left + CURVE_W - 8.0) }
+    v.canvas_static("picture", ui.Size { w: (left + CURVE_W).to_f32(), h: h.to_f32() }) { mut ctx =>
+        draw_fade(mut ctx, FadeLine { ax: a, ay: h - 5.0, bx: b, by: 5.0, curve }, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ink) })
+    }
+}
+
+/// Draws the length of a fade or crossfade, to type, with a button for its curve once there is one.
+pub fn draw_fade_field(mut v: ui.View<Msg>, m: Model, c: session.Clip, right: bool) {
+    let blended = blended_with(m, c, right)
+    let name = if right { if blended { "Crossfade out" } else { "Fade out" } } else if blended { "Crossfade in" } else { "Fade in" }
+    let field: ClipField = if right { .FadeOut } else { .FadeIn }
+    let i: u64 = if right { 1 } else { 0 }
+    let what = Editing.Clip { id: c.id, field }
+    if fade_seconds(m, c, right) == 0.0 || m.edit is .Some(e) && e.what == what { draw_field(mut v, m, c.id, m.clip_text(c, field), i, name, field); return }
+    v.col_at("field", i, ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
+        write(mut v, name, 0.0, 0.0, 98.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        group(mut v, "box") { mut v =>
+            value_button(mut v, "value", name, m.clip_text(c, field), .Field, 95.0 - CURVE_W, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
+            v.stack("curve", ui.Box { w: px(CURVE_W), h: px(20.0) }) { mut v =>
+                value_button(mut v, "press", "Curve: ${fade_curve_text(m, c, right)}", "", .Plain, CURVE_W, 20.0, ui.Font.sized(11.0, 0), Msg.Fade { msg: .Open { right } })
+                curve_picture(mut v, 0.0, 20.0, chosen_curve(m, c, right), right, TEXT)
+            }
+        }
+    }
+}

@@ -110,6 +110,7 @@ priv fn join_pieces(mut p: Project, track: u32, from: f64, to: f64) {
                 p.clips[first].dur += b.dur
                 p.clips[first].fade_out = b.fade_out
                 p.clips[first].cross_out = b.cross_out
+                p.clips[first].curve_out = b.curve_out
                 p.clips[j].dur = 0.0
             } else { first = j }
         }

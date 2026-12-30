@@ -65,6 +65,7 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let edge = std.f64.min(if head { m.reach(EDGE_PX, 18.0) } else { m.reach(BODY_EDGE_PX, 12.0) }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
+    if !head && grab_fade_line(m, c, x, y) is .Some(g) { return g }
     if grab_level(m, c, x, y, true) is .Some(g) { return g }
     if head { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
@@ -133,7 +134,7 @@ pub fn Grab.clip(g: Grab) -> Option<u32> {
     match g {
         .Header { clip } => .Some(clip)
         .Edge { clip, right: _ } => .Some(clip)
-        .Fade { clip, right: _ } => .Some(clip)
+        .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => .Some(clip)
         .Body { clip } => .Some(clip)
         .Slip { clip } => .Some(clip)
         .Level { clip, point: _ } => .Some(clip)
@@ -185,7 +186,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         m.choose_more(id, t.shift)
         return
     }
-    if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } && t.cmd && t.alt { grab = .Slip { clip } }
+    if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
@@ -234,7 +235,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
-        .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
+        .Fade { clip, right: _ } | .FadeCurve { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .Pattern { .. } | .NotePattern | .Steps => drag_to(mut m, t)
@@ -312,8 +313,13 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             let s = c.inside(edge + by, d.bpm) - c.inside(edge, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }
         }
+        .FadeCurve { clip, right } => if clip_of(d, clip) is .Some(c) { drag_curve(mut m, c, right, t.x, t.y) }
         .DetailFade { clip, right } => {
             let .Some(c) = clip_of(d, clip) else { return }
+            if (if right { c.cross_out } else { c.cross_in }) > 0.0 {
+                let from = if right { c.end(d.bpm) } else { c.start }
+                if drag_blend(mut m, c, right, d.bpm.between(from, from + (t.x - d.x) / m.detail_zoom(c))) { return }
+            }
             let edge = if right { c.beat_at(c.dur - c.fade_out, d.bpm) } else { c.beat_at(c.fade_in, d.bpm) }
             let s = c.inside(edge + (t.x - d.x) / m.detail_zoom(c), d.bpm) - c.inside(edge, d.bpm)
             let _ = if right { m.song.set_fade_out(clip, c.fade_out - s) } else { m.song.set_fade_in(clip, c.fade_in + s) }

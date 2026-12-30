@@ -90,6 +90,19 @@ Where two audio clips touch, a **crossfade** turns one into the other without a 
 - Or select both clips, right-click and choose **Edit › Crossfade** for a short one of a tenth of a second. **Remove crossfade**
   takes it away.
 
+The waves are drawn as loud as you hear them, and the paler wave is the other clip. Select a clip to see **Crossfade in** or
+**Crossfade out** below the tracks. Type another length there, or drag the square at the end of the blend in the big waveform.
+The button beside the length chooses the curve:
+
+- **Equal loudness** suits almost everything, and is what a new crossfade has.
+- **Straight** is a little quieter in the middle.
+- **Quick** is quiet in the middle, for a break between two different sounds.
+
+You can also drag the line itself up or down, here and at an ordinary fade. A fade can be **Round**, **Straight** or **Quick**.
+
+If you change the tempo of the song, blended clips stay together: the left one gets longer or shorter. A copy of a clip
+blends only with clips that were copied together with it.
+
 The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
 that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
 setting a normal fade there ends the crossfade. Shortening a clip can shorten it.

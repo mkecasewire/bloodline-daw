@@ -192,6 +192,7 @@ pub fn status_text(m: Model) -> str {
         .Header { .. } => "Drag to move, Ctrl+drag to copy. Shift+click selects more clips. Alt ignores the grid."
         .Edge { .. } => "Drag to trim. Alt ignores the grid."
         .Detail { .. } => "Click to set the start marker."
+        .FadeCurve { clip, right } => if m.song.clip(clip) is .Some(c) { "${fade_curve_text(m, c, right)}. Drag the line up or down for another curve." } else { "" }
         .Fade { .. } | .DetailFade { .. } => "Drag to set the length of the fade."
         .Body { .. } => "Drag a clip by its name strip to move it. Drag across the waveform to select time, or with Ctrl+Alt to slide the sound."
         .Slip { .. } => "Drag to slide the sound inside the clip. Shift moves it by grid steps."
@@ -243,7 +244,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .Header { .. } | .Chord { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
-        .Level { .. } | .AddLevel { .. } => 1
+        .Level { .. } | .AddLevel { .. } | .FadeCurve { .. } => 1
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
