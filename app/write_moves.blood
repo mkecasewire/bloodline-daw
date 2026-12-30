@@ -397,8 +397,8 @@ priv fn write_held(mut m: Model, move h: Held) {
 pub fn draw_write(mut v: ui.View<Msg>, m: Model, h: f64, x: f64, y: f64) {
     let name = m.way_name()
     v.row("writing", ui.Box { w: px(60.0), h: px(h) }) { mut v =>
-        letter_button(mut v, "write", "Write", if m.moves.way is .Touch { "Write" } else { name }, if m.moves.on { .Record } else { .Plain }, 44.0, h, Msg.ToggleWrite)
-        icon_button(mut v, "ways", "How moves are written: $name", .Fold, .Plain, 16.0, h, true, Msg.LaneTool { msg: .Ways { x, y } })
+        letter_button(mut v, "write", "Write", if m.moves.way is .Touch { "Write" } else { name }, if m.moves.on { .Record } else { .Plain }, 42.0, h, Msg.ToggleWrite)
+        icon_button(mut v, "ways", "How moves are written: $name", .Fold, .Plain, 18.0, h, true, Msg.LaneTool { msg: .Ways { x, y } })
     }
 }
 

@@ -148,7 +148,7 @@ pub fn draw_lost_lanes(mut v: ui.View<Msg>, m: Model) {
     let all = m.lost_lanes()
     let shown = std.num.min(all.len(), GONE_ROWS)
     let w = GONE_W
-    let h = 104.0 + ITEM_H * std.num.max(1, shown).to_f64()
+    let h = 88.0 + ITEM_H * std.num.max(1, shown).to_f64()
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), w, h) { mut v =>
         v.col("lost-lanes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
             whole_line(mut v, "title", "Automation of settings that are gone", 13.0, ui.FACE_SEMIBOLD, TEXT)
