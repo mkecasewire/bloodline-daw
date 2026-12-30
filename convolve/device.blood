@@ -1,0 +1,303 @@
+/// Prepare a response off the audio thread, then exchange it with the device at a block boundary.
+namespace convolve
+
+/// The largest stereo block accepted by Device.process.
+pub const MAX_BLOCK: u64 = 4096
+
+/// Settings that travel with the response. Cut frequencies of zero bypass the filter.
+@derive(Copy, Eq)
+pub struct Settings {
+    /// Milliseconds of silence before the first tap.
+    pub pre_delay: f64 = 0.0
+    /// Percentage of the recording to keep.
+    pub length: f64 = 100.0
+    /// Percentage of the kept recording that fades to zero.
+    pub fade: f64 = 0.0
+    /// Active cuts use the audio package range of 12 Hz to 42% of the sample rate.
+    pub low_cut: f64 = 0.0
+    pub high_cut: f64 = 0.0
+    pub match_level: bool = false
+}
+
+/// A control descriptor, as in fx. Index order is stable.
+pub struct Param {
+    pub name: str
+    pub unit: str
+    pub min: f64 = 0.0
+    pub max: f64
+    pub default: f64 = 0.0
+    pub whole: bool = false
+}
+
+/// Indices 0 to 5 shape a prepared response. Dry and wet levels are live.
+pub fn param(index: u32) -> Option<Param> {
+    match index {
+        0 => .Some(Param { name: "Pre-delay", unit: "ms", max: 250.0 })
+        1 => .Some(Param { name: "Length", unit: "%", min: 0.01, max: 100.0, default: 100.0 })
+        2 => .Some(Param { name: "Fade-out", unit: "%", max: 100.0 })
+        3 => .Some(Param { name: "Low cut", unit: "Hz", max: 20_000.0 })
+        4 => .Some(Param { name: "High cut", unit: "Hz", max: 20_000.0 })
+        5 => .Some(Param { name: "Match level", unit: "", max: 1.0, whole: true })
+        6 => .Some(Param { name: "Dry", unit: "%", max: 100.0 })
+        7 => .Some(Param { name: "Wet", unit: "%", max: 100.0, default: 100.0 })
+        _ => .None
+    }
+}
+
+/// All controls in index order.
+pub fn params() -> Vec<Param> {
+    let list: Vec<Param> = []
+    while param(list.len().to_u32()) is .Some(p) { list.push(p.clone()) }
+    list
+}
+
+priv fn accepts(index: u32, value: f64) -> bool {
+    let .Some(p) = param(index) else { return false }
+    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value)
+}
+
+// Filtering the wet signal allows the filters to ring out even with a one-tap response.
+@derive(Copy)
+priv struct Cuts {
+    low: audio.CytomicSvf
+    high: audio.CytomicSvf
+}
+
+priv fn cuts(rate: f32, s: Settings) -> Cuts {
+    Cuts {
+        low: audio.CytomicSvf.new_at_sr(s.low_cut.to_f32(), 0.70710678, rate)
+        high: audio.CytomicSvf.new_at_sr(s.high_cut.to_f32(), 0.70710678, rate)
+    }
+}
+
+priv fn filter_wet(mut cuts: Cuts, s: Settings, mut xs: [f32]) {
+    if s.low_cut > 0.0 { for x in mut xs { x = cuts.low.step(.HighPass, x) } }
+    if s.high_cut > 0.0 { for x in mut xs { x = cuts.high.step(.LowPass, x) } }
+}
+
+/// Owned transform data, histories and filters. A successful install exchanges this for retired storage.
+pub struct Prepared {
+    priv rate: f32
+    priv settings: Settings
+    priv core: Option<Core> = .None
+    priv left: Cuts
+    priv right: Cuts
+    priv ready: bool = false
+}
+
+priv fn slot(rate: f32, s: Settings) -> Prepared {
+    Prepared { rate, settings: s, left: cuts(rate, s), right: cuts(rate, s) }
+}
+
+// Keep enough headroom for FFT products even at the highest accepted rate and length.
+priv const LIMIT: f32 = 1.0e5
+
+/// Build off the audio thread. Pass one mono path, two stereo paths, or LL, LR, RL, RR
+/// (input first), all at the device rate. The recording may be up to ten seconds long.
+pub fn prepare(rate: f32, ir: [Vec<f32>], settings: Settings) -> Option<Prepared> {
+    if !valid_rate(rate) || (ir.len() != 1 && ir.len() != 2 && ir.len() != 4) { return .None }
+    if !accepts(0, settings.pre_delay) || !accepts(1, settings.length) || !accepts(2, settings.fade)
+        || !accepts(3, settings.low_cut) || !accepts(4, settings.high_cut) { return .None }
+    let n = ir[0].len()
+    if n == 0 || n.to_f64() > 10.0 * rate.to_f64() { return .None }
+    for path in ir {
+        if path.len() != n || path.any({ x => !(x.abs() <= LIMIT) }) { return .None }
+    }
+
+    let delay = std.f64.round(settings.pre_delay * rate.to_f64() / 1000.0).to_u64()
+    let keep = std.num.max(1, std.f64.round(settings.length * n.to_f64() / 100.0).to_u64())
+    let fade = std.f64.round(settings.fade * keep.to_f64() / 100.0).to_u64()
+    let paths: Vec<Vec<f32>> = []
+    let energy: f64 = 0.0
+    for path in ir {
+        let shaped: Vec<f32> = Vec.filled(delay + keep, 0.0)
+        for i in 0..keep {
+            let x = path[i]
+            if keep > 1 && keep - i <= fade {
+                x *= (keep - 1 - i).to_f32() / std.num.max(1, fade - 1).to_f32()
+            }
+            shaped[delay + i] = x
+            energy += x.to_f64() * x.to_f64()
+        }
+        paths.push(move shaped)
+    }
+    // The sum of squared taps predicts the output power for independent unit-power noise.
+    // A mono response is used twice. One scale for every path preserves stereo balance.
+    if settings.match_level && energy > 0.0 {
+        let target: f64 = if ir.len() == 1 { 1.0 } else { 2.0 }
+        let scale = std.f64.sqrt(target / energy)
+        for path in mut paths {
+            for x in mut path { x = (x.to_f64() * scale).to_f32() }
+        }
+    }
+    let response = slot(rate, settings)
+    response.core = .Some(make_core(paths))
+    response.ready = true
+    .Some(move response)
+}
+
+priv fn Prepared.run(mut p: Prepared, mut l: [f32], mut r: [f32]) {
+    match move p.core {
+        .Some(c) => {
+            run_core(mut c, mut l, mut r)
+            p.core = .Some(move c)
+            filter_wet(mut p.left, p.settings, mut l)
+            filter_wet(mut p.right, p.settings, mut r)
+        }
+        .None => { p.core = .None }
+    }
+}
+
+@derive(Copy)
+priv struct Level {
+    now: f32
+    target: f32
+    step: f32 = 0.0
+    left: u64 = 0
+}
+
+priv fn Level.set(mut g: Level, value: f32, frames: u64) {
+    if frames == 0 {
+        g = Level { now: value, target: value }
+    } else if g.target != value {
+        g.target = value
+        g.step = (value - g.now) / frames.to_f32()
+        g.left = frames
+    }
+}
+
+priv fn Level.next(mut g: Level) -> f32 {
+    if g.left > 0 {
+        g.left -= 1
+        g.now = if g.left == 0 { g.target } else { g.now + g.step }
+    }
+    g.now
+}
+
+/// Stereo convolver. The input passes through until the first response is installed.
+pub struct Device {
+    priv active: Prepared
+    priv old: Prepared
+    priv settings: Settings = Settings {}
+    priv fresh: bool = true
+    priv fade: u64
+    priv left: u64 = 0
+    priv dry: Level = Level { now: 0.0, target: 0.0 }
+    priv wet: Level = Level { now: 1.0, target: 1.0 }
+    priv dry_l: Vec<f32>
+    priv dry_r: Vec<f32>
+    priv old_l: Vec<f32>
+    priv old_r: Vec<f32>
+}
+
+/// Allocate the mix buffers at a sample rate of 8 to 192 kHz.
+pub fn Device.new(rate: f32) -> Option<Device> {
+    if !valid_rate(rate) { return .None }
+    .Some(Device {
+        active: slot(rate, Settings {}), old: slot(rate, Settings {})
+        fade: std.f64.round(0.020 * rate.to_f64()).to_u64()
+        dry_l: Vec.filled(MAX_BLOCK, 0.0), dry_r: Vec.filled(MAX_BLOCK, 0.0)
+        old_l: Vec.filled(MAX_BLOCK, 0.0), old_r: Vec.filled(MAX_BLOCK, 0.0)
+    })
+}
+
+/// Snapshot for the next call to prepare. The current response remains unchanged until install.
+pub fn Device.settings(d: Device) -> Settings { d.settings }
+
+/// Stage a response setting or adjust dry and wet live. Bad values leave the device unchanged.
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    if !accepts(index, value) { return false }
+    let glide = if d.fresh { 0u64 } else { d.fade }
+    match index {
+        0 => d.settings.pre_delay = value
+        1 => d.settings.length = value
+        2 => d.settings.fade = value
+        3 => d.settings.low_cut = value
+        4 => d.settings.high_cut = value
+        5 => d.settings.match_level = value == 1.0
+        6 => d.dry.set((value / 100.0).to_f32(), glide)
+        _ => d.wet.set((value / 100.0).to_f32(), glide)
+    }
+    true
+}
+
+/// Swap at a block boundary. During a 20 ms crossfade, retry later. On success return the
+/// retired storage in response so the caller can drop it away from the audio thread.
+pub fn Device.install(mut d: Device, mut response: Prepared) -> bool {
+    if !response.ready || response.rate != d.active.rate || d.left != 0 { return false }
+    d.settings = response.settings
+    response.ready = false
+    if !d.fresh {
+        std.mem.swap(mut d.active, mut d.old)
+        d.left = d.fade
+    }
+    std.mem.swap(mut d.active, mut response)
+    true
+}
+
+/// Clear the tail and complete all glides without changing settings.
+pub fn Device.reset(mut d: Device) {
+    d.left = 0
+    d.fresh = true
+    d.dry.set(d.dry.target, 0)
+    d.wet.set(d.wet.target, 0)
+    match move d.active.core {
+        .Some(c) => {
+            reset_core(mut c)
+            d.active.core = .Some(move c)
+        }
+        .None => { d.active.core = .None }
+    }
+    d.active.left = cuts(d.active.rate, d.active.settings)
+    d.active.right = cuts(d.active.rate, d.active.settings)
+}
+
+/// No processing delay. Pre-delay is part of the response.
+pub fn Device.latency(_d: Device) -> u32 { 0 }
+
+priv fn input_sample(x: f32) -> f32 {
+    if !std.f32.is_finite(x) { 0.0 } else { std.f32.clamp(x, -LIMIT, LIMIT) }
+}
+
+/// Process in place. Invalid block lengths leave the sound and state untouched.
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n { return }
+    d.fresh = false
+    let fading = std.num.min(d.left, n)
+    for i in 0..n {
+        left[i] = input_sample(left[i])
+        right[i] = input_sample(right[i])
+    }
+    if d.active.core is .None { return }
+    if fading == 0 && d.dry.left == 0 && d.wet.left == 0 && d.dry.now == 0.0 && d.wet.now == 1.0 {
+        d.active.run(mut left, mut right)
+        return
+    }
+    for i in 0..n {
+        d.dry_l[i] = left[i]
+        d.dry_r[i] = right[i]
+    }
+    if fading > 0 {
+        for i in 0..fading {
+            d.old_l[i] = left[i]
+            d.old_r[i] = right[i]
+        }
+        d.old.run(mut d.old_l[0..fading], mut d.old_r[0..fading])
+    }
+    d.active.run(mut left, mut right)
+    for i in 0..n {
+        let dry = d.dry.next()
+        let wet = d.wet.next()
+        left[i] = dry * d.dry_l[i] + wet * left[i]
+        right[i] = dry * d.dry_r[i] + wet * right[i]
+        if i < fading {
+            let old = d.left.to_f32() / d.fade.to_f32()
+            let l = if d.old.core is .None { d.old_l[i] } else { dry * d.dry_l[i] + wet * d.old_l[i] }
+            let r = if d.old.core is .None { d.old_r[i] } else { dry * d.dry_r[i] + wet * d.old_r[i] }
+            left[i] = old * l + (1.0 - old) * left[i]
+            right[i] = old * r + (1.0 - old) * right[i]
+            d.left -= 1
+        }
+    }
+}

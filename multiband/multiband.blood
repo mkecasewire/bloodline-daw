@@ -1,0 +1,2 @@
+/// A compressor that works on several frequency bands on their own.
+namespace multiband
