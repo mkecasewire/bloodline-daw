@@ -134,6 +134,23 @@ static LRESULT CALLBACK on_message (HWND hwnd, UINT kind, WPARAM first, LPARAM s
 	return DefWindowProcW (hwnd, kind, first, second);
 }
 
+/**
+ * Lets the page start this program by the address `bloodline-companion:`, for this user alone. The browser asks first. It
+ * is written at every start, so it follows the program when it is moved. What stands after the colon is never read.
+ */
+static void register_address () {
+	wchar_t path[MAX_PATH];
+	DWORD length = GetModuleFileNameW (nullptr, path, MAX_PATH);
+	if (!length || length == MAX_PATH) return;
+	const std::wstring root = L"Software\\Classes\\bloodline-companion";
+	auto put = [] (const std::wstring& key, const wchar_t* name, const std::wstring& value) {
+		RegSetKeyValueW (HKEY_CURRENT_USER, key.c_str (), name, REG_SZ, value.c_str (), static_cast<DWORD> ((value.size () + 1) * sizeof (wchar_t)));
+	};
+	put (root, nullptr, L"URL:Bloodline Companion");
+	put (root, L"URL Protocol", L"");
+	put (root + L"\\shell\\open\\command", nullptr, L"\"" + std::wstring (path) + L"\" \"%1\"");
+}
+
 static int run_companion () {
 	CreateMutexW (nullptr, FALSE, L"BloodlineCompanion");
 	if (GetLastError () == ERROR_ALREADY_EXISTS) {
@@ -168,6 +185,7 @@ static int run_companion () {
 		MessageBoxW (nullptr, L"Another program is using the connection that Bloodline needs (port 47813).", NAME, MB_ICONERROR);
 		return 1;
 	}
+	register_address ();
 	scanner.start (folder, [changed] { tell_pages ("{\"event\":\"scanned\"}"); changed (); });
 	refresh ();
 	ShowWindow (window, SW_SHOW);

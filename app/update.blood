@@ -545,6 +545,14 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.menu = .Preferences { page: .Files }
             m.ask(KEEP_STORAGE, 0.0)
         }
+        .StartCompanion => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(FIND_COMPANION, 1.0)
+        }
+        .GetCompanion => {
+            m.menu = .Preferences { page: .Plugins }
+            m.ask(FIND_COMPANION, 2.0)
+        }
         .ShowCode => {
             m.menu = .Preferences { page: .Plugins }
             m.ask(SHOW_CODE, 0.0)
