@@ -1,0 +1,54 @@
+/// The sound of a microphone or line input, heard through the effects, level, pan and sends of a track.
+namespace engine
+
+/// `left` and `right` hold what the next render hears; after it they count as empty, so nothing is heard twice.
+struct Input {
+    /// The track it goes to and the one it should go to, 0 for none.
+    track: u64 = 0
+    wanted: u64 = 0
+    level: Ramp = Ramp {}
+    left: Vec<f32>
+    right: Vec<f32>
+    frames: u64 = 0
+    /// How many of the frames this render has used.
+    at: u64 = 0
+}
+
+priv fn new_input() -> Input { Input { left: Vec.filled(MAX_BLOCK, 0.0), right: Vec.filled(MAX_BLOCK, 0.0) } }
+
+/// Sends the input to the track with this id, or nowhere for 0. It fades out and in.
+pub fn Engine.hear_on(mut e: Engine, track: u32) { e.input.wanted = track.to_u64() }
+
+/// Gives the input for the next render. What is missing from it is silent, and values that are not finite are too. False
+/// for bad lengths and while no track hears the input.
+pub fn Engine.give_input(mut e: Engine, left: [f32], right: [f32]) -> bool {
+    let n = left.len()
+    if n == 0 || n > MAX_BLOCK || right.len() != n { return false }
+    let settled = e.input.level.now == 0.0 && e.input.level.left == 0
+    if settled { e.input.track = e.input.wanted }
+    if e.input.track == 0 { return false }
+    let target: f32 = if e.input.track == e.input.wanted { 1.0 } else { 0.0 }
+    ramp_to(mut e.input.level, target, to_frame(SMOOTH_S, e.rate).to_u32())
+    for i in 0..n {
+        let level = ramp_next(mut e.input.level)
+        e.input.left[i] = finite_level(left[i]) * level
+        e.input.right[i] = finite_level(right[i]) * level
+    }
+    e.input.frames = n
+    if !e.live() { e.ring() }
+    true
+}
+
+/// Adds the input to a strip that hears it, before its effects.
+fn Engine.mix_input(mut e: Engine, index: u64, n: u64) {
+    if e.input.frames == 0 || e.current.strips[index].id != e.input.track { return }
+    let from = e.input.at
+    let count = std.num.min(n, std.u64.saturating_sub(e.input.frames, from))
+    for i in 0..count {
+        e.mix_l[i] += e.input.left[from + i]
+        e.mix_r[i] += e.input.right[from + i]
+    }
+}
+
+/// Leaves out every effect that looks ahead, so nothing is late, or takes them back. The next whole plan does it.
+pub fn Engine.skip_late(mut e: Engine, on: bool) { e.skips_late = on }

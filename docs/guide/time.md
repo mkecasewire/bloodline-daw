@@ -20,9 +20,25 @@ Click **÷2** if the estimate is twice as fast as the music, or **×2** if it's 
 as fast. When the project and file tempos match, both change together.
 Otherwise, click **Use** beside the file tempo to set the project to it.
 
-**Set the tempo before arranging audio.** Note clips follow the beat. Audio clips
-keep their starting beats and play at their recorded speed. Slowing the tempo
-can leave gaps between copies. Speeding it up can make them overlap.
+Note clips follow the beat. Audio clips keep their starting beats and play at their
+recorded speed, unless you turn on **Follow tempo**. So slowing the tempo can leave gaps
+between copies, and speeding it up can make them overlap.
+
+## Make a recording follow the tempo
+
+Select an audio clip and click **Follow tempo** at the bottom. The clip now keeps its length in
+bars when you change the tempo of the song, and its pitch stays the same.
+
+- **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
+- **Pitch** moves the clip up or down in semitones.
+- Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
+  hear it in time with a rougher sound.
+- A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
+  song tempo beyond that.
+
+To change a clip just once, right-click it. **Tempo and pitch…** makes a new recording with
+the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
+knows the tempo of the recording. Neither follows later changes.
 
 ## Start and stop
 

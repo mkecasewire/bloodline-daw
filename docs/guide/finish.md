@@ -47,4 +47,4 @@ or try a [compressor](mixing.md) on their track. A very short or quiet song
 may only get its peaks limited.
 
 Long songs need more memory. If Bloodline says the song won’t fit, the job
-hasn’t started. You can still use [Export WAV](export.md).
+hasn’t started. You can still use [Export…](export.md).

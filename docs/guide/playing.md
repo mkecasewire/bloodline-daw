@@ -44,8 +44,24 @@ Allow MIDI access if the browser asks. The panel lists the connected inputs.
 If your browser doesn't offer MIDI access, you can still use the computer keys.
 
 Once connected, the MIDI keyboard plays the selected track even with the panel
-closed. The sustain pedal holds notes until you lift it. Pitch bend doesn't work yet.
+closed. The sustain pedal holds notes until you lift it.
 Bloodline tries to reconnect when you reload if the browser still allows access.
+
+Use Chrome, Edge or Firefox for MIDI. Safari does not support it.
+
+## Bend a note or add vibrato
+
+Hold a note or a chord. Move the pitch wheel up or down to bend the live notes by up to two
+semitones. Return it to the centre to play in tune. Raise the modulation wheel for vibrato.
+At the top it moves the pitch half a semitone either way, five times a second.
+
+Both wheels affect the notes you play on the selected track, including the computer keys.
+Written notes keep their pitch. If you play the same key as a written note, the most recent
+attack takes over until one lets go. On drums, the wheel changes the sound of the hit on
+that pad. It does not select another pad.
+
+Switching tracks or leaving the window resets both wheels. Unplugging a keyboard resets
+the wheels it controls. Bloodline does not save wheel movements in a note clip.
 
 ## If you hear nothing
 
@@ -53,5 +69,7 @@ Check the track name in the panel. Look for a missing or switched-off instrument
 a muted track or another track playing solo. If some notes of a chord are missing, try fewer
 keys together. Many computer keyboards have a limit.
 
-For less delay, try wired headphones or speakers. Notes you play by hand aren't
-recorded or included in an export. To keep a part, [write notes or import a MIDI file](notes.md).
+If the sound comes late, use wired headphones or speakers. Bluetooth adds a delay that
+Bloodline can't remove. You can't play a VST3 instrument by hand yet.
+
+To keep what you play, [record it as notes](recording.md).

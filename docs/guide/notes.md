@@ -3,7 +3,7 @@
 [First song and guide index](README.md) · [Play an instrument](playing.md) · [Shortcuts](shortcuts.md)
 
 A **note clip** holds notes. Its track's instrument makes the sound. Draw notes on the
-grid or import a MIDI file. Playing the computer keys alone doesn't write notes.
+grid, [record what you play](recording.md), or import a MIDI file.
 
 ## Make your first clip
 
@@ -22,6 +22,23 @@ too. Groups and returns can't hold clips.
 For a different length, drag across the time you want, then right-click inside it
 and choose **New note clip**. This replaces anything in that stretch of the first
 selected track. **Ctrl+Z** undoes the change.
+
+## Turn a recording into notes
+
+1. Trim the recording to the part you want. Right-click that audio clip and choose
+   **Turn into notes…**.
+2. Keep **On the grid** off to preserve the timing. Turn it on to move the starts
+   of notes to the arrangement grid. If the grid is off, this uses sixteenth notes.
+3. Choose **Melody** for a single voice or instrument, or **Drums** for a beat.
+   Click **Stop** to cancel while Bloodline listens.
+
+The new track appears just below the recording, with a Synth or Drum machine. Its
+note clip covers the same time as the audio and opens for editing. **Undo** removes
+the new track and notes together. The recording stays in place.
+
+A clear tune with one note at a time works best. Several notes sounding together
+can confuse the pitch detector. If nothing is found, try a clearer section with
+less background sound.
 
 ## Change notes
 

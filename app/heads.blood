@@ -10,8 +10,15 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
         let pad = ui.Insets { left: 11.0, top: 0.0, right: 10.0, bottom: 0.0 }
         v.row("title", ui.Box { h: px(RULER_H - 1.0), align: .Center, justify: .SpaceBetween, pad, style: panel }) { mut v =>
             let title = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-            v.text("text", "Tracks", title)
-            if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
+            // There is no room for both.
+            if !p.tracks.view_of().any({ t => t.solo }) { v.text("text", "Tracks", title) } else { button(mut v, "clear", "Clear solo", .Link, 60.0, 24.0, false, Msg.ClearSolo) }
+            if !p.tracks.is_empty() {
+                let on = !m.autos.heights.is_empty()
+                button(mut v, "automation", "Automation", if on { .On } else { .Plain }, 78.0, 22.0, false, Msg.ToggleAutos)
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows or hides the automation lanes")
+                draw_carry(mut v, m)
+                draw_write(mut v, m, 22.0)
+            }
         }
         let rule = fill(mut v, RULE)
         v.rect("rule", ui.Box { h: px(1.0), style: rule })
@@ -21,13 +28,20 @@ pub fn draw_heads(mut v: ui.View<Msg>, m: Model) {
             // Only a list can begin above its own top edge, which cuts off the first row.
             let (first, top): (u64, f64) = if rows.is_empty() { (0, 0.0) } else { (rows[0].ix, rows[0].y) }
             let at = ui.ListAt { first, end: first + rows.len(), anchor: first, top: top.to_f32(), sticky: .None, count: p.tracks.len() }
-            v.list("rows", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for row in rows { draw_head(mut v, m, row) } }
+            v.list("rows", ui.Box { w: .Fill, h: .Fill }, at) { mut v => for row in rows {
+                let id = p.tracks[row.ix].id
+                v.col_at("row", id.to_u64(), ui.Box { h: px(row.h + row.lanes) }) { mut v =>
+                    draw_head(mut v, m, row)
+                    if row.lanes > 0.0 { draw_track_autos(mut v, m, id, true) }
+                }
+            } }
             let bottom = m.row_y(p.tracks.len())
             if bottom < m.lanes_h() {
                 let pad = ui.Insets { left: 7.0, top: std.f64.max(0.0, bottom + 11.0).to_f32(), right: 0.0, bottom: 0.0 }
                 v.row("add", ui.Box { pad }) { mut v => draw_add(mut v) }
             }
         }
+        draw_main_autos(mut v, m, true)
         draw_main(mut v, m)
     }
 }
@@ -66,7 +80,8 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                     } else {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
-                            let status = if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if audible { "" } else { "Silent" }
+                            let hidden = if folded { m.autos_of(id).len() } else { 0 }
+                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if t.kind != session.TRACK { kind } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) { "Frozen" } else { "Live" }
                             let room = if status.is_empty() { wide } else { wide - 42.0 }
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
                             write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
@@ -74,7 +89,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     }
                     if t.kind == session.TRACK {
-                        let armed = m.rec.armed == .Some(id)
+                        let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
                         button(mut v, "arm", "R", if armed { .Record } else { .Plain }, 24.0, 24.0, false, Msg.Arm { id })
                         v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Arm ${t.name} for recording")
                     }

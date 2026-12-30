@@ -1,0 +1,652 @@
+/// The export dialog: format, range, rate, normalisation, progress and output readout.
+namespace app;
+
+/// Bit in `app_export_formats` for Opus support.
+pub const FORMAT_OPUS: u32 = 1
+/// Bit in `app_export_formats` for AAC support.
+pub const FORMAT_AAC: u32 = 2
+
+priv const EXPORT_W: f64 = 472.0
+priv const LABEL_W: f64 = 96.0
+// WAV is limited to 4 GiB by its 32-bit chunk sizes.
+priv const MAX_WAV_BYTES: u64 = 4_294_967_295
+priv const SILENT_DB: f64 = -120.0
+
+/// Part of the project to export.
+@derive(Copy, Eq)
+pub enum ExportRange { Song, Loop, Selection }
+
+/// Output container and codec.
+@derive(Copy, Eq)
+pub enum ExportFormat { Wav, Flac, Opus, Aac }
+
+/// Current stage of an export job.
+@derive(Copy, Eq)
+pub enum ExportRun { Idle, Running, Done, Failed }
+
+/// One change or button click in the export dialog.
+@derive(Copy, Eq)
+pub enum ExportAct {
+    Range { range: ExportRange }
+    Format { format: ExportFormat }
+    Bits { bits: u32 }
+    Bitrate { bitrate: u32 }
+    Rate { rate: u32 }
+    Normalize { on: bool, target_tenths: i32 }
+    ToggleFold
+    /// One file with the mix, or one for each track.
+    Tracks { on: bool }
+    ToggleEffects
+    ToggleGroups
+    Start
+    Stop
+    Close
+}
+
+/// Dialog choices, browser codec support and the latest progress or result.
+pub struct ExportState {
+    pub range: ExportRange = .Song
+    pub format: ExportFormat = .Wav
+    pub bits: u32 = 24
+    pub bitrate: u32 = 128000
+    /// Target sample rate in Hz, or 0 for the project's rate.
+    pub rate: u32 = 0
+    pub normalize: bool = false
+    /// Target peak in tenths of a decibel when `normalize` is on (for example, -10 is -1.0 dBFS).
+    pub target_tenths: i32 = -10
+    pub fold_tail: bool = false
+    /// Every track on its own instead of the mix.
+    pub stems: bool = false
+    /// Leaves the effects out of the tracks.
+    pub plain: bool = false
+    /// Adds a file for each group.
+    pub groups: bool = false
+    /// Bit mask of optional compressed formats the browser can write (`FORMAT_OPUS`, `FORMAT_AAC`).
+    pub formats_mask: u32 = 0
+    pub formats_known: bool = false
+    pub run: ExportRun = .Idle
+    pub progress: f64 = 0.0
+    pub peak_db: f64 = -200.0
+    pub lufs: f64 = -200.0
+    pub bytes: u32 = 0
+    pub note: str = ""
+    pub last_rev: u64 = 0
+}
+
+/// Default export settings: whole song, 24-bit WAV at the project rate, no normalisation.
+pub fn ExportState.new() -> ExportState { ExportState {} }
+
+/// Whether an export is currently running.
+pub fn ExportState.is_running(e: ExportState) -> bool { e.run is .Running }
+
+@derive(std.Json)
+priv struct SavedExportPrefs {
+    range: str = "song"
+    format: str = "wav"
+    bits: u32 = 24
+    bitrate: u32 = 128000
+    rate: u32 = 0
+    normalize: bool = false
+    target_db: f64 = -1.0
+    fold_tail: bool = false
+    stems: bool = false
+    effects: bool = true
+    groups: bool = false
+}
+
+@derive(std.Json)
+priv struct ExportRequest {
+    range: str
+    start_s: f64
+    end_s: f64
+    fold_tail: bool
+    stems: bool
+    effects: bool
+    groups: bool
+    format: str
+    bits: u32
+    bitrate: u32
+    rate: u32
+    effective_rate: u32
+    normalize: bool
+    target_db: f64
+    name: str
+}
+
+/// Opens the export dialog, or reports in the status bar when the project has no clips.
+pub fn Model.open_export(mut m: Model) {
+    if m.song.project().clips.is_empty() {
+        m.notice = "There is nothing to export yet."
+        return
+    }
+    if m.export_ui.range is .Selection && m.export_selection().is_none() {
+        m.export_ui.range = .Song
+    }
+    if !(m.export_ui.run is .Running) && m.export_ui.last_rev != m.song.revision() {
+        m.export_ui.run = .Idle
+        m.export_ui.progress = 0.0
+        m.export_ui.note = ""
+    }
+    m.menu = .Export
+    m.stale = true
+}
+
+/// Records which optional compressed formats this browser can write (bit 0 Opus, bit 1 AAC).
+pub fn Model.set_export_formats(mut m: Model, mask: u32) {
+    m.export_ui.formats_mask = mask & (FORMAT_OPUS | FORMAT_AAC)
+    m.export_ui.formats_known = true
+    if !format_supported(m.export_ui.format, m.export_ui.formats_mask) {
+        m.export_ui.format = .Wav
+        if m.export_ui.bits != 16 && m.export_ui.bits != 24 && m.export_ui.bits != 32 { m.export_ui.bits = 24 }
+    }
+    m.stale = true
+}
+
+/// Restores remembered export choices from JSON. False leaves the current choices untouched.
+pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
+    let saved = std.json.decode_bytes<SavedExportPrefs>(json) catch { std.json.Bad { .. } => return false }
+    let range: ExportRange = match saved.range {
+        "loop" => .Loop
+        "selection" => .Selection
+        _ => .Song
+    }
+    let format: ExportFormat = match saved.format {
+        "flac" => .Flac
+        "opus" => if !m.export_ui.formats_known || (m.export_ui.formats_mask & FORMAT_OPUS) != 0 { .Opus } else { .Wav }
+        "aac" => if !m.export_ui.formats_known || (m.export_ui.formats_mask & FORMAT_AAC) != 0 { .Aac } else { .Wav }
+        _ => .Wav
+    }
+    let bits: u32 = match saved.bits {
+        16 => 16
+        32 => if format is .Flac { 24 } else { 32 }
+        _ => 24
+    }
+    let bitrate: u32 = match saved.bitrate {
+        192000 => 192000
+        256000 => 256000
+        _ => 128000
+    }
+    let rate: u32 = if saved.rate == 0 || (saved.rate >= 8000 && saved.rate <= 192000) { saved.rate } else { 0 }
+    let target_tenths: i32 = if saved.target_db.is_finite() {
+        let t = std.f64.round(std.f64.clamp(saved.target_db, -3.0, -0.1) * 10.0).to_i32()
+        if t >= -5 { -1 } else if t >= -20 { -10 } else { -30 }
+    } else { -10 }
+    m.export_ui.range = range
+    m.export_ui.format = format
+    m.export_ui.bits = bits
+    m.export_ui.bitrate = bitrate
+    m.export_ui.rate = rate
+    m.export_ui.normalize = saved.normalize
+    m.export_ui.target_tenths = target_tenths
+    m.export_ui.fold_tail = saved.fold_tail
+    m.export_ui.stems = saved.stems
+    m.export_ui.plain = !saved.effects
+    m.export_ui.groups = saved.groups
+    m.stale = true
+    true
+}
+
+/// Updates export progress and results reported by the host.
+pub fn Model.set_export_state(mut m: Model, state: u32, progress: f64, peak_db: f64, lufs: f64, bytes: u32, note: str) {
+    m.export_ui.run = match state {
+        1 => .Running
+        2 => .Done
+        3 => .Failed
+        _ => .Idle
+    }
+    m.export_ui.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    m.export_ui.peak_db = if peak_db.is_finite() { peak_db } else { -200.0 }
+    m.export_ui.lufs = if lufs.is_finite() { lufs } else { -200.0 }
+    m.export_ui.bytes = bytes
+    m.export_ui.note = note.clone()
+    if m.export_ui.run is .Done { m.export_ui.last_rev = m.song.revision() }
+    m.stale = true
+}
+
+/// Handles a click inside the export dialog.
+pub fn Model.on_export(mut m: Model, act: ExportAct) {
+    if m.export_ui.is_running() {
+        m.menu = .Export
+        if act is .Stop { m.ask(CANCEL_EXPORT, 0.0) }
+        return
+    }
+    match act {
+        .Close => { m.menu = .None }
+        .Start => {
+            m.menu = .Export
+            let (start_s, end_s) = m.export_bounds_s()
+            if end_s <= start_s {
+                m.export_ui.run = .Failed
+                m.export_ui.note = "There is nothing in this range to export."
+                return
+            }
+            let (size, _) = m.export_expected_bytes()
+            if !m.export_ui.stems && m.export_effective_format() is .Wav && size > MAX_WAV_BYTES {
+                m.export_ui.run = .Failed
+                m.export_ui.note = "This WAV file would exceed the 4 GB WAV limit. Choose FLAC or a shorter range."
+                return
+            }
+            m.export_ui.run = .Running
+            m.export_ui.progress = 0.0
+            m.export_ui.note = "Starting…"
+            m.ask(EXPORT_WAV, 0.0)
+        }
+        .Stop => { m.menu = .Export }
+        other => {
+            m.menu = .Export
+            clear_export_result(mut m.export_ui)
+            match other {
+                .Range { range } => if !(range is .Selection) || m.export_selection().is_some() { m.export_ui.range = range }
+                .Format { format } => if format_supported(format, m.export_ui.formats_mask) {
+                    m.export_ui.format = format
+                    if format is .Flac && m.export_ui.bits == 32 { m.export_ui.bits = 24 }
+                }
+                .Bits { bits } => {
+                    let ok = bits == 16 || bits == 24 || (bits == 32 && m.export_effective_format() is .Wav)
+                    if ok { m.export_ui.bits = bits }
+                }
+                .Bitrate { bitrate } => if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 {
+                    m.export_ui.bitrate = bitrate
+                }
+                .Rate { rate } => {
+                    let proj = m.export_project_rate()
+                    if rate == proj || rate == 0 {
+                        m.export_ui.rate = 0
+                    } else if rate >= 8000 && rate <= 192000 {
+                        m.export_ui.rate = rate
+                    }
+                }
+                .Normalize { on, target_tenths } => {
+                    m.export_ui.normalize = on
+                    if on { m.export_ui.target_tenths = target_tenths }
+                }
+                .Tracks { on } => { m.export_ui.stems = on }
+                .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
+                .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
+                .ToggleFold => { m.export_ui.fold_tail = !m.export_ui.fold_tail }
+                _ => ()
+            }
+        }
+    }
+}
+
+priv fn clear_export_result(mut e: ExportState) {
+    if e.run is .Done | .Failed || !e.note.is_empty() {
+        e.run = .Idle
+        e.progress = 0.0
+        e.note = ""
+    }
+}
+
+priv fn format_supported(format: ExportFormat, mask: u32) -> bool {
+    match format {
+        .Wav | .Flac => true
+        .Opus => (mask & FORMAT_OPUS) != 0
+        .Aac => (mask & FORMAT_AAC) != 0
+    }
+}
+
+/// Selected range in beats, from either a dragged time range or selected clips.
+pub fn Model.export_selection(m: Model) -> Option<(f64, f64)> {
+    if m.range is .Some(r) && r.to > r.from { return .Some((r.from, r.to)) }
+    if m.picked.is_empty() { return .None }
+    let from = std.f64.INFINITY
+    let to: f64 = 0.0
+    let bpm = m.bpm()
+    for id in m.picked {
+        if m.song.clip(id) is .Some(c) {
+            from = std.f64.min(from, c.start)
+            to = std.f64.max(to, c.end(bpm))
+        }
+    }
+    if to > from { .Some((from, to)) } else { .None }
+}
+
+/// Effective range, falling back to whole song if no selection is active.
+pub fn Model.export_effective_range(m: Model) -> ExportRange {
+    if m.export_ui.range is .Selection && m.export_selection().is_none() { .Song } else { m.export_ui.range }
+}
+
+/// Effective format: WAV for tracks on their own, or if the remembered compressed format is unavailable.
+pub fn Model.export_effective_format(m: Model) -> ExportFormat {
+    if m.export_ui.stems { return .Wav }
+    if format_supported(m.export_ui.format, m.export_ui.formats_mask) { m.export_ui.format } else { .Wav }
+}
+
+/// Effective bit depth for WAV or FLAC.
+pub fn Model.export_effective_bits(m: Model) -> u32 {
+    if m.export_effective_format() is .Flac && m.export_ui.bits == 32 { 24 } else { m.export_ui.bits }
+}
+
+/// Project sample rate in Hz, defaulting to 48000 before the host reports one.
+pub fn Model.export_project_rate(m: Model) -> u32 {
+    if m.host.rate >= 8000.0 && m.host.rate <= 192000.0 { std.f64.round(m.host.rate).to_u32() } else { 48000 }
+}
+
+/// Sample rate in Hz that the chosen format will actually write.
+pub fn Model.export_effective_rate(m: Model) -> u32 {
+    let base = if m.export_ui.rate >= 8000 && m.export_ui.rate <= 192000 { m.export_ui.rate } else { m.export_project_rate() }
+    match m.export_effective_format() {
+        .Opus => 48000
+        .Aac => if base == 44100 { 44100 } else { 48000 }
+        _ => base
+    }
+}
+
+/// Start and end of the chosen export range, in seconds.
+pub fn Model.export_bounds_s(m: Model) -> (f64, f64) {
+    let p = m.song.project()
+    match m.export_effective_range() {
+        .Song => (0.0, session.beats_to_seconds(p.length(), p.bpm))
+        .Loop => (session.beats_to_seconds(p.loop_start, p.bpm), session.beats_to_seconds(p.loop_end, p.bpm))
+        .Selection => {
+            if m.export_selection() is .Some((a, b)) {
+                (session.beats_to_seconds(a, p.bpm), session.beats_to_seconds(b, p.bpm))
+            } else {
+                (0.0, session.beats_to_seconds(p.length(), p.bpm))
+            }
+        }
+    }
+}
+
+/// How many files an export writes: the mix, or those of the tracks, returns and groups that can be heard.
+pub fn Model.export_files(m: Model) -> u64 {
+    let e = m.export_ui
+    if !e.stems { return 1 }
+    let p = m.song.project()
+    let n: u64 = 0
+    for t in p.tracks {
+        let wanted = match t.kind { session.TRACK => true, session.GROUP => e.groups, _ => !e.plain }
+        if wanted && p.audible(t) { n += 1 }
+    }
+    n
+}
+
+/// Expected file size in bytes and whether it is exact (WAV) or an estimate (FLAC, Opus, AAC).
+pub fn Model.export_expected_bytes(m: Model) -> (u64, bool) {
+    let (start_s, end_s) = m.export_bounds_s()
+    let dur = std.f64.max(0.0, end_s - start_s)
+    if dur <= 0.0 { return (0, true) }
+    let rate = m.export_effective_rate().to_f64()
+    let frames = std.f64.max(1.0, std.f64.round(dur * rate))
+    match m.export_effective_format() {
+        .Wav => {
+            let bits = m.export_effective_bits()
+            let head: f64 = if bits == 32 { 58.0 } else { 44.0 }
+            let frame_bytes: f64 = (2 * (bits / 8)).to_f64()
+            (clamp_u64((head + frames * frame_bytes) * m.export_files().to_f64()), !m.export_ui.stems)
+        }
+        .Flac => {
+            let bits = m.export_effective_bits()
+            let frame_bytes: f64 = (2 * (bits / 8)).to_f64()
+            let factor: f64 = if bits == 16 { 0.6 } else { 0.65 }
+            (clamp_u64(42.0 + frames * frame_bytes * factor), false)
+        }
+        .Opus | .Aac => (clamp_u64(4096.0 + dur * m.export_ui.bitrate.to_f64() / 8.0), false)
+    }
+}
+
+priv fn clamp_u64(x: f64) -> u64 { std.f64.clamp(std.f64.round(x), 0.0, 1.0e15).to_u64() }
+
+/// Current export settings and resolved range as JSON for the host and preference storage.
+pub fn Model.export_settings_json(m: Model) -> str {
+    let (start_s, end_s) = m.export_bounds_s()
+    let range = match m.export_effective_range() {
+        .Song => "song"
+        .Loop => "loop"
+        .Selection => "selection"
+    }
+    // The choice for a mix is remembered while tracks are exported.
+    let format = match if m.export_ui.stems { m.export_ui.format } else { m.export_effective_format() } {
+        .Wav => "wav"
+        .Flac => "flac"
+        .Opus => "opus"
+        .Aac => "aac"
+    }
+    std.json.encode(ExportRequest {
+        range
+        start_s
+        end_s
+        fold_tail: m.export_ui.fold_tail
+        stems: m.export_ui.stems
+        effects: !m.export_ui.plain
+        groups: m.export_ui.groups
+        format
+        bits: m.export_effective_bits()
+        bitrate: m.export_ui.bitrate
+        rate: m.export_ui.rate
+        effective_rate: m.export_effective_rate()
+        normalize: m.export_ui.normalize
+        target_db: m.export_ui.target_tenths.to_f64() / 10.0
+        name: m.song.project().name.clone()
+    })
+}
+
+/// Formats a byte count cleanly for display.
+pub fn format_bytes(bytes: u64) -> str {
+    let b = bytes.to_f64()
+    if bytes < 1024 { "$bytes B" }
+    else if bytes < 1024 * 1024 { "${short_number(b / 1024.0, 1)} KB" }
+    else if bytes < 1024 * 1024 * 1024 { "${short_number(b / (1024.0 * 1024.0), 1)} MB" }
+    else { "${short_number(b / (1024.0 * 1024.0 * 1024.0), 2)} GB" }
+}
+
+priv fn format_db(db: f64, unit: str) -> str {
+    if !db.is_finite() || db <= SILENT_DB { return "\u{2212}\u{221e} $unit" }
+    let r = std.f64.round(db * 10.0) / 10.0
+    if r < 0.0 { "\u{2212}${std.text.fmt_f64_fixed(-r, 1)} $unit" }
+    else { "${std.text.fmt_f64_fixed(std.f64.abs(r), 1)} $unit" }
+}
+
+/// Draws the export dialog.
+pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
+    let e = m.export_ui
+    let running = e.is_running()
+    let eff_range = m.export_effective_range()
+    let is_loop = eff_range is .Loop && !e.stems
+    let eff_fmt = m.export_effective_format()
+    let eff_bits = m.export_effective_bits()
+    let eff_rate = m.export_effective_rate()
+    let proj_rate = m.export_project_rate()
+    let has_sel = m.export_selection().is_some()
+    let (start_s, end_s) = m.export_bounds_s()
+    let dur = std.f64.max(0.0, end_s - start_s)
+    let (est_bytes, exact) = m.export_expected_bytes()
+    // Tracks on their own have a row of choices in place of the format and the normalising.
+    let h = 330.0 + 34.0 + if is_loop { 32.0 } else { 0.0 } - if e.stems { 34.0 } else { 0.0 }
+
+    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
+        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
+        v.col("export", ui.Box { h: .Fill, gap: 8.0, pad }) { mut v =>
+            let title_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+            let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+            let note_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+            let strong_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+            let err_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(RED)) })
+            let mono_right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(DIM_TEXT)) })
+
+            // Header
+            v.row("head", ui.Box { h: px(20.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("title", "Export audio", title_style)
+                v.text_box("span", "${clock_text(start_s, 1)} \u{2013} ${clock_text(end_s, 1)} (${clock_text(dur, 1)})", px(220.0), px(16.0), mono_right)
+            }
+
+            // The mix or its tracks
+            v.row("what", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", "Files", px(LABEL_W), px(16.0), label_style)
+                group(mut v, "choices") { mut v =>
+                    export_choice(mut v, "mix", "Whole mix", !e.stems, running, 88.0, Msg.ExportAct { act: .Tracks { on: false } })
+                    export_choice(mut v, "tracks", "Every track on its own", e.stems, running, 152.0, Msg.ExportAct { act: .Tracks { on: true } })
+                }
+            }
+            if e.stems {
+                v.row("with", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Tracks", px(LABEL_W), px(16.0), label_style)
+                    export_toggle(mut v, "plain", "Without effects", e.plain, running, 110.0, Msg.ExportAct { act: .ToggleEffects })
+                    export_toggle(mut v, "groups", "Groups too", e.groups, running, 86.0, Msg.ExportAct { act: .ToggleGroups })
+                }
+            }
+
+            // Range row
+            v.row("range", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", "Range", px(LABEL_W), px(16.0), label_style)
+                group(mut v, "choices") { mut v =>
+                    export_choice(mut v, "song", "Whole song", eff_range is .Song, running, 88.0, Msg.ExportAct { act: .Range { range: .Song } })
+                    export_choice(mut v, "loop", "Loop", eff_range is .Loop, running, 62.0, Msg.ExportAct { act: .Range { range: .Loop } })
+                    export_choice(mut v, "sel", "Selection", eff_range is .Selection, running || !has_sel, 78.0, Msg.ExportAct { act: .Range { range: .Selection } })
+                }
+            }
+
+            // Loop tail option
+            if is_loop {
+                v.row("tail", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Loop tail", px(LABEL_W), px(16.0), label_style)
+                    let look: Look = if running { .Off } else if e.fold_tail { .On } else { .Plain }
+                    button(mut v, "fold", "Fold tail to start", look, 126.0, 22.0, false, Msg.ExportAct { act: .ToggleFold })
+                    if e.fold_tail { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+                    if running { v.describe(ui.DISABLED, "") }
+                    v.text("hint", if e.fold_tail { "Wraps ringing audio seamlessly" } else { "Cuts cleanly at loop end" }, note_style)
+                }
+            }
+
+            // Format row (only formats this browser can write)
+            if !e.stems {
+                v.row("format", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Format", px(LABEL_W), px(16.0), label_style)
+                    group(mut v, "choices") { mut v =>
+                        export_choice(mut v, "wav", "WAV", eff_fmt is .Wav, running, 58.0, Msg.ExportAct { act: .Format { format: .Wav } })
+                        export_choice(mut v, "flac", "FLAC", eff_fmt is .Flac, running, 58.0, Msg.ExportAct { act: .Format { format: .Flac } })
+                        if (e.formats_mask & FORMAT_OPUS) != 0 {
+                            export_choice(mut v, "opus", "Opus", eff_fmt is .Opus, running, 58.0, Msg.ExportAct { act: .Format { format: .Opus } })
+                        }
+                        if (e.formats_mask & FORMAT_AAC) != 0 {
+                            export_choice(mut v, "aac", "AAC", eff_fmt is .Aac, running, 58.0, Msg.ExportAct { act: .Format { format: .Aac } })
+                        }
+                    }
+                }
+            }
+
+            // Bit depth / Bit rate row
+            v.row("quality", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                let is_lossy = eff_fmt is .Opus | .Aac
+                v.text_box("label", if is_lossy { "Bit rate" } else { "Bit depth" }, px(LABEL_W), px(16.0), label_style)
+                if is_lossy {
+                    group(mut v, "bitrate") { mut v =>
+                        export_choice(mut v, "128", "128 kbps", e.bitrate == 128000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 128000 } })
+                        export_choice(mut v, "192", "192 kbps", e.bitrate == 192000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 192000 } })
+                        export_choice(mut v, "256", "256 kbps", e.bitrate == 256000, running, 72.0, Msg.ExportAct { act: .Bitrate { bitrate: 256000 } })
+                    }
+                } else {
+                    group(mut v, "bits") { mut v =>
+                        export_choice(mut v, "16", "16-bit", eff_bits == 16, running, 60.0, Msg.ExportAct { act: .Bits { bits: 16 } })
+                        export_choice(mut v, "24", "24-bit", eff_bits == 24, running, 60.0, Msg.ExportAct { act: .Bits { bits: 24 } })
+                        if eff_fmt is .Wav {
+                            export_choice(mut v, "32", "32-bit float", eff_bits == 32, running, 84.0, Msg.ExportAct { act: .Bits { bits: 32 } })
+                        }
+                    }
+                    if eff_bits == 16 { v.text("dither", "Triangular dither", note_style) }
+                }
+            }
+
+            // Sample rate row
+            v.row("rate", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", "Sample rate", px(LABEL_W), px(16.0), label_style)
+                if eff_fmt is .Opus {
+                    v.text("fixed", "48 kHz (Opus standard)", note_style)
+                } else if eff_fmt is .Aac {
+                    group(mut v, "choices") { mut v =>
+                        export_choice(mut v, "44100", "44.1 kHz", eff_rate == 44100, running, 70.0, Msg.ExportAct { act: .Rate { rate: 44100 } })
+                        export_choice(mut v, "48000", "48 kHz", eff_rate == 48000, running, 70.0, Msg.ExportAct { act: .Rate { rate: 48000 } })
+                    }
+                } else {
+                    group(mut v, "choices") { mut v =>
+                        if proj_rate != 44100 && proj_rate != 48000 && proj_rate != 96000 {
+                            export_choice(mut v, "proj", "${short_number(proj_rate.to_f64() / 1000.0, 1)} kHz", eff_rate == proj_rate, running, 70.0, Msg.ExportAct { act: .Rate { rate: 0 } })
+                        }
+                        export_choice(mut v, "44100", "44.1 kHz", eff_rate == 44100, running, 70.0, Msg.ExportAct { act: .Rate { rate: 44100 } })
+                        export_choice(mut v, "48000", "48 kHz", eff_rate == 48000, running, 70.0, Msg.ExportAct { act: .Rate { rate: 48000 } })
+                        export_choice(mut v, "96000", "96 kHz", eff_rate == 96000, running, 70.0, Msg.ExportAct { act: .Rate { rate: 96000 } })
+                    }
+                }
+            }
+
+            // Normalise peak row
+            if !e.stems {
+                v.row("norm", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("label", "Normalise peak", px(LABEL_W), px(16.0), label_style)
+                    group(mut v, "choices") { mut v =>
+                        export_choice(mut v, "off", "Off", !e.normalize, running, 48.0, Msg.ExportAct { act: .Normalize { on: false, target_tenths: e.target_tenths } })
+                        export_choice(mut v, "n01", "\u{2212}0.1 dB", e.normalize && e.target_tenths == -1, running, 66.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -1 } })
+                        export_choice(mut v, "n10", "\u{2212}1 dB", e.normalize && e.target_tenths == -10, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -10 } })
+                        export_choice(mut v, "n30", "\u{2212}3 dB", e.normalize && e.target_tenths == -30, running, 56.0, Msg.ExportAct { act: .Normalize { on: true, target_tenths: -30 } })
+                    }
+                }
+            }
+
+            let rule = fill(mut v, SOFT_RULE)
+            v.rect("sep", ui.Box { h: px(1.0), style: rule })
+
+            // Expected size, progress, or output peak and loudness
+            v.col("summary", ui.Box { h: px(42.0), gap: 6.0 }) { mut v =>
+                match e.run {
+                    .Running => {
+                        let pct = std.f64.round(e.progress * 100.0).to_u32()
+                        let stage = if e.note.is_empty() { "Exporting\u{2026}" } else { e.note.clone() }
+                        v.text("status", "$stage $pct%", strong_style)
+                        v.stack("progress", ui.Box { h: px(10.0) }) { mut v =>
+                            let bar_w = EXPORT_W - 32.0
+                            block(mut v, 0.0, 0.0, bar_w, 10.0, rgb(RULE))
+                            block(mut v, 1.0, 1.0, bar_w - 2.0, 8.0, rgb(TROUGH))
+                            block(mut v, 1.0, 1.0, (bar_w - 2.0) * e.progress, 8.0, rgb(ON))
+                        }
+                    }
+                    .Done => {
+                        let peak_str = format_db(e.peak_db, "dBFS")
+                        let lufs_str = format_db(e.lufs, "LUFS")
+                        let sound = if e.stems { "" } else { "  \u{00b7}  Peak $peak_str  \u{00b7}  Loudness $lufs_str" }
+                        v.text("result", "Exported ${format_bytes(e.bytes.to_u64())}$sound", strong_style)
+                        if !e.note.is_empty() { v.text("note", e.note.clone(), note_style) }
+                    }
+                    .Failed => {
+                        v.text("err", if e.note.is_empty() { "Export failed." } else { e.note.clone() }, err_style)
+                    }
+                    .Idle => {
+                        let prefix = if exact { "" } else { "~" }
+                        let files = if e.stems { "  \u{00b7}  up to ${m.export_files()} files" } else { "" }
+                        let frames = std.f64.clamp(std.f64.round(dur * eff_rate.to_f64()), 0.0, 1.0e15).to_u64()
+                        v.text("size", "Expected size: $prefix${format_bytes(est_bytes)}$files  \u{00b7}  $frames samples at ${short_number(eff_rate.to_f64() / 1000.0, 1)} kHz", strong_style)
+                        if !e.note.is_empty() { v.text("note", e.note.clone(), note_style) }
+                    }
+                }
+            }
+
+            v.space()
+
+            // Action buttons
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if running {
+                    button(mut v, "stop", "Stop", .Record, 88.0, 26.0, false, Msg.ExportAct { act: .Stop })
+                } else {
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.ExportAct { act: .Close })
+                    let too_big = !e.stems && eff_fmt is .Wav && est_bytes > MAX_WAV_BYTES
+                    let can_start = dur > 0.0 && !too_big
+                    button(mut v, "go", "Export", if can_start { .On } else { .Off }, 96.0, 26.0, false, Msg.ExportAct { act: .Start })
+                    if !can_start { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
+
+priv fn export_toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, disabled: bool, w: f64, move msg: Msg) {
+    button(mut v, key, label, if disabled && !on { .Off } else if on { .On } else { .Plain }, w, 24.0, false, move msg)
+    v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0 } | if disabled { ui.DISABLED } else { 0 }, "")
+}
+
+priv fn export_choice(mut v: ui.View<Msg>, key: str, label: str, selected: bool, disabled: bool, w: f64, move msg: Msg) {
+    let look: Look = if disabled && !selected { .Off } else if selected { .On } else { .Plain }
+    button(mut v, key, label, look, w, 24.0, true, move msg)
+    if selected { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+    if disabled { v.describe(ui.DISABLED, "") }
+}

@@ -10,6 +10,7 @@ Some keys change with the panel or control you're using.
 
 | Keys | What happens |
 | --- | --- |
+| Ctrl+K | Find any command, track, clip or audio file by typing parts of its name. Also works while you type elsewhere. |
 | Ctrl+S | Save a copy of the project as a file. |
 | Ctrl+O | Choose a project file to open. |
 | Ctrl+Z | Undo. |
@@ -20,6 +21,7 @@ Some keys change with the panel or control you're using.
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Start or stop a take on an armed track with the [recording panel](recording.md) open. |
 | M | Switch between the arrangement and the mixer. |
+| G | Open the clip launcher or go back to the arrangement. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
@@ -56,6 +58,9 @@ act on the selected track. With a mixer strip in focus, use **Left** or
 | Shift+Z | Return to the zoom and position you had before pressing Z. |
 | `+` or `-` | Zoom in or out around the start marker, or the playhead during playback. |
 | Page Up or Page Down | Move one screen earlier or later in the song. |
+| Shift+M | Name the part of the song that begins at the start marker. |
+| Shift+Page Up or Shift+Page Down | Go to the previous or next part. During playback, jump there. |
+| Double-click the numbered ruler | Loop the part of the song there. |
 | Wheel over tracks | Scroll up or down. |
 | Shift+wheel | Scroll sideways. |
 | Ctrl+wheel | Zoom around the pointer. |
@@ -116,6 +121,33 @@ With the piano panel open, these keys use their physical positions. See
 | C or V | Play softer or louder. |
 | Esc | Close the panel and return to shortcuts. |
 
+## Draw automation
+
+Click in an [automation lane](automation.md) first.
+
+| Keys | What happens |
+| --- | --- |
+| D or V | Switch to drawing or selecting. |
+| Left or Right | Move the selected points one grid step. |
+| Up or Down | Raise or lower the selected points. Hold Shift for a finer step. |
+| Ctrl+A | Select all points of the lane. |
+| Delete or Backspace | Remove the selected points. |
+
+## Launch loops
+
+These work in the [clip launcher](launcher.md).
+
+| Keys | What happens |
+| --- | --- |
+| G | Open the launcher, or go back to the arrangement. |
+| Arrows, Home, End | Choose a cell. |
+| L, Shift+L | Launch the cell, or its whole row. |
+| Esc | Cancel the cell that is waiting to start. |
+| X | Stop the track. |
+| B, Shift+B | Return the track, or all tracks, to the song. |
+| Enter | Open the details of the cell. |
+| Ctrl+C, Ctrl+V, Delete | Copy, paste or clear the cell. |
+
 ## Work with controls
 
 Use **Tab** and **Shift+Tab** to move through controls. **Enter** presses a
@@ -124,6 +156,7 @@ button or accepts a typed value. **Esc** cancels a typed change.
 | Where you are | Keys and actions |
 | --- | --- |
 | Project audio | Up and Down select files. Enter or double-click adds a file at the start marker. |
+| Sounds | Up and Down select sounds. Enter or double-click adds a sound at the start marker. |
 | Track name in the arrangement | Enter renames it. |
 | Song map | Enter fits the whole song. |
 | Tempo | Space or Enter opens the value for typing. |

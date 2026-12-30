@@ -49,7 +49,7 @@ One WebSocket. Requests are text: a number chosen by the page, a word, then argu
 answer is JSON with the same number as `re`, and `error` in words if it failed. Events are JSON without `re`.
 
 ```
-1 hello <key or ->            {"re":1,"version":1,"paired":true}
+1 hello <key or ->            {"re":1,"version":1,"notes":true,"paired":true}
 2 pair                        {"re":2}                       shows a code in the companion's window
 3 code 123456                 {"re":3,"key":"<64 hex digits>"}
 4 list                        {"re":4,"scanning":false,"plugins":[{"id","name","vendor","version","instrument"}],"failed":[{"file","why"}]}
@@ -78,9 +78,14 @@ f64 at        audio: position in frames from the start of the song. Otherwise 0
 f64 bpm
 f64 beats_per_bar
 u32 count     in an audio answer: the newest edit that this audio already includes
-u32 extra     state 3: the VST2 id of the plugin. Otherwise 0
-then          audio: left, then right, f32 each. state: the bytes, up to 16 MB
+u32 extra     state 3: the VST2 id of the plugin. audio: the number of notes, up to 16,384. Otherwise 0
+then          audio: left, then right, f32 each, then the notes. state: the bytes, up to 16 MB
 ```
+
+A note is 16 bytes: `u32` the frame in this audio, `u32` the key, `f32` the velocity and `u32` 0. Velocity 0 lets the key go.
+Notes are in order of frame, and the answer has none. Instruments get silence as audio, and those without an audio input
+ignore it. The companion's first version answers `hello` without `notes` and refuses instruments; the page then asks for a
+newer one.
 
 Audio frames are answered with audio frames; sending a state is answered with `{"re":…}`. The state saved in a project is
 the VST3 component state exactly as the plugin gave it, which is also what an Ableton set holds. Settings from the VST2 version
@@ -91,5 +96,5 @@ connection.
 
 ## Left out of the first version
 
-Instruments and notes, automation, mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
-and starting by itself. The scan already lists instruments, but opening one is refused.
+Automation, live playing of instruments, mono and surround, 64-bit samples, sidechains, preset browsing, Mac, an installer, signing,
+and starting by itself.

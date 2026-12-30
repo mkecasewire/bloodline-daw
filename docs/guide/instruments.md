@@ -85,3 +85,18 @@ Normally harder hits choose higher layers. Turn on **Round robin** to cycle
 through them instead. Give two pads the same nonzero **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat.
 **Cut previous** stops an earlier hit on the same pad.
+
+## Load an SF2 or SFZ instrument
+
+Drop an `.sf2` file or the folder of an `.sfz` instrument on Bloodline to play a recorded
+piano, strings or a drum kit. See [SF2 and SFZ instruments](soundfonts.md).
+
+## Use a VST3 instrument
+
+Choose **VST3 instrument…** in the list of kinds to play a note clip through a plugin on
+your Windows computer. See [VST3 plugins](plugins.md).
+
+## Keep a sound you made
+
+Click the name of the sound and choose **Save sound…**. Your sounds come first in the same
+list, in every song. See [Save your own sounds](sound.md).

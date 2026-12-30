@@ -1,7 +1,7 @@
-/// Factory sounds for the synths, as plain parameter lists.
+/// Factory sounds for instruments and effects, as plain parameter lists.
 namespace catalog
 
-/// One value per parameter in index order. Pass each to `Instrument.set`.
+/// One value per parameter in index order. Pass each to `Instrument.set` or `Device.set`.
 pub struct Preset {
     pub name: str
     pub values: Vec<f64>
@@ -125,6 +125,9 @@ priv const FM_PRESETS: [FmPreset; 6] = [
 /// Number of factory presets for this kind.
 pub fn preset_count(kind: u32) -> u32 {
     match kind {
+        AMP => AMP_SOUNDS.len().to_u32()
+        MULTIBAND => MULTIBAND_PRESET_COUNT
+        VOCODER => VOCODER_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32()
         FM => FM_PRESETS.len().to_u32()
         WAVETABLE => WT_PRESET_COUNT
@@ -139,6 +142,18 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     if kind is ORGAN | PIANO { return keys_preset(kind, index) }
     if kind == WAVETABLE { return wavetable_preset(index) }
     let i = index.to_u64()
+    if kind == AMP {
+        let p = AMP_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == MULTIBAND {
+        let .Some(p) = multiband_preset(index) else { return .None }
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == VOCODER {
+        let p = VOCODER_SOUNDS[i]
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
     if kind == FM {
         let p = FM_PRESETS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })

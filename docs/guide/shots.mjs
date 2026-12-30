@@ -76,15 +76,19 @@ try {
   assert.equal((await copy).suggestedFilename(), 'First song.bloodline')
 
   const download = page.waitForEvent('download')
-  await click('Export WAV')
+  await click('Export…')
+  await button('Export').waitFor()
+  await click('Export')
   const mix = await download
-  assert.equal(mix.suggestedFilename(), 'Bloodline mix.wav')
+  assert.equal(mix.suggestedFilename(), 'First song.wav')
   const wav = await readFile(await mix.path())
   assert.equal(wav.readUInt16LE(22), 2)
   assert.equal(wav.readUInt16LE(34), 24)
-  assert.equal((wav.length - 44) / wav.readUInt32LE(28), 16)
+  // Eight bars, and the last notes ring out.
+  const seconds = (wav.length - 44) / wav.readUInt32LE(28)
+  assert(seconds >= 16 && seconds < 17)
   assert(wav.subarray(44).some(byte => byte !== 0))
-  console.log('Exported a 16-second stereo mix.')
+  console.log('Exported a stereo mix of about 16 seconds.')
 } finally {
   await browser.close()
   server.close()

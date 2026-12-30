@@ -22,8 +22,22 @@ A missing recording cannot be included in the download.
 
 **Open file** replaces the song. To bring in just a few tracks, see
 [Swapping tracks](sharing.md). **New project** and **Load the demo song** also
-replace the current song. Undo cannot bring it back. If there are no tracks left,
+replace the current song. Undo cannot bring it back, but **Earlier versions…** usually can.
+If there are no tracks left,
 Bloodline can clear the remaining audio without asking.
+
+## Go back to an earlier version
+
+Bloodline keeps older versions of your work in this browser, about every ten minutes
+while you make changes, and before you replace the song.
+
+1. Open the project menu and choose **Earlier versions…**.
+2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
+   list too, so you can go back.
+3. To keep a version for longer, type a **Version name** and click **Keep this version**.
+   Versions without a name are thinned out as they get older.
+
+Clearing site data erases these versions as well. They do not replace a saved copy.
 
 ## Check the browser save
 

@@ -86,6 +86,21 @@ async function saved(page, tracks) {
   })`))
 }
 
+async function firstClick(page) {
+  await click(page, 'Load the demo song')
+  await fourTracks(page)
+  const mute = () => page.run(`(() => {
+    const b = document.querySelector('button[aria-description="Mute Drums"]')
+    const r = b.getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, pressed: b.ariaPressed }
+  })()`)
+  const { x, y, pressed } = await mute()
+  assert.equal(pressed, 'false', 'Expected Drums to start unmuted')
+  await page.click(x, y)
+  await painted(page)
+  assert.equal((await mute()).pressed, 'true', 'Expected one click after loading the demo to mute Drums')
+}
+
 async function playback(page) {
   await loadDemo(page)
   // Observe real audio-thread reports. The on-screen clock also interpolates
@@ -144,7 +159,8 @@ async function roundTrip(page) {
   const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#files' })
   await page.send('DOM.setFileInputFiles', { nodeId, files: [input] })
   await button(page, 'Test volume')
-  await click(page, 'Export WAV')
+  await click(page, 'Export…')
+  await click(page, 'Export')
   // The destination can exist before Chrome finishes writing it.
   const name = await until(page, 'a completed WAV download', () => page.downloads[0])
   const wav = await readFile(join(downloads, name))
@@ -258,6 +274,7 @@ async function main(args) {
   if (args.length > 1 || (index >= 0 && !other)) throw Error('Usage: node tools/page_check.mjs [folder] [--compare other/dist]')
   const images = await withSite(args[0] ?? 'dist', async url => {
     await check(url, 'startup', startup)
+    await check(url, 'firstClick', firstClick)
     const tests = { playback, roundTrip, accessibility, pictures }
     const results = await Promise.allSettled(Object.entries(tests).map(([name, test]) => check(url, name, test)))
     const failed = results.filter(r => r.status === 'rejected')

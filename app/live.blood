@@ -6,6 +6,7 @@ pub struct LiveImport {
     pub name: str
     pub set: ableton.Set
     pub found: Vec<bool>
+    pub report: LiveReport = LiveReport {}
 }
 
 @derive(std.Json)
@@ -14,7 +15,8 @@ priv struct Needs { files: Vec<ableton.File>, sources: Vec<ableton.Source> }
 priv const LIVE_W: f64 = 520.0
 priv const ROW: f64 = 18.0
 priv const SHOWN_FILES: u64 = 10
-priv const SHOWN_NOTES: u64 = 16
+// Lines of each part of the report.
+priv const SHOWN_LINES: u64 = 10
 
 /// Reads a set and opens the window that asks for its audio.
 pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
@@ -25,6 +27,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
         m.notice = "$name was not imported: $reason."
         return false
     } }
+    add_live_recordings(mut set)
     let found = [false for _ in set.files]
     m.live = .Some(LiveImport { name: name.clone(), set, found })
     m.menu = .LiveSet
@@ -49,11 +52,11 @@ pub fn Model.live_found(mut m: Model, found: [u8]) -> bool {
     ok
 }
 
-/// Replaces the project with the set and shows what was left out. `ids` are the samples of its sources, 0 for none.
+/// Replaces the project with the set and shows what became of it. `ids` are the samples of its sources, 0 for none.
 pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
     let held = std.mem.replace(mut m.live, .None)
     let .Some(x) = move held else { return false }
-    let ok = place_live(mut m, x, ids)
+    let ok = place_live(mut m, mut x, ids)
     if ok {
         let lost: Vec<str> = []
         for i in 0..x.set.files.len() {
@@ -61,42 +64,31 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
             for k in 0..ids.len() { if x.set.sources[k].file == i && ids[k] != 0 { used = true } }
             if !used { lost.push(file_name(x.set.files[i].path)) }
         }
-        if !lost.is_empty() { x.set.left_out.push("Audio that is missing or could not be read: ${std.text.join(lost, ", ")}.") }
-        m.menu = if x.set.left_out.is_empty() { .None } else { .LeftOut }
+        if !lost.is_empty() {
+            let lines: Vec<str> = ["${ableton.count(lost.len(), "audio file")}, missing or not readable: ${some_names(lost)}."]
+            lines.append_move(std.mem.replace(mut x.report.left_out, []))
+            x.report.left_out = lines
+        }
+        m.menu = .LeftOut
     }
     m.live = .Some(x)
     m.stale = true
     ok
 }
 
-priv fn place_live(mut m: Model, x: LiveImport, ids: [u32]) -> bool {
+priv fn place_live(mut m: Model, mut x: LiveImport, ids: [u32]) -> bool {
     if ids.len() != x.set.sources.len() || m.taking() { return false }
     for id in ids { if id != 0 && !(m.song.sample(id) is .Some(s) && s.complete()) { return false } }
-    let tracks: Vec<session.Track> = []
-    let clips: Vec<session.Clip> = []
-    for t in x.set.tracks {
-        let id = tracks.len().to_u32()
-        tracks.push(session.Track { id, name: t.name.clone(), colour: t.colour, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo })
-        for c in t.clips {
-            clips.push(session.Clip {
-                id: 0, track: id, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
-                gain: c.gain, fade_in: c.fade_in, fade_out: c.fade_out
-            })
-        }
-    }
-    m.song.reset(ids)
+    let (song, report) = live_song(x.name, x.set, ids)
+    if !m.song.arrange(move song) { return false }
+    x.report = report
+    m.song.start_over(ids)
     m.reset_view()
-    m.song.begin()
-    m.song.set_name(x.name)
-    m.song.set_bpm(x.set.bpm)
-    m.song.set_beats_per_bar(x.set.beats_per_bar)
-    m.song.set_loop(x.set.loop_start, x.set.loop_end)
-    m.song.set_loop_on(x.set.loop_on)
-    m.song.set_master_gain(x.set.master_gain)
-    let ok = m.song.arrange(move tracks, move clips)
-    m.song.commit()
     m.fit()
-    ok
+    // An empty song would hide what came.
+    let p = m.song.project()
+    if p.clips.is_empty() && !p.cells.is_empty() { m.show_launcher(true) }
+    true
 }
 
 priv fn file_name(path: str) -> str {
@@ -133,7 +125,10 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
         v.stack("live", ui.Box { h: .Fill }) { mut v =>
             let small = ui.Font.sized(11.0, 0)
             let clips: u64 = 0
-            for t in x.set.tracks { clips += t.clips.len() }
+            for t in x.set.tracks { 
+                clips += t.clips.len() + t.note_clips.len()
+                for s in t.slots { if !(s.held is .Nothing) { clips += 1 } }
+            }
             write(mut v, "Import “${x.name}”", 16.0, 12.0, LIVE_W - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
             write(mut v, "${x.set.tracks.len()} tracks, $clips clips, ${short_number(x.set.bpm, 2)} bpm", 16.0, 32.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             let ask = if count == 0 { "It uses no audio files." } else if missing == 0 { "All its audio files are found." } else {
@@ -151,7 +146,7 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 write(mut v, if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if !m.song.project().tracks.is_empty() {
-                write(mut v, "This replaces the open project. You cannot undo it.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+                write(mut v, "This replaces the open project. Saved versions stay in Earlier versions.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
             let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
             v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
@@ -165,18 +160,26 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     }
 }
 
-/// Draws the list of what did not come across.
-pub fn draw_left_out(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
+/// Draws what came across, what changed and what was left out.
+pub fn draw_live_report(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
     let w = 640.0
-    let lines = x.set.left_out.len()
-    let rows = std.num.min(lines, SHOWN_NOTES + 1)
-    let h = 92.0 + rows.to_f64() * ROW
+    let parts: Vec<(str, Vec<str>)> = [("Imported", x.report.came.clone()), ("Changed", x.report.changed.clone()), ("Left out", x.report.left_out.clone())]
+    parts.retain { p => !p.1.is_empty() }
+    let h = 78.0
+    for p in parts { h += 26.0 + std.num.min(p.1.len(), SHOWN_LINES + 1).to_f64() * ROW }
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
-        v.stack("left-out", ui.Box { h: .Fill }) { mut v =>
-            write(mut v, "“${x.name}” is imported. Not everything came across:", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            for i in 0..rows {
-                let text = if i == SHOWN_NOTES { "and ${lines - SHOWN_NOTES} more" } else { x.set.left_out[i].clone() }
-                write(mut v, text, 16.0, 38.0 + i.to_f64() * ROW, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "“${x.name}” is imported", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            let y = 38.0
+            for (title, lines) in parts {
+                write(mut v, title, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                y += ROW
+                for i in 0..std.num.min(lines.len(), SHOWN_LINES + 1) {
+                    let text = if i == SHOWN_LINES { "and ${lines.len() - SHOWN_LINES} more" } else { lines[i].clone() }
+                    write(mut v, text, 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                    y += ROW
+                }
+                y += 8.0
             }
             let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
             v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape) }

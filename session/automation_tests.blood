@@ -336,8 +336,76 @@ test "automation survives saving, and damaged automation is refused" {
     }
     // Files from before there was automation.
     let plain = saved_song()
-    let old = plain.replace("\"version\":7", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let old = plain.replace("\"version\":15", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     assert !old.contains("lanes")
     copy.load(std.bytes.of_str(old))?
     assert copy.save() == plain
+}
+
+test "moves are written over a lane, which goes on without a jump" {
+    let s = with_curve([(0.0, 1.0), (16.0, 1.0)])
+    assert s.write_moves(GAIN, [curve([(4.0, 1.0), (6.0, 0.25)])], 0.5, false, 1)
+    assert points_of(s, GAIN) == curve([(0.0, 1.0), (4.0, 1.0), (6.0, 0.25), (6.5, 1.0), (16.0, 1.0)])
+    // The next move of the pass and one of another control are the same step, and one of another pass is not.
+    let pan = Control { track: 1, target: 0, param: PAN }
+    let was = s.control_value(pan) ?? 9.0
+    assert s.write_moves(GAIN, [curve([(8.0, 1.0), (9.0, 0.5)])], 0.5, false, 1)
+    assert s.write_moves(pan, [curve([(2.0, -1.0), (3.0, 0.5)])], 0.5, true, 1)
+    // A control without a lane was at its own value before, and stays where it was let go.
+    assert points_of(s, pan) == curve([(0.0, was), (2.0, was), (2.0, -1.0), (3.0, 0.5)])
+    let one = points_of(s, GAIN)
+    assert s.write_moves(pan, [curve([(2.0, 1.0), (3.0, 1.0)])], 0.5, false, 2)
+    assert s.undo() && points_of(s, GAIN) == one && s.lane(pan).is_some()
+    assert s.undo() && points_of(s, GAIN) == curve([(0.0, 1.0), (16.0, 1.0)]) && s.lane(pan).is_none()
+    assert s.redo() && points_of(s, GAIN) == one
+    // Another edit in between keeps its own step.
+    assert s.write_moves(GAIN, [curve([(1.0, 0.0), (2.0, 0.0)])], 0.0, false, 3) && s.set_name("Other")
+    assert s.write_moves(GAIN, [curve([(1.0, 2.0), (2.0, 2.0)])], 0.0, false, 3)
+    assert s.undo() && s.project().name == "Other" && s.undo() && s.project().name != "Other"
+}
+
+test "a move round a loop is written in two runs, and nonsense is refused" {
+    let s = fixture()
+    let runs = [curve([(12.0, 0.5), (16.0, 0.75)]), curve([(4.0, 0.75), (6.0, 0.25)])]
+    assert s.write_moves(GAIN, runs, 0.5, true, 1)
+    let l = points_of(s, GAIN)
+    let base = s.control_value(GAIN) ?? 9.0
+    assert l == curve([(0.0, base), (4.0, base), (4.0, 0.75), (6.0, 0.25), (6.5, base), (12.0, base), (12.0, 0.5), (16.0, 0.75)])
+    let rev = s.revision()
+    let none: Vec<Vec<Point>> = []
+    assert !s.write_moves(GAIN, none, 0.5, true, 1) && !s.write_moves(GAIN, [curve([(2.0, 0.0), (1.0, 0.0)])], 0.5, true, 1)
+    assert !s.write_moves(GAIN, runs, -1.0, true, 1) && !s.write_moves(Control { track: 99, target: 0, param: 0 }, runs, 0.5, true, 1)
+    let full = [Point { beat: i.to_f64() / 100.0, value: (i % 2).to_f64() } for i in 0..MAX_POINTS - 4]
+    assert !s.write_moves(GAIN, [full, curve([(3000.0, 0.0), (3001.0, 1.0), (3002.0, 0.0), (3003.0, 1.0), (3004.0, 0.0), (3005.0, 1.0)])], 0.5, true, 1)
+    assert s.revision() == rev && points_of(s, GAIN) == l
+}
+
+test "a held control is heard instead of its lane and changes nothing that is saved" {
+    let s = with_curve([(0.0, 1.0), (8.0, 0.0)])
+    let saved = s.save()
+    let none: Vec<f64> = []
+    let need = s.plan(0.0, mut none)
+    let before = Vec.filled(need, 0.0f64)
+    let _ = s.plan(0.0, mut before)
+    assert s.hold(GAIN, 0.3) == .Some(0.3)
+    let plan = Vec.filled(need, 0.0f64)
+    assert s.plan(before[13], mut plan) < need
+    // The gain of the first track, no lanes, and a new material.
+    assert plan[21] == 0.3 && plan[17] == 0.0 && plan[13] != before[13]
+    let material = plan[13]
+    // The next moves are small plans.
+    assert s.hold(GAIN, 0.4).is_some() && s.plan(material, mut plan) < need && plan[14] == 0.0 && plan[21] == 0.4
+    assert s.save() == saved
+    s.let_go(GAIN)
+    let _ = s.plan(0.0, mut plan)
+    before[13] = plan[13]
+    assert plan == before && s.hold(GAIN, 0.0 / 0.0).is_none()
+}
+
+test "thinned moves stay within what can be heard" {
+    let s = fixture()
+    let xs = [Point { beat: i.to_f64() / 30.0, value: 0.5 + 0.4 * std.f64.sin(i.to_f64() / 60.0) } for i in 0..1200]
+    let thin = s.thin_moves(GAIN, xs, 1.0)
+    assert thin.len() < 60
+    for x in xs { assert std.f64.abs(leaving(thin, x.beat) - x.value) <= 0.031 * x.value + 0.0005 }
 }

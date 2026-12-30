@@ -1,4 +1,4 @@
-/// Recording one take: arming a track, the input, the take under way and the panel that shows them.
+/// Recording: arming a track, the input, the take under way and the panel that shows them.
 namespace app;
 
 // Requests to the host; see docs/architecture.md.
@@ -6,6 +6,8 @@ priv const INPUT: u32 = 8
 priv const RECORD: u32 = 9
 priv const CHOOSE_INPUT: u32 = 85
 priv const COUNT_IN: u32 = 86
+/// Tells the host where the loop ends, in seconds, before a take that goes round it.
+priv const TAKE_LOOP: u32 = 172
 priv const MEASURE_DELAY: u32 = 87
 
 /// The states of the input that the host reports, and the wait for its answer.
@@ -33,6 +35,15 @@ pub struct Recorder {
     /// Whether the panel shows.
     pub open: bool = false
     pub armed: Option<u32> = .None
+    /// The instrument track whose notes are recorded.
+    pub keys: Option<u32> = .None
+    /// New notes start on the grid.
+    pub on_grid: bool = false
+    /// The keys of the take under way, then the clip they make until the take is placed.
+    pub played: Vec<Played> = []
+    pub notes: Option<session.PlayedNotes> = .None
+    /// When the take's first beat sounded, on the UI clock.
+    pub began: u64 = 0
     pub input: u32 = INPUT_CLOSED
     /// The names of the inputs, and which one is in use.
     pub names: Vec<str> = []
@@ -42,42 +53,56 @@ pub struct Recorder {
     pub stage: Stage = .Idle
     /// Where the take starts, in beats, and when the count-in began on the UI clock.
     pub from: f64 = 0.0
+    /// Whether the take goes round the loop. Each round is a take to choose from.
+    pub loops: bool = false
     pub since: u64 = 0
     /// The input's level, and its highest since the input was opened or the take began.
     pub level: f64 = 0.0
     pub peak: f64 = 0.0
-    /// The levels during the take, evenly spread over it.
+    /// The levels during this round of the take, evenly spread over it, and the beat of the last one.
     pub wave: Vec<f32> = []
+    pub hear: Hearing = Hearing {}
+    pub heard: f64 = 0.0
 }
 
 /// Whether a take is under way or being saved.
 pub fn Model.taking(m: Model) -> bool { !(m.rec.stage is .Idle) }
 
 // The panel takes the place of the effects.
-priv fn Model.show_recorder(mut m: Model) {
+fn Model.show_recorder(mut m: Model) {
     m.dock = .None
     m.rec.open = true
 }
 
 /// Arms a track, or disarms it. On an armed track whose panel is closed, it brings the panel back.
 pub fn Model.arm(mut m: Model, id: u32) {
+    if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
+    if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.rec.armed != .Some(id) { m.arm_keys(id); return }
     if m.rec.armed == .Some(id) {
-        if m.rec.open { m.disarm() } else { m.show_recorder() }
+        if m.rec.open { m.drop_input(); m.rec.open = m.rec.keys.is_some() } else { m.show_recorder() }
         return
     }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
     m.rec.armed = .Some(id)
+    m.hear_armed()
     m.show_recorder()
     m.track = .Some(id)
     if m.rec.input != INPUT_OPEN && m.rec.input != INPUT_OPENING { m.open_input() }
     m.reveal_row(m.song.project().tracks.find_index({ t => t.id == id }) ?? 0)
 }
 
-/// Lets go of the track and the input, and closes the panel.
+/// Lets go of the tracks and the input, and closes the panel.
 pub fn Model.disarm(mut m: Model) {
+    m.drop_input()
+    m.drop_keys()
+    m.rec.open = false
+}
+
+/// Lets go of the audio track and the input.
+pub fn Model.drop_input(mut m: Model) {
+    m.hear(false)
     if m.rec.armed.is_some() { m.ask(INPUT, 0.0) }
     m.rec.armed = .None
-    m.rec.open = false
     m.rec.input = INPUT_CLOSED
     m.rec.level = 0.0
     m.rec.wave.clear()
@@ -86,6 +111,7 @@ pub fn Model.disarm(mut m: Model) {
 /// Asks the host for the chosen input.
 pub fn Model.open_input(mut m: Model) {
     if m.rec.armed.is_none() { return }
+    m.hear(false)
     m.rec.input = INPUT_OPENING
     m.rec.level = 0.0
     m.rec.peak = 0.0
@@ -106,42 +132,55 @@ pub fn Model.measure_delay(mut m: Model) {
     m.ask(MEASURE_DELAY, 0.0)
 }
 
-/// Starts a take at the start marker, or ends the one under way.
+/// Starts a take at the start marker, or ends the one under way. With the loop on, the take goes round it from its start,
+/// unless the marker is behind it.
 pub fn Model.record(mut m: Model) {
     if m.taking() { m.finish_take(); return }
-    let .Some(track) = m.rec.armed else {
+    if m.rec.armed.is_none() && m.rec.keys.is_none() {
         m.show_recorder()
         m.notice = "Press R on a track to choose where to record."
         return
     }
-    if m.rec.input != INPUT_OPEN {
+    if m.rec.armed.is_some() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
         m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
         return
     }
-    if !m.song.begin_take(track, m.marker) { return }
+    let (loops, a, b) = {
+        let p = m.song.project()
+        (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end)
+    }
+    let from = if loops { a } else { m.marker }
+    if !m.song.begin_takes(m.rec.armed ?? 0, m.rec.keys ?? 0, from) { return }
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.rec.stage = .CountIn
-    m.rec.from = m.marker
+    m.rec.from = from
+    m.rec.loops = loops
+    m.rec.heard = from
     m.rec.since = m.clock.now
     m.rec.peak = 0.0
     m.rec.wave.clear()
-    let at = session.beats_to_seconds(m.marker, m.bpm())
+    let at = session.beats_to_seconds(from, m.bpm())
     m.place(at, false)
     m.follow_paused = false
-    let x = m.x_of(m.marker)
-    if x < 0.0 || x >= m.timeline_w() { m.left = m.marker }
+    let x = m.x_of(from)
+    if x < 0.0 || x >= m.timeline_w() { m.left = from }
     m.ask(COUNT_IN, (m.rec.bars * m.song.project().beats_per_bar).to_f64())
+    m.ask_notes()
+    if loops && m.rec.armed.is_some() { m.ask(TAKE_LOOP, session.beats_to_seconds(b, m.bpm())) }
     m.ask(RECORD, at)
 }
 
 /// Stops the song and the recording. The host answers with `app_take`.
 pub fn Model.finish_take(mut m: Model) {
     // Asked again while saving, the host tries again if it ran out of memory.
+    if !(m.rec.stage is .Saving) { m.close_notes() }
     m.rec.stage = .Saving
     m.place(m.position(), false)
     m.ask(STOP, 0.0)
+    // Notes are here already, only audio has to come from the host.
+    if m.rec.armed.is_none() { let _ = m.take(0, 0.0, 0.0, 1, 0) }
 }
 
 /// What the engine's report means for a take. True if there is nothing more to do: the song waits for the count-in.
@@ -158,26 +197,57 @@ pub fn Model.follow_take(mut m: Model, at: f64, playing: bool) -> bool {
         return true
     }
     m.rec.stage = .Running
+    let gone = (std.f64.min(at - session.beats_to_seconds(m.rec.from, m.bpm()), LONGEST_TAKE) * 1000000000.0).to_u64()
+    m.rec.began = m.clock.now - std.num.min(m.clock.now, gone)
     false
 }
 
 /// Ends a take with the audio the host imported; see `app_take`.
-pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32) -> bool {
-    if takes != 1 || !offset.is_finite() || !pass.is_finite() || m.song.recording().is_none() { return false }
+pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    if !offset.is_finite() || !pass.is_finite() || !m.taking() { return false }
+    if takes == 0 || takes > session.MAX_TAKES || take >= takes { return false }
+    let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
     m.cancel_drag()
     m.rec.stage = .Idle
+    m.tell_late()
     m.stale = true
-    let .Some(id) = m.song.end_take(sample, offset) else { return false }
+    let audio = m.rec.armed
+    let held = std.mem.replace(mut m.rec.notes, .None)
+    let played = (move held) ?? session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
+    let some = !played.notes.is_empty()
+    let made = m.song.end_takes(sample, offset, played, rounds)
+    if made.is_empty() {
+        if some { m.notice = "The notes did not fit in the project." }
+        return false
+    }
+    m.range = .None
+    m.on_track = false
+    if m.song.clip(made[0]) is .Some(c) { m.track = .Some(c.track) }
+    let kept = m.track == audio
+    m.picked = made
+    kept
+}
+
+/// Places a recording that a crash or a reload cut off on a new track, from second `at` of the song; see `app_rescue`.
+pub fn Model.rescue(mut m: Model, sample: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+    if !at.is_finite() || !offset.is_finite() || !pass.is_finite() || takes == 0 || take >= takes || m.taking() { return false }
+    let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
+    m.cancel_drag()
+    let .Some(id) = m.song.rescue_take(sample, session.seconds_to_beats(at, m.bpm()), offset, rounds) else { return false }
     m.picked = [id]
     m.range = .None
     m.on_track = false
     if m.song.clip(id) is .Some(c) { m.track = .Some(c.track) }
+    m.reveal_picked()
+    m.notice = "A recording that was cut off is back, on the track Rescued recording."
+    m.stale = true
     true
 }
 
 /// The input's state from the host.
 pub fn Model.input_state(mut m: Model, state: u32) {
     if state > INPUT_REFUSED { return }
+    if state != INPUT_OPEN { m.hear(false) }
     m.stale = true
     m.rec.level = 0.0
     m.rec.input = if m.rec.armed.is_some() { state } else { INPUT_CLOSED }
@@ -196,7 +266,13 @@ pub fn Model.input_level(mut m: Model, level: f32) {
     if !level.is_finite() || level < 0.0 || m.rec.input != INPUT_OPEN { return }
     m.rec.level = level.to_f64()
     m.rec.peak = std.f64.max(m.rec.peak, m.rec.level)
-    if m.rec.stage is .Running { m.rec.wave.push(level) }
+    if m.rec.stage is .Running {
+        // Each round of the loop draws its own sound.
+        let here = m.playhead()
+        if here < m.rec.heard { m.rec.wave.clear() }
+        m.rec.heard = here
+        m.rec.wave.push(level)
+    }
     m.stale = true
 }
 
@@ -205,10 +281,11 @@ pub fn refusal(msg: Msg) -> Option<str> {
     let what = match msg {
         .Undo | .Redo => "undo or redo"
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
-        .ToggleLoop | .LoopSelection => "change the loop"
-        .MarkerHome => "move the playhead"
-        .NewProject | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
-        .Export | .MeasureFile => "export"
+        .ToggleLoop | .LoopSelection | .Part { msg: .Loop { .. } } => "change the loop"
+        .MarkerHome | .Part { msg: .Step { .. } } => "move the playhead"
+        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
+        .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
         .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
@@ -231,29 +308,34 @@ pub fn Model.take_text(m: Model) -> str {
             let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, beats).to_u32()
             "Recording to $name in $left ${if left == 1 { "beat" } else { "beats" }}. Escape cancels."
         }
-        .Running => "Recording to $name. Press Space or Stop to end the take."
+        .Running => {
+            let round = m.take_round()
+            "Recording ${if round > 0 { "take ${round + 1} " } else { "" }}to $name. Press Space or Stop to end the ${if m.rec.loops { "recording" } else { "take" }}."
+        }
         .Saving => "Saving the recording…"
     }
 }
 
 priv fn armed_name(m: Model) -> str {
-    if m.rec.armed is .Some(id) && m.song.track(id) is .Some(t) { t.name.clone() } else { "" }
+    let names = [t.name.clone() for t in m.song.project().tracks if m.rec.armed == Option.Some(t.id) || m.rec.keys == Option.Some(t.id)]
+    std.text.join(names, " and ")
 }
 
 // The track the panel is about: the armed one, or the selected one if that can be armed.
 priv fn target(m: Model) -> Option<session.Track> {
-    let .Some(id) = if m.rec.armed.is_some() { m.rec.armed } else { m.track } else { return .None }
+    let .Some(id) = if m.shows_keys() { m.rec.keys } else if m.rec.armed.is_some() { m.rec.armed } else { m.track } else { return .None }
     if m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(t.to_owned()) } else { .None }
 }
 
 /// Draws the take on its lane, over the lanes, so that growing does not redraw them.
 pub fn draw_take(mut v: ui.View<Msg>, m: Model) {
     if !(m.rec.stage is .Running | .Saving) { return }
-    let .Some(id) = m.rec.armed else { return }
-    let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("take", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         v.decorative()
+        draw_played(mut v, m)
+        let .Some(id) = m.rec.armed else { return }
+        let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
         let x0 = std.f64.floor(m.x_of(m.rec.from))
         let x1 = std.f64.floor(m.x_of(m.playhead()))
         let from = std.f64.max(0.0, x0)
@@ -307,6 +389,7 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         block(mut v, 0.0, 0.0, FILES_W, 26.0, if on is .Some(t) { track_colour(t.colour) } else { rgb(BASE) })
         block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H - 27.0, rgb(SOFT_RULE))
         write(mut v, if on is .Some(t) { t.name.clone() } else { "No track selected" }, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if m.shows_keys() { draw_key_choices(mut v, m, w); return }
         let state = match r.input { INPUT_OPEN => "Input", INPUT_OPENING => "Input: waiting for permission", INPUT_REFUSED => "Input: could not be opened", _ => "Input: closed" }
         write(mut v, state, 10.0, 34.0, w, 14.0, if r.input == INPUT_REFUSED { RED } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
         let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
@@ -333,9 +416,9 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
     let w = DETAIL_FIELDS_W - 24.0
     v.col("commands", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 9.0, pad: ui.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 0.0 } }) { mut v =>
         block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
-        let armed = m.rec.armed.is_some()
         if target(m) is .Some(t) {
             let id = t.id
+            let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
             button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, w, 24.0, false, Msg.Arm { id })
         }
         v.row("count", ui.Box { h: px(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -357,22 +440,27 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
     v.stack("level", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let w = m.w - DETAIL_X - 24.0
         if w <= 0.0 { return }
-        let full = w * std.f64.min(1.0, level_at(m.rec.level))
-        block(mut v, 12.0, 30.0, w, 8.0, rgb(METER))
-        block(mut v, 12.0, 30.0, std.f64.round(full), 8.0, rgb(METER_LEVEL))
-        let peak = std.f64.round(w * std.f64.min(1.0, level_at(m.rec.peak)))
-        if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { RED } else { METER_PEAK })) }
-        let top = 46.0
-        let h = DETAIL_H - 1.0 - top - 10.0
-        block(mut v, 12.0, top, w, h, rgb(FIELD))
-        paint_levels(mut v, m.rec.wave, (12.0, 12.0 + w), (12.0, 12.0 + w), top + h / 2.0, h / 2.0 - 2.0)
         let (title, ink): (str, u32) = match m.rec.stage {
             .Idle => ("Ready to record at ${session.position_text(m.marker, m.song.project().beats_per_bar)}", TEXT)
             .CountIn => ("Count-in", RED)
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)
         }
-        write(mut v, if m.rec.input == INPUT_OPEN { title } else { "Arm a track and allow the input to record" }, 12.0, 8.0, w - 170.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() { title } else { "Arm a track and allow the input to record" }, 12.0, 8.0, w - 170.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if m.rec.armed.is_none() && m.rec.keys.is_some() {
+            write(mut v, "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track.", 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            return
+        }
+        let full = w * std.f64.min(1.0, level_at(m.rec.level))
+        block(mut v, 12.0, 30.0, w, 8.0, rgb(METER))
+        block(mut v, 12.0, 30.0, std.f64.round(full), 8.0, rgb(METER_LEVEL))
+        let peak = std.f64.round(w * std.f64.min(1.0, level_at(m.rec.peak)))
+        if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { RED } else { METER_PEAK })) }
+        let top = 46.0
+        let h = DETAIL_H - 1.0 - top - 10.0 - hear_h(m)
+        block(mut v, 12.0, top, w, h, rgb(FIELD))
+        paint_levels(mut v, m.rec.wave, (12.0, 12.0 + w), (12.0, 12.0 + w), top + h / 2.0, h / 2.0 - 2.0)
+        draw_hear(mut v, m, top + h + 6.0, w)
         write(mut v, "Input peak ${gain_text(m.rec.peak)}", w - 150.0, 9.0, 162.0, 14.0, if m.rec.peak >= 1.0 { RED } else { TEXT }, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
     }
 }

@@ -24,8 +24,8 @@ or down, or click the number below it to type a level. **Main** controls the
 combined mix. If a meter hits red, lower the level. Click the overload mark
 to clear it and play the passage again. Click **Arrangement** to go back.
 
-You can change levels while listening. The editor doesn’t record those moves
-or let you draw automation yet.
+You can change levels while listening. To keep those moves, click **Write** at the top of
+the mixer, or draw them in a lane. See [Automation](automation.md).
 
 ## Control several tracks together
 
@@ -55,6 +55,21 @@ Click **Off** to enable a send at 0 dB. In the full mixer, click its level
 for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
 its sends. In a short window, open the sends with the button showing their count.
+
+## Let the kick duck the bass
+
+There are two ways to turn a part down whenever the kick hits, so that both stay clear.
+
+- **Follow the kick.** Open the **Effects** panel of the bass, add a **Compressor** and choose the kick’s track
+  under **Follows**. Lower **Threshold** until the bass dips with every kick, and set how fast it comes back with
+  **Release**. This works for a voice over music too: put the compressor on the music and follow the voice.
+  The kick still ducks the bass while it is muted. If the drums are one recording, lower **Key high cut** to about
+  120 Hz so that only the kick counts. **Listen to key** plays what the compressor follows. Turn it off afterwards.
+- **Duck to the beat.** Add this effect to turn a track down on every beat of the song, without a kick track. **Depth**
+  is how far down it goes. **Hold** and **Recover** shape the way back, and **Every** changes how often it ducks.
+
+A track that gets sound from the bass, such as a group the bass is in, is not in the list, because the sound would go
+round in a circle.
 
 ## Add and arrange effects
 
@@ -92,6 +107,10 @@ Use **FX** in the arrangement to reach it.
 | **Transient shaper** | Raise **Attack** to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Glitch** | Repeat, reverse, stop, chop or filter sound in time with the song. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
+| **Amp** | Play a guitar or bass through an amplifier and a speaker. |
+| **Multiband compressor** | Control the bass, middle and treble separately. |
+| **Duck to the beat** | Turn a track down on every beat. |
+| **Vocoder** | Make a synth speak with the voice from another track. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -124,6 +143,58 @@ it takes to recover.
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
 
+## Make a synth speak
+
+A **Vocoder** gives a synth or any other sound the shape of a voice, so that the synth seems to talk or sing.
+
+1. Put the voice on one track and a synth that holds long chords on another. Bright sounds with many notes work best.
+2. Open the **Effects** panel of the synth, add **Vocoder** and choose the voice’s track under **Voice**.
+   Until you do, the synth plays unchanged.
+3. Mute the voice’s track if you want to hear only the synth. A muted voice still shapes it, and so does one with its
+   fader down.
+4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
+   s, f and t. **Shift** makes the voice sound smaller or larger.
+
+No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
+plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
+turn it off. Turn it on while the voice sounds: it starts every playback empty.
+
+## Play through an amp
+
+Open **FX**, click **+ Add** and pick **Amp**. Click **Choose sound** above the controls.
+Try **Clear chords** for a clean guitar or **Growling bass** for a driven bass.
+Raise **Gain** for more distortion and trim **Output** to compare at the same volume.
+**Character** changes the amplifier. **Cabinet** changes the speaker sound. Pick **Off**
+to use another speaker effect later in the chain. If you hear hiss between notes,
+turn on **Gate** and raise **Gate level** until the hiss stops. Check that quiet notes
+still ring out.
+
+## Control the bass without turning down the whole mix
+
+Choose **+ Add** and **Multiband compressor**. Start with **Mix gentle** under
+**Choose sound**. Each column controls one band, from low on the left to high on the
+right. With **Mix** at 100%, turn on **Solo** in band 1 and adjust **Low border** to
+hear which notes it covers. Turn **Solo** off, then lower the band's **Threshold**
+until the loud bass notes sit in the mix. A **Ratio** of 1 leaves the level alone.
+
+**Bands** switches between two, three and four bands. The hidden bands keep their
+settings. **Upwards** brings up quieter sounds in a band and **Max lift** limits that
+boost. **Undo** restores all the settings from before a sound change.
+
+## Freeze a track
+
+A long chain of effects makes the computer work hard. Open the track menu and choose
+**Freeze** to play finished audio instead. Volume, pan, **M**, **S** and sends still work.
+The clips, the instrument and the effects are locked until you choose **Unfreeze**, which
+brings all of them back. A group menu has **Freeze its tracks**.
+
+After a tempo change a frozen track plays its clips and effects again and stays locked.
+Choose **Freeze again**, or go back to the old tempo.
+
+**Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
+audio for good. To do this with some clips only, select them, open the clip menu and choose
+**Bounce in place**. **Undo** takes back each of these.
+
 ## Measure the mix
 
 Back in the arrangement, click **LUFS** beside Main. Play the song.
@@ -140,3 +211,12 @@ The **Playing** column measures what you’ve played since the last reset.
 Click **Measure the song** to fill the **Exported file** column without saving
 a file. Check its true peak. The panel warns above −1 dBTP.
 Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](finish.md).
+
+## Check the mix
+
+Choose **Check the mix** in the project menu. Bloodline listens to the whole song and to each
+track, then lists what could be a problem, such as clipping, clicks at a clip edge, hum, or bass
+that gets lost in mono. Each line says what you can try.
+
+Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
+change the song, click **Check again**. These are hints. Your ears decide.

@@ -4,8 +4,8 @@
 
 Time runs from left to right. Each row is a **track**. A **clip** plays part or all
 of a recording or a list of notes. Several clips can use the same recording.
-The clip launcher is not available in the editor yet. To hear clips together,
-place them on separate tracks at the same bar.
+To hear clips together, place them on separate tracks at the same bar, or try them
+in the [clip launcher](launcher.md).
 
 ## Find your place
 
@@ -52,6 +52,32 @@ Right-click a clip or inside your selection. The menu changes with the selection
   whole arrangement. **Loop selection** [repeats a passage](time.md) during playback.
 - **Edit notes** opens a [note clip](notes.md). **Export MIDI** saves the notes
   from the selected note clips.
+
+## Blend two clips
+
+Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.
+
+- Drag the small fade square of either clip across the edge into the other clip. The further you drag, the longer the
+  crossfade. To change it, drag the square at either end of the crossing lines. Drag it back to the edge to remove it.
+- Or select both clips, right-click and choose **Crossfade** for a short one of a tenth of a second. **Remove crossfade**
+  takes it away.
+
+The clips stay where they are. Each plays on a little beyond the edge, so at least one of the recordings needs sound there
+that you trimmed away. If there is none, Bloodline tells you. Moving a clip away, trimming the edge between them or
+setting a normal fade there ends the crossfade. Shortening a clip can shorten it.
+
+## Name the parts of your song
+
+Place the start marker where a part begins and press **Shift+M**, or right-click the numbered
+ruler there and choose **Name this part**. Type a name, such as Verse, and press **Enter**.
+The part lasts until the next name. The song map at the top shows where each one begins.
+
+- Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
+- Double-click the ruler beside a name to loop that part.
+- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+
+Clips and time selections snap to the beginning of a part. The names stay on their bars when
+you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
 
 ## Make copies
 
@@ -107,6 +133,19 @@ the existing clip. The other commands under **Edit audio…** make a new recordi
 of just the part the clip plays. Other clips using the original recording stay
 as they were. Use **Undo** to go back.
 
+## More for one audio clip
+
+Right-click the clip for these. Each leaves the original recording in the project.
+
+| Command | What it does |
+| --- | --- |
+| **Effect…** | Puts one effect, such as a reverb or an amp, on just this clip. Choose **Effect** and set it, listen, then **Apply**. What rings on is kept for up to 10 seconds, as far as there is room before the next clip. |
+| **Web effect…** | Works the same way with five extra effects from the DaisySP collection. |
+| **Tempo and pitch…** | Makes a new recording that is longer, shorter, higher or lower. See [Time and tempo](time.md). |
+| **Find key and chords** | Lists the most likely keys and the chords with their times. |
+| **Split into parts…** | Makes two tracks out of one recording: hits and tones, a repeating backing and what changes over it, or the centre and sides of a stereo mix. The parts are not clean stems. |
+| **Turn into notes…** | Writes a [note clip](notes.md) from a melody or a beat. |
+
 ## Work with tracks
 
 Right-click empty space for **Add audio track** or **Add instrument track**.
@@ -124,5 +163,7 @@ Right-click a track name or open its small menu.
 - **Group** puts the track in a new group. **Ungroup** keeps the members.
   With a return track present, **Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).
+- **Show automation** opens [lanes](automation.md) for volume and other controls. **Freeze**
+  replaces a heavy chain of effects with [finished audio](mixing.md).
 - **Send as a file…** prepares [tracks to share](sharing.md). **Export MIDI**
   saves the track's notes when it has note clips.

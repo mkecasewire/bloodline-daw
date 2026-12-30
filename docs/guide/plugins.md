@@ -1,10 +1,9 @@
-# Use VST3 effects
+# Use VST3 plugins
 
 [First song and guide index](README.md) · [Mixing](mixing.md) · [Instruments](instruments.md)
 
-Bloodline’s [built-in effects](mixing.md) run in the browser. To use a VST3 effect
-installed on your Windows computer, run **Bloodline Companion** on that computer.
-The editor has no command to load a web effect from a file.
+Bloodline’s [effects](mixing.md) and [instruments](instruments.md) run in the browser. To use VST3
+plugins installed on your Windows computer, run **Bloodline Companion** on that computer.
 
 ## Connect the companion
 
@@ -20,7 +19,7 @@ The editor has no command to load a web effect from a file.
 
 ## Put an effect on a track
 
-1. Click **FX** on an ordinary track, then **+ Add** and **VST3 plugin…**.
+1. Click **FX** on a track, group, return or **Main**, then **+ Add** and **VST3 plugin…**.
    **Connect** opens the Plugins preferences if you still need to pair.
 2. Type part of the name or maker to narrow the list. Use **More** and **Back**
    to change pages. Click an effect to add it or **Cancel** to leave the list.
@@ -28,8 +27,16 @@ The editor has no command to load a web effect from a file.
    effect in the chain and click **Open its window**. The project remembers
    the settings. Use **On** to bypass it or **Remove** to take it out of the chain.
 
-Only VST3 effects appear here. For instruments use the [Instrument panel](instruments.md).
-Groups, returns and Main can use built-in effects only.
+## Play notes with a VST3 instrument
+
+1. Open the **Instrument** panel of a track with the small keys beside **FX**, or choose
+   **Instrument** in its menu.
+2. Click the kind of instrument and choose **VST3 instrument…**. Pick one from the list.
+3. Choose a sound in the plugin’s own window. Then play the song to hear the note clips.
+
+You can't play a VST3 instrument by hand yet, and it can't play notes in the
+[clip launcher](launcher.md). An older companion only knows effects. If yours finds no
+instruments, get the newest one.
 
 ## Check the sound before exporting
 
@@ -42,3 +49,9 @@ Without the companion, Bloodline can play a matching result stored in this brows
 Changing the sound going into the plugin can make that result unusable. The browser
 can also clear it. A saved project file doesn’t include this stored sound.
 To share exactly what you hear, [export a WAV](export.md) while the effect is working.
+
+## What does not work yet
+
+- Settings of plugins have no [automation](automation.md) lanes.
+- VST2 plugins and plugins on a Mac are not supported.
+- The settings of plugins in an [Ableton set](ableton.md) stay behind.

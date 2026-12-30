@@ -104,7 +104,7 @@ function checks(root) {
     return {
       compare: build || changed.find((file) => watched.has(file)),
       browser: build || changed.find((file) => file.startsWith('web/') || file.startsWith('tools/page_check/') ||
-        /^tools\/(browser|page_check(\.test)?|serve)\.mjs$/.test(file)),
+        /^tools\/(browser|page_check(\.test)?|serve|song_check)\.mjs$/.test(file)),
     }
   } catch (error) {
     const reason = `the list could not be worked out (${error.message})`

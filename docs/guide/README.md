@@ -1,13 +1,13 @@
 # Your first song
 
 Make an eight-bar song in ten steps. The melody comes in halfway through.
-You need no recordings or MIDI keyboard. The finished mix lasts 16 seconds.
+You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
 ## 1. Start with an empty project
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
 If a song is open, click its name at the top left and choose **Save a copy**.
-Wait for your download before choosing **New project**. Replacing a song cannot be undone.
+Wait for your download before choosing **New project**.
 
 ## 2. Open Ideas
 
@@ -18,7 +18,7 @@ That gives you four beats in each bar.
 ## 3. Choose four parts
 
 Use **Backbeat**, **4** bars and **Normal**. Leave **Drums**, **Chords**,
-**Bass** and **Melody** blue. Each part will have its own row, called a track.
+**Bass** and **Melody** blue, and keep **Notes** under **Add as**. Each part will have its own row, called a track.
 
 ![Ideas with four bars selected and all four parts switched on.](ideas.png)
 
@@ -51,7 +51,7 @@ If too much disappears, click the curved left arrow to undo and try again.
 ## 8. Play it back
 
 Press **Home**, then **Space**. Listen for the melody after eight seconds.
-Press **Space** again to pause. Your waveforms may look different from the pictures.
+Press **Space** again to pause. Your notes may look different from the pictures.
 
 ## 9. Keep an editable copy
 
@@ -61,30 +61,46 @@ so you can change the individual parts later.
 
 ## 10. Make a file to share
 
-Choose **Export WAV** from the project menu or the top right of the window.
-Open **Bloodline mix.wav** from your downloads. You can send this mix to
-anyone with a WAV player.
+Click **Export…** at the top right, or choose it from the project menu. Keep **Whole song**
+and **WAV**, then click **Export**. Open the WAV from your downloads. It has the name of
+your song. You can send this mix to anyone with a WAV player.
 
 ## Find your way around
 
 Open **Guide** from the project menu. Expand **Pages** or type in the search
 field and press **Enter** for the first match. Press **Esc** to get back to the song.
 
+Can't find a button? Press **Ctrl+K** and type what you want to do. It finds commands,
+tracks, clips and audio files.
+
 | I want to… | Read |
 | --- | --- |
-| Try another pattern | [Ideas](ideas.md) |
-| Import audio, MIDI or an Ableton Live set | [Files and formats](files.md) |
-| Tune up and record an instrument | [Recording](recording.md) |
-| Move, cut or change clips | [The arrangement](arrangement.md) |
-| Set the beat, snap to the grid or loop a section | [Time and tempo](time.md) |
+| Start with drums, bass or a voice track in place | [Start from a template](templates.md) |
+| Try a pattern or build a beat | [Ideas and drum steps](ideas.md) |
+| Import audio, MIDI or a REAPER project, or use the built-in sounds | [Files and formats](files.md) |
+| Open a song from Ableton Live | [From Ableton Live](ableton.md) |
+| Tune up and record what I play or sing | [Recording](recording.md) |
+| Move, cut, blend or change clips | [The arrangement](arrangement.md) |
+| Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
+| Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
-| Balance tracks, make groups and add effects | [Mixing](mixing.md) |
-| Use an effect from my Windows computer | [VST3 effects](plugins.md) |
-| Make a WAV or MIDI file | [Export](export.md) |
+| Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
+| Balance tracks, add effects, duck the bass or freeze a track | [Mixing](mixing.md) |
+| Fade a track, or make an effect change over time | [Automation](automation.md) |
+| Use plugins from my Windows computer | [VST3 plugins](plugins.md) |
+| Export a mix, every track or a MIDI file | [Export](export.md) |
 | Adjust the loudness of a finished mix | [Finish for release](finish.md) |
-| Keep a song safe or open a copy | [Saving and backups](storage.md) |
+| Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
+
+## What does not work yet
+
+- The browser keeps one current song. Save a copy before you start another.
+- The tempo and time signature stay the same for the whole song.
+- VST3 plugins need the companion app on a Windows computer. VST3 instruments play
+  note clips, but you can't play them by hand.
+- Pitch bends and the modulation wheel work while you play. They aren't recorded.

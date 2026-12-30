@@ -39,6 +39,20 @@ A blue bar marks files used by audio clips. **Remove unused** asks before cleari
 audio from the project. **Remove files** cannot be undone. Files needed for undo or redo
 stay. This does not delete the originals on your computer.
 
+## Use the built-in sounds
+
+Click **Sounds** beside **Project audio**. Click a group, such as **Kicks** or **Drum loops**,
+to open it, or type a name or a style, such as "house", above the list.
+
+- Click a sound and press **Play preview** to hear it. With **Auto** on, it plays when you click it.
+- Drag it to a track, below the tracks, to a cell of the clip launcher or onto a sampler or
+  drum pad. Double-click it to place it at the start marker.
+- Loops are made at the tempo of the song. Choose a key with **Key of the loops** below the
+  list. Loops in minor stay minor, and drums have no key.
+
+A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
+loop in again to get it at the new tempo.
+
 ## Import MIDI
 
 Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
@@ -53,10 +67,30 @@ Check the status line for anything left out, including changes of tempo or meter
 
 ## Import from Ableton Live
 
-**Save a copy** of your current project first. Importing a Live set replaces it.
-You cannot undo this.
+Choose **Import from Ableton…** for a Live set (`.als`). It brings in the arrangement, the
+Session View, note clips, automation and the closest effects and instruments.
+[From Ableton Live](ableton.md) explains the steps and what stays behind.
 
-1. Choose **Import from Ableton…** and select the `.als` file.
-2. Check the list of recordings. Use **Choose folder…** to point to the audio on your computer.
-3. Choose **Import** once the files are found. If you continue with missing files, the affected clips can be silent. **Cancel** keeps your current project.
-4. Check the report of anything left out, then click **Close**. Listen through the song. The importer brings over arrangement audio. Do not count on Live instruments or effects sounding the same.
+## Import a REAPER project
+
+**Save a copy of the current song first.** Import replaces it and clears the old undo history.
+
+1. Open the project menu and choose **Import REAPER project…**. Select one `.rpp`
+   file, optionally with its recordings, or a ZIP containing the project. You can also
+   drop the project and audio together or drop the folder that holds them.
+2. Check the list of recordings and import notes. Use **Add recordings** or
+   **Choose folder…** to supply missing files. Bloodline only looks among files you
+   provide. When two files match equally well, choose the right one separately.
+3. Click **Import** to replace your song or **Cancel** to keep it. Missing recordings
+   leave their clips out. If a file cannot be read, the preview returns so you can
+   replace it or choose to skip it.
+
+Folders become groups. A folder’s own clips go on a separate track in that group.
+Bloodline uses the chosen take, the initial tempo and the closest track colours.
+It trims overlapping clips and clips that run past the end of a recording.
+Playback rate, pitch changes, effects, MIDI and automation do not transfer.
+Render those parts to audio in REAPER first if you need their exact sound.
+
+Projects can be up to 32 MiB. Use a regular, unencrypted ZIP with stored or
+deflated files and up to 512 MiB of expanded contents. For a larger collection,
+choose the project and then its audio folder.
