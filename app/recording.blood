@@ -62,6 +62,8 @@ pub struct Recorder {
     pub from: f64 = 0.0
     /// Whether the take goes round the loop. Each round is a take to choose from.
     pub loops: bool = false
+    /// The beats of the loop that notes being placed went round, when that is not the loop of the song now.
+    pub round: Option<(f64, f64)> = .None
     pub since: u64 = 0
     pub hear: Hearing = Hearing {}
     /// The beat of the last level.
@@ -284,8 +286,8 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Undo | .Redo => "undo or redo"
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection | .Part { msg: .Loop { .. } } => "change the loop"
-        .MarkerHome | .Part { msg: .Step { .. } } => "move the playhead"
-        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .MarkerHome | .MarkerEnd | .MarkerToSelection | .StepMarker { select: false, .. } | .Part { msg: .Step { .. } } => "move the playhead"
+        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .StopLooking | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
@@ -412,7 +414,7 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
     let w = DETAIL_FIELDS_W - 24.0
-    v.col("commands", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 9.0, pad: ui.Insets { left: 12.0, top: 9.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+    v.col("commands", ui.Box { w: px(DETAIL_FIELDS_W), h: .Fill, gap: 5.0, pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 0.0 } }) { mut v =>
         block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
         if target(m) is .Some(t) {
             let id = t.id
@@ -430,6 +432,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
             }
         }
         button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w, 28.0, false, Msg.Record)
+        draw_keep(mut v, m, w)
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }
 }
