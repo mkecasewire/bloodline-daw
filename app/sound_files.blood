@@ -1,0 +1,335 @@
+/// Files of a person's own sounds: what goes into one, and the panel that shows what is in one before anything is added.
+/// `web/sound-file.js` reads and writes them. See "Own sounds" in docs/architecture.md.
+namespace app;
+
+// What request 176 asks of the host; 0 and 1 are to save a file and to choose one.
+priv const KEEP_CHOSEN: f64 = 2.0
+priv const HEAR_SOUND: f64 = 3.0
+priv const HUSH_SOUND: f64 = 4.0
+priv const FORGET_FILE: f64 = 5.0
+
+/// A file as the host sends it. Every sound is a `SoundBook` of its own as JSON, so that a damaged one stops no other.
+@derive(std.Json)
+priv struct SoundFile { name: str, sounds: Vec<str> }
+
+/// One sound of an open file.
+priv struct Offered {
+    sound: OwnSound
+    /// It is here already, or stands in the file twice.
+    have: bool
+    chosen: bool
+}
+
+/// The open file.
+pub struct SoundOffer {
+    pub name: str
+    priv rows: Vec<Offered> = []
+    priv samples: Vec<SoundAudio> = []
+    /// How many of its sounds could not be read.
+    priv bad: u64 = 0
+    priv page: u64 = 0
+    /// The sound that plays, and the plan that plays it.
+    priv heard: Option<u64> = .None
+    priv plan: Vec<f64> = []
+}
+
+/// What the panel of an open file asks for.
+@derive(Copy, Eq)
+pub enum OfferMsg {
+    Tick { row: u64 }
+    /// Plays a sound, or stops it.
+    Hear { row: u64 }
+    /// Chooses all that are new, or none.
+    All { on: bool }
+    Turn { page: u64 }
+    Add
+}
+
+// Opening
+
+/// Shows the sounds of a file, the new ones chosen. False after a notice if none can be read; what showed before stays then.
+pub fn Model.offer_sounds(mut m: Model, json: [u8]) -> bool {
+    m.stale = true
+    let file = try { std.json.decode_bytes<SoundFile>(json)? } catch { std.json.Bad { .. } => { m.notice = "This file of sounds cannot be read."; return false } }
+    if file.sounds.len() > MAX_SOUNDS { m.notice = "This file has more than $MAX_SOUNDS sounds."; return false }
+    let offer = SoundOffer { name: file.name.clone() }
+    let known: Map<u32, bool> = Map.new()
+    for text in file.sounds {
+        let .Some(b) = read_book(std.bytes.of_str(text)) else { offer.bad += 1; continue }
+        if b.sounds.len() != 1 { offer.bad += 1; continue }
+        for x in b.samples {
+            if known.get(x.id) ?? false { continue }
+            known.insert(x.id, true)
+            offer.samples.push(x.clone())
+        }
+        offer.rows.push(Offered { sound: b.sounds[0].clone(), have: false, chosen: true })
+    }
+    if offer.rows.is_empty() {
+        m.notice = if offer.bad == 0 { "There are no sounds in ${offer.name}." } else { "The sounds in ${offer.name} cannot be read. The file is damaged, or made by a different version of Bloodline." }
+        return false
+    }
+    let theirs = SoundBook { version: BOOK_VERSION, sounds: [x.sound.clone() for x in offer.rows], samples: offer.samples.clone() }
+    for i in 0..offer.rows.len() {
+        let s = theirs.sounds[i].clone()
+        let have = m.own.book.sounds.view_of().any({ x => same_sound(m.own.book, x, theirs, s) })
+        for k in 0..i { if !have && same_sound(theirs, theirs.sounds[k], theirs, s) { have = true } }
+        offer.rows[i].have = have
+        offer.rows[i].chosen = !have
+    }
+    m.finish_edit()
+    m.cancel_drag()
+    m.own.offer = .Some(offer)
+    m.menu = .MySounds { view: .Offer }
+    true
+}
+
+/// Forgets the open file. The host lets go of its audio.
+pub fn Model.close_offer(mut m: Model) {
+    if m.own.offer.is_none() { return }
+    m.own.offer = .None
+    m.ask(SOUND_FILE, FORGET_FILE)
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_offer(mut m: Model, msg: OfferMsg) {
+    let .Some(o) = std.mem.replace(mut m.own.offer, .None) else { return }
+    match msg {
+        .Tick { row } => if row < o.rows.len() { o.rows[row].chosen = !o.rows[row].chosen }
+        .All { on } => for x in mut o.rows { x.chosen = on && !x.have }
+        .Turn { page } => o.page = page
+        .Hear { row } => {
+            if row >= o.rows.len() || o.heard == .Some(row) {
+                o.heard = .None
+                m.ask(SOUND_FILE, HUSH_SOUND)
+            } else {
+                o.plan = listen_plan(o.rows[row].sound, o.samples)
+                o.heard = if o.plan.is_empty() { .None } else { .Some(row) }
+                m.ask(SOUND_FILE, if o.plan.is_empty() { HUSH_SOUND } else { HEAR_SOUND })
+            }
+        }
+        .Add => {
+            let new = [x.sound.clone() for x in o.rows if x.chosen]
+            if !new.is_empty() && m.add_sounds(new, SoundBook { version: BOOK_VERSION, sounds: [], samples: o.samples.clone() }) {
+                m.show_all_sounds()
+                m.ask(SOUND_FILE, KEEP_CHOSEN)
+                return
+            }
+        }
+    }
+    m.own.offer = .Some(o)
+}
+
+// Adds sounds of a file, whose recordings the host then stores. False after a notice if there is no room.
+priv fn Model.add_sounds(mut m: Model, move new: Vec<OwnSound>, from: SoundBook) -> bool {
+    if m.own.book.sounds.len() + new.len() > MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete some first."; return false }
+    if !m.sounds_fit(std.json.encode(new).len()) { return false }
+    m.own.fresh.clear()
+    let ids: Map<u32, u32> = Map.new()
+    for s in mut new {
+        for d in mut s.devices { for k in mut d.samples {
+            if k == 0 { continue }
+            let mine = ids.get(k) ?? 0
+            if mine != 0 { k = mine; continue }
+            let .Some(audio) = from.audio(k) else { continue }
+            audio.id = m.new_sound_id()
+            ids.insert(k, audio.id)
+            m.own.fresh.push((audio.id, k))
+            k = audio.id
+            m.own.book.samples.push(audio)
+        } }
+        // Two sounds of one kind never share a name.
+        let name = s.name.clone()
+        let n = 2u32
+        while m.namesake(s.name, s.chain, s.devices[0]).is_some() {
+            let end = " $n"
+            s.name = "${name[0..name.floor_char_boundary(std.num.min(name.len(), MAX_SOUND_NAME - end.len()))]}$end"
+            n += 1
+        }
+        s.id = m.new_sound_id()
+        m.own.book.sounds.push(s.clone())
+    }
+    m.store_sounds()
+    m.notice = if new.len() == 1 { "Added 1 sound." } else { "Added ${new.len()} sounds." }
+    true
+}
+
+// Listening
+
+// A plan that plays a few notes with the sound: with an instrument itself, through effects a synth. The ids of its
+// recordings are those of the file. Empty for a plugin, which only the companion can play.
+priv fn listen_plan(s: OwnSound, samples: [SoundAudio]) -> Vec<f64> {
+    if !can_hear(s) { return [] }
+    let t = Model.new(1440.0, 900.0)
+    let track = t.song.add_track("Listen") ?? 0
+    let device = s.devices[0].clone()
+    let instrument = catalog.is_instrument(device.kind)
+    let phrase: Vec<notes.Note> = []
+    for i in 0..4u64 {
+        let place = i * device.zones().len() / multisample.ZONE_WORDS / 4 * multisample.ZONE_WORDS
+        let (pitch, velocity) = if device.kind == catalog.SAMPLED {
+            // Four zones from all over it.
+            let z = device.zones()[place..place + multisample.ZONE_WORDS]
+            (((z[1] + z[2]) / 2.0).to_i32(), std.f64.max(1.0, std.f64.round((z[3] + z[4]) / 2.0)) / 127.0)
+        } else if device.kind == catalog.DRUMS { (catalog.DRUM_FIRST.to_i32() + i.to_i32(), 0.8f64) }
+        else { ([48i32, 60, 64, 67][i], 0.8f64) }
+        phrase.push(notes.Note { start: i.to_f64(), length: if i == 3 { 3.0 } else { 1.0 }, pitch, velocity })
+    }
+    let pairs: Vec<(u32, u32)> = []
+    for id in needed_for(device, phrase) {
+        if samples.find_index({ x => x.id == id }) is .Some(k) && !pairs.view_of().any({ p => p.0 == id })
+            && t.song.stand_in(id, samples[k].name, samples[k].rate, samples[k].channels, samples[k].frames) { pairs.push((id, id)) }
+    }
+    if !instrument { let _ = t.song.set_instrument(track, catalog.SYNTH) }
+    if place_devices(mut t, s, SoundGoal { id: 0, track, device: 0 }, pairs).is_none() { return [] }
+    if t.song.add_note_clip(track, "Listen", 0.0, 6.0, phrase).is_none() { return [] }
+    let none: Vec<f64> = []
+    let out = Vec.filled(t.song.plan(-1.0, mut none[0..0]), 0.0f64)
+    let len = out.len()
+    let _ = t.song.plan(-1.0, mut out[0..len])
+    out
+}
+
+priv fn can_hear(s: OwnSound) -> bool { !s.devices.view_of().any({ d => d.plugin.is_some() }) }
+
+// The recordings that these notes play. A sampled instrument can hold hundreds of megabytes that they do not.
+priv fn needed_for(d: session.Device, phrase: [notes.Note]) -> Vec<u32> {
+    if d.kind != catalog.SAMPLED { return recordings_of([d.clone()]) }
+    let out: Vec<u32> = []
+    let words = d.zones()
+    for i in 0..words.len() / multisample.ZONE_WORDS {
+        let z = words[i * multisample.ZONE_WORDS..(i + 1) * multisample.ZONE_WORDS]
+        let plays = phrase.any({ n =>
+            let v = std.f64.round(n.velocity * 127.0)
+            n.pitch.to_f64() >= z[1] && n.pitch.to_f64() <= z[2] && v >= z[3] && v <= z[4]
+        })
+        let id = d.samples[z[0].to_u64()]
+        if plays && id != 0 && !out.contains(id) { out.push(id) }
+    }
+    out
+}
+
+// Drawing
+
+/// A box to choose a row with.
+priv fn tick_box(mut v: ui.View<Msg>, name: str, on: bool, move msg: Msg) {
+    v.stack("tick", ui.Box { w: px(26.0), h: px(ITEM_H) }) { mut v =>
+        let top = (ITEM_H - 12.0) / 2.0
+        block(mut v, 7.0, top, 12.0, 12.0, rgb(BUTTON_EDGE))
+        block(mut v, 8.0, top + 1.0, 10.0, 10.0, rgb(if on { ON } else { FIELD }))
+        if on { block(mut v, 10.0, top + 3.0, 6.0, 6.0, rgb(CHALK)) }
+        let style = invisible(mut v)
+        v.button_box("press", "Choose $name", .Fill, .Fill, style, move msg)
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "")
+    }
+}
+
+priv fn draw_sound_offer(mut v: ui.View<Msg>, m: Model) {
+    let .Some(o) = m.own.offer else { return }
+    let w = BOOK_W - 24.0
+    let pages = std.num.max(1, rows_of(o.rows.len(), LIST_ROWS))
+    let page = std.num.min(o.page, pages - 1)
+    let chosen = [x.chosen for x in o.rows if x.chosen].len()
+    let new = [x.have for x in o.rows if !x.have].len()
+    panel(mut v, m, (m.w - BOOK_W) / 2.0, std.f64.max(40.0, (m.h - BOOK_H) / 2.0), BOOK_W, BOOK_H) { mut v =>
+        v.col("sounds", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            sound_heading(mut v, "Sounds in ${o.name}", w)
+            v.col("rows", ui.Box { h: px(ITEM_H * LIST_ROWS.to_f64()) }) { mut v =>
+                for i in page * LIST_ROWS..std.num.min(o.rows.len(), (page + 1) * LIST_ROWS) { v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+                    let s: view OwnSound = o.rows[i].sound
+                    tick_box(mut v, s.name, o.rows[i].chosen, offer_msg(.Tick { row: i }))
+                    let text = "${s.name}, ${sound_type(s)}${if o.rows[i].have { " (you have it)" } else { "" }}"
+                    item(mut v, "sound", text, w - 26.0 - 60.0, false, offer_msg(.Tick { row: i }))
+                    let heard = o.heard == .Some(i)
+                    button(mut v, "hear", if heard { "Stop" } else { "Listen" }, if heard { .On } else if can_hear(s) { .Plain } else { .Off }, 60.0, ITEM_H, false, offer_msg(.Hear { row: i }))
+                } }
+            }
+            let note = if o.bad == 1 { "1 more sound is damaged and was left out." } else if o.bad > 1 { "${o.bad} more sounds are damaged and were left out." }
+                else { "Effects are heard with a synth. Plugins cannot be heard here." }
+            line(mut v, "note", note, 11.0, 0, if o.bad > 0 { TEXT } else { DIM_TEXT })
+            v.row("act", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                button(mut v, "all", if chosen > 0 { "Choose none" } else { "Choose all new" }, if chosen > 0 || new > 0 { .Plain } else { .Off }, 104.0, 24.0, false, offer_msg(.All { on: chosen == 0 }))
+                v.space()
+                if pages > 1 {
+                    button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 44.0, 24.0, false, offer_msg(.Turn { page: std.u64.saturating_sub(page, 1) }))
+                    button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 44.0, 24.0, false, offer_msg(.Turn { page: std.num.min(page + 1, pages - 1) }))
+                }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                v.space()
+                button(mut v, "close", "Cancel", .Plain, 70.0, 24.0, false, Msg.Escape)
+                button(mut v, "add", if chosen == 1 { "Add 1 sound" } else { "Add $chosen sounds" }, if chosen > 0 { .On } else { .Off }, 120.0, 24.0, false, offer_msg(.Add))
+            }
+        }
+    }
+}
+
+priv fn offer_msg(msg: OfferMsg) -> Msg { Msg.MySound { msg: .Offer { msg } } }
+
+// Exports
+
+/// Shows the sounds of a file: JSON of `{ name, sounds }`, where each sound is a list like that of `app_sounds` with one
+/// sound, as text. False after a notice if there is none to show.
+@export("app_sounds_open")
+pub fn app_sounds_open(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.drag.is_none() && s.model.offer_sounds(json)
+}
+
+/// Writes the sounds to put into a file as JSON if `out` is long enough: the chosen ones, or all. Returns the bytes it needs.
+@export("app_sounds_chosen")
+pub fn app_sounds_chosen(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(std.json.encode(s.model.chosen_book()), mut out[0..len])
+}
+
+/// Writes the plan that plays the sound to listen to if `out` is long enough. Returns the numbers it needs.
+@export("app_sounds_hear")
+pub fn app_sounds_hear(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(o) = s.model.own.offer else { return 0 }
+    if out.len() >= o.plan.len() { for i in 0..o.plan.len() { out[i] = o.plan[i] } }
+    o.plan.len().to_u32()
+}
+
+/// The sound to listen to has ended.
+@export("app_sounds_heard")
+pub fn app_sounds_heard(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(o) = std.mem.replace(mut s.model.own.offer, .None) else { return }
+    o.heard = .None
+    s.model.own.offer = .Some(o)
+    s.model.stale = true
+}
+
+/// The recording `id` of the own sounds is the same as `known`, which takes its place. False if `id` is not in use.
+@export("app_sounds_same")
+pub fn app_sounds_same(handle: u64, id: u32, known: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.own.book.join(id, known)
+}
+
+// The marked sounds, or all if none is, with their recordings.
+fn Model.chosen_book(m: Model) -> SoundBook {
+    let marked = m.marked()
+    let sounds = [s.clone() for s in m.own.book.sounds if marked.is_empty() || marked.contains(s.id)]
+    let used: Map<u32, bool> = Map.new()
+    for s in sounds { for id in recordings_of(s.devices) { used.insert(id, true) } }
+    SoundBook { version: BOOK_VERSION, sounds, samples: [x.clone() for x in m.own.book.samples if used.get(x.id) ?? false] }
+}
+
+// The ids of the sounds that are marked for a file and still here.
+fn Model.marked(m: Model) -> Vec<u32> { [s.id for s in m.own.book.sounds if m.own.marks.contains(s.id)] }
+
+fn SoundBook.join(mut b: SoundBook, id: u32, known: u32) -> bool {
+    let .Some(k) = b.samples.find_index({ x => x.id == id }) else { return false }
+    if known == 0 || known >= MAX_SOUND_ID || id == known { return false }
+    if b.audio(known).is_some() { b.samples.retain { x => x.id != id } } else { b.samples[k].id = known }
+    for s in mut b.sounds { for d in mut s.devices { for x in mut d.samples { if x == id { x = known } } } }
+    true
+}

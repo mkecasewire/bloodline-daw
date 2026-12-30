@@ -40,7 +40,7 @@ test "a changed synth is saved and used in another song, as one undo step" {
     let kept = std.json.encode(r.m.own.book)
     // Another song after a reload.
     let other = synth_rig()
-    assert other.m.load_sounds(std.bytes.of_str(kept), false)
+    assert other.m.load_sounds(std.bytes.of_str(kept))
     other.redraw()
     let before = other.m.song.save()
     press_on(mut other, "Bass", 0)
@@ -81,7 +81,7 @@ test "a sampler keeps its recording" {
     assert audio.name == "Bell" && audio.frames == 8000 && r.m.own.fresh == [(audio.id, song)]
     let s = r.m.own.book.sounds[0].clone()
     let other = synth_rig()
-    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)), false)
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
     let before = other.m.song.save()
     let _ = effect_now(mut other.m)
     let cmds: ui.Cmds<Msg> = ui.Cmds.new()
@@ -125,19 +125,13 @@ test "a chain takes the place of another in one undo step, and an effect shows i
     assert r.m.song.save() == before
 }
 
-test "sounds of a file are added once, and a damaged file changes nothing" {
+test "a damaged list changes nothing" {
     let r = synth_rig()
     save_as(mut r, "One", false)
     let file = std.json.encode(r.m.own.book)
-    assert r.m.load_sounds(std.bytes.of_str(file), true)
-    assert r.m.own.book.sounds.len() == 1 && r.m.notice == "You already have the sounds of this file."
-    assert r.m.load_sounds(std.bytes.of_str(file.replace("[1.0,", "[2.0,").replace("[0.0,", "[2.0,")), true)
-    assert r.m.own.book.sounds.len() == 2 && r.m.own.book.sounds[1].name == "One 2"
-    let kept = std.json.encode(r.m.own.book)
     for bad in ["", "{}", file.replace("\"version\":1", "\"version\":2"), file.replace("\"kind\":101", "\"kind\":999"),
             file.replace("\"kind\":101", "\"kind\":102"), file.replace("\"samples\":[]", "\"samples\":[7]"), file[0..file.len() / 2].clone()] {
-        assert !r.m.load_sounds(std.bytes.of_str(bad), true) && !r.m.notice.is_empty()
-        assert std.json.encode(r.m.own.book) == kept
+        assert !r.m.load_sounds(std.bytes.of_str(bad)) && std.json.encode(r.m.own.book) == file
     }
 }
 
@@ -178,7 +172,7 @@ test "a sampled instrument is saved from its panel and used in another song with
     assert s.name == "Keys" && s.devices[0].samples.len() == 2 && r.m.own.fresh.len() == 2
     assert s.devices[0].params == synth(r).params && r.m.sound_place(synth(r)) == .Some(0)
     let other = synth_rig()
-    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)), false)
+    assert other.m.load_sounds(std.bytes.of_str(std.json.encode(r.m.own.book)))
     let track = other.m.song.project().tracks[0].id
     let (a, b) = (add_tone(mut other.m, 4000), add_tone(mut other.m, 4100))
     let ids = s.devices[0].samples.clone()
@@ -220,6 +214,6 @@ test "a list with damaged zones is refused" {
             2 => b.sounds[0].devices[0].params.truncate(count)
             _ => b.sounds[0].devices[0].params[1] = 1.0e9
         }
-        assert !r.m.load_sounds(std.bytes.of_str(std.json.encode(b)), false) && r.m.own.book.sounds.len() == 1
+        assert !r.m.load_sounds(std.bytes.of_str(std.json.encode(b))) && r.m.own.book.sounds.len() == 1
     }
 }

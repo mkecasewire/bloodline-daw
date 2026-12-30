@@ -29,8 +29,14 @@ To keep all effects of a track together, open **FX**, click **Chains** and choos
 **Save chain…**. Choosing a chain replaces the effects on the track. **Undo** brings them back.
 
 **My sounds…**, in the same lists, is where you rename, replace and delete them. They live
-in this browser, so clearing site data erases them. Click **Save to a file…** to keep a copy,
-and **Add from a file…** to bring it back or use it on another computer.
+in this browser, so clearing site data erases them. To keep a copy, tick the sounds you want and
+click **Save 2 to a file…**, or however many you ticked. With nothing ticked, all of them go
+into one file. Their recordings are always included.
+
+Click **Add from a file…** or drop the file on the page to bring sounds back, or to use them on
+another computer. A list shows what is inside. Click **Listen** to hear one, untick what you do
+not want and click **Add**. Sounds you already have are marked and start unticked. If a different
+sound of yours has the same name, the new one gets a number.
 
 ## Play a clip as an instrument
 

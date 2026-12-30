@@ -20,7 +20,7 @@ import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, unpackSet } from './live-set.js'
-import { createMySounds, SOUNDS_FILE } from './my-sounds.js'
+import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
 import { startOffline } from './offline.js'
@@ -34,6 +34,7 @@ import { openRenders } from './render-store.js'
 import { createAppearance } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
+import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds } from './store.js'
 import { createSteps } from './steps.js'
 import { createStretches } from './stretches.js'
@@ -292,7 +293,7 @@ let friend = null
 const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
-const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? clipJobs.audioStore.sample(id) }
+const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? mySounds.sample(id) ?? clipJobs.audioStore.sample(id) }
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
@@ -380,11 +381,15 @@ const mySounds = createMySounds({
   app: {
     json: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds(ui.handle, ptr, length)),
     fresh: () => pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_sounds_audio(ui.handle, ptr, length)),
-    load(json, add) {
-      const taken = lend(ui.exports, [json], (ptr, length) => ui.exports.app_sounds_load(ui.handle, ptr, length, add))
+    load: (json) => giveSounds('app_sounds_load', json),
+    open: (json) => giveSounds('app_sounds_open', json),
+    chosen: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sounds_chosen(ui.handle, ptr, length)),
+    plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_sounds_hear(ui.handle, ptr, length)),
+    heard() {
+      ui.exports.app_sounds_heard(ui.handle)
       ui.wake()
-      return !!taken
     },
+    same: (id, known) => ui.exports.app_sounds_same(ui.handle, id, known),
   },
   recording: (id) => store.sample(id),
   song: (id) => songRecordings((json, pairs) => lend(ui.exports, [Uint32Array.from(pairs.flat())], (...args) => ui.exports.app_sound_place(ui.handle, id, ...args))),
@@ -392,12 +397,16 @@ const mySounds = createMySounds({
   status,
   report: show,
   download,
+  make: renderPart,
+  rate: () => audio.sampleRate(),
+  preview: () => audio.preview,
+  select: selectPreview,
 })
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
-  make: async (job, transfer) => ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
+  make: renderPart,
   ready: async () => {
     syncPlugins()
     await pluginTracks.settled()
@@ -524,6 +533,7 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (appFailed) return
+  if (mySounds.onPreview(id, playing)) return
   if (builtin.onPreview(id, seconds, playing)) return
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   previewPlaying = playing
@@ -533,7 +543,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, ideas.playing() || builtin.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 function update() {
@@ -678,7 +688,7 @@ function perform(effect, argument) {
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
-    case EFFECT.soundFile: return argument ? mySounds.choose() : mySounds.save()
+    case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
     case EFFECT.hearNotes: return hearNotes.start(argument)
@@ -1619,6 +1629,16 @@ async function findTempo({ rate, channels }) {
 }
 
 /** Starts a worker for one question and returns its answer. */
+async function renderPart(job, transfer) {
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+}
+
+function giveSounds(name, json) {
+  const taken = lend(ui.exports, [json], (ptr, length) => ui.exports[name](ui.handle, ptr, length))
+  ui.wake()
+  return !!taken
+}
+
 async function ask(url, question, transfer = []) {
   const worker = new Worker(url, { type: 'module' })
   const detach = problems.worker(worker)

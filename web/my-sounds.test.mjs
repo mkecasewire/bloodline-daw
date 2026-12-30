@@ -57,7 +57,7 @@ function fakeDisk() {
 
 /** A page: the app holds any list of version 1, and the song hands out ids from 50. */
 function page(recordings = new Map()) {
-  const at = { messages: [], files: [], placed: [], song: new Map() }
+  const at = { messages: [], files: [], placed: [], song: new Map(), same: [], made: [], played: [], plan: new Float64Array(0) }
   let list = { version: 1, sounds: [], samples: [] }
   let fresh = []
   let jobs = Promise.resolve()
@@ -69,16 +69,35 @@ function page(recordings = new Map()) {
   const app = {
     json: () => bytes(list),
     fresh: () => Uint32Array.from(fresh.flat()),
-    load(json, add) {
+    load(json) {
       const read = parse(json)
       if (read.version !== 1) return false
-      // A file's sounds come after those here, with ids from 20.
-      if (add) {
-        fresh = read.samples.map(({ id }) => [id + 20, id])
-        list = { version: 1, sounds: [...list.sounds, ...read.sounds], samples: [...list.samples, ...read.samples.map((one) => ({ ...one, id: one.id + 20 }))] }
-      } else [list, fresh] = [read, []]
+      ;[list, fresh] = [read, []]
       return true
     },
+    chosen: () => bytes(list),
+    // The panel of the app shows what it can read.
+    open(json) {
+      at.offer = parse(json).sounds.map((text) => JSON.parse(text)).filter(({ sounds }) => sounds[0]?.name)
+      return at.offer.length > 0
+    },
+    plan: () => at.plan,
+    heard: () => at.messages.push('ended'),
+    same(id, known) {
+      at.same.push([id, known])
+      const name = (one) => (one === id ? known : one)
+      for (const sound of list.sounds) for (const device of sound.devices) device.samples = device.samples.map(name)
+      const listed = list.samples.map((one) => ({ ...one, id: name(one.id) }))
+      list.samples = listed.filter((one, i) => listed.findIndex((other) => other.id === one.id) === i)
+    },
+  }
+  /** Adds sounds of the open file after those here, with ids from `first`. */
+  at.add = (first, wanted = at.offer) => {
+    const samples = new Map(wanted.flatMap((one) => one.samples).map((one) => [one.id, one]))
+    fresh = [...samples.keys()].map((id) => [id + first, id])
+    const sounds = wanted.map(({ sounds: [one] }, i) => ({ ...one, id: first + 5000 + i, devices: one.devices.map((device) => ({ ...device, samples: device.samples.map((id) => id && id + first) })) }))
+    list = { version: 1, sounds: [...list.sounds, ...sounds], samples: [...list.samples, ...[...samples.values()].map((one) => ({ ...one, id: one.id + first }))] }
+    return at.sounds.keepChosen()
   }
   at.sounds = createMySounds({
     app,
@@ -96,6 +115,10 @@ function page(recordings = new Map()) {
     status() {},
     report: (text) => at.messages.push(text),
     download: (blob, name) => at.files.push(Object.assign(blob, { name })),
+    make: async (job) => at.made.push(job) && { channels: [new Float32Array(9), new Float32Array(9)] },
+    rate: () => 24000,
+    preview: () => ({ select: (id) => at.played.push(id), play: () => at.played.push('play'), stop: () => at.played.push('stop') }),
+    select: () => at.played.push('back'),
   })
   return at
 }
@@ -168,7 +191,7 @@ test('a file brings the sounds to another browser, and a damaged one brings noth
   const from = await withBell()
   await from.sounds.save()
   const [file] = from.files
-  assert.equal(file.name, 'My sounds.bloodsounds')
+  assert.equal(file.name, 'Bell.bloodsounds')
   const disk = fakeDisk()
   const to = page()
   await to.sounds.start()
@@ -179,9 +202,84 @@ test('a file brings the sounds to another browser, and a damaged one brings noth
     await settled()
     assert.match(to.messages.pop(), /bad.bloodsounds was not opened/)
   }
-  assert.equal(disk.list.size, 0)
   to.sounds.open(file)
   await settled()
-  assert.deepEqual(to.messages, [])
+  // Nothing is stored before it is chosen.
+  assert.deepEqual([to.messages, to.offer, disk.list.size], [[], [bell], 0])
+  await to.add(20)
   assert.equal((await openSoundStore().audio(21)).channels[0][3], 0.5)
+  assert.deepEqual(parse(disk.list.get('list')).sounds[0].devices[0].samples, [21, 0])
+})
+
+test('the same recording is stored once', async () => {
+  const disk = fakeDisk()
+  const at = await withBell()
+  await at.sounds.save()
+  at.sounds.open(at.files[0])
+  await settled()
+  await at.add(20)
+  assert.deepEqual([at.same, [...disk.audio.keys()], at.messages], [[[21, 1]], [1], []])
+  assert.deepEqual([at.list(), at.list().samples.length], [parse(disk.list.get('list')), 1])
+  // Another change that was made before the first of these was compared.
+  at.sounds.open(at.files[0])
+  await settled()
+  const adding = at.add(40)
+  at.change({ ...at.list(), sounds: at.list().sounds.slice(2) })
+  await Promise.all([adding, at.sounds.keep()])
+  assert.deepEqual([[...disk.audio.keys()], at.list().sounds.map((one) => one.devices[0].samples)], [[1], [[1, 0]]])
+  assert.deepEqual(at.list(), parse(disk.list.get('list')))
+  // Other audio with the same name and length is another recording.
+  const other = page(new Map([[7, tone(0.25)]]))
+  await other.sounds.start()
+  const list = other.list()
+  other.change({ ...list, sounds: [...list.sounds, { id: 99, name: 'B', devices: [{ samples: [98] }] }], samples: [...list.samples, { ...bell.samples[0], id: 98 }] }, [[98, 7]])
+  await other.sounds.keep()
+  assert.deepEqual([...disk.audio.keys()], [1, 98])
+})
+
+test('500 sounds of a file are stored, or none of them if storage is full', async () => {
+  fakeDisk()
+  const sounds = Array.from({ length: 500 }, (_, i) => ({ id: i + 10, name: `Bell ${i}`, devices: [{ samples: [i % 50 + 1000] }] }))
+  const samples = Array.from({ length: 50 }, (_, i) => ({ ...bell.samples[0], id: i + 1000 }))
+  const recordings = page(new Map(samples.map(({ id }) => [id, tone(id / 2000)])))
+  await recordings.sounds.start()
+  recordings.change({ version: 1, sounds, samples }, samples.map(({ id }) => [id, id]))
+  await recordings.sounds.keep()
+  await recordings.sounds.save()
+  const [file] = recordings.files
+  assert.equal(file.name, 'My sounds.bloodsounds')
+  const disk = fakeDisk()
+  const to = page()
+  await to.sounds.start()
+  to.sounds.open(file)
+  await settled()
+  assert.equal(to.offer.length, 500)
+  disk.full = true
+  await to.add(2000)
+  assert.match(to.messages.pop(), /no storage space left.*taken back/)
+  assert.deepEqual([to.list().sounds, disk.list.size, disk.audio.size], [[], 0, 0])
+  disk.full = false
+  to.sounds.open(file)
+  await settled()
+  await to.add(4000)
+  assert.deepEqual([to.messages, parse(disk.list.get('list')).sounds.length, disk.audio.size], [[], 500, 50])
+})
+
+test('a sound of an open file is played at the rate of the output, and one that is ready too late is not', async () => {
+  fakeDisk()
+  const at = await withBell()
+  await at.sounds.save()
+  at.sounds.open(at.files[0])
+  await settled()
+  // A plan with one device sample: recording 1.
+  at.plan = new Float64Array(200)
+  at.plan[11] = 1
+  at.plan[20] = 1
+  const late = at.sounds.hear()
+  await Promise.all([late, at.sounds.hear()])
+  assert.deepEqual(at.made.map(({ rate, samples }) => [rate, samples[0][0], samples[0][1][0].length]), [[24000, 1, 200], [24000, 1, 200]])
+  assert.deepEqual(at.played, [-(2 ** 31) - 1, 'play'])
+  const id = at.sounds.playing()
+  assert.equal(at.sounds.sample(id).channels.length, 2)
+  assert.deepEqual([at.sounds.onPreview(5, false), at.sounds.onPreview(id, false), at.messages, at.sounds.playing()], [false, true, ['ended'], 0])
 })
