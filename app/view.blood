@@ -26,6 +26,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
+        draw_loudness(mut v, m)
         draw_menu(mut v, m)
     }
 }

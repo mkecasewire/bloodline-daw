@@ -165,6 +165,10 @@ pub enum Msg {
     OpenLiveSet
     FindAudio
     BuildLiveSet
+    /// Opens or closes the loudness panel.
+    ToggleLoudness
+    RestartLoudness
+    MeasureFile
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
 }
@@ -230,6 +234,7 @@ pub struct Model {
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
     pub dropped: Option<Dropped>
+    pub loudness: Option<Loudness> = .None
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>

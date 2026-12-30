@@ -1,16 +1,23 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
+import { Engine } from './engine.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { openStore } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
-const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13 }
+const EFFECT = { play: 1, stop: 2, seek: 3, chooseFiles: 4, exportWav: 5, demo: 6, newProject: 7, chooseLiveSet: 11, chooseAudioFolder: 12, buildLiveSet: 13, measure: 14, measureFile: 15 }
 const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 // The tempo of the arrangement `app_demo` makes.
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
 const LINE_PIXELS = 24
+// The 24-bit stereo files `bounce` makes, and the most frames `bl_measure_audio` takes.
+const WAV_HEADER = 44
+const WAV_FRAME = 6
+const MEASURE_FRAMES = 4096
+// Read in larger pieces, because the page draws between them.
+const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
 
 const surface = document.getElementById('surface')
 const overlay = document.getElementById('drop')
@@ -129,6 +136,12 @@ function perform(effect, argument) {
       return chooseAudioFolder()
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
+    case EFFECT.measure:
+      return audio.measure(argument)
+    case EFFECT.measureFile: {
+      const plan = readPlan()
+      return enqueue(() => measureFile(plan))
+    }
     case EFFECT.newProject:
       audio.dropSamples()
       return store.clear()
@@ -159,11 +172,18 @@ function saveNow() {
   })
 }
 
-function onState({ position, playing, peaks }) {
+function onState({ position, playing, peaks, measured }) {
   if (!ui) return
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  if (measured) showMeasured(0, measured)
+  ui.wake()
+}
+
+/** `kind` is 0 for what plays and 1 for the exported file. */
+function showMeasured(kind, values) {
+  lend(ui.exports, [values], (ptr, length) => ui.exports.app_measured(ui.handle, kind, ptr, length))
   ui.wake()
 }
 
@@ -390,6 +410,39 @@ async function exportWav(plan) {
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } finally {
     status('')
+  }
+}
+
+/** Measures the very bytes an export would write. */
+async function measureFile(plan) {
+  let measured = new Float32Array(0)
+  status('Measuring the song…')
+  try {
+    const { wav, missing } = await audio.bounce(plan)
+    const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
+    const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+    const { x, handle } = engine
+    x.bl_measure(handle, 1)
+    for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
+      const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
+      const frames = bytes.byteLength / WAV_FRAME
+      const sides = [new Float32Array(frames), new Float32Array(frames)]
+      for (let i = 0; i < frames; i++) {
+        for (const [side, data] of sides.entries()) {
+          const from = i * WAV_FRAME + side * 3
+          data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
+        }
+      }
+      for (let from = 0; from < frames; from += MEASURE_FRAMES) {
+        const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
+        if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
+      }
+    }
+    measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
+  } finally {
+    status('')
+    showMeasured(1, measured)
   }
 }
 

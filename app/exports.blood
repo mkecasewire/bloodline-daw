@@ -54,6 +54,14 @@ pub fn app_meters(handle: u64, peaks: [f32]) {
     s.model.meters(peaks)
 }
 
+/// Shows measurements in the open loudness panel: `kind` 0 what plays, 1 the exported file. No values mean the latter failed.
+@export("app_measured")
+pub fn app_measured(handle: u64, kind: u32, values: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    kind <= 1 && s.model.measured(values, kind == 1)
+}
+
 /// Registers new audio; returns its sample id, 0 on failure.
 @export("app_import_begin")
 pub fn app_import_begin(handle: u64, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32 {

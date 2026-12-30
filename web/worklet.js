@@ -1,5 +1,6 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
 
@@ -12,6 +13,7 @@ class Player extends AudioWorkletProcessor {
     this.count = null
     this.elapsed = 0
     this.quiet = true
+    this.measuring = false
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -47,6 +49,10 @@ class Player extends AudioWorkletProcessor {
         return this.answer(this.engine.write(message.id, message.at, message.parts))
       case 'drop':
         x.bl_sample_drop(handle, message.id)
+        return
+      case 'measure':
+        this.measuring = !!x.bl_measure(handle, message.action) && !!message.action
+        this.report()
         return
       case 'count':
         if (this.count) this.answerCount(-1)
@@ -84,9 +90,9 @@ class Player extends AudioWorkletProcessor {
     const peaks = this.engine.meters()
     this.elapsed = 0
     this.quiet = !playing && peaks.every((peak) => peak === 0)
-    this.port.postMessage({ type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }, [
-      peaks.buffer,
-    ])
+    const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }
+    if (this.measuring) state.measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    this.port.postMessage(state, [peaks.buffer])
   }
 
   process(_inputs, outputs) {

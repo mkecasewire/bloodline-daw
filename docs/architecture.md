@@ -19,7 +19,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
 | `stretch/` | pure Blood package | tempo of a recording, time and pitch |
 | `fx/`, `synth/` | pure Blood packages, not connected to the engine yet | effects and instruments |
-| `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
+| `flac/`, `midi/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
 | `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
@@ -89,6 +90,9 @@ bl_playing(h) -> bool
 bl_count_in(h, at_s: f64, beats: u32) -> u32     frames until playback starts at at_s, 0 on failure
 bl_latency(h) -> u32                             frames from timeline to output, 0 for now
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
+bl_measure(h, on: bool) -> bool                  measures the main track, from nothing if it already did, or stops
+bl_measure_audio(h, left: [f32], right: [f32]) -> bool    up to 4096 frames that do not come from the timeline
+bl_measured(h, mut out: [f32]) -> u32            the measurements; 0 when not measuring
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
@@ -109,6 +113,12 @@ change it.
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. The worklet receives `{ type: 'count', at, beats, seq }` and answers `{ type: 'count', seq, frame, latency }`,
 where `frame` is `currentFrame` plus the wait, or −1 for a request that failed or was replaced before it was handled.
+
+`bl_measured` writes 43 numbers of the `meter` package: loudness now and its highest, over three seconds and its highest, and
+of the whole song, all in LUFS; range in LU; true peak left, right and of both in dBTP; correlation; level left and right in
+dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. Only a playing song is measured, after the
+main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
+continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
 `bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
 7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
@@ -131,6 +141,7 @@ app_effect(h) -> u32                             next request to the host, 0 whe
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
+app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
 app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
@@ -154,7 +165,8 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
-choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
+choose the folder with its audio, `13` convert that audio and build the project,
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
@@ -197,5 +209,7 @@ For the first plan on a new port, export or recovery after code 11 it passes 0 t
 After each whole plan it waits 1 ms per 2,000 words, keeping only the newest change. A repeated refusal of the
 same stale material triggers just one whole plan. A rejected whole plan is reported to the user.
 `web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
-times a second. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+times a second. While the loudness panel is
+open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
+the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.

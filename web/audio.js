@@ -245,6 +245,13 @@ export function createAudio({ store, readPlan, onState, onSound, report }) {
     stop: () => command('stop'),
     seek: (at) => command('seek', at),
 
+    /** Starts (1) or ends (0) the measurement of what plays. See `bl_measure`. */
+    measure(action) {
+      open()
+        .then(() => port.postMessage({ type: 'measure', action }))
+        .catch((error) => report(error.message))
+    },
+
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true

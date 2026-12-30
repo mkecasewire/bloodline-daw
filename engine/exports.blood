@@ -114,6 +114,31 @@ pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
     e.meter_count().to_u32()
 }
 
+/// Starts measuring the main track, from nothing if it already was, or stops.
+@export("bl_measure")
+pub fn bl_measure(handle: u64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.measure(on)
+    true
+}
+
+/// Measures up to 4096 frames that do not come from the timeline.
+@export("bl_measure_audio")
+pub fn bl_measure_audio(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.measure_audio(left, right)
+}
+
+/// Writes the measurements if `out` holds them; returns the values needed, 0 when not measuring.
+@export("bl_measured")
+pub fn bl_measured(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_measured(mut out).to_u32()
+}
+
 /// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.
 @export("bl_demo_sample")
 pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32 {

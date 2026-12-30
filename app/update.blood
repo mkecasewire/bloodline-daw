@@ -12,6 +12,8 @@ priv const NEW_PROJECT: u32 = 7
 priv const CHOOSE_LIVE_SET: u32 = 11
 priv const CHOOSE_AUDIO_FOLDER: u32 = 12
 priv const BUILD_LIVE_SET: u32 = 13
+pub const MEASURE: u32 = 14
+pub const MEASURE_FILE: u32 = 15
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -170,6 +172,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
         .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .ToggleLoudness => m.toggle_loudness()
+        .RestartLoudness => m.restart_loudness()
+        .MeasureFile => m.measure_file()
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)

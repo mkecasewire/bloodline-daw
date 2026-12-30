@@ -103,7 +103,9 @@ priv fn draw_main(mut v: ui.View<Msg>, m: Model) {
         write(mut v, "Main", 33.0, 15.0, 34.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         let pad = ui.Insets { left: 73.0, top: 1.0, right: 0.0, bottom: 0.0 }
         v.row("controls", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
-            slider(mut v, m, "volume", "Main volume", .Master, 147.0)
+            slider(mut v, m, "volume", "Main volume", .Master, 99.0)
+            button(mut v, "loudness", "LUFS", if m.loudness.is_some() { .On } else { .Plain }, 40.0, 24.0, false, Msg.ToggleLoudness)
+            v.describe(if m.loudness.is_some() { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Loudness, true peak and spectrum")
             meter(mut v, m, 0, MAIN_H - 1.0)
         }
     }
