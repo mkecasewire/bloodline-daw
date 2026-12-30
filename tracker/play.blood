@@ -5,7 +5,7 @@ priv const MAX_ROWS: u64 = 100_000
 priv const MAX_NOTES: u64 = 200_000
 priv const MAX_TURNS: u64 = 500_000
 // How many ticks of moving notes are worked out before the rest stays as it is.
-priv const MAX_TICKS: u64 = 10_000_000
+priv const MAX_TICKS: u64 = 2_000_000
 
 /// Notes from 0 to 119, where 60 plays a sample at its own rate.
 priv const NO_NOTE: u8 = 255
@@ -132,6 +132,7 @@ priv fn play(mut m: Module) {
         for c in mut channels { c.loop_row = 0; c.loops = 0 }
     }
     if played == MAX_ROWS || s.notes.len() == MAX_NOTES { s.miss("what comes after beat ${beat.to_u64()}") }
+    if s.turns >= MAX_TURNS || s.ticks > MAX_TICKS { s.miss("slides and moves of the volume beyond the first ${MAX_TURNS}") }
     for k in 0..channels.len() { stop(mut s, mut channels[k], beat) }
     m.beats = beat
     m.left_out = std.mem.replace(mut s.missed, [])
@@ -157,7 +158,8 @@ priv fn write_volume(mut s: Stage, c: Channel, beat: f64) {
     let .Some(n) = c.now else { return }
     let k = s.notes[n].volume.len()
     if k > 0 && s.notes[n].volume[k - 1].beat == beat { s.notes[n].volume[k - 1].value = c.volume; return }
-    if k > 0 && s.notes[n].volume[k - 1].value == c.volume || s.turns >= MAX_TURNS { return }
+    // Every note has at least its first volume.
+    if k > 0 && (s.notes[n].volume[k - 1].value == c.volume || s.turns >= MAX_TURNS) { return }
     s.notes[n].volume.push(Turn { beat, value: c.volume })
     s.turns += 1
 }

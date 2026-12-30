@@ -100,9 +100,10 @@ function roots(source) {
  * Lists the files in `source`: a drop's `dataTransfer`, the `files` of an input, or an array of files, dropped entries
  * and handles. Call it inside the event. `path` starts with the name of the dropped folder.
  * @returns {Promise<{ files: { file: File, path: string, kind: string }[], problems: { path: string, message: string }[],
- *   notice: string, stopped: boolean }>}  `notice` tells the user that the limit was reached, or is empty
+ *   notice: string, stopped: boolean }>}  `notice` tells the user that the limit was reached, or is empty. `seen` gets the path
+ *   and the kind of each file at once
  */
-export async function gather(source, { limit = LIMIT, signal } = {}) {
+export async function gather(source, { limit = LIMIT, signal, seen } = {}) {
   const files = []
   const problems = []
   let notice = ''
@@ -114,7 +115,9 @@ export async function gather(source, { limit = LIMIT, signal } = {}) {
     }
     try {
       const file = await open()
-      files.push({ file, path, kind: await kindOf(file) })
+      const kind = await kindOf(file)
+      files.push({ file, path, kind })
+      seen?.(path, kind)
     } catch {
       problems.push(refused(path, 'the file cannot be opened'))
     }

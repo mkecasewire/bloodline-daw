@@ -286,3 +286,16 @@ test "files that end anywhere are refused or read" {
     }
     assert (try read([])) is .Err(_)
 }
+
+test "a small file that uses one long pattern very often is refused" {
+    let data = it_file(8)
+    // 256 patterns of 1024 rows, all in one place, behind the rest of the file.
+    put(mut data, 38, 2, 256)
+    put(mut data, 902, 2, 1024)
+    let head = data[0..194].to_vec()
+    let moved = 4 * 255u64
+    for x in [256u64, 820] { put(mut head, head.len(), 4, x + moved) }
+    for _ in 0..256 { put(mut head, head.len(), 4, 900 + moved) }
+    for b in data[206..] { head.push(b) }
+    assert (try read(head)) is .Err(e) && e.reason == "The patterns of this module are too long."
+}

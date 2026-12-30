@@ -6,7 +6,9 @@ namespace tracker
 pub const MAX_BYTES: u64 = 64_000_000
 
 // Packed samples can be much longer than the file.
-priv const MAX_FRAMES: u64 = 100_000_000
+priv const MAX_FRAMES: u64 = 40_000_000
+// Patterns can share their place in the file, so a small one can ask for very many cells.
+priv const MAX_CELLS: u64 = 4_000_000
 
 /// Why a module could not be read, as a sentence for the user.
 @derive(Eq, Show)
@@ -124,6 +126,12 @@ pub fn read(data: [u8]) -> Module fails { Refused } {
     play(mut m)
     if m.lines.is_empty() { fail Refused { reason: "There are no notes in this module." } }
     m
+}
+
+// Counts the cells of one more pattern.
+priv fn count_cells(mut sum: u64, more: u64) fails { Refused } {
+    sum += more
+    if sum > MAX_CELLS { fail Refused { reason: "The patterns of this module are too long." } }
 }
 
 pub fn Module.miss(mut m: Module, name: str, uses: u64) {

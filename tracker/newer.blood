@@ -35,6 +35,7 @@ priv fn read_xm(data: [u8]) -> Module fails { Refused } {
     need(data, 80, length)?
     m.order = [x for x in data[80..80 + length]]
     let at = 60 + head
+    let cells: u64 = 0
     for _ in 0..patterns {
         let size = long(data, at)?.to_u64()
         let rows = word(data, at + 5)?.to_u64()
@@ -42,6 +43,7 @@ priv fn read_xm(data: [u8]) -> Module fails { Refused } {
         if rows == 0 || rows > 1024 { fail damaged() }
         at += size
         need(data, at, packed)?
+        if packed > 0 { count_cells(mut cells, rows * channels)? }
         let p = Pattern { rows }
         let end = at + packed
         while at < end && p.cells.len() < rows * channels {
@@ -184,7 +186,8 @@ priv fn read_it(data: [u8]) -> Module fails { Refused } {
         for i in 0..sounds { m.players.push(Player { name: m.sounds[i].name.clone(), keys: whole(i.to_u32() + 1) }) }
     }
     // An empty pattern has no place in the file.
-    for i in 0..patterns { read_it_pattern(data, mut m, long(data, lists + 4 * (players + sounds + i))?.to_u64(), off)? }
+    let cells: u64 = 0
+    for i in 0..patterns { read_it_pattern(data, mut m, mut cells, long(data, lists + 4 * (players + sounds + i))?.to_u64(), off)? }
     m
 }
 
@@ -213,11 +216,12 @@ priv fn read_it_player(data: [u8], mut m: Module, h: u64, newer: bool) fails { R
     m.players.push(move p)
 }
 
-priv fn read_it_pattern(data: [u8], mut m: Module, place: u64, off: [bool]) fails { Refused } {
+priv fn read_it_pattern(data: [u8], mut m: Module, mut cells: u64, place: u64, off: [bool]) fails { Refused } {
     if place == 0 { m.patterns.push(Pattern {}); return }
     let size = word(data, place)?.to_u64()
     let rows = word(data, place + 2)?.to_u64()
     if rows == 0 || rows > 1024 { fail damaged() }
+    count_cells(mut cells, rows * 64)?
     let p = Pattern { rows, cells: Vec.filled(rows * 64, Cell {}) }
     let at = place + 8
     need(data, at, size)?
