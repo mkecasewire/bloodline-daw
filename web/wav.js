@@ -42,19 +42,20 @@ function makeDither(seed = 0x9e3779b9) {
   return () => uniform() - uniform()
 }
 
-/** Copies a plan with metronome and loop off, removing clips that start at or after `endFrame` for loop tail folding. */
-function loopTailPlan(plan, endFrame, rate) {
+/** Copies a plan with metronome and loop off, removing clips that start at or after the range end. */
+function rangePlan(plan, endSec, endFrame, rate) {
   const words = mixPlan(plan)
   const tracks = words[8]
   const clipCount = words[15]
   const clipStart = HEADER_WORDS + tracks * TRACK_WORDS
+  const cutoffFrame = Math.min(endFrame, toFrame(endSec, rate))
   const kept = []
   let tailEndFrame = endFrame
   for (let i = 0; i < clipCount; i++) {
     const at = clipStart + i * CLIP_WORDS
     const startSec = words[at + 2]
     const durSec = words[at + 4]
-    if (toFrame(startSec, rate) >= endFrame) continue
+    if (startSec >= endSec - 1e-9 || toFrame(startSec, rate) >= cutoffFrame) continue
     kept.push(words.subarray(at, at + CLIP_WORDS))
     tailEndFrame = Math.max(tailEndFrame, toFrame(startSec + durSec, rate))
   }
@@ -71,7 +72,8 @@ function loopTailPlan(plan, endFrame, rate) {
  * Calling `renderMix(engine, plan, rate)` with no options keeps the exact whole-song WAV behaviour.
  */
 export async function renderMix(engine, plan, rate, options = {}) {
-  const { startSec = 0, endSec = planSeconds(plan), foldTail = false, maxFrames = MAX_WAV24_FRAMES, onProgress, signal } = options
+  const songEnd = planSeconds(plan)
+  const { startSec = 0, endSec = songEnd, foldTail = false, maxFrames = MAX_WAV24_FRAMES, onProgress, signal } = options
   signal?.throwIfAborted()
   if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec <= startSec) {
     throw Error('There is nothing to export yet')
@@ -84,10 +86,10 @@ export async function renderMix(engine, plan, rate, options = {}) {
   const endFrame = startFrame + frames
   let renderPlan = mixPlan(plan)
   let tailFrames = 0
-  if (foldTail) {
-    const filtered = loopTailPlan(plan, endFrame, rate)
+  if (foldTail || endSec < songEnd) {
+    const filtered = rangePlan(plan, endSec, endFrame, rate)
     renderPlan = filtered.plan
-    tailFrames = Math.min(filtered.tailFrames, Math.round(MAX_TAIL_SECONDS * rate))
+    if (foldTail) tailFrames = Math.min(filtered.tailFrames, Math.round(MAX_TAIL_SECONDS * rate))
   }
 
   const code = engine.plan(renderPlan)

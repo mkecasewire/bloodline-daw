@@ -412,7 +412,7 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let (start_s, end_s) = m.export_bounds_s()
     let dur = std.f64.max(0.0, end_s - start_s)
     let (est_bytes, exact) = m.export_expected_bytes()
-    let h = if is_loop { 346.0 } else { 316.0 }
+    let h = if is_loop { 362.0 } else { 330.0 }
 
     panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }

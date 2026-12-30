@@ -803,7 +803,41 @@ test('progress increases to 1, cancellation stops cleanly, and preferences and f
   assert.equal(exportFilename('Night', 'aac'), 'Night.m4a')
 })
 
-test('export-worker handles export, progress and cancellation cleanly', async (t) => {
+test('clips starting at the range end never leak when start and length both round up', async () => {
+  // Both cases have startSec*48000 and (endSec-startSec)*48000 rounding up so startFrame + frames == toFrame(endSec) + 1.
+  const loud = new Float32Array(RATE).fill(0.95)
+  const samples = new Map([[1, { rate: RATE, channels: [loud, loud] }]])
+  for (const [bpm, fromBeat, toBeat] of [
+    [127, 4, 8],
+    [112, 2, 4],
+  ]) {
+    const startSec = (fromBeat * 60) / bpm
+    const endSec = (toBeat * 60) / bpm
+    const wantFrames = Math.round((endSec - startSec) * RATE)
+    // Silent inside [startSec, endSec), with a loud clip starting right at endSec.
+    const plan = makePlan({ bpm, loopStart: startSec, loopEnd: endSec, clips: [clip(1, endSec, 0.5)] })
+    for (const [range, foldTail] of [
+      ['loop', true],
+      ['loop', false],
+      ['selection', false],
+    ]) {
+      const out = await exportMix({
+        module: engineModule,
+        plan,
+        samples,
+        projectRate: RATE,
+        settings: { range, start_s: startSec, end_s: endSec, fold_tail: foldTail, format: 'wav', bits: 24, rate: RATE },
+      })
+      const decoded = decodeWav(out.parts)
+      assert.equal(decoded.frames, wantFrames, `${bpm} bpm ${range} fold=${foldTail}`)
+      let peak = 0
+      for (let i = 0; i < decoded.frames; i++) peak = Math.max(peak, Math.abs(decoded.left[i]), Math.abs(decoded.right[i]))
+      assert.equal(peak, 0, `${bpm} bpm ${range} fold=${foldTail}: post-range clip leaked with peak ${peak}`)
+    }
+  }
+})
+
+test('export-worker handles export, progress, cancellation and follow-up jobs cleanly', async (t) => {
   const prevOn = Object.getOwnPropertyDescriptor(globalThis, 'onmessage')
   const prevPost = Object.getOwnPropertyDescriptor(globalThis, 'postMessage')
   t.after(() => {
@@ -813,32 +847,76 @@ test('export-worker handles export, progress and cancellation cleanly', async (t
     else delete globalThis.postMessage
   })
 
-  const posted = []
-  let resolveDone
-  let donePromise = new Promise((r) => (resolveDone = r))
-  globalThis.postMessage = (msg) => {
-    posted.push(msg)
-    if (msg.type === 'done' || msg.type === 'error' || msg.type === 'cancelled') resolveDone(msg)
-  }
   await import('./export-worker.js')
-
   const wasm = (await readFile(new URL('../dist/engine.wasm', import.meta.url))).buffer
-  const wave = Float32Array.from({ length: 12000 }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 440 * i) / RATE))
-  const plan = makePlan({ clips: [clip(1, 0, 0.25)] })
-  await globalThis.onmessage({
-    data: {
-      wasm,
-      plan,
-      samples: [{ id: 1, rate: RATE, channels: [wave, wave] }],
-      projectRate: RATE,
-      settings: { range: 'song', format: 'flac', bits: 24, rate: RATE },
-    },
+
+  const runJob = (payload, onMsg) =>
+    new Promise((resolve) => {
+      const messages = []
+      globalThis.postMessage = (msg) => {
+        messages.push(msg)
+        onMsg?.(msg)
+        if (msg.type === 'done' || msg.type === 'error' || msg.type === 'cancelled') {
+          resolve({ final: msg, messages })
+        }
+      }
+      globalThis.onmessage({ data: payload })
+    })
+
+  // 1. Long enough export to emit multiple monotonic progress updates and finish with valid FLAC.
+  const longWave = Float32Array.from({ length: RATE * 3 }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 440 * i) / RATE))
+  const longPlan = makePlan({ clips: [clip(1, 0, 3)] })
+  const first = await runJob({
+    wasm,
+    plan: longPlan,
+    samples: [{ id: 1, rate: RATE, channels: [longWave, longWave] }],
+    projectRate: RATE,
+    settings: { range: 'song', format: 'flac', bits: 24, rate: 44100 },
   })
-  const done = await donePromise
-  assert.equal(done.type, 'done')
-  assert.equal(done.mime, 'audio/flac')
-  const decoded = decodeFlac(done.buffers.map((b) => new Uint8Array(b)))
-  assert.equal(decoded.frames, 12000)
+  assert.equal(first.final.type, 'done')
+  assert.equal(first.final.mime, 'audio/flac')
+  const progress = first.messages.filter((m) => m.type === 'progress')
+  assert.ok(progress.length >= 2, `expected multiple progress updates, got ${progress.length}`)
+  assert.equal(progress.at(-1).value, 1)
+  for (let i = 1; i < progress.length; i++) {
+    assert.ok(progress[i].value >= progress[i - 1].value)
+    assert.ok(typeof progress[i].stage === 'string' && progress[i].stage.length > 0)
+  }
+  const decodedFirst = decodeFlac(first.final.buffers.map((b) => new Uint8Array(b)))
+  assert.equal(decodedFirst.frames, 44100 * 3)
+
+  // 2. Sending `{ type: 'cancel' }` mid-export stops cleanly with `{ type: 'cancelled' }`.
+  let sentCancel = false
+  const cancelled = await runJob(
+    {
+      wasm,
+      plan: longPlan,
+      samples: [{ id: 1, rate: RATE, channels: [longWave, longWave] }],
+      projectRate: RATE,
+      settings: { range: 'song', format: 'flac', bits: 24, rate: 96000 },
+    },
+    (msg) => {
+      if (!sentCancel && msg.type === 'progress') {
+        sentCancel = true
+        globalThis.onmessage({ data: { type: 'cancel' } })
+      }
+    },
+  )
+  assert.equal(sentCancel, true)
+  assert.equal(cancelled.final.type, 'cancelled')
+
+  // 3. Follow-up job after cancellation succeeds cleanly.
+  const shortWave = Float32Array.from({ length: 12000 }, (_, i) => 0.4 * Math.sin((2 * Math.PI * 440 * i) / RATE))
+  const shortPlan = makePlan({ clips: [clip(1, 0, 0.25)] })
+  const followUp = await runJob({
+    wasm,
+    plan: shortPlan,
+    samples: [{ id: 1, rate: RATE, channels: [shortWave, shortWave] }],
+    projectRate: RATE,
+    settings: { range: 'song', format: 'flac', bits: 24, rate: RATE },
+  })
+  assert.equal(followUp.final.type, 'done')
+  assert.equal(decodeFlac(followUp.final.buffers.map((b) => new Uint8Array(b))).frames, 12000)
 
   // Resampling smoke check on a pure 440 Hz tone from 48 kHz to 44.1 kHz.
   const src = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE))
