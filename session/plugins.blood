@@ -265,6 +265,7 @@ pub fn Session.cell_input(s: Session, cell: u32, device: u32, mut out: [f64]) ->
     let alone = empty_project()
     alone.bpm = s.p.bpm.clone()
     alone.beats_per_bar = s.p.beats_per_bar.clone()
+    alone.tuning = s.p.tuning.clone()
     let effects = [d.clone() for d in chain[from..at]]
     let rounds: u64 = if x.once { 1 } else { 2 }
     if after is .Some(id) {
@@ -375,6 +376,7 @@ pub fn Session.plugin_input(s: Session, device: u32, mut out: [f64]) -> u64 {
     let alone = empty_project()
     alone.bpm = s.p.bpm.clone()
     alone.beats_per_bar = s.p.beats_per_bar.clone()
+    alone.tuning = s.p.tuning.clone()
     if after is .Some(id) {
         // Its sound stands in for everything before it, so nothing else is needed.
         let t = plain_track(FIRST_RENDER, TRACK, move effects)

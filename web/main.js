@@ -75,6 +75,7 @@ const EFFECT = {
   addReaperAudio: 152,
   buildReaper: 153,
   chooseSampled: 177,
+  chooseScala: 188,
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
@@ -1007,6 +1008,8 @@ function perform(effect, argument) {
     }
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
+    case EFFECT.chooseScala:
+      return chooseScala()
     case EFFECT.loadSampled:
       return enqueue(loadInstrument)
     case EFFECT.chooseLiveSet:
@@ -2018,6 +2021,25 @@ function chooseInstrument(folder) {
   input.onchange = () => {
     const files = [...input.files]
     if (files.length) enqueue(async () => openInstrument(await openZip(files)))
+  }
+  input.click()
+}
+
+// A tuning is a Scala scale, and may have a keyboard map in a file of its own.
+function chooseScala() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
+  input.onchange = () => {
+    const file = (ending) => [...input.files].find(({ name }) => name.toLowerCase().endsWith(ending))
+    const [scale, map] = [file('.scl'), file('.kbm')]
+    if (!input.files.length) return
+    if (!scale) return status('Choose the .scl file of the tuning. Its .kbm file can be chosen together with it.')
+    enqueue(async () => {
+      // The app refuses more than a megabyte, so there is no need to read more.
+      const [scl, kbm] = await Promise.all([scale, map].map(async (blob) => new Uint8Array(blob ? await blob.slice(0, 2 ** 20 + 1).arrayBuffer() : 0)))
+      const name = new TextEncoder().encode(scale.name.slice(0, -4))
+      lend(ui.exports, [name, scl, kbm], (...slices) => ui.exports.app_tuning_file(ui.handle, ...slices))
+      ui.wake()
+    })
   }
   input.click()
 }

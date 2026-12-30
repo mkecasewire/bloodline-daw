@@ -12,6 +12,7 @@ const LANE_WORDS = 4
 const POINT_WORDS = 2
 const CELL_WORDS = 12
 const HEADER_WORDS = 20
+const TUNING_WORDS = 128
 
 export function alloc(x, bytes) {
   const ptr = x.blood_alloc(bytes, 16) >>> 0
@@ -83,11 +84,14 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the changes of the tempo and signature begin, which only a song without cells can have. They end a plan. */
-export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
+/** Where the tuning begins, which ends a plan of version 3. */
+const tuningAt = (plan) => plan.length - (plan[0] === 3 ? TUNING_WORDS : 0)
 
-/** Where the cells of the clip launcher begin. They end a plan too. */
-const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+/** Where the changes of the tempo and signature begin, which only a song without cells can have. Just the tuning follows. */
+export const changesAt = (plan) => tuningAt(plan) - Math.max(0, plan[14] - 1)
+
+/** Where the cells of the clip launcher begin. Just the tuning follows them too. */
+const cellsAt = (plan) => tuningAt(plan) - plan[19] * CELL_WORDS
 
 /** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
@@ -95,7 +99,7 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (let i = cellsAt(plan), end = tuningAt(plan); i < end; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
   return [...ids]
 }
 
@@ -139,8 +143,10 @@ export function planLanesEnd(plan) {
 export function mixPlan(plan) {
   let end = cellsAt(plan)
   // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
-  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
-  const words = plan.slice(0, end)
+  const tuning = plan.subarray(tuningAt(plan))
+  for (let i = end; i < plan.length - tuning.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  const words = plan.slice(0, end + tuning.length)
+  words.set(tuning, end)
   words[19] = 0
   words[3] = 0
   words[4] = 0

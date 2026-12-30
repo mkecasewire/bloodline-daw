@@ -37,6 +37,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Look through Ableton sets…](app) Read more in [From Ableton Live](ableton.md).
 - **Shape a sample with a filter.** The sampler now has a filter, a pitch envelope, glide and reverse, on the page **Filter and more**,
   and Simplers from Ableton use them. [Instrument of the track](app) Read more in [Instruments](instruments.md).
+- **Play a song in another tuning.** Choose quarter tones, just intonation, an old temperament or a Scala file, and every instrument
+  but the drums follows it. [Tuning of the song…](app) Read more in [Other tunings](tunings.md).
 - **Find the audio of old Ableton sets more often.** Choose a large sample folder, a renamed project or only its `Samples` folder.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Keep the synths of an Ableton set.** Operator, Analog and Wavetable keep their settings, and old VST2 plugins find their VST3 versions.

@@ -144,6 +144,8 @@ pub struct Roll {
     pub lock: bool = false
     /// What each key of a drum machine plays, from `catalog.DRUM_FIRST` up; empty for other instruments.
     pub drums: Vec<str> = []
+    // The keys that the tuning of the song leaves out, or empty.
+    priv silent: Vec<bool> = []
     /// Whether pressed, drawn and dragged notes are heard.
     pub hear: bool = true
     /// The clips shown together, with the one being edited; one or none if it is alone.
@@ -360,6 +362,11 @@ pub fn Roll.resize(mut r: Roll, w: f64, h: f64) {
     if r.zoom > 0.0 { r.clamp() }
     r.revision += 1
 }
+
+/// Shows which keys the tuning of the song leaves out, one entry for each key, or none. It needs `settle`.
+fn Roll.leave_out(mut r: Roll, move silent: Vec<bool>) { r.silent = silent }
+
+fn Roll.is_silent(r: Roll, pitch: i32) -> bool { pitch >= 0 && pitch.to_u64() < r.silent.len() && r.silent[pitch.to_u64()] }
 
 /// Keeps the view on the shown clips after `clips` has changed, and draws everything again.
 pub fn Roll.settle(mut r: Roll) {

@@ -365,6 +365,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Reaper { msg: action } => reaper_command(mut m, action)
         .Time { msg: action } => on_time(mut m, action)
         .Sampled { msg: action } => sampled_command(mut m, action)
+        .Tuning { msg: action } => on_tuning(mut m, action)
         .ImportMidi => m.ask(CHOOSE_MIDI, 0.0)
         .ExportMidi { scope } => m.export_midi(scope)
         .ExportSheet { scope } => m.export_sheet(scope)
