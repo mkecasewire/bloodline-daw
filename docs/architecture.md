@@ -26,7 +26,8 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
 | `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
 | `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
-| `notes/`, `repair/` | pure Blood packages, not connected yet | note editing, clean-up |
+| `notes/` | pure Blood package, not connected yet | note editing |
+| `repair/` | Blood → `repair.wasm`, runs in a worker | "Clean up…" of a clip: noise, hum, clicks, pauses |
 | `sounds/` | pure Blood package | built-in drum sounds and loops: the list in the app, the audio in the engine |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
@@ -704,7 +705,7 @@ Beats: `112` finds the beats of the clip with id arg; see [The Beats panel](#the
 
 Clip tool effects use **67** with argument **0** to start a job or **1** to apply its prepared result.
 **100** trims the clip to the range of the prepared result.
-**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After).
+**68** stops the job and discards its result. **69** controls listening (0 stop, 1 Before, 2 After, 3 what a repair removed: Before minus After).
 
 Idea effects: `55` make the idea and loop it, `56` stop that or an addition under way, `57` add the idea to the song.
 
@@ -1129,6 +1130,25 @@ of the clip, its fade-out, and the room: the seconds up to the next clip on the 
 that the clip plays and 10 seconds after it. It keeps what rings on above −80 dBFS as far as there is room, and fades
 it where it is cut. Under 50 ms counts as nothing, so a loop keeps its length. If the clip gets longer, its fade-out is applied
 before the effect as well, because the clip's own then lies at the new end.
+
+### Clean up a clip
+
+`app/cleanup.blood` holds the "Clean up…" panel, `web/repair-worker.js` its worker, and `repair.wasm` the repairs:
+
+```
+repair_new(rate: u32, stereo: bool, frames: u32) -> u64          0 if refused; close every other handle
+repair_feed(handle: u64, left: [f32], right: [f32]) -> bool      the next piece; right is empty for mono
+repair_start(handle: u64, kind: u32, amount: f32, from: u32, to: u32) -> bool    false if there is nothing to repair
+repair_step(handle: u64, frames: u32) -> f64                     works on; the part done, 1 at the end, -1 for a bad handle
+repair_read(handle: u64, at: u32, mut left: [f32], mut right: [f32]) -> bool
+repair_close(handle: u64) -> bool
+```
+
+The kinds are 0 noise, 1 hum, 2 clicks and 3 pauses. Noise is learned from the frames `from` to `to`, or from a place the
+repair finds if they are equal. For pauses the amount moves the threshold from -80 to -30 dBFS. The size of the steps does
+not change the result. The settings of the job hold the name of the new recording, the kind, the amount, and the marked
+place in seconds of the clip. The worker repairs only the part the clip plays, so the new recording starts at its offset
+0 and lasts as long as the clip. The wasm holds the audio twice: 440 MB for ten minutes in stereo at 48 kHz.
 
 ### Tempo and pitch
 

@@ -385,6 +385,7 @@ const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const findBeats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show })
+clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
 let songPosition = 0

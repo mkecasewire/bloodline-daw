@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Worker as Thread } from 'node:worker_threads'
-import { createClipJobs } from './clip-job.js'
+import { createClipJobs, removed } from './clip-job.js'
 import { instantiate, lend, pull } from './wasm.js'
 
 // Run the same module the browser loads. Only the message ports need a shim.
@@ -96,6 +96,12 @@ test('invert leaves both clips untouched until Apply and stores only the new rec
   assert.equal(jobs.after, undefined)
   assert.equal(progress.at(-1), -1)
   assert.deepEqual(errors, [])
+})
+
+test('what was removed is before minus after, also when their lengths differ by a frame', () => {
+  const before = { rate: 8000, channels: [Float32Array.of(1, 0.5, 0.25), Float32Array.of(1, 1, 1)] }
+  const after = { rate: 8000, channels: [Float32Array.of(0.5, 0.5), Float32Array.of(1, 0, 1)] }
+  assert.deepEqual(removed(before, after), { rate: 8000, channels: [Float32Array.of(0.5, 0, 0.25), Float32Array.of(0, 1, 0)] })
 })
 
 test('an interrupted or superseded worker cannot publish a late result', async (t) => {

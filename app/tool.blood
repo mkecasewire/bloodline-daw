@@ -3,7 +3,7 @@ namespace app
 
 /// Commands from the tool panel and its menu item.
 @derive(Copy)
-pub enum ToolAction { Ignore, Invert, Before, After, Stop, Retry, Apply }
+pub enum ToolAction { Ignore, Invert, Before, After, Removed, Stop, Retry, Apply }
 
 /// The source range must still be the same when the worker finishes.
 pub struct ToolPanel {
@@ -89,9 +89,9 @@ priv fn tool_action(mut m: Model, action: ToolAction) {
             m.tool.progress = 0.0
             m.ask(67, 1.0)
         }
-        .Before | .After if ready => {
+        .Before | .After | .Removed if ready => {
             if m.preview.playing { m.preview_play(false) }
-            m.ask(69, if action is .Before { 1.0 } else { 2.0 })
+            m.ask(69, match action { .Before => 1.0, .After => 2.0, _ => 3.0 })
         }
         .Stop if ready => m.ask(69, 0.0)
         .Stop if m.tool.progress >= 0.0 => {
