@@ -133,6 +133,7 @@ pub struct Launcher {
     priv pieces: Vec<Piece> = []
     priv bars: Vec<Bars> = []
     priv until: u64 = 0
+    priv sliding: bool = false
 }
 
 // Keep integer positions well inside the exact range of an f64, including the next boundary.

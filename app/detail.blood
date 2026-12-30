@@ -79,8 +79,8 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
         .Length => session.length_text(end - c.start, bar.at(c.start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
-        .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
-        .FadeOut => "${std.text.fmt_f64_fixed(c.fade_out / c.speed(m.bpm()), 2)} s"
+        .FadeIn => "${std.text.fmt_f64_fixed(c.heard_for(0.0, c.fade_in, m.bpm()), 2)} s"
+        .FadeOut => "${std.text.fmt_f64_fixed(c.heard_for(c.dur - c.fade_out, c.dur, m.bpm()), 2)} s"
         .Tempo | .Pitch => clip_sound_text(field, c.tempo, c.pitch)
     }
 }
@@ -100,7 +100,8 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         let .Some(value) = parse_sound(field, text) else { return false }
         return if field is .Pitch { m.song.set_cell_pitch(row, track, value) } else { m.song.set_cell_tempo(row, track, value) }
     }
-    let (start, same, speed) = if m.song.clip(id) is .Some(c) { (c.start, m.clip_text(c, field) == text.trim(), c.speed(m.bpm())) } else { return true }
+    let c = if m.song.clip(id) is .Some(x) { x.clone() } else { return true }
+    let (start, same) = (c.start, m.clip_text(c, field) == text.trim())
     // The text may be rounded, so leaving it as it is must not move anything.
     if same { return true }
     let bar = m.bars()
@@ -109,8 +110,8 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
         .Length => if session.parse_length(text, bar.at(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
-        .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
-        .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }
+        .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, c.played_in(0.0, s, false, m.bpm())) } else { false }
+        .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, c.played_in(c.dur, s, true, m.bpm())) } else { false }
         .Tempo => if parse_sound(field, text) is .Some(x) { m.song.set_clip_tempo(id, x) } else { false }
         .Pitch => if parse_sound(field, text) is .Some(x) { m.song.set_clip_pitch(id, x) } else { false }
     }

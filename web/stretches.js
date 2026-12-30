@@ -1,6 +1,6 @@
 // Makes the audio of clips that follow the song's tempo or have another pitch. The app says what to make and how soon, and plays the clips at another speed until it is ready. A long recording can be heard before all of it is done: what
 // is missing then sounds as if nothing had been stretched.
-import { blend, join, partFrames } from './stretch-loop.js'
+import { blend, join, partFrames, wayThrough } from './stretch-loop.js'
 import { breathe } from './wasm.js'
 
 // Seconds of the result from which it is worth hearing the beginning before the end is there.
@@ -52,6 +52,7 @@ const KEEP_MS = 30000
  * `{ id, sample, speed, semitones, from, dur, part, at, wait, covered, heard, silent }`: `dur` seconds from `from` as a `part` or as
  * a loop without a seam, or the whole recording if `dur` is 0. It is needed in `wait` seconds, first from second `at` of the
  * recording on, `covered` tells that something else plays meanwhile, and `heard` and `silent` clips wait altogether.
+ * `map(id)` is how the speed of one changes on the way, as `wayThrough` takes it, and empty if it does not.
  * `started(id, frames)` says that a part can be played, `done(id, frames)` that it is complete, and `drop(id)` that it is lost.
  * `wasm()` resolves to stretch.wasm as a module and `room()` is how many steps to do at once. `work(question)` returns
  * `{ step, stop }`, see `openStretch`.
@@ -71,7 +72,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
   const moved = []
 
   // The frame of the result where a job is needed first.
-  const target = ({ at, change, sample }) => Math.max(0, Math.round(((at - change.from) * sample.rate) / change.speed))
+  const target = ({ at, change, sample, way }) => Math.max(0, Math.round(way.result((at - change.from) * sample.rate)))
 
   function missing({ done, frames }) {
     const gaps = []
@@ -159,8 +160,10 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     job.module = module
     job.sample = { rate: sample.rate, channels: sample.channels.map((data) => data.subarray(start, start + count)) }
     if (job.change.loop) return
+    const { speed, map } = job.change
+    job.way = wayThrough(job.change, sample.rate)
     // As stretch.wasm counts them.
-    job.frames = Math.floor(count * (1 / job.change.speed) + 0.5)
+    job.frames = map.length ? Math.round(map.at(-1) * sample.rate) : Math.floor(count * (1 / speed) + 0.5)
     job.channels = sample.channels.map(() => new Float32Array(job.frames))
   }
 
@@ -191,7 +194,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
 
   /** Begins to stretch one gap, from the goal to the next frames that are done. */
   function beginRun(job) {
-    const { module, change, frames, sample: { rate, channels } } = job
+    const { module, change, frames, way, sample: { rate, channels } } = job
     const from = goal(job)
     const seam = Math.round(SEAM_S * rate)
     const next = missing(job).find(([, to]) => to > from)[1]
@@ -199,9 +202,12 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     const end = Math.min(frames, job.blended.has(next) ? next + seam : next)
     const to = Math.min(frames, end + seam)
     // The stretching starts a little earlier.
-    const first = from ? Math.max(0, Math.round(from * change.speed - BEFORE_S * rate)) : 0
-    const last = to === frames ? channels[0].length : Math.min(channels[0].length, Math.ceil(to * change.speed) + rate)
-    const question = { module, change, rate, sides: channels.length, frames: last - first, skip: from - Math.round(first / change.speed), count: to - from }
+    const first = from ? Math.max(0, Math.round(way.source(from) - BEFORE_S * rate)) : 0
+    const last = to === frames ? channels[0].length : Math.min(channels[0].length, Math.ceil(way.source(to)) + rate)
+    const question = {
+      module, change: { ...change, map: way.part(first, last) }, rate, sides: channels.length,
+      frames: last - first, skip: from - Math.round(way.result(first)), count: to - from,
+    }
     job.run = { ...hire(question), from, at: from, end, to, seam, fed: first, last, held: [] }
   }
 
@@ -264,7 +270,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
 
   /** Lets what is there be heard, with the recording at another speed in all other places. */
   async function startEarly(job) {
-    const { speed } = job.change
+    const { way } = job
     for (let at = 0; at < job.frames; at += FILL) {
       await breathe()
       if (gone(job) || job.finished) return
@@ -274,7 +280,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
           const from = job.sample.channels[side]
           const to = job.channels[side]
           for (let i = Math.max(a, at); i < stop; i++) {
-            const place = i * speed
+            const place = way.source(i)
             const whole = Math.floor(place)
             const x = from[whole] ?? 0
             to[i] = x + ((from[whole + 1] ?? 0) - x) * (place - whole)
@@ -333,7 +339,7 @@ export function createStretches({ app, store, audio, wasm, report, room = () => 
     const ids = new Set(rows.map((row) => row.id))
     for (const job of [...jobs.values()]) if (!ids.has(job.id)) discard(job)
     for (const { id, sample, speed, semitones, from, dur, part, at, wait, covered } of rows) {
-      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, from, dur, loop: !!dur && !part }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
+      if (!jobs.has(id)) jobs.set(id, { id, source: sample, change: { speed, semitones, from, dur, loop: !!dur && !part, map: app.map(id) }, done: [], tails: new Map(), blended: new Set(), frames: 0, run: null })
       Object.assign(jobs.get(id), { at, wait, covered })
     }
     pump()

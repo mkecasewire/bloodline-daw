@@ -170,9 +170,7 @@ priv fn Model.add_performance(mut m: Model) {
     let old = std.mem.replace(mut m.capture, Capture {})
     if old.played.is_empty() { return }
     let .Some(made) = m.song.capture(old.played) else {
-        let slides = m.bpm().points().any({ p => p.ramp }) && old.played.view_of().any({ x => x.clip is .Some(c) && c.tempo != 0.0 && !m.song.has_notes(c) })
-        m.notice = if slides { "Audio that follows the tempo cannot be written into the song where the tempo slides. Stop before that, or launch it later." }
-            else { "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips." }
+        m.notice = "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips."
         return
     }
     m.range = .None

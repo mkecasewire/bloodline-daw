@@ -841,7 +841,7 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
     let rows: i64 = match direction { .Up => -1, .Down => 1, _ => 0 }
     let rev = m.song.revision()
     if !m.song.move_clips(m.picked, beats, rows) || rev == m.song.revision() {
-        m.notice = if slides_under(m, m.picked, beats) { SLIDES } else { "There is no room to move the selection that way." }
+        m.notice = if out_of_reach(m, m.picked, beats) { OUT_OF_REACH } else { "There is no room to move the selection that way." }
         return
     }
     if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) {

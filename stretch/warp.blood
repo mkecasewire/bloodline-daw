@@ -12,9 +12,14 @@ priv const MAX_RATIO: f64 = 4.0
 /// Frames `warp` makes at `rate` frames per second, 0 for a map or pitch it refuses. `map` holds pairs of seconds, in the
 /// recording and in the result: from 0, both rising, and evenly between two pairs.
 pub fn warped_frames(map: [f64], semitones: f64, rate: f64) -> u64 {
-    if map.len() < 4 || map.len() % 2 != 0 || !(semitones >= -48.0 && semitones <= 48.0) { return 0 }
-    if !(rate >= 8000.0 && rate <= 192000.0) || map[0] != 0.0 || map[1] != 0.0 { return 0 }
-    let pitch = std.f64.exp2(semitones / 12.0)
+    if !(semitones >= -48.0 && semitones <= 48.0) { return 0 }
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    map_frames(map, rate, std.f64.exp2(semitones / 12.0))
+}
+
+// The same for a map that is stretched `pitch` times as far, because the pitch is moved by playing it faster.
+priv fn map_frames(map: [f64], rate: f64, pitch: f64) -> u64 {
+    if map.len() < 4 || map.len() % 2 != 0 || map[0] != 0.0 || map[1] != 0.0 { return 0 }
     for i in 1..map.len() / 2 {
         let from = map[2 * i] - map[2 * i - 2]
         let to = map[2 * i + 1] - map[2 * i - 1]

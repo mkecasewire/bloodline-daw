@@ -71,13 +71,18 @@ test "a song with cells takes changes, and a refused one says why" {
     assert r.m.song.delete_row(row) && r.m.song.set_clip_tempo(c.id, 120.0)
     r.m.marker = 40.0
     assert c.end(r.m.bpm()) < 40.0 && r.m.song.set_tempo(40.0, 90.0, false)
+    // It plays through a slide.
     on(mut r.m, .Time { msg: .Glide }, ui.Cmds.new())
-    assert r.m.notice.contains("follows the tempo") && r.m.bpm().at(20.0) == 120.0
-    // Nor can it be moved to where the tempo slides, by hand or with the keys.
-    assert r.m.song.set_tempo(44.0, 60.0, true)
+    assert r.m.notice.is_empty() && r.m.bpm().at(20.0) == 105.0
+    // But not a slide to where it would be too slow, and it cannot be moved there, by hand or with the keys.
+    r.m.marker = c.start + 1.0
+    on(mut r.m, .Time { msg: .Tempo }, ui.Cmds.new())
+    enter(mut r, "20")
+    assert r.m.notice.contains("follows the tempo") && r.m.bpm().at(20.0) != 20.0
+    assert r.m.song.set_tempo(44.0, 20.0, true)
     let (x, y) = (r.m.x_of(c.start + 0.5), LANES_Y + 5.0)
     r.drag(0, (TIMELINE_X + x, y), (TIMELINE_X + x + 41.0 * r.m.zoom, y))
-    assert r.m.notice == SLIDES && r.m.song.clip(c.id) is .Some(a) && a.start == c.start
+    assert r.m.notice == OUT_OF_REACH && r.m.song.clip(c.id) is .Some(a) && a.start == c.start
 }
 
 test "the ruler, the grid and snapping start again at a new signature" {

@@ -1,0 +1,198 @@
+/// Cells while the tempo of the song slides. Their audio was made for a few tempos only, and playing it a little faster or slower would move
+/// its pitch. So it plays at its own speed, and hops back to its place many times a second: to where the wave goes on best, and never
+/// over the start of a hit. Allocates nothing.
+namespace engine
+
+/// Length of the blend at a hop.
+priv const HOP_FADE_S: f64 = 0.006
+/// How far the audio may run from its place between two hops, and the shortest and longest time between them.
+priv const DRIFT_S: f64 = 0.003
+priv const SHORTEST_HOP_S: f64 = 0.012
+priv const LONGEST_HOP_S: f64 = 0.04
+/// How far from its place a hop may land with a hit near it, and without one.
+priv const NEAR_HIT_S: f64 = 0.002
+priv const FREE_S: f64 = 0.01
+/// Beyond this it hops even over a hit.
+priv const FURTHEST_S: f64 = 0.0045
+/// How soon to look again when a hit is in the way.
+priv const AGAIN_S: f64 = 0.003
+/// A sound this many times louder than the time before it is a hit.
+priv const HIT: f32 = 2.5
+priv const BEFORE_HIT_S: f64 = 0.008
+priv const SOFTEST: f32 = 0.003
+
+/// A cell that plays at the speed of its recording while the tempo slides.
+@derive(Copy)
+priv struct Bent {
+    /// It as it would play at an even tempo, for its level and fades.
+    clip: Clip
+    /// The frame of the sample where the cycle begins, and how many it has for a beat.
+    base: f64
+    per_beat: f64
+    /// The frame of the launcher for the next hop.
+    hop: u64
+}
+
+/// The clip that plays the same at an even speed, which takes over when the slide is over.
+fn Bent.even(b: Bent, began: f64, end: u64, bpm: f64, rate: f64) -> Clip {
+    let c = b.clip
+    let speed = b.per_beat * bpm / (60.0 * rate)
+    c.speed = speed.to_f32()
+    c.start = (std.f64.max(0.0, began) + 0.5001).to_u64()
+    c.end = end
+    c.offset = (std.f64.max(0.0, b.base + std.f64.max(0.0, -began) * speed) + 0.5).to_u64()
+    c
+}
+
+/// Lets every cell that follows the tempo play at its own speed while that slides, and at an even one after it. Returns the frames until
+/// the next hop.
+fn Engine.bend_decks(mut e: Engine) -> u64 {
+    let slides = e.grid.launcher.slides()
+    let least = std.u64.MAX
+    let now = e.grid.launcher.frame()
+    let bpm = e.grid.launcher.bpm()
+    let declick = to_frame(DECLICK_S, e.rate)
+    for i in 0..e.current.strips.len() {
+        let k = e.current.strips[i].deck
+        if k == NO_UNIT || (!slides && e.grid.decks[k].bent.is_none()) { continue }
+        let id = e.current.strips[i].id.to_u32()
+        let .Some(began) = e.grid.launcher.began(id) else { continue }
+        let end = e.grid.launcher.end(id) ?? continue
+        let .Cell(c, _) = e.grid.decks[k].now else { continue }
+        if !slides {
+            if e.grid.decks[k].bent is .Some(b) {
+                let next = b.even(began, end, bpm, e.rate)
+                turn(mut e.grid.decks[k], .Cell(next, voice_of(next, e.samples, declick)), to_frame(HOP_FADE_S, e.rate), true)
+            }
+            continue
+        }
+        if e.grid.decks[k].bent.is_none() {
+            let .Some(.Cell(cell)) = e.grid.launcher.source(id) else { continue }
+            if e.grid.beats[e.grid.launcher.cell_index(cell) ?? continue] == 0.0 { continue }
+            // It goes on from the same place, so there is nothing to blend.
+            let per_beat = c.speed.to_f64() * 60.0 * e.rate / bpm
+            let head = c.offset.to_f64() + (now - std.num.min(now, c.start)).to_f64() * c.speed.to_f64()
+            let base = head - (now.to_f64() - began) * bpm / (60.0 * e.rate) * per_beat
+            let even = place_head(c, head, now, end, began)
+            e.grid.decks[k].now = .Cell(even, voice_of(even, e.samples, declick))
+            e.grid.decks[k].bent = .Some(Bent { clip: c, base, per_beat, hop: now })
+        }
+        if e.grid.decks[k].bent is .Some(b) && b.hop <= now { e.hop(k, b, began, end) }
+        if e.grid.decks[k].bent is .Some(b) && b.hop > now { least = std.num.min(least, b.hop - now) }
+    }
+    least
+}
+
+/// A clip at the speed of its sample that plays its frame `head` now.
+priv fn place_head(c: Clip, head: f64, now: u64, end: u64, began: f64) -> Clip {
+    let next = c
+    let at = (std.f64.max(0.0, head) + 0.5).to_u64()
+    let start = std.num.min(now, (std.f64.max(0.0, began) + 0.5001).to_u64())
+    next.speed = 1.0
+    next.end = end
+    next.start = std.num.max(start, now - std.num.min(now, at))
+    next.offset = at - std.num.min(at, now - next.start)
+    next
+}
+
+/// Brings a cell back to its place, or puts that off while a hit is in the way.
+priv fn Engine.hop(mut e: Engine, k: u64, b: Bent, began: f64, end: u64) {
+    let now = e.grid.launcher.frame()
+    let .Cell(c, .Some(v)) = e.grid.decks[k].now else {
+        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(LONGEST_HOP_S, e.rate)), ..b })
+        return
+    }
+    if e.grid.decks[k].left > 0 {
+        e.grid.decks[k].bent = .Some(Bent { hop: now + e.grid.decks[k].left, ..b })
+        return
+    }
+    let ms = e.rate / 1000.0
+    let fade = to_frame(HOP_FADE_S, e.rate).to_f64()
+    let pace = b.per_beat * e.grid.launcher.bpm() / (60.0 * e.rate)
+    let head = c.offset.to_f64() + (now - c.start).to_f64()
+    let place = b.base + (now.to_f64() - began) * pace
+    let long = std.f64.clamp(DRIFT_S / std.f64.max(0.0001, (pace - 1.0).abs()), SHORTEST_HOP_S, LONGEST_HOP_S) * e.rate
+    let left = end.to_f64() - now.to_f64()
+    // The last hop of a round lands where the round ends with its window.
+    let last = left <= long + fade
+    let want = if last { b.base + (end.to_f64() - began) * pace - left } else { place + long * (pace - 1.0) / 2.0 }
+    let next = now + std.num.max(1, long.to_u64())
+    let off = (head - want).abs()
+    if last && (left <= fade || off < 1.0) || !last && off < 0.5 * ms {
+        e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b })
+        return
+    }
+    let count = e.samples[v.slot].channels.len()
+    let l: [f32] = e.samples[v.slot].channels[0]
+    let r: [f32] = e.samples[v.slot].channels[count - 1]
+    if (head - place).abs() < FURTHEST_S * e.rate && has_hit(l, r, std.f64.min(head, want) - ms, std.f64.max(head, want) + fade, ms) {
+        e.grid.decks[k].bent = .Some(Bent { hop: now + std.num.max(1, to_frame(AGAIN_S, e.rate)), ..b })
+        return
+    }
+    let free = FREE_S * e.rate
+    let reach = if last { 0.0 } else if has_hit(l, r, want - free, want + long + fade + free, ms) { NEAR_HIT_S * e.rate } else { free }
+    let to = best_fit(l, r, head, want, reach, fade.to_u64(), std.num.max(1, (e.rate / 8000.0).to_u64()))
+    let moved = place_head(b.clip, to, now, end, began)
+    turn(mut e.grid.decks[k], .Cell(moved, voice_of(moved, e.samples, to_frame(DECLICK_S, e.rate))), fade.to_u64(), true)
+    e.grid.decks[k].bent = .Some(Bent { hop: if last { end } else { next }, ..b })
+}
+
+/// Whether a hit starts between two frames of a sample.
+priv fn has_hit(l: [f32], r: [f32], from: f64, to: f64, ms: f64) -> bool {
+    let block = std.num.max(1, ms.to_u64())
+    let before = (BEFORE_HIT_S * 1000.0).to_u64()
+    let first = std.f64.max(0.0, from).to_u64()
+    let end = std.num.min(l.len(), std.f64.max(0.0, to).to_u64())
+    let recent = [0.0f32; 8]
+    let at = first - std.num.min(first, before * block)
+    let n: u64 = 0
+    while at < end {
+        let peak: f32 = 0.0
+        for i in at..std.num.min(l.len(), at + block) { peak = std.f32.max(peak, std.f32.max(l[i].abs(), r[i].abs())) }
+        let most: f32 = 0.0
+        for x in recent { most = std.f32.max(most, x) }
+        if at + block > first && peak > SOFTEST && peak > HIT * most { return true }
+        recent[n % before] = peak
+        n += 1
+        at += block
+    }
+    false
+}
+
+/// The frame within `reach` of `want` from which `n` frames are most like those at `head`, and of two alike the nearer one.
+priv fn best_fit(l: [f32], r: [f32], head: f64, want: f64, reach: f64, n: u64, step: u64) -> f64 {
+    let len = l.len()
+    let a = std.f64.max(0.0, head).to_u64()
+    let low = std.f64.max(0.0, want - reach).to_u64()
+    let high = std.f64.max(0.0, want + reach).to_u64()
+    if reach == 0.0 || a + n >= len || high + n >= len { return want }
+    let best = want
+    let score = alikeness(l, r, a, std.f64.max(0.0, want).to_u64(), n, step)
+    let at = low
+    while at <= high {
+        let x = alikeness(l, r, a, at, n, step) - 0.05 * ((at.to_f64() - want).abs() / reach).to_f32()
+        if x > score { score = x; best = at.to_f64() }
+        at += step
+    }
+    if best == want || step == 1 { return best }
+    let middle = best.to_u64()
+    score = -2.0
+    for i in std.num.max(low, middle - std.num.min(middle, step))..=std.num.min(high, middle + step) {
+        let x = alikeness(l, r, a, i, n, 1)
+        if x > score { score = x; best = i.to_f64() }
+    }
+    best
+}
+
+/// Normalised correlation, -1 to 1, of `n` frames at `a` and `b`, using every `step`th.
+priv fn alikeness(l: [f32], r: [f32], a: u64, b: u64, n: u64, step: u64) -> f32 {
+    let (ab, aa, bb) = (0.0f32, 0.0f32, 0.0f32)
+    let i: u64 = 0
+    while i < n {
+        ab += l[a + i] * l[b + i] + r[a + i] * r[b + i]
+        aa += l[a + i] * l[a + i] + r[a + i] * r[a + i]
+        bb += l[b + i] * l[b + i] + r[b + i] * r[b + i]
+        i += step
+    }
+    if aa * bb > 0.0 { ab / std.f32.sqrt(aa * bb) } else { 0.0 }
+}

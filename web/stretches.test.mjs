@@ -48,6 +48,7 @@ function song(bpm) {
     ready: () => read('app_stretches', Uint32Array),
     next: () => stretchRows(read('app_stretch_next', Float64Array)),
     started: (id, frames) => !!x.app_stretch_started(h, id, frames),
+    map: (id) => pull(x, Float64Array, (ptr, length) => x.app_stretch_map(h, id, ptr, length)),
     done: (id, frames) => !!x.app_stretch_done(h, id, frames),
     drop: (id) => !!x.app_stretch_drop(h, id),
   }

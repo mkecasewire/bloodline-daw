@@ -90,8 +90,8 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
         return "The tempo cannot go below ${tempo_text(slowest)}: the cell “$short” would be shorter than a sixteenth of a beat."
     }
     for c in p.clips {
-        if c.tempo != 0.0 && c.end(p.bpm) > beat && (beat > c.start || !p.bpm.is_steady()) {
-            return "“${c.name}” follows the tempo, so the tempo cannot slide while it plays or leave its range. Switch off Follow tempo for it first."
+        if c.tempo != 0.0 && !m.has_notes(c) && c.end(p.bpm) > beat && !session.within_speeds(bpm / c.tempo) {
+            return "“${c.name}” follows the tempo and cannot play that fast or slow. Switch off Follow tempo for it first."
         }
     }
     if p.clips.view_of().any({ c => c.tempo != 0.0 }) || p.cells.view_of().any({ c => c.clip is .Some(x) && x.tempo != 0.0 }) { return "A clip that follows the tempo cannot play that fast or slow." }

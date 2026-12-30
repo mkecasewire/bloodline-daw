@@ -201,7 +201,7 @@ test "an empty song takes over the tempo and the bars in one step, a song with c
     assert b.save() == kept
 }
 
-test "a clip far outside the possible speeds, or across a change of tempo, is refused by name until it is freed" {
+test "a clip far outside the possible speeds, or across a change to such a tempo, is refused by name until it is freed" {
     let a = Session.new()
     let id = a.begin_sample("loop", 8000.0, 1, 16000) ?? 0
     a.feed_sample(id, Vec.filled<f32>(16000, 0.25), [])
@@ -213,11 +213,11 @@ test "a clip far outside the possible speeds, or across a change of tempo, is re
     fast.set_bpm(200.0)
     let turning = Session.new()
     turning.set_bpm(30.0)
-    turning.set_tempo(0.5, 40.0, false)
+    turning.set_tempo(0.5, 101.0, false)
     let songs = [fast, turning]
     for b in mut songs {
         let seen = b.preview_tracks(std.bytes.of_str(json), [id])?
-        assert seen.cannot_follow == [Unfit { name: "loop", track: "Bass", speed: b.project().bpm.start() / 25.0 }]
+        assert seen.cannot_follow == [Unfit { name: "loop", track: "Bass", speed: a.project().clips[0].speed(b.project().bpm) }]
         assert refusal(mut b, std.bytes.of_str(json), []) == "“loop” cannot follow the tempo of this song"
         let freed = Session.new()
         freed.load(std.bytes.of_str(json))?

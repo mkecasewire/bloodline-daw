@@ -42,10 +42,8 @@ priv fn touch(p: Project, a: Clip, b: Clip) -> bool {
 priv fn blend(samples: Vec<Sample>, bpm: Tempo, a: Clip, b: Clip, taken: f64, length: f64) -> Option<Crossfade> {
     let .Some(i) = sample_index(samples, a.sample) else { return .None }
     if sample_index(samples, b.sample).is_none() || a.fade_out > 0.0 || b.fade_in > 0.0 { return .None }
-    let left = a.speed(bpm)
-    let right = b.speed(bpm)
-    let early = std.f64.max(0.0, std.f64.min(b.offset / right, (a.dur - a.fade_in) / left - taken))
-    let late = std.f64.max(0.0, std.f64.min((samples[i].seconds() - a.offset - a.dur) / left, (b.dur - b.fade_out) / right))
+    let early = std.f64.max(0.0, std.f64.min(b.heard_for(-b.offset, 0.0, bpm), a.heard_for(a.fade_in, a.dur, bpm) - taken))
+    let late = std.f64.max(0.0, std.f64.min(a.heard_for(a.dur, samples[i].seconds() - a.offset, bpm), b.heard_for(0.0, b.dur - b.fade_out, bpm)))
     let before = std.f64.min(length - std.f64.min(length / 2.0, late), early)
     let after = std.f64.min(length - before, late)
     if !(before + after >= MIN_CROSSFADE_S) { return .None }
