@@ -132,5 +132,6 @@ for the PNG and accessibility rules without launching Chrome.
 
 `node tools/song_check.mjs` makes a whole song with the pointer and the keyboard, saves,
 opens and exports it, and then a second one from a template with the launcher, automation and a frozen track.
+The third is the made-up Ableton set of `tools/live_song.mjs`: imported, changed, exported, saved and opened again.
 After a failure, look at `out/song-check/`. If a control was moved
 or renamed on purpose, change the step that uses it.

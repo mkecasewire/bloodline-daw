@@ -6,13 +6,16 @@ Bloodline opens a Live set (`.als`) and rebuilds its arrangement and its Session
 you have open, and you cannot undo it, so [keep a copy](storage.md) first.
 
 1. Click the project name at the top left and choose **Import from Ableton…**, then
-   **Open one set…**. Or drop the `.als` file on the page.
+   **Open one set…**. Or drop the `.als` file on the page. Easier still: drop the whole folder of the project, and its
+   recordings come along. With several sets in it, the one saved last opens.
 2. A set names its recordings but does not hold them. If the Bloodline Companion is connected (see Plugins below), it fetches
    those that are still where the set says, also when their drive has another letter now. For the rest, the window
    shows the folder they are in, or one for each drive. Click **Choose folder…** and pick the first one. Then click
    **Add folder…** for the next, until nothing is missing. The next set looks in the same folders by itself, until you
    close or reload the page.
-3. Click **Import**. A list then says what came in, what changed and what was left out.
+3. Click **Import**. A list then says what came in, what changed and what was left out. **More** shows the rest of a long one.
+
+Locators become the parts of the song above the ruler.
 
 Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes
 such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
@@ -148,7 +151,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
-- Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
+- Bends of more than two semitones stop there.
 - Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
 - A send of a return that would feed itself, directly or through others.
 - Automation of the chain selector, and of macros that move settings of plugins.

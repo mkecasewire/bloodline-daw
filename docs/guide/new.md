@@ -7,6 +7,10 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
+  [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
+- **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.
+  Read more in [Time and tempo](time.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and clicks only
   while you record. [Metronome sound and level…](app) Read more in [Time and tempo](time.md).
 - **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
