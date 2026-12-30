@@ -35,7 +35,7 @@ priv fn paint_turns(mut v: ui.View<Msg>, m: Model, move points: Vec<session.Poin
     let y = std.f64.NAN
     // Columns of the same height become one rectangle.
     while x < span.1 {
-        let next = std.f64.round(rest - reach * curve.value_at(m.beat_at(x + 1.0 + TIMELINE_X)))
+        let next = std.f64.round(rest - reach * curve.value_at(m.beat_at(x + 1.0 + m.timeline_x())))
         if next != y {
             if x > start { block(mut v, start, y, x - start, 1.0, ink) }
             // The upright part of a steep move.

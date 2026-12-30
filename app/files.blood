@@ -86,9 +86,10 @@ pub fn Model.list_files(mut m: Model) {
     m.files_of = .Some(stamp)
     let wanted = std.text.lower(m.filter.value.trim())
     let found: Vec<(str, u32)> = []
+    let titles = instrument_titles(m)
     for s in m.song.samples() {
         let name = std.text.lower(s.name)
-        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) { found.push((name, s.id)) }
+        if s.complete() && name.contains(wanted) && !in_sampled(m, s.id) && !(titles.view_of().any({ t => s.name.starts_with(t) }) && !in_song(m, s.id)) { found.push((name, s.id)) }
     }
     found.sort_by { a, b => std.text.cmp(a.0, b.0) }
     m.files = [id for (_, id) in found]
@@ -108,6 +109,7 @@ pub fn Model.scroll_files(mut m: Model, rows: i64) {
 
 /// Draws the column on the left.
 pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
+    if draw_rail(mut v, m) { return }
     let bg = v.style(ui.Style { bg: .Some(rgb(PANEL)), clip_children: true })
     v.col("files", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         block(mut v, 0.0, RULER_H - 1.0, FILES_W, 1.0, rgb(SOFT_RULE))
@@ -117,6 +119,7 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
                 draw_tab(mut v, "project", "Project audio", 88.0, !m.builtin.shown, Msg.Builtin { msg: .Show { on: false } })
                 draw_tab(mut v, "sounds", "Sounds", 56.0, m.builtin.shown, Msg.Builtin { msg: .Show { on: true } })
             }
+            if m.w < WIDE_W && !m.launch.open { icon_button(mut v, "fold", "Hide files and sounds", .Fold, .Bare, 18.0, 24.0, false, Msg.Finger { key: .Files }) }
             icon_button(mut v, "import", "Import audio files", .Plus, .Bare, 26.0, 24.0, false, Msg.Import)
         }
         v.stack("filter", ui.Box { h: px(FILTER_H), pad: ui.Insets { left: 8.0, top: 5.0, right: 9.0, bottom: 5.0 } }) { mut v =>

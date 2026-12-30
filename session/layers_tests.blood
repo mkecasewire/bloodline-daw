@@ -1,0 +1,195 @@
+/// Tests for tracks that play the notes of another one.
+namespace session
+
+// Track 1 with a synth and four notes, one on each beat.
+priv fn keyed() -> Session {
+    let s = fixture()
+    for id in [1u32, 2, 3] { s.set_instrument(id, catalog.SYNTH) }
+    s.add_note_clip(1, "", 4.0, 4.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch: 48 + 12 * i, velocity: 0.25 * (i + 1).to_f64() } for i in 0..4i32])
+    s
+}
+
+// The start, end, word and strength of each note of a track in the plan.
+priv fn plan_notes(s: Session, track: u32) -> Vec<f64> {
+    let w = read_words(s, 0.0)
+    let (all, tracks) = (w[16].to_u64(), w[8].to_u64())
+    let counts = w.len() - 4 * all - tracks
+    let row = track_index(s.project(), track) ?? 0
+    let at = counts + tracks
+    for i in 0..row { at += 4 * w[counts + i].to_u64() }
+    w[at..at + 4 * w[counts + row].to_u64()].to_vec()
+}
+
+test "two and three layers play what copied notes would" {
+    let s = keyed()
+    assert s.set_layer(2, .Some(Layer { of: 1 })) && s.set_layer(3, .Some(Layer { of: 2 }))
+    let copied = keyed()
+    let xs = copied.clip_notes(copied.project().clips[0].id) ?? []
+    let ys = xs.to_vec()
+    for id in [2u32, 3] { assert copied.add_note_clip(id, "", 4.0, 4.0, ys).is_some() }
+    for id in [1u32, 2, 3] { assert plan_notes(s, id) == plan_notes(copied, id) && plan_notes(s, id).len() == 16 }
+    // Its own notes come in between.
+    s.add_note_clip(3, "", 0.0, 8.0, tune([(0.0, 1.0, 30), (4.5, 1.0, 31)]))
+    assert heard_notes(s, 3) == "30:0.0-1.0 48:4.0-4.5 31:4.5-5.5 60:5.0-5.5 72:6.0-6.5 84:7.0-7.5"
+}
+
+test "a layer takes the keys and strengths in its limits, and shifts them" {
+    let s = keyed()
+    assert s.set_layer(2, .Some(Layer { of: 1, low: 60 })) && s.set_layer(3, .Some(Layer { of: 1, high: 59, transpose: -12 }))
+    assert heard_notes(s, 2) == "60:5.0-5.5 72:6.0-6.5 84:7.0-7.5" && heard_notes(s, 3) == "36:4.0-4.5"
+    assert s.set_layer(2, .Some(Layer { of: 1, soft: 65 })) && s.set_layer(3, .Some(Layer { of: 1, loud: 64 }))
+    assert heard_notes(s, 2) == "72:6.0-6.5 84:7.0-7.5" && heard_notes(s, 3) == "48:4.0-4.5 60:5.0-5.5"
+    assert s.undo() && heard_notes(s, 3) == "36:4.0-4.5" && s.undo() && s.undo() && s.undo() && heard_notes(s, 2).is_empty()
+    // By hand they are the same, through any number of layers.
+    assert s.set_layer(2, .Some(Layer { of: 1, low: 50, soft: 20, transpose: 12 })) && s.set_layer(3, .Some(Layer { of: 2, high: 80, loud: 100, transpose: 40 }))
+    assert s.live_layers(1) == [LiveLayer { track: 2, low: 50, high: 115, soft: 20, loud: 127, transpose: 12 }, LiveLayer { track: 3, low: 50, high: 68, soft: 20, loud: 100, transpose: 52 }]
+    assert s.live_layers(2).len() == 1 && s.live_layers(3).is_empty()
+}
+
+test "circles, groups and odd limits are refused" {
+    let s = keyed()
+    let group = s.add_group("G") ?? 0
+    assert s.set_layer(2, .Some(Layer { of: 1 })) && s.set_layer(3, .Some(Layer { of: 2 }))
+    let rev = s.revision()
+    assert s.layer_choices(1).is_empty() && s.layer_choices(2) == [1] && s.layer_choices(3) == [1, 2]
+    for (id, l) in [(1u32, Layer { of: 1 }), (1, Layer { of: 3 }), (2, Layer { of: 3 }), (group, Layer { of: 1 }), (2, Layer { of: group }), (2, Layer { of: 99 })
+        (2, Layer { of: 1, low: 5, high: 4 }), (2, Layer { of: 1, high: 128 }), (2, Layer { of: 1, soft: 0 }), (2, Layer { of: 1, transpose: 49 })] { assert !s.set_layer(id, .Some(l)) }
+    assert !s.set_layer(99, .None) && s.revision() == rev && s.set_layer(2, .None) && s.layer_choices(1) == [2, 3]
+}
+
+test "notes by chance fall the same way in both" {
+    let s = fixture()
+    for id in [1u32, 2] { s.set_instrument(id, catalog.SYNTH) }
+    s.add_note_clip(1, "", 0.0, 40.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch: 60, chance: 0.5, range: -0.25 } for i in 0..40i32])
+    s.set_layer(2, .Some(Layer { of: 1, transpose: 12 }))
+    let (a, b) = (plan_notes(s, 1), plan_notes(s, 2))
+    assert a.len() == 160 && b.len() == 160
+    for i in 0..40u64 { for round in 0..20u64 {
+        let (x, y) = (a[4 * i + 2].to_u64(), b[4 * i + 2].to_u64())
+        assert notes.odds_key(x) == 60 && notes.odds_key(y) == 72 && notes.plays(x, round) == notes.plays(y, round) && notes.strength_in(x, 0.5, round) == notes.strength_in(y, 0.5, round)
+    } }
+    // An effect on notes of the layer has them thrown once, for both.
+    s.add_effect(2, catalog.NOTE_SCALE, 0)
+    a = plan_notes(s, 1)
+    b = plan_notes(s, 2)
+    assert a.len() < 160 && a.len() == b.len() && [a[4 * i] for i in 0..a.len() / 4] == [b[4 * i] for i in 0..b.len() / 4]
+}
+
+test "a layer plays behind the effects on notes of its source and then its own" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1, high: 60 }))
+    s.add_effect(1, catalog.NOTE_CHORD, 0)
+    assert heard_notes(s, 2) == "48:4.0-4.5 52:4.0-4.5 55:4.0-4.5 60:5.0-5.5"
+    s.add_effect(2, catalog.NOTE_CHORD, 0)
+    assert heard_notes(s, 2).starts_with("48:4.0-4.5 52:4.0-4.5") && heard_notes(s, 2).contains("67:5.0-5.5") && !heard_notes(s, 1).contains("59:4.0")
+}
+
+test "a layer bends with its source, unless its own clips do" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1 }))
+    let clip = s.project().clips[0].id
+    assert s.set_clip_wheels(clip, Wheels { bend: [Point { beat: 0.0, value: 0.5 }] })
+    let rows = wheel_rows(s.lists, s.p, Take {})
+    assert rows.len() == 2 && rows[1].track == 1 && rows[1].points == rows[0].points
+    let own = s.add_note_clip(2, "", 0.0, 1.0, tune([(0.0, 1.0, 60)])) ?? 0
+    assert s.set_clip_wheels(own, Wheels { bend: [Point { beat: 0.0, value: -0.5 }] })
+    rows = wheel_rows(s.lists, s.p, Take {})
+    assert rows.len() == 2 && rows[1].points[0].value == -0.5
+}
+
+test "adding a layer groups both, and a second one joins them" {
+    let s = keyed()
+    let before = s.project().to_owned()
+    let a = s.add_layer(2, "Strings") ?? 0
+    let group = if s.track(2) is .Some(t) { t.group } else { 0 }
+    let b = s.add_layer(2, "Bells") ?? 0
+    assert [t.id for t in s.project().tracks] == [1, group, 2, a, b, 3] && s.layers_of(2) == [a, b]
+    assert s.project().tracks.view_of().all({ t => t.group == if has([2, a, b], t.id) { group } else { 0 } })
+    assert s.track(group) is .Some(g) && g.name == "B layers" && g.kind == GROUP
+    // A copy of the group is on its own.
+    let copy = s.duplicate_track(group) ?? 0
+    let inside = [t.id for t in s.project().tracks if t.group == copy]
+    assert s.layers_of(inside[0]) == inside[1..] && s.layers_of(2) == [a, b]
+    assert s.undo() && s.undo() && s.undo() && s.project() == before && s.add_layer(99, "X").is_none() && s.add_layer(2, " ").is_none()
+}
+
+test "without its source a layer keeps its own notes only" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1 }))
+    assert s.delete_track(1) && s.track(2) is .Some(t) && t.layer.is_none() && heard_notes(s, 2).is_empty()
+    assert s.undo() && s.layers_of(1) == [2]
+}
+
+test "a frozen layer is made with the notes of its source and is outdated once they change" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1, low: 60 }))
+    assert s.can_freeze(2) == [2] && s.part_end(Part.Track { id: 2 }) == 8.0
+    let w = part_plan(s, Part.Track { id: 2 })
+    assert w[8] == 2.0 && w[16] == 7.0
+    let id = tone(mut s, 12.0)
+    assert s.freeze([(2, id)]) && s.outdated() == 0
+    // The sound of the source is not in it.
+    let synth = if s.track(1) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
+    assert s.set_device_param(synth, 5, 0.3) && s.outdated() == 0 && !s.set_layer(2, .None) && s.take_refusal()
+    let clip = s.project().clips[0].id
+    assert s.move_clips([clip], 1.0, 0) && s.outdated() == 1 && s.undo() && s.outdated() == 0
+    assert s.flatten(2) && s.track(2) is .Some(t) && t.layer.is_none()
+    assert s.project().clips.view_of().any({ c => c.track == 2 && c.start == 4.0 && c.sample == id })
+}
+
+test "plugins and hardware synths get the notes too" {
+    let s = keyed()
+    let plugin = s.set_plugin_instrument(2, ID, "Serum", "Xfer") ?? 0
+    s.set_layer(2, .Some(Layer { of: 1, low: 72 }))
+    let w = input_of(s, plugin)
+    assert w[8] == 2.0 && w[w.len() - 4 * w[16].to_u64() - 2..][..2] == [2.0, 4.0]
+    s.set_instrument(2, catalog.HARDWARE)
+    assert s.hardware().contains("\"notes\":[6.0,6.5,72.0,0.75,7.0,7.5,84.0,1.0]")
+}
+
+priv fn at(p: Project, row: u32, track: u32) -> u64 { cell_index(p, row, track) ?? 99 }
+
+test "a layer has a cell beside each of its source" {
+    let s = keyed()
+    s.set_layer(2, .Some(Layer { of: 1, transpose: 12 }))
+    s.set_layer(3, .Some(Layer { of: 2 }))
+    let (one, two, three) = (s.add_row("A") ?? 0, s.add_row("B") ?? 0, s.add_row("C") ?? 0)
+    let cell = s.set_cell_notes(one, 1, "", 4.0, tune([(1.0, 1.0, 60)])) ?? 0
+    let other = s.set_cell_notes(two, 1, "", 4.0, tune([(0.0, 1.0, 61)])) ?? 0
+    s.set_cell_notes(two, 3, "", 4.0, tune([(0.0, 1.0, 40)]))
+    s.set_cell_sample(three, 1, 1)
+    let p = with_layer_cells(s.p.clone(), s.lists)
+    let rows = cell_rows(s.lists, p, Take {})
+    assert p.cells.len() == 9 && rows[at(p, one, 2)] == [[1.0, 2.0, 72.0, 0.5]] && rows[at(p, one, 3)] == rows[at(p, one, 2)]
+    assert rows[at(p, two, 2)] == [[0.0, 1.0, 73.0, 0.5]] && rows[at(p, two, 3)] == [[0.0, 1.0, 40.0, 0.5]]
+    assert p.cells[at(p, three, 2)].clip.is_none() && p.cells[at(p, three, 3)].clip.is_none()
+    assert read_words(s, 0.0)[19] == 9.0
+    let ids = s.layer_cells(cell)
+    assert [x.0 for x in ids] == [2, 3] && ids[0].1 >= 2147483648 && ids[0].1 != ids[1].1 && s.layer_cells(other).len() == 1
+    s.set_plugin_instrument(2, ID, "Serum", "Xfer")
+    assert s.layer_cells(cell)[0] == (2, 0)
+}
+
+test "a file keeps layers, and damaged ones are refused" {
+    let s = keyed()
+    let mark = "\"layer\":{\"of\":1,\"low\":0,\"high\":60,\"soft\":1,\"loud\":127,\"transpose\":-12}"
+    assert !s.save().contains("layer")
+    s.set_layer(2, .Some(Layer { of: 1, high: 60, transpose: -12 }))
+    s.set_layer(3, .Some(Layer { of: 2 }))
+    let good = s.save()
+    assert good.contains(mark)
+    let t = Session.new()
+    t.load(std.bytes.of_str(good))?
+    assert t.project() == s.project()
+    for bad in ["\"of\":3", "\"of\":2", "\"of\":77", "\"of\":1,\"low\":61", "\"of\":1,\"soft\":0"] {
+        let text = if bad.contains("low") { mark.replace("\"of\":1,\"low\":0", bad) } else if bad.contains("soft") { mark.replace("\"soft\":1,", "\"soft\":0,") } else { mark.replace("\"of\":1", bad) }
+        assert load_reason(mut t, good.replace(mark, text)) == "a track takes notes from a track that cannot give them"
+    }
+    // Sent together they stay together; alone the layer keeps its own notes.
+    let into = fixture()
+    let both = s.export_tracks([1, 2]) ?? ""
+    let made = into.add_tracks(std.bytes.of_str(both), [])?
+    assert into.layers_of(made[0]) == [made[1]]
+    let alone = into.add_tracks(std.bytes.of_str(s.export_tracks([2]) ?? ""), [])?
+    assert into.track(alone[0]) is .Some(x) && x.layer.is_none()
+}
