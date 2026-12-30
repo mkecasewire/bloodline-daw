@@ -1,0 +1,91 @@
+/// Turn a continuous pitch curve into editable notes.
+namespace transcribe
+
+// A slide keeps moving at a comparable speed for at least two more hops
+// on one side of a potential boundary.
+priv fn continues(curve: [Point], i: u64, step: f64) -> bool {
+    if i + 2 >= curve.len() || curve[i].hz == 0.0 || curve[i + 1].hz == 0.0 || curve[i + 2].hz == 0.0 { return false }
+    for j in i..i + 2 {
+        let ratio = (midi_pitch(curve[j + 1].hz) - midi_pitch(curve[j].hz)) / step
+        if ratio < 0.35 || ratio > 3.0 { return false }
+    }
+    true
+}
+
+// Use abrupt pitch steps for legato boundaries. Rounding each pitch to a
+// semitone first would split vibrato into a series of neighbouring notes.
+priv fn new_attack(curve: [Point], level: [f64], i: u64, prev: u64) -> bool {
+    if i - prev > 2 { return true }
+    let step = midi_pitch(curve[i].hz) - midi_pitch(curve[prev].hz)
+    if step.abs() >= 0.35 && !continues(curve, i, step) && !(prev >= 2 && continues(curve, prev - 2, step)) {
+        if step.abs() >= 0.6 { return true }
+        // A single semitone often straddles two 10 ms hops in the analysis window.
+        if prev > 0 && curve[prev - 1].hz > 0.0 {
+            let span = (midi_pitch(curve[i].hz) - midi_pitch(curve[prev - 1].hz)).abs()
+            if span >= 0.8 { return true }
+        }
+    }
+    if i < 3 || i + 1 >= level.len() { return false }
+    // A deep amplitude dip followed by an attack can repeat the same pitch.
+    let before = std.num.max(level[i - 3], level[i - 2])
+    let after = std.num.max(level[i], level[i + 1])
+    return level[i - 1] < 0.55 * std.num.min(before, after) && level[i] > level[i - 1]
+}
+
+priv fn finish_note(mut notes: Vec<Note>, curve: [Point], level: [f64], first: u64, end: u64, duration: f64, scale: f64) {
+    let sum: f64 = 0.0
+    let count: u64 = 0
+    let peak: f64 = 0.0
+    for i in first..end {
+        if curve[i].hz > 0.0 {
+            sum += midi_pitch(curve[i].hz)
+            count += 1
+            peak = std.num.max(peak, level[i])
+        }
+    }
+    // Reject transient pitch guesses at attacks and in noise.
+    if count < 5 || peak < 0.0001 { return }
+    let mean = sum / count.to_f64()
+    let pitch = std.f64.round(mean)
+    let start = curve[first].time
+    let stop = std.num.min(duration, end.to_f64() / 100.0)
+    let velocity = std.f64.round(127.0 * std.f64.sqrt(peak))
+    notes.push(Note {
+        start: start * scale
+        length: (stop - start) * scale
+        pitch: pitch.to_u8()
+        velocity: std.f64.clamp(velocity, 1.0, 127.0).to_u8()
+        cents: (mean - pitch) * 100.0
+    })
+}
+
+/// Transcribe a single voice in seconds, or unquantised quarter-note beats at the given tempo.
+pub fn melody(r: Recording, bpm: Option<f64>) -> Vec<Note> {
+    let curve = pitch_curve(r)
+    if curve.is_empty() { return [] }
+    let duration = r.samples.len().to_f64() / r.rate
+    let scale = time_scale(bpm)
+    let level: Vec<f64> = Vec.with_capacity(curve.len())
+    for i in 0..curve.len() {
+        let from = (std.num.max(0.0, curve[i].time - 0.005) * r.rate).to_u64()
+        let to = std.num.min(r.samples.len(), ((curve[i].time + 0.005) * r.rate).to_u64())
+        let peak: f64 = 0.0
+        for j in from..to { peak = std.num.max(peak, r.samples[j].abs().to_f64()) }
+        level.push(peak)
+    }
+    let notes: Vec<Note> = []
+    let first = curve.len()
+    let prev: u64 = 0
+    for i in 0..curve.len() {
+        if curve[i].hz == 0.0 { continue }
+        if first == curve.len() {
+            first = i
+        } else if new_attack(curve, level, i, prev) {
+            finish_note(mut notes, curve, level, first, prev + 1, duration, scale)
+            first = i
+        }
+        prev = i
+    }
+    finish_note(mut notes, curve, level, first, prev + 1, duration, scale)
+    notes
+}
