@@ -153,7 +153,8 @@ test "a sound dragged onto a drum pad plays from it" {
     r.press_button("Sounds")
     look_for(mut r, "rim")
     // The third pad.
-    r.drag(0, (60.0, row(1.0)), (8.0 + 2.5 * PAD_W, r.m.h - STATUS_H - r.m.dock_h() + 1.0 + TABS_H + PAD_TOP + 0.5 * PAD_H))
+    let (x, y, w, h) = r.control("Pad 3")
+    r.drag(0, (60.0, row(1.0)), (x + w / 2.0, y + h / 2.0))
     assert host_asked(mut r, 77) == [1.0]
     let id = hand_over(mut r, 1, 0.5)
     assert r.m.song.device(drums) is .Some(d) && d.samples[(2 * catalog.PAD_LAYERS).to_u64()] == id

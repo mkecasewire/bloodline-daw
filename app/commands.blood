@@ -71,6 +71,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
     all.append_move(line_commands())
+    all.append_move(pad_commands(m))
     all.append_move(range_commands())
     for mode in [RulerMode.Bars, .Time, .Both] {
         all.push(Command { name: "Ruler: ${mode.name()}", msg: .SetRuler { mode }, lanes: true })

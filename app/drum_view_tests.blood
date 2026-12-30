@@ -1,0 +1,283 @@
+/// Drives the panel of the drum machine with pointer, keys and dropped files.
+namespace app;
+
+// A drum machine in a window of this size.
+priv fn pads_rig(w: f64, h: f64) -> Rig {
+    let r = instrument_rig(catalog.DRUMS)
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+priv fn pads_device(r: Rig) -> session.Device { if r.m.open_drums() is .Some((_, x)) { x } else { [d.clone() for t in r.m.song.project().tracks if t.instrument is .Some(d)][0].clone() } }
+
+priv fn drum_value(r: Rig, pad: u32, k: u32) -> f64 { pads_device(r).params[(pad * catalog.PAD_PARAMS + k).to_u64()] }
+
+priv fn centre(b: (f64, f64, f64, f64)) -> (f64, f64) { (b.0 + b.2 / 2.0, b.1 + b.3 / 2.0) }
+
+// The notes that the pads asked the host for since the last time, as key × 128 + velocity, −1 for the end of one.
+priv fn struck(mut r: Rig) -> Vec<f64> {
+    let out = [x for (e, x) in r.m.effects if e == SOUND_NOTE]
+    r.m.effects.clear()
+    out
+}
+
+test "a click on a pad plays and chooses it, louder towards the top, and changes nothing in the song" {
+    let r = pads_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    let _ = struck(mut r)
+    let (x, y, w, h) = r.control("Pad 7")
+    let loud: Vec<f64> = []
+    for at in [y + 2.0, y + h - 2.0] {
+        r.press(0, x + w / 2.0, at)
+        assert r.m.dock is .Some(d) && d.pad == 6 && r.m.lit_pads(d.track)[6]
+        r.lift(0, x + w / 2.0, at)
+        assert r.m.dock is .Some(d) && !r.m.lit_pads(d.track)[6]
+        let notes = struck(mut r)
+        assert notes.len() == 2 && notes[1] == -1.0 && std.f64.floor(notes[0] / 128.0) == 42.0
+        loud.push(notes[0] - 42.0 * 128.0)
+    }
+    assert loud[0] > 110.0 && loud[1] < 40.0 && loud[1] >= 1.0
+    r.tab_to("Pad 9")
+    r.key(0, 13.0)
+    assert r.m.dock is .Some(d) && d.pad == 8 && struck(mut r) == [44.0 * 128.0 + 102.0, -1.0]
+    assert r.m.song.save() == before
+}
+
+test "a pad lights up with the notes of the song and of the keys" {
+    let r = pads_rig(1280.0, 720.0)
+    let .Some(d) = r.m.dock else { assert false; return }
+    let hits = [notes.Note { start: x.0, length: 0.5, pitch: x.1 } for x in [(0.0f64, 36i32), (1.0, 38), (1.0, 42), (1.5, 60)]]
+    assert r.m.song.add_note_clip(d.track, "Beat", 16.0, 4.0, hits).is_some()
+    r.m.place(session.beats_to_seconds(17.02, r.m.bpm()), true)
+    let lit = r.m.lit_pads(d.track)
+    assert lit[2] && lit[6] && [x for x in lit if x].len() == 2
+    r.m.place(session.beats_to_seconds(17.9, r.m.bpm()), true)
+    assert [x for x in r.m.lit_pads(d.track) if x].is_empty()
+    r.m.place(session.beats_to_seconds(17.02, r.m.bpm()), false)
+    assert [x for x in r.m.lit_pads(d.track) if x].is_empty()
+    r.m.live_play.held[36] = true
+    assert r.m.live_track() == d.track && r.m.lit_pads(d.track)[0]
+}
+
+test "each knob of the chosen pad turns by pointer and key, one undo step each" {
+    let r = pads_rig(1024.0, 640.0)
+    r.press_button("Pad 3")
+    let before = r.m.song.save()
+    for (name, k) in [("Pitch", 1u32), ("Decay", 4), ("Low pass", 7), ("Pan", 5), ("Level", 6), ("Velocity", 8), ("Start", 2), ("Length", 3)] {
+        let (x, y, w, _) = r.control(name)
+        let old = drum_value(r, 2, k)
+        let down = old == (if catalog.param(catalog.DRUMS, k) is .Some(p) { p.max } else { 0.0 })
+        r.drag(0, (x + w / 2.0, y + 8.0), (x + w / 2.0, y + (if down { 28.0 } else { -12.0 })))
+        assert if down { drum_value(r, 2, k) < old } else { drum_value(r, 2, k) > old }
+        one_step(mut r, before)
+        r.tab_to(name)
+        r.key(0, if down { 63233.0 } else { UP_KEY })
+        assert if down { drum_value(r, 2, k) < old } else { drum_value(r, 2, k) > old }
+        one_step(mut r, before)
+    }
+    // Only this pad moved.
+    let (x, y) = centre(r.control("Decay"))
+    r.twice((x, y))
+    assert r.m.song.save() == before
+}
+
+test "every setting of every pad can be reached and stays in the window" {
+    for (w, h) in [(1600.0f64, 900.0f64), (1280.0, 720.0), (1024.0, 640.0), (960.0, 600.0)] {
+        let r = pads_rig(w, h)
+        for pad in [0u32, 15] {
+            r.press_button("Pad ${pad + 1}")
+            let seen: Vec<str> = []
+            for page in 0..2u64 {
+                on(mut r.m, .Instrument { msg: .Page { page } }, ui.Cmds.new())
+                r.redraw()
+                for k in 0..catalog.PAD_PARAMS {
+                    let .Some(p) = catalog.param(catalog.DRUMS, k) else { continue }
+                    for (x, y, cw, ch) in r.controls(p.name) {
+                        // One of the views has the name of a setting.
+                        if y < r.m.dock_top() || p.name == "Layers" && x < r.m.strip_w() { continue }
+                        assert x >= r.m.strip_w() && x + cw <= w && y + ch <= h - STATUS_H && cw >= 24.0 && ch >= 20.0
+                        if !seen.contains(p.name) { seen.push(p.name.clone()) }
+                    }
+                }
+            }
+            // The two switches are named by what they are set to.
+            let hidden = [k for k in 0..catalog.PAD_PARAMS if catalog.param(catalog.DRUMS, k) is .Some(p) && !seen.contains(p.name)]
+            assert hidden == [10u32, 12]
+        }
+    }
+}
+
+test "choices and switches of a pad set what they say" {
+    let r = pads_rig(1280.0, 720.0)
+    r.press_button("Pad 3")
+    let before = r.m.song.save()
+    for (name, choice, k, value) in [("Source", "Clap", 0u32, 3.0f64), ("Layers", "4", 11, 4.0), ("Choke group", "9", 9, 9.0)] {
+        r.press_button(name)
+        press_on(mut r, choice, r.controls(choice).len() - 1)
+        assert drum_value(r, 2, k) == value
+        one_step(mut r, before)
+    }
+    assert r.controls("Off").len() == 2
+    press_on(mut r, "Off", 0)
+    assert drum_value(r, 2, 12) == 1.0
+    one_step(mut r, before)
+    press_on(mut r, "Off", 1)
+    assert drum_value(r, 2, 10) == 1.0
+    one_step(mut r, before)
+}
+
+test "the handles of the picture move the start and the length under the pointer" {
+    let r = pads_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    let left = r.m.strip_w() + 12.0 + SECTION_PAD
+    let top = r.m.dock_top() + 1.0 + TABS_H + TITLE_H + SECTION_TITLE_H + 29.0
+    let (w, h) = (picture_w(r.m), picture_h(r.m))
+    r.drag(0, (left + 9.0, top + 10.0), (left + 9.0 + w / 4.0, top + 10.0))
+    assert std.f64.abs(drum_value(r, 0, 2) - 0.25) < 0.01
+    one_step(mut r, before)
+    r.drag(0, (left + w - 9.0, top + h - 10.0), (left + w / 2.0 - 9.0, top + h - 10.0))
+    assert std.f64.abs(drum_value(r, 0, 3) - 0.5) < 0.01
+    one_step(mut r, before)
+}
+
+test "level and pan of all pads are in one view, each with a name of its own" {
+    for (w, h) in [(1600.0f64, 900.0f64), (960.0, 600.0)] {
+        let r = pads_rig(w, h)
+        r.press_button("All pads")
+        let before = r.m.song.save()
+        let names = r.m.pad_names(pads_device(r))
+        let last = 0.0f64
+        for pad in 0..catalog.DRUM_PADS {
+            let level = "Level of ${names[pad.to_u64()]}, pad ${pad + 1}"
+            let pan = "Pan of ${names[pad.to_u64()]}, pad ${pad + 1}"
+            let (x, y, cw, ch) = r.control(level)
+            assert x >= last && x + cw <= w && y + ch <= h - STATUS_H
+            last = x + cw
+            // The handle stays under the pointer.
+            let rail = ch - 26.0
+            let from = y + 4.0 + rail * (1.0 - drum_value(r, pad, 6))
+            r.drag(0, (x + cw / 2.0, from), (x + cw / 2.0, from - rail * 0.25))
+            assert std.f64.abs(drum_value(r, pad, 6) - (if catalog.param(catalog.DRUMS, pad * 13 + 6) is .Some(p) { p.default } else { 0.0 }) - 0.25) < 0.02
+            one_step(mut r, before)
+            r.tab_to(pan)
+            r.key(0, END_KEY)
+            assert drum_value(r, pad, 5) == 1.0
+            one_step(mut r, before)
+        }
+    }
+}
+
+// Presses a line in the menu of a pad.
+priv fn from_menu(mut r: Rig, pad: u32, what: str) {
+    let (x, y) = centre(r.control("Pad $pad"))
+    on(mut r.m, .Open { menu: .Drum { menu: .Pad { pad: pad - 1, x, y } } }, ui.Cmds.new())
+    r.redraw()
+    press_on(mut r, what, r.controls(what).len() - 1)
+}
+
+test "a pad is renamed, copied, swapped and cleared from its menu, one undo step each" {
+    let r = pads_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    from_menu(mut r, 1, "Rename pad")
+    assert r.m.edit is .Some(e) && e.focused && e.field.value == "Kick"
+    let field = ui.TextField {}
+    field.set("Boom")
+    if r.m.edit is .Some(e) { r.m.edit = .Some(Edit { what: e.what, field: move field, focused: true }) }
+    r.key(0, 13.0)
+    assert r.m.pad_names(pads_device(r))[0] == "Boom" && r.m.edit.is_none()
+    one_step(mut r, before)
+    from_menu(mut r, 1, "Copy to another pad…")
+    r.press_button("To pad 16")
+    assert drum_value(r, 15, 0) == 0.0 && r.m.pad_names(pads_device(r))[15] == "Kick 2" && r.m.dock is .Some(d) && d.pad == 15
+    one_step(mut r, before)
+    from_menu(mut r, 1, "Swap with another pad…")
+    r.press_button("To pad 3")
+    let names = r.m.pad_names(pads_device(r))
+    assert names[0] == "Snare" && names[2] == "Kick"
+    one_step(mut r, before)
+    from_menu(mut r, 3, "Clear pad")
+    assert r.m.pad_names(pads_device(r))[2] == "Empty"
+    one_step(mut r, before)
+    from_menu(mut r, 3, "Own track")
+    one_step(mut r, before)
+}
+
+test "several files dropped on a pad fill it and the pads after it, and a layer those after it" {
+    let r = pads_rig(1280.0, 720.0)
+    let files = [1u32, sample(mut r.m, "snap", 1.0), sample(mut r.m, "clack", 1.0)]
+    let tracks = r.m.song.project().tracks.len()
+    let (x, y) = centre(r.control("Pad 14"))
+    for id in files { assert r.m.import_end(id, x, y) }
+    let d = pads_device(r)
+    assert [d.samples[(13 + i) * 8] for i in 0..3u64] == files && [drum_value(r, 13 + i, 0) for i in 0..3u32] == [6.0, 6.0, 6.0]
+    assert r.m.song.project().tracks.len() == tracks && clips(r) == START
+    // There is no pad after the last one.
+    let full = r.m.song.save()
+    assert !r.m.import_end(1, x, y) && r.m.song.save() == full
+    for _ in 0..3 { r.key(CTRL, 122.0) }
+    assert pads_device(r).samples.view_of().all({ s => s == 0 })
+    r.press_button("Pad 1")
+    let (lx, ly) = centre(r.control("3"))
+    for id in files { assert r.m.import_end(id, lx, ly) }
+    assert pads_device(r).samples[0..6].to_vec() == [0u32, 0, files[0], files[1], files[2], 0]
+    assert drum_value(r, 0, 11) == 5.0
+}
+
+test "a file from the list goes to the picture's layer, and beside the pads nothing happens" {
+    let r = pads_rig(1280.0, 720.0)
+    let before = r.m.song.save()
+    r.drag(0, (60.0, file(0.0)), (r.m.strip_w() + 100.0, r.m.h - STATUS_H - 60.0))
+    assert pads_device(r).samples[0] == 1
+    one_step(mut r, before)
+    let (x, y) = centre(r.control("Pan"))
+    r.drag(0, (60.0, file(0.0)), (x, y))
+    assert r.m.song.save() == before
+}
+
+test "a new recording takes the name of the pad away" {
+    let r = pads_rig(1280.0, 720.0)
+    assert r.m.song.rename_pad(pads_device(r).id, 0, "Boom")
+    r.redraw()
+    let (x, y) = centre(r.control("Pad 1"))
+    r.drag(0, (60.0, file(0.0)), (x, y))
+    assert r.m.pad_names(pads_device(r))[0] == "loop"
+}
+
+test "velocities are shared among the layers without a gap, as they play" {
+    for used in 1..9u32 {
+        let next = 1u32
+        for layer in 0..used {
+            let (low, high) = layer_range(used, layer)
+            assert low == next && high >= low
+            next = high + 1
+            for v in [low, high] { assert std.num.min(used - 1, (v.to_f64() / 127.0 * used.to_f64()).to_u32()) == layer }
+        }
+        assert next == 128
+        let end = 0.0f64
+        for layer in 0..catalog.PAD_LAYERS {
+            let (at, w) = layer_box(used, layer, LAYERS_W)
+            assert at >= end && w >= 17.0 && at + w <= LAYERS_W
+            end = at + w
+        }
+    }
+}
+
+test "automation and a macro on a pad show in the panel, and a lane refuses the hand" {
+    let r = pads_rig(1280.0, 720.0)
+    let id = pads_device(r).id
+    assert r.m.song.set_lane_points(r.m.setting_control(id, 1), [session.Point { beat: 0.0, value: 12.0 }])
+    let moved = r.m.song.move_by(r.m.setting_control(id, 6), .None, .None)
+    assert moved is .Some(of) && r.m.song.set_macro(of, 0.0)
+    r.redraw()
+    assert r.has_control_value("Pitch", "\u{1}slider\u{1}75\u{1}12 semitones") && r.has_control_value("Level", "\u{1}slider\u{1}0\u{1}0")
+    let before = r.m.song.save()
+    let (x, y) = centre(r.control("Pitch"))
+    r.drag(0, (x, y), (x, y - 20.0))
+    assert r.m.song.save() == before && r.m.notice.contains("follows its automation lane")
+    let (lx, ly) = centre(r.control("Level"))
+    on(mut r.m, .Context { area: .Handle { id, across: .None, up: .Some(6) }, x: lx, y: ly }, ui.Cmds.new())
+    assert r.m.menu is .Control { of, .. } && of == r.m.setting_control(id, 6)
+}

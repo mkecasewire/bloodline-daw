@@ -399,6 +399,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Slices { msg: asked } => m.on_slices(asked)
         .Beat { msg: asked } => m.on_beat(asked)
+        .Drum { msg: asked } => m.on_drum(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
@@ -740,6 +741,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Level { knob } => gain_text(m.knob(knob))
         .Macro { of } => if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { return }
         .Delay { id } => shift_text(m.delay_of(id))
+        .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) { m.pad_names(x)[pad.to_u64()].clone() } else { return }
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
@@ -779,6 +781,7 @@ pub fn Model.finish_edit(mut m: Model) {
             if !(if place is .Some(p) { m.song.rename_cell(p.row, p.track, text) } else { m.song.rename_clip(id, text) }) { m.notice = "Enter a clip name." }
         }
         .Macro { of } => if !m.song.name_macro(of, text) { m.notice = "Enter a name for this macro." }
+        .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) && text.trim() != m.pad_names(x)[pad.to_u64()] { let _ = m.song.rename_pad(id, pad, text) }
         .Setting { id, index } | .Turned { id, index, .. } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {

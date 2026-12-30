@@ -191,7 +191,7 @@ pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
-    if s.model.live_play.on { s.model.stale = true }
+    if s.model.live_play.on || s.model.open_drums().is_some() { s.model.stale = true }
     true
 }
 
