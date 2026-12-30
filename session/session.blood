@@ -116,6 +116,9 @@ pub struct Clip {
     /// Set if its source holds several takes.
     @std.Json(omit_empty)
     pub takes: Option<Takes> = .None
+    /// One of the track colours, if it has its own.
+    @std.Json(omit_empty)
+    pub colour: Option<u32> = .None
 }
 
 /// Everything undo covers. Tracks are in display order; clips are in no particular order.

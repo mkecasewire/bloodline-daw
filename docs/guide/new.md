@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
+  Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
 - **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move
   clips, Alt to trim and fade them, and press N in the note editor to write notes. You can also change every shortcut.
   [Preferences: Keyboard](app) Read more in [Keyboard and mouse shortcuts](shortcuts.md).

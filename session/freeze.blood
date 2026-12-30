@@ -278,7 +278,8 @@ pub fn Session.bounce(mut s: Session, parts: [(Part, u32)]) -> Vec<u32> {
         if dur < MIN_CLIP_S { s.p = before; return [] }
         let id = new_id(mut s.p)
         made.push(id)
-        place(mut s.p, [Clip { id, track, sample, name: clips[0].name.clone(), start, offset, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0 }])
+        let colour = if clips.all({ c => c.colour == clips[0].colour }) { clips[0].colour } else { Option<u32>.None }
+        place(mut s.p, [Clip { id, track, sample, name: clips[0].name.clone(), start, offset, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, colour }])
     }
     if finish(mut s, move before) { made } else { [] }
 }
@@ -400,7 +401,7 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     }
     song.tracks = tracks
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
-    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None }
+    for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None }
     song.video = .None
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.

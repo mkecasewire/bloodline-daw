@@ -102,9 +102,10 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
             line = y
             for x in mut taken { x = false }
         }
-        let ink = TrackInks.of(track_colour(p.tracks[row].colour)).map
+        let hue = TrackInks.of(track_colour(p.tracks[row].colour)).map
         for i in rows[row] {
             let c: view session.Clip = p.clips[i]
+            let ink = if c.colour is .Some(k) { TrackInks.of(track_colour(k)).map } else { hue }
             let from = std.f64.round(c.start * scale)
             let to = std.f64.max(from + 1.0, std.f64.round(c.end(p.bpm) * scale) - 1.0)
             let x = std.num.min(from.to_u64(), taken.len())
