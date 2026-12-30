@@ -91,7 +91,6 @@ export const PANELS = [
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   morePages('Strings'),
   morePages('Organ'),
-  toggled('keys below an instrument', notes, 'Use instrument: Organ', 'Instrument of the track', 'Keys below the instrument on or off'),
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan', 'Rotating speaker'].map((name) => effect(name)),
 ]
