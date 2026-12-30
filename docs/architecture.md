@@ -175,6 +175,10 @@ choose the folder with its audio, `13` convert that audio and build the project.
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
 up and down. `web/blood-ui/host.js` asks after every step and turns them into CSS cursors.
 
+The mixer (`app/mixer.blood`) takes the place of the arrangement, by its button or the M key. It keeps no values of its
+own: it shows and changes the same tracks, selection and peaks. What it is scrolled to is part of the view, and so are the
+held overload marks. The arrangement's view waits unchanged.
+
 Track heights and folding are part of the view: they are neither saved nor undone. While a drag scrolls the lanes, the app
 asks for a frame at a time through the header of `step_surface`.
 

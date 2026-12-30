@@ -474,7 +474,7 @@ test "pressing Tap counts once, and a series is one undo step" {
 }
 
 test "the bar fits down to 830 pixels, and its menus open under their buttons" {
-    let widths: [f64; 8] = [830.0, 929.0, 930.0, 1119.0, 1120.0, 1239.0, 1240.0, 1440.0]
+    let widths: [f64; 12] = [830.0, 929.0, 930.0, 984.0, 985.0, 1169.0, 1170.0, 1239.0, 1240.0, 1299.0, 1300.0, 1440.0]
     for w in widths {
         for name in ["A", "A long project name that is cut off"] {
             let r = Rig { m: Model.new(w, 900.0), s: ui.web.Surface.open<Msg>(w.to_f32(), 900.0, false), t: 0 }
@@ -499,7 +499,7 @@ test "the bar fits down to 830 pixels, and its menus open under their buttons" {
 
 test "menus open, act and close with Escape or a click elsewhere" {
     let r = Rig.new()
-    let grid = r.m.w - 326.0
+    let grid = r.m.w - 381.0
     r.click(0, grid, 19.0)
     assert r.m.menu is .Grid
     r.key(0, 27.0)
@@ -1414,4 +1414,240 @@ test "removing unused files asks first and protects the song and its history" {
     assert r.m.song.sample(keep).is_some() && r.m.song.sample(1).is_some()
     assert r.m.notice.contains("Kept 1")
     assert r.m.song.undo() && r.m.song.clip(clip).is_some()
+}
+
+// The mixer
+
+// Tracks A and B with clips, C without, and the returns Room and Echo, in the mixer.
+priv fn desk() -> Rig {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    assert r.m.song.add_return("Room").is_some() && r.m.song.add_return("Echo").is_some()
+    r.key(0, 109.0)
+    assert r.m.mixer
+    r
+}
+
+priv fn id_of(r: Rig, name: str) -> u32 {
+    for t in r.m.song.project().tracks { if t.name == name { return t.id } }
+    0
+}
+
+priv fn names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], " ") }
+
+priv fn group_of(r: Rig, name: str) -> u32 { if r.m.song.track(id_of(r, name)) is .Some(t) { t.group } else { 0 } }
+
+priv fn gain(r: Rig, name: str) -> f64 { r.m.knob(.Volume { id: id_of(r, name) }) }
+
+// Clicks a control at a part of its width and height.
+priv fn hit(mut r: Rig, name: str, across: f64, down: f64) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w * across, y + h * down)
+}
+
+test "every mixer control changes what the arrangement shows, one undo step each" {
+    let r = desk()
+    let before = r.m.song.save()
+    // The top and the bottom of the rail are +6 dB and silence.
+    let (x, y, w, h) = r.control("A level")
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y - 40.0))
+    assert std.f64.abs(gain(r, "A") - 1.9953) < 0.001
+    r.m.song.undo()
+    assert r.m.song.save() == before
+    r.redraw()
+    r.drag(0, (x + w / 2.0, y + 60.0), (x + w / 2.0, y + h + 40.0))
+    assert gain(r, "A") == 0.0
+    // The handle moves with the pointer from where it was taken.
+    r.m.song.undo()
+    r.redraw()
+    let unity = y + FADER_PAD + (h - 2.0 * FADER_PAD) / 8.0
+    r.click(0, x + w / 2.0, unity + 4.0)
+    assert r.m.song.save() == before
+    r.drag(0, (x + w / 2.0, unity + 4.0), (x + w / 2.0, unity + 4.0 + (h - 2.0 * FADER_PAD) / 8.0))
+    assert std.f64.abs(gain(r, "A") - 0.5012) < 0.001
+    hit(mut r, "A pan", 0.99, 0.5)
+    assert r.m.knob(.Pan { id: id_of(r, "A") }) > 0.95
+    hit(mut r, "M", 0.5, 0.5)
+    hit(mut r, "S", 0.5, 0.5)
+    let a = id_of(r, "A")
+    assert r.m.song.track(a) is .Some(t) && t.mute && t.solo
+    // The same values in the arrangement.
+    r.key(0, 109.0)
+    assert !r.m.mixer && r.controls("A volume").len() == 1
+    hit(mut r, "A volume", UNITY, 0.5)
+    r.key(0, 109.0)
+    assert gain(r, "A") == 1.0
+    hit(mut r, "Main level", 0.5, 0.999)
+    assert r.m.song.project().master_gain == 0.0
+}
+
+test "a level is typed, and nonsense changes nothing" {
+    let r = desk()
+    let what = Editing.Level { knob: .Volume { id: id_of(r, "B") } }
+    let (x, y, w, h) = r.controls("0.0 dB")[1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.edit is .Some(e) && e.what == what && r.controls("B level").len() == 2
+    let field = ui.TextField {}
+    field.set("-6")
+    r.m.edit = .Some(Edit { what, field, focused: true })
+    r.key(0, 13.0)
+    assert std.f64.abs(gain(r, "B") - 0.5012) < 0.001
+    r.m.start_edit(what)
+    let bad = ui.TextField {}
+    bad.set("loud")
+    r.m.edit = .Some(Edit { what, field: bad, focused: true })
+    r.m.finish_edit()
+    assert std.f64.abs(gain(r, "B") - 0.5012) < 0.001 && !r.m.notice.is_empty()
+}
+
+test "sends turn on, move, reset and go" {
+    let r = desk()
+    let a = id_of(r, "A")
+    let room = id_of(r, "Room")
+    assert r.controls("Off").len() == 6
+    hit(mut r, "Off", 0.5, 0.5)
+    assert r.m.send(a, room) == .Some(1.0)
+    hit(mut r, "A to Room", 0.0, 0.5)
+    assert r.m.send(a, room) == .Some(0.0)
+    // A send at no level is still a send.
+    hit(mut r, "\u{2212}\u{221E} dB", 0.5, 0.5)
+    hit(mut r, "Reset to 0 dB", 0.5, 0.5)
+    assert r.m.send(a, room) == .Some(1.0)
+    let (x, y, w, h) = r.control("A to Room")
+    r.send(3, 0, x + w / 2.0, y + h / 2.0)
+    r.m.menu = .Send { track: a, to: room }
+    r.redraw()
+    hit(mut r, "Remove", 0.5, 0.5)
+    assert r.m.send(a, room).is_none()
+    r.m.song.undo()
+    assert r.m.send(a, room) == .Some(1.0)
+    // Deleting the return says whose sends went.
+    r.redraw()
+    hit(mut r, "Room", 0.5, 0.01)
+    r.key(0, DELETE)
+    assert names(r) == "A B C Echo" && r.m.notice.contains("A")
+}
+
+test "the selection is the arrangement's, and arrows step through the strips" {
+    let r = desk()
+    hit(mut r, "B", 0.5, 0.01)
+    assert r.m.track == .Some(id_of(r, "B"))
+    // The strip has the focus after the click.
+    r.key(0, 63235.0)
+    assert r.m.track == .Some(id_of(r, "C"))
+    r.key(0, LEFT)
+    r.key(0, LEFT)
+    assert r.m.track == .Some(id_of(r, "A"))
+    assert clips(r) == START
+    let (left, top, zoom) = (r.m.left, r.m.top, r.m.zoom)
+    r.key(0, 27.0)
+    assert !r.m.mixer && r.m.track == .Some(id_of(r, "A")) && (left, top, zoom) == (r.m.left, r.m.top, r.m.zoom)
+}
+
+test "strips stand in the order of the tracks" {
+    let r = desk()
+    assert r.control("A level").0 < r.control("B level").0
+    r.m.song.reorder_track(id_of(r, "A"), 1)
+    r.redraw()
+    assert r.control("A level").0 > r.control("B level").0 && r.control("A level").0 < r.control("C level").0
+}
+
+test "groups take the selected tracks, routes change, and deleting a full group asks" {
+    let r = desk()
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    r.redraw()
+    hit(mut r, "+ Group", 0.5, 0.5)
+    let group = id_of(r, "Group 1")
+    assert names(r) == "Group 1 A B C Room Echo" && r.m.track == .Some(group)
+    assert group_of(r, "A") == group && group_of(r, "B") == group && group_of(r, "C") == 0
+    r.m.song.undo()
+    assert names(r) == "A B C Room Echo"
+    r.m.song.redo()
+    r.redraw()
+    hit(mut r, "C goes to", 0.5, 0.5)
+    hit(mut r, "    Group 1", 0.5, 0.5)
+    assert group_of(r, "C") == group
+    hit(mut r, "A goes to", 0.5, 0.5)
+    hit(mut r, "Main", 0.5, 0.5)
+    assert group_of(r, "A") == 0
+    r.m.track = .Some(group)
+    r.redraw()
+    r.key(0, DELETE)
+    assert r.m.song.track(group).is_some()
+    hit(mut r, "Delete all", 0.5, 0.5)
+    assert names(r) == "A Room Echo"
+    r.m.song.undo()
+    r.m.track = .Some(group)
+    r.redraw()
+    r.key(0, DELETE)
+    hit(mut r, "Ungroup", 0.5, 0.5)
+    assert r.m.song.track(group).is_none() && r.m.song.track(id_of(r, "B")).is_some()
+}
+
+test "audio for a group goes to a track of its own" {
+    let r = desk()
+    r.m.song.add_group("G")
+    r.m.track = .Some(id_of(r, "G"))
+    let id = r.m.song.samples()[0].id
+    r.m.add_file(id)
+    assert names(r) == "A B C Room Echo G loop"
+}
+
+test "an overload stays marked until it is clicked" {
+    let r = desk()
+    r.m.meters([0.5, 0.5, 0.2, 1.5, 0.1, 0.1])
+    r.m.meters([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    r.redraw()
+    assert r.controls("Clear the overload mark").len() == 1
+    hit(mut r, "Clear the overload mark", 0.5, 0.3)
+    assert r.controls("Clear the overload mark").is_empty()
+}
+
+test "a hundred strips scroll, and the selected one comes into view" {
+    let r = Rig.empty()
+    for i in 0..100 { assert r.m.song.add_track("T$i").is_some() }
+    r.key(0, 109.0)
+    let shown = r.controls("M").len()
+    assert shown >= 9 && shown <= 11 && r.controls("T0").len() == 1
+    assert r.m.wheel(600.0, 400.0, 0.0, 550.0, SHIFT)
+    r.redraw()
+    assert r.m.desk_first == 5 && r.controls("T4").is_empty() && r.controls("T5").len() == 1
+    r.m.wheel(600.0, 400.0, 10000.0, 0.0, 0)
+    r.m.wheel(600.0, 400.0, 10000.0, 0.0, 0)
+    r.redraw()
+    assert r.controls("T99").len() == 1 && r.controls("Main level").len() == 1
+    r.key(0, 109.0)
+    r.m.track = .Some(id_of(r, "T3"))
+    r.key(0, 109.0)
+    assert r.controls("T3").len() == 1
+}
+
+test "small windows keep every fader above the buttons, and many sends scroll together" {
+    let sizes: [(f64, f64); 4] = [(1440.0, 900.0), (1280.0, 720.0), (1000.0, 640.0), (900.0, 500.0)]
+    for (w, h) in sizes {
+        let r = desk()
+        for i in 0..8 { assert r.m.song.add_return("R$i").is_some() }
+        r.m.w = w
+        r.m.h = h
+        r.m.clamp_view()
+        let s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        let small = Rig { m: r.m, s, t: 0 }
+        small.redraw()
+        let (_, y, _, tall) = small.control("A level")
+        let (_, below, _, high) = small.control("M")
+        assert tall >= 90.0 && y + tall <= below && below + high <= h - STATUS_H
+        if h < 640.0 {
+            hit(mut small, "0 sends", 0.5, 0.5)
+            hit(mut small, "Off", 0.5, 0.5)
+            assert small.m.send(id_of(small, "A"), id_of(small, "Room")) == .Some(1.0)
+            // The list stays open.
+            hit(mut small, "0.0 dB", 0.5, 0.5)
+            continue
+        }
+        assert small.controls("A to Room").len() == 1 && small.controls("A to R7").is_empty()
+        let (sx, sy, _, _) = small.control("A to Room")
+        small.m.wheel(sx + 4.0, sy, 0.0, 5000.0, 0)
+        small.redraw()
+        assert small.controls("A to R7").len() == 1 && small.controls("B to R7").len() == 1
+    }
 }

@@ -83,7 +83,9 @@ priv fn Model.add_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64
 /// unknown or incomplete, or the project is full; the new track may then remain, so call it within a gesture.
 pub fn Model.place_clip(mut m: Model, sample: u32, target: Option<u32>, beat: f64) -> bool {
     let name = if m.song.sample(sample) is .Some(s) && s.complete() { s.name.clone() } else { return false }
-    let track = target ?? m.song.add_track(name) ?? 0
+    // Groups and returns hold no clips.
+    let lane: Option<u32> = if target is .Some(t) && m.song.track(t) is .Some(x) && x.kind != session.TRACK { .None } else { target }
+    let track = lane ?? m.song.add_track(name) ?? 0
     let .Some(id) = m.song.add_clip(track, sample, std.f64.clamp(beat, 0.0, session.MAX_BEATS)) else { return false }
     m.picked = [id]
     m.range = .None

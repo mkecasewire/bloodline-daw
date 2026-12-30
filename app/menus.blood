@@ -1,19 +1,20 @@
 /// The menus and small dialogs that open over the screen.
 namespace app;
 
-priv const ITEM_H: f64 = 24.0
+pub const ITEM_H: f64 = 24.0
 
 /// Draws the open menu, if any.
 pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .None => ()
-        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 6.0 * ITEM_H) { mut v =>
+        .Project => panel(mut v, m, if m.w < BAR_FULL { 10.0 } else { 78.0 }, BAR_H, 170.0, 7.0 * ITEM_H) { mut v =>
             item(mut v, "rename", "Rename", 170.0, false, Msg.Edit { what: .Name })
             item(mut v, "new", "New project", 170.0, false, Msg.NewProject)
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "export", "Export WAV", 170.0, false, Msg.Export)
             item(mut v, "demo", "Load the demo song", 170.0, false, Msg.Demo)
             item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+            item(mut v, "mixer", "Mixer", 170.0, m.mixer, Msg.ToggleMixer)
         }
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 90.0, 6.0 * ITEM_H) { mut v =>
             for n in 2..8 { v.col_ix(n, ui.Box {}) { mut v =>
@@ -29,6 +30,10 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Lane { x, y } => lane_menu(mut v, m, x, y)
         .Track { id } => track_menu(mut v, m, id)
         .Keys => keys_help(mut v, m)
+        .Route { id } => route_menu(mut v, m, id)
+        .Sends { id } => sends_menu(mut v, m, id)
+        .Send { track, to } => send_menu(mut v, m, track, to)
+        .DeleteGroup { id } => ask_delete_group(mut v, m, id)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
         .RemoveUnused => {
@@ -64,7 +69,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
+/// A line of text in a dialog.
+pub fn line(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
     let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
     v.text(key, text, style)
 }
@@ -91,7 +97,8 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
     }
 }
 
-priv fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
+/// One line of a menu.
+pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
         color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
@@ -142,10 +149,13 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let row = m.song.project().tracks.find_index({ x => x.id == id }) ?? 0
     let w = 6.0 * 26.0 + 14.0
     let under = if m.is_folded(id) { FOLD_H - 1.0 } else { 32.0 }
-    panel(mut v, m, m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under, w, 3.0 * ITEM_H + 66.0) { mut v =>
+    let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
+    let group = t.kind == session.GROUP
+    panel(mut v, m, x, y, w, (if group { 4.0 } else { 3.0 }) * ITEM_H + 66.0) { mut v =>
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
         shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.DuplicateTrack { id })
         shortcut_item(mut v, "Delete", "Delete", w, Msg.DeleteTrack { id })
+        if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
                 let colour = (half * 6 + i).to_u32()
@@ -162,7 +172,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 31] = [
+    let rows: [(str, str); 32] = [
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),
@@ -189,6 +199,7 @@ priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
         ("Wheel", "Scroll; with Shift, sideways"),
         ("Ctrl+wheel", "Zoom around the pointer"),
         ("W", "Show the whole song"),
+        ("M", "Show the mixer, or go back to the arrangement"),
         ("Drag the ruler", "Sideways to scroll, up or down to zoom"),
         ("Double-click a slider", "Reset it"),
         ("Drag a track's edge", "Change its height, by the lower edge of its header"),

@@ -109,7 +109,8 @@ priv fn parse_number(text: str, unit: str) -> Option<f64> {
     if x.is_finite() { .Some(x) } else { .None }
 }
 
-priv fn parse_gain(text: str) -> Option<f64> {
+/// A gain typed in decibels, or "off".
+pub fn parse_gain(text: str) -> Option<f64> {
     if std.text.eq_ignore_ascii_case(text.trim(), "off") { return .Some(0.0) }
     let .Some(db) = parse_number(text, "db") else { return .None }
     .Some(if db <= -60.0 { 0.0 } else { std.f64.pow(10.0, std.f64.min(db, 100.0) / 20.0) })

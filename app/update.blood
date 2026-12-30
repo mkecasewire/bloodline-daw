@@ -35,20 +35,29 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .EditDone => m.finish_edit()
         .Escape => {
             m.notice = ""
-            if m.drag.is_some() { m.cancel_drag() } else { m.edit = .None; m.menu = .None }
+            if m.drag.is_some() { m.cancel_drag() } else {
+                if m.edit.is_none() && m.menu is .None { m.mixer = false }
+                m.edit = .None
+                m.menu = .None
+            }
         }
+        .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
         other => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
-            m.menu = .None
+            // The list of sends stays open while they change.
+            let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. }
+            if !stays { m.menu = .None }
+            let track = m.track
             command(mut m, move other)
             m.prune()
             m.clamp_view()
+            if m.track != track { m.reveal_strip() }
         }
     }
     m.list_files()
-    if m.detail_h() > detail { m.reveal_picked() }
+    if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
         m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
@@ -142,7 +151,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             } else if !m.picked.is_empty() {
                 let _ = m.song.delete_clips(m.picked)
             } else if m.on_track && m.track is .Some(id) {
-                let _ = m.song.delete_track(id)
+                delete_track(mut m, id)
             }
         }
         .AddTrack => {
@@ -161,7 +170,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleAuto => m.preview.auto = !m.preview.auto
         .RemoveUnused => m.remove_unused()
         .DuplicateTrack { id } => duplicate_track(mut m, id)
-        .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
+        .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
         .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
@@ -187,6 +196,24 @@ priv fn command(mut m: Model, move msg: Msg) {
             // The project stays until the audio is ready; see `app_live_build`.
             m.ask(BUILD_LIVE_SET, 0.0)
         }
+        .ToggleMixer => {
+            m.mixer = !m.mixer
+            m.hover = .None
+            m.reveal_strip()
+        }
+        .AddGroup => m.add_group()
+        .AddReturn => {
+            let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
+            if m.song.add_return("Return $n") is .Some(id) {
+                m.heights.remove(id)
+                choose_track(mut m, id)
+            } else { m.notice = "The project is full." }
+        }
+        .Ungroup { id } => { let _ = m.song.ungroup(id) }
+        .Route { id, group } => { let _ = m.song.set_track_group(id, group) }
+        .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
+        .DeleteGroup { id } => { let _ = m.song.delete_track(id) }
+        .ClearOver { id } => m.overs.retain { x => x != id }
         _ => ()
     }
 }
@@ -220,7 +247,8 @@ priv fn replace_now(mut m: Model, demo: bool) {
     m.ask(NEW_PROJECT, 0.0)
 }
 
-priv fn choose_track(mut m: Model, id: u32) {
+/// Selects a track by its header or strip.
+pub fn choose_track(mut m: Model, id: u32) {
     m.picked.clear()
     m.range = .None
     m.track = .Some(id)
@@ -232,6 +260,14 @@ priv fn duplicate_track(mut m: Model, id: u32) {
         m.set_height(copy, m.height(id))
         choose_track(mut m, copy)
     }
+}
+
+// Asks before a group takes its members along, and says which sends a return takes along.
+priv fn delete_track(mut m: Model, id: u32) {
+    let tracks = m.song.project().tracks.view_of()
+    if tracks.any({ t => t.group == id }) { m.menu = .DeleteGroup { id }; return }
+    let from = [t.name.clone() for t in tracks if t.sends.view_of().any({ x => x.to == id })]
+    if m.song.delete_track(id) && !from.is_empty() { m.notice = "Its sends went with it, from ${std.text.join(from, ", ")}." }
 }
 
 priv fn loop_selection(mut m: Model) {
@@ -291,6 +327,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .ClipName { id } => if m.song.clip(id) is .Some(c) { c.name.clone() } else { return }
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
+        .Level { knob } => gain_text(m.knob(knob))
     }
     let field = ui.TextField {}
     field.set(text)
@@ -308,6 +345,9 @@ pub fn Model.finish_edit(mut m: Model) {
         .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
+        .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
+            if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
+        }
         .Tempo => {
             let bpm = try { std.num.parse_f64(text.trim().replace(",", "."))? } catch { std.Malformed => {
                 m.notice = "The tempo is a number of beats per minute, such as 120."
@@ -368,7 +408,11 @@ priv fn move_selection(mut m: Model, direction: ui.KeyIn, fine: bool) {
 
 // A right click inside a selection keeps it. On an empty lane it sets a paste destination.
 priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
-    if area is .Head { id } {
+    if area is .Knob { knob } && knob is .Send { track, to } && m.send(track, to).is_some() {
+        m.menu = .Send { track, to }
+        return
+    }
+    if area is .Head { id } | .Strip { id } {
         choose_track(mut m, id)
         m.menu = .Track { id }
         return

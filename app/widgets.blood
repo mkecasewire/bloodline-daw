@@ -195,17 +195,22 @@ pub fn slider(mut v: ui.View<Msg>, m: Model, key: str, label: str, knob: Knob, w
         block(mut v, w * from, 16.0, w * (to - from), 6.0, rgb(FILL))
         block(mut v, std.f64.clamp(std.f64.round(w * at) - if pan { 2.0 } else { 0.0 }, 0.0, w - 3.0), 14.0, 3.0, 10.0, rgb(TEXT))
         write(mut v, text, 0.0, 0.0, w, 14.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MONO, if pan { .Center } else { .Left }))
-        let clear = invisible(mut v)
-        v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
-        v.describe(0, text)
-        for shift in [false, true] {
-            v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
-            v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
-            v.on_key(.Left, ui.Mods { shift }, Msg.Nudge { knob, up: false })
-            v.on_key(.Down, ui.Mods { shift }, Msg.Nudge { knob, up: false })
-        }
-        v.on_input(|move e| { pointer(m, e, .Knob { knob }) })
+        knob_input(mut v, m, knob, label, text, .Knob { knob })
     }
+}
+
+/// Lets the container just opened change a value by dragging, double-clicking and the arrow keys.
+pub fn knob_input(mut v: ui.View<Msg>, m: Model, knob: Knob, label: str, text: str, area: Area) {
+    let clear = invisible(mut v)
+    v.button_box("press", label, .Fill, .Fill, clear, Msg.ResetKnob { knob })
+    v.describe(0, text)
+    for shift in [false, true] {
+        v.on_key(.Right, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+        v.on_key(.Up, ui.Mods { shift }, Msg.Nudge { knob, up: true })
+        v.on_key(.Left, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+        v.on_key(.Down, ui.Mods { shift }, Msg.Nudge { knob, up: false })
+    }
+    v.on_input(|move e| { pointer(m, e, area) })
 }
 
 /// Two level bars. `first` is the left channel's place in the engine's peaks.
@@ -226,7 +231,8 @@ pub fn meter(mut v: ui.View<Msg>, m: Model, first: u64, h: f64) {
 }
 
 // Sliders and meters share a scale: the square root of the gain, with 0 dB at `UNITY`.
-priv fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
+/// Where a gain lies on that scale.
+pub fn level_at(gain: f64) -> f64 { std.f64.sqrt(std.f64.max(0.0, gain)) * UNITY }
 
 /// A number with at most `decimals` decimals and no trailing zeros.
 pub fn short_number(x: f64, decimals: u8) -> str {
@@ -252,7 +258,7 @@ pub fn pan_text(pan: f64) -> str {
 pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
     let t = Touch {
         phase: .Move, x: (e.rect.x + e.x).to_f64(), y: (e.rect.y + e.y).to_f64()
-        left: e.rect.x.to_f64(), width: e.rect.w.to_f64()
+        left: e.rect.x.to_f64(), width: e.rect.w.to_f64(), top: e.rect.y.to_f64(), height: e.rect.h.to_f64()
         shift: e.mods.shift, cmd: e.mods.cmd, alt: e.mods.opt
     }
     match e.kind {
@@ -271,6 +277,8 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Fold { id } => .Fold { id }
                 .Knob { knob } => .Knob { knob }
                 .Tempo => .Tempo
+                .Strip { id } => .Strip { id }
+                .Fader { knob } => .Fader { knob }
             }
             if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
         }
