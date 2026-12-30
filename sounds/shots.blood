@@ -21,6 +21,9 @@ priv enum Shot {
     RideDark, CrashDark, CrashShort
     TomLiveLow, TomLiveHigh, TomSynth
     StickCross, BongoLow, BongoHigh, Agogo, Timbale, Maracas, HandDrum, Guiro
+    // In `more_loops.blood`.
+    Anvil, Djembe, TalkingDrum, Shekere, GuitarScratch, GreatDrum, LogDrum
+    RiserSiren, RiserChoir, RiserRoll, ImpactSub, ImpactZap, VoxAh, VoxHey, VoxChoir
 }
 
 priv const LOW_C: f32 = 36.0
@@ -468,6 +471,7 @@ priv fn build(shot: Shot, seed: u64) -> Bus {
             }
             b
         }
+        _ => more_shots(shot, seed)
     }
 }
 

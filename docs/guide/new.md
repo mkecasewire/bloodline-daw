@@ -35,6 +35,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Start every effect from ready settings.** Open a compressor, an equaliser, a reverb or any other effect, click **Default** above its
   controls and choose what you need, such as **Even out a voice** or **Drums: hit harder**. Effects on notes have them too. Read
   more in [Mixing](mixing.md).
+- **Find loops for more styles.** Six new sets for techno, garage, afro and dancehall, synthwave, ambient and cinematic, and funk and
+  disco. Each has drums, bass, chords and a texture that fit together, with a calmer version of the drums and bass. Fifteen single sounds
+  such as a log drum, a choir and a siren go with them. Click **Sounds** beside **Project audio**. Read more in [Files](files.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the
