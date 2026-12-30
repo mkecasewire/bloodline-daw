@@ -88,3 +88,23 @@ test "bad pause callbacks are rejected without changing state" {
     r.press_button("Cancel")
     assert r.m.menu is .None && r.m.cut_pauses.sources.is_empty()
 }
+
+test "a recording that cannot be read keeps the preview, asks for the next clip and never counts as silence" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips if r.m.song.sample(c.sample).is_some()]
+    r.m.picked = [ids[0], ids[1]]
+    r.m.on_cut_pauses(.Open)
+    let .Some(found) = r.m.song.clip(ids[0]) else { assert false; return }
+    let c = found.to_owned()
+    let seen = raw_spans_for(r.m, c)
+    assert !seen.is_empty()
+    r.m.effects.clear()
+    assert take_pauses(mut r.m, ids[0], [-1.0])
+    assert [e for e in r.m.effects if e.0 == 262] == [(262, ids[1].to_f64())]
+    assert take_pauses(mut r.m, ids[1], [-1.0]) && r.m.cut_pauses.pending.is_empty() && r.m.cut_pauses.failed
+    let kept = raw_spans_for(r.m, c)
+    assert kept.len() == seen.len() && kept[0].start == seen[0].start
+    // Silence that was really heard is an empty answer.
+    r.m.on_cut_pauses(.Open)
+    assert !r.m.cut_pauses.failed && take_pauses(mut r.m, ids[0], []) && raw_spans_for(r.m, c).is_empty()
+}

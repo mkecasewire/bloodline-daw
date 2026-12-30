@@ -81,7 +81,7 @@ priv struct Grid {
 priv fn clock_of(p: Plan) -> launch.Clock {
     launch.Clock {
         bpm: std.f64.clamp(p.bpm, 20.0, 400.0)
-        beats_per_bar: std.num.min(p.beats_per_bar, 16).to_u32()
+        beats_per_bar: p.bars[0].beats
         loop_start: if p.loop_end == 0 { 0 } else { p.loop_start }
         loop_end: p.loop_end
     }
@@ -161,7 +161,7 @@ priv fn new_grid(plan: Plan, notes: [f64], words: [f64], rules: [f64], rate: f64
     }
     if plan.paces.len() > 1 || plan.bars.len() > 1 {
         let pieces = [launch.Piece { beat: p.beat, second: p.second, bpm: p.bpm, rise: p.rise } for p in plan.paces]
-        if !launcher.set_song(pieces, [launch.Bars { beat: b.beat.to_f64(), beats: b.beats.to_f64() } for b in plan.bars]) { return .None }
+        if !launcher.set_song(pieces, [launch.Bars { beat: b.beat, beats: b.beats } for b in plan.bars]) { return .None }
     }
     let first_variant: Vec<u64> = [0]
     for i in 0..cells.len() {

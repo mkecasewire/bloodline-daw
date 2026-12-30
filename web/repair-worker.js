@@ -61,22 +61,22 @@ export function cleanClip(x, { settings, rate, channels, offset, dur }, progress
 
 /**
  * Finds `[start, end, ...]` sound frame pairs in `{ rate, left, right, threshold, gap, padding }`.
- * Returns an empty `Uint32Array` for invalid or silent audio.
+ * Empty means silence. Audio that cannot be read is an error.
  */
 export function findSound(x, { rate, left, right, threshold, gap = 0, padding = 0 }) {
-  if (!left?.length || !(rate >= 8000 && rate <= 192000) || !(threshold >= 0 && Number.isFinite(threshold))) return new Uint32Array(0)
+  if (!left?.length || !(rate >= 8000 && rate <= 192000) || !(threshold >= 0 && Number.isFinite(threshold))) throw Error('This clip cannot be read')
   const frames = left.length
   const stereo = Boolean(right && right.length === frames)
   const none = new Float32Array(0)
   const handle = x.repair_new(rate, stereo, frames)
-  if (!handle) return new Uint32Array(0)
+  if (!handle) throw Error('This clip cannot be read')
   let ptr = 0
   let bytes = 0
   try {
     for (let at = 0; at < frames; at += CHUNK) {
       const l = left.subarray(at, at + CHUNK)
       const r = stereo ? right.subarray(at, at + CHUNK) : none
-      if (!lend(x, [l, r], (lp, ln, rp, rn) => x.repair_feed(handle, lp, ln, rp, rn))) return new Uint32Array(0)
+      if (!lend(x, [l, r], (lp, ln, rp, rn) => x.repair_feed(handle, lp, ln, rp, rn))) throw Error('This clip cannot be read')
     }
     const safeGap = Math.max(0, Math.round(Number(gap) || 0)) >>> 0
     const safePad = Math.max(0, Math.round(Number(padding) || 0)) >>> 0

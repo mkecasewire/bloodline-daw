@@ -24,6 +24,8 @@ pub struct CutPauses {
     pub raw_spans: Vec<(u32, Vec<session.SoundSpan>)> = []
     /// Clip IDs still waiting on `repair.wasm`.
     pub pending: Vec<u32> = []
+    /// `repair.wasm` could not hear one of them, so the preview from the waveform stays.
+    pub failed: bool = false
     /// Threshold in decibels (-72 to -6).
     pub threshold_db: i32 = -40
     /// Shortest pause in milliseconds (20 to 2000).
@@ -41,8 +43,8 @@ pub struct CutPauses {
     pub asked_ms: i32 = 0
 }
 
-priv const FIND_PAUSES: u32 = 231
-priv const STOP_PAUSES: u32 = 232
+priv const FIND_PAUSES: u32 = 262
+priv const STOP_PAUSES: u32 = 263
 priv const PAUSE_W: f64 = 900.0
 priv const PAUSE_H: f64 = 340.0
 priv const PAUSE_WAVE_H: f64 = 120.0
@@ -91,6 +93,7 @@ priv fn ask_next_pause(mut m: Model) {
 priv fn request_all_pauses(mut m: Model) {
     if !m.cut_pauses.pending.is_empty() { m.ask(STOP_PAUSES, 0.0) }
     m.cut_pauses.raw_spans = []
+    m.cut_pauses.failed = false
     m.cut_pauses.pending = [c.id for c in m.cut_pauses.sources]
     m.cut_pauses.asked_db = m.cut_pauses.threshold_db
     m.cut_pauses.asked_ms = m.cut_pauses.min_pause_ms
@@ -154,7 +157,8 @@ priv fn peaks_sound_spans(m: Model, c: session.Clip, threshold: f64, min_pause_s
     if c.dur <= 0.0 { return [] }
     let cols = std.num.clamp((c.dur * 200.0).to_u64(), 1, 8192)
     let peaks = Vec.filled<session.Peak>(cols, session.Peak { min: 0.0, max: 0.0 })
-    if !m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) { return [] }
+    // What nobody can see or hear is kept.
+    if !m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) { return [session.SoundSpan { start: c.offset, end: c.offset + c.dur }] }
     let step = c.dur / cols.to_f64()
     let out: Vec<session.SoundSpan> = []
     let open = false
@@ -239,10 +243,13 @@ priv fn apply_cut_pauses(mut m: Model, remove: bool) {
     let cuts = cuts_for_all(m)
     let together = m.cut_pauses.together && cuts.len() > 1
     let close = remove && m.cut_pauses.close_gaps
+    let before = m.song.revision()
     let made = if together { m.song.cut_pauses_together(cuts, remove, close) } else { m.song.cut_pauses(cuts, remove, close) }
     m.menu = .None
     end_cut_pauses(mut m)
-    if made.is_empty() && remove {
+    if made.is_empty() && m.song.revision() == before {
+        m.notice = "These clips cannot be cut here. Unfreeze their track, or make room in the project."
+    } else if made.is_empty() && remove {
         m.picked = []
         m.notice = "Removed silent clip."
     } else {
@@ -294,7 +301,7 @@ priv fn cut_pauses_panel(mut v: ui.View<Msg>, m: Model) {
                     pause_choice(mut v, "close", "Close the gaps", 118.0, x.close_gaps, .ToggleClose)
                     if multi { pause_choice(mut v, "together", "Cut at the same places", 156.0, x.together, .ToggleTogether) }
                     v.space()
-                    let status = if !x.pending.is_empty() { "Listening…" } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
+                    let status = if !x.pending.is_empty() { "Listening…" } else if x.failed { "A recording could not be read. This is from its picture." } else { "${kept.len()} sound ${if kept.len() == 1 { "part" } else { "parts" }}" }
                     line(mut v, "status", status, 11.0, 0, DIM_TEXT)
                 }
                 v.space()
@@ -356,7 +363,8 @@ pub fn app_pauses_job(handle: u64, clip: u32, mut out: [f64]) -> u32 {
     5
 }
 
-/// Takes unpadded sound spans `[start_s, end_s, ...]` (in recording seconds) found by `repair.wasm` for `clip`.
+/// Takes unpadded sound spans `[start_s, end_s, ...]` (in recording seconds) found by `repair.wasm` for `clip`,
+/// or a lone -1 if the recording could not be read.
 @export("app_pauses")
 pub fn app_pauses(handle: u64, clip: u32, rows: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -373,6 +381,13 @@ priv fn take_pauses(mut m: Model, clip: u32, rows: [f64]) -> bool {
         if id == clip { found = true } else { rest.push(id) }
     }
     if !found { return false }
+    if rows.len() == 1 && rows[0] == -1.0 {
+        m.cut_pauses.pending = move rest
+        m.cut_pauses.failed = true
+        m.stale = true
+        ask_next_pause(mut m)
+        return true
+    }
     if rows.len() % 2 != 0 { return false }
     let spans: Vec<session.SoundSpan> = []
     for i in 0..rows.len() / 2 {
