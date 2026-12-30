@@ -293,7 +293,7 @@ if (rude) {
   step('a plugin that crashes or hangs does not disturb the others')
 }
 
-// Meters that are slow to draw must leave a plugin time for everything else in its window. Like the step above, this needs a system that shows windows.
+// Meters that are slow to draw must leave a plugin time for everything else in its window. It is left out where a system shows no windows yet.
 const metered = rude && (await companion.open(rude.id, 48000))
 if (metered && !metered.window) await companion.close(metered.plugin)
 if (metered?.window) {
