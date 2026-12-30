@@ -307,7 +307,7 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Make a synth speak.** The **Vocoder** gives it the shape of a voice.
   [Effects of the track](app) Read more in [Mixing](mixing.md).
 - **Put an effect on just one clip.** [Effect on the clip…](app) Read more in [The arrangement](arrangement.md).
-- **Use VST3 plugins.** A small companion app on a Windows computer brings them into the song.
+- **Use VST3 plugins.** A small companion app on a Windows or Linux computer brings them into the song.
   [Preferences: Plugins](app) Read more in [VST3 plugins](plugins.md).
 - **Play SF2 and SFZ instruments.** Load a file from your computer.
   Read more in [SF2 and SFZ instruments](soundfonts.md).

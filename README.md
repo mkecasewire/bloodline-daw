@@ -226,7 +226,7 @@ Click the small keys beside **FX** on a track to open its instrument. Click the 
 | **Voices** | A choir or a singing robot, from one to eight singers for each note |
 | **SF2 / SFZ** | Recorded pianos, strings and kits from a file. Drop the `.sf2` file, or the whole folder of an `.sfz`. |
 | **Hardware synth** | A device on your desk, played over MIDI |
-| **VST3 instrument…** | A plugin on your Windows computer. See [VST3 plugins](#vst3-plugins). |
+| **VST3 instrument…** | A plugin on your Windows or Linux computer. See [VST3 plugins](#vst3-plugins). |
 
 To use your own version of a sound in other songs, click its name and choose **Save sound…**.
 [More about instruments](docs/guide/instruments.md), [SF2 and SFZ](docs/guide/soundfonts.md) and [your own sounds](docs/guide/sound.md)
