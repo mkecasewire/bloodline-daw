@@ -8,6 +8,8 @@ namespace app;
 priv const CLICK_PX: f64 = 4.0
 /// How close to an edge a press takes hold of it.
 pub const EDGE_PX: f64 = 5.0
+/// The same in the lower part of a clip, where a drag selects time.
+priv const BODY_EDGE_PX: f64 = 2.0
 priv const CORNER_PX: f64 = 9.0
 pub const MAGNET_PX: f64 = 8.0
 priv const NO_ROOM: str = "There is no more sound to slide in from that side."
@@ -45,10 +47,11 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: false } }
         if std.f64.abs(x - (b - HANDLE / 2.0)) <= CORNER_PX { return .Fade { clip: c.id, right: true } }
     }
-    let edge = std.f64.min(EDGE_PX, wide / 4.0)
+    let head = folded || y < CLIP_HEAD_H
+    let edge = std.f64.min(if head { EDGE_PX } else { BODY_EDGE_PX }, wide / 4.0)
     if x - from < edge { return .Edge { clip: c.id, right: false } }
     if to - x <= edge { return .Edge { clip: c.id, right: true } }
-    if folded || y < CLIP_HEAD_H { .Header { clip: c.id } } else { .Body { clip: c.id } }
+    if head { .Header { clip: c.id } } else { .Body { clip: c.id } }
 }
 
 /// The x where a clip's fade in ends and where its fade out begins, with the song's crossfades.
@@ -148,9 +151,11 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Device { id } => .Device { id }
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
+        .NotesEdge => .NotesEdge
     }
     if grab is .Body { clip } && t.cmd && t.alt { grab = .Slip { clip } }
     if t.clicks == 2 && !(grab is .Slip { .. }) {
+        if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .Head { id } {
             // Unlike the FX button, a second double click leaves the panel open.
             if m.dock is .Some(d) && d.track == id { return }
@@ -181,7 +186,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         at: t, entered: !(grab is .File { .. } | .Builtin { .. })
-        clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
+        clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), notes_h: m.notes_h(), end: m.end()
     })
     m.song.begin()
     m.grasp(grab)
@@ -316,6 +321,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
             m.heights = d.heights.clone()
             m.set_height(id, m.height(id) + std.f64.round(t.y - d.y))
         }
+        .NotesEdge => m.set_notes_h(d.notes_h + d.y - t.y)
         .Knob { knob } => {
             let at = std.f64.clamp((t.x - t.left) / std.f64.max(1.0, t.width), 0.0, 1.0)
             m.set_knob(knob, match knob {
@@ -568,6 +574,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     m.drop_moves()
     m.picked = d.picked
     m.heights = d.heights
+    if d.grab is .NotesEdge && d.moved { m.set_notes_h(d.notes_h) }
     if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
     if d.grab is .Lane | .Body { .. } { m.range = .None }
     m.prune()

@@ -30,6 +30,8 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// The strip above the note editor.
+    NotesEdge
 }
 
 /// A value set by a slider.
@@ -63,6 +65,8 @@ pub enum Grab {
     Head { id: u32 }
     /// The lower edge of a track's header.
     HeadEdge { id: u32 }
+    /// The strip above the note editor, which sets its height.
+    NotesEdge
     Fold { id: u32 }
     Knob { knob: Knob }
     Tempo
@@ -113,10 +117,11 @@ pub struct Drag {
     /// The latest pointer event, and whether the pointer has been over the lanes.
     pub at: Touch
     pub entered: bool
-    /// All clips, the selection, the row heights and the song's end when it began.
+    /// All clips, the selection, the heights of the rows and the note editor and the song's end when it began.
     pub clips: Vec<session.Clip>
     pub picked: Vec<u32>
     pub heights: Map<u32, Height>
+    pub notes_h: f64 = 0.0
     pub end: f64
 }
 
@@ -389,6 +394,8 @@ pub struct Model {
     pub copied_notes: Vec<notes.Note> = []
     /// Whether the note editor lets written notes be heard, and the one that sounds, as `sound_written` asked for it.
     pub hear_written: bool = true
+    /// The height given to the note editor; 0 leaves it to the window.
+    pub notes_size: f64 = 0.0
     pub written: f64 = -1.0
     pub parts: Parts = Parts {}
     pub picked: Vec<u32>

@@ -433,6 +433,7 @@ const CALLS = {
     app_touch: ['h', 'channel'],
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
+    app_notes_height: ['h', 'px'],
     app_restore_view: ['h', 'px', 'time', 'px'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
