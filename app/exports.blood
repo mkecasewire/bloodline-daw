@@ -151,3 +151,12 @@ pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bo
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
 }
+
+/// The mouse cursor to show: 0 plain, 1 move, 2 trim, 3 fade, 4 track height, 5 seek or select time, 6 scroll, 7 change a
+/// value up and down.
+@export("app_cursor")
+pub fn app_cursor(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.cursor()
+}

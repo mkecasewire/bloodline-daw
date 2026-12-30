@@ -116,8 +116,15 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .AddTrack => {
             let name = "Track ${m.song.project().tracks.len() + 1}"
-            if m.song.add_track(name) is .Some(id) { choose_track(mut m, id) } else { m.notice = "The project is full." }
+            if m.song.add_track(name) is .Some(id) {
+                // An undone track may have had the same id.
+                m.heights.remove(id)
+                choose_track(mut m, id)
+            } else {
+                m.notice = "The project is full."
+            }
         }
+        .Fold { id } => m.fold(id, false)
         .AddFile { sample } => m.add_file(sample)
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => { let _ = m.song.delete_track(id) }
@@ -176,7 +183,10 @@ priv fn choose_track(mut m: Model, id: u32) {
 }
 
 priv fn duplicate_track(mut m: Model, id: u32) {
-    if m.song.duplicate_track(id) is .Some(copy) { choose_track(mut m, copy) }
+    if m.song.duplicate_track(id) is .Some(copy) {
+        m.set_height(copy, m.height(id))
+        choose_track(mut m, copy)
+    }
 }
 
 priv fn loop_selection(mut m: Model) {
