@@ -2025,6 +2025,8 @@ test "the plugins page pairs with the companion and shows what it found" {
     assert r.m.set_companion(1, 0, "")
     r.redraw()
     r.click_on(0, "Look again")
+    r.click_on(0, "Start the companion")
+    assert r.m.effects[r.m.effects.len() - 1] == (44, 1.0) && r.m.menu == (Menu.Preferences { page: .Plugins })
     assert r.m.set_companion(2, 0, "")
     r.redraw()
     r.click_on(0, "Show a code")
@@ -2040,7 +2042,7 @@ test "the plugins page pairs with the companion and shows what it found" {
     r.redraw()
     r.click_on(0, "Look for new plugins")
     assert r.m.prefs.failed.len() == 2 && r.m.menu == (Menu.Preferences { page: .Plugins })
-    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 45, 46, 47] && r.m.effects[6].1 == 12345.0
+    assert [e.0 for e in r.m.effects] == [40, 40, 44, 40, 44, 44, 45, 46, 47] && r.m.effects[7].1 == 12345.0
     assert !r.m.set_companion(6, 0, "") && r.m.prefs.plugins == 863
 }
 

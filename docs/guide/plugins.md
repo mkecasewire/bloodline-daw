@@ -7,10 +7,11 @@ plugins installed on your Windows computer, run **Bloodline Companion** on that 
 
 ## Connect the companion
 
-1. Start **BloodlineCompanion.exe**. Click the project name in Bloodline and choose
-   **Preferences**, then **Plugins**.
-2. If the browser asks, allow Bloodline to reach apps on this computer. If the
-   companion is missing, check that it’s running and click **Look again**.
+1. Open **BloodlineCompanion.exe**. Click the project name in Bloodline and choose
+   **Preferences**, then **Plugins**. After this first time, **Start the companion** on
+   that page opens it. If you move the file, open it once yourself again.
+2. If the browser asks, allow Bloodline to open the companion and to reach apps on
+   this computer. If it stays missing, check that it’s running and click **Look again**.
 3. Click **Show a code**. Copy the six digits from the companion’s window into
    **Code** and click **Pair**. Use **Show a new code** if you need another one.
    The browser remembers the pairing.

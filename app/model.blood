@@ -354,6 +354,8 @@ pub enum Msg {
     UseOutput { place: u32 }
     AllowOutputs
     KeepStorage
+    /// Starts the companion app, which has told Windows where it is.
+    StartCompanion
     /// Asks the companion app to show a code, and sends the one that was typed.
     ShowCode
     TypeCode { change: ui.FieldChange }

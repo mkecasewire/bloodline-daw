@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Start the companion from Bloodline.** Open **Preferences**, **Plugins** and click **Start the companion** when it is not running.
+  You open the newest companion yourself once, and the button works from then on. Read more in [Plugins](plugins.md).
 - **Hear a whole Sampler from Ableton.** A piano or a string section with many recordings now plays the right one on every key.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click a line to go to
