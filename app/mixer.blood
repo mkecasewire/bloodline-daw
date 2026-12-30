@@ -2,11 +2,12 @@
 namespace app;
 
 priv const TOOLS_H: f64 = 33.0
-priv const TITLE_H: f64 = 25.0
+priv const STRIP_TITLE_H: f64 = 25.0
 /// Where the strips' titles end, for the menu below them.
-pub const TITLE_END: f64 = RULER_Y + TOOLS_H + TITLE_H
+pub const TITLE_END: f64 = RULER_Y + TOOLS_H + STRIP_TITLE_H
 priv const ROUTE_H: f64 = 30.0
 priv const EFFECTS_H: f64 = 124.0
+priv const EFFECT_ROWS: u64 = 5
 priv const SEND_H: f64 = 36.0
 priv const SENDS_BUTTON_H: f64 = 30.0
 priv const PAN_H: f64 = 22.0
@@ -17,6 +18,8 @@ priv const STRIP_MAX_W: f64 = 130.0
 priv const MAIN_W: f64 = 140.0
 /// A lower window shows no effects, and the sends behind a button.
 priv const DESK_MIN_H: f64 = 640.0
+// So do strips that end higher than this, above an open effects panel.
+priv const DESK_MIN_END: f64 = 580.0
 priv const FADER_MIN_H: f64 = 170.0
 /// What a fader's travel leaves free above and below it, and the height of its handle.
 pub const FADER_PAD: f64 = 10.0
@@ -62,12 +65,15 @@ priv fn Model.returns(m: Model) -> Vec<(u32, str)> {
     [(t.id, t.name.clone()) for t in m.song.project().tracks if t.kind == session.RETURN]
 }
 
-priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H }
+// Where the strips end: at the status bar, or at the effects panel.
+priv fn Model.desk_end(m: Model) -> f64 { m.h - STATUS_H - if m.dock.is_some() { m.dock_h() } else { 0.0 } }
+
+priv fn Model.is_low(m: Model) -> bool { m.h < DESK_MIN_H || m.desk_end() < DESK_MIN_END }
 
 // What a strip has below its title for the sends and the fader.
 priv fn Model.strip_room(m: Model) -> f64 {
     let fixed = ROUTE_H + PAN_H + READOUT_H + SWITCHES_H + if m.is_low() { SENDS_BUTTON_H } else { EFFECTS_H }
-    m.h - STATUS_H - TITLE_END - fixed
+    m.desk_end() - TITLE_END - fixed
 }
 
 // How many sends show at a time.
@@ -135,6 +141,7 @@ pub fn Model.step_strip(mut m: Model, right: bool, mut cmds: ui.Cmds<Msg>) {
     let .Some(i) = tracks.find_index({ id => m.track == .Some(id) }) else { return }
     let next = tracks[if right { std.num.min(i + 1, tracks.len() - 1) } else { std.u64.saturating_sub(i, 1) }]
     choose_track(mut m, next)
+    if m.dock.is_some() { m.target_effects(next) }
     m.reveal_strip()
     cmds.focus(strip_path(next).child("grip"))
 }
@@ -172,7 +179,8 @@ pub fn draw_mixer(mut v: ui.View<Msg>, m: Model) {
     let (shown, w) = m.strips()
     v.col("mixer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         draw_tools(mut v, m, shown)
-        v.row("desk", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.row("desk", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for ix in m.desk_first..m.desk_first + shown { draw_strip(mut v, m, ix, w) }
             if p.tracks.is_empty() {
                 v.stack("empty", ui.Box { w: px(400.0), h: px(40.0) }) { mut v =>
@@ -215,8 +223,8 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
     let hue = track_colour(t.colour)
     let bg = fill(mut v, if chosen { ROW_PICKED } else if sends { PANEL } else { MAIN })
     v.stack_at("strip", id.to_u64(), ui.Box { w: px(w), h: .Fill, style: bg }) { mut v =>
-        block(mut v, 0.0, 0.0, w, TITLE_H, if p.audible(t) { hue } else { ui.Color.mix_srgb(hue, rgb(LANE), 0.6) })
-        block(mut v, w - 1.0, 0.0, 1.0, m.h - STATUS_H - RULER_Y - TOOLS_H, rgb(RULE))
+        block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ui.Color.mix_srgb(hue, rgb(LANE), 0.6) })
+        block(mut v, w - 1.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
         // The whole strip selects its track; the controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
@@ -225,9 +233,9 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
         v.on_key(.Right, ui.Mods {}, Msg.StepStrip { right: true })
         v.on_input(|move e| { pointer(m, e, .Strip { id }) })
         v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.stack("title", ui.Box { h: px(TITLE_H) }) { mut v =>
+            v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v =>
                 if m.edit is .Some(e) && e.what == (Editing.Track { id }) {
-                    edit_field(mut v, e, "Track name", w - 1.0, TITLE_H)
+                    edit_field(mut v, e, "Track name", w - 1.0, STRIP_TITLE_H)
                 } else {
                     let kind = match t.kind {
                         1 => "Group"
@@ -238,7 +246,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 }
             }
             draw_route(mut v, m, t, w)
-            if !m.is_low() { strip_effects(mut v, w) }
+            if !m.is_low() { strip_effects(mut v, m, id, t.name, w) }
             draw_sends(mut v, m, t, w)
             v.row("pan", ui.Box { h: px(PAN_H), gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 v.stack("label", ui.Box { w: px(24.0), h: .Fill }) { mut v => write(mut v, "Pan", 0.0, 2.0, 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
@@ -283,14 +291,33 @@ priv fn draw_route(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64) {
     }
 }
 
-// The place for the names of the track's effects, which open their panel. Projects have no effects yet.
-priv fn strip_effects(mut v: ui.View<Msg>, w: f64) {
-    v.stack("effects", ui.Box { h: px(EFFECTS_H) }) { mut v =>
-        v.decorative()
+// The names of the track's effects, or of the main track's for 0. They open their panel.
+priv fn strip_effects(mut v: ui.View<Msg>, m: Model, track: u32, name: str, w: f64) {
+    let chain = m.chain(track)
+    v.col("effects", ui.Box { h: px(EFFECTS_H), pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         block(mut v, 5.0, 20.0, w - 11.0, 97.0, rgb(SOFT_RULE))
         block(mut v, 6.0, 21.0, w - 13.0, 95.0, rgb(FIELD))
-        write(mut v, "Effects", 7.0, 2.0, 80.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, "No effects", 12.0, 25.0, w - 24.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        v.row("top", ui.Box { h: px(21.0) }) { mut v =>
+            v.stack("label", ui.Box { w: px(w - 60.0), h: .Fill }) { mut v => write(mut v, "Effects", 1.0, 2.0, 60.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            value_button(mut v, "add", "Add an effect to $name", "+ Add", .Link, 46.0, 18.0, ui.Font.aligned(11.0, 0, .Right), Msg.AddEffectTo { track })
+        }
+        // The last row counts the effects that do not fit; the panel shows them all.
+        let shown = if chain.len() > EFFECT_ROWS { EFFECT_ROWS - 1 } else { chain.len() }
+        for x in chain[0..shown] {
+            let id = x.id
+            let chosen = m.dock is .Some(d) && d.track == track && d.device == id
+            let kind = catalog.kind_name(x.kind) ?? "Effect"
+            v.stack_at("effect", id.to_u64(), ui.Box { w: px(w - 13.0), h: px(19.0) }) { mut v =>
+                if chosen { block(mut v, 0.0, 0.0, w - 13.0, 19.0, rgb(ON)) }
+                write(mut v, kind, 6.0, 2.0, w - 25.0, 14.0, if chosen { WHITE } else if x.on { TEXT } else { RULE }, ui.Font.sized(11.0, 0))
+                let clear = invisible(mut v)
+                v.button_box("press", "$kind of $name", .Fill, .Fill, clear, Msg.OpenEffect { track, id })
+                v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if x.on { "" } else { "Off" })
+            }
+        }
+        if shown < chain.len() {
+            button(mut v, "more", "${chain.len() - shown} more", .Link, w - 13.0, 19.0, false, Msg.OpenEffect { track, id: chain[shown].id })
+        }
     }
 }
 
@@ -369,10 +396,10 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, first:
             block(mut v, rail - 12.0, y - 6.0, 25.0, HANDLE_H, rgb(TEXT))
             block(mut v, rail - 11.0, y - 5.0, 23.0, HANDLE_H - 2.0, rgb(FIELD))
             block(mut v, rail - 11.0, y, 23.0, 1.0, rgb(TEXT))
-            // A short fader names every other mark.
+            // A short fader names fewer marks, 0 dB always among them.
             let every: u64 = if long < 110.0 { 4 } else if long < 200.0 { 2 } else { 1 }
             for i in 0..9 {
-                if i % every != 0 { continue }
+                if i != 0 && (i + 1) % every != 0 { continue }
                 let text = if i == 0 { "\u{2212}\u{221E}" } else if i == 8 { "+6" } else if i == 7 { "0" } else { "\u{2212}${short_number(-MARKS[i - 1], 0)}" }
                 write(mut v, text, 0.0, FADER_PAD + long * (1.0 - i.to_f64() / 8.0) - 7.0, 24.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             }
@@ -414,14 +441,14 @@ priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, w: f
 priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
     let bg = fill(mut v, MAIN)
     v.stack("main", ui.Box { w: px(MAIN_W), h: .Fill, style: bg }) { mut v =>
-        block(mut v, 0.0, 0.0, MAIN_W, TITLE_H, rgb(BASE))
-        block(mut v, 0.0, 0.0, 1.0, m.h - STATUS_H - RULER_Y - TOOLS_H, rgb(RULE))
+        block(mut v, 0.0, 0.0, MAIN_W, STRIP_TITLE_H, rgb(BASE))
+        block(mut v, 0.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
         v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.stack("title", ui.Box { h: px(TITLE_H) }) { mut v => title(mut v, "Main", "Out", MAIN_W, false) }
+            v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v => title(mut v, "Main", "Out", MAIN_W, false) }
             v.stack("route", ui.Box { h: px(ROUTE_H) }) { mut v =>
                 write(mut v, "Stereo out", 0.0, 8.0, MAIN_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
             }
-            if !m.is_low() { strip_effects(mut v, MAIN_W) }
+            if !m.is_low() { strip_effects(mut v, m, 0, "Main", MAIN_W) }
             v.stack("sends", ui.Box { h: px(PAN_H + if m.is_low() { SENDS_BUTTON_H } else { SEND_H * m.send_rows().to_f64() }) }) { _ => () }
             draw_fader(mut v, m, "Main level", .Master, 0, 0, MAIN_W)
             draw_readout(mut v, m, "Main level", .Master, MAIN_W)

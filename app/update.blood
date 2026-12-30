@@ -12,6 +12,15 @@ priv const NEW_PROJECT: u32 = 7
 priv const CHOOSE_LIVE_SET: u32 = 11
 priv const CHOOSE_AUDIO_FOLDER: u32 = 12
 priv const BUILD_LIVE_SET: u32 = 13
+pub const MEASURE: u32 = 14
+pub const MEASURE_FILE: u32 = 15
+priv const SAVE_FILE: u32 = 24
+priv const CHOOSE_FILE: u32 = 25
+priv const OPEN_FILE: u32 = 26
+priv const PREFERENCES: u32 = 40
+priv const ALLOW_OUTPUTS: u32 = 41
+priv const USE_OUTPUT: u32 = 42
+priv const KEEP_STORAGE: u32 = 43
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -33,13 +42,17 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .EditDone => m.finish_edit()
+        .Tool { action } => tool_action(mut m, action)
         .Escape => {
             m.notice = ""
-            if m.drag.is_some() { m.cancel_drag() } else {
-                if m.edit.is_none() && m.menu is .None { m.mixer = false }
-                m.edit = .None
-                m.menu = .None
-            }
+            if m.drag.is_some() { m.cancel_drag() } else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None } else if m.dock.is_some() { m.dock = .None } else { m.mixer = false }
+        }
+        .Device { msg: asked } => if m.drag.is_none() {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            m.on_device(asked, mut cmds)
+            m.prune()
         }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         // Everything else waits for a drag to end.
@@ -56,6 +69,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.track != track { m.reveal_strip() }
         }
     }
+    check_tool(mut m)
     m.list_files()
     if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
@@ -172,6 +186,13 @@ priv fn command(mut m: Model, move msg: Msg) {
         .DuplicateTrack { id } => duplicate_track(mut m, id)
         .DeleteTrack { id } => delete_track(mut m, id)
         .Colour { id, colour } => { let _ = m.song.set_track_colour(id, colour) }
+        .ShowEffects { track } => m.show_effects(track)
+        .CloseEffects => m.dock = .None
+        .ShowClip => {
+            m.dock = .None
+            m.mixer = false
+            if m.picked.is_empty() { m.notice = "Select a clip to see it here." }
+        }
         .ToggleMute { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_mute(id, !t.mute) }
         .ToggleSolo { id } => if m.song.track(id) is .Some(t) { let _ = m.song.set_track_solo(id, !t.solo) }
         .ClearSolo => {
@@ -183,10 +204,16 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
         .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .ToggleLoudness => m.toggle_loudness()
+        .RestartLoudness => m.restart_loudness()
+        .MeasureFile => m.measure_file()
         .NewProject => replace(mut m, false)
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
+        .SaveFile => m.ask(SAVE_FILE, 0.0)
+        .OpenFile => m.ask(CHOOSE_FILE, 0.0)
+        .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -201,6 +228,14 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.hover = .None
             m.reveal_strip()
         }
+        .OpenEffect { track, id } => {
+            m.target_effects(track)
+            m.pick_device(id)
+        }
+        .AddEffectTo { track } => {
+            m.target_effects(track)
+            m.menu = .AddEffect
+        }
         .AddGroup => m.add_group()
         .AddReturn => {
             let n = [t.id for t in m.song.project().tracks if t.kind == session.RETURN].len() + 1
@@ -214,8 +249,46 @@ priv fn command(mut m: Model, move msg: Msg) {
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
         .DeleteGroup { id } => { let _ = m.song.delete_track(id) }
         .ClearOver { id } => m.overs.retain { x => x != id }
+        .Preferences { page } => {
+            m.menu = .Preferences { page }
+            m.ask(PREFERENCES, 0.0)
+        }
+        // These leave the panel open.
+        .UseOutput { place } => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(USE_OUTPUT, place.to_f64())
+        }
+        .AllowOutputs => {
+            m.menu = .Preferences { page: .Audio }
+            m.ask(ALLOW_OUTPUTS, 0.0)
+        }
+        .KeepStorage => {
+            m.menu = .Preferences { page: .Files }
+            m.ask(KEEP_STORAGE, 0.0)
+        }
         _ => ()
     }
+}
+
+/// The host has a project file to open. Asks first unless nothing would be lost.
+@export("app_file_ready")
+pub fn app_file_ready(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() { s.model.cancel_drag() }
+    s.model.finish_edit()
+    let empty = s.model.song.project().tracks.is_empty() && s.model.song.samples().is_empty()
+    s.model.menu = .None
+    if empty || s.model.filed == .Some(s.model.song.revision()) { s.model.ask(OPEN_FILE, 0.0) } else { s.model.menu = .OpenFile }
+    s.model.stale = true
+}
+
+/// Notes that a project file holds the project as it was at this revision.
+@export("app_file_saved")
+pub fn app_file_saved(handle: u64, revision: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.filed = .Some(revision)
 }
 
 priv fn play(mut m: Model, at: f64) {
@@ -328,6 +401,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Track { id } => if m.song.track(id) is .Some(t) { t.name.clone() } else { return }
         .Clip { id, field } => if m.song.clip(id) is .Some(c) { m.clip_text(c, field) } else { return }
         .Level { knob } => gain_text(m.knob(knob))
+        .Setting { id, index } => if m.setting(id, index) is .Some((p, value)) { setting_text(p, value) } else { return }
     }
     let field = ui.TextField {}
     field.set(text)
@@ -344,6 +418,7 @@ pub fn Model.finish_edit(mut m: Model) {
         .Name => { let _ = m.song.set_name(text) }
         .Track { id } => if !m.song.rename_track(id, text) { m.notice = "Enter a track name." }
         .ClipName { id } => if !m.song.rename_clip(id, text) { m.notice = "Enter a clip name." }
+        .Setting { id, index } => m.set_setting_text(id, index, text)
         .Clip { id, field } => if !m.set_clip_text(id, field, text) { m.notice = field.help() }
         .Level { knob } => if text.trim() != gain_text(m.knob(knob)) {
             if parse_gain(text) is .Some(gain) { m.set_knob(knob, gain) } else { m.notice = "Type a level in decibels, such as -6, or off." }
