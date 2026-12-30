@@ -96,6 +96,9 @@ const EFFECT = {
   enterCode: 46,
   scanPlugins: 47,
   pluginWindow: 48,
+  alignStart: 109,
+  alignCancel: 110,
+  alignDone: 111,
   findBeats: 112,
   hearBeats: 113,
   adaptBeats: 114,
@@ -450,6 +453,71 @@ const steps = createSteps({ audio, readPlan, add: addSteps })
 registerEdits(clipJobs)
 clipJobs.register('effect', new URL('./process-worker.js', import.meta.url))
 const beats = connectBeats({ ui: () => ui, store, jobs: clipJobs, report: show, preview: () => audio.preview, select: selectPreview })
+let alignWorker = null
+let alignTurn = 0
+function cancelAlign() {
+  alignTurn++
+  alignWorker?.terminate()
+  alignWorker = null
+}
+async function readAlignClip(clip) {
+  const { exports: x, handle } = ui
+  const [sample, offset, dur] = pull(x, Float64Array, (ptr, n) => x.app_clip_source(handle, clip, ptr, n))
+  const found = sample && await store.sample(sample)
+  if (!found) throw Error('The recording for one of the clips is missing.')
+  return { id: clip, rate: found.rate, channels: found.channels.map((data) => data.slice()), offset, dur }
+}
+async function startAlign() {
+  cancelAlign()
+  const mine = alignTurn
+  const { exports: x, handle, wake } = ui
+  const ids = pull(x, Float64Array, (ptr, n) => x.app_align_targets(handle, ptr, n)).map((v) => v | 0)
+  if (ids.length < 2) return
+  try {
+    const [ref, ...targets] = await Promise.all(ids.map((id) => readAlignClip(id)))
+    if (alignTurn !== mine) return
+    const worker = new Worker(new URL('./align-worker.js', import.meta.url), { type: 'module' })
+    alignWorker = worker
+    worker.onerror = (event) => {
+      if (alignTurn !== mine) return
+      cancelAlign()
+      show(event.message || 'Could not line up the clips.')
+      wake()
+    }
+    worker.onmessage = ({ data }) => {
+      if (alignTurn !== mine) return
+      if (data.error) {
+        cancelAlign()
+        show(data.error)
+        wake()
+        return
+      }
+      if (typeof data.progress === 'number') {
+        ui.exports.app_align_progress(ui.handle, Math.min(0.99, Math.max(0, data.progress)))
+        wake()
+      }
+      if (data.done && Array.isArray(data.results)) {
+        const results = data.results
+        const resIds = Uint32Array.from(results.map((r) => r.id >>> 0))
+        const resOk = Uint32Array.from(results.map((r) => (r.ok ? 1 : 0)))
+        const resOff = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.offsetS) ? r.offsetS : 0)))
+        const resConf = Float64Array.from(results.map((r) => (r.ok && Number.isFinite(r.confidence) ? r.confidence : 0)))
+        const resFlip = Uint32Array.from(results.map((r) => (r.flipped ? 1 : 0)))
+        cancelAlign()
+        lend(ui.exports, [resIds, resOk, resOff, resConf, resFlip], (...args) => ui.exports.app_align_apply(ui.handle, ...args))
+        wake()
+      }
+    }
+    const transfers = []
+    for (const clip of [ref, ...targets]) for (const ch of clip.channels) transfers.push(ch.buffer)
+    worker.postMessage({ ref, targets }, transfers)
+  } catch (error) {
+    if (alignTurn !== mine) return
+    cancelAlign()
+    show(error.message)
+    wake()
+  }
+}
 clipJobs.register('cleanup', new URL('./repair-worker.js', import.meta.url))
 clipJobs.register('stretch', new URL('./stretch-job.js', import.meta.url))
 clipJobs.register('Correct pitch', new URL('./tune-worker.js', import.meta.url))
@@ -799,7 +867,7 @@ function perform(effect, argument) {
       liveTake.end()
       return keepTake()
     case EFFECT.input:
-      return openInput(argument)
+      return openInput(argument > 0)
     case EFFECT.chooseInput:
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
@@ -815,7 +883,9 @@ function perform(effect, argument) {
     case EFFECT.hear:
       delayTold = 0
       recorder?.monitor(argument > 0)
-      return audio.hear(argument)
+      return audio.hear(argument > 0
+        ? inputRoutes().map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
+        : [])
     case EFFECT.leaveLate:
       audio.skipLate(argument > 0)
       forceWhole = true
@@ -899,6 +969,7 @@ function perform(effect, argument) {
       media.stop(true)
       cancelDemo()
       opening = null
+      cancelAlign()
       stretches.forget()
       audio.dropSamples()
       return store.clear()
@@ -917,6 +988,9 @@ function perform(effect, argument) {
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
       return settle(launch())
+    case EFFECT.alignStart: return startAlign()
+    case EFFECT.alignCancel: return cancelAlign()
+    case EFFECT.alignDone: return
     case EFFECT.findBeats: return beats.find(argument)
     case EFFECT.hearBeats: return beats.hear(argument)
     case EFFECT.adaptBeats: return beats.adapt(argument)
@@ -1412,8 +1486,6 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
 
 // Recording. The recorder is made when a track is armed for the first time.
 const INPUT = { closed: 0, open: 1, refused: 2 }
-// What `EFFECT.input` asks for: nothing, one channel, or both.
-const CHANNELS = [null, 1, 2, 'stereo']
 const INPUT_KEY = 'bloodline.input'
 let recorder = null
 let lastProblem = ''
@@ -1421,8 +1493,8 @@ let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
-// The channels that the app asked for, and what was said when they went away by themselves.
-let inputWanted = 0
+// Whether the app wants an input, and what was said when they went away by themselves.
+let inputWanted = false
 let inputLost = ''
 let countIn = 4
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
@@ -1447,16 +1519,25 @@ function rememberInput(change) {
   }
 }
 
-function inputState(state) {
-  ui.exports.app_input(ui.handle, state)
+function inputState(state, channels = 0) {
+  ui.exports.app_input(ui.handle, state, channels)
   ui.wake()
 }
 
 function onLevel(peaks) {
   // Empty once the input is closed.
-  if (peaks.length) ui.exports.app_input_level(ui.handle, Math.max(...peaks))
-  else ui.exports.app_input(ui.handle, INPUT.closed)
+  if (!peaks.length) return inputState(INPUT.closed)
+  lend(ui.exports, [peaks], (ptr, length) => ui.exports.app_input_levels(ui.handle, ptr, length))
   ui.wake()
+}
+
+/** What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. */
+function inputRoutes() {
+  const words = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_input_routes(ui.handle, ptr, length))
+  return Array.from({ length: words.length / 3 }, (_, i) => {
+    const [track, first, count] = words.slice(3 * i)
+    return { track, channels: Array.from({ length: count }, (_, k) => first - 1 + k) }
+  })
 }
 
 function onRecordingProblem(text, ended, passing) {
@@ -1468,21 +1549,23 @@ function onRecordingProblem(text, ended, passing) {
   keepTake()
 }
 
-/** Opens the chosen input, or closes it for 0. */
-async function openInput(channels) {
-  inputWanted = channels
+/** Opens the chosen input, or closes it. */
+async function openInput(wanted) {
+  inputWanted = wanted
   inputLost = ''
   const mine = ++inputRequest
-  if (!channels) return recorder?.close()
+  if (!wanted) return recorder?.close()
   let state = INPUT.refused
+  let channels = 0
   try {
     recorder ??= createRecorder({
       context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
       onSolved: takeBack,
       onLost: () => (inputLost = lastProblem),
     })
-    const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
-    inputName = label
+    const opened = await recorder.open(inputSettings().id)
+    inputName = opened.label
+    channels = opened.channels
     state = INPUT.open
   } catch (error) {
     // A newer request, or closing, ended this one.
@@ -1496,7 +1579,7 @@ async function openInput(channels) {
   const used = inputs.findIndex((one) => (state === INPUT.open ? one.label === inputName : one.id === id))
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
-  inputState(state)
+  inputState(state, channels)
 }
 
 /** Opens the input again that went away by itself, once it is back. */
@@ -1550,7 +1633,7 @@ function record(at) {
       show(error.message)
       audio.stop()
       liveTake.end()
-      endTake(0)
+      endTake([])
     })
     return
   }
@@ -1561,14 +1644,21 @@ function record(at) {
     return counted
   }
   try {
+    // Two tracks can record the same channel, which is kept once.
+    const routes = inputRoutes()
+    const use = [...new Set(routes.flatMap(({ channels }) => channels))]
+    const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
     take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
       loop,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at, track }), piece: store.rescue.piece },
+      use,
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
     })
+    take.parts = parts
+    take.names = routes.map(({ channels }) => (routes.length === 1 ? '' : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
     refreshReload()
   } catch (error) {
     show(error.message)
-    return endTake(0)
+    return endTake([])
   }
   take.started.catch((error) => {
     show(error.message)
@@ -1577,10 +1667,12 @@ function record(at) {
   })
 }
 
-function endTake(id, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
+/** Ends the take in the app, with a sample for each track that records sound. */
+function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
   take = null
   refreshReload()
-  const placed = ui.exports.app_take(ui.handle, id, offset, pass, takes, chosen)
+  const placed = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) =>
+    ui.exports.app_take(ui.handle, ptr, length, offset, pass, takes, chosen))
   ui.wake()
   settle(reopenInput())
   return placed
@@ -1603,31 +1695,44 @@ async function keepTake() {
   // Stopped during the count-in.
   if (channels[0].length <= offset * rate) {
     store.rescue.end()
-    return endTake(0)
+    return endTake([])
   }
+  const made = []
   try {
-    const id = await importSample(`Recording ${new Date().toLocaleTimeString()}`, { rate, channels })
-    if (!endTake(id, recording)) show('The recording did not fit on the track. You find it under Project audio.')
-    await keepRecording(id, { rate, channels })
+    const name = `Recording ${new Date().toLocaleTimeString()}`
+    for (const [i, part] of mine.parts.entries()) {
+      const sample = { rate, channels: part.map((k) => channels[k]) }
+      made.push([await importSample(`${name}${mine.names[i]}`, sample), sample])
+    }
+    if (!endTake(made.map(([id]) => id), recording)) show('Not every recording fitted on its track. You find them under Project audio.')
+    await keepRecordings(made)
   } catch (error) {
-    endTake(0)
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    if (take === mine) {
+      for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
+      endTake([])
+    }
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
   }
 }
 
-/** Stores a recording with its project. Only then is the copy for a crash no longer needed. */
-async function keepRecording(id, sample) {
+/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed. */
+async function keepRecordings(made) {
   storing++
-  await store.putSample(id, sample)
-  storing--
+  try {
+    // Asked for all at once, so that the engine and the preview, which read them now, find every one. They are written in turn.
+    await Promise.all(made.map(([id, sample]) => store.putSample(id, sample)))
+  } finally {
+    storing--
+  }
   refreshReload()
   if (await saveNow(true)) store.rescue.end()
 }
 
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover() {
-  const { rate, played, loop, at, from, channels, track, notes = [] } = (await store.rescue.read()) ?? {}
-  const last = channels ? from + channels[0].length : 0
+  const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {
     if (at !== undefined) store.rescue.end()
@@ -1639,22 +1744,28 @@ async function recover() {
   }
   const back = []
   try {
-    let id = 0
-    let sound = null
+    const made = []
     if (sounds) {
       const found = findTakes({ from, end: last, played, loop, rate })
-      // The last round of a loop is filled up with silence.
-      sound = channels.map((data) => {
-        const whole = new Float32Array(found.end - from)
-        whole.set(data.subarray(0, whole.length))
-        return whole
-      })
-      id = await importSample('Rescued recording', { rate, channels: sound })
-      if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
-        ui.exports.app_import_cancel(ui.handle, id)
+      const all = Array.from({ length: channels }, (_, i) => i)
+      for (const part of parts ?? [all]) {
+        const sound = []
+        for (const channel of part) {
+          // The last round of a loop is filled up with silence.
+          const whole = new Float32Array(found.end - from)
+          whole.set((await store.rescue.sound(channel)).subarray(0, whole.length))
+          sound.push(whole)
+        }
+        const name = made.length ? `Rescued recording ${made.length + 1}` : 'Rescued recording'
+        made.push([await importSample(name, { rate, channels: sound }), { rate, channels: sound }])
+      }
+      const placed = lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) =>
+        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take))
+      if (!placed) {
+        for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')
       }
-      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound`)
+      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound${made.length > 1 ? ` from ${made.length} tracks` : ''}`)
     }
     if (notes.length) {
       const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
@@ -1666,7 +1777,7 @@ async function recover() {
     }
     ui.wake()
     inform(`Your recording was cut off, and ${back.join(' and ')} are back in the song.`)
-    if (id) await keepRecording(id, { rate, channels: sound })
+    if (made.length) await keepRecordings(made)
     else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -2600,6 +2711,12 @@ projectPicker.addEventListener('change', () => {
   if (file) openOurFile(file)
 })
 
+// The host gives a control the keyboard only while the page's focus is inside the surface. A click on a message, or its
+// Dismiss button going away, leaves the focus nowhere: the search would then open but not take what is typed.
+addEventListener('keydown', () => {
+  if (ui && document.activeElement === document.body) surface.focus({ preventScroll: true })
+}, { capture: true })
+
 // Taken here, before the browser's own save and open dialogs, so that they also work while typing.
 addEventListener(
   'keydown',
@@ -2738,6 +2855,7 @@ async function restore(id) {
     audio.stop()
     audio.seek(0)
     beats.adapt(-1)
+    cancelAlign()
     clipJobs.perform(68, 0, audio.preview) // Cancel prepared audio before sample IDs change.
     audio.preview.select(0)
     stretches.forget()

@@ -4,6 +4,8 @@ import { toBase64 } from './plugin-tracks.js'
 
 // The limit of `ableton.read`.
 const MAX_BYTES = 128 * 1024 * 1024
+// The most settings of a plugin that the companion passes on.
+const MAX_SETTINGS = 16 * 1024 * 1024
 
 /** The XML inside a `.als` file, as bytes. Throws an Error whose message can be shown to the user. */
 export async function unpackSet(file) {
@@ -112,7 +114,7 @@ export async function convertPluginSettings(companion, requests, rate, keep) {
       plugin = opened.plugin
       await companion.setState(plugin, bytes, Number.parseInt(original, 16))
       const saved = await companion.state(plugin)
-      if (saved.length && saved.length <= 3 * 1024 * 1024) converted = toBase64(saved)
+      if (saved.length && saved.length <= MAX_SETTINGS) converted = toBase64(saved)
     } catch {
       // The import report says this replacement uses its defaults. The project keeps the original.
     } finally {

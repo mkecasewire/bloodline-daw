@@ -1,4 +1,4 @@
-/// Recording: arming a track, the input, the take under way and the panel that shows them.
+/// Recording: arming tracks, the input, the take under way and the panel that shows them.
 namespace app;
 
 // Requests to the host; see docs/architecture.md.
@@ -16,8 +16,6 @@ pub const INPUT_OPEN: u32 = 1
 pub const INPUT_REFUSED: u32 = 2
 priv const INPUT_OPENING: u32 = 3
 
-// The argument of `INPUT` for both channels; 1 and 2 are the first and the second alone.
-priv const BOTH: u32 = 3
 priv const MAX_INPUTS: u64 = 16
 
 /// How far a take has come.
@@ -34,7 +32,12 @@ pub enum Stage {
 pub struct Recorder {
     /// Whether the panel shows.
     pub open: bool = false
-    pub armed: Option<u32> = .None
+    /// The tracks that record sound.
+    pub armed: Vec<Armed> = []
+    /// What tracks recorded before they were disarmed.
+    pub known: Vec<(u32, Pick)> = []
+    /// Which of the armed tracks show, if there is no room for all.
+    pub page: u64 = 0
     /// The instrument track whose notes are recorded.
     pub keys: Option<u32> = .None
     /// New notes start on the grid.
@@ -50,7 +53,9 @@ pub struct Recorder {
     /// The names of the inputs, and which one is in use.
     pub names: Vec<str> = []
     pub device: u64 = 0
-    pub channel: u32 = 1
+    /// How many inputs it has, 0 while none is open.
+    pub channels: u32 = 0
+    /// The length of the count-in, 0 for none.
     pub bars: u32 = 1
     pub stage: Stage = .Idle
     /// Where the take starts, in beats, and when the count-in began on the UI clock.
@@ -58,12 +63,8 @@ pub struct Recorder {
     /// Whether the take goes round the loop. Each round is a take to choose from.
     pub loops: bool = false
     pub since: u64 = 0
-    /// The input's level, and its highest since the input was opened or the take began.
-    pub level: f64 = 0.0
-    pub peak: f64 = 0.0
-    /// The levels during this round of the take, evenly spread over it, and the beat of the last one.
-    pub wave: Vec<f32> = []
     pub hear: Hearing = Hearing {}
+    /// The beat of the last level.
     pub heard: f64 = 0.0
 }
 
@@ -79,13 +80,14 @@ fn Model.show_recorder(mut m: Model) {
 /// Arms a track, or disarms it. On an armed track whose panel is closed, it brings the panel back.
 pub fn Model.arm(mut m: Model, id: u32) {
     if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
-    if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.rec.armed != .Some(id) { m.arm_keys(id); return }
-    if m.rec.armed == .Some(id) {
-        if m.rec.open { m.drop_input(); m.rec.open = m.rec.keys.is_some() } else { m.show_recorder() }
+    if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.armed_at(id).is_none() { m.arm_keys(id); return }
+    if m.armed_at(id).is_some() {
+        if !m.rec.open { m.show_recorder(); return }
+        m.drop_track(id)
         return
     }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
-    m.rec.armed = .Some(id)
+    m.add_armed(id)
     m.hear_armed()
     m.show_recorder()
     m.track = .Some(id)
@@ -100,24 +102,30 @@ pub fn Model.disarm(mut m: Model) {
     m.rec.open = false
 }
 
-/// Lets go of the audio track and the input.
+/// Lets go of an audio track, and with the last one of the input.
+pub fn Model.drop_track(mut m: Model, id: u32) {
+    m.drop_armed(id)
+    if !m.rec.armed.is_empty() { m.hear_armed(); return }
+    m.drop_input()
+    m.rec.open = m.rec.keys.is_some()
+}
+
+/// Lets go of the audio tracks and the input.
 pub fn Model.drop_input(mut m: Model) {
     m.hear(false)
-    if m.rec.armed.is_some() { m.ask(INPUT, 0.0) }
-    m.rec.armed = .None
+    if m.rec.input != INPUT_CLOSED || !m.rec.armed.is_empty() { m.ask(INPUT, 0.0) }
+    while !m.rec.armed.is_empty() { m.drop_armed(m.rec.armed[0].track) }
     m.rec.input = INPUT_CLOSED
-    m.rec.level = 0.0
-    m.rec.wave.clear()
+    m.rec.channels = 0
 }
 
 /// Asks the host for the chosen input.
 pub fn Model.open_input(mut m: Model) {
-    if m.rec.armed.is_none() { return }
+    if m.rec.armed.is_empty() { return }
     m.hear(false)
     m.rec.input = INPUT_OPENING
-    m.rec.level = 0.0
-    m.rec.peak = 0.0
-    m.ask(INPUT, m.rec.channel.to_f64())
+    m.fit_inputs(0)
+    m.ask(INPUT, 1.0)
 }
 
 /// Chooses an input by its place in the list.
@@ -138,14 +146,19 @@ pub fn Model.measure_delay(mut m: Model) {
 /// unless the marker is behind it.
 pub fn Model.record(mut m: Model) {
     if m.taking() { m.finish_take(); return }
-    if m.rec.armed.is_none() && m.rec.keys.is_none() {
+    if m.rec.armed.is_empty() && m.rec.keys.is_none() {
         m.show_recorder()
         m.notice = "Press R on a track to choose where to record."
         return
     }
-    if m.rec.armed.is_some() && m.rec.input != INPUT_OPEN {
+    if !m.rec.armed.is_empty() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
         m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
+        return
+    }
+    if !m.rec.armed.is_empty() && m.without_input() is .Some(name) {
+        m.show_recorder()
+        m.notice = "The input of $name is not there: this browser offers ${m.count_inputs()} of the device. Choose another one."
         return
     }
     let (loops, a, b) = {
@@ -153,7 +166,7 @@ pub fn Model.record(mut m: Model) {
         (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end)
     }
     let from = if loops { a } else { m.marker }
-    if !m.song.begin_takes(m.rec.armed ?? 0, m.rec.keys ?? 0, from) { return }
+    if !m.song.begin_takes([a.track for a in m.rec.armed], m.rec.keys ?? 0, from) { return }
     if m.preview.playing { m.preview_play(false) }
     quiet_idea(mut m)
     m.rec.stage = .CountIn
@@ -161,8 +174,7 @@ pub fn Model.record(mut m: Model) {
     m.rec.loops = loops
     m.rec.heard = from
     m.rec.since = m.clock.now
-    m.rec.peak = 0.0
-    m.rec.wave.clear()
+    for a in mut m.rec.armed { a.peak = 0.0; a.wave.clear() }
     let at = session.beats_to_seconds(from, m.bpm())
     m.place(at, false)
     m.follow_paused = false
@@ -182,7 +194,7 @@ pub fn Model.finish_take(mut m: Model) {
     m.place(m.position(), false)
     m.ask(STOP, 0.0)
     // Notes are here already, only audio has to come from the host.
-    if m.rec.armed.is_none() { let _ = m.take(0, 0.0, 0.0, 1, 0) }
+    if m.rec.armed.is_empty() { let _ = m.take([], 0.0, 0.0, 1, 0) }
 }
 
 /// What the engine's report means for a take. True if there is nothing more to do: the song waits for the count-in.
@@ -204,8 +216,8 @@ pub fn Model.follow_take(mut m: Model, at: f64, playing: bool) -> bool {
     false
 }
 
-/// Ends a take with the audio the host imported; see `app_take`.
-pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+/// Ends a take with the audio the host imported, a sample for each armed track; see `app_take`.
+pub fn Model.take(mut m: Model, samples: [u32], offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     if !offset.is_finite() || !pass.is_finite() || !m.taking() { return false }
     if takes == 0 || takes > session.MAX_TAKES || take >= takes { return false }
     let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
@@ -213,11 +225,11 @@ pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32,
     m.rec.stage = .Idle
     m.tell_late()
     m.stale = true
-    let audio = m.rec.armed
+    let armed = [a.track for a in m.rec.armed]
     let held = std.mem.replace(mut m.rec.notes, .None)
     let played = (move held) ?? session.PlayedNotes { start: 0.0, dur: 0.0, notes: [] }
     let some = !played.notes.is_empty()
-    let made = m.song.end_takes(sample, offset, played, rounds)
+    let made = m.song.end_takes(samples, offset, played, rounds)
     if made.is_empty() {
         if some { m.notice = "The notes did not fit in the project." }
         return false
@@ -225,18 +237,22 @@ pub fn Model.take(mut m: Model, sample: u32, offset: f64, pass: f64, takes: u32,
     m.range = .None
     m.on_track = false
     if m.song.clip(made[0]) is .Some(c) { m.track = .Some(c.track) }
-    let kept = m.track == audio
+    // Whether each recording found its place.
+    let kept = !samples.is_empty() && samples.len() == armed.len() && !samples.any({ x => x == 0 })
+        && [id for id in made if m.song.clip(id) is .Some(c) && armed.contains(c.track)].len() == armed.len()
     m.picked = made
     kept
 }
 
-/// Places a recording that a crash or a reload cut off on a new track, from second `at` of the song; see `app_rescue`.
-pub fn Model.rescue(mut m: Model, sample: u32, at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
+/// Places the recordings that a crash or a reload cut off on new tracks, from second `at` of the song; see `app_rescue`.
+pub fn Model.rescue(mut m: Model, samples: [u32], at: f64, offset: f64, pass: f64, takes: u32, take: u32) -> bool {
     if !at.is_finite() || !offset.is_finite() || !pass.is_finite() || takes == 0 || take >= takes || m.taking() { return false }
     let rounds: Option<session.Takes> = if takes > 1 { .Some(session.Takes { count: takes, take, pass }) } else { .None }
     m.cancel_drag()
-    let .Some(id) = m.song.rescue_take(sample, session.seconds_to_beats(at, m.bpm()), offset, rounds) else { return false }
-    m.picked = [id]
+    let made = m.song.rescue_takes(samples, session.seconds_to_beats(at, m.bpm()), offset, rounds)
+    if made.is_empty() { return false }
+    let id = made[0]
+    m.picked = made
     m.range = .None
     m.on_track = false
     if m.song.clip(id) is .Some(c) { m.track = .Some(c.track) }
@@ -245,13 +261,13 @@ pub fn Model.rescue(mut m: Model, sample: u32, at: f64, offset: f64, pass: f64, 
     true
 }
 
-/// The input's state from the host.
-pub fn Model.input_state(mut m: Model, state: u32) {
+/// The input's state from the host, and how many inputs an open device has.
+pub fn Model.input_state(mut m: Model, state: u32, channels: u32) {
     if state > INPUT_REFUSED { return }
     if state != INPUT_OPEN { m.hear(false) }
     m.stale = true
-    m.rec.level = 0.0
-    m.rec.input = if m.rec.armed.is_some() { state } else { INPUT_CLOSED }
+    m.rec.input = if m.rec.armed.is_empty() { INPUT_CLOSED } else { state }
+    m.fit_inputs(if m.rec.input == INPUT_OPEN { channels } else { 0 })
 }
 
 /// The names of the inputs, one per line, and which one is in use.
@@ -259,21 +275,6 @@ pub fn Model.input_names(mut m: Model, names: str, device: u32) {
     m.rec.names = if names.is_empty() { [] } else { names.split("\n") }
     m.rec.names.truncate(MAX_INPUTS)
     m.rec.device = device.to_u64()
-    m.stale = true
-}
-
-/// The highest level of the input since the last report, linear.
-pub fn Model.input_level(mut m: Model, level: f32) {
-    if !level.is_finite() || level < 0.0 || m.rec.input != INPUT_OPEN { return }
-    m.rec.level = level.to_f64()
-    m.rec.peak = std.f64.max(m.rec.peak, m.rec.level)
-    if m.rec.stage is .Running {
-        // Each round of the loop draws its own sound.
-        let here = m.playhead()
-        if here < m.rec.heard { m.rec.wave.clear() }
-        m.rec.heard = here
-        m.rec.wave.push(level)
-    }
     m.stale = true
 }
 
@@ -289,7 +290,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"
         .UseOutput { .. } => "change the output"
-        .Arm { .. } | .OpenInput | .ChooseInput { .. } | .ChooseChannel { .. } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
+        .Arm { .. } | .OpenInput | .ChooseInput { .. } | .PickInput { .. } | .Open { menu: .PickInput { .. } } | .CountIn { .. } | .MeasureDelay | .Open { menu: .Inputs } => "change the input or the count-in"
         _ => return .None
     }
     .Some(stop_first(what))
@@ -304,6 +305,7 @@ pub fn Model.take_text(m: Model) -> str {
     match m.rec.stage {
         .Idle => ""
         .CountIn => {
+            if m.rec.bars == 0 { return "Recording to $name…" }
             let beats = (m.rec.bars * m.bars().at(m.rec.from)).to_f64()
             let gone = (m.clock.now - m.rec.since).to_f64() / 1000000000.0 * m.bpm().at(m.rec.from) / 60.0
             let left = std.f64.clamp(std.f64.ceil(beats - gone), 1.0, beats).to_u32()
@@ -318,42 +320,43 @@ pub fn Model.take_text(m: Model) -> str {
 }
 
 priv fn armed_name(m: Model) -> str {
-    let names = [t.name.clone() for t in m.song.project().tracks if m.rec.armed == Option.Some(t.id) || m.rec.keys == Option.Some(t.id)]
-    std.text.join(names, " and ")
+    let names = [t.name.clone() for t in m.song.project().tracks if m.is_armed(t.id)]
+    if names.len() > 3 { "${names.len()} tracks" } else { std.text.join(names, " and ") }
 }
 
-// The track the panel is about: the armed one, or the selected one if that can be armed.
+// The track the panel is about: the selected one if that can be armed, or else the first armed one.
 priv fn target(m: Model) -> Option<session.Track> {
-    let .Some(id) = if m.shows_keys() { m.rec.keys } else if m.rec.armed.is_some() { m.rec.armed } else { m.track } else { return .None }
+    let .Some(id) = if m.shows_keys() { m.rec.keys } else if m.track is .Some(x) && m.song.track(x) is .Some(t) && t.kind == session.TRACK || m.rec.armed.is_empty() { m.track } else { Option.Some(m.rec.armed[0].track) } else { return .None }
     if m.song.track(id) is .Some(t) && t.kind == session.TRACK { .Some(t.to_owned()) } else { .None }
 }
 
-/// Draws the take on its lane, over the lanes, so that growing does not redraw them.
+/// Draws the take on the lanes of its tracks, over the lanes, so that growing does not redraw them.
 pub fn draw_take(mut v: ui.View<Msg>, m: Model) {
     if !(m.rec.stage is .Running | .Saving) { return }
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("take", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
         v.decorative()
         draw_played(mut v, m)
-        let .Some(id) = m.rec.armed else { return }
-        let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
         let x0 = std.f64.floor(m.x_of(m.rec.from))
         let x1 = std.f64.floor(m.x_of(m.playhead()))
         let from = std.f64.max(0.0, x0)
         let to = std.f64.min(x1, m.timeline_w())
         if to <= from { return }
-        let y = m.row_y(row)
-        let tall = m.height(id) - 1.0
-        block(mut v, from, y, to - from, tall, rgb(TAKE))
-        block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
-        let half = (tall - CLIP_HEAD_H) / 2.0
-        paint_levels(mut v, m.rec.wave, (x0, x1), (from, to), y + CLIP_HEAD_H + half, half - 2.0)
-        write(mut v, "Recording", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
+        for a in m.rec.armed {
+            let row = m.song.project().tracks.find_index({ t => t.id == a.track }) ?? continue
+            let y = m.row_y(row)
+            let tall = m.height(a.track) - 1.0
+            block(mut v, from, y, to - from, tall, rgb(TAKE))
+            block(mut v, from, y, to - from, CLIP_HEAD_H, rgb(RED))
+            let half = (tall - CLIP_HEAD_H) / 2.0
+            paint_levels(mut v, a.wave, (x0, x1), (from, to), y + CLIP_HEAD_H + half, half - 2.0)
+            write(mut v, "Recording", from + 5.0, y + 1.0, to - from - 7.0, 13.0, WHITE, ui.Font.sized(10.5, ui.FACE_BOLD))
+        }
     }
 }
 
 // Spreads the levels over `own` and paints the part of them in `span`, in whole pixels.
-priv fn paint_levels(mut v: ui.View<Msg>, wave: [f32], own: (f64, f64), span: (f64, f64), mid: f64, half: f64) {
+fn paint_levels(mut v: ui.View<Msg>, wave: [f32], own: (f64, f64), span: (f64, f64), mid: f64, half: f64) {
     if wave.is_empty() || half <= 0.0 { return }
     let count = wave.len().to_f64()
     let each = count / (own.1 - own.0)
@@ -391,23 +394,17 @@ priv fn draw_input(mut v: ui.View<Msg>, m: Model) {
         block(mut v, FILES_W - 1.0, 26.0, 1.0, DETAIL_H - 27.0, rgb(SOFT_RULE))
         write(mut v, if on is .Some(t) { t.name.clone() } else { "No track selected" }, 10.0, 5.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if m.shows_keys() { draw_key_choices(mut v, m, w); return }
-        let state = match r.input { INPUT_OPEN => "Input", INPUT_OPENING => "Input: waiting for permission", INPUT_REFUSED => "Input: could not be opened", _ => "Input: closed" }
+        let state = match r.input { INPUT_OPEN => "Device with ${m.count_inputs()}", INPUT_OPENING => "Input: waiting for permission", INPUT_REFUSED => "Input: could not be opened", _ => "Input: closed" }
         write(mut v, state, 10.0, 34.0, w, 14.0, if r.input == INPUT_REFUSED { RED } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
         let name = if r.device < r.names.len() { r.names[r.device].clone() } else { "The browser's input" }
         group(mut v, "device") { mut v =>
             value_button(mut v, "name", "Choose the input", name, .Field, w - 2.0, 22.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Inputs })
         }
-        group(mut v, "channel") { mut v =>
-            let kinds: [(str, u32); 3] = [("Input 1", 1), ("Input 2", 2), ("Stereo", BOTH)]
-            for (label, channel) in kinds {
-                button(mut v, label, label, if r.channel == channel { .On } else { .Plain }, 61.0, 22.0, true, Msg.ChooseChannel { channel })
-                if r.channel == channel { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
-            }
-        }
         if r.input == INPUT_OPEN {
+            button(mut v, "few", "Are inputs missing?", .Plain, w, 24.0, false, Msg.Open { menu: .FewInputs })
             button(mut v, "delay", "Measure delay", .Plain, w, 24.0, false, Msg.MeasureDelay)
             v.describe(0, "Plays a quiet test sound for two seconds. Connect the output to the input, or hold the microphone to the speaker.")
-        } else if r.armed.is_some() {
+        } else if !r.armed.is_empty() {
             button(mut v, "again", "Try again", .Plain, w, 24.0, false, Msg.OpenInput)
         }
     }
@@ -419,15 +416,15 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
         block(mut v, DETAIL_FIELDS_W - 1.0, 0.0, 1.0, DETAIL_H - 1.0, rgb(RULE))
         if target(m) is .Some(t) {
             let id = t.id
-            let armed = m.rec.armed == .Some(id) || m.rec.keys == .Some(id)
+            let armed = m.is_armed(id)
             button(mut v, "arm", if armed { "${t.name} is armed" } else { "Arm ${t.name}" }, if armed { .Record } else { .Plain }, w, 24.0, false, Msg.Arm { id })
         }
         v.row("count", ui.Box { h: px(24.0), align: .Center, justify: .SpaceBetween }) { mut v =>
             v.stack("label", ui.Box { w: px(60.0), h: px(24.0) }) { mut v => write(mut v, "Count-in", 0.0, 5.0, 60.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
             group(mut v, "bars") { mut v =>
-                for bars in 1u32..3 {
-                    let label = if bars == 1 { "1 bar" } else { "2 bars" }
-                    button(mut v, label, label, if m.rec.bars == bars { .On } else { .Plain }, 60.0, 22.0, true, Msg.CountIn { bars })
+                for bars in 0u32..3 {
+                    let label = if bars == 0 { "Off" } else if bars == 1 { "1 bar" } else { "2 bars" }
+                    button(mut v, label, label, if m.rec.bars == bars { .On } else { .Plain }, 52.0, 22.0, true, Msg.CountIn { bars })
                     if m.rec.bars == bars { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
                 }
             }
@@ -447,21 +444,16 @@ priv fn draw_level(mut v: ui.View<Msg>, m: Model) {
             .Running => ("Recording", RED)
             .Saving => ("Saving", RED)
         }
-        write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() { title } else { "Arm a track and allow the input to record" }, 12.0, 8.0, w - 170.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        if m.rec.armed.is_none() && m.rec.keys.is_some() {
+        write(mut v, if m.rec.input == INPUT_OPEN || m.shows_keys() { title } else { "Arm tracks and allow the input to record" }, 12.0, 8.0, w - 120.0, 16.0, ink, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        if m.rec.armed.is_empty() && m.rec.keys.is_some() {
             write(mut v, "Play on a MIDI keyboard or the computer keys. The notes appear in the lane of the track.", 12.0, 30.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             return
         }
-        let full = w * std.f64.min(1.0, level_at(m.rec.level))
-        block(mut v, 12.0, 30.0, w, 8.0, rgb(METER))
-        block(mut v, 12.0, 30.0, std.f64.round(full), 8.0, rgb(METER_LEVEL))
-        let peak = std.f64.round(w * std.f64.min(1.0, level_at(m.rec.peak)))
-        if peak >= 2.0 { block(mut v, 10.0 + peak, 30.0, 2.0, 8.0, rgb(if m.rec.peak >= 1.0 { SIGNAL } else { METER_PEAK })) }
-        let top = 46.0
-        let h = DETAIL_H - 1.0 - top - 10.0 - hear_h(m)
-        block(mut v, 12.0, top, w, h, rgb(FIELD))
-        paint_levels(mut v, m.rec.wave, (12.0, 12.0 + w), (12.0, 12.0 + w), top + h / 2.0, h / 2.0 - 2.0)
-        draw_hear(mut v, m, top + h + 6.0, w)
-        write(mut v, "Input peak ${gain_text(m.rec.peak)}", w - 150.0, 9.0, 162.0, 14.0, if m.rec.peak >= 1.0 { RED } else { TEXT }, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+        let h = DETAIL_H - 1.0 - 30.0 - 8.0 - hear_h(m)
+        v.col("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("top", ui.Box { h: px(30.0) }) { mut v => draw_armed_pages(mut v, m, w, h) }
+            v.stack("inputs", ui.Box { h: px(h + 4.0) }) { mut v => draw_armed(mut v, m, 0.0, w, h) }
+            v.stack("listen", ui.Box { h: .Fill }) { mut v => draw_hear(mut v, m, 0.0, w) }
+        }
     }
 }

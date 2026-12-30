@@ -1,0 +1,183 @@
+/// Taking a drum machine apart, so that its pads have tracks and effects of their own.
+namespace session
+
+/// What `split_drums` made: the tracks that play the pads, the one of `only` last, and the pads that no note plays, which are
+/// in none of them.
+pub struct DrumSplit {
+    pub tracks: Vec<u32> = []
+    pub unplayed: Vec<u32> = []
+}
+
+/// Why a drum machine cannot be split.
+@derive(Copy, Eq)
+pub enum SplitRefusal {
+    NoDrums
+    /// It is frozen or being recorded.
+    Busy
+    /// Effects on notes act on all pads together.
+    NoteEffects
+    /// There is one pad or one group of pads that cut each other off, and nothing to part it from.
+    Alone
+    Full
+}
+
+/// Gives each pad that is played a track with a drum machine for it, or only the pad `only`, whose old track keeps the others.
+/// Pads that cut each other off stay together. The track becomes a group around them with its effects, mixer and automation, so
+/// the song sounds as before; the tracks go beside it where it has nothing of that kind and `only` is given, or a group
+/// already. `names` are those of the sixteen pads. One undo step.
+pub fn Session.split_drums(mut s: Session, track: u32, only: Option<u32>, names: [str]) -> std.Result<DrumSplit, SplitRefusal> {
+    let .Some(at) = track_index(s.p, track) else { return .Err(.NoDrums) }
+    let t = s.p.tracks[at].clone()
+    let .Some(kit) = t.instrument.clone() else { return .Err(.NoDrums) }
+    if kit.kind != catalog.DRUMS { return .Err(.NoDrums) }
+    let recorded = if s.take is .Some(x) { x.covers(track) } else { false }
+    if t.frozen.is_some() || recorded { return .Err(.Busy) }
+    if t.effects.view_of().any({ d => catalog.is_note_effect(d.kind) }) { return .Err(.NoteEffects) }
+    let sets = pad_sets(kit, t.lanes)
+    let played = played_pads(s, track)
+    let made = DrumSplit {}
+    let parts: Vec<Vec<u32>> = []
+    if only is .Some(pad) {
+        if pad >= catalog.DRUM_PADS { return .Err(.NoDrums) }
+        let taken = [k for k in 0..catalog.DRUM_PADS if sets[k.to_u64()] == sets[pad.to_u64()]]
+        let rest = [k for k in 0..catalog.DRUM_PADS if sets[k.to_u64()] != sets[pad.to_u64()]]
+        if rest.is_empty() || !rest.view_of().any({ k => kit.params[(k * catalog.PAD_PARAMS + 6).to_u64()] > 0.0 }) { return .Err(.Alone) }
+        parts.push(rest)
+        parts.push(taken)
+    } else {
+        for k in 0..catalog.DRUM_PADS {
+            if !played[k.to_u64()] { made.unplayed.push(k); continue }
+            // The first played pad of a set brings the others along.
+            if parts.view_of().any({ x => sets[x[0].to_u64()] == sets[k.to_u64()] }) { continue }
+            parts.push([x for x in k..catalog.DRUM_PADS if played[x.to_u64()] && sets[x.to_u64()] == sets[k.to_u64()]])
+        }
+        if parts.len() < 2 { return .Err(.Alone) }
+    }
+    let grouped = !(is_plain(s.p, t) && (only.is_some() || t.group != 0))
+    let before = s.p.clone()
+    let tracks: Vec<Track> = []
+    let clips: Vec<Clip> = [c.clone() for c in s.p.clips if c.track != track]
+    let cells: Vec<Cell> = [c.clone() for c in s.p.cells if c.track != track]
+    for n in 0..parts.len() {
+        let pads: view Vec<u32> = parts[n]
+        let rest = only.is_some() && n == 0
+        // Without a group around them the first one is still the old track.
+        let id = if n == 0 && !grouped { track } else { new_id(mut s.p) }
+        let device = if n == 0 { kit.id } else { new_id(mut s.p) }
+        let name = if rest { t.name.clone() } else { clean_name(std.text.join([names[k.to_u64()].clone() for k in pads if played[k.to_u64()] || only == .Some(k)], ", ")) ?? "Drum" }
+        let x = Track {
+            id, name, colour: t.colour, gain: 1.0, pan: 0.0, mute: false, solo: false, group: if grouped { track } else { t.group }
+            instrument: .Some(kit_with(kit, device, pads[..]))
+        }
+        for l in t.lanes {
+            if l.target == kit.id && has(pads[..], l.param / catalog.PAD_PARAMS) { x.lanes.push(Lane { target: device, ..l.clone() }) }
+        }
+        made.tracks.push(id)
+        tracks.push(move x)
+        // Copies of a clip still share one list.
+        let lists: Vec<(u32, u32)> = []
+        for c in before.clips {
+            if c.track != track { continue }
+            let .Some(list) = narrow_list(mut s, mut lists, c.sample, pads[..], n == 0) else { continue }
+            clips.push(Clip { id: if n == 0 { c.id } else { new_id(mut s.p) }, track: id, sample: list, ..c.clone() })
+        }
+        for c in before.cells {
+            if c.track != track { continue }
+            let clip: Option<CellClip> = .None
+            if c.clip is .Some(old) && narrow_list(mut s, mut lists, old.sample, pads[..], n == 0) is .Some(list) {
+                clip = .Some(CellClip { id: if n == 0 { old.id } else { new_id(mut s.p) }, sample: list, ..old.clone() })
+            }
+            // Where a row has nothing for a pad it silences it, as the clip did.
+            cells.push(Cell { row: c.row, track: id, clip })
+        }
+    }
+    s.p.clips = clips
+    s.p.cells = cells
+    let place = at
+    if grouped {
+        s.p.tracks[at].kind = GROUP
+        s.p.tracks[at].instrument = .None
+        s.p.tracks[at].lanes.retain { l => l.target != kit.id }
+        place += 1
+    } else {
+        s.p.tracks.remove(at) catch { NotFound { .. } => return .Err(.NoDrums) }
+    }
+    for x in move tracks {
+        s.p.tracks.insert(place, move x) catch { NotFound { .. } => return .Err(.NoDrums) }
+        place += 1
+    }
+    if finish(mut s, move before) { .Ok(made) } else { .Err(.Full) }
+}
+
+// The number of the set each pad is in: that of the first one that it can cut off or be cut off by.
+priv fn pad_sets(kit: Device, lanes: Vec<Lane>) -> [u32; 16] {
+    let sets: [u32; 16] = [0; 16]
+    let groups: Vec<Vec<u32>> = []
+    for k in 0..catalog.DRUM_PADS {
+        sets[k.to_u64()] = k
+        let choke = k * catalog.PAD_PARAMS + 9
+        let mine: Vec<u32> = [kit.params[choke.to_u64()].to_u32()]
+        for l in lanes { if l.target == kit.id && l.param == choke { for p in l.points { mine.push(std.f64.round(p.value).to_u32()) } } }
+        mine.retain { g => g != 0 }
+        groups.push(mine)
+        for x in 0..k {
+            if groups[x.to_u64()].view_of().any({ g => has(groups[k.to_u64()], g) }) {
+                let (from, to) = (sets[k.to_u64()], sets[x.to_u64()])
+                for y in 0..=k { if sets[y.to_u64()] == from { sets[y.to_u64()] = to } }
+            }
+        }
+    }
+    sets
+}
+
+// The pads that a note plays, in the song or in a cell, whether it is in the window of its clip or not.
+priv fn played_pads(s: Session, track: u32) -> [bool; 16] {
+    let played: [bool; 16] = [false; 16]
+    let used: Vec<u32> = [c.sample for c in s.p.clips if c.track == track]
+    for c in s.p.cells { if c.track == track && c.clip is .Some(x) { used.push(x.sample) } }
+    for id in used {
+        let .Some(k) = list_index(s.lists, id) else { continue }
+        for n in s.lists[k].notes { if pad_of(n) is .Some(pad) { played[pad.to_u64()] = true } }
+    }
+    played
+}
+
+priv fn pad_of(n: notes.Note) -> Option<u32> {
+    let k = n.pitch - catalog.DRUM_FIRST.to_i32()
+    if k >= 0 && k < catalog.DRUM_PADS.to_i32() { .Some(k.to_u32()) } else { .None }
+}
+
+// Whether nothing but the drum machine makes the sound of a track, and nothing else listens to it.
+priv fn is_plain(p: Project, t: Track) -> bool {
+    if !t.effects.is_empty() || !t.sends.is_empty() || !t.motions.is_empty() || t.gain != 1.0 || t.pan != 0.0 || t.mute || t.solo { return false }
+    if t.lanes.view_of().any({ l => l.target == 0 }) { return false }
+    let heard = false
+    each_motions(p) { _, all => for x in all { if x.track == t.id { heard = true } } }
+    for x in p.tracks { if x.effects.view_of().any({ d => d.key == t.id }) { heard = true } }
+    !heard && !p.main_effects.view_of().any({ d => d.key == t.id })
+}
+
+// The drum machine with some of its pads; the others are silent.
+priv fn kit_with(kit: Device, id: u32, pads: [u32]) -> Device {
+    let d = Device { id, ..kit.clone() }
+    for k in 0..catalog.DRUM_PADS {
+        if has(pads, k) { continue }
+        d.params[(k * catalog.PAD_PARAMS + 6).to_u64()] = 0.0
+        d.params[(k * catalog.PAD_PARAMS + 9).to_u64()] = 0.0
+        for i in 0..catalog.PAD_LAYERS { d.samples[(k * catalog.PAD_LAYERS + i).to_u64()] = 0 }
+    }
+    d.motions.retain { x => has(pads, x.param / catalog.PAD_PARAMS) }
+    d
+}
+
+// The number of a list with only the notes of some pads. `strays` also keeps what no pad plays: other notes, empty lists and
+// audio. `.None` if nothing is left.
+priv fn narrow_list(mut s: Session, mut done: Vec<(u32, u32)>, id: u32, pads: [u32], strays: bool) -> Option<u32> {
+    if done.find_index({ x => x.0 == id }) is .Some(k) { return if done[k].1 == 0 { .None } else { .Some(done[k].1) } }
+    let .Some(k) = list_index(s.lists, id) else { return if strays { .Some(id) } else { .None } }
+    if strays && s.lists[k].notes.is_empty() { return .Some(id) }
+    let kept = [n for n in s.lists[k].notes if (if pad_of(n) is .Some(pad) { has(pads, pad) } else { strays })]
+    let made = if kept.is_empty() { 0 } else { add_list(mut s, move kept, s.lists[k].wheels.clone()) }
+    done.push((id, made))
+    if made == 0 { .None } else { .Some(made) }
+}

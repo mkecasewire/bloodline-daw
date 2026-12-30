@@ -33,29 +33,232 @@ priv fn takes_fit(c: Clip, length: f64) -> bool {
         && c.offset - before_take(c) >= -SLACK_S && c.offset + c.dur + after_take(c) <= reach(c, length) + SLACK_S
 }
 
-/// Plays another take in the place of this one, counted from 0. False if the clip has no such take.
+// The clip with another of its takes. Rounding must not carry it over an end of the source.
+priv fn with_take(c: Clip, take: u32, length: f64) -> Clip {
+    let .Some(x) = c.takes else { return c.clone() }
+    let offset = c.offset - before_take(c) + take.to_f64() * x.pass
+    Clip { offset: std.f64.clamp(offset, 0.0, std.f64.max(0.0, length - c.dur)), takes: .Some(Takes { take, ..x }), ..c.clone() }
+}
+
+/// A clip as it would be with another of its takes, for drawing. It stays as it is without that take.
+pub fn Session.as_take(s: Session, c: Clip, take: u32) -> Clip {
+    let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return c.clone() }
+    if c.takes is .Some(x) && take < x.count { with_take(c, take, length) } else { c.clone() }
+}
+
+/// Plays another take in the place of this one, counted from 0, with a short crossfade to the pieces beside it. Pieces stay
+/// apart, so that one can go through its takes. False if the clip has no such take.
 pub fn Session.choose_take(mut s: Session, id: u32, take: u32) -> bool {
-    let .Some(c) = s.clip(id) else { return false }
-    let .Some(x) = c.takes else { return false }
-    if take >= x.count { return false }
+    let .Some(i) = clip_index(s.p, id) else { return false }
+    let c = s.p.clips[i].clone()
+    if c.takes is .Some(x) && take < x.count { () } else { return false }
     let .Some(length) = source_length(s.samples, s.lists, c.sample) else { return false }
-    let first = c.offset - before_take(c)
-    // Rounding must not carry it over an end.
-    let offset = std.f64.clamp(first + take.to_f64() * x.pass, 0.0, std.f64.max(0.0, length - c.dur))
-    edit_clip(mut s, id) { mut y =>
-        y.offset = offset
-        y.takes = .Some(Takes { take, ..x })
+    let before = s.p.clone()
+    s.p.clips[i] = with_take(c, take, length)
+    fade_seams(mut s, c.track, c.start, c.end(before.bpm), TAKE_FADE_S)
+    finish(mut s, move before)
+}
+
+/// Length of the crossfade between two takes, in seconds of the song.
+pub const TAKE_FADE_S: f64 = 0.01
+
+// Whether two clips are pieces of the same takes that touch, `a` first.
+priv fn beside(p: Project, a: Clip, b: Clip) -> bool {
+    a.takes is .Some(x) && b.takes is .Some(y) && x.count == y.count && x.pass == y.pass
+        && a.sample == b.sample && a.tempo == b.tempo && touch(p, a, b)
+}
+
+// Whether the sound goes on over the edge between two pieces as if there were none.
+priv fn runs_on(a: Clip, b: Clip) -> bool {
+    a.takes == b.takes && a.gain == b.gain && a.pitch == b.pitch && a.line == b.line && a.fade_out == 0.0 && b.fade_in == 0.0
+        && (a.offset + a.dur - b.offset).abs() <= TOUCH
+}
+
+// The pairs of neighbouring pieces on a track, as places in `clips`, in order of time.
+priv fn seams(p: Project, track: u32) -> Vec<(u64, u64)> {
+    let rows = [i for i in 0..p.clips.len() if p.clips[i].track == track && p.clips[i].takes.is_some()]
+    rows.sort_by { i, j => p.clips[i].start.cmp(p.clips[j].start) }
+    [(rows[k - 1], rows[k]) for k in 1..rows.len() if beside(p, p.clips[rows[k - 1]], p.clips[rows[k]])]
+}
+
+// Gives the seams between two beats a crossfade if they have none. One that has become needless goes.
+priv fn fade_seams(mut s: Session, track: u32, from: f64, to: f64, length: f64) {
+    for (i, j) in seams(s.p, track) {
+        let (a, b) = (s.p.clips[i].clone(), s.p.clips[j].clone())
+        if b.start < from - TOUCH || b.start > to + TOUCH || a.fade_out > 0.0 || b.fade_in > 0.0 { continue }
+        let on = runs_on(a, b)
+        if !on && std.f64.min(a.cross_out, b.cross_in) > 0.0 { continue }
+        s.p.clips[i].cross_out = if on || is_notes(s, a) { 0.0 } else { length }
+        s.p.clips[j].cross_in = s.p.clips[i].cross_out
     }
 }
 
-/// Places a recording that was cut off, for example by a crash, on a new track, as `end_takes` would have placed it.
-/// `.None` if there is nothing in it, during a take, and when the project is full.
-pub fn Session.rescue_take(mut s: Session, sample: u32, beat: f64, offset: f64, takes: Option<Takes>) -> Option<u32> {
-    if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return .None }
+// Joins neighbouring pieces with the same take in the rows of pieces that reach into the beats between `from` and `to`.
+priv fn join_pieces(mut p: Project, track: u32, from: f64, to: f64) {
+    let bpm = p.bpm.clone()
+    let pairs = seams(p, track)
+    let k = 0u64
+    while k < pairs.len() {
+        // One row of pieces is pairs k to n.
+        let n = k + 1
+        while n < pairs.len() && pairs[n].0 == pairs[n - 1].1 { n += 1 }
+        let reaches = p.clips[pairs[k].0].start <= to + TOUCH && p.clips[pairs[n - 1].1].end(bpm) >= from - TOUCH
+        let first = pairs[k].0
+        for (_, j) in pairs[k..n] {
+            let b = p.clips[j].clone()
+            if reaches && runs_on(p.clips[first], b) {
+                p.clips[first].dur += b.dur
+                p.clips[first].fade_out = b.fade_out
+                p.clips[first].cross_out = b.cross_out
+                p.clips[j].dur = 0.0
+            } else { first = j }
+        }
+        k = n
+    }
+    p.clips.retain { c => c.dur > 0.0 }
+}
+
+// The edge of a piece on this track if the beat is as good as on it, so that no splinter is left.
+priv fn on_edge(p: Project, track: u32, beat: f64) -> f64 {
+    for c in p.clips {
+        if c.track != track || c.takes.is_none() { continue }
+        let at = c.inside(beat, p.bpm)
+        if at.abs() < MIN_CLIP_S { return c.start }
+        if (at - c.dur).abs() < MIN_CLIP_S { return c.end(p.bpm) }
+    }
+    beat
+}
+
+/// Plays a take, counted from 0, between two beats on a track: cuts the pieces there, blends them into their neighbours, and
+/// joins those that play the same take again. Clips without this take stay as they are. False if there is none with it.
+pub fn Session.play_take(mut s: Session, track: u32, take: u32, from: f64, to: f64) -> bool {
+    if !is_range(from, to) { return false }
+    let a = on_edge(s.p, track, from)
+    let b = on_edge(s.p, track, to)
+    let before = s.p.clone()
+    let found = false
+    let placed: Vec<Clip> = []
+    for c in pieces(s.p, [track], a, b) {
+        let .Some(x) = c.takes else { continue }
+        if take >= x.count { continue }
+        found = true
+        let .Some(length) = source_length(s.samples, s.lists, c.sample) else { continue }
+        if x.take == take { continue }
+        let y = with_take(c, take, length)
+        if before.clips.view_of().any({ z => z.id == c.id && z.start == c.start && z.dur == c.dur }) {
+            s.p.clips.retain { z => z.id != c.id }
+        } else { y.id = new_id(mut s.p) }
+        placed.push(move y)
+    }
+    if !found { return false }
+    place(mut s.p, move placed)
+    join_pieces(mut s.p, track, a, b)
+    fade_seams(mut s, track, a, b, TAKE_FADE_S)
+    finish(mut s, move before)
+}
+
+/// Moves the edge between a clip and the next piece of the same takes to a beat, over other pieces if need be, but not
+/// beyond the first and the last of them. It keeps the length of its crossfade. False if there is no such piece.
+pub fn Session.move_seam(mut s: Session, left: u32, beat: f64) -> bool {
+    if !beat.is_finite() { return false }
+    let .Some(i) = clip_index(s.p, left) else { return false }
+    let bpm = s.p.bpm.clone()
+    let a = s.p.clips[i].clone()
+    let row = s.take_pieces(left)
+    let k = row.find_index({ id => id == left }) ?? return false
+    if k + 1 >= row.len() { return false }
+    let b = s.p.clips[clip_index(s.p, row[k + 1]) ?? return false].clone()
+    let .Some(length) = source_length(s.samples, s.lists, a.sample) else { return false }
+    let first = if s.clip(row[0]) is .Some(c) { c.start } else { a.start }
+    let last = if s.clip(row[row.len() - 1]) is .Some(c) { c.end(bpm) } else { b.end(bpm) }
+    let to = on_edge(s.p, a.track, std.f64.clamp(beat, first, last))
+    let old = b.start
+    if to == old || to == a.end(bpm) { return true }
+    let before = s.p.clone()
+    let fade = std.f64.min(a.cross_out, b.cross_in)
+    // The piece that grows covers what is in its way.
+    let c = if to > old { a.clone() } else { b.clone() }
+    if to > old {
+        c.dur = std.f64.min(c.inside(to, bpm), reach(c, length) - after_take(c) - c.offset)
+        c.fade_out = 0.0
+        c.cross_out = 0.0
+    } else {
+        let more = std.f64.min(-c.inside(to, bpm), c.offset - before_take(c))
+        c.start = c.beat_at(-more, bpm)
+        c.offset = std.f64.max(0.0, c.offset - more)
+        c.dur += more
+        c.fade_in = 0.0
+        c.cross_in = 0.0
+    }
+    s.p.clips.retain { x => x.id != c.id }
+    place(mut s.p, [move c])
+    fade_seams(mut s, a.track, to, to, fade)
+    join_pieces(mut s.p, a.track, to, to)
+    finish(mut s, move before)
+}
+
+/// A clip and all pieces of the same takes that touch it or each other, in order of time. Empty for a clip without takes.
+pub fn Session.take_pieces(s: Session, id: u32) -> Vec<u32> {
+    let .Some(c) = s.clip(id) else { return [] }
+    if c.takes.is_none() { return [] }
+    let row: Vec<u32> = []
+    let found = false
+    for (i, j) in seams(s.p, c.track) {
+        if row.is_empty() || row[row.len() - 1] != s.p.clips[i].id {
+            if found { return row }
+            row = [s.p.clips[i].id]
+        }
+        row.push(s.p.clips[j].id)
+        found = found || s.p.clips[i].id == id || s.p.clips[j].id == id
+    }
+    if found { row } else { [id] }
+}
+
+/// Makes ordinary clips of these and the pieces beside them: each plays on as it does and has no other takes. The recording
+/// stays. False if none of them has takes.
+pub fn Session.keep_takes(mut s: Session, ids: [u32]) -> bool {
+    let all: Vec<u32> = []
+    for id in ids { all.append_move(s.take_pieces(id)) }
+    if all.is_empty() { return false }
+    let before = s.p.clone()
+    for c in mut s.p.clips { if has(all, c.id) { c.takes = .None } }
+    finish(mut s, move before)
+}
+
+/// Lets all clips of a track that have this take play it in the plan, until the next call; `.None` ends it. It changes
+/// neither the project nor its history.
+pub fn Session.hear_take(mut s: Session, of: Option<(u32, u32)>) {
+    if s.heard_take == of { return }
+    s.heard_take = of
+    new_material(mut s)
+    s.rev += 1
+}
+
+/// The track and the take that `hear_take` lets it play.
+pub fn Session.hears_take(s: Session) -> Option<(u32, u32)> { s.heard_take }
+
+priv fn with_heard(s: Session, move p: Project) -> Project {
+    let .Some((track, take)) = s.heard_take else { return p }
+    for i in 0..p.clips.len() {
+        if p.clips[i].track != track { continue }
+        let .Some(x) = p.clips[i].takes else { continue }
+        let .Some(length) = source_length(s.samples, s.lists, p.clips[i].sample) else { continue }
+        if take < x.count { p.clips[i] = with_take(p.clips[i], take, length) }
+    }
+    p
+}
+
+/// Places recordings of one take that was cut off, for example by a crash, each on a new track, as `end_takes` would have
+/// placed them. Returns the clips. None if there is nothing in one of them, during a take, and when the project is full.
+pub fn Session.rescue_takes(mut s: Session, samples: [u32], beat: f64, offset: f64, takes: Option<Takes>) -> Vec<u32> {
+    if s.take.is_some() || !within(beat, 0.0, MAX_BEATS) { return [] }
     s.begin()
-    let made: Option<u32> = if s.add_track("Rescued recording") is .Some(track) {
-        place_take(mut s, Take { audio: track, beat }, sample, offset, takes)
-    } else { .None }
-    if made.is_some() { s.commit() } else { s.cancel() }
-    made
+    let made: Vec<u32> = []
+    for i in 0..samples.len() {
+        let name = if samples.len() == 1 { "Rescued recording" } else { "Rescued recording ${i + 1}" }
+        if s.add_track(name) is .Some(track) && place_take(mut s, track, beat, samples[i], offset, takes) is .Some(id) { made.push(id) }
+    }
+    if !samples.is_empty() && made.len() == samples.len() { s.commit(); return made }
+    s.cancel()
+    []
 }
