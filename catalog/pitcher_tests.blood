@@ -1,0 +1,15 @@
+namespace catalog
+
+test "steps of a scale lead to its notes, up, down and over the octave" {
+    // C major from middle C: third, fifth, octave, third below.
+    assert scale_steps(0, 0, 60, 2) == 4 && scale_steps(0, 0, 62, 2) == 3 && scale_steps(0, 0, 60, 4) == 7
+    assert scale_steps(0, 0, 60, 7) == 12 && scale_steps(0, 0, 60, -2) == -3 && scale_steps(0, 0, 60, 0) == 0
+    // A minor, and five notes to the octave.
+    assert scale_steps(1, 9, 69, 2) == 3 && scale_steps(9, 0, 60, 5) == 12
+    assert scale_steps(9, 0, 60, 14) == 24 && scale_steps(9, 0, 60, -14) == -24
+}
+
+test "a pitch goes to the nearest note of the scale" {
+    assert scale_note_near(0, 0, 60.4) == 60 && scale_note_near(0, 0, 61.2) == 62 && scale_note_near(0, 0, 61.0) == 60
+    assert scale_note_near(0, 2, 61.0) == 61 && scale_note_near(0, 0, -0.9) == -1
+}
