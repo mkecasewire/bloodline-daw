@@ -1002,7 +1002,8 @@ Both channels are identical. The host uses one for the looping preview.
 
 The previous loop plays until an edit or tempo change has rendered. During playback the preview follows the song
 relative to the marker where the panel opened. Both the preview and Add to song use `patterns.step_notes` for
-pad keys, timing and strengths. The host gives `app_steps_add` the grid directly. It adds a Drum machine track and
+pad keys, timing and strengths. The host gives `app_steps_add` the grid directly. It uses the selected drum machine if it has room
+at the marker, or adds a Drum machine track, and
 an editable note clip at the current marker in one undo step. The project stores neither the grid nor preview audio.
 
 ## Ideas
