@@ -162,12 +162,13 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     if main == 0 { main = r.doc.child(live, "MainTrack") }
     let mixer = r.doc.find(main, "DeviceChain/Mixer")
     r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
+    // This finds the curves of the main track, the tempo's among them.
+    r.set.main = r.strip(main, .None)
     let tempos = r.moves(r.doc.child(mixer, "Tempo"), MIN_BPM, MAX_BPM)
     if !tempos.is_empty() { r.set.bpm = tempos[0].value }
     if tempos.view_of().any({ p => p.value != r.set.bpm }) { r.set.tempos = tempos }
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
     r.signatures(main, r.doc.child(mixer, "TimeSignature"))
-    r.set.main = r.strip(main, .None)
 
     let transport = r.doc.child(live, "Transport")
     let start = std.f64.max(0.0, r.doc.num(transport, "LoopStart") ?? 0.0)
