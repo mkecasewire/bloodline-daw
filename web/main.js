@@ -97,7 +97,7 @@ const EFFECT = {
   loadSampled: 178,
   measure: 14,
   measureFile: 15,
-  mixJob: 232,
+  mixJob: 250,
   watch: 227,
   cancelExport: 16,
   preview: 20,

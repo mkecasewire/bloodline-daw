@@ -3,7 +3,7 @@
 namespace app;
 
 /// Asks the host to do what `app_mix_job` says.
-priv const MIX_JOB: u32 = 232
+priv const MIX_JOB: u32 = 250
 priv const MIXES_W: f64 = 392.0
 priv const MIX_ROW_H: f64 = 24.0
 /// How much of the song is measured to compare two mixes, in seconds.

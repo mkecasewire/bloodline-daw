@@ -911,7 +911,7 @@ app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_effect_meters(h, device: u32, values: [f32]) -> bool    layout of bl_watched; empty for device 0 when none is watched
 app_measured(h, kind: u32, values: [f32]) -> bool    layout of bl_measured; 0 what plays, 1 the exported file, empty if that failed
-app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 232; 0 for nothing
+app_mix_job(h, mut out: [u8]) -> u32             what to do with the kept mixes as JSON, after request 250; 0 for nothing
 app_mix_show(h, place: u32) -> bool              has the song play a mix for that, from 1, or its own for 0; false once it was stopped
 app_mix_done(h, loud: [f32]) -> bool             ends it, with the loudness of both mixes in LUFS, or nothing
 app_preview_sample(h) -> u32                     selected audio file, 0 for none
@@ -1465,7 +1465,7 @@ id, so its sound goes on; one that was moved or deleted comes back as a copy. On
 it: then it is switched off. A frozen track keeps its effects. `MixGaps` names what could not follow.
 
 `app/mixes.blood` holds the panel. Comparing is an open gesture that is always taken back: `end_mix` runs before every message, and `saved`
-gives the song from before. Effect `232` has `web/mixes.js` do the job of `app_mix_job`: it puts each mix into the song with
+gives the song from before. Effect `250` has `web/mixes.js` do the job of `app_mix_job`: it puts each mix into the song with
 `app_mix_show`, renders it as an export does, and answers with `app_mix_done`. `Session.turn_down` lowers the louder one in the plan only.
 
 ## Groove
