@@ -1,0 +1,227 @@
+namespace midi
+
+// Hand-written events at 96 ticks per quarter. Only the chunk lengths are calculated.
+priv fn smf_header(format: u8, count: u8) -> Vec<u8> {
+    [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, format, 0, count, 0, 96]
+}
+
+priv fn append_track(mut file: Vec<u8>, events: [u8]) {
+    file.push_u32_be(0x4d54_726b) // MTrk
+    file.push_u32_be(events.len().to_u32())
+    for b in events { file.push(b) }
+}
+
+priv fn format_zero(events: [u8]) -> Vec<u8> {
+    let file = smf_header(0, 1)
+    append_track(mut file, events)
+    file
+}
+
+test "format 0 separates channels and preserves expression and release velocity" {
+    let file = format_zero([
+        0, 0xff, 3, 3, 68, 117, 111, // Duo
+        0, 0xc0, 12,
+        0, 0x90, 61, 85,
+        12, 0x99, 40, 64,
+        24, 40, 0, // Running note-on with velocity zero ends the drum hit.
+        12, 0xb0, 64, 127,
+        0, 7, 95,
+        0, 0xe0, 2, 65,
+        0, 0xd0, 51,
+        0, 0xc0, 24,
+        48, 0x80, 61, 19,
+        48, 0xb0, 64, 0,
+        0, 0xff, 0x2f, 0,
+    ])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.repairs.len() == 0
+    assert got.song.tracks.len() == 2
+    assert got.song.tracks[0] == Track {
+        channel: 0, name: "Duo",
+        program: .Some(Program { beat: 0.0, number: 12 }),
+        changes: [Program { beat: 0.5, number: 24 }],
+        controls: [
+            Control { beat: 0.5, number: 64, value: 127 },
+            Control { beat: 0.5, number: 7, value: 95 },
+            Control { beat: 1.5, number: 64, value: 0 },
+        ],
+        bends: [Bend { beat: 0.5, value: 8322 }],
+        pressures: [Pressure { beat: 0.5, value: 51 }],
+        notes: [Note { start: 0.0, length: 1.0, pitch: 61, velocity: 85, release: 19 }],
+    }
+    assert got.song.tracks[1] == Track {
+        channel: 9, name: "Duo",
+        notes: [Note { start: 0.125, length: 0.25, pitch: 40, velocity: 64 }],
+    }
+}
+
+test "format 1 keeps tracks on the same channel separate and reads the conductor map" {
+    let file = smf_header(1, 3)
+    append_track(mut file, [
+        0, 0xff, 0x51, 3, 7, 0xa1, 0x20, // 500,000 microseconds
+        0, 0xff, 0x58, 4, 6, 3, 36, 8,
+        0, 0xff, 0x59, 2, 0xfd, 1,
+        96, 0xff, 6, 1, 65,
+        96, 0xff, 0x51, 3, 0x0f, 0x42, 0x40,
+        0, 0xff, 0x2f, 0,
+    ])
+    append_track(mut file, [
+        0, 0xf0, 3, 0x7d, 1, 0xf7,
+        48, 0xff, 5, 2, 0xc3, 0xa9,
+        48, 0xff, 6, 1, 66,
+        32, 0x91, 66, 100,
+        0x83, 0, 0x81, 66, 20,
+        0, 0xff, 0x2f, 0,
+    ])
+    append_track(mut file, [1, 0x91, 66, 90, 7, 0x81, 66, 0, 0, 0xff, 0x2f, 0])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.repairs.len() == 0
+    let song = got.song
+    assert song.tracks.len() == 2
+    assert song.tracks[0] == Track {
+        channel: 1, notes: [Note { start: 128.0 / 96.0, length: 4.0, pitch: 66, velocity: 100, release: 20 }],
+    }
+    assert song.tracks[1] == Track {
+        channel: 1, notes: [Note { start: 1.0 / 96.0, length: 7.0 / 96.0, pitch: 66, velocity: 90 }],
+    }
+    assert song.tempos.len() == 2
+    assert song.tempos[0] == Tempo { beat: 0.0, bpm: 120.0 }
+    assert song.tempos[1] == Tempo { beat: 2.0, bpm: 60.0 }
+    assert song.signatures[0] == Signature { beat: 0.0, numerator: 6, denominator: 8, clocks: 36 }
+    assert song.keys[0] == Key { beat: 0.0, sharps: -3, minor: true }
+    assert song.markers[0] == Text { beat: 1.0, text: "A" }
+    assert song.markers[1] == Text { beat: 1.0, text: "B" }
+    assert song.lyrics[0] == Text { beat: 0.5, text: "é" }
+}
+
+test "overlapping equal pitches pair with their note offs in arrival order" {
+    let file = format_zero([
+        0, 0x90, 60, 90, 24, 60, 70,
+        24, 0x80, 60, 10, 48, 60, 20,
+        0, 0xff, 0x2f, 0,
+    ])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.repairs.len() == 1 && got.repairs[0] == Repair.Overlap
+    assert got.song.tracks[0] == Track {
+        channel: 0,
+        notes: [
+            Note { start: 0.0, length: 0.5, pitch: 60, velocity: 90, release: 10 },
+            Note { start: 0.25, length: 0.75, pitch: 60, velocity: 70, release: 20 },
+        ],
+    }
+}
+
+test "recoverable files retain the note and report exactly the repair made" {
+    let events: Vec<u8> = [0, 0x90, 60, 80, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0]
+    let wrong = format_zero(events)
+    wrong[11] = 2
+    let junk = format_zero(events)
+    junk.append_copy([12, 34, 56])
+    let unknown = smf_header(0, 1)
+    unknown.append_copy([65, 66, 67, 68, 0, 0, 0, 2, 10, 20])
+    append_track(mut unknown, events)
+    let cases: Vec<(Vec<u8>, Repair)> = [
+        (wrong, .WrongTrackCount),
+        (format_zero([0, 0xff, 0x51, 3, 0, 0, 0, 0, 0x90, 60, 80, 96, 60, 0, 0, 0xff, 0x2f, 0]), .InvalidMeta),
+        (junk, .TrailingData),
+        (unknown, .UnknownChunk),
+        (format_zero(events[0..8]), .MissingEnd),
+        (format_zero([0, 0x90, 60, 80, 96, 0xff, 0x2f, 0]), .UnfinishedNote),
+        (format_zero([0, 0x80, 64, 0, 0, 0x90, 60, 80, 96, 60, 0, 0, 0xff, 0x2f, 0]), .UnmatchedOff),
+        (format_zero([0, 0xff, 3, 2, 65, 0xfe, 0, 0x90, 60, 80, 96, 60, 0, 0, 0xff, 0x2f, 0]), .InvalidText),
+    ]
+    for (bytes, repair) in cases {
+        let .Ok(got) = read(bytes) else { assert false; return }
+        assert got.repairs.len() == 1
+        assert got.repairs[0] == repair
+        assert got.song.tracks.len() == 1
+        let track = got.song.tracks[0]
+        if repair == Repair.InvalidText { assert track.name == "A�" }
+        assert track.notes.len() == 1
+        assert track.notes[0] == Note { start: 0.0, length: 1.0, pitch: 60, velocity: 80 }
+    }
+}
+
+test "a low declared track count does not hide a real track" {
+    let file = smf_header(1, 1)
+    append_track(mut file, [0, 0xff, 0x2f, 0])
+    append_track(mut file, [0, 0x92, 36, 40, 96, 36, 0, 0, 0xff, 0x2f, 0])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.repairs.len() == 1 && got.repairs[0] == Repair.WrongTrackCount
+    assert got.song.tracks[0] == Track {
+        channel: 2, notes: [Note { start: 0.0, length: 1.0, pitch: 36, velocity: 40 }],
+    }
+}
+
+test "unsupported timing and file formats have distinct errors" {
+    let file = format_zero([0, 0xff, 0x2f, 0])
+    file[9] = 2
+    assert read(file) is .Err(.Format2)
+    file[9] = 0
+    file[12] = 0xe7 // SMPTE, 25 frames per second
+    assert read(file) is .Err(.Smpte)
+    file[12] = 0
+    file[13] = 0
+    assert read(file) is .Err(.InvalidHeader)
+}
+
+test "truncated messages, excessive lengths and invalid running status are refused" {
+    let cases: Vec<Vec<u8>> = [
+        [0, 60, 80],
+        [0, 0x90, 60, 80, 0, 0xff, 1, 0, 96, 60, 0], // Meta events cancel running status.
+        [0, 0x90, 60, 80, 0, 0xf0, 1, 0xf7, 96, 60, 0],
+        [0, 0x90, 60],
+        [0, 0x90, 60, 0xff],
+        [0, 0xff, 5, 0xff, 0xff, 0xff, 0x7f],
+        [0, 0xf0, 3, 1, 2],
+        [0x80, 0x80, 0x80, 0x80, 0, 0xff, 0x2f, 0],
+    ]
+    for bytes in cases { assert read(format_zero(bytes)) is .Err(_) }
+    let file = format_zero([0, 0xff, 0x2f, 0])
+    for i in 18u64..22 { file[i] = 255 }
+    assert read(file) is .Err(_)
+}
+
+test "actual tracks and events are bounded even with a misleading header" {
+    let file = smf_header(1, 1)
+    for _ in 0..=MAX_TRACKS { append_track(mut file, [0, 0xff, 0x2f, 0]) }
+    assert read(file) is .Err(.Limit)
+    let events: Vec<u8> = []
+    for _ in 0..=MAX_EVENTS {
+        events.push(0)
+        events.push(0xc0)
+        events.push(12)
+    }
+    assert read(format_zero(events)) is .Err(.Limit)
+}
+
+test "the maximum four byte delta does not lose a tick from a short note" {
+    let file = format_zero([0xff, 0xff, 0xff, 0x7f, 0x90, 60, 80, 1, 60, 0, 0, 0xff, 0x2f, 0])
+    let .Ok(got) = read(file) else { assert false; return }
+    assert got.repairs.is_empty()
+    let note = got.song.tracks[0].notes[0]
+    assert note == Note { start: 268_435_455.0 / 96.0, length: 1.0 / 96.0, pitch: 60, velocity: 80 }
+    assert std.f64.round(note.start * 96.0) == 268_435_455.0
+}
+
+test "long queues of held keys release in order without losing ticks" {
+    let count: u64 = 4096
+    let events: Vec<u8> = []
+    for velocity in [80u8, 0] {
+        for i in 0..count {
+            events.push(1)
+            if i == 0 { events.push(0x90) }
+            events.push(60)
+            events.push(velocity)
+        }
+    }
+    events.append_copy([0, 0xff, 0x2f, 0])
+    let .Ok(got) = read(format_zero(events)) else { assert false; return }
+    assert got.repairs.contains(.Overlap)
+    let notes = got.song.tracks[0].notes
+    assert notes.len() == count
+    for i in 0..count {
+        assert notes[i].start == (i + 1).to_f64() / 96.0
+        assert notes[i].length == count.to_f64() / 96.0
+    }
+}

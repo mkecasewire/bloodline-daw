@@ -1,0 +1,217 @@
+/// Standard MIDI File format 1. Track zero carries the shared timeline.
+namespace midi
+
+priv const MAX_DELTA: u64 = 0x0fff_ffff
+
+@derive(Copy)
+priv enum Message {
+    Channel(u8, u8, u8)
+    Tempo(u32)
+    Meter(u8, u8, u8, u8)
+    Key(u8, u8)
+    Marker(u64)
+    Lyric(u64)
+}
+
+@derive(Copy)
+priv struct Scheduled { track: u64, tick: u64, message: Message }
+
+@derive(Copy)
+priv struct Span {
+    track: u64
+    start: u64
+    end: u64
+    channel: u8
+    pitch: u8
+    velocity: u8
+    release: u8
+}
+
+priv struct Writer {
+    events: Vec<Scheduled> = []
+    notes: Vec<Span> = []
+    repairs: Vec<Repair> = []
+    count: u64 = 0
+    text: u64 = 0
+}
+
+priv fn ticks(beat: f64) -> u64 fails { Error } {
+    let t = beat * PPQ.to_f64()
+    if !(t >= 0.0 && t <= (MAX_EVENTS * MAX_DELTA).to_f64()) { fail .InvalidSong }
+    (t + 0.5).to_u64()
+}
+
+priv fn Writer.reserve(mut w: Writer, count: u64, text: u64) fails { Error } {
+    if count > MAX_EVENTS - w.count || text > MAX_TEXT - w.text { fail .Limit }
+    w.count += count
+    w.text += text
+}
+
+priv fn Writer.timeline(mut w: Writer, song: Song) fails { Error } {
+    w.reserve(1 + song.tempos.len() + song.signatures.len() + song.keys.len() + song.markers.len() + song.lyrics.len(), 0)?
+    for tempo in song.tempos {
+        if !(tempo.bpm > 0.0) { fail .InvalidSong }
+        let micros = 60_000_000.0 / tempo.bpm + 0.5
+        if !(micros >= 1.0 && micros < 16_777_216.0) { fail .InvalidSong }
+        w.events.push(Scheduled { track: 0, tick: ticks(tempo.beat)?, message: .Tempo(micros.to_u32()) })
+    }
+    for s in song.signatures {
+        let d = s.denominator
+        if s.numerator == 0 || d == 0 || (d & (d - 1)) != 0 { fail .InvalidSong }
+        let power = std.u32.trailing_zeros(d).to_u8()
+        w.events.push(Scheduled {
+            track: 0, tick: ticks(s.beat)?, message: .Meter(s.numerator, power, s.clocks, s.thirty_seconds)
+        })
+    }
+    for k in song.keys {
+        if k.sharps < -7 || k.sharps > 7 { fail .InvalidSong }
+        let minor: u8 = if k.minor { 1 } else { 0 }
+        w.events.push(Scheduled { track: 0, tick: ticks(k.beat)?, message: .Key(k.sharps.to_u8(), minor) })
+    }
+    for i in 0..song.markers.len() {
+        w.reserve(0, song.markers[i].text.len())?
+        w.events.push(Scheduled { track: 0, tick: ticks(song.markers[i].beat)?, message: .Marker(i) })
+    }
+    for i in 0..song.lyrics.len() {
+        w.reserve(0, song.lyrics[i].text.len())?
+        w.events.push(Scheduled { track: 0, tick: ticks(song.lyrics[i].beat)?, message: .Lyric(i) })
+    }
+}
+
+priv fn Writer.channel(mut w: Writer, track: u64, beat: f64, status: u8, a: u8, b: u8) fails { Error } {
+    if a > 127 || b > 127 { fail .InvalidSong }
+    w.events.push(Scheduled { track, tick: ticks(beat)?, message: .Channel(status, a, b) })
+}
+
+priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
+    let ch = t.channel
+    if ch > 15 { fail .InvalidSong }
+    // Include the track name, channel prefix and end-of-track in the event budget.
+    w.reserve(3 + t.changes.len() + t.controls.len() + t.bends.len() + t.pressures.len() + 2 * t.notes.len(), t.name.len())?
+    if t.program is .Some(p) {
+        w.reserve(1, 0)?
+        w.channel(track, p.beat, 0xc0 + ch, p.number, 0)?
+    }
+    for p in t.changes { w.channel(track, p.beat, 0xc0 + ch, p.number, 0)? }
+    for c in t.controls { w.channel(track, c.beat, 0xb0 + ch, c.number, c.value)? }
+    for b in t.bends {
+        if b.value > 16383 { fail .InvalidSong }
+        w.channel(track, b.beat, 0xe0 + ch, (b.value % 128).to_u8(), (b.value / 128).to_u8())?
+    }
+    for p in t.pressures { w.channel(track, p.beat, 0xd0 + ch, p.value, 0)? }
+    for n in t.notes {
+        if n.pitch > 127 || n.velocity == 0 || n.velocity > 127 || n.release > 127 { fail .InvalidSong }
+        let start = ticks(n.start)?
+        let length = ticks(n.length)?
+        if length == 0 { w.repairs.push(.ShortNote) }
+        w.notes.push(Span {
+            track, start, end: start + std.num.max(1, length), channel: ch
+            pitch: n.pitch, velocity: n.velocity, release: n.release
+        })
+    }
+}
+
+// A pitch belongs to the channel even if two tracks address it. Walk backwards to
+// find each note's next onset. At identical onsets the one-tick minimum wins.
+priv fn Writer.schedule_notes(mut w: Writer) {
+    w.notes.sort_by { a, b => a.start.cmp(b.start) }
+    let next: Vec<u64> = Vec.filled(16 * 128, std.u64.MAX)
+    let i = w.notes.len()
+    while i > 0 {
+        i -= 1
+        let n = w.notes[i]
+        let key = n.channel.to_u64() * 128 + n.pitch.to_u64()
+        if n.end > next[key] {
+            w.notes[i].end = std.num.max(n.start + 1, next[key])
+            w.repairs.push(.Overlap)
+        }
+        next[key] = n.start
+    }
+    // The stable sort below keeps each release ahead of a retrigger at that tick.
+    for n in w.notes {
+        w.events.push(Scheduled { track: n.track, tick: n.start, message: .Channel(0x90 + n.channel, n.pitch, n.velocity) })
+        w.events.push(Scheduled { track: n.track, tick: n.end, message: .Channel(0x80 + n.channel, n.pitch, n.release) })
+    }
+    w.events.sort_by { a, b => if a.track == b.track { a.tick.cmp(b.tick) } else { a.track.cmp(b.track) } }
+}
+
+// SMF variable-length quantities have at most four groups of seven bits, high group first.
+priv fn put_vlq(mut out: std.bytes.Bytes, n: u64) {
+    for base in [2_097_152u64, 16_384, 128] {
+        if n >= base { out.push_byte(128 + (n / base % 128).to_u8()) }
+    }
+    out.push_byte((n % 128).to_u8())
+}
+
+priv fn put_text(mut out: std.bytes.Bytes, kind: u8, text: str) {
+    out.push_bytes([0xff, kind])
+    put_vlq(mut out, text.len())
+    out.push_str(text)
+}
+
+priv fn put_message(mut out: std.bytes.Bytes, m: Message, song: Song) {
+    match m {
+        .Channel(status, a, b) => {
+            out.push_bytes([status, a])
+            if status < 0xc0 || status >= 0xe0 { out.push_byte(b) }
+        }
+        .Tempo(us) => {
+            out.push_bytes([0xff, 0x51, 3])
+            out.push_u24_be(us)
+        }
+        .Meter(n, power, clocks, parts) => out.push_bytes([0xff, 0x58, 4, n, power, clocks, parts])
+        .Key(sf, minor) => out.push_bytes([0xff, 0x59, 2, sf, minor])
+        .Marker(i) => put_text(mut out, 6, song.markers[i].text)
+        .Lyric(i) => put_text(mut out, 5, song.lyrics[i].text)
+    }
+}
+
+priv fn encode_song(song: Song) -> Encoded fails { Error } {
+    if song.tracks.len() >= MAX_TRACKS { fail .Limit }
+    let count = song.tracks.len() + 1
+    let w = Writer {}
+    w.timeline(song)?
+    for i in 0..song.tracks.len() { w.track(i + 1, song.tracks[i])? }
+    w.schedule_notes()
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("MThd")
+    out.push_u32_be(6)
+    out.push_u16_be(1)
+    out.push_u16_be(count.to_u16())
+    out.push_u16_be(PPQ.to_u16())
+    let i: u64 = 0
+    for track in 0..count {
+        out.push_str("MTrk")
+        let size = out.len()
+        out.push_u32_be(0)
+        if track > 0 {
+            let t = song.tracks[track - 1]
+            out.push_byte(0)
+            put_text(mut out, 3, t.name)
+            out.push_bytes([0, 0xff, 0x20, 1, t.channel])
+        }
+        let tick: u64 = 0
+        while i < w.events.len() && w.events[i].track == track {
+            let e = w.events[i]
+            // Bridge gaps longer than one VLQ with empty text events.
+            while e.tick - tick > MAX_DELTA {
+                w.reserve(1, 0)?
+                put_vlq(mut out, MAX_DELTA)
+                out.push_bytes([0xff, 1, 0])
+                tick += MAX_DELTA
+            }
+            put_vlq(mut out, e.tick - tick)
+            put_message(mut out, e.message, song)
+            tick = e.tick
+            i += 1
+        }
+        out.push_bytes([0, 0xff, 0x2f, 0])
+        if out.len() > MAX_BYTES { fail .Limit }
+        out.put_u32_be(size, (out.len() - size - 4).to_u32())
+    }
+    Encoded { bytes: std.bytes.Bytes.into_vec(move out), repairs: move w.repairs }
+}
+
+/// Writes format 1 at 960 ticks per quarter, reporting shortened overlaps and sub-tick notes.
+pub fn write(song: Song) -> Result<Encoded, Error> { try encode_song(song) }

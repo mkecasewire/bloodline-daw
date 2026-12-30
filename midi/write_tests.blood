@@ -1,0 +1,57 @@
+namespace midi
+
+test "marker deltas use the shortest VLQ and longer gaps are bridged" {
+    let song = Song {}
+    let tick: u64 = 0
+    for gap in [127u64, 128, 16383, 16384, 2097151, 2097152, 268435455, 268435456] {
+        tick += gap
+        song.markers.push(Text { beat: tick.to_f64() / 960.0, text: "" })
+    }
+    let .Ok(file) = write(song) else { assert false; return }
+    // The first track starts after the 14-byte file header and 8-byte chunk header.
+    let events: Vec<u8> = [
+        0x7f, 0xff, 6, 0,
+        0x81, 0, 0xff, 6, 0,
+        0xff, 0x7f, 0xff, 6, 0,
+        0x81, 0x80, 0, 0xff, 6, 0,
+        0xff, 0xff, 0x7f, 0xff, 6, 0,
+        0x81, 0x80, 0x80, 0, 0xff, 6, 0,
+        0xff, 0xff, 0xff, 0x7f, 0xff, 6, 0,
+        0xff, 0xff, 0xff, 0x7f, 0xff, 1, 0, 1, 0xff, 6, 0,
+        0, 0xff, 0x2f, 0,
+    ]
+    assert file.bytes[22..].to_vec() == events
+    let .Ok(got) = read(file.bytes) else { assert false; return }
+    assert got.song == song
+    assert got.repairs.is_empty()
+}
+
+test "empty tracks keep their names and channels" {
+    let song = Song { tracks: [Track { channel: 15 }, Track { name: "Flute", channel: 3 }] }
+    let .Ok(file) = write(song) else { assert false; return }
+    let .Ok(got) = read(file.bytes) else { assert false; return }
+    assert got.song == song
+    assert got.repairs.is_empty()
+}
+
+test "a retrigger on a different track still ends the same channel's note" {
+    let first = Note { start: 0.0, length: 4.0, pitch: 66, velocity: 55, release: 8 }
+    let second = Note { start: 1.0, ..first }
+    let song = Song { tracks: [Track { channel: 9, notes: [second] }, Track { channel: 9, notes: [first] }] }
+    let .Ok(file) = write(song) else { assert false; return }
+    assert file.repairs.contains(.Overlap)
+    let .Ok(got) = read(file.bytes) else { assert false; return }
+    assert got.song.tracks[0].notes[0] == second
+    assert got.song.tracks[1].notes[0] == Note { length: 1.0, ..first }
+}
+
+test "simultaneous retriggers preserve the one tick minimum and release order" {
+    let first = Note { start: 1.0, length: 3.0, pitch: 60, velocity: 80, release: 40 }
+    let second = Note { velocity: 100, release: 63, ..first }
+    let song = Song { tracks: [Track { channel: 2, notes: [first, second] }] }
+    let .Ok(file) = write(song) else { assert false; return }
+    assert file.repairs.contains(.Overlap)
+    let .Ok(got) = read(file.bytes) else { assert false; return }
+    assert got.song.tracks[0].notes[0] == Note { length: 1.0 / 960.0, ..first }
+    assert got.song.tracks[0].notes[1] == second
+}

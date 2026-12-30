@@ -1,0 +1,175 @@
+namespace midi
+
+priv fn on_grid(beat: f64) -> f64 { std.f64.round(beat * 960.0) / 960.0 }
+
+priv fn example_song() -> Song {
+    Song {
+        tracks: [Track {
+            name: "Piano"
+            channel: 2
+            program: .Some(Program { beat: 0.0, number: 4 })
+            changes: [Program { beat: 3.0, number: 9 }]
+            notes: [Note { start: 0.5, length: 1.0, pitch: 60, velocity: 99, release: 31 }]
+            controls: [Control { beat: 1.0, number: 64, value: 127 }, Control { beat: 2.0, number: 64, value: 0 }]
+            bends: [Bend { beat: 0.75, value: 8193 }]
+            pressures: [Pressure { beat: 1.25, value: 43 }]
+        }]
+        tempos: [Tempo { beat: 0.0, bpm: 120.0 }]
+        signatures: [Signature { beat: 0.0, numerator: 6, denominator: 8 }]
+        keys: [Key { beat: 0.0, sharps: -2, minor: false }]
+        markers: [Text { beat: 0.25, text: "Intro" }]
+        lyrics: [Text { beat: 0.5, text: "Hello" }]
+    }
+}
+
+test "format one uses 960 ticks per quarter and a separate conductor" {
+    let song = example_song()
+    let .Ok(file) = move write(song) else { assert false; return }
+    let header: [u8; 14] = [77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 3, 192]
+    assert file.bytes.len() > 14
+    for i in 0..14u64 { assert file.bytes[i] == header[i] }
+    assert file.repairs.is_empty()
+    let .Ok(decoded) = move read(file.bytes) else { assert false; return }
+    assert decoded.repairs.is_empty()
+    assert decoded.song == song
+}
+
+test "random songs return with all fields at MIDI resolution" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    for _ in 0..10 {
+        let song = Song {}
+        for j in 0..1 + t.pick(4) {
+            let beat = j.to_f64() * 4.0 + t.pick(900).to_f64() / 1000.0
+            song.tempos.push(Tempo { beat, bpm: 40.0 + t.pick(20000).to_f64() / 100.0 })
+            song.signatures.push(Signature { beat, numerator: 3 + t.pick(8).to_u8(), denominator: 8 })
+            song.keys.push(Key { beat, sharps: t.pick(15).to_i8() - 7, minor: t.bool() })
+            song.markers.push(Text { beat, text: "Section $j" })
+            song.lyrics.push(Text { beat, text: "café $j" })
+            let track = Track {
+                name: "Track $j"
+                channel: j.to_u8()
+                program: .Some(Program { beat: 0.0, number: t.pick(128).to_u8() })
+                changes: [Program { beat, number: t.pick(128).to_u8() }]
+            }
+            for i in 0..16u64 {
+                let start = i.to_f64() + t.pick(100).to_f64() / 1000.0
+                track.notes.push(Note {
+                    start, length: (1 + t.pick(800)).to_f64() / 1000.0
+                    pitch: t.pick(128).to_u8(), velocity: 1 + t.pick(127).to_u8(), release: t.pick(128).to_u8()
+                })
+                track.controls.push(Control { beat: start, number: t.pick(128).to_u8(), value: t.pick(128).to_u8() })
+                track.bends.push(Bend { beat: start, value: t.pick(16384).to_u16() })
+                track.pressures.push(Pressure { beat: start, value: t.pick(128).to_u8() })
+            }
+            song.tracks.push(move track)
+        }
+        let .Ok(file) = move write(song) else { assert false; return }
+        assert file.repairs.is_empty()
+        let .Ok(decoded) = move read(file.bytes) else { assert false; return }
+        assert decoded.repairs.is_empty()
+        for track in mut song.tracks {
+            for n in mut track.notes {
+                n.start = on_grid(n.start)
+                n.length = on_grid(n.length)
+            }
+            for p in mut track.changes { p.beat = on_grid(p.beat) }
+            for c in mut track.controls { c.beat = on_grid(c.beat) }
+            for b in mut track.bends { b.beat = on_grid(b.beat) }
+            for a in mut track.pressures { a.beat = on_grid(a.beat) }
+        }
+        for tempo in mut song.tempos {
+            tempo.beat = on_grid(tempo.beat)
+            tempo.bpm = 60_000_000.0 / std.f64.round(60_000_000.0 / tempo.bpm)
+        }
+        for sig in mut song.signatures { sig.beat = on_grid(sig.beat) }
+        for key in mut song.keys { key.beat = on_grid(key.beat) }
+        for marker in mut song.markers { marker.beat = on_grid(marker.beat) }
+        for lyric in mut song.lyrics { lyric.beat = on_grid(lyric.beat) }
+        assert decoded.song == song
+    }
+}
+
+test "only overlapping notes on the same channel and pitch are shortened" {
+    let first = Note { start: 0.0, length: 4.0, pitch: 60, velocity: 90, release: 11 }
+    let later = Note { start: 1.0, length: 2.0, release: 42, ..first }
+    let other = Note { pitch: 61, ..first }
+    let song = Song {
+        tracks: [
+            Track { channel: 1, notes: [later, first, other] }
+            Track { channel: 2, notes: [first] }
+        ]
+    }
+    let .Ok(file) = move write(song) else { assert false; return }
+    assert file.repairs.contains(.Overlap)
+    let .Ok(decoded) = move read(file.bytes) else { assert false; return }
+    assert decoded.repairs.is_empty()
+    let notes = decoded.song.tracks[0].notes
+    assert notes.len() == 3
+    assert notes.contains(Note { length: 1.0, ..first })
+    assert notes.contains(later)
+    assert notes.contains(other)
+    assert decoded.song.tracks[1].notes[0] == first
+}
+
+test "a note shorter than half a tick survives as one tick" {
+    let song = example_song()
+    song.tracks[0].notes[0].length = 0.00001
+    let .Ok(file) = move write(song) else { assert false; return }
+    assert file.repairs.contains(.ShortNote)
+    let .Ok(decoded) = move read(file.bytes) else { assert false; return }
+    assert decoded.song.tracks[0].notes[0].length == 1.0 / 960.0
+}
+
+test "every truncated prefix of a small file is refused or reported" {
+    let .Ok(file) = move write(example_song()) else { assert false; return }
+    // A complete conductor followed by fewer than four bytes of the next chunk ID
+    // can look like a bad track count and trailing junk. All other cuts are incomplete.
+    let boundary = 22 + std.bytes.load_u32_be(file.bytes, 18).to_u64()
+    for n in 0..file.bytes.len() {
+        let result = read(file.bytes[0..n])
+        let complete = n >= boundary && n < boundary + 4
+        assert (result is .Ok(_)) == complete
+        if result is .Ok(decoded) { assert decoded.repairs.contains(.WrongTrackCount) }
+    }
+}
+
+test "random file damage cannot create out of range notes" (seed: u64) {
+    let .Ok(file) = move write(example_song()) else { assert false; return }
+    let t = std.tape.fresh(seed)
+    let accepted: u64 = 0
+    for _ in 0..250 {
+        let damaged = file.bytes.clone()
+        for _ in 0..1 + t.pick(6) {
+            let i = t.pick(damaged.len())
+            damaged[i] = t.pick(256).to_u8()
+        }
+        if read(damaged) is .Ok(decoded) {
+            accepted += 1
+            for track in decoded.song.tracks {
+                assert track.channel < 16
+                for n in track.notes {
+                    assert n.pitch < 128 && n.velocity > 0 && n.velocity < 128 && n.release < 128
+                    assert n.start >= 0.0 && n.length > 0.0
+                }
+            }
+        }
+    }
+    assert accepted > 0 && accepted < 250
+}
+
+test "invalid song fields are refused before conversion" {
+    for bad in [std.f64.NAN, std.f64.INFINITY, -1.0, 1.0e100] {
+        let song = example_song()
+        song.tracks[0].notes[0].start = bad
+        assert write(song) is .Err(_)
+        song.tracks[0].notes[0].start = 0.5
+        song.tempos[0].bpm = bad
+        assert write(song) is .Err(_)
+    }
+    let song = example_song()
+    song.signatures[0].denominator = 3
+    assert write(song) is .Err(_)
+    song.signatures[0].denominator = 8
+    song.tracks[0].channel = 16
+    assert write(song) is .Err(_)
+}
