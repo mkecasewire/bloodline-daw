@@ -8,6 +8,7 @@ const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const NOTE_WORDS = 4
+const CELL_WORDS = 10
 const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {
@@ -80,12 +81,16 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** The ids of the samples that devices and clips use, each once. */
+/** Where the cells of the clip launcher begin. They come last. */
+const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+
+/** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
   const at = deviceSamplesAt(plan)
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
+  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
   return [...ids]
 }
 
@@ -100,9 +105,10 @@ export function planSeconds(plan) {
   return end
 }
 
-/** The same arrangement without metronome and loop, for an export. */
+/** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan.slice()
+  const words = plan.slice(0, cellsAt(plan))
+  words[19] = 0
   words[3] = 0
   words[4] = 0
   return words

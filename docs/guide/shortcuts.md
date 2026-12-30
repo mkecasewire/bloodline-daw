@@ -64,13 +64,13 @@ of the saved project.
 ## Work with controls
 
 Use **Tab** and **Shift+Tab** to move forward and back through controls. Press **Enter**
-to activate a button or accept a typed value. **Enter** and double-click both work for
-these controls too.
+to activate a button or accept a typed value. Except on a track name, **Enter** and
+double-click do the same for these controls too.
 
 | Control | Enter or double-click |
 | --- | --- |
 | File in Project audio | Add the file at the start marker. |
-| Track name | Rename the track. |
+| Track name | Enter renames the track. Double-click opens its effects. |
 | Song map | Fit the song in the window. |
 | Volume slider | Reset to 0 dB (no boost or cut). |
 | Pan slider | Centre the sound. |
