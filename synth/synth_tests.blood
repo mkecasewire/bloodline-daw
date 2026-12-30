@@ -478,3 +478,36 @@ test "a long release ends without subnormal values" {
         assert !i.active()
     }
 }
+
+test "catalog instrument limits and defaults agree with what the instrument accepts and plays" {
+    assert SYNTH == 101 && SAMPLER == 102
+    assert catalog.sample_count(SYNTH) == 0 && catalog.sample_count(SAMPLER) == 1
+    assert catalog.preset_count(SYNTH) == 8
+    assert catalog.preset_count(SAMPLER) == 0 && catalog.preset(SAMPLER, 0) is .None
+    let sample = tape()
+    for kind in catalog.INSTRUMENTS {
+        assert catalog.is_instrument(kind) && !catalog.is_effect(kind)
+        let list = catalog.params(kind)
+        assert list.len() == catalog.param_count(kind).to_u64()
+        let fresh = make(kind, 48000.0)
+        let explicit = make(kind, 48000.0)
+        for k in 0..list.len() {
+            let p = list[k]
+            let index = k.to_u32()
+            assert explicit.set(index, p.min)
+            assert explicit.set(index, p.max)
+            // The adjacent f64 on each side. All these maxima are non-negative.
+            let below = if p.min > 0.0 { std.f64.from_bits(p.min.to_bits() - 1) }
+                else { -std.f64.from_bits(p.min.abs().to_bits() + 1) }
+            assert !explicit.set(index, below)
+            assert !explicit.set(index, std.f64.from_bits(p.max.to_bits() + 1))
+            assert explicit.set(index, p.default)
+        }
+        let key = if kind == DRUMS { DRUM_FIRST } else { 61u32 }
+        assert fresh.note_on(key, 0.65) && explicit.note_on(key, 0.65)
+        let a = play(mut fresh, sample, 4096)
+        assert a == play(mut explicit, sample, 4096)
+        assert a.any({ x => x != 0.0 })
+    }
+    for kind in catalog.EFFECTS { assert Instrument.new(kind, 48000.0) is .None }
+}

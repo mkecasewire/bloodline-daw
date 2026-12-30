@@ -2,30 +2,34 @@
 namespace synth;
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
-pub const SYNTH: u32 = 1
+pub const SYNTH: u32 = catalog.SYNTH
 /// Plays one recording at any pitch, 32 voices.
-pub const SAMPLER: u32 = 2
+pub const SAMPLER: u32 = catalog.SAMPLER
 /// Sixteen one-shot pads on keys 36–51.
-pub const DRUMS: u32 = 103
+pub const DRUMS: u32 = catalog.DRUMS
 /// Four-operator FM synth.
-pub const FM: u32 = 104
+pub const FM: u32 = catalog.FM
 /// Every kind of instrument.
-pub const KINDS: [u32; 4] = [SYNTH, SAMPLER, DRUMS, FM]
+pub const KINDS: [u32; 4] = catalog.INSTRUMENTS
 
 /// The most frames one `Instrument.render` call may ask for.
 pub const MAX_BLOCK: u64 = 4096
 /// Pitch, filter and smoothed parameters are worked out once per this many frames.
 priv const TICK: u64 = 8
 
-/// The name of a kind, for the interface.
+/// The name of an instrument, or .None for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
-    match kind {
-        SYNTH => .Some("Synth")
-        SAMPLER => .Some("Sampler")
-        DRUMS => .Some("Drum machine")
-        FM => .Some("FM synth")
-        _ => .None
-    }
+    if catalog.is_instrument(kind) { catalog.kind_name(kind) } else { .None }
+}
+
+/// Describes a parameter of an instrument.
+pub fn param(kind: u32, index: u32) -> Option<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.param(kind, index) } else { .None }
+}
+
+/// Parameters in index order, empty for any other kind.
+pub fn params(kind: u32) -> Vec<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.params(kind) } else { [] }
 }
 
 /// One instrument. After `new` it allocates nothing.
@@ -89,8 +93,7 @@ priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
 /// Changes a parameter. False, and no change, for an unknown parameter or a value it does not accept.
 pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
     let .Some(p) = synth.param(i.kind, param) else { return false }
-    // Also refuses NaN.
-    if !(value >= p.min && value <= p.max) || p.whole && value != std.f64.floor(value) { return false }
+    if !p.accepts(value) { return false }
     i.values.move_to(param, smoothed(i.kind, param, value))
     for a in mut i.analogs { a.set_times(i.values) }
     for s in mut i.samplers { s.set_times(i.values) }
@@ -106,7 +109,7 @@ pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
 /// only when a whole set of voices was already stolen in the last 5 ms, because making room would click.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
-    if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + 16) { return true }
+    if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
     let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
@@ -173,7 +176,7 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
 
 /// Renders drums with borrowed recordings. Slot pad * 8 + layer, both zero-based. Missing slots are silent.
 pub fn Instrument.render_bank(mut i: Instrument, mut left: [f32], mut right: [f32], bank: [DrumSample]) -> bool {
-    if i.kind != DRUMS || bank.len > 128 { return false }
+    if i.kind != DRUMS || bank.len > catalog.sample_count(DRUMS).to_u64() { return false }
     for sample in bank { if sample.right.len != 0 && sample.right.len != sample.left.len { return false } }
     render_block(mut i, mut left, mut right, [], [], bank)
 }

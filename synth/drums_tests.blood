@@ -127,3 +127,16 @@ test "drum note off releases every overlapping hit even with a long decay" {
         assert !i.active()
     }
 }
+
+test "the last drum layer uses the last recording slot in the catalog" {
+    let i = pure(DRUMS)
+    let slots = catalog.sample_count(DRUMS).to_u64()
+    let sample = Vec.filled(1024, 0.5f32)
+    let bank = [DrumSample { left: [], right: [] }; 128]
+    assert slots == bank.len()
+    bank[slots - 1] = DrumSample { left: sample, right: [] }
+    assert i.set(15 * PAD_PARAMS + 11, 8.0)
+    assert i.note_on(51, 1.0)
+    assert read_bank(mut i, bank) > 0.0
+    assert read_bank(mut i, bank[0..slots - 1]) == 0.0
+}

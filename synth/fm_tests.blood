@@ -4,7 +4,8 @@ test "FM presets are complete, audible and finite" {
     assert fm_preset_count() == 6
     assert fm_preset(6) is .None
     for k in 0..fm_preset_count() {
-        let patch = fm_preset(k) ?? FmPreset { name: "", values: [-1.0; 30] }
+        let patch = fm_preset(k) ?? catalog.Preset { name: "", values: [] }
+        assert patch.values.len() == 30
         let i = make(FM, 44100.0)
         for j in 0..30u32 { assert i.set(j, patch.values[j.to_u64()]) }
         assert i.note_on(60, 0.8)

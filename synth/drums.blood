@@ -2,47 +2,21 @@
 namespace synth
 
 /// The first of sixteen consecutive keys.
-pub const DRUM_FIRST: u32 = 36
+pub const DRUM_FIRST: u32 = catalog.DRUM_FIRST
 /// Number of settings per pad. Pad p starts at p * PAD_PARAMS.
-pub const PAD_PARAMS: u32 = 13
+pub const PAD_PARAMS: u32 = catalog.PAD_PARAMS
 /// Source number for sample playback. Lower numbers select the built-in drums.
-pub const PAD_SAMPLE: u32 = 6
+pub const PAD_SAMPLE: u32 = catalog.PAD_SAMPLE
 
 priv const DRUM_VOICES: u64 = 32
-priv const PAD_SETTINGS: [Param; 13] = [
-    Param { name: "Source", unit: "", min: 0.0, max: 6.0, default: 0.0, whole: true },
-    Param { name: "Pitch", unit: "semitones", min: -24.0, max: 24.0, default: 0.0 },
-    Param { name: "Start", unit: "", min: 0.0, max: 1.0, default: 0.0 },
-    Param { name: "Length", unit: "", min: 0.0, max: 1.0, default: 1.0 },
-    Param { name: "Decay", unit: "s", min: 0.01, max: 8.0, default: 0.3 },
-    Param { name: "Pan", unit: "", min: -1.0, max: 1.0, default: 0.0 },
-    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.7 },
-    Param { name: "Low pass", unit: "Hz", min: 20.0, max: 20000.0, default: 18000.0 },
-    Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
-    Param { name: "Choke group", unit: "", min: 0.0, max: 16.0, default: 0.0, whole: true },
-    Param { name: "Cut previous", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
-    Param { name: "Layers", unit: "", min: 1.0, max: 8.0, default: 1.0, whole: true },
-    Param { name: "Round robin", unit: "on/off", min: 0.0, max: 1.0, default: 0.0, whole: true },
-]
-
-priv fn pad_param(index: u32) -> Param {
-    let pad = (index / PAD_PARAMS).to_u64()
-    let control = index % PAD_PARAMS
-    let p = PAD_SETTINGS[control.to_u64()].clone()
-    let sources = [0u32, 0, 1, 3, 1, 4, 2, 4, 2, 4, 2, 4, 4, 5, 4, 5]
-    if control == 0 { p.default = sources[pad].to_f64() }
-    if control == 4 && sources[pad] == 2 { p.default = if pad == 10 { 0.4 } else { 0.07 } }
-    if control == 9 && sources[pad] == 2 { p.default = 1.0 }
-    p
-}
 
 /// A mono (empty right channel) or stereo recording at the engine rate, borrowed on each render.
+@derive(Copy)
 pub struct DrumSample {
     pub left: [f32]
     pub right: [f32]
 }
 
-@derive(Copy)
 priv struct Hit {
     source: u32 = 0
     group: u32 = 0
@@ -98,7 +72,7 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
     d.hits[slot] = Hit {
         source: v.target(base).to_u32()
         group: v.target(base + 9).to_u32()
-        layer: (pad * 8 + layer).to_u64()
+        layer: (pad * catalog.PAD_LAYERS + layer).to_u64()
         pos: start
         end: std.num.min(1.0, start + v.target(base + 3))
         noise: n.order

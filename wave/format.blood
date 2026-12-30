@@ -1,0 +1,80 @@
+namespace wave
+
+priv fn wav_format(mut info: Info, fmt: [u8]) fails { Error } {
+    if fmt.len() < 16 { fail .Truncated }
+    let encoding = std.bytes.load_u16_le(fmt, 0)
+    info.channels = std.bytes.load_u16_le(fmt, 2).to_u32()
+    info.sample_rate = std.bytes.load_u32_le(fmt, 4).to_f64()
+    info.bits = std.bytes.load_u16_le(fmt, 14).to_u32()
+    info.valid_bits = info.bits
+    info.unsigned_8 = info.bits == 8
+    info.little_endian = true
+    if encoding == 0xfffe {
+        if fmt.len() < 40 { fail .Truncated }
+        let extra = std.bytes.load_u16_le(fmt, 16).to_u64()
+        if extra < 22 || extra > fmt.len() - 18 { fail .InvalidFormat }
+        let valid = std.bytes.load_u16_le(fmt, 18)
+        if valid != 0 { info.valid_bits = valid.to_u32() }
+        // Only PCM and IEEE float subtypes with the standard GUID suffix.
+        if !std.bytes.eq(fmt[26..40], [0,0, 0,0, 16,0, 128,0, 0,170,0,56,155,113]) { fail .UnsupportedEncoding }
+        encoding = std.bytes.load_u16_le(fmt, 24)
+    }
+    if encoding != 1 && encoding != 3 { fail .UnsupportedEncoding }
+    info.floating = encoding == 3
+    validate(info)?
+    if std.bytes.load_u16_le(fmt, 12).to_u32() != info.channels * (info.bits / 8) { fail .InvalidFormat }
+}
+
+priv fn validate(info: Info) fails { Error } {
+    if info.channels == 0 || info.channels > 8 { fail .Channels }
+    if info.sample_rate < 8000.0 || info.sample_rate > 192000.0 { fail .SampleRate }
+    if !supported(info) { fail .InvalidFormat }
+}
+
+// AIFF's extended float has an explicit leading bit. Only six exponents
+// can represent supported rates, so no extreme shift or cast is needed.
+priv fn rate80(comm: [u8]) -> f64 fails { Error } {
+    let exponent = std.bytes.load_u16_be(comm, 8).to_u64()
+    let fraction = std.bytes.load_u64_be(comm, 10)
+    if exponent < 16395 || exponent > 16400 || fraction < 0x8000_0000_0000_0000 { fail .SampleRate }
+    fraction.to_f64() / (1u64 << (16446 - exponent)).to_f64()
+}
+
+priv fn aiff_format(mut info: Info, comm: [u8]) -> u64 fails { Error } {
+    if comm.len() < 18 { fail .Truncated }
+    info.channels = std.bytes.load_u16_be(comm, 0).to_u32()
+    info.valid_bits = std.bytes.load_u16_be(comm, 6).to_u32()
+    info.bits = ((info.valid_bits + 7) / 8) * 8
+    info.sample_rate = rate80(comm)?
+    if info.container is .Aifc {
+        if comm.len() < 22 { fail .Truncated }
+        let codec = std.bytes.load_u32_be(comm, 18)
+        match codec {
+            0x4e4f4e45 | 0x74776f73 => {} // NONE, twos
+            0x736f7774 => { info.little_endian = true } // sowt
+            0x72617720 => { // raw
+                if info.valid_bits != 8 { fail .InvalidFormat }
+                info.unsigned_8 = true
+            }
+            0x696e3234 | 0x34326e69 | 0x34326e31 => { // in24, 42ni, libsndfile's 42n1
+                if info.valid_bits != 24 { fail .InvalidFormat }
+                info.little_endian = codec != 0x696e3234
+            }
+            0x696e3332 | 0x32336e69 => { // in32, 23ni
+                if info.valid_bits != 32 { fail .InvalidFormat }
+                info.little_endian = codec != 0x696e3332
+            }
+            0x666c3332 | 0x464c3332 => { // fl32, FL32
+                if info.bits != 32 { fail .InvalidFormat }
+                info.floating = true
+            }
+            0x666c3634 | 0x464c3634 => { // fl64, FL64
+                if info.bits != 64 { fail .InvalidFormat }
+                info.floating = true
+            }
+            _ => fail .UnsupportedEncoding
+        }
+    }
+    validate(info)?
+    std.bytes.load_u32_be(comm, 2).to_u64()
+}
