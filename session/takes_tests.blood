@@ -223,3 +223,11 @@ test "keeping what plays leaves ordinary clips, and hearing a take changes only 
     assert !s.project().clips.view_of().any({ c => c.takes.is_some() })
     assert s.undo() && s.project() == old
 }
+
+test "a trimmed clip plays the same place of another take, and grows back over all of them" {
+    let (s, id) = loop_take()
+    assert s.trim_start(id, 3.0) && s.trim_end(id, 5.0) && s.play_take(1, 0, 3.5, 20.0)
+    let right = s.take_pieces(id)[1]
+    assert layout(s, 1) == "$id:3.0-3.5@5.0 $right:3.5-5.0@1.25"
+    assert s.trim_end(right, 6.0) && s.move_seam(id, 5.5) && layout(s, 1) == "$id:3.0-5.5@5.0 $right:5.5-6.0@2.25"
+}

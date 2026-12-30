@@ -39,7 +39,7 @@ For a whole track, click its name on the right.
 | Ctrl+E | Split selected clips at the start marker. For selected time, cut at both ends. |
 | Ctrl+J | Join two continuous pieces of the same clip on one track. Match their gain and remove fades at the join. |
 | Left or Right | Move selected clips by one grid step, or a sixteenth with the grid off. Hold Shift for a tenth of that distance. |
-| Up or Down | Move selected clips to the track above or below. Holding Shift does the same. |
+| Up or Down | Move selected clips to the track above or below. Holding Shift does the same. With its [takes](recording.md) shown, change the take of the selected part. |
 | F2 | Rename one selected clip or track. |
 | Enter | Open the selected note clips in the editor. |
 | Menu key or Shift+F10 | Open the right-click menu for the selection. |
@@ -80,6 +80,8 @@ again. This browser remembers your view when you reload the page.
 | Ctrl+Alt+drag a waveform | Slide the sound inside its clip. Add Shift to move by whole grid steps. |
 | Alt+drag | Ignore snapping while moving or trimming clips, adjusting the loop or selecting time. |
 | Alt+click the ruler | Place the start marker between grid lines. |
+| Drag over the lane of a take | Play this take there. Drag the edge between two parts to move it. |
+| Double-click the lane of a take | Play this take in the whole part. |
 | Alt+Shift+drag a clip's right edge | Repeat the clip up to the pointer. |
 | Double-click empty space on an instrument track | Create a note clip. |
 | Double-click a note clip | Edit its notes. |
