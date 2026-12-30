@@ -1,0 +1,257 @@
+/// New songs from a template. A template is only code: it fills an empty song through `session`, as a person would.
+namespace app;
+
+@derive(Copy, Eq)
+pub enum Template { Beat, Song, Voice, Loops }
+
+@derive(Copy, Eq)
+pub enum TemplateMsg {
+    /// Opens the list of templates.
+    Choose
+    /// Starts a song, after a question if there is one already.
+    Ask { which: Template }
+    /// Starts it without asking.
+    Make { which: Template }
+}
+
+priv const TEMPLATES: [Template; 4] = [.Beat, .Song, .Voice, .Loops]
+priv const TEMPLATE_W: f64 = 380.0
+priv const TEMPLATE_H: f64 = 46.0
+
+priv fn template_name(t: Template) -> str {
+    match t { .Beat => "Beat", .Song => "Song", .Voice => "Voice", .Loops => "Loops" }
+}
+
+priv fn template_text(t: Template) -> str {
+    match t {
+        .Beat => "Eight bars of drums and bass, playing in a loop"
+        .Song => "Drums, bass and keys, with a track for your voice"
+        .Voice => "One track for speaking or singing, with effects that make it clear"
+        .Loops => "Rows of the clip launcher to fill with your own loops"
+    }
+}
+
+/// Handles what the list, the buttons of an empty song and the question ask for.
+pub fn Model.on_template(mut m: Model, msg: TemplateMsg) {
+    match msg {
+        .Choose => m.menu = .Templates
+        .Ask { which } => if m.song.project().tracks.is_empty() { m.use_template(which) } else { m.menu = .UseTemplate { which } }
+        .Make { which } => m.use_template(which)
+    }
+}
+
+/// Replaces the project with a template. Undo goes back to an empty song.
+pub fn Model.use_template(mut m: Model, which: Template) {
+    clear_project(mut m)
+    m.song.begin()
+    match which {
+        .Beat => beat_song(mut m)
+        .Song => whole_song(mut m)
+        .Voice => voice_song(mut m)
+        .Loops => loops_song(mut m)
+    }
+    m.song.commit()
+    m.mixer = false
+    if m.launch.open != (which is .Loops) { m.show_launcher(which is .Loops) }
+    m.fit()
+}
+
+priv fn beat_song(mut m: Model) {
+    m.song.set_name("New beat")
+    m.song.set_bpm(94.0)
+    m.song.set_loop(0.0, 32.0)
+    m.song.set_loop_on(true)
+    let drums = add_part(mut m, "Drums", 0, 0.75, catalog.DRUMS, 0)
+    let bass = add_part(mut m, "Bass", 5, 0.7, catalog.SYNTH, 0)
+    add_device(mut m, drums, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -14.0), (catalog.COMP_RATIO, 2.5), (catalog.COMP_ATTACK, 25.0)])
+
+    let bar_1 = [(36u32, "X-----x---X----o"), (38, "----X--o----X---"), (42, "X-o-x-oxX-o-x---"), (46, "--------------x-")]
+    let bar_2 = [(36u32, "X--x--x---X-----"), (38, "----X-------X-o-"), (39, "------------x---"), (42, "X-o-x-oxX-o-x-ox")]
+    let fill = [(36u32, "X--x--x---X-x---"), (38, "----X--o--o-X-xX"), (42, "X-o-x-oxX-o-----")]
+    let first = drum_bars([bar_1, bar_2, bar_1, bar_2], 0.04)
+    m.song.add_note_clip(drums, "Beat", 0.0, 16.0, first)
+    let second = drum_bars([bar_1, bar_2, bar_1, fill], 0.04)
+    m.song.add_note_clip(drums, "Beat with a fill", 16.0, 16.0, second)
+
+    // Start and length in beats, then the key. A over two bars, then F and G.
+    let on_a: [(f64, f64, i32); 9] = [
+        (0.0, 0.5, 45), (1.5, 0.25, 45), (2.5, 0.5, 48), (3.5, 0.4, 43),
+        (4.0, 0.5, 45), (5.5, 0.25, 45), (6.0, 0.25, 52), (6.5, 0.75, 50), (7.5, 0.4, 43),
+    ]
+    let on_f: [(f64, f64, i32); 8] = [
+        (0.0, 0.5, 41), (1.5, 0.25, 41), (2.5, 0.5, 48), (3.5, 0.4, 41),
+        (4.0, 0.5, 43), (5.5, 0.25, 43), (6.5, 0.75, 50), (7.5, 0.4, 47),
+    ]
+    let line: Vec<notes.Note> = []
+    for (at, xs) in [(0.0f64, on_a[0..9]), (8.0, on_f[0..8])] {
+        for (start, length, pitch) in xs { line.push(notes.Note { start: at + start, length, pitch, velocity: 0.8 }) }
+    }
+    for i in 0..2 { m.song.add_note_clip(bass, "Bass line", 16.0 * i.to_f64(), 16.0, line) }
+    choose_track(mut m, drums)
+}
+
+priv fn whole_song(mut m: Model) {
+    m.song.set_name("New song")
+    m.song.set_bpm(104.0)
+    let rhythm = m.song.add_group("Rhythm") ?? 0
+    let drums = add_part(mut m, "Drums", 0, 0.65, catalog.DRUMS, 0)
+    let bass = add_part(mut m, "Bass", 5, 0.6, catalog.FM, 5)
+    let melody = m.song.add_group("Melody") ?? 0
+    let keys = add_part(mut m, "Keys", 8, 0.3, catalog.PIANO, 2)
+    let voice = add_voice(mut m)
+    let room = add_reverb(mut m)
+    m.song.set_track_colour(rhythm, 1)
+    m.song.set_track_colour(melody, 7)
+    for (track, group) in [(drums, rhythm), (bass, rhythm), (keys, melody), (voice, melody)] { m.song.set_track_group(track, group) }
+    for (track, gain) in [(drums, 0.06f64), (keys, 0.25), (voice, 0.2)] { m.song.set_send(track, room, gain) }
+    m.song.set_track_pan(keys, -0.12)
+
+    let bar = [(36u32, "X-------x-x-----"), (38, "----X-------X---"), (42, "x-o-x-o-x-o-x-ox")]
+    let last = [(36u32, "X-------x-x-----"), (38, "----X-------X-ox"), (42, "x-o-x-o-x-o-----"), (46, "------------x---")]
+    let beat = drum_bars([bar, bar, bar, last], 0.0)
+    // One chord to a bar: A minor 7, F major 7, C and G. Each has a bass key and four keys for the chord.
+    let chords: [(i32, [i32; 4]); 4] = [(45, [57, 60, 64, 67]), (41, [57, 60, 64, 65]), (48, [55, 60, 64, 67]), (43, [55, 59, 62, 67])]
+    let (held, low): (Vec<notes.Note>, Vec<notes.Note>) = ([], [])
+    for i in 0..chords.len() {
+        let at = 4.0 * i.to_f64()
+        let (root, pitches) = chords[i]
+        for (start, length, velocity) in [(0.0f64, 2.0f64, 0.75f64), (2.5, 1.4, 0.55)] {
+            for pitch in pitches { held.push(notes.Note { start: at + start, length, pitch, velocity }) }
+        }
+        for (start, length, up) in [(0.0f64, 1.25f64, 0i32), (1.5, 0.4, 0), (2.5, 0.5, 7), (3.0, 0.8, 0)] {
+            low.push(notes.Note { start: at + start, length, pitch: root + up, velocity: 0.8 })
+        }
+    }
+    // The keys begin alone; drums and bass come in after four bars.
+    for i in 0..4 {
+        let at = 16.0 * i.to_f64()
+        m.song.add_note_clip(keys, "Chords", at, 16.0, held)
+        if i == 0 { continue }
+        m.song.add_note_clip(drums, "Beat", at, 16.0, beat)
+        m.song.add_note_clip(bass, "Bass line", at, 16.0, low)
+    }
+    choose_track(mut m, voice)
+}
+
+priv fn voice_song(mut m: Model) {
+    m.song.set_name("New recording")
+    let voice = add_voice(mut m)
+    add_device(mut m, voice, catalog.REVERB, [(catalog.REVERB_SIZE, 60.0), (catalog.REVERB_DECAY, 0.9), (catalog.REVERB_LOW_CUT, 250.0), (catalog.REVERB_MIX, 8.0)])
+    choose_track(mut m, voice)
+}
+
+priv fn loops_song(mut m: Model) {
+    m.song.set_name("New loops")
+    let tracks: Vec<u32> = []
+    for (name, colour, gain) in [("Drums", 0u32, 0.8f64), ("Bass", 5, 0.7), ("Chords", 8, 0.6), ("Lead", 3, 0.6), ("Extras", 10, 0.5)] {
+        let id = m.song.add_track(name) ?? 0
+        m.song.set_track_colour(id, colour)
+        m.song.set_track_gain(id, gain)
+        tracks.push(id)
+    }
+    let room = add_reverb(mut m)
+    for i in 2..5 { m.song.set_send(tracks[i], room, 0.15) }
+    for name in ["Intro", "Verse", "Chorus", "Break", "Ending"] { m.song.add_row(name) }
+}
+
+// A track that plays one of the sounds of an instrument.
+priv fn add_part(mut m: Model, name: str, colour: u32, gain: f64, kind: u32, index: u32) -> u32 {
+    let id = m.song.add_track(name) ?? 0
+    m.song.set_track_colour(id, colour)
+    m.song.set_track_gain(id, gain)
+    if m.song.set_instrument(id, kind) is .Some(device) && sound(kind, index) is .Some(p) {
+        for i in 0..p.values.len() { m.song.set_device_param(device, i.to_u32(), p.values[i]) }
+    }
+    id
+}
+
+// Takes out rumble, evens out the level and softens sharp S sounds.
+priv fn add_voice(mut m: Model) -> u32 {
+    let id = m.song.add_track("Voice") ?? 0
+    m.song.set_track_colour(id, 3)
+    let presence = 2 * catalog.BAND_PARAMS
+    add_device(mut m, id, catalog.EQUALISER, [
+        (catalog.BAND_SHAPE, catalog.LOW_CUT.to_f64()), (catalog.BAND_FREQ, 85.0),
+        (presence + catalog.BAND_FREQ, 3500.0), (presence + catalog.BAND_GAIN, 2.0),
+    ])
+    add_device(mut m, id, catalog.COMPRESSOR, [(catalog.COMP_THRESHOLD, -22.0), (catalog.COMP_RATIO, 3.0), (catalog.COMP_ATTACK, 8.0), (catalog.COMP_MAKEUP, 3.0)])
+    add_device(mut m, id, catalog.DE_ESSER, [(catalog.DE_ESS_RANGE, 6.0)])
+    id
+}
+
+// A return with nothing but reverb: the sends say how much of each track goes there.
+priv fn add_reverb(mut m: Model) -> u32 {
+    let id = m.song.add_return("Reverb") ?? 0
+    m.song.set_track_colour(id, 6)
+    add_device(mut m, id, catalog.REVERB, [(catalog.REVERB_LOW_CUT, 200.0), (catalog.REVERB_MIX, 100.0)])
+    id
+}
+
+priv fn add_device(mut m: Model, track: u32, kind: u32, settings: [(u64, f64)]) {
+    let at = if m.song.track(track) is .Some(t) { t.effects.len() } else { return }
+    let .Some(id) = m.song.add_effect(track, kind, at) else { return }
+    for (index, value) in settings { m.song.set_device_param(id, index.to_u32(), value) }
+}
+
+// Bars of sixteen steps for each drum. X is loud, x is normal, o is soft. `swing` delays every second step, in beats.
+priv fn drum_bars(bars: [[(u32, str)]], swing: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for b in 0..bars.len() {
+        for (pitch, steps) in bars[b] {
+            let marks = std.bytes.of_str(steps)
+            for i in 0..marks.len() {
+                let velocity: f64 = match marks[i] { 'X' => 0.95, 'x' => 0.7, 'o' => 0.4, _ => 0.0 }
+                if velocity == 0.0 { continue }
+                let start = 4.0 * b.to_f64() + 0.25 * i.to_f64() + if i % 2 == 1 { swing } else { 0.0 }
+                out.push(notes.Note { start, length: 0.2, pitch: pitch.to_i32(), velocity })
+            }
+        }
+    }
+    out
+}
+
+/// The list in the middle of the screen.
+priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
+    let h = 88.0 + TEMPLATE_H * TEMPLATES.len().to_f64()
+    panel(mut v, m, (m.w - TEMPLATE_W) / 2.0, m.h / 4.0, TEMPLATE_W, h) { mut v =>
+        v.col("templates", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
+            line(mut v, "title", "New song from a template", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.col("list", ui.Box { w: .Fill }) { mut v =>
+                for i in 0..TEMPLATES.len() { v.col_ix(i, ui.Box {}) { mut v => template_row(mut v, TEMPLATES[i]) } }
+            }
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn template_row(mut v: ui.View<Msg>, t: Template) {
+    let w = TEMPLATE_W - 28.0
+    v.stack("row", ui.Box { w: px(w), h: px(TEMPLATE_H) }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+        })
+        v.button_box("press", "${template_name(t)} template", .Fill, .Fill, style, Msg.Template { msg: .Ask { which: t } })
+        v.describe(0, template_text(t))
+        v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, template_name(t), 10.0, 6.0, w - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, template_text(t), 10.0, 24.0, w - 20.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+/// The same choices in the middle of an empty song.
+priv fn draw_template_buttons(mut v: ui.View<Msg>) {
+    v.row("templates", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        line(mut v, "text", "Or start from a template:", 12.0, 0, TEXT)
+        for i in 0..TEMPLATES.len() {
+            v.stack_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                button(mut v, "press", template_name(TEMPLATES[i]), .Plain, 72.0, 28.0, false, Msg.Template { msg: .Ask { which: TEMPLATES[i] } })
+            }
+        }
+    }
+}

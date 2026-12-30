@@ -1,0 +1,21 @@
+{
+  "empty": {
+    "Missing name: button × 2": "The ruler and arrangement lane pointer targets are exposed as unnamed buttons.",
+    "Duplicate button: Import audio (2)": "The toolbar and the empty page both offer the same import action.",
+    "Tab missed group: Bloodline": "The surface is a group with tabindex -1 so only its children are in the tab order."
+  },
+  "demo": {
+    "Missing name: button × 2": "The ruler and arrangement lane pointer targets are exposed as unnamed buttons.",
+    "Duplicate button: Bass (2)": "The Bass file and its track share a name. Their descriptions identify the two actions.",
+    "Duplicate button: Chords (2)": "The Chords file and its track share a name. Their descriptions identify the two actions.",
+    "Duplicate button: Drums (2)": "The Drums file and its track share a name. Their descriptions identify the two actions.",
+    "Duplicate button: Lead (2)": "The Lead file and its track share a name. Their descriptions identify the two actions.",
+    "Duplicate button: M (4)": "Each track has a mute button. The track name appears only in its description.",
+    "Duplicate button: R (4)": "Each track has a record arm button. The track name appears only in its description.",
+    "Duplicate button: S (4)": "Each track has a solo button. The track name appears only in its description.",
+    "Tab missed group: Bloodline": "The surface is a group with tabindex -1 so only its children are in the tab order."
+  },
+  "menu": {
+    "Tab missed group: Bloodline": "The surface is a group with tabindex -1 so only its children are in the tab order."
+  }
+}

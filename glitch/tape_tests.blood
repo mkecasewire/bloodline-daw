@@ -1,0 +1,70 @@
+namespace glitch
+
+test "tape stops on the requested frame and resumes from the current input" {
+    for rate in [8000.0f64, 44_100.0, 48_000.0, 96_000.0] {
+        let h = new_history(rate)
+        for bpm in [60.0f64, 120.0, 180.0] {
+            let t = Tape {}
+            let delta = bpm / (60.0 * rate)
+            let frames = std.f64.ceil(0.25 / delta - 1.0e-8).to_u64()
+            remember(mut h, 0.5, -0.25)
+            for frame in 1..=frames {
+                remember(mut h, 0.5, -0.25)
+                let (l, r) = tape_step(mut t, h, true, 0.25, delta)
+                assert (l > 0.0) == (frame < frames)
+                assert r == -0.5 * l
+            }
+            for _ in 0..300 {
+                remember(mut h, 0.25, -0.75)
+                assert tape_step(mut t, h, true, 0.25, delta) == (0.0, 0.0)
+            }
+            for frame in 1..=frames {
+                let x = if frame == frames { 0.9f32 } else { 0.25f32 }
+                remember(mut h, x, -x)
+                let (l, r) = tape_step(mut t, h, false, 0.25, delta)
+                assert l > 0.0
+                if frame == frames { assert l == x && r == -x }
+            }
+        }
+    }
+}
+
+test "tape pitch falls and rises as the playback head changes speed" {
+    // A ramp reads out the frame number. The distance travelled is the area
+    // under the speed curve, including the fractional part of a frame.
+    let h = new_history(8000.0)
+    let t = Tape {}
+    remember(mut h, 0.0, 0.0)
+    for stop in [true, false] {
+        for frame in 1..=2000u64 {
+            let x = frame.to_f64()
+            remember(mut h, x.to_f32(), -x.to_f32())
+            let (l, r) = tape_step(mut t, h, stop, 0.5, 1.0 / 4000.0)
+            assert r == -l
+            if frame == 800 || frame == 1001 || frame == 1200 {
+                let travel = x * x / 4000.0
+                let position = if stop { x - travel } else { travel }
+                assert (l.to_f64() - position).abs() < 0.001
+            }
+        }
+        remember(mut h, 0.0, 0.0)
+    }
+}
+
+test "tape starts, stops and reversals do not click even after the history fills" {
+    let h = new_history(8000.0)
+    let t = Tape {}
+    let previous: f32 = 0.0
+    let step = 110.0 * std.f64.TAU / 8000.0
+    // One full stop and start, then rock between quarter and three-quarter speed.
+    for frame in 0..120_000u64 {
+        let x = std.f64.sin(step * frame.to_f64()).to_f32()
+        remember(mut h, x, -x)
+        let stop = if frame < 4000 { frame < 2000 }
+            else { frame < 5500 || (frame - 5500) % 2000 >= 1000 }
+        let (l, r) = tape_step(mut t, h, stop, 0.5, 1.0 / 4000.0)
+        assert (l - previous).abs() < step.to_f32()
+        assert r == -l
+        previous = l
+    }
+}

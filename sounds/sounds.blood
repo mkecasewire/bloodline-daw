@@ -59,8 +59,12 @@ pub fn find(id: str) -> Option<Sound> {
 /// Makes a sound. A loop lasts exactly its beats at `tempo`, to the nearest frame, and repeats without a seam;
 /// one-shots ignore `tempo`. The same arguments always give the same samples.
 /// `.None` for an unknown id, a tempo outside 20 to 400 or a rate outside 8000 to 192000.
-pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> {
+pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> { render_shifted(id, tempo, rate, 0) }
+
+/// As `render`, with the notes of a loop `semitones` higher. Drums and one-shots keep their pitch. Up to an octave each way.
+pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<Audio> {
     let .Some(sound) = find(id) else { return .None }
+    if semitones < -12 || semitones > 12 { return .None }
     if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return .None }
     match sound.recipe {
         .Shot(shot) => {
@@ -70,11 +74,19 @@ pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> {
         .Loop(set, part) => {
             let .Some(info) = sound.timing else { return .None }
             let seconds = info.beats.to_f64() * 60.0 / tempo
-            let b = build_loop(set, part, info.beats, (seconds * RATE + 0.5).to_u64())
+            let b = build_loop(set, part, info.beats, (seconds * RATE + 0.5).to_u64(), semitones.to_f32())
             b.finish(sound)
             .Some(b.convert((seconds * rate + 0.5).to_u64(), rate, sound.stereo))
         }
     }
+}
+
+/// The frames `render` makes, 0 if it refuses. Quick for a loop; a one-shot has to be made to know.
+pub fn frames(id: str, tempo: f64, rate: f64) -> u64 {
+    let .Some(sound) = find(id) else { return 0 }
+    if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return 0 }
+    if sound.timing is .Some(info) { return (info.beats.to_f64() * 60.0 / tempo * rate + 0.5).to_u64() }
+    if render(id, tempo, rate) is .Some(a) { a.left.len() } else { 0 }
 }
 
 /// A one-shot at 48 kHz, at its category's loudness. Takes differ only in their noise.

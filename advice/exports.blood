@@ -1,0 +1,106 @@
+/// Worker bridge. Keep one scan in flight and only the compact reports of earlier streams.
+namespace advice
+
+@derive(std.Json)
+priv struct Row {
+    id: u32
+    other: u32
+    at: f64
+    title: str
+    detail: str
+    action: str
+}
+
+priv struct Check {
+    rate: f32
+    scan: Option<Scan> = .None
+    reports: Vec<Report> = []
+    rows: Vec<Row> = []
+}
+
+priv fn describe(f: Finding) -> Row {
+    let id = if f.source is .Track { id } { id } else { 0 }
+    let other = if f.kind is .Masking { other } { other } else { 0 }
+    let title = match f.kind {
+        .Clipping => "Clipping"
+        .TruePeak => "High true peak"
+        .Masking { .. } => "Tracks share a frequency range"
+        .MonoBass => "Bass lost in mono"
+        .Offset => "DC offset"
+        .Hum => "Mains hum"
+        .Noise => "Noise in a gap"
+        .Unheard => "Silent track"
+        .Click => "Click at a clip edge"
+        .Loudness => "Loudness outside the target"
+    }
+    let digits: u64 = if f.kind is .Offset | .Click | .Clipping { 3 } else { 2 }
+    let detail = "${std.text.fmt_f64_fixed(f.value.to_f64(), digits)} ${f.kind.unit()}"
+    if f.hz is .Some(hz) && hz > 0.0 { detail.push(" at ${std.text.fmt_f64_fixed(hz.to_f64(), 0)} Hz") }
+    if f.kind is .Loudness { detail.push(" (target −16 LUFS)") }
+    Row { id, other, at: f.at, title, detail, action: f.kind.action() }
+}
+
+/// Start a check at the engine's sample rate.
+@export("advice_open")
+pub fn advice_open(rate: f32) -> u64 {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return 0 }
+    std.hot.box_new<Check>(Check { rate })
+}
+
+/// Start the main mix (id zero) or an audible track. Edges are consecutive cut positions in frames.
+@export("advice_begin")
+pub fn advice_begin(h: u64, id: u32, edges: [f64]) -> bool {
+    let .Some(check) = std.hot.try_box_take<Check>(h) else { return false }
+    defer { std.hot.box_put<Check>(h, move check) }
+    if check.scan.is_some() || check.reports.len() >= 257 || edges.len() > 20000 { return false }
+    let frames: Vec<u64> = Vec.with_capacity(edges.len())
+    for edge in edges {
+        if !(edge >= 0.0 && edge <= 9_007_199_254_740_991.0 && std.f64.floor(edge) == edge) { return false }
+        frames.push(edge.to_u64())
+    }
+    let source: Source = if id == 0 { .Mix { target: -16.0 } } else { .Track { id } }
+    check.scan = Scan.new(check.rate, source, frames)
+    check.scan.is_some()
+}
+
+/// Consume the next stereo block without retaining rendered audio.
+@export("advice_feed")
+pub fn advice_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(check) = std.hot.try_box_take<Check>(h) else { return false }
+    defer { std.hot.box_put<Check>(h, move check) }
+    let .Some(scan) = std.mem.replace(mut check.scan, .None) else { return false }
+    let ok = scan.feed(left, right)
+    check.scan = .Some(move scan)
+    ok
+}
+
+/// Finish the current stream and compare it to all earlier tracks.
+@export("advice_finish")
+pub fn advice_finish(h: u64) -> bool {
+    let .Some(check) = std.hot.try_box_take<Check>(h) else { return false }
+    defer { std.hot.box_put<Check>(h, move check) }
+    let .Some(scan) = std.mem.replace(mut check.scan, .None) else { return false }
+    let report = (move scan).finish()
+    for f in report.findings { check.rows.push(describe(f)) }
+    for prior in check.reports {
+        if masking(prior, report) is .Some(f) { check.rows.push(describe(f)) }
+    }
+    check.reports.push(move report)
+    true
+}
+
+/// The rows as UTF-8 JSON. Returns the byte count and only writes when the full result fits.
+@export("advice_report")
+pub fn advice_report(h: u64, mut out: [u8]) -> u32 {
+    let .Some(check) = std.hot.try_box_take<Check>(h) else { return 0 }
+    defer { std.hot.box_put<Check>(h, move check) }
+    let json = std.json.encode(check.rows)
+    if json.len() <= out.len() {
+        for i in 0..json.len() { out[i] = json.byte(i) }
+    }
+    json.len().to_u32()
+}
+
+/// Release an unfinished or completed check.
+@export("advice_close")
+pub fn advice_close(h: u64) -> bool { std.hot.try_box_drop<Check>(h) }

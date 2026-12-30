@@ -1,0 +1,432 @@
+namespace engine
+
+/// A note in frames at 8 kHz, by track.
+@derive(Copy)
+priv struct Placed {
+    track: u64
+    start: u64
+    end: u64
+    pitch: u32
+    velocity: f64 = 0.8
+}
+
+priv fn note(start: u64, end: u64, pitch: u32) -> Placed { Placed { track: 0, start, end, pitch } }
+
+/// Adds notes, sorted by track and start, to a plan without devices.
+priv fn with_notes(words: Vec<f64>, notes: [Placed]) -> Vec<f64> {
+    let out = words.clone()
+    let tracks = words[8].to_u64()
+    let counts = words.len() - tracks
+    out[16] = notes.len().to_f64()
+    for n in notes {
+        out[counts + n.track] += 1.0
+        out.append_copy([n.start.to_f64() / RATE, n.end.to_f64() / RATE, n.pitch.to_f64(), n.velocity])
+    }
+    out
+}
+
+/// One track whose synth is at full level at once and silent soon after a note ends.
+priv fn organ(notes: [Placed]) -> Vec<f64> {
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.SYNTH)])
+    set_organ(mut words, settings_at(1))
+    words
+}
+
+priv fn set_organ(mut words: Vec<f64>, at: u64) {
+    words[at + catalog.SYNTH_ATTACK.to_u64()] = 0.001
+    words[at + catalog.SYNTH_SUSTAIN.to_u64()] = 1.0
+    words[at + catalog.SYNTH_RELEASE.to_u64()] = 0.005
+}
+
+/// The next 1000 frames, after the last one of `before`.
+priv fn go_on(mut e: Engine, before: [f32]) -> Vec<f32> {
+    let all: Vec<f32> = [before[before.len() - 1]]
+    let (l, _) = render(mut e, 1000, 64)
+    all.append_copy(l)
+    all
+}
+
+priv fn sounds_for(mut e: Engine, frames: u64) -> bool {
+    let (l, _) = render(mut e, frames, 64)
+    loudest(l) > 0.01
+}
+
+/// Skips what a release or a fade needs, then listens.
+priv fn sounds_after(mut e: Engine, frames: u64) -> bool {
+    let _ = render(mut e, 128, 64)
+    sounds_for(mut e, frames)
+}
+
+test "every instrument starts and ends its notes on the exact frame, together with a clip" {
+    for kind in synth.KINDS {
+        let e = open()
+        let tone = Vec.from_fn(4000) { i => 0.5 * std.f32.cos(0.3 * i.to_f32()) }
+        assert e.begin_sample(7, 1, 4000) && e.write_sample(7, 0, 0, tone)
+        add_constant(mut e, 1, 10, 0.5)
+        let key: u32 = if kind == catalog.DRUMS { 37 } else { 60 }
+        let dry = with_notes(plan([1.0, 2.0], [clip(1.0, 1.0, 1003.0, 0.0, 10.0)]), [note(1003, 2005, key)])
+        let words = with_devices(dry, [(9.0, 0.0, kind)])
+        words[23] = 1.0
+        words[27] = 1.0
+        let slots = slots_for(kind)
+        let first = 20 + 12 + 6 + words[10].to_u64()
+        for i in 0..slots { words[first + i] = 7.0 }
+        let .Some(i) = synth.Instrument.new(kind, 8000.0) else { return }
+        if kind == catalog.SAMPLED { assert i.set_zones(words[42..first]) }
+        if kind == catalog.DRUMS {
+            // The source of the second pad.
+            words[38 + catalog.PAD_PARAMS.to_u64()] = catalog.PAD_SAMPLE.to_f64()
+            assert i.set(catalog.PAD_PARAMS, catalog.PAD_SAMPLE.to_f64())
+        }
+        // The clip is on a track of its own and can be taken off again.
+        let want_l = Vec.filled(3000, 0.0f32)
+        let want_r = Vec.filled(3000, 0.0f32)
+        assert i.note_on(key, 0.8f32.to_f64())
+        assert i.render(mut want_l[1003..2005], mut want_r[1003..2005], tone, [])
+        if kind != catalog.DRUMS { i.note_off(key) }
+        assert i.render(mut want_l[2005..3000], mut want_r[2005..3000], tone, [])
+        assert loudest(want_l) > 0.01
+        for k in 1003..1013u64 { want_l[k] += 0.5 }
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 3000, 128)
+        assert silent(l[0..1003]) && l[1003] >= 0.4
+        for k in 0..3000u64 { assert near(l[k], want_l[k]) }
+    }
+}
+
+test "a drum hit rings out after a short note, but not after a stop" {
+    let e = open()
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 10, 36)]), [(9.0, 0.0, catalog.DRUMS)])
+    words[settings_at(1) + 4] = 8.0 // decay
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 3000, 64)
+    assert sounds_for(mut e, 500)
+    // Without its note, too.
+    assert e.set_plan(with_devices(plan([1.0], []), [(9.0, 0.0, catalog.DRUMS)])) == PLAN_OK
+    e.stop()
+    let _ = render(mut e, 1000, 64)
+    assert !e.is_ringing()
+}
+
+test "a new plan ends a held note, or gives it another end, but starts none late" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 40_000, 60)])) == PLAN_OK && e.play(0.0)
+    assert sounds_for(mut e, 1000)
+    // Longer or shorter: the note goes on without a new start.
+    assert e.set_plan(organ([note(0, 3000, 60)])) == PLAN_OK
+    let (l, _) = render(mut e, 1900, 64)
+    assert loudest(l[1700..]) > 0.01
+    assert !sounds_after(mut e, 500)
+    // A note that appears under the playhead waits for its next start.
+    assert e.set_plan(organ([note(0, 40_000, 60)])) == PLAN_OK
+    assert !sounds_for(mut e, 500)
+    assert e.seek(0.0) && sounds_after(mut e, 500)
+    // Deleted, or moved to another key.
+    assert e.set_plan(organ([note(20_000, 40_000, 60)])) == PLAN_OK
+    assert !sounds_after(mut e, 500)
+}
+
+test "after a seek, a wrap or a start, long notes sound from the middle and others are released" {
+    let e = open()
+    // One second is 8000 frames.
+    let notes = [note(0, 4000, 60), note(10_000, 17_999, 62), note(20_000, 28_000, 64)]
+    let words = organ(notes)
+    assert e.set_plan(words) == PLAN_OK
+    assert e.play(24_000.0 / RATE) && sounds_for(mut e, 500)
+    assert e.seek(5000.0 / RATE) && !sounds_after(mut e, 500)
+    // One frame too short to start late.
+    assert e.seek(12_000.0 / RATE) && !sounds_after(mut e, 500)
+    assert e.seek(20_100.0 / RATE) && sounds_after(mut e, 500)
+    // A loop from silence into the first note, and one inside the long note.
+    assert e.seek(0.0) && sounds_after(mut e, 100)
+    words[4] = 1.0
+    words[5] = 5000.0 / RATE
+    words[6] = 11_000.0 / RATE
+    assert e.set_plan(words) == PLAN_OK && e.seek(10_500.0 / RATE)
+    assert !sounds_after(mut e, 300)
+    assert e.seek(9000.0 / RATE) && !sounds_after(mut e, 800)
+    assert sounds_for(mut e, 1000)
+    // Now past the loop's end and back at 5000.
+    assert !sounds_after(mut e, 2000)
+    words[5] = 22_000.0 / RATE
+    words[6] = 29_000.0 / RATE
+    assert e.set_plan(words) == PLAN_OK && e.seek(28_200.0 / RATE)
+    assert !sounds_after(mut e, 600)
+    assert sounds_after(mut e, 500)
+}
+
+test "a stop releases every note, also while a seek is on its way" {
+    let e = open()
+    let words = organ([note(0, 80_000, 60), note(4000, 80_000, 67)])
+    words[settings_at(1) + catalog.SYNTH_RELEASE.to_u64()] = 0.2
+    assert e.set_plan(words) == PLAN_OK
+    // Stopped before the first frame: nothing may start on the way out.
+    assert e.play(0.5)
+    e.stop()
+    assert !sounds_for(mut e, 100) && !e.is_ringing()
+    assert e.play(0.0) && sounds_for(mut e, 5000)
+    assert e.seek(2.0)
+    e.stop()
+    assert e.is_ringing()
+    assert sounds_after(mut e, 400)
+    let _ = render(mut e, 4000, 64)
+    assert !e.is_ringing() && !sounds_for(mut e, 100)
+    // A second stop cuts the release, and nothing of it is left for the next start.
+    assert e.play(0.0) && sounds_for(mut e, 500)
+    e.stop()
+    let _ = render(mut e, 64, 64)
+    e.stop()
+    let _ = render(mut e, 128, 64)
+    assert !e.is_ringing()
+    assert e.set_plan(organ([])) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 200, 64)
+    assert silent(l)
+}
+
+test "a mute silences notes, and an unmute brings back only the long ones under the playhead" {
+    let e = open()
+    let words = organ([note(0, 3000, 60), note(5000, 30_000, 62)])
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0) && sounds_for(mut e, 1000)
+    let muted = words.clone()
+    muted[23] = 0.0
+    assert e.set_plan(muted) == PLAN_OK
+    let _ = render(mut e, 1000, 64)
+    assert e.set_plan(words) == PLAN_OK
+    // At 2000 the first note lies there, but is short.
+    assert !sounds_for(mut e, 500)
+    assert e.set_plan(muted) == PLAN_OK
+    let _ = render(mut e, 5000, 64)
+    assert e.set_plan(words) == PLAN_OK && sounds_for(mut e, 500)
+    assert e.set_plan(muted) == PLAN_OK
+    let _ = render(mut e, 500, 64)
+    e.stop()
+    let _ = render(mut e, 64, 64)
+    assert !e.is_ringing()
+}
+
+test "a note on a held key takes over, and a note that ends where the next starts does not cut it" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 9000, 60), note(1000, 2000, 60), note(2000, 3000, 60)])) == PLAN_OK
+    assert e.play(0.0)
+    let _ = render(mut e, 2500, 64)
+    assert sounds_for(mut e, 400)
+    // The first note was over when the second began, also after a seek under it.
+    assert !sounds_after(mut e, 500)
+    assert e.seek(0.5) && !sounds_after(mut e, 500)
+}
+
+test "notes without an instrument are silent, and bad notes are refused" {
+    let e = open()
+    let good = with_notes(plan([1.0], []), [note(0, 100, 60), note(50, 200, 62)])
+    assert e.set_plan(good) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 300, 64)
+    assert silent(l)
+    // The note count of the track is word 26 and the notes follow.
+    let cases = [
+        (16u64, 200_001.0f64, PLAN_NOTE), (16, 0.5, PLAN_NOTE), (16, std.f64.NAN, PLAN_NOTE), (16, 1.0, PLAN_LENGTH),
+        (24, 1.0, PLAN_NOTE), (24, 2.0, PLAN_NOTE), // a group and a return play no notes
+        (26, 1.0, PLAN_NOTE), (26, 3.0, PLAN_NOTE), (26, -1.0, PLAN_NOTE), (26, std.f64.NAN, PLAN_NOTE),
+        (27, 1.0, PLAN_NOTE), (27, -0.1, PLAN_NOTE), (27, std.f64.NAN, PLAN_NOTE), // out of order or no time
+        (28, std.f64.INFINITY, PLAN_NOTE), (32, 0.001, PLAN_NOTE), // no time, ends before it starts
+        (29, 128.0, PLAN_NOTE), (29, 60.5, PLAN_NOTE), (30, 1.1, PLAN_NOTE), (30, std.f64.NAN, PLAN_NOTE),
+    ]
+    for (at, value, code) in cases {
+        let bad = good.clone()
+        bad[at] = value
+        assert e.set_plan(bad) == code
+    }
+}
+
+test "another recording or instrument dips the track and leaves nothing of the old one" {
+    let e = open()
+    add_constant(mut e, 1, 30_000, 0.5)
+    add_constant(mut e, 2, 30_000, -0.5)
+    let notes = [note(0, 6000, 60), note(8000, 12_000, 60), note(16_000, 20_000, 60)]
+    let words = with_devices(with_notes(plan([1.0], []), notes), [(9.0, 0.0, catalog.SAMPLER)])
+    let slot = settings_at(1) + catalog.param_count(catalog.SAMPLER).to_u64()
+    words[slot] = 1.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (a, _) = render(mut e, 1000, 64)
+    assert a[900] > 0.1
+    // A plan without material may carry another recording.
+    let small = words[0..slot + 1].to_vec()
+    small[14] = 0.0
+    small[16] = 0.0
+    small[slot] = 2.0
+    assert e.set_plan(small) == PLAN_OK
+    let b = go_on(mut e, a)
+    assert silent(b[100..]) && largest_step(b) < 0.03
+    let (c, _) = render(mut e, 7000, 64)
+    assert c[6500] < -0.1 && !c.any({ x => x > 0.0 })
+    // Changed and changed back while the track dips: it must come up again.
+    let _ = render(mut e, 6500, 64)
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 7, 7)
+    assert e.set_plan(small) == PLAN_OK
+    let (d, _) = render(mut e, 1000, 64)
+    assert d[900] < -0.1
+    // The same through a whole plan.
+    assert e.set_plan(words) == PLAN_OK
+    let f = go_on(mut e, d)
+    assert silent(f[100..]) && largest_step(f) < 0.03
+    assert e.seek(0.0)
+    let (g, _) = render(mut e, 1000, 64)
+    assert g[900] > 0.1
+    // Another kind of instrument, and the first one back with nothing left in it.
+    let other = organ(notes)
+    other[20 + 6] = 10.0
+    assert e.set_plan(other) == PLAN_OK
+    let h = go_on(mut e, g)
+    assert silent(h[100..]) && largest_step(h) < 0.03
+    words[slot] = 2.0
+    assert e.set_plan(words) == PLAN_OK && !sounds_after(mut e, 500)
+    // Its track is removed.
+    assert e.seek(1.0)
+    let (k, _) = render(mut e, 1000, 64)
+    assert k[900] < -0.1 && e.set_plan(plan([2.0], [])) == PLAN_OK
+    let m = go_on(mut e, k)
+    assert silent(m[100..]) && largest_step(m) < 0.03
+    assert e.set_plan(plan([2.0], [])) == PLAN_OK && e.players.is_empty()
+}
+
+test "an instrument that is brought back at once does not go on with its old notes" {
+    let e = open()
+    add_constant(mut e, 1, 30_000, 0.5)
+    let words = with_devices(with_notes(plan([1.0], []), [note(0, 30_000, 60)]), [(9.0, 0.0, catalog.SAMPLER)])
+    words[settings_at(1) + catalog.param_count(catalog.SAMPLER).to_u64()] = 1.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0) && sounds_for(mut e, 1000)
+    // The new clip needs a crossfade, during which the old arrangement is still around.
+    assert e.set_plan(plan([1.0], [clip(0.0, 5.0, 0.0, 0.0, 100.0)])) == PLAN_OK
+    let _ = render(mut e, 30, 30)
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render(mut e, 40, 40)
+    let (l, _) = render(mut e, 500, 64)
+    assert silent(l)
+}
+
+test "a count-in releases what plays and then starts long notes late" {
+    let e = open()
+    assert e.set_plan(organ([note(0, 4000, 60), note(8000, 30_000, 62)])) == PLAN_OK
+    assert e.play(0.0) && sounds_for(mut e, 1000)
+    assert e.count_in(0.25, 1) == 4000
+    let _ = render(mut e, 1000, 64)
+    assert !sounds_for(mut e, 2000) // the click has ended too
+    let _ = render(mut e, 1000, 64)
+    assert e.is_playing() && !sounds_for(mut e, 500)
+    assert e.count_in(2.0, 1) == 4000
+    let _ = render(mut e, 4000, 64)
+    assert sounds_for(mut e, 500)
+}
+
+priv fn pick(mut state: u64, below: u64) -> u64 {
+    state = std.u64.wrapping_add(std.u64.wrapping_mul(state, 6364136223846793005), 1442695040888963407)
+    (state >> 33) % below
+}
+
+/// Random notes on three keys of each of two tracks; the later note on a key cuts the earlier, as in `session`.
+priv fn random_notes(mut state: u64) -> Vec<Placed> {
+    let all: Vec<Placed> = []
+    for track in 0..2u64 {
+        let mine: Vec<Placed> = []
+        for _ in 0..pick(mut state, 9) {
+            let start = pick(mut state, 20_000)
+            let long = if pick(mut state, 3) == 0 { 12_000u64 } else { 1500 }
+            mine.push(Placed { track, start, end: start + 1 + pick(mut state, long), pitch: 60 + pick(mut state, 3).to_u32() })
+        }
+        mine.sort_by { a, b => a.start.cmp(b.start) }
+        for i in 0..mine.len() {
+            for j in i + 1..mine.len() {
+                if mine[j].pitch == mine[i].pitch && mine[i].end > mine[j].start { mine[i].end = mine[j].start }
+            }
+        }
+        for n in mine { if n.end > n.start { all.push(n) } }
+    }
+    all
+}
+
+/// Random edits, jumps, loops, mutes and stops. After each, every held key must have a note under the playhead that
+/// ends when the key does, and after a stop none is held and the sound ends.
+priv fn random_session(seed: u64, block: u64) -> Vec<f32> {
+    let e = open()
+    let state = seed
+    let notes = random_notes(mut state)
+    let audible = [1.0f64, 1.0]
+    let looping = false
+    let from = 0u64
+    let all: Vec<f32> = []
+    for _ in 0..25 {
+        match pick(mut state, 8) {
+            0 => { notes = random_notes(mut state) }
+            1 => { if notes.len() > 0 {
+                let gone = notes[pick(mut state, notes.len())]
+                notes.retain { n => n.track != gone.track || n.start != gone.start }
+            } }
+            2 => { assert e.seek(pick(mut state, 20_000).to_f64() / RATE) }
+            3 => { e.stop() }
+            4 => { looping = !looping; from = pick(mut state, 12_000) }
+            5 => { let t = pick(mut state, 2); audible[t] = 1.0 - audible[t] }
+            _ => { assert e.play(pick(mut state, 20_000).to_f64() / RATE) }
+        }
+        let words = plan([1.0, 2.0], [])
+        words[4] = if looping { 1.0 } else { 0.0 }
+        words[5] = from.to_f64() / RATE
+        words[6] = (from + 3000).to_f64() / RATE
+        words[23] = audible[0]
+        words[29] = audible[1]
+        let full = with_devices(with_notes(words, notes), [(9.0, 0.0, catalog.SYNTH), (10.0, 1.0, catalog.FM)])
+        set_organ(mut full, 20 + 12 + 12)
+        assert e.set_plan(full) == PLAN_OK
+        // A multiple of both block sizes, longer than any fade.
+        let (l, _) = render(mut e, 448 * (1 + pick(mut state, 5)), block)
+        all.append_copy(l)
+        let now = e.pos
+        for t in 0..2u64 {
+            for key in 0..128u64 {
+                let end = e.players[e.current.players[t]].ends[key]
+                if end == 0 { continue }
+                assert e.playing && audible[t] == 1.0
+                assert notes.any({ n => n.track == t && n.pitch.to_u64() == key && n.start < now && now < n.end && n.end == end })
+            }
+        }
+    }
+    e.stop()
+    let _ = render(mut e, 8000, block)
+    assert !e.is_ringing()
+    all
+}
+
+test "random edits, jumps, loops, mutes and stops leave no note stuck, for any block size" {
+    for seed in 1..60u64 {
+        let want = random_session(seed, 64)
+        assert random_session(seed, 7) == want
+    }
+}
+
+test "playing, moving and muting notes allocates nothing in render" {
+    let e = open()
+    add_constant(mut e, 7, 9000, 0.5)
+    let ids = [1.0f64, 2.0, 3.0, 4.0, 5.0]
+    let kinds = synth.KINDS
+    let notes: Vec<Placed> = []
+    for track in 0..5u64 {
+        for k in 0..8u32 { notes.push(Placed { track, start: k.to_u64() * 500, end: 20_000, pitch: 36 + k }) }
+    }
+    let devices: Vec<(f64, f64, u32)> = Vec.from_fn(5) { i => ((i + 10).to_f64(), i.to_f64(), kinds[i]) }
+    let words = with_devices(with_notes(plan(ids, []), notes), devices)
+    let slots = 20 + 30 + 30 + words[10].to_u64()
+    for i in 0..words[11].to_u64() { words[slots + i] = 7.0 }
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    assert render_without_heap(mut e, 40) == 5120
+    // Another recording and a removed instrument: both change inside render, after the dip.
+    words[slots] = 0.0
+    words[23] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    assert render_without_heap(mut e, 20) == 2560
+    words[23] = 1.0
+    assert e.set_plan(words) == PLAN_OK && e.seek(0.2)
+    assert render_without_heap(mut e, 20) == 2560
+    assert e.set_plan(with_devices(with_notes(plan(ids, []), notes), devices[1..])) == PLAN_OK
+    assert render_without_heap(mut e, 20) == 2560
+    e.stop()
+    assert render_without_heap(mut e, 200) == 25_600
+}

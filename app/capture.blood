@@ -1,0 +1,203 @@
+/// Captures a performance on the clip launcher: writes down what the engine says it did, then puts that into the song.
+namespace app;
+
+/// What the engine agreed to change on a track, and when. Frames are those of the audio clock.
+priv struct Turn {
+    track: u32
+    frame: f64
+    beat: f64
+    to: Source
+}
+
+priv enum Source { Song, Nothing, Cell { clip: session.CellClip } }
+
+/// Requests around capturing.
+@derive(Copy)
+pub enum CaptureAct { Toggle, Add, Discard }
+
+/// The performance being captured, or the one that waits for an answer. None of it is saved.
+pub struct Capture {
+    pub on: bool = false
+    /// The tempo when it began.
+    priv bpm: f64 = 0.0
+    priv turns: Vec<Turn> = []
+    /// What was heard, until it is in the song or discarded.
+    pub played: Vec<session.Played> = []
+}
+
+/// No performance has more changes than this.
+priv const MAX_TURNS: u64 = 65536
+// The actions of `bl_launch` that are not in `launcher.blood` by name end here.
+priv const LAST_ACTION: u32 = 6
+
+/// Handles the Capture button and the answers to its question.
+pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
+    m.launch.focus = m.launch.open
+    match act {
+        .Toggle => {
+            if m.capture.on {
+                if m.clock.playing { stop(mut m, m.position()) } else { m.end_capture() }
+            } else if !m.capture.played.is_empty() { m.menu = .Capture } else { m.begin_capture() }
+        }
+        .Add => m.add_performance()
+        .Discard => m.capture = Capture {}
+    }
+}
+
+priv fn Model.begin_capture(mut m: Model) {
+    let p = m.song.project()
+    if m.taking() { m.notice = stop_first("capture a performance"); return }
+    if p.loop_on { m.notice = "Turn off the loop (Ctrl+L) to capture a performance."; return }
+    if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
+    m.capture = Capture { on: true, bpm: p.bpm }
+}
+
+/// A launch that the engine accepted: the action and id of `bl_launch`, the frame of the switch, the first frame that
+/// was not yet played when it was accepted, and the beat of the switch. False changes nothing.
+pub fn Model.launch_accepted(mut m: Model, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool {
+    if !m.capture.on || action > LAST_ACTION || !frame.is_finite() || !asked.is_finite() { return false }
+    if !(beat >= 0.0 && beat <= session.MAX_BEATS) { return false }
+    let code = action.to_f64()
+    let to: Vec<(u32, Source)> = []
+    if code == GO || code == GO_ROW {
+        for c in m.song.project().cells {
+            if code == GO_ROW && c.row != id { continue }
+            if c.clip is .Some(x) {
+                if code == GO_ROW || x.id == id { to.push((c.track, .Cell { clip: x.clone() })) }
+            } else if code == GO_ROW { to.push((c.track, .Nothing)) }
+        }
+    } else {
+        let all = code == STOP_ALL || code == BACK_ALL
+        for t in m.song.project().tracks {
+            if t.kind == session.TRACK && (all || t.id == id) {
+                to.push((t.id, if code == STOP_TRACK || code == STOP_ALL { .Nothing } else { .Song }))
+            }
+        }
+    }
+    for (track, source) in move to {
+        // It takes the place of what the track still waited for.
+        m.capture.turns.retain { t => t.track != track || t.frame < asked }
+        if code != CANCEL { m.capture.turns.push(Turn { track, frame, beat, to: source }) }
+    }
+    if m.capture.turns.len() > MAX_TURNS { m.end_capture() }
+    true
+}
+
+/// Ends the performance when the tempo or the loop changed, or a cell that plays is gone.
+pub fn Model.check_capture(mut m: Model) {
+    if !m.capture.on { return }
+    let p = m.song.project()
+    let lost = false
+    let seen = Set.new<u32>()
+    for k in 0..m.capture.turns.len() {
+        // The last turn of each track counts.
+        let t = m.capture.turns[m.capture.turns.len() - 1 - k]
+        if !seen.insert(t.track) { continue }
+        if t.to is .Cell { clip } && !p.cells.view_of().any({ c => c.clip is .Some(x) && x.id == clip.id }) { lost = true }
+    }
+    if p.bpm == m.capture.bpm && !p.loop_on && !lost { return }
+    m.end_capture()
+    if m.notice.is_empty() { m.notice = "The capture ended, because the tempo, the loop or a cell that played changed." }
+}
+
+/// Ends the performance where the playhead is. Asks before it replaces something in the song.
+pub fn Model.end_capture(mut m: Model) {
+    if !m.capture.on { return }
+    let end = std.f64.min(m.playhead(), session.MAX_BEATS)
+    let played = spans(m.capture.turns, end)
+    m.capture = Capture { played: move played }
+    m.stale = true
+    if m.capture.played.is_empty() { m.notice = "Nothing was launched, so there is nothing to add to the song."; return }
+    if m.covered().is_empty() { m.add_performance() } else { m.menu = .Capture }
+}
+
+// What each track played instead of the song. What was to come after the end was not heard.
+priv fn spans(turns: [Turn], end: f64) -> Vec<session.Played> {
+    let out: Vec<session.Played> = []
+    let open: Map<u32, u64> = Map.new()
+    for t in turns {
+        if t.beat >= end { continue }
+        if open.get_cloned(t.track) is .Some(i) {
+            out[i].to = t.beat
+            let _ = open.remove(t.track)
+        }
+        let clip: Option<session.CellClip> = match t.to {
+            .Song => continue
+            .Nothing => .None
+            .Cell { clip } => .Some(clip.clone())
+        }
+        let _ = open.insert(t.track, out.len())
+        out.push(session.Played { track: t.track, from: t.beat, to: end, clip })
+    }
+    out.retain { x => x.to > x.from }
+    out
+}
+
+// The names of the tracks on which the performance replaces something.
+priv fn Model.covered(m: Model) -> Vec<str> {
+    let bpm = m.bpm()
+    [t.name.clone() for t in m.song.project().tracks if m.capture.played.view_of().any({ x => x.track == t.id
+        && m.song.project().clips.view_of().any({ c => c.track == t.id && c.start < x.to && c.end(bpm) > x.from }) })]
+}
+
+priv fn Model.add_performance(mut m: Model) {
+    let old = std.mem.replace(mut m.capture, Capture {})
+    if old.played.is_empty() { return }
+    let .Some(made) = m.song.capture(old.played) else {
+        m.notice = "The performance does not fit into the song. A project holds up to ${session.MAX_CLIPS} clips."
+        return
+    }
+    m.range = .None
+    m.on_track = false
+    let how = if made.len() == 1 { "1 clip" } else { "${made.len()} clips" }
+    m.picked = move made
+    m.notice = "The performance is in the song, as $how.${if m.launch.open { " Press G to see it." } else { "" }}"
+}
+
+/// The Capture button, in the corner of the grid.
+pub fn draw_capture(mut v: ui.View<Msg>, m: Model) {
+    let pad = ui.Insets { left: 72.0, top: 3.0, right: 0.0, bottom: 0.0 }
+    v.col("capture", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        let look: Look = if m.capture.on { .Record } else if m.capture.played.is_empty() { .Plain } else { .On }
+        button(mut v, "button", "Capture", look, 68.0, 22.0, false, Msg.Capture { act: .Toggle })
+        v.describe(if m.capture.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Writes what you launch into the song.")
+    }
+}
+
+/// What the status bar says while a performance is captured or waits for an answer.
+pub fn Model.capture_hint(m: Model) -> Option<str> {
+    if m.capture.on {
+        return .Some(if m.clock.playing { "Capturing what you launch. Press Capture or Stop to end." } else { "Ready to capture. Press Go or Play to start." })
+    }
+    if m.capture.played.is_empty() { .None } else { .Some("A performance is waiting. Press Capture to add it to the song or discard it.") }
+}
+
+/// Asks before a performance replaces something in the song.
+pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
+    let names = m.covered()
+    let some = std.text.join(names[0..std.num.min(3, names.len())].to_vec(), ", ")
+    let rest = if names.len() > 3 { " and ${names.len() - 3} more" } else { "" }
+    let w: f64 = 380.0
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
+        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+            line(mut v, "text", "Put this performance into the song?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            line(mut v, "more", "It replaces what is there while the cells played. You can undo it.", 11.0, 0, DIM_TEXT)
+            line(mut v, "tracks", if names.is_empty() { "" } else { "Tracks: $some$rest" }, 11.0, 0, DIM_TEXT)
+            v.space()
+            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                button(mut v, "discard", "Discard", .Plain, 80.0, 26.0, false, Msg.Capture { act: .Discard })
+                v.space()
+                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Add to song", .On, 110.0, 26.0, false, Msg.Capture { act: .Add })
+            }
+        }
+    }
+}
+
+/// Reports a launch that the engine accepted; see `Model.launch_accepted`.
+@export("app_capture")
+pub fn app_capture(handle: u64, action: u32, id: u32, frame: f64, asked: f64, beat: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.launch_accepted(action, id, frame, asked, beat)
+}
