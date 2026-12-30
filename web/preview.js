@@ -1,12 +1,14 @@
 // File previews have their own route to the speakers, independent of the song.
 const FADE = 0.005
 
-/** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. A sample with `loop` repeats. */
+/** Reads at most one file at a time, retaining only the selected file. Zero clears the selection. A sample with `loop` repeats, and
+ * its `phase()`, if it has one, says at which second of it to begin. */
 export function createPreview({ context, store, report, onState }) {
   let selected = 0
   let loading = false
   let buffer = null
   let loop = false
+  let phase = () => 0
   let wanted = false
   let active = null
   let nextStart = 0
@@ -69,8 +71,9 @@ export function createPreview({ context, store, report, onState }) {
       wanted = false
       onState(selected, 0, false)
     }
-    source.start(start)
-    const timer = setInterval(() => onState(selected, Math.max(0, ctx.currentTime - start), true), 40)
+    const from = phase()
+    source.start(start, from)
+    const timer = setInterval(() => onState(selected, from + Math.max(0, ctx.currentTime - start), true), 40)
     active = { source, gain, start, fade, end, timer }
     onState(selected, 0, true)
   }
@@ -90,6 +93,7 @@ export function createPreview({ context, store, report, onState }) {
           channels.forEach((data, i) => audio.copyToChannel(data, i))
           buffer = audio
           loop = !!sample.loop
+          phase = sample.phase ?? (() => 0)
           if (wanted) start()
         } catch (error) {
           if (id !== selected) continue

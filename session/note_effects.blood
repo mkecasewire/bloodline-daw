@@ -16,29 +16,62 @@ priv fn same_notes(a: [Device], b: [Device]) -> bool {
     [(d.id, d.params.clone()) for d in a[0..note_effects(a)] if d.on] == [(d.id, d.params.clone()) for d in b[0..note_effects(b)] if d.on]
 }
 
-/// The effects on notes that are on, for a track played by hand: the kind, the number of settings and the settings of each.
+/// The effects on notes that are on, for a track played by hand. Each has its kind, the number of settings and the
+/// settings, then the number of its lanes, and for each its setting, the number of points and their beats and values.
 pub fn Session.note_effect_words(s: Session, track: u32) -> Vec<f64> {
+    if s.held.is_empty() { words_for_hand(s.p, track) } else { words_for_hand(with_held(s.p, s.held), track) }
+}
+
+priv fn words_for_hand(p: Project, track: u32) -> Vec<f64> {
     let out: Vec<f64> = []
-    let .Some(i) = track_index(s.p, track) else { return out }
-    for d in s.p.tracks[i].effects {
+    let .Some(i) = track_index(p, track) else { return out }
+    let t: view Track = p.tracks[i]
+    for d in t.effects {
         if !d.on || !catalog.is_note_effect(d.kind) { continue }
         out.push(d.kind.to_f64())
         out.push(d.params.len().to_f64())
         for x in d.params { out.push(x) }
+        let lanes = t.lanes.count({ l => l.target == d.id })
+        out.push(lanes.to_f64())
+        for l in t.lanes {
+            if l.target != d.id { continue }
+            out.push(l.param.to_f64())
+            out.push(l.points.len().to_f64())
+            for x in l.points { out.push(x.beat); out.push(x.value) }
+        }
     }
     out
 }
 
-// Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain. Nothing sounds from beat
-// `to` on, or later if the effects have `tails` that go on after it.
-priv fn through_effects(chain: Vec<Device>, rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
+// The lanes of an effect as `notefx` takes them.
+priv fn courses_of(lanes: [Lane], id: u32) -> Vec<(u32, Vec<(f64, f64)>)> {
+    [(l.param, [(x.beat, x.value) for x in l.points]) for l in lanes if l.target == id]
+}
+
+// The settings that let an effect go on longest after its last key.
+priv fn longest(d: Device, courses: [(u32, Vec<(f64, f64)>)]) -> Vec<f64> {
+    let out = d.params.clone()
+    for (param, points) in courses {
+        let (low, high) = (points[0].1, points[0].1)
+        for (_, value) in points { low = std.f64.min(low, value); high = std.f64.max(high, value) }
+        // The first choices of a step are the longest, and the last feel, dotted, is longer than the others.
+        out[param.to_u64()] = if d.kind != catalog.NOTE_ECHO || param == notefx.ECHO_REPEATS { high }
+            else if param == notefx.ECHO_STEP { low } else { 2.0 }
+    }
+    out
+}
+
+// Runs rows of the plan, `[start, end, pitch, velocity]` in beats, through the effects of a chain, whose settings follow
+// `lanes`. Nothing sounds from beat `to` on, or later if the effects have `tails` that go on after it.
+priv fn through_effects(chain: Vec<Device>, lanes: [Lane], rows: Vec<[f64; 4]>, to: f64, tails: bool) -> Vec<[f64; 4]> {
     if rows.is_empty() || !changes_notes(chain) { return rows.clone() }
     let end = to
     let xs = [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows]
     for d in chain[0..note_effects(chain)] {
         if d.on && notefx.kind_of(d.kind) is .Some(kind) {
-            if tails { end += kind.tail(d.params) }
-            xs = play_notes(kind, xs, d.params, 0.0, end)
+            let courses = courses_of(lanes, d.id)
+            if tails { end += kind.tail(longest(d, courses)) }
+            xs = play_through(kind, xs, d.params, courses, 0.0, end)
         }
     }
     let made = [[n.start, n.start + n.length, n.pitch.to_f64(), n.velocity] for n in xs]
@@ -51,7 +84,13 @@ priv fn frame_of(beat: f64) -> u64 { std.f64.round(std.f64.max(0.0, beat) * FRAM
 /// Plays notes through an effect, with the beats of the song, and writes down what comes out. The notes count from beat
 /// `origin` of the song, and what sounds at beat `to` ends there.
 pub fn play_notes(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f64, to: f64) -> Vec<notes.Note> {
+    play_through(kind, xs, values, [], origin, to)
+}
+
+// The same with settings that follow the song.
+priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses: [(u32, Vec<(f64, f64)>)], origin: f64, to: f64) -> Vec<notes.Note> {
     let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
+    fx.follow(courses)
     for i in 0..values.len() { fx.set(i.to_u32(), values[i]) }
     let begin = std.f64.INFINITY
     for n in xs { begin = std.f64.min(begin, n.start + origin) }

@@ -47,14 +47,28 @@ mute and effects to change them together.
    **Reverb**. Set **Mix** to 100% so only the room sound comes back.
 2. On a track or group, drag the send slider for that return. You can also use
    **Send to…** in the track menu. Start low. The send follows the track fader,
-   so turning down the track also reduces what reaches the reverb.
+   so turning down the track also reduces what reaches the reverb. Click the
+   send's level and choose **Before the fader** to keep it as it is, even with
+   the fader all the way down. **Mute** still silences it.
 3. Adjust the return fader to change how much reverb reaches Main.
-   Returns have **Mute** in the mixer and go straight to Main.
+   Returns have **Mute** in the mixer and go straight to Main. A return can
+   also send to another return, such as an echo into a reverb. One that would
+   come back to itself is refused, and the line at the bottom says why.
 
 Click **Off** to enable a send at 0 dB. In the full mixer, click its level
 for **Type its level**, **Reset to 0 dB** or **Remove**. In the small send
 panel, clicking an active send’s level removes it. Deleting a return removes
 its sends. In a short window, open the sends with the button showing their count.
+
+## Move a track a little earlier or later
+
+Choose **Track delay…** in the menu of a track, group or return. Type
+milliseconds or use the buttons, from −200 to 200. Below 0 it is heard earlier:
+all other tracks wait for it. Exports, single tracks and frozen tracks have
+the same timing. The mixer shows a delay beside where the track goes.
+
+Your microphone does not wait for these delays. An instrument that you play
+by hand does wait when another track is earlier, so set delays after recording.
 
 ## Put a track in a room
 
@@ -121,6 +135,28 @@ Play the song and open an effect. The line above its controls shows what it does
 **Compressor** and **Gate** also draw level in against level out. The square is the sound now. Drag sideways in the drawing to
 move the threshold. Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
 In a narrow window some of the numbers are left out.
+
+## Use an effect on another track
+
+Drag the name of an effect onto another track, in the arrangement or the mixer, or onto **Main**. It moves there.
+Hold **Ctrl** when you let go to copy it instead.
+
+Or select it and press **Ctrl+C**. Click the other track, and press **Ctrl+V** to paste it after the selected effect.
+**Ctrl+X** cuts, **Ctrl+D** duplicates, and a right click on the name offers the same.
+To take several, hold **Ctrl** and click their names, or **Shift** to select all in between.
+
+Settings, movement, the track that a sidechain follows and the settings of a VST3 plugin come along. Automation comes
+along while **Move automation with clips** is on. If following that track would send sound round in a circle, the effect
+goes back to its own sound, and the line at the bottom says so.
+
+## Compare two settings
+
+Every effect and instrument has two settings, **A** and **B**, at the top right of its panel. Press **B** for a second
+one, which begins as a copy, and change it. Then switch between them while the song plays. **Copy B to A** makes them the
+same again. Switching is no undo step. Settings that are automated follow their lane in both.
+
+Only the one you hear is saved with the song. Before you close the page, switch to the one you want to keep.
+**Reset settings** brings back the settings that the effect or instrument began with.
 
 ## Choose a built-in effect
 

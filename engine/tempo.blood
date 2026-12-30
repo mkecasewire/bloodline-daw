@@ -58,9 +58,8 @@ priv fn pulse(p: Plan, second: f64) -> (f64, u64) {
     (bpm, p.bars[bar_at(p.bars, (beat + 1.0e-6).to_u64())].beats)
 }
 
-/// The frame a beat of the song starts on.
-priv fn song_beat_frame(paces: Vec<Pace>, beat: u64, rate: f64) -> u64 {
-    let b = beat.to_f64()
+/// The frame of a beat of the song, or of a place between two.
+priv fn song_beat_frame(paces: Vec<Pace>, b: f64, rate: f64) -> u64 {
     let low: u64 = 1
     let high = paces.len()
     while low < high {
@@ -69,7 +68,7 @@ priv fn song_beat_frame(paces: Vec<Pace>, beat: u64, rate: f64) -> u64 {
     }
     let p = paces[low - 1]
     // Rounded once, as the clips are.
-    let at = if low == 1 && p.rise == 0.0 { b * (60.0 * rate / p.bpm) } else { p.seconds(b) * rate }
+    let at = if p.beat == 0.0 && p.rise == 0.0 { b * (60.0 * rate / p.bpm) } else { std.f64.max(0.0, p.seconds(b) * rate) }
     (at + 0.5).to_u64()
 }
 

@@ -53,6 +53,9 @@ one. Never change or replace the songs of versions that are in main: people have
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
 
+GitHub only builds a pull request and runs the Node tests. The maintainer joins finished ones and gives the one that carries
+them the label `round`, which adds the package tests, the browsers, the sound check and the benchmark.
+
 ## Attack the file readers
 
 After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
@@ -65,6 +68,14 @@ damaged files and hostile numbers to the built code, so run `node tools/build.mj
   that line together with the fix.
 - A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
   A run without a target ends with the exports that nothing calls yet.
+
+## Check the import from Ableton Live
+
+After a change to `ableton/` or `app/live_*.blood`, build and run `node tools/live_sets.mjs`. It imports made-up sets in the
+forms of Live 9 to 12, checks that every clip lies where the set has it, and lists what was lost, by how often. With a
+folder it does the same for the `.als` files in there. The report has no names but those of devices. Use `--save before.json`
+and then `--compare before.json` to see what a change does. A form that broke the import goes into `tools/live_sets/sets.mjs`.
+Never put anybody's set, or a part of one, in the repository.
 
 ## Measure performance
 

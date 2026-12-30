@@ -81,6 +81,7 @@ pub fn Model.knob_swing(m: Model, knob: Knob) -> Option<Swing> {
 
 /// The lines of a menu that start, change and end a motion.
 pub fn motion_items(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, y: f64, w: f64) {
+    if !m.song.can_swing(of) { return }
     let moves = m.song.motion(of).is_some()
     item(mut v, "move", if moves { "Change how it moves…" } else { "Move by itself" }, w, false, Msg.OpenMotion { of, x, y })
     if moves {
@@ -100,6 +101,7 @@ pub fn Model.pasted_motion(m: Model, of: session.Control) -> Option<session.Moti
 
 /// How many lines those are.
 pub fn motion_lines(m: Model, of: session.Control) -> f64 {
+    if !m.song.can_swing(of) { return 0.0 }
     if m.song.motion(of).is_some() { 3.0 } else { 1.0 } + if m.pasted_motion(of).is_some() { 1.0 } else { 0.0 }
 }
 
@@ -242,7 +244,7 @@ priv fn draw_steps(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
             for i in 0..n { v.col_ix(i, ui.Box { w: px(wide), h: .Fill }) { mut v =>
                 let clear = invisible(mut v)
                 v.button_box("step", "Step ${i + 1}", .Fill, .Fill, clear, Msg.SetMotion { of, to: with_step(now, i, 0.0) })
-                v.describe(0, "${short_number(now.steps[i] * 100.0, 0)}%")
+                describe_slider(mut v, (now.steps[i] + 1.0) / 2.0, "${short_number(now.steps[i] * 100.0, 0)}%")
                 v.on_key(.Up, ui.Mods {}, Msg.SetMotion { of, to: with_step(now, i, now.steps[i] + 0.1) })
                 v.on_key(.Down, ui.Mods {}, Msg.SetMotion { of, to: with_step(now, i, now.steps[i] - 0.1) })
                 // A press on any step takes hold of the whole row.

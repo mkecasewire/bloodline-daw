@@ -18,7 +18,7 @@ priv const WATCHED: u64 = BANDS_OUT + BANDS
 
 // The host reports about 29 times a second. The most of the last three seconds is shown, and after a change the loudness of
 // three seconds counts only once all of them came after it.
-priv const RECENT: u64 = 90
+priv const KEPT_CUTS: u64 = 90
 /// The scale of the bar, in dB.
 priv const CUT_RANGE: f64 = 24.0
 /// The quietest level behind the equaliser's curve, in dB.
@@ -74,7 +74,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
     // At rest, what was before is over too.
-    let kept = if quiet { 0 } else { std.num.min(RECENT - 1, m.effect_meters.recent.len()) }
+    let kept = if quiet { 0 } else { std.num.min(KEPT_CUTS - 1, m.effect_meters.recent.len()) }
     let recent = m.effect_meters.recent[m.effect_meters.recent.len() - kept..].to_vec()
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
@@ -90,7 +90,7 @@ priv fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
 /// How much louder the effect makes the sound, in dB, once three seconds were heard with the settings as they are.
 pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {
     let (before, after) = (e.at(LOUD_IN), e.at(LOUD_OUT))
-    if e.steady < RECENT + 5 || before <= -70.0 || after <= -70.0 { .None } else { .Some(after - before) }
+    if e.steady < KEPT_CUTS + 5 || before <= -70.0 || after <= -70.0 { .None } else { .Some(after - before) }
 }
 
 // The settings that change the level after everything else in an effect.
@@ -142,10 +142,13 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
     let e = m.effect_meters
     if d.instrument || e.device == 0 || e.device != d.device { return }
     let .Some(x) = m.song.device(e.device) else { return }
-    let room = m.w - FILES_W - 370.0 - 64.0 - 40.0
+    // What the tabs, the two settings to compare and Close leave.
+    let (has_b, _) = m.song.compared(d.device)
+    let compare: f64 = 178.0 + (if has_b { 90.0 } else { 0.0 }) + (if has_b && m.w >= 1100.0 { 160.0 } else { 0.0 })
+    let room = m.w - FILES_W - 370.0 - 64.0 - 40.0 - compare
     let cuts = turns_down(x.kind)
     let matches = !output_settings(x).is_empty()
-    let needle: f64 = if !cuts { 0.0 } else if room >= 620.0 { 296.0 } else { 186.0 }
+    let needle: f64 = if !cuts { 0.0 } else if room >= 566.0 { 256.0 } else { 186.0 }
     let button_w: f64 = if matches { 84.0 } else { 0.0 }
     let levels = room - needle - button_w >= 226.0
     let words: f64 = if levels { 226.0 } else if room - needle - button_w >= 100.0 { 100.0 } else { 0.0 }
@@ -158,14 +161,14 @@ pub fn draw_effect_meters(mut v: ui.View<Msg>, m: Model, d: Dock) {
             for r in e.recent { most = std.f64.max(most, r.to_f64()) }
             let bar = needle > 200.0
             if cuts && bar {
-                block(mut v, 66.0, 10.0, 104.0, 12.0, rgb(RULE))
-                block(mut v, 67.0, 11.0, 102.0, 10.0, rgb(TROUGH))
-                block(mut v, 67.0, 11.0, std.f64.round(102.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
-                if most > 0.05 { block(mut v, 67.0 + std.f64.round(100.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
+                block(mut v, 66.0, 10.0, 64.0, 12.0, rgb(RULE))
+                block(mut v, 67.0, 11.0, 62.0, 10.0, rgb(TROUGH))
+                block(mut v, 67.0, 11.0, std.f64.round(62.0 * std.f64.min(1.0, now / CUT_RANGE)), 10.0, rgb(ON))
+                if most > 0.05 { block(mut v, 67.0 + std.f64.round(60.0 * std.f64.min(1.0, most / CUT_RANGE)), 8.0, 2.0, 16.0, rgb(TEXT)) }
             }
             if cuts {
                 write(mut v, "Turns down", 0.0, 9.0, 64.0, 14.0, TEXT, small)
-                write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 176.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
+                write(mut v, "${std.text.fmt_f64_fixed(now, 1)} dB, most ${std.text.fmt_f64_fixed(most, 1)}", if bar { 136.0 } else { 66.0 }, 9.0, 116.0, 14.0, TEXT, number)
             }
             if words == 0.0 { return }
             if levels {

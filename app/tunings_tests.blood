@@ -1,0 +1,60 @@
+/// Tests for choosing the tuning of the song.
+namespace app
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+
+test "a built-in tuning is chosen, moved to another note and taken off again" {
+    let m = Model.new(1440.0, 900.0)
+    on_tuning(mut m, .Open)
+    assert m.menu is .Tuning && m.tuning_index() == .Some(0)
+    for i in 1..TUNINGS.len() {
+        on_tuning(mut m, .Choose { index: i })
+        assert m.menu is .Tuning && m.tuning_index() == .Some(i)
+        assert m.song.project().tuning is .Some(t) && t.name == TUNINGS[i] && t.root == 0 && t.keys[69] == 69.0
+    }
+    // From D, a just A is a pure fifth above it. From C it is a sixth.
+    on_tuning(mut m, .Choose { index: 5 })
+    assert m.song.project().tuning is .Some(t) && (t.keys[60] - 69.0 + 12.0 * std.f64.log2(5.0 / 3.0)).abs() < 1.0e-9
+    on_tuning(mut m, .Root { root: 2 })
+    assert m.tuning_index() == .Some(5)
+    assert m.song.project().tuning is .Some(t) && t.root == 2 && (t.keys[62] - 69.0 + 12.0 * std.f64.log2(3.0 / 2.0)).abs() < 1.0e-9
+    on_tuning(mut m, .Choose { index: 0 })
+    assert m.song.project().tuning.is_none() && m.tuning_index() == .Some(0)
+}
+
+test "a Scala file tunes the song, and what cannot be read changes nothing" {
+    let m = Model.new(1440.0, 900.0)
+    let scale = bytes("! fifths.scl\nFifths\n2\n3/2\n2/1\n")
+    let map = bytes("3\n0\n127\n60\n60\n261.6255653\n2\n0\nx\n1\n")
+    assert m.read_tuning("Fifths", scale, map) && m.song.project().tuning is .Some(t) && t.name == "Fifths"
+    assert m.tuning_index().is_none() && m.notice == "The song is tuned to “Fifths”."
+    let p = m.song.project()
+    assert !p.key_is_silent(60) && p.key_is_silent(61) && !p.key_is_silent(62)
+    let saved = m.song.save()
+    for (scl, kbm, why) in [
+        (bytes("nothing"), bytes(""), "it is not a Scala scale"), (bytes(""), bytes(""), "it is not a Scala scale")
+        (scale.clone(), bytes("3\n0"), "its keyboard map is damaged"), (Vec.filled<u8>(1048577, 65), bytes(""), "it is too large")
+        (bytes("x\n1\n0.0\n"), bytes("1\n0\n127\n60\n60\n9000000.0\n1\n0"), "no key would sound")
+    ] {
+        assert !m.read_tuning("Bad", scl, kbm) && m.notice == "“Bad” was not read: $why." && m.song.save() == saved
+    }
+    // A name longer than a song may hold is cut between letters.
+    assert m.read_tuning("é".repeat(300), scale, []) && m.song.project().tuning is .Some(t) && t.name.len() == 200
+}
+
+test "the note editor shows the keys that the tuning leaves out, but not on drums" {
+    let m = Model.new(1440.0, 900.0)
+    let track = m.song.add_track("Keys") ?? 0
+    m.song.set_instrument(track, catalog.SYNTH)
+    let clip = m.song.add_note_clip(track, "Part", 0.0, 4.0, []) ?? 0
+    m.picked = [clip]
+    m.open_notes(clip)
+    m.sync_notes()
+    assert m.notes is .Some(n) && !n.roll.is_silent(61)
+    assert m.read_tuning("Fifths", bytes("Fifths\n2\n3/2\n2/1\n"), bytes("3\n0\n127\n60\n60\n261.6\n2\n0\nx\n1\n"))
+    m.sync_notes()
+    assert m.notes is .Some(n) && n.roll.is_silent(61) && !n.roll.is_silent(60)
+    m.song.set_instrument(track, catalog.DRUMS)
+    m.sync_notes()
+    assert m.notes is .Some(n) && !n.roll.is_silent(61)
+}
