@@ -113,7 +113,9 @@ priv fn reflections(index: u32, hz: f64, side: u64) -> Reflections {
         let step = std.f64.exp(-std.f64.ln(1000.0) / (hz * s.seconds[k]))
         let last = std.f64.exp(-std.f64.ln(1000.0) * (r.frames - r.start).to_f64() / (hz * s.seconds[k]))
         // The bandpass has energy b. White noise has variance 1/3.
-        let gain = std.f64.sqrt((0.64 - early) * weights[k] * 3.0 * (1.0 - step * step) / (b * (1.0 - last * last)))
+        // The short, narrow telephone response loses about 1.5 dB while the filter starts.
+        let target = if index == 21 { 0.90f64 } else { 0.64 }
+        let gain = std.f64.sqrt((target - early) * weights[k] * 3.0 * (1.0 - step * step) / (b * (1.0 - last * last)))
         let reverse = s.colour == .Reverse
         r.bands[k] = Ring {
             b, a: 2.0 * std.f64.cos(w) / (1.0 + alpha)

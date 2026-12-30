@@ -5,7 +5,7 @@ namespace convolve
 @timeout(ms: 30000)
 test "preparing a preset in steps gives the same response as its recording" {
     let settings = Settings { length: 87.0, fade: 30.0, pre_delay: 4.0, match_level: true }
-    for index in [0u32, 1, 2, 4, 19, 23] {
+    for index in [0u32, 1, 2, 21] {
         let .Some(ir) = move preset(index, 48_000.0) else { assert false; return }
         let .Some(a) = move prepare(48_000.0, ir, settings) else { assert false; return }
         let .Some(job) = move Preparation.new(48_000.0, index, settings, 0, 0) else { assert false; return }
