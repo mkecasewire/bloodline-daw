@@ -95,7 +95,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut }
+pub enum Menu { None, Project, Signature, Grid, Keys, RemoveUnused, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page } }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField } }
@@ -169,6 +169,12 @@ pub enum Msg {
     OpenLiveSet
     FindAudio
     BuildLiveSet
+    /// Opens the preferences at a page.
+    Preferences { page: Page }
+    /// Sends the sound to a device of the list, counted from 1; 0 is the computer's own choice.
+    UseOutput { place: u32 }
+    AllowOutputs
+    KeepStorage
     /// Replaces the project without asking.
     ReplaceNow { demo: bool }
     /// For the note editor; see `on_roll`.
@@ -233,6 +239,7 @@ pub struct Model {
     pub menu: Menu
     pub edit: Option<Edit>
     pub host: Host
+    pub prefs: Prefs
     pub notice: str
     /// The Live set being imported, or imported last.
     pub live: Option<LiveImport>
@@ -249,7 +256,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], drag: .None, hover: .None
-        menu: .None, edit: .None, host: Host {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
+        menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, dropped: .None, stale: true, effects: []
     }
 }
 
