@@ -1,4 +1,5 @@
 // The page's side of the companion app that runs VST3 plugins. The protocol is in docs/design/companion.md.
+import { CompanionSocket } from './companion-socket.js'
 
 export const COMPANION_URL = 'ws://127.0.0.1:47813/'
 
@@ -11,7 +12,7 @@ const GONE = 'The companion app has stopped.'
  * Connects to the companion. Resolves to null if it is not running, or if the browser blocks it: the two look the same.
  * `key` is what an earlier `enterCode` returned. `onEvent` gets the events of the protocol, `onClose` is called once at the end.
  */
-export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, Socket = WebSocket } = {}) {
+export async function connectCompanion({ key, onEvent = () => {}, onClose = () => {}, Socket = CompanionSocket } = {}) {
   let socket
   try {
     socket = new Socket(COMPANION_URL)
@@ -154,6 +155,8 @@ export async function connectCompanion({ key, onEvent = () => {}, onClose = () =
         count: new DataView(data).getUint32(40, true),
       }
     },
+    /** A port for the sound of an instrument that is played by hand, through the plugins with these numbers. */
+    stream: (chain) => socket.stream(chain),
     end: () => socket.close(),
   }
 }

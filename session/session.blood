@@ -345,6 +345,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     let locked = !keeps_frozen(s.p, before)
     if locked { s.refused = true }
     prune_keys(mut s.p)
+    check_keys(mut s.p)
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
@@ -546,11 +547,23 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     let placed: u64 = 0
     for r in rows { placed += r.len() }
     let grid = if whole { cell_rows(lists, p, take) } else { [] }
+    // Cells whose sound has gone through the plugins of their track. What comes before those is in it already.
+    let heard_cells: Vec<Option<Render>> = []
+    let trims = renders.clone()
+    for c in p.cells {
+        if take.covers(c.track) { continue }
+        let r = if ready.is_empty() { Option<Render>.None } else { cell_render(p, ready, c) }
+        if r is .Some(x) && track_index(p, c.track) is .Some(i) {
+            trims[i] = render_of(track_devices(p.tracks[i]), [Render { cell: 0, ..x }])
+            if whole { grid[heard_cells.len()].clear() }
+        }
+        heard_cells.push(r)
+    }
     let cells = grid.len()
     let looped: u64 = 0
     for r in grid { looped += r.len() }
     let sends = send_count(p)
-    let chains = [live_devices(track_devices(p.tracks[i]), renders[i]) for i in 0..tracks]
+    let chains = [live_devices(track_devices(p.tracks[i]), trims[i]) for i in 0..tracks]
     chains.push(live_devices(p.main_effects, main))
     let devices: Vec<Device> = []
     for chain in chains { for d in chain { devices.push(d.clone()) } }
@@ -623,9 +636,12 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for c in p.cells {
         if take.covers(c.track) { continue }
         let count = grid[place].len().to_f64()
+        let made = heard_cells[place]
         place += 1
         let track = (track_index(p, c.track) ?? 0).to_f64()
-        if c.clip is .Some(x) && x.is_notes() {
+        if c.clip is .Some(x) && made is .Some(r) {
+            put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), r.sample.to_f64(), 0.0, x.seconds(p.bpm), 1.0, 0.0, 0.0, flag(x.once)])
+        } else if c.clip is .Some(x) && x.is_notes() {
             put(mut out, mut at, [track, c.row.to_f64(), x.id.to_f64(), 0.0, count, x.dur, 1.0, 0.0, 0.0, flag(x.once)])
         } else if c.clip is .Some(x) {
             put(mut out, mut at, [

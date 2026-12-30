@@ -223,6 +223,10 @@ pub struct Engine {
     /// One while the loudness panel is open, otherwise none.
     priv measured: Vec<meter.Meter> = []
     priv input: Input
+    /// The sound of an instrument outside the engine that is played by hand.
+    priv played: Input
+    /// Something played by hand or an input would be lost in a stand-in, so everything is mixed live until playback starts again.
+    priv by_hand: bool = false
     /// Plans leave out effects that look ahead.
     priv skips_late: bool = false
 }
@@ -243,6 +247,7 @@ pub fn Engine.new(rate: f32) -> Option<Engine> {
         mix_l: Vec.filled(STEP, 0.0)
         mix_r: Vec.filled(STEP, 0.0)
         input: new_input()
+        played: new_input()
     })
 }
 
@@ -559,6 +564,7 @@ fn Engine.swap_frames(e: Engine) -> u64 { to_frame(SWAP_S, e.rate) }
 /// Plays from `at` seconds. False if `at` is not a time the engine accepts.
 pub fn Engine.play(mut e: Engine, at: f64) -> bool {
     if !in_range(at, 0.0, MAX_SECONDS) { return false }
+    e.by_hand = false
     e.go(to_frame(at, e.rate), true)
     true
 }
@@ -671,7 +677,7 @@ priv fn Engine.restart_measuring(mut e: Engine) {
 
 /// Whether any effect or released note still sounds.
 priv fn Engine.sounds(e: Engine) -> bool {
-    if e.input.frames > 0 || chain_sounds(e.current.main) || e.lines_sound() { return true }
+    if e.given() || chain_sounds(e.current.main) || e.lines_sound() { return true }
     for i in 0..e.current.strips.len() {
         let s = e.current.strips[i]
         if !s.off && (chain_sounds(s.chain) || e.instrument_sounds(i)) { return true }
@@ -687,7 +693,7 @@ pub fn Engine.is_ringing(e: Engine) -> bool {
 /// Counts the tail and ends it: when every chain rests, after a second stop, or when it is too long.
 priv fn Engine.count_tail(mut e: Engine, frames: u64) {
     e.tail += frames
-    if e.live_held() || e.input.frames > 0 { e.tail_from = e.tail }
+    if e.live_held() || e.given() { e.tail_from = e.tail }
     if e.tail == e.tail_fade_at() && e.fade.target != 0.0 {
         ramp_to(mut e.fade, 0.0, to_frame(TAIL_FADE_S, e.rate).to_u32())
     }
@@ -773,6 +779,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         take = std.num.min(take, n - done)
         if e.live() {
             e.input.at = done
+            e.played.at = done
             e.render_run(mut left[done..done + take], mut right[done..done + take])
             // Before the metronome, which is not part of the song.
             if !e.measured.is_empty() { let _ = e.measured[0].feed(left[done..done + take], right[done..done + take]) }
@@ -823,6 +830,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         }
     }
     e.input.frames = 0
+    e.played.frames = 0
     n
 }
 
@@ -1019,9 +1027,10 @@ priv fn mix_strip(m: Mix, index: u64, samples: [Sample], edge: Edge, mut left: [
     mix_voices(m.voices[m.strips[index].first..m.strips[index].limit], samples, edge, mut left, mut right)
 }
 
-/// A cell is not in the sounds made ahead of playback, so while one plays, everything is mixed live.
+/// Neither a cell nor a key played by hand is in the sounds made ahead of playback, so with one, everything is mixed live.
 priv fn Engine.turn_stand_ins(mut e: Engine) {
-    let live = e.grid.decks.view_of().any({ d => !(d.now is .Song) })
+    if !e.by_hand && e.lost_by_hand() { e.by_hand = true }
+    let live = e.by_hand || e.grid.decks.view_of().any({ d => !(d.now is .Song) })
     let target: f32 = if live { 0.0 } else { 1.0 }
     if e.stand.target != target { ramp_to(mut e.stand, target, e.swap_frames().to_u32()) }
 }

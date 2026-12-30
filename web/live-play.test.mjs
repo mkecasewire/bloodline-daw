@@ -137,3 +137,21 @@ test('unplugging a keyboard releases its keys and only the wheels it still contr
   access.onstatechange()
   assert.deepEqual(seen.wheels.at(-1), [8, 0, 0])
 })
+
+test('a note written in the editor sounds for a moment, is not recorded, and gives way to the next', async (t) => {
+  const { live, take, notes } = rig(t)
+  live.sound(60, 0.5)
+  assert.deepEqual(take(), [], 'no track')
+  live.setTrack(3)
+  live.sound(60, 0.5)
+  live.sound(62, 0.5)
+  live.sound(null)
+  assert.deepEqual(take(), ['3 60 0.5 true', '3 60 0 false', '3 62 0.5 true'])
+  await new Promise((done) => setTimeout(done, 200))
+  assert.deepEqual(take(), ['3 62 0 false'])
+  // It ends with its track.
+  live.sound(64, 1)
+  live.setTrack(4)
+  assert.deepEqual(take(), ['3 64 1 true', '3 64 0 false'])
+  assert.deepEqual(notes, [])
+})

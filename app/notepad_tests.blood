@@ -71,7 +71,7 @@ test "notes text survives save and load and older version 15 loads empty" {
 
     // Version 15 JSON without "notepad" opens cleanly with empty notepad.
     let empty_r = Rig.new()
-    let old = empty_r.m.song.save().replace("\"version\":16", "\"version\":15")
+    let old = empty_r.m.song.save().replace("\"version\":18", "\"version\":17")
     let r3 = Rig.new()
     r3.m.song.load(old)?
     reset_notepad(mut r3.m)

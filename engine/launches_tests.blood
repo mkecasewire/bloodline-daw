@@ -496,3 +496,23 @@ test "bad notes in cells are refused, the most are accepted, and they switch wit
     }
     assert std.perf.heap_allocs() == before && held(e).len() == 1
 }
+
+test "the sound of plugins takes over from a recording without starting the cell again" {
+    let e = stage_engine(stage())
+    add_constant(mut e, FIRST_RENDER + 7, 6000, -0.75)
+    assert e.play(0.0)
+    let _ = send(mut e, 1, ROW, 10, 0)
+    let _ = render(mut e, 1000, 128)
+    let words = stage()
+    words[13] = 2.0
+    words[words.len() - 27] = FIRST_RENDER.to_f64() + 7.0
+    assert e.set_plan(words) == PLAN_OK
+    let (l, _) = render(mut e, 500, 128)
+    assert largest_step(l) < 0.02 && all_near(l[24..], -1.0) && state(e, 0)[1] == 0.25
+    // And back.
+    let dry = stage()
+    dry[13] = 3.0
+    assert e.set_plan(dry) == PLAN_OK
+    let (l, _) = render(mut e, 1500, 128)
+    assert all_near(l[24..], -0.75) && state(e, 0)[1] == 0.5
+}
