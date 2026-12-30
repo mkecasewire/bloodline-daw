@@ -226,3 +226,104 @@ pub fn bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64 {
     // To the two decimals the app shows. A loop is cut to whole frames, which moves its tempo by a hair: 112.0001.
     if t.confidence < SURE { 0.0 } else { std.f64.round(t.bpm * 100.0) / 100.0 }
 }
+
+// Bounds buffered FLAC bytes and samples per call so undrained streams cannot exhaust memory.
+priv const MAX_FLAC_BUF: u64 = 64 * 1024 * 1024
+priv const MAX_FLAC_SAMPLES: u64 = 1_048_576
+
+priv struct FlacState {
+    enc: Option<flac_stream.Encoder>
+    buf: Vec<u8>
+    header: [u8; 42]
+    done: bool = false
+}
+
+/// Opens a streaming FLAC encoder for 8000..=192000 Hz, 1..=8 channels and 16 or 24 bits; 0 on failure.
+@export("bl_flac_open")
+pub fn bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64 {
+    let .Some(enc) = flac_stream.Encoder.new(rate, channels, bits) else { return 0 }
+    std.hot.box_new<FlacState>(FlacState { enc: .Some(move enc), buf: [], header: [0u8; 42], done: false })
+}
+
+/// Encodes interleaved signed integer samples into the encoder's buffer; false on bad handle or input.
+@export("bl_flac_write")
+pub fn bl_flac_write(handle: u64, samples: [i32]) -> bool {
+    let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return false }
+    defer { std.hot.box_put<FlacState>(handle, move f) }
+    if f.done || f.buf.len() >= MAX_FLAC_BUF || samples.len() > MAX_FLAC_SAMPLES { return false }
+    let held = std.mem.replace(mut f.enc, .None)
+    let .Some(enc) = move held else { return false }
+    let ok = enc.write(samples, mut f.buf)
+    f.enc = .Some(move enc)
+    ok
+}
+
+/// Finishes a FLAC stream, flushing its final block and saving its 42-byte header.
+@export("bl_flac_finish")
+pub fn bl_flac_finish(handle: u64) -> bool {
+    let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return false }
+    defer { std.hot.box_put<FlacState>(handle, move f) }
+    if f.done || f.buf.len() >= MAX_FLAC_BUF { return false }
+    let held = std.mem.replace(mut f.enc, .None)
+    let .Some(enc) = move held else { return false }
+    let end = (move enc).finish(mut f.buf)
+    f.header = end.header
+    f.done = true
+    true
+}
+
+/// Takes buffered FLAC frame bytes; returns bytes waiting, copying and clearing them only if `out` holds them.
+@export("bl_flac_take")
+pub fn bl_flac_take(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return 0 }
+    defer { std.hot.box_put<FlacState>(handle, move f) }
+    let need = f.buf.len()
+    if need > 0 && out.len() >= need {
+        for i in 0..need { out[i] = f.buf[i] }
+        f.buf.clear()
+    }
+    need.to_u32()
+}
+
+/// Reads the 42-byte FLAC header once finished; returns 42 (0 before finish), writing only if `out` holds it.
+@export("bl_flac_header")
+pub fn bl_flac_header(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(f) = std.hot.try_box_take<FlacState>(handle) else { return 0 }
+    defer { std.hot.box_put<FlacState>(handle, move f) }
+    if !f.done { return 0 }
+    if out.len() >= 42 {
+        for i in 0..42u64 { out[i] = f.header[i] }
+    }
+    42
+}
+
+/// Frees a FLAC encoder and its buffer.
+@export("bl_flac_close")
+pub fn bl_flac_close(handle: u64) -> bool { std.hot.try_box_drop<FlacState>(handle) }
+
+/// Opens a streaming `convert.Dither` for 16 or 24 bits (mode 0 round, 1 triangular, 2 shaped); 0 on failure.
+@export("bl_dither_open")
+pub fn bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64 {
+    let m: convert.DitherMode = match mode {
+        0 => .Round
+        1 => .Triangular
+        2 => .Shaped
+        _ => return 0
+    }
+    let .Some(d) = convert.Dither.new(rate, bits, m, seed) else { return 0 }
+    std.hot.box_new<convert.Dither>(move d)
+}
+
+/// Quantises float blocks into signed integers; returns -1 on bad handle or lengths, else frames beyond ±1.0.
+@export("bl_dither_process")
+pub fn bl_dither_process(handle: u64, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<convert.Dither>(handle) else { return -1 }
+    defer { std.hot.box_put<convert.Dither>(handle, move d) }
+    let .Some(clipped) = d.process(left, right, mut out_l, mut out_r) else { return -1 }
+    std.num.min(clipped, std.i32.MAX.to_u64()).to_i32()
+}
+
+/// Frees a ditherer.
+@export("bl_dither_close")
+pub fn bl_dither_close(handle: u64) -> bool { std.hot.try_box_drop<convert.Dither>(handle) }
+

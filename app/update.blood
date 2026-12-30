@@ -28,6 +28,7 @@ priv const SHOW_CODE: u32 = 45
 priv const ENTER_CODE: u32 = 46
 priv const SCAN_PLUGINS: u32 = 47
 priv const PLUGIN_WINDOW: u32 = 48
+priv const CANCEL_EXPORT: u32 = 16
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -67,6 +68,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.launch.focus = m.launch.open && m.drag.is_none()
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
+            else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
             else if m.live_play.on { m.use_keys(false) }
@@ -265,7 +267,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Nudge { knob, up } => m.nudge(knob, up)
         .ResetKnob { knob } => m.set_knob(knob, if knob is .Pan { .. } { 0.0 } else { 1.0 })
         .Import => m.ask(CHOOSE_FILES, 0.0)
-        .Export => if m.song.project().clips.is_empty() { m.notice = "There is nothing to export yet." } else { m.ask(EXPORT_WAV, 0.0) }
+        .Export => m.open_export()
+        .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()

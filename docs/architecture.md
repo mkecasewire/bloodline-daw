@@ -23,10 +23,12 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
-| `flac/`, `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, clean-up, built-in sounds |
+| `flac/` | pure Blood package (`flac_stream`) | streaming FLAC encoding (used by `engine` for export) and decoding |
+| `convert/` | pure Blood package | sample rate conversion and dither (used by `engine` for 16-bit export dither) |
+| `notes/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | note editing, clean-up, built-in sounds |
 | `wave/`, `harmony/`, `transcribe/`, `separate/`, `patterns/`, `convolve/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, pattern ideas, impulse responses |
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
-| `convert/`, `multisample/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, sheet music |
+| `multisample/`, `score/` | pure Blood packages, not connected yet | sampled instruments, sheet music |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
 | `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
 | `lab/`, `listen/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, two more sound makers |
@@ -265,6 +267,15 @@ bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut righ
 bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_stretch(sample_rate: f32, speed: f64, semitones: f64, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
 bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
+bl_flac_open(rate: u32, channels: u32, bits: u32) -> u64           streaming FLAC encoder (16 or 24 bits), 0 on failure
+bl_flac_write(h, samples: [i32]) -> bool                           interleaved signed samples; appends finished blocks
+bl_flac_finish(h) -> bool                                          flushes final block and prepares the 42-byte header
+bl_flac_take(h, mut out: [u8]) -> u32                              bytes waiting; copies and clears only if `out` holds them
+bl_flac_header(h, mut out: [u8]) -> u32                            42 once finished (0 before); writes only if `out` holds it
+bl_flac_close(h) -> bool
+bl_dither_open(rate: u32, bits: u32, mode: u32, seed: u64) -> u64  streaming `convert.Dither` (0 round, 1 triangular, 2 shaped)
+bl_dither_process(h, left: [f32], right: [f32], mut out_l: [i32], mut out_r: [i32]) -> i32   clipped frames, -1 on failure
+bl_dither_close(h) -> bool
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
@@ -360,7 +371,17 @@ Samples are already at the engine's rate; the browser resamples when it decodes.
 Gain, pan, mute and seeks are smoothed so they do not click. A loop wraps sample-accurately inside a block;
 a clip that crosses a loop edge gets a 1 ms fade there. A plan sent during the 3 ms crossfade of the one before it waits for
 that to end, and only the newest waits.
-Exporting a mix uses a second engine instance on the main thread and the same exports, so a bounce matches playback.
+Exporting a mix runs a second engine instance in `web/export-worker.js` using the same render exports and `bl_flac_*`
+(or `web/encode.js` for Opus and AAC), so a bounce matches playback without blocking the page and can be stopped mid-run.
+
+With `stems` in its settings, the worker exports every track on its own (`web/stems.js`). It asks the page for one recording at a
+time (`need`, answered with `sample`) and writes WAV files of equal length straight into a ZIP. For each file it takes the plan
+apart and writes one in which only that track has clips and notes. Everything else stays in it without a sound, so that delays
+and automation are the same in every file. A track is heard through its groups while all returns are silent. For a return, the
+tracks that reach it play into a silent group and only their sends are heard. The volume, automation and effects of the main
+track are left out. Tracks and returns then add up to the mix, unless a group with several tracks has an effect that treats a sum
+differently from its parts. `ADDITIVE` lists the effects that do not; a new effect belongs in it only if that was measured.
+An input that lets one track steer another, such as a sidechain, must also be added to `readSong` and `listStems`.
 
 ## `app.wasm`
 
@@ -446,15 +467,20 @@ app_tracks_audio(h, mut out: [u32]) -> u32       pairs of a sample id in the pla
 app_tracks_add(h, json: [u8], pairs: [u32]) -> bool    adds tracks; pairs of a recording's id in `json` and a complete sample's
 app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
 app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
+app_export_formats(h, mask: u32)                 compressed formats the browser can write: bit 0 Opus, bit 1 AAC
+app_export_load(h, json: [u8]) -> bool           restores remembered export dialog choices; false leaves them untouched
+app_export_settings(h, mut out: [u8]) -> u32     JSON of current export choices and resolved range; writes only if `out` holds it
+app_export_state(h, state: u32, progress: f32, peak_db: f32, lufs: f32, bytes: u32, note: [u8])
+                                                 state 0 idle/stopped, 1 running, 2 finished, 3 failed
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
 of a project that still has the default tempo sets the tempo, if one was recognised.
 
-Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
+Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` start export with `app_export_settings`,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
 choose the folder with its audio, `13` convert that audio and build the project,
-`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
+`14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
