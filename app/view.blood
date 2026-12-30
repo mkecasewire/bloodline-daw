@@ -133,6 +133,7 @@ priv fn draw_lines(mut v: ui.View<Msg>, m: Model) {
             return
         }
         block(mut v, FILES_W - 1.0, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
+        draw_builtin_drop(mut v, m)
         block(mut v, m.w - HEADS_W, RULER_Y, 1.0, end - RULER_Y, rgb(RULE))
         if !m.song.project().clips.is_empty() {
             block(mut v, std.f64.floor(m.playhead() * m.map_zoom()), BAR_H, 2.0, MAP_H - 1.0, rgb(RED))
@@ -204,8 +205,8 @@ pub fn status_text(m: Model) -> str {
         .Ruler => "Click to set the start marker. Drag sideways to scroll, up or down to zoom."
         .LoopBar => "Drag to move the loop."
         .LoopEnd { .. } => "Drag to change the length of the loop."
-        .File { .. } if m.launch.open => "Drag it to a cell. Double-click to put it into the selected cell."
-        .File { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
+        .File { .. } | .Builtin { .. } if m.launch.open => "Drag it to a cell. Double-click to put it into the selected cell."
+        .File { .. } | .Builtin { .. } => "Drag it to a track or below the tracks. Double-click to add it at the start marker."
         .Head { .. } => "Drag to reorder tracks. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
@@ -226,7 +227,7 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
-        .Header { .. } | .LoopBar | .File { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
+        .Header { .. } | .LoopBar | .File { .. } | .Builtin { .. } | .Head { .. } | .Device { .. } | .Band { .. } => 1
         .Edge { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
         .HeadEdge { .. } => 4

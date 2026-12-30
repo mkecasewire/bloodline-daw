@@ -55,7 +55,7 @@ Right-click a volume, a pan, a send or the volume of **Main** and choose **Move 
 with **Sine** drifts from side to side. A volume with **Steps** and a length of 1 bar becomes a
 rhythm. The blue band shows how far it goes and the red mark where it is now. You can still drag
 the control to move the middle, and **M** and **S** work as before. A volume also swings upwards,
-so check the main meter. [More about movement](automation.md#make-a-setting-move-by-itself)
+so check the main meter. [More about movement](automation.md)
 
 ## Freeze a track
 

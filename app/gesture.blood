@@ -123,7 +123,7 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
     match t.phase {
         .Down => press(mut m, area, t)
         .Move => drag_to(mut m, t)
-        .Up => release(mut m, t)
+        .Up => { release(mut m, t); m.let_go() }
         .Cancel => m.cancel_drag()
     }
 }
@@ -136,6 +136,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Ruler => m.grab_ruler(t.x, t.y)
         .Detail => m.grab_detail(t.x, t.y)
         .File { sample } => .File { sample }
+        .Builtin { index } => .Builtin { index }
         .Head { id } => m.grab_head(id, t.y)
         .Fold { id } => .Fold { id }
         .Knob { knob } => .Knob { knob }
@@ -161,6 +162,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if area is .Lanes | .Detail && m.clip_under(grab) is .Some(id) { m.open_notes(id); return }
         if area is .Lanes && grab is .Lane && m.notes_at(t.x, t.y) { return }
         if grab is .File { sample } { m.add_file(sample); return }
+        if grab is .Builtin { index } { m.add_builtin(index); return }
         if grab is .Knob { knob } | .Fader { knob } { m.set_knob(knob, reset_value(knob)); return }
     }
     if m.taking() && grab is .Tempo | .LoopBar | .LoopEnd { .. } {
@@ -174,11 +176,12 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm()
         copy: t.cmd && grab is .Header { .. }, shift: t.shift, was_picked
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
-        at: t, entered: !(grab is .File { .. })
+        at: t, entered: !(grab is .File { .. } | .Builtin { .. })
         clips: m.song.project().clips.clone(), picked: m.picked.clone(), heights: m.heights.clone(), end: m.end()
         steps: if grab is .Steps { m.open_steps() } else { [] }
     })
     m.song.begin()
+    m.grasp(grab)
     match grab {
         .Header { clip } => pick_clip(mut m, clip, t.shift || t.cmd, was_picked)
         .Edge { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
@@ -219,7 +222,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     d.moved = true
     // Something else ended the gesture, so there is nothing left to drag.
     if !m.song.restart() { return }
-    m.follow_paused = true
+    if !m.is_writing() { m.follow_paused = true }
     apply(mut m, d, t)
     m.drag = .Some(move d)
 }
@@ -304,7 +307,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         }
         .Fader { knob } => {
             let long = std.f64.max(1.0, t.height - 2.0 * FADER_PAD)
-            let y = t.top + FADER_PAD + long * (1.0 - fader_at(m.knob(knob)))
+            let old = if m.control_of(knob) is .Some(of) { m.held_from(of) } else { Option<f64>.None }
+            let y = t.top + FADER_PAD + long * (1.0 - fader_at(old ?? m.knob(knob)))
             // The handle keeps its place under the pointer; a press on the rail brings it there.
             let held = std.f64.abs(d.y - y) <= HANDLE_H / 2.0
             if held && t.y == d.y { return }
@@ -355,7 +359,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     let .Some(d) = m.drag else { return (m.left, m.top) }
     if !d.moved || !d.entered { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
-        .Header { .. } | .Body { .. } | .Lane | .File { .. } => (true, true)
+        .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } => (true, true)
         .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
@@ -472,6 +476,7 @@ priv fn release(mut m: Model, t: Touch) {
         m.prune()
         m.clamp_view()
         if d.grab is .File { sample } { if m.launch.open { m.drop_in_grid(sample, t.x, t.y) } else { m.reveal_picked() } }
+        if d.grab is .Builtin { index } { m.drop_builtin(d, index) }
         return
     }
     m.song.cancel()
@@ -481,6 +486,7 @@ priv fn release(mut m: Model, t: Touch) {
 priv fn click(mut m: Model, d: Drag, t: Touch) {
     match d.grab {
         .File { sample } => m.select_file(sample, true)
+        .Builtin { index } => m.select_builtin(index)
         .Header { clip } => {
             if d.was_picked && (d.shift || d.copy) {
                 m.picked.retain { x => x != clip }
@@ -529,6 +535,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
     m.song.cancel()
+    m.drop_moves()
     m.picked = d.picked
     m.heights = d.heights
     if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
@@ -539,7 +546,7 @@ pub fn Model.cancel_drag(mut m: Model) {
 
 /// Sets a slider's value: a gain, or a pan from -1 to 1.
 pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
-    if m.control_of(knob) is .Some(of) && m.refuse_led(of) { return }
+    if m.control_of(knob) is .Some(of) && (m.write_value(of, value) || m.refuse_led(of)) { return }
     let _ = match knob {
         .Preview => {
             m.preview.gain = value

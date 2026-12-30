@@ -27,6 +27,26 @@ evenly from point to point.
 
 Each drag, drawing or typed value is one step for **Undo**.
 
+## Record your moves
+
+Move a control while you listen, and Bloodline writes the lane for you.
+
+1. Click **Write** beside **Automation**, or at the top of the mixer. It turns red.
+2. Play the song.
+3. Drag a volume, a pan, a send or a setting of an effect or instrument. You hear it at once,
+   and the control is red while you hold it.
+4. Let go. The control returns to what its lane had, within a fifth of a second. A control that had no lane
+   stays where you left it.
+
+Only the stretch in which you hold the control is written, even if you hold it still. An arrow key holds it for
+half a second. Press **Escape** before you let go to forget a move.
+
+Everything from play to stop is one step for **Undo**, unless you change something else in between.
+
+- **In a loop** you can hold on past the end. The next round writes over the one before.
+- **If you jump** to another place while holding, writing goes on there. Nothing is written in between.
+- **While you record** sound or notes, moves are not written.
+
 ## Choose what to change
 
 Click the name beside the lane, such as **Track / Volume**, to choose another control of the track:
@@ -40,10 +60,19 @@ for its effects. To open the lanes of another track, right-click its name and ch
 **Hide** closes a lane, and its automation still plays. **Delete** beside a lane removes its automation.
 The **Automation** button hides all lanes and shows them again.
 
+## Move clips with their automation
+
+What the lanes of a track do below a clip goes along when you move, copy, paste, repeat or delete the clip.
+The rest of the lane stays as it was. To leave automation in place, click the button with a clip and a
+curve, beside **Automation**, so that it is no longer blue. This browser remembers your choice.
+
+On another track, volume, pan and sends go along. So do the settings of an effect or instrument if that track has one
+of the same kind. What finds no match stays behind, and the status bar says so.
+
 ## Why won't this slider move?
 
 A blue control follows its lane. Change the lane, or right-click the control and choose
-**Delete automation** to set it by hand again.
+**Delete automation** to set it by hand again. To change it by ear, use **Write**.
 
 ## Make a setting move by itself
 
@@ -64,7 +93,6 @@ and choose **Stop moving** to end it.
 
 ## Good to know
 
-- Moving a clip does not move the automation below it.
 - Deleting an effect removes its lanes too. **Undo** brings both back.
 - Plugins on your computer have no lanes yet.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.
