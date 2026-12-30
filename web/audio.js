@@ -123,11 +123,14 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let changed = false
   let seq = 0
   let position = 0
+  let made = 0
   let playing = false
   // When the engine last said so.
   let heardAt = 0
   // Sample id to a token for that upload; a dropped or replaced upload loses its token and stops.
   const sent = new Map()
+  // The samples of the newest whole plan.
+  let used = new Set()
   let uploads = Promise.resolve()
   const waiting = []
   // Count-ins that wait for an answer, by their transport number.
@@ -207,6 +210,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       report(`The audio engine refused the arrangement (code ${message.code}). You are hearing an older version.`)
     } else if (message.seq === seq) {
       position = message.position
+      made = message.made
       playing = message.playing
       heardAt = performance.now()
       onState(message)
@@ -239,7 +243,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function command(type, at) {
     const mine = ++seq
-    if (at !== undefined) position = at
+    if (at !== undefined) position = made = at
     open()
       .then(() => {
         resume()
@@ -262,7 +266,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   function sendPlan(plan, serial) {
     port.postMessage({ type: 'plan', words: plan, serial })
     if (!wholePlan(plan)) return
-    for (const id of planSamples(plan)) {
+    used = new Set(planSamples(plan))
+    for (const id of used) {
       if (sent.has(id)) continue
       const token = {}
       sent.set(id, token)
@@ -278,7 +283,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (!current()) return
     if (!sample) throw Error('it is missing from storage, so its clips are silent')
     const { channels } = sample
-    const { ok } = await request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    const begin = () => request({ type: 'begin', id, channels: channels.length, frames: channels[0].length })
+    let { ok } = await begin()
+    if (!ok && current()) {
+      // Room for it may come from samples that nothing plays. They are sent again when a plan needs them.
+      for (const other of [...sent.keys()]) if (other !== id && !used.has(other)) drop(other)
+      ok = (await begin()).ok
+    }
     if (!ok && current()) throw Error('the project holds too much audio')
     const flying = []
     for (const { at, parts } of chunks(channels)) {
@@ -287,6 +298,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       flying.push(request({ type: 'write', id, at, parts: copies }, copies.map((data) => data.buffer)))
       if (flying.length >= CHUNKS_IN_FLIGHT) await flying.shift()
     }
+  }
+
+  function drop(id) {
+    if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
   }
 
   async function load(id, rate) {
@@ -327,7 +342,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async count(at, beats) {
       preview.stop()
       const mine = ++seq
-      position = at
+      position = made = at
       await open()
       resume()
       if (failed) return { frame: -1, latency: 0 }
@@ -382,8 +397,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       if (port) sender.update()
     },
 
-    /** Where the song is now, in seconds. */
-    playhead: () => ({ position: position + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
+    /** Where the engine is in the song now, in seconds. What is heard may be a little behind. */
+    playhead: () => ({ position: made + (playing ? (performance.now() - heardAt) / 1000 : 0), playing }),
 
     /** Sends a sample to the engine before a plan needs it. While the sound is off, nothing waits for that. */
     async provide(id) {
@@ -410,9 +425,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     load: (id) => load(id, ensureContext().sampleRate),
 
     /** Release any copy already sent to the engine and cancel an upload still in progress. */
-    dropSample(id) {
-      if (sent.delete(id) && port && !failed) port.postMessage({ type: 'drop', id })
-    },
+    dropSample: drop,
 
     /** Forgets every sample, for a new project. */
     dropSamples() {

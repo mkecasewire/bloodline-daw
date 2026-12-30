@@ -261,7 +261,7 @@ test "the result does not depend on the block size" {
 
 /// Traps if anything in it allocates.
 @budget(max_heap_allocs: 0)
-priv fn work_without_heap(mut a: Amp, list: [Param], mut left: [f32], mut right: [f32]) {
+priv fn work_without_heap(mut a: Amp, list: [catalog.Param], mut left: [f32], mut right: [f32]) {
     for round in 0..3u64 {
         for i in 0..list.len() {
             let p = list[i]

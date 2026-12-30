@@ -123,7 +123,7 @@ test "devices survive saving, and damaged ones are refused" {
     let copy = Session.new()
     copy.load(std.bytes.of_str(good))?
     assert copy.save() == good && copy.project() == s.project()
-    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null}"
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false}"
     let many = limiter.clone()
     for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
     let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
@@ -151,4 +151,25 @@ test "devices survive saving, and damaged ones are refused" {
     // Ids of devices count when a very high `next_id` is brought down.
     copy.load(std.bytes.of_str(good.replace("\"next_id\":10", "\"next_id\":2147483647")))?
     assert copy.project().next_id == 10
+}
+
+test "amp and multiband settings round trip alongside older devices" {
+    let old = rack()
+    let s = Session.new()
+    let v6 = old.save().replace("\"version\":10", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
+    assert v6.contains("\"version\":6") && !v6.contains("lanes")
+    assert v5.contains("\"version\":5") && !v5.contains("plugin")
+    for file in [v5, v6] {
+        s.load(std.bytes.of_str(file))?
+        assert s.project() == old.project()
+    }
+    // Bass amp on the track and a 3.5:1 ratio in the third band on the main output.
+    assert s.add_effect(1, catalog.AMP, 0) == .Some(9) && s.set_device_param(9, 0, 4.0)
+    assert s.add_effect(0, catalog.MULTIBAND, 0) == .Some(10) && s.set_device_param(10, 26, 3.5)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(9) is .Some(a) && a.kind == 17 && a.params.len() == 12 && a.params[0] == 4.0
+    assert copy.device(10) is .Some(b) && b.kind == 18 && b.params.len() == 45 && b.params[26] == 3.5
 }
