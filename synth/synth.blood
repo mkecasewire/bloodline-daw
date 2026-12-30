@@ -163,7 +163,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
     if i.kind == DRUMS && (pitch < DRUM_FIRST || pitch >= DRUM_FIRST + catalog.DRUM_PADS) { return true }
     if !i.active() { i.settle() }
     for s in mut i.sampled {
-        s.press(pitch, velocity, i.values)
+        s.press(pitch, velocity, live, i.values)
         return true
     }
     for d in i.drums { drum_choke(d, mut i.notes, pitch, i.values) }
@@ -184,6 +184,7 @@ priv fn Instrument.start_note(mut i: Instrument, pitch: u32, velocity: f64, live
 /// When one holder lets go, the remaining holder determines whether the key follows the wheels.
 pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
     for k in mut i.keys { k.hold_as(pitch, live) }
+    for s in mut i.sampled { s.hold_as(pitch, live) }
     for n in mut i.notes.slots { if n.held && n.pitch == pitch { n.live = live } }
 }
 
