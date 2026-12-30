@@ -47,11 +47,8 @@ function recordings(next) {
 async function template(wasm) {
   const ui = await openWindow(wasm, 1440, 900, false)
   const { exports: x, handle } = ui
-  let now = 0
-  const step = (...input) => ui.step(now += 20, ...input)
-  step()
-  const { rect: [left, top, w, h] } = step().controls.find((c) => c.name === 'Song')
-  for (const kind of [3, 4, 5]) step(kind, 0, Math.round((left + w / 2) * 16), Math.round((top + h / 2) * 16))
+  ui.step(20)
+  assert(x.app_template(handle, 2))
   const save = () => decode(pull(x, Uint8Array, (p, n) => x.app_save(handle, p, n)))
   return { x, handle, save, close: () => ui.close() }
 }
