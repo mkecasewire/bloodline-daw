@@ -1,0 +1,367 @@
+namespace fx
+
+/// Only the space, without what comes before or beside the tail.
+priv fn lone(rate: f64, settings: [(u64, f64)]) -> Device {
+    let d = device(SPACE, rate.to_f32(), [
+        (SPACE_MIX, 100.0), (SPACE_START, 0.0), (SPACE_EARLY, 0.0), (SPACE_HIGHS, 0.0), (SPACE_LOWS, 0.0), (SPACE_LOW_CUT, 20.0),
+    ])
+    for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    d
+}
+
+priv fn space_rms(xs: [f32]) -> f64 { std.f64.sqrt(power(xs) / xs.len().to_f64()) }
+
+test "the tail of a space takes the set time in each band" {
+    for c in [(44_100.0f64, 2.0f64, 100.0f64), (48_000.0, 0.5, 25.0), (48_000.0, 8.0, 150.0), (96_000.0, 2.0, 300.0), (48_000.0, 60.0, 300.0)] {
+        let (rate, decay, size) = c
+        let d = lone(rate, [(SPACE_DECAY, decay), (SPACE_SIZE, size)])
+        let (l, _) = both(mut d, impulse((1.2 * decay * rate).to_u64()))
+        let all = decay_time(l, rate) / decay
+        assert (all - 1.0).abs() < 0.06
+        let _ = dbg("decay $decay s, size $size%, $rate Hz: ${all * decay} s")
+        for hz in [125.0f32, 500.0, 2000.0, 8000.0] {
+            let got = decay_time(band(l, hz, rate.to_f32()), rate) / decay
+            let _ = dbg("  $hz Hz: ${got * decay} s")
+            assert (got - 1.0).abs() < 0.12
+        }
+    }
+}
+
+test "damping a space shortens its end of the sound and leaves the middle" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for c in [(100.0f64, 0.0f64, 1.0f64, 0.2f64), (0.0, 100.0, 0.2, 1.0), (50.0, 50.0, 0.6, 0.6)] {
+            let (highs, lows, low, high) = c
+            let d = lone(rate, [(SPACE_DECAY, 4.0), (SPACE_SIZE, 100.0), (SPACE_HIGHS, highs), (SPACE_LOWS, lows)])
+            let (l, _) = both(mut d, impulse((5.0 * rate).to_u64()))
+            let found = [decay_time(band(band(band(l, hz, rate.to_f32()), hz, rate.to_f32()), hz, rate.to_f32()), rate) / 4.0 for hz in [40.0f32, 500.0, 8000.0]]
+            let _ = dbg("damped highs $highs, lows $lows, $rate Hz: ${found[0]} ${found[1]} ${found[2]}")
+            assert found[1] > 0.8 && found[1] < 1.1
+            assert (found[2] / high - 1.0).abs() < 0.1
+            assert found[0] / low > 0.75 && found[0] / low < 1.3
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "a frozen space keeps its level for five minutes, however it moves" {
+    let d = lone(48_000.0, [(SPACE_MOVEMENT, 100.0), (SPACE_DECAY, 10.0)])
+    let _ = both(mut d, noise(96_000, 0.5, 3))
+    assert d.set(SPACE_FREEZE.to_u32(), 1.0)
+    let _ = both(mut d, noise(4800, 0.5, 4))
+    let l = silence(4096)
+    let r = silence(4096)
+    let first = 0.0f64
+    let least = 1.0e9f64
+    let most = 0.0f64
+    // Each step is ten seconds.
+    for step in 0..30u64 {
+        let sum = 0.0f64
+        for _ in 0..117 {
+            for i in 0..4096u64 { l[i] = 0.0; r[i] = 0.0 }
+            d.process(mut l, mut r)
+            sum += power(l) + power(r)
+        }
+        if step == 0 { first = sum }
+        least = std.num.min(least, sum)
+        most = std.num.max(most, sum)
+    }
+    let _ = dbg("frozen for 300 s: ${10.0 * std.f64.log10(least / first)} to ${10.0 * std.f64.log10(most / first)} dB")
+    assert first > 1.0
+    assert 10.0 * std.f64.log10(least / first) > -0.5 && 10.0 * std.f64.log10(most / first) < 0.5
+    // And it lets go again.
+    assert d.set(SPACE_FREEZE.to_u32(), 0.0) && d.set(SPACE_DECAY.to_u32(), 0.5)
+    let (a, _) = both(mut d, silence(96_000))
+    assert peak(a[90_000..]) < 1.0e-4
+}
+
+test "a frozen chord stays that chord" {
+    let d = lone(48_000.0, [(SPACE_MOVEMENT, 100.0)])
+    let _ = both(mut d, sine(96_000, 440.0, 0.5, 48_000.0))
+    assert d.set(SPACE_FREEZE.to_u32(), 1.0)
+    let _ = both(mut d, silence(48_000 * 60))
+    let (l, _) = both(mut d, silence(96_000))
+    let near = band(band(l, 440.0, RATE), 440.0, RATE)
+    // The filter raises its middle 8 times.
+    let share = power(near) / 4096.0 / power(l)
+    let _ = dbg("after 60 s frozen, ${share * 100.0}% of the power is around 440 Hz")
+    assert share > 0.8
+}
+
+test "new sound joins a frozen space only if asked, and never adds up" {
+    let input = noise(480_000, 0.5, 9)
+    let shut = lone(48_000.0, [(SPACE_EARLY, 100.0)])
+    let _ = both(mut shut, input[..96_000])
+    assert shut.set(SPACE_FREEZE.to_u32(), 1.0)
+    let _ = both(mut shut, silence(9600))
+    let same = lone(48_000.0, [(SPACE_EARLY, 100.0)])
+    let _ = both(mut same, input[..96_000])
+    assert same.set(SPACE_FREEZE.to_u32(), 1.0)
+    let _ = both(mut same, silence(9600))
+    let (a, _) = both(mut shut, input)
+    let (b, _) = both(mut same, silence(480_000))
+    assert a == b && peak(a) > 0.1
+
+    let live = lone(48_000.0, [])
+    let (before, _) = both(mut live, input[..240_000])
+    assert live.set(SPACE_FREEZE.to_u32(), 1.0) && live.set(SPACE_LET_IN.to_u32(), 1.0)
+    let level = space_rms(before[192_000..])
+    for round in 0..12u64 {
+        let (l, _) = both(mut live, input)
+        let change = db(space_rms(l[384_000..]) / level)
+        if round == 11 { let _ = dbg("frozen, with noise going in for 2 minutes: $change dB") }
+        assert change < 3.0 && change > -3.0
+    }
+    // An empty frozen space fills up to about the level it has when it is not frozen.
+    let empty = lone(48_000.0, [(SPACE_FREEZE, 1.0), (SPACE_LET_IN, 1.0)])
+    let _ = both(mut empty, input)
+    let (l, _) = both(mut empty, silence(480_000))
+    let change = db(space_rms(l[240_000..]) / level)
+    assert change < 3.0 && change > -6.0
+}
+
+/// Which share of the samples in a window lies outside its standard deviation, 1 for noise and near 0 for single echoes
+/// (Abel and Huang, 2006).
+priv fn density_of(xs: [f32]) -> f64 {
+    let limit = space_rms(xs)
+    let outside = 0.0f64
+    for x in xs { if x.abs().to_f64() > limit { outside += 1.0 } }
+    outside / xs.len().to_f64() / 0.3173
+}
+
+/// The strongest repetition of the loudness between 20 and 300 ms, 0 to 1.
+priv fn flutter(xs: [f32]) -> f64 {
+    // Loudness in steps of 2 ms, relative to 80 ms around it, so the decay does not count.
+    let steps = xs.len() / 96
+    let loud = [power(xs[96 * i..96 * (i + 1)]) for i in 0..steps]
+    let flat: Vec<f64> = []
+    for i in 20..steps - 20 {
+        let around = 0.0f64
+        for k in i - 20..i + 20 { around += loud[k] / 40.0 }
+        flat.push(loud[i] / around - 1.0)
+    }
+    let own = 0.0f64
+    for x in flat { own += x * x }
+    let most = 0.0f64
+    for lag in 10..150u64 {
+        let sum = 0.0f64
+        for i in lag..flat.len() { sum += flat[i] * flat[i - lag] }
+        most = std.num.max(most, sum / own)
+    }
+    most
+}
+
+test "a click becomes a dense tail without flutter at every size" {
+    for size in [25.0f64, 150.0, 300.0] {
+        let d = lone(48_000.0, [(SPACE_SIZE, size), (SPACE_DECAY, 6.0), (SPACE_DENSITY, 85.0)])
+        let (l, _) = both(mut d, impulse(192_000))
+        let row = [density_of(l[4800 * i..4800 * (i + 1)]) for i in [1u64, 2, 3, 4, 6, 10, 20, 38]]
+        let beat = flutter(l[24_000..120_000])
+        let _ = dbg("size $size%: density at 100, 200, 300, 400, 600, 1000, 2000, 3800 ms $row, flutter $beat")
+        for i in 4..8u64 { assert row[i] > 0.85 }
+        assert beat < 0.2
+    }
+}
+
+test "a space is wide, equally loud on both sides, and survives mono" {
+    for c in [(SPACE_SHAPE, 0.0f64), (SPACE_SHAPE, 1.0), (SPACE_SHAPE, 2.0), (SPACE_SHIMMER, 100.0)] {
+        for size in [25.0f64, 150.0, 300.0] {
+            let d = lone(48_000.0, [(SPACE_SIZE, size), c])
+            let (l, r) = both(mut d, noise(240_000, 0.5, 77))
+            assert db(std.f64.sqrt(power(l) / power(r))).abs() < 1.0
+            let mono = [0.5 * (l[i] + r[i]) for i in 0..l.len()]
+            for hz in [125.0f32, 500.0, 2000.0, 8000.0] {
+                let lost = db(space_rms(band(mono, hz, RATE)[48_000..]) / std.f64.sqrt(0.5 * (std.f64.pow(space_rms(band(l, hz, RATE)[48_000..]), 2.0) + std.f64.pow(space_rms(band(r, hz, RATE)[48_000..]), 2.0))))
+                // Two sides that know nothing of each other lose 3 dB.
+                assert lost < -1.0 && lost > -5.5
+            }
+        }
+    }
+}
+
+/// The level at `hz` of a tone of 440 Hz in a space with shimmer.
+priv fn shimmer_at(pitch: f64, hz: f64, on: f64) -> f64 {
+    let d = lone(48_000.0, [(SPACE_SHIMMER, on), (SPACE_INTERVAL, pitch), (SPACE_DECAY, 6.0), (SPACE_MOVEMENT, 0.0)])
+    let (l, _) = both(mut d, sine(240_000, 440.0, 0.5, 48_000.0))
+    let near = band(band(band(l, hz.to_f32(), RATE), hz.to_f32(), RATE), hz.to_f32(), RATE)
+    space_rms(near[144_000..])
+}
+
+test "shimmer brings each pitch back, and again from there" {
+    for c in [(0.0f64, 880.0f64, 1760.0f64), (1.0, 660.0, 990.0), (2.0, 293.333, 195.556), (3.0, 220.0, 146.0)] {
+        let (pitch, once, twice) = c
+        let a = db(shimmer_at(pitch, once, 80.0) / shimmer_at(pitch, once, 0.0))
+        let b = db(shimmer_at(pitch, twice, 80.0) / shimmer_at(pitch, twice, 0.0))
+        let _ = dbg("pitch $pitch: $a dB more at $once Hz, $b dB more at $twice Hz")
+        assert a > 12.0 && b > 12.0
+    }
+}
+
+test "a cut tail ends on time and a swell rises until its end" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for ms in [100.0f64, 400.0, 1500.0] {
+            let all = ms / 1000.0 * rate
+            let gated = lone(rate, [(SPACE_SHAPE, 1.0), (SPACE_LENGTH, ms), (SPACE_DECAY, 60.0)])
+            let (l, _) = both(mut gated, impulse((1.0 * all).to_u64() + frames_in(0.6, rate)))
+            let body = space_rms(l[(0.1 * all).to_u64()..(0.9 * all).to_u64()])
+            assert db(space_rms(l[(0.7 * all).to_u64()..(0.9 * all).to_u64()]) / space_rms(l[(0.1 * all).to_u64()..(0.3 * all).to_u64()])) > -12.0
+            assert db(space_rms(l[(1.1 * all).to_u64() + frames_in(0.08, rate)..]) / body) < -40.0
+            let swell = lone(rate, [(SPACE_SHAPE, 2.0), (SPACE_LENGTH, ms), (SPACE_DECAY, 60.0)])
+            let (s, _) = both(mut swell, impulse((1.0 * all).to_u64() + frames_in(0.6, rate)))
+            assert db(space_rms(s[(0.7 * all).to_u64()..(1.0 * all).to_u64()]) / space_rms(s[(0.1 * all).to_u64()..(0.4 * all).to_u64()])) > 12.0
+            assert db(space_rms(s[(1.1 * all).to_u64() + frames_in(0.08, rate)..]) / space_rms(s[(0.7 * all).to_u64()..(1.0 * all).to_u64()])) < -40.0
+        }
+    }
+}
+
+test "changing a tail with an end does not click" {
+    let tone = sine(48_000, 110.0, 0.5, 48_000.0)
+    for c in [(SPACE_LENGTH, 50.0f64, 1500.0f64), (SPACE_LENGTH, 1500.0, 50.0), (SPACE_SHAPE, 1.0, 2.0), (SPACE_SHAPE, 2.0, 1.0), (SPACE_HIGHS, 0.0, 60.0)] {
+        for shape in [1.0f64, 2.0] {
+            let d = lone(48_000.0, [(SPACE_SHAPE, shape), (SPACE_LENGTH, 300.0), (c.0, c.1)])
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[..24_000], mut right[..24_000], 128)
+            assert d.set(c.0.to_u32(), c.2)
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            let level = std.num.max(peak(left[23_000..30_000]), 0.5)
+            assert std.num.max(sharpest(left[23_000..]), sharpest(right[23_000..])) / level < 0.006
+        }
+    }
+}
+
+priv fn first_sound(xs: [f32]) -> u64 { xs.find_index({ x => x.abs() > 1.0e-6 }) ?? xs.len() }
+
+priv fn start_of(settings: [(u64, f64)], bpm: f64) -> u64 {
+    let d = lone(48_000.0, settings)
+    let l = impulse(160_000)
+    let r = l.clone()
+    let at = 0u64
+    while at < l.len() {
+        let to = std.num.min(at + 512, l.len())
+        d.process_at(mut l[at..to], mut r[at..to], 0.0, bpm)
+        at = to
+    }
+    first_sound(l)
+}
+
+test "the space starts after its time, in milliseconds or in beats at the song's tempo" {
+    let none = start_of([], 120.0)
+    assert start_of([(SPACE_START, 100.0)], 120.0) == none + 4799
+    assert start_of([(SPACE_START, 100.0), (SPACE_START_IN, 3.0)], 120.0) == none + 5999
+    assert start_of([(SPACE_START_IN, 3.0)], 60.0) == none + 11_999
+    // The longest one there is.
+    assert start_of([(SPACE_START_IN, 5.0)], 20.0) == none + 143_999
+}
+
+test "lows stay out and the tail gives way while the sound plays" {
+    let tone = sine(96_000, 60.0, 0.5, 48_000.0)
+    let open = lone(48_000.0, [])
+    let shut = lone(48_000.0, [(SPACE_LOW_CUT, 600.0)])
+    let (a, _) = both(mut open, tone)
+    let (b, _) = both(mut shut, tone)
+    assert db(space_rms(b[48_000..]) / space_rms(a[48_000..])) < -35.0
+
+    let input = noise(96_000, 0.5, 6)
+    for i in 48_000..96_000u64 { input[i] = 0.0 }
+    let plain = lone(48_000.0, [])
+    let ducked = lone(48_000.0, [(SPACE_DUCK, 100.0)])
+    let (c, _) = both(mut plain, input)
+    let (e, _) = both(mut ducked, input)
+    assert db(space_rms(e[24_000..48_000]) / space_rms(c[24_000..48_000])) < -15.0
+    assert db(space_rms(e[90_000..]) / space_rms(c[90_000..])) > -1.0
+}
+
+test "ten seconds of noise at full level with every setting at its ends stay finite and bounded" (seed: u64) {
+    let list = params(SPACE)
+    let most = 0.0f32
+    // Everything at one end but one setting. The eight cases share the settings.
+    for i in 0..list.len() {
+        if i % 8 != seed { continue }
+        for up in [false, true] {
+            let d = device(SPACE, RATE, [])
+            for k in 0..list.len() { assert d.set(k.to_u32(), if (k == i) == up { list[k].min } else { list[k].max }) }
+            assert d.set(SPACE_MIX.to_u32(), 100.0)
+            let left = noise(480_000, 1.0, i + 1)
+            let right = left.clone()
+            play(mut d, mut left, mut right, 4096)
+            let loud = std.num.max(peak(left), peak(right))
+            assert loud <= 16.0
+            most = std.num.max(most, loud)
+        }
+    }
+    let _ = dbg("loudest with settings at their ends: $most")
+}
+
+test "long random movement stays bounded: space" (seed: u64) {
+    let list = params(SPACE)
+    let d = device(SPACE, [8000.0f32, 44_100.0, 48_000.0, 96_000.0][seed % 4], [])
+    let state = seed * 7919 + 24
+    for round in 0..600u64 {
+        for _ in 0..3 {
+            let i = (audio.rng_u01(mut state) * list.len().to_f32()).to_u64() % list.len()
+            let p = list[i]
+            let t = audio.rng_u01(mut state).to_f64()
+            let x = if t < 0.25 { p.min } else if t > 0.75 { p.max } else { p.min + (2.0 * t - 0.5) * (p.max - p.min) }
+            assert d.set(i.to_u32(), if p.whole { std.f64.round(x) } else { x })
+        }
+        let n = 1 + (audio.rng_u01(mut state) * 900.0).to_u64()
+        let left = if round % 5 == 4 { silence(n) } else { noise(n, 1.0, state) }
+        let right = sine(n, 200.0, 1.0, 48_000.0)
+        d.process_at(mut left, mut right, 0.0, 20.0 + 380.0 * audio.rng_u01(mut state).to_f64())
+        assert std.num.max(peak(left), peak(right)) <= 16.0
+    }
+    // At settings with a short tail it ends in exact zeros, never in denormal numbers.
+    for i in 0..list.len() { assert d.set(i.to_u32(), list[i].default) }
+    assert d.set(SPACE_DECAY.to_u32(), 0.5)
+    let gone = false
+    for _ in 0..80 {
+        let (l, r) = both(mut d, silence(24_000))
+        for x in [peak(l), peak(r)] { assert x == 0.0 || x > 1.0e-37 }
+        gone = peak(l) == 0.0 && peak(r) == 0.0
+        if gone { break }
+    }
+    assert gone
+}
+
+test "a mix of a space turned to 0 ends up exactly dry" {
+    let input = noise(4000, 0.5, 4)
+    let d = device(SPACE, RATE, lively(SPACE))
+    let _ = both(mut d, input)
+    assert d.set(SPACE_MIX.to_u32(), 0.0)
+    let (l, r) = both(mut d, input)
+    assert l[0..500] != input[0..500]
+    assert l[1000..] == input[1000..] && r[1000..] == input[1000..]
+}
+
+test "each starting point of a space sounds, close to the level of the sound itself" {
+    let input = noise(480_000, 0.3, 12)
+    for index in 0..catalog.preset_count(SPACE) {
+        let .Some(p) = catalog.preset(SPACE, index) else { assert false; return }
+        let d = device(SPACE, RATE, [])
+        for i in 0..p.values.len() { assert d.set(i.to_u32(), p.values[i]) }
+        let (l, _) = both(mut d, input)
+        let change = db(space_rms(l[240_000..]) / space_rms(input))
+        let _ = dbg("${p.name}: $change dB")
+        assert change.abs() < 6.0
+    }
+}
+
+test "time a space beside the reverb" {
+    let input = noise(128, 0.5, 1)
+    let shimmer = [(SPACE_SHIMMER, 60.0f64)]
+    let gated = [(SPACE_SHAPE, 1.0f64)]
+    let all = [(SPACE_SHIMMER, 60.0f64), (SPACE_SHAPE, 1.0), (SPACE_DUCK, 50.0)]
+    let none: Vec<(u64, f64)> = []
+    for c in [("reverb", REVERB, none[..]), ("space", SPACE, none[..]), ("space with shimmer", SPACE, shimmer[..]), ("space, cut off", SPACE, gated[..]), ("space, all of it", SPACE, all[..])] {
+        let d = device(c.1, RATE, c.2)
+        let l = input.clone()
+        let r = input.clone()
+        let start = std.perf.now_ns()
+        for _ in 0..4000 {
+            for i in 0..128u64 { l[i] = input[i]; r[i] = input[i] }
+            d.process(mut l, mut r)
+        }
+        assert peak(l) > 0.1 && l != input
+        let _ = dbg("${c.0}: ${(std.perf.now_ns() - start) / 4000} ns per 128 frames")
+    }
+}

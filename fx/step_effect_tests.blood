@@ -1,0 +1,169 @@
+namespace fx
+
+priv const STEP_1: u64 = 14
+priv const WAY_1: u64 = 46
+priv const TIE_1: u64 = 78
+
+/// Levels, then no attack, a hold of half a step and no release.
+priv fn steps_of(levels: [f64], more: [(u64, f64)]) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = [(0, levels.len().to_f64()), (4, 0.0), (5, 50.0), (6, 0.0)]
+    for i in 0..levels.len() { out.push((STEP_1 + i, levels[i])) }
+    for x in more { out.push(x) }
+    out
+}
+
+/// Plays both channels from a beat on in blocks.
+priv fn stepped(mut d: Device, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, block: u64) {
+    let each = 60.0 * 48_000.0 / bpm
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(block, left.len() - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], beat + at.to_f64() / each, bpm)
+        at += n
+    }
+}
+
+/// The level for a steady 1.
+priv fn step_levels(settings: [(u64, f64)], beat: f64, bpm: f64, frames: u64, block: u64) -> Vec<f32> {
+    let d = device(STEP_FX, RATE, settings)
+    let left = Vec.filled(frames, 1.0f32)
+    let right = left.clone()
+    stepped(mut d, mut left, mut right, beat, bpm, block)
+    assert left == right
+    left
+}
+
+/// Frames where the level begins to rise from silence, and to fall from the top.
+priv fn edges(x: [f32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 1..x.len() { if x[i - 1] == 0.0 && x[i] > 0.0 || x[i - 1] == 1.0 && x[i] < 1.0 { out.push(i) } }
+    out
+}
+
+test "each step begins and ends on its frame at three tempos, and with swing" {
+    let set = steps_of([100.0, 0.0, 100.0], [])
+    for (bpm, sixteenth) in [(120.0f64, 6000u64), (90.0, 8000), (150.0, 4800)] {
+        let x = step_levels(set, 0.0, bpm, 6 * sixteenth, 512)
+        let half = sixteenth / 2
+        assert x[0] == 1.0
+        assert edges(x) == [half, 2 * sixteenth, 2 * sixteenth + half, 3 * sixteenth, 3 * sixteenth + half, 5 * sixteenth, 5 * sixteenth + half]
+        for block in [1u64, 7, 128, 4096] { assert step_levels(set, 0.0, bpm, 6 * sixteenth, block) == x }
+        // From the middle of the song the same place sounds the same.
+        let late = step_levels(set, 1.0, bpm, 2 * sixteenth, 512)
+        assert late[1000..] == x[4 * sixteenth + 1000..]
+    }
+    let swung = step_levels(steps_of([0.0, 100.0], [(2, 50.0)]), 0.0, 120.0, 12_000, 512)
+    // A quarter of a step late, and shorter by that.
+    assert edges(swung) == [7500, 9750]
+}
+
+test "a change of the tempo keeps the steps on the beat" {
+    let d = device(STEP_FX, RATE, steps_of([100.0, 100.0], []))
+    let x = Vec.filled(20_000, 1.0f32)
+    let y = x.clone()
+    // The tempo doubles 1.5 steps in, on frame 9000.
+    d.process_at(mut x[..4000], mut y[..4000], 0.0, 120.0)
+    d.process_at(mut x[4000..8000], mut y[4000..8000], 4000.0 / 24_000.0, 120.0)
+    d.process_at(mut x[8000..9000], mut y[8000..9000], 8000.0 / 24_000.0, 120.0)
+    let at = 9000u64
+    while at < 20_000 {
+        let n = std.num.min(1000, 20_000 - at)
+        d.process_at(mut x[at..at + n], mut y[at..at + n], 0.375 + (at - 9000).to_f64() / 12_000.0, 240.0)
+        at += n
+    }
+    assert edges(x) == [3000, 6000, 9000, 10_500, 12_000, 13_500, 15_000, 16_500, 18_000, 19_500]
+}
+
+test "attack, hold and release follow each other, and tied steps are one" {
+    let x = step_levels([(0, 2.0), (4, 25.0), (5, 25.0), (6, 50.0), (STEP_1 + 1, 0.0)], 0.0, 120.0, 12_000, 512)
+    for (at, want) in [(750u64, 0.5f32), (1500, 1.0), (2999, 1.0), (4500, 0.5), (6000, 0.0), (9000, 0.0)] { assert (x[at] - want).abs() < 0.001 }
+    // The second step joins the first and goes to its own level.
+    let tied = step_levels(steps_of([100.0, 40.0, 0.0, 0.0], [(TIE_1 + 1, 1.0)]), 0.0, 120.0, 24_000, 512)
+    assert tied[..6000].all({ v => v == 1.0 }) && (tied[8000] - 0.4).abs() < 0.0001 && tied[9200] == 0.0
+    // At half the depth a silent step keeps half.
+    let half = step_levels(steps_of([100.0, 0.0], [(3, 50.0)]), 0.0, 120.0, 12_000, 512)
+    assert half[1000] == 1.0 && half[8000] == 0.5
+    // A flowing pulse has no corner sharper than the slope of its attack.
+    let flow = step_levels([(0, 1.0), (4, 50.0), (5, 0.0), (6, 50.0)], 0.0, 120.0, 24_000, 512)
+    for i in 1..flow.len() { assert (flow[i] - flow[i - 1]).abs() < 0.00035 }
+}
+
+/// Steps that all keep their level, with one move for each.
+priv fn moving(kind: u32, ways: [f64], more: [(u64, f64)]) -> Vec<(u64, f64)> {
+    let out = steps_of([100.0 for _ in ways], [(5, 100.0), (7, kind.to_f64()), (1, 3.0)])
+    for i in 0..ways.len() { out.push((WAY_1 + i, ways[i])) }
+    for x in more { out.push(x) }
+    out
+}
+
+test "a step moves the cutoff, and the one after lets the sound through again" {
+    let d = device(STEP_FX, RATE, moving(catalog.STEP_FILTER, [-100.0, 100.0], [(8, 40.0), (11, 0.0)]))
+    let left = sine(48_000, 1000.0, 0.5, 48_000.0)
+    let right = left.clone()
+    stepped(mut d, mut left, mut right, 0.0, 120.0, 512)
+    // Two octaves under the tone it is 24 dB down, two above it nothing is lost.
+    let low = db(std.f64.sqrt(power(left[4800..24_000]) / 19_200.0) / (0.5 / std.f64.sqrt(2.0)))
+    let high = db(std.f64.sqrt(power(left[28_800..48_000]) / 19_200.0) / (0.5 / std.f64.sqrt(2.0)))
+    assert std.f64.abs(low + 24.2) < 0.5 && std.f64.abs(high) < 0.1
+}
+
+test "a step moves the sound to one side" {
+    let d = device(STEP_FX, RATE, moving(catalog.STEP_PAN, [-100.0, 50.0], []))
+    let left = Vec.filled(48_000, 1.0f32)
+    let right = left.clone()
+    stepped(mut d, mut left, mut right, 0.0, 120.0, 512)
+    assert left[12_000] == 1.0 && right[12_000] == 0.0 && left[36_000] == 0.5 && right[36_000] == 1.0
+}
+
+/// The pitch of a tone from the way of its phase, taken through a window of a tenth of a second.
+priv fn heard_hz(x: [f32], near: f64) -> f64 {
+    let best = near
+    let most = 0.0f64
+    for i in 0..161u64 {
+        let hz = near * std.f64.exp2((i.to_f64() - 80.0) / 1200.0)
+        let size = spectrum_at(x, hz, 48_000.0)
+        if size > most { most = size; best = hz }
+    }
+    best
+}
+
+test "a step moves the pitch by whole semitones, and a step without a move is the sound itself" {
+    for hz in [110.0f64, 220.0, 523.0, 1000.0] {
+        for way in [100.0f64, -100.0, 58.33, -41.67, 25.0] {
+            let d = device(STEP_FX, RATE, moving(catalog.STEP_PITCH, [way, 0.0], []))
+            let input = sine(48_000, hz, 0.5, 48_000.0)
+            let left = input.clone()
+            let right = input.clone()
+            stepped(mut d, mut left, mut right, 0.0, 120.0, 512)
+            let want = hz * std.f64.exp2(catalog.step_semitones(way, 100.0) / 12.0)
+            let cents = 1200.0 * std.f64.log2(heard_hz(left[4000..24_000], want) / want)
+            assert std.f64.abs(cents) < 15.0
+            assert left[24_300..] == input[24_300..]
+        }
+    }
+}
+
+test "only the steps with a move go to the echo, which rings on through silent steps" {
+    // The second step sends, and an echo is one step of 6000 frames.
+    let set = steps_of([100.0, 100.0, 0.0, 0.0], [(5, 100.0), (7, 4.0), (WAY_1 + 1, 50.0), (12, 1.0), (13, 50.0)])
+    let d = device(STEP_FX, RATE, set)
+    let left = silence(36_000)
+    left[1000] = 1.0
+    left[8000] = 1.0
+    let right = silence(36_000)
+    stepped(mut d, mut left, mut right, 0.0, 120.0, 512)
+    assert left[1000] == 1.0 && left[7000] == 0.0 && left[8000] == 1.0
+    assert left[14_000] == 0.5 && left[20_000] == 0.25 && left[26_000] == 0.125 && peak(right) == 0.0
+}
+
+test "ten seconds of loud noise stay bounded with every setting at its ends" {
+    let loud = noise(480_000, 1.0, 77)
+    let list = params(STEP_FX)
+    for kind in 0..5u64 { for top in [false, true] {
+        let d = device(STEP_FX, RATE, [])
+        for i in 0..list.len() { assert d.set(i.to_u32(), if top { list[i].max } else { list[i].min }) }
+        assert d.set(catalog.STEP_MOVES, kind.to_f64()) && d.set(catalog.STEP_MIX, 100.0)
+        let (l, r) = both(mut d, loud)
+        assert peak(l) < 100.0 && peak(r) < 100.0
+    } }
+}
