@@ -742,7 +742,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
-        if catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
+        let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
         if wide {
             let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
             value_button(mut v, "sound", "Effect sound", name, .Field, 210.0, 23.0, ui.Font.aligned(11.0, 0, .Center),
