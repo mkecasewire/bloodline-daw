@@ -100,6 +100,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Sound", "Web effect…", "Web effect…")
     (.Clip, "Sound", "Turn upside down…", "Turn upside down…")
     (.Clip, "Sound", "Cut at hits…", "Cut at hits…")
+    (.Clip, "Sound", "Cut out pauses…", "Cut out pauses…")
     (.Clip, "Sound", "New beat from this loop…", "New beat from this loop…")
     (.Clip, "Sound", "Play as instrument", "Play as instrument")
     (.Clip, "Sound", "Put on a drum pad…", "Put on a drum pad…")

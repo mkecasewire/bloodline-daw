@@ -81,6 +81,16 @@ Press **Cut** for one clip per slice. Mute, move or repeat them like any other c
 To make the loop swing, select its clips and choose **Time › Groove…**: see
 **Swing, or the feel of another clip** in [Writing notes](notes.md).
 
+## Cut out pauses
+
+Select one or more audio clips, right-click and choose **Sound › Cut out pauses…**. The waveform shows the sound that stays bright and the pauses dimmed.
+
+- Adjust **Threshold** and **Shortest pause** to find the gaps, and **Before** and **After** to leave a little room around each phrase.
+- Turn on **Close the gaps** to pack spoken words back-to-back from the start of the clip.
+- With several clips selected, turn on **Cut at the same places** to cut them together on the timeline.
+
+Press **Cut out pauses** to remove the silence with short fades, or **Split only** to keep every piece in place. One **Undo** restores the original clips.
+
 ## Blend two clips
 
 Where two audio clips touch, a **crossfade** turns one into the other without a hard cut.

@@ -141,6 +141,8 @@ const EFFECT = {
   copyImport: 228,
   findHits: 133,
   stopHits: 134,
+  findPauses: 231,
+  stopPauses: 232,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -414,6 +416,44 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
 const findPitch = createClipPitch({ ui: () => ui, store })
 const slicing = createSlicing({ ui: () => ui, store })
+const cutPauses = (() => {
+  let worker
+  let nextId = 0
+  let current = 0
+  function stop() {
+    current = 0
+    worker?.terminate()
+    worker = undefined
+  }
+  async function start(clip) {
+    stop()
+    const id = current = ++nextId
+    const { exports: x, handle, wake } = ui
+    const [sample, offset, dur, threshold, gapS] = pull(x, Float64Array, (p, n) => x.app_pauses_job(handle, clip, p, n))
+    const audio = sample && await store.sample(sample)
+    if (!audio || id !== current || ui.handle !== handle) return
+    const { rate, channels } = audio
+    const first = Math.round(offset * rate)
+    const last = Math.min(channels[0].length, first + Math.ceil(dur * rate - 1e-6))
+    const left = channels[0].slice(first, last)
+    const right = channels[1] ? channels[1].slice(first, last) : new Float32Array(0)
+    const gap = Math.max(1, Math.round(gapS * rate))
+    const w = worker = new Worker(new URL('./repair-worker.js', import.meta.url), { type: 'module' })
+    const done = (spans) => {
+      if (id !== current || ui.handle !== handle) return
+      stop()
+      const rows = new Float64Array(spans.length)
+      for (let i = 0; i < spans.length; i++) rows[i] = Math.min(offset + dur, (first + spans[i]) / rate)
+      lend(x, [rows], (p, n) => x.app_pauses(handle, clip, p, n))
+      wake()
+    }
+    w.onmessage = ({ data }) => { if (data?.type === 'sound' && data.id === id) done(data.spans) }
+    w.onerror = () => done(new Uint32Array(0))
+    const transfer = right.length ? [left.buffer, right.buffer] : [left.buffer]
+    w.postMessage({ type: 'sound', id, rate, left, right, threshold, gap, padding: 0 }, transfer)
+  }
+  return { start, stop }
+})()
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
@@ -1314,6 +1354,8 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
+    case EFFECT.findPauses: return cutPauses.start(argument)
+    case EFFECT.stopPauses: return cutPauses.stop()
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()

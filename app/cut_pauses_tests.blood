@@ -1,0 +1,90 @@
+/// Tests for "Cut out pauses…", driven through the menu, panel controls, and host callback.
+namespace app
+
+priv fn pause_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let id = [c.id for c in r.m.song.project().clips if r.m.song.sample(c.sample).is_some()][0]
+    r.m.picked = [id]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Cut out pauses…")
+    assert r.m.menu is .CutPauses
+    (r, id)
+}
+
+test "refuses to open when no audio clip is selected" {
+    let r = Rig.new()
+    r.m.picked = []
+    r.m.on_cut_pauses(.Open)
+    assert !(r.m.menu is .CutPauses) && r.m.notice.contains("audio clip")
+}
+
+test "padding expands spans, clamps to clip bounds, and merges close gaps" {
+    let c = session.Clip { id: 1, track: 1, sample: 1, name: "vox", start: 0.0, offset: 1.0, dur: 4.0, fade_in: 0.0, fade_out: 0.0, gain: 1.0 }
+    let raw: Vec<session.SoundSpan> = [
+        session.SoundSpan { start: 1.02, end: 1.50 },
+        session.SoundSpan { start: 1.55, end: 2.00 },
+        session.SoundSpan { start: 3.00, end: 4.98 },
+    ]
+    let out = apply_pause_padding(c, raw, 0.05, 0.05, 0.2)
+    assert out.len() == 2
+    assert std.f64.abs(out[0].start - 1.0) < 0.000001
+    assert std.f64.abs(out[0].end - 2.05) < 0.000001
+    assert std.f64.abs(out[1].start - 2.95) < 0.000001
+    assert std.f64.abs(out[1].end - 5.0) < 0.000001
+}
+
+test "cut out pauses and split only work end to end with undo" {
+    let (r, id) = pause_rig()
+    let before = r.m.song.save()
+    let .Some(c) = r.m.song.clip(id) else { assert false; return }
+    let s0 = c.offset + 0.1
+    let e0 = c.offset + 0.4
+    let s1 = c.offset + 0.9
+    let e1 = c.offset + 1.3
+    assert take_pauses(mut r.m, id, [s0, e0, s1, e1])
+    r.redraw()
+    r.press_button("Split only")
+    assert r.m.menu is .None && r.m.picked.len() > 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+
+    r.m.picked = [id]
+    r.m.on_cut_pauses(.Open)
+    assert take_pauses(mut r.m, id, [s0, e0, s1, e1])
+    r.redraw()
+    r.press_button("Cut out pauses")
+    assert r.m.menu is .None && r.m.picked.len() == 2
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "close the gaps packs pieces together and together flag cuts multiple clips" {
+    let (r, id) = pause_rig()
+    let .Some(c) = r.m.song.clip(id) else { assert false; return }
+    let before = r.m.song.save()
+    let orig_start = c.start
+    assert take_pauses(mut r.m, id, [c.offset + 0.2, c.offset + 0.5, c.offset + 1.0, c.offset + 1.4])
+    r.m.on_cut_pauses(.ToggleClose)
+    assert r.m.cut_pauses.close_gaps
+    r.redraw()
+    r.press_button("Cut out pauses")
+    assert r.m.picked.len() == 2
+    let .Some(p0) = r.m.song.clip(r.m.picked[0]) else { assert false; return }
+    let .Some(p1) = r.m.song.clip(r.m.picked[1]) else { assert false; return }
+    assert std.f64.abs(p0.start - orig_start) < 0.000001
+    assert std.f64.abs(p1.start - p0.end(r.m.bpm())) < 0.000001
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "bad pause callbacks are rejected without changing state" {
+    let (r, id) = pause_rig()
+    assert !take_pauses(mut r.m, id + 999, [0.0, 0.5])
+    assert !take_pauses(mut r.m, id, [0.1])
+    assert !take_pauses(mut r.m, id, [0.5, 0.2])
+    assert !take_pauses(mut r.m, id, [std.f64.NAN, 0.5])
+    assert r.m.cut_pauses.pending.len() == 1
+    r.press_button("Cancel")
+    assert r.m.menu is .None && r.m.cut_pauses.sources.is_empty()
+}

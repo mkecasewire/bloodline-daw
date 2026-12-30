@@ -408,6 +408,8 @@ const CALLS = {
     app_hear_progress: ['h', 'time'],
     app_hear_place: ['h', 'map'],
     app_hits: ['h', 'id', 'map'],
+    app_pauses_job: ['h', 'id', 'out64'],
+    app_pauses: ['h', 'id', 'map'],
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
