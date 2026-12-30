@@ -1,9 +1,9 @@
 namespace catalog
 
-// Without those that have sounds of their own, such as the amp, and Room with its responses.
+// Without those that have sounds of their own, such as the amp and the step pattern, or none yet, and Room with its responses.
 priv fn with_starts() -> Vec<u32> {
     let kinds = [k for k in EFFECTS if effect_preset_count(k) > 0]
-    for k in NOTE_EFFECTS { kinds.push(k) }
+    for k in NOTE_EFFECTS { if effect_preset_count(k) > 0 { kinds.push(k) } }
     assert kinds.len() >= 25
     kinds
 }
