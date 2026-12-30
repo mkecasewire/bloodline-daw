@@ -131,7 +131,7 @@ const names = (app) => app.json().project.tracks.map((track) => track.name)
 const GROUPS = { Chorus: 'Movement', Saturator: 'Colour' }
 
 /** The song of `song` in the app: devices come from its own menus, and the rest is written into the project. */
-function song(automated = true) {
+function song(automated = true, instrument = 'Synth') {
   const app = openApp()
   const wave = Float32Array.from({ length: RATE }, (_, i) => 0.5 * Math.sin(i * 0.06) * Math.exp(-(i % 12000) / 3000))
   const sample = app.import('Loop', { rate: RATE, channels: [wave] })
@@ -145,7 +145,7 @@ function song(automated = true) {
   }
   app.press('Loop menu')
   app.press('Instrument')
-  app.press('Synth')
+  app.press(instrument)
   const json = app.json()
   const { project } = json
   const [plain] = project.tracks
@@ -187,6 +187,25 @@ test('without automation a frozen group sounds the same down to -85 dB', async (
     app.press('Freeze and flatten')
     app.press('Freeze its tracks')
   })
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
+test('a choir sounds the same each time, after opening the song again and frozen', async () => {
+  const app = song(false, 'Voices')
+  assert.equal(app.json().project.tracks[2].instrument.kind, 113)
+  const live = await listen(app)
+  assert(live.sides[0].some((x) => Math.abs(x) > 0.1))
+  const again = openApp()
+  assert(again.load(app.json()))
+  again.samples = app.samples
+  assert.deepEqual(await listen(again), live)
+  await turnIntoAudio(app, () => {
+    app.press('Notes menu')
+    app.press('Freeze and flatten')
+    app.press('Freeze')
+  })
+  assert.equal(app.plan()[9], again.plan()[9] - 2)
   const apart = difference(live, await listen(app))
   assert(apart < -85, `frozen and live differ by ${apart} dB`)
 })
