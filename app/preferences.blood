@@ -143,7 +143,7 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
         .Looking => note(mut v, "Looking for the Bloodline Companion...", 38.0)
         .Missing => {
             note(mut v, "The Bloodline Companion was not found. It is a small Windows program", 38.0)
-            note(mut v, "that runs your plugins for Bloodline. Start it, then look again.", 56.0)
+            note(mut v, "that runs your plugins for Bloodline. It shows up here once it runs.", 56.0)
             note(mut v, "Your browser may ask to let Bloodline reach apps on this computer.", 82.0)
             placed(mut v, "look", TEXT_X, 108.0) { mut v => button(mut v, "press", "Look again", .On, 100.0, 26.0, false, Msg.Preferences { page: .Plugins }) }
         }
