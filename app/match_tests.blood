@@ -1,0 +1,127 @@
+/// Tests for the "Match a song" panel.
+namespace app;
+
+priv fn sample_match_report(enabled: f64, eq0: f64, eq3: f64, ratio: f64, makeup: f64, trim: f64) -> [f64; 30] {
+    [
+        enabled,
+        eq0, 0.0, 0.0, eq3,
+        -18.0, ratio, makeup, -1.0, trim,
+        1.0, 0.7,
+        -24.0, -24.0, -24.0, -24.0,
+        -20.0, -4.0, 16.0, 0.2, 1.0,
+        -22.0, -23.0, -25.0, -26.0,
+        -14.0, -1.0, 12.0, 0.2, 1.0
+    ]
+}
+
+priv fn opened_match() -> Rig {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Match a song…")
+    assert r.m.menu is .Match
+    r
+}
+
+test "match a song with a built-in goal adds three effects as one undo step and saves no reference audio" {
+    let r = opened_match()
+    // Put an unrelated effect on Main first to verify we never disturb it.
+    let .Some(other_id) = r.m.song.add_effect(0, catalog.REVERB, 0) else { assert false }
+    let before_count = r.m.song.project().main_effects.len()
+    r.click_on(0, "Warm")
+    r.click_on(0, "50%")
+    r.click_on(0, "Start")
+    assert r.m.effects == [(165, 2050.0)]
+    assert r.m.match_report(1, [0.5], "") && r.m.match_report(2, [0.2], "")
+    let report = sample_match_report(1.0, 1.5, -1.5, 1.8, 3.0, 0.0)
+    assert !r.m.match_report(3, [1.0], "")
+    assert r.m.match_report(3, report, "")
+    r.redraw()
+    r.click_on(0, "Hear before")
+    r.click_on(0, "Hear after")
+    r.click_on(0, "Add to Main")
+    let effects = r.m.song.project().main_effects
+    assert effects.len() == before_count + 3
+    assert effects[0].id == other_id && effects[0].kind == catalog.REVERB
+    assert effects[1].kind == catalog.EQUALISER
+    assert effects[2].kind == catalog.COMPRESSOR
+    assert effects[3].kind == catalog.LIMITER
+    // Saved JSON holds only ordinary effects (no reference audio or file name).
+    let saved = std.text.from_utf8_slice(r.m.song.save()) ?? ""
+    assert saved.contains("\"main_effects\"") && !saved.contains("reference")
+    // One undo step removes all three added effects and keeps the reverb.
+    assert r.m.song.undo()
+    let after_undo = r.m.song.project().main_effects
+    assert after_undo.len() == 1 && after_undo[0].id == other_id
+}
+
+test "a second match replaces only its own three effects on Main" {
+    let r = opened_match()
+    let .Some(reverb_id) = r.m.song.add_effect(0, catalog.REVERB, 0) else { assert false }
+    r.click_on(0, "Warm")
+    r.click_on(0, "Start")
+    assert r.m.match_report(3, sample_match_report(1.0, 1.8, -1.2, 1.6, 2.5, 0.0), "")
+    r.redraw()
+    r.click_on(0, "Add to Main")
+    let first_ids = r.m.match_song.added
+    assert first_ids[0] != 0 && first_ids[1] != 0 && first_ids[2] != 0
+    // Add another unrelated effect after the match chain.
+    let .Some(delay_id) = r.m.song.add_effect(0, catalog.DELAY, 4) else { assert false }
+    // Run a second match with different EQ settings.
+    r.click_on(0, "Change settings")
+    r.click_on(0, "Bright")
+    r.click_on(0, "Start")
+    assert r.m.match_report(3, sample_match_report(1.0, -1.8, 2.0, 1.4, 1.0, 0.0), "")
+    r.redraw()
+    r.click_on(0, "Add to Main")
+    let chain = r.m.song.project().main_effects
+    assert chain.len() == 5
+    assert chain[0].id == reverb_id && chain[0].kind == catalog.REVERB
+    assert chain[1].id == delay_id && chain[1].kind == catalog.DELAY
+    assert chain[2].kind == catalog.EQUALISER && chain[2].id != first_ids[0]
+    assert chain[3].kind == catalog.COMPRESSOR && chain[3].id != first_ids[1]
+    assert chain[4].kind == catalog.LIMITER && chain[4].id != first_ids[2]
+    assert chain[2].params[catalog.BAND_GAIN] < -1.5
+    assert chain[2].params[3 * catalog.BAND_PARAMS + catalog.BAND_GAIN] > 1.5
+    // Undo of the second match restores the previous chain in one step.
+    assert r.m.song.undo()
+    let restored = r.m.song.project().main_effects
+    assert restored.len() == 5 && restored[1].id == first_ids[0] && restored[4].id == delay_id
+}
+
+test "stopping halfway cancels cleanly, errors show plainly, and late reports are refused" {
+    let r = opened_match()
+    r.click_on(0, "Start")
+    let (x, y, w, h) = r.controls("Stop")[r.controls("Stop").len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert [e.0 for e in r.m.effects] == [165, 167] && r.m.match_song.stage is .Settings
+    assert !r.m.match_report(1, [0.5], "") && !r.m.match_report(3, sample_match_report(1.0, 0.0, 0.0, 1.0, 0.0, 0.0), "")
+    // Song file mode refuses starting before a file is chosen.
+    r.click_on(0, "Song file\u{2026}")
+    assert r.m.effects[r.m.effects.len() - 1] == (167, 1.0)
+    r.click_on(0, "Start")
+    assert r.m.match_song.problem.contains("Choose a song file first")
+    // Host reports a chosen file, then a failure reason.
+    assert r.m.match_report(4, [], "reference.wav")
+    assert r.m.match_song.file_name == "reference.wav"
+    r.click_on(0, "Start")
+    assert r.m.match_report(0, [], "That song is silent or too short to measure.")
+    assert r.m.match_song.problem.contains("silent")
+    r.redraw()
+    // Non-finite or bad state reports are refused.
+    r.click_on(0, "Start")
+    assert !r.m.match_report(1, [std.f64.NAN], "") && !r.m.match_report(1, [], "") && !r.m.match_report(9, [], "")
+}
+
+test "plain-English diff and control words describe the suggestion clearly" {
+    let r = Rig.empty()
+    r.m.on_match(.Open)
+    assert r.m.menu is .None && r.m.notice == "There is nothing to match yet."
+    let report = sample_match_report(1.0, 1.5, -1.5, 1.8, 3.0, -2.0)
+    let diff = match_diff_words(report, 2)
+    assert diff.contains("quieter") && diff.contains("more dynamic") && diff.contains("brighter")
+    let lines = match_control_lines(report)
+    assert lines.view_of().any({ l => l.contains("EQ: Bass up") })
+    assert lines.view_of().any({ l => l.contains("Compressor:") })
+    assert lines.view_of().any({ l => l.contains("Limiter:") })
+    assert lines.view_of().any({ l => l.contains("Trim:") })
+}

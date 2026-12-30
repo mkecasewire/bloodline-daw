@@ -1056,6 +1056,30 @@ master_close(h) -> bool
 before starting. It keeps both versions in memory, not in storage, until the settings are changed, another project is
 opened or the page closes. For comparing, it turns down the louder one and plays both in step from the song's position.
 
+## Matching a song
+
+"Match a song" (`app/match.blood`) compares the rendered mix with either a built-in goal or a song file from the computer.
+The reference file is only measured in pieces and never stored or added to the project. `web/match-worker.js` renders the plan
+with its own `engine.wasm` and runs `reference.wasm`; ending the worker stops the work at any point.
+
+```
+reference_measure_open(rate: f32) -> u64                           8 to 192 kHz; 0 if refused
+reference_measure_feed(h, left: [f32], right: [f32]) -> bool       in order, finite stereo blocks
+reference_measure_finish(h, mut out: [f64]) -> u32                 9 numbers: bands_db[4], lufs, peak_dbtp, dynamics_db, width, usable
+reference_measure_close(h) -> bool
+reference_suggest_open(rate: f32, frames: u32) -> u64              stereo, up to 130,000,000 frames; 0 if refused
+reference_suggest_feed(h, left: [f32], right: [f32]) -> bool       in order, until every declared frame is there
+reference_suggest_run(h, goal: u32, values: [f64], amount: f64) -> bool   goal 0..3 preset, 4 measured profile (9 numbers); amount 0..100
+reference_suggest_report(h, mut out: [f64]) -> u32                 21 numbers: enabled, eq_db[4], threshold, ratio, makeup, ceiling, trim, before_gain, after_gain, mix profile[9]
+reference_suggest_read(h, at: u32, mut left: [f32], mut right: [f32]) -> u32    frames written
+reference_suggest_close(h) -> bool
+```
+
+Host requests are `165` (start: `goal * 1000 + percent`), `166` (listen: `1` before, `2` after, `0` stop), and `167`
+(`0` stop/discard, `1` choose reference file). The host reports back through `app_match(h, state, values, text)`:
+`0` failed (`text` gives the reason), `1` mixing progress, `2` fitting progress, `3` ready with 30 numbers (the 21 from
+`reference_suggest_report` plus the 9 goal profile numbers), `4` reference file chosen (`text` is its name).
+
 ## Importing an Ableton Live set
 
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,

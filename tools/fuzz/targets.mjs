@@ -407,6 +407,7 @@ const CALLS = {
     app_live_midi: ['h', 'text'],
     app_input: ['h', 'channel'],
     app_finish: ['h', 'channel', 'out64', 'text'],
+    app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
     app_export_load: ['h', 'json'],
     app_export_settings: ['h', 'out8'],
