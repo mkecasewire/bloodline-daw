@@ -67,6 +67,11 @@ pub struct SampleFile {
     // Known once it was heard.
     bpm: f64 = 0.0
     seconds: f64 = 0.0
+    pub key: Option<FileKey> = .None
+    // By its name or that of a folder; it never gets a key.
+    drums: bool = false
+    // The host looked for its key.
+    listened: bool = false
 }
 
 /// Belongs to this window. A folder or file keeps its place in the list for good, so that the host can name it.
@@ -173,8 +178,8 @@ pub fn Model.loop_tempo(m: Model, index: u64) -> f64 {
 pub fn Model.file_details(m: Model, index: u64) -> str {
     let .Some(f) = m.sample_file(index) else { return "" }
     let place = m.builtin.own.folders[f.folder].path
-    if f.seconds == 0.0 { return "in $place" }
-    "${clock_text(f.seconds, 1)}${if f.bpm > 0.0 { ", ${tempo_text(f.bpm)}" } else { "" }}, in $place"
+    if f.seconds == 0.0 { return "${m.file_key_text(index)}in $place" }
+    "${clock_text(f.seconds, 1)}${if f.bpm > 0.0 { ", ${tempo_text(f.bpm)}" } else { "" }}, ${m.file_key_text(index)}in $place"
 }
 
 /// What the host has to make of a file, as JSON.
@@ -182,7 +187,7 @@ pub fn Model.file_request(m: Model, index: u64, place: bool) -> str {
     let .Some(f) = m.sample_file(index) else { return "" }
     // Without a tempo of its own it does not change with that of the song.
     let bpm = if place || f.bpm == 0.0 { 0.0 } else { m.tempo_here().bpm }
-    std.json.encode(FileRequest { file: index - sounds.SOUNDS.len(), name: m.sound_title(index), bpm, place })
+    std.json.encode(FileRequest { file: index - sounds.SOUNDS.len(), name: m.sound_title(index), bpm, semitones: if place { 0 } else { m.file_shift(index) }, place })
 }
 
 /// Takes what the host read in a file that is about to be heard. Returns the tempo to play it at, 0 for its own.
@@ -323,10 +328,13 @@ priv fn Model.add_folder(mut m: Model, f: NewFolder, open: [str]) {
 }
 
 priv fn Model.add_files(mut m: Model, f: NewFiles) {
+    let drums = is_drum_name(m.builtin.own.folders[f.folder].path)
     let marked = !m.builtin.own.stars.is_empty() || !m.builtin.own.recent.is_empty()
     for name in f.names {
         let at = m.builtin.own.files.len()
-        m.builtin.own.files.push(SampleFile { name: name.clone(), low: std.text.lower(name), folder: f.folder })
+        let own = is_drum_name(name)
+        let key = if own { Option<FileKey>.None } else { key_in_name(name) }
+        m.builtin.own.files.push(SampleFile { name: name.clone(), low: std.text.lower(name), folder: f.folder, key, drums: own || (drums && key.is_none()) })
         m.builtin.own.folders[f.folder].files.push(at)
         if !marked { continue }
         let index = sounds.SOUNDS.len() + at
@@ -387,13 +395,13 @@ pub fn Model.list_own(m: Model, words: [str], mut rows: Vec<BuiltinRow>) {
             if !f.open { continue }
             for i in 0..f.folders.len() { next.push(f.folders[f.folders.len() - 1 - i]) }
             // The files of a folder come before the folders in it, so that they stand below its name.
-            for k in f.files { rows.push(.Sound { index: sounds.SOUNDS.len() + k }) }
+            for k in m.by_fit(f.files) { rows.push(.Sound { index: sounds.SOUNDS.len() + k }) }
             continue
         }
         // The words that the folder itself does not have.
         let left = [w.clone() for w in words if !f.low.contains(w)]
         let begun = false
-        for k in f.files {
+        for k in m.by_fit(f.files) {
             let low: view str = own.files[k].low
             if !left.is_empty() && !left.view_of().all({ w => low.contains(w) }) { continue }
             if !begun { rows.push(.Folder { at }); begun = true }
