@@ -7,6 +7,8 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
+import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
+import { createControls } from './controls.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -14,7 +16,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFreezer } from './freeze.js'
-import { createGuide } from './help.js'
+import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
@@ -22,6 +24,7 @@ import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findInFolder, findInList, findOnComputer, unpackSet } from './live-set.js'
+import { createLiveSets, listed, walk } from './live-sets.js'
 import { createMySounds } from './my-sounds.js'
 import { createLiveTake } from './live-take.js'
 import { createFinish } from './master.js'
@@ -60,6 +63,10 @@ const EFFECT = {
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
+  lookForSets: 200,
+  stopSets: 201,
+  openFoundSet: 202,
+  readSetCopies: 203,
   chooseReaper: 151,
   addReaperAudio: 152,
   buildReaper: 153,
@@ -81,6 +88,9 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  controllers: 92,
+  controllerLearn: 93,
+  controllerPair: 94,
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
@@ -117,6 +127,7 @@ const EFFECT = {
   checkMix: 130,
   stopCheck: 131,
   guide: 136,
+  news: 206,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -166,7 +177,8 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
-const openGuide = createGuide(document.getElementById('guide'), surface)
+const guide = document.getElementById('guide')
+const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
@@ -275,6 +287,22 @@ function status(text) {
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
   ui.wake()
 }
+/** Tells what an update added. On the first visit everything is new, so nothing is told. */
+function tellNews(returning) {
+  const entries = listNews(guide)
+  const seen = settings.get('news')
+  // Versions before this one stored nothing, so a stored song tells who was here before.
+  if (!Array.isArray(seen) && !returning) return settings.set('news', entries)
+  const line = newsLine(entries, Array.isArray(seen) ? seen : [])
+  lend(ui.exports, [new TextEncoder().encode(line)], (ptr, length) => ui.exports.app_news(ui.handle, ptr, length))
+  ui.wake()
+}
+/** Runs a command of the app that the guide names. */
+function runCommand(name) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
+  ui.wake()
+}
 
 // The numbers of `app_host_state`.
 const SAVE = { saved: 0, saving: 1, failed: 2 }
@@ -351,6 +379,8 @@ const audioStore = { sample: (id) => trying.get(id) ?? ideas.sample(id) ?? built
 const audio = createAudio({
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => stretches.sample(id) ?? pluginTracks.sample(id),
   onPlayed: (track) => pluginTracks.played(track),
+  onLate: (device, times) => pluginTracks.late(device, times),
+  onCells: (any) => pluginTracks.launcher(any),
   onSound() {
     if (!audio.running()) problems.playing(false)
     sendHostState()
@@ -490,6 +520,21 @@ const freezer = createFreezer({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const controls = createControls({
+  settings,
+  readSnapshot: () => {
+    if (!ui || appFailed) return ''
+    const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_control_snapshot(ui.handle, ptr, length))
+    return bytes.length ? new TextDecoder().decode(bytes) : ''
+  },
+  gesture: (op, kind, trackId, value) => {
+    if (!ui || appFailed) return false
+    const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
+    ui.wake()
+    return ok
+  },
+  report: sendControllers,
+})
 let companionTried = false
 let liveCompanion
 let notesKept = 0
@@ -632,6 +677,7 @@ try {
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
+  tellNews(!!saved)
   settle(resumeMidi())
   settle(syncPanel.resume())
   settle(mySounds.start())
@@ -753,7 +799,7 @@ function perform(effect, argument) {
       liveTake.end()
       return keepTake()
     case EFFECT.input:
-      return openInput(argument)
+      return openInput(argument > 0)
     case EFFECT.chooseInput:
       return rememberInput({ id: inputs[argument]?.id })
     case EFFECT.countIn:
@@ -769,7 +815,9 @@ function perform(effect, argument) {
     case EFFECT.hear:
       delayTold = 0
       recorder?.monitor(argument > 0)
-      return audio.hear(argument)
+      return audio.hear(argument > 0
+        ? inputRoutes().map(({ track, channels }) => ({ track, left: channels[0], right: channels.at(-1) }))
+        : [])
     case EFFECT.leaveLate:
       audio.skipLate(argument > 0)
       forceWhole = true
@@ -789,8 +837,11 @@ function perform(effect, argument) {
     }
     case EFFECT.cancelExport:
       return cancelExport()
-    case EFFECT.demo:
-      return enqueue(loadDemo)
+    case EFFECT.demo: {
+      cancelDemo()
+      const turn = demoTurn
+      return enqueue(() => loadDemo(turn))
+    }
     case EFFECT.chooseReaper:
       return chooseReaperFiles(false, false)
     case EFFECT.addReaperAudio:
@@ -810,7 +861,21 @@ function perform(effect, argument) {
     case EFFECT.chooseLiveSet:
       return setPicker.click()
     case EFFECT.chooseAudioFolder:
-      return chooseAudioFolder()
+      return argument ? enqueue(takeUnsure) : chooseAudioFolder()
+    case EFFECT.lookForSets:
+      if (argument === 2) return plugins.known() && !liveCompanion ? settle(plugins.find()) : undefined
+      if (!argument) return chooseSetsFolder()
+      if (!liveCompanion?.sets) return show('This needs a newer version of the Bloodline Companion app. Choose a folder instead.')
+      return settle(liveSets.lookOnComputer())
+    case EFFECT.stopSets:
+      return settle(liveSets.stop(!!argument))
+    case EFFECT.openFoundSet:
+      return enqueue(async () => {
+        const found = await liveSets.open(argument)
+        if (found) await openLiveSet(found.file, found.search)
+      })
+    case EFFECT.readSetCopies:
+      return liveSets.readCopies()
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
     case EFFECT.measure:
@@ -822,6 +887,7 @@ function perform(effect, argument) {
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
+      cancelDemo()
       const file = projectFile
       return enqueue(() => openProjectFile(file))
     }
@@ -833,6 +899,7 @@ function perform(effect, argument) {
       return saveSheet(argument)
     case EFFECT.newProject:
       media.stop(true)
+      cancelDemo()
       opening = null
       stretches.forget()
       audio.dropSamples()
@@ -845,6 +912,9 @@ function perform(effect, argument) {
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
+    case EFFECT.news:
+      settings.set('news', listNews(guide))
+      return argument ? openGuide('new') : undefined
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
@@ -889,7 +959,25 @@ function perform(effect, argument) {
       return enqueue(freezer.run)
     case EFFECT.preferences:
       settle(output.refresh())
+      controls.refresh()
       return settle(sendStorage())
+    case EFFECT.controllers:
+      if (argument === 0) return settle(controls.connect())
+      if (argument === 1) return controls.disconnect()
+      if (argument === 2) return controls.refresh()
+      if (argument === 3) return controls.cancelLearn()
+      if (argument >= 100) return settle(Promise.resolve(controls.remove(Math.floor(argument - 100))))
+      return
+    case EFFECT.controllerLearn: {
+      const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_controller_learn(ui.handle, ptr, length))
+      const key = bytes.length ? new TextDecoder().decode(bytes) : ''
+      return settle(controls.learn(key || null))
+    }
+    case EFFECT.controllerPair: {
+      const inIndex = Math.floor(argument % 1024)
+      const outIndex = Math.floor(argument / 1024)
+      return settle(Promise.resolve(controls.pair(inIndex, outIndex)))
+    }
     case EFFECT.useTheme:
       return appearance.useTheme(argument)
     case EFFECT.useSize:
@@ -990,6 +1078,13 @@ function sendCompanion({ state, count = 0, text = '' }) {
   ui.wake()
 }
 
+function sendControllers(state, text = '') {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_controllers(handle, state, ptr, length))
+  ui.wake()
+}
+
 function sendFinish(state, values, text = '') {
   const { exports, handle } = ui
   lend(exports, [Float64Array.from(values), new TextEncoder().encode(text)], (...slices) => exports.app_finish(handle, state, ...slices))
@@ -1075,6 +1170,7 @@ function useCompanion(companion, list = []) {
   else if (had && pluginTracks.sync()) trouble('companion', 'The Bloodline Companion app has stopped. Plugins go on when you start it again.')
   const names = list.map(({ id, name, vendor, instrument }) => ({ id, name, vendor, instrument }))
   const json = new TextEncoder().encode(JSON.stringify(names))
+  pluginNames = list.length ? json : new Uint8Array(0)
   lend(ui.exports, [json], (ptr, length) => ui.exports.app_plugin_names(ui.handle, ptr, length))
   ui.wake()
 }
@@ -1232,7 +1328,7 @@ async function saveNow(force = false) {
   return ok
 }
 
-function onState({ position, playing, peaks, measured, latency, launches = new Float64Array(0) }) {
+function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
   songPlaying = playing
   refreshReload()
@@ -1243,9 +1339,11 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   problems.pulse()
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
+  pluginTracks.mix(mixing)
   pluginTracks.playCells([...launches].filter((id, i) => (i % 6 === 1 || i % 6 === 4) && id > 0))
   if (measured) showMeasured(0, measured)
   if (latency !== undefined) sendDelay(latency)
@@ -1316,8 +1414,6 @@ async function importFile({ file, tags, sample }, point, previous, signal) {
 
 // Recording. The recorder is made when a track is armed for the first time.
 const INPUT = { closed: 0, open: 1, refused: 2 }
-// What `EFFECT.input` asks for: nothing, one channel, or both.
-const CHANNELS = [null, 1, 2, 'stereo']
 const INPUT_KEY = 'bloodline.input'
 let recorder = null
 let lastProblem = ''
@@ -1325,8 +1421,8 @@ let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
-// The channels that the app asked for, and what was said when they went away by themselves.
-let inputWanted = 0
+// Whether the app wants an input, and what was said when they went away by themselves.
+let inputWanted = false
 let inputLost = ''
 let countIn = 4
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else.
@@ -1351,16 +1447,25 @@ function rememberInput(change) {
   }
 }
 
-function inputState(state) {
-  ui.exports.app_input(ui.handle, state)
+function inputState(state, channels = 0) {
+  ui.exports.app_input(ui.handle, state, channels)
   ui.wake()
 }
 
 function onLevel(peaks) {
   // Empty once the input is closed.
-  if (peaks.length) ui.exports.app_input_level(ui.handle, Math.max(...peaks))
-  else ui.exports.app_input(ui.handle, INPUT.closed)
+  if (!peaks.length) return inputState(INPUT.closed)
+  lend(ui.exports, [peaks], (ptr, length) => ui.exports.app_input_levels(ui.handle, ptr, length))
   ui.wake()
+}
+
+/** What each armed track records: `{ track, channels }`, with one or two channels of the input, from 0. */
+function inputRoutes() {
+  const words = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_input_routes(ui.handle, ptr, length))
+  return Array.from({ length: words.length / 3 }, (_, i) => {
+    const [track, first, count] = words.slice(3 * i)
+    return { track, channels: Array.from({ length: count }, (_, k) => first - 1 + k) }
+  })
 }
 
 function onRecordingProblem(text, ended, passing) {
@@ -1372,21 +1477,23 @@ function onRecordingProblem(text, ended, passing) {
   keepTake()
 }
 
-/** Opens the chosen input, or closes it for 0. */
-async function openInput(channels) {
-  inputWanted = channels
+/** Opens the chosen input, or closes it. */
+async function openInput(wanted) {
+  inputWanted = wanted
   inputLost = ''
   const mine = ++inputRequest
-  if (!channels) return recorder?.close()
+  if (!wanted) return recorder?.close()
   let state = INPUT.refused
+  let channels = 0
   try {
     recorder ??= createRecorder({
       context: audio.context(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput,
       onSolved: takeBack,
       onLost: () => (inputLost = lastProblem),
     })
-    const { label } = await recorder.open(inputSettings().id, CHANNELS[channels])
-    inputName = label
+    const opened = await recorder.open(inputSettings().id)
+    inputName = opened.label
+    channels = opened.channels
     state = INPUT.open
   } catch (error) {
     // A newer request, or closing, ended this one.
@@ -1400,7 +1507,7 @@ async function openInput(channels) {
   const used = inputs.findIndex((one) => (state === INPUT.open ? one.label === inputName : one.id === id))
   const names = new TextEncoder().encode(inputs.map((one) => one.label.replaceAll('\n', ' ')).join('\n'))
   lend(ui.exports, [names], (ptr, length) => ui.exports.app_inputs(ui.handle, ptr, length, Math.max(0, used)))
-  inputState(state)
+  inputState(state, channels)
 }
 
 /** Opens the input again that went away by itself, once it is back. */
@@ -1454,7 +1561,7 @@ function record(at) {
       show(error.message)
       audio.stop()
       liveTake.end()
-      endTake(0)
+      endTake([])
     })
     return
   }
@@ -1465,14 +1572,21 @@ function record(at) {
     return counted
   }
   try {
+    // Two tracks can record the same channel, which is kept once.
+    const routes = inputRoutes()
+    const use = [...new Set(routes.flatMap(({ channels }) => channels))]
+    const parts = routes.map(({ channels }) => channels.map((channel) => use.indexOf(channel)))
     take = startTake(recorder, audio.sampleRate(), both, recordingDelay, {
       loop,
-      keep: { begin: (info) => store.rescue.begin({ ...info, at, track }), piece: store.rescue.piece },
+      use,
+      keep: { begin: (info) => store.rescue.begin({ ...info, at, track, parts }), piece: store.rescue.piece },
     })
+    take.parts = parts
+    take.names = routes.map(({ channels }) => (routes.length === 1 ? '' : `, ${channels.length === 1 ? 'input' : 'inputs'} ${channels.map((channel) => channel + 1).join(' + ')}`))
     refreshReload()
   } catch (error) {
     show(error.message)
-    return endTake(0)
+    return endTake([])
   }
   take.started.catch((error) => {
     show(error.message)
@@ -1481,10 +1595,12 @@ function record(at) {
   })
 }
 
-function endTake(id, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
+/** Ends the take in the app, with a sample for each track that records sound. */
+function endTake(ids, { offset, pass, takes, take: chosen } = { offset: 0, pass: 0, takes: 1, take: 0 }) {
   take = null
   refreshReload()
-  const placed = ui.exports.app_take(ui.handle, id, offset, pass, takes, chosen)
+  const placed = lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) =>
+    ui.exports.app_take(ui.handle, ptr, length, offset, pass, takes, chosen))
   ui.wake()
   settle(reopenInput())
   return placed
@@ -1507,31 +1623,44 @@ async function keepTake() {
   // Stopped during the count-in.
   if (channels[0].length <= offset * rate) {
     store.rescue.end()
-    return endTake(0)
+    return endTake([])
   }
+  const made = []
   try {
-    const id = await importSample(`Recording ${new Date().toLocaleTimeString()}`, { rate, channels })
-    if (!endTake(id, recording)) show('The recording did not fit on the track. You find it under Project audio.')
-    await keepRecording(id, { rate, channels })
+    const name = `Recording ${new Date().toLocaleTimeString()}`
+    for (const [i, part] of mine.parts.entries()) {
+      const sample = { rate, channels: part.map((k) => channels[k]) }
+      made.push([await importSample(`${name}${mine.names[i]}`, sample), sample])
+    }
+    if (!endTake(made.map(([id]) => id), recording)) show('Not every recording fitted on its track. You find them under Project audio.')
+    await keepRecordings(made)
   } catch (error) {
-    endTake(0)
+    if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    if (take === mine) {
+      for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
+      endTake([])
+    }
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Reload the page to try once more.' : ''}`)
   }
 }
 
-/** Stores a recording with its project. Only then is the copy for a crash no longer needed. */
-async function keepRecording(id, sample) {
+/** Stores recordings, `[id, sample]` each, with their project. Only then is the copy for a crash no longer needed. */
+async function keepRecordings(made) {
   storing++
-  await store.putSample(id, sample)
-  storing--
+  try {
+    // Asked for all at once, so that the engine and the preview, which read them now, find every one. They are written in turn.
+    await Promise.all(made.map(([id, sample]) => store.putSample(id, sample)))
+  } finally {
+    storing--
+  }
   refreshReload()
   if (await saveNow(true)) store.rescue.end()
 }
 
 /** Brings back what a crash or a reload cut off: sound on a track of its own, and notes on theirs. Or says how old the song is. */
 async function recover() {
-  const { rate, played, loop, at, from, channels, track, notes = [] } = (await store.rescue.read()) ?? {}
-  const last = channels ? from + channels[0].length : 0
+  const { rate, played, loop, at, from, end, channels, parts, track, notes = [] } = (await store.rescue.read()) ?? {}
+  const last = channels ? end : 0
   const sounds = channels && played < last
   if (!sounds && !notes.length) {
     if (at !== undefined) store.rescue.end()
@@ -1543,22 +1672,28 @@ async function recover() {
   }
   const back = []
   try {
-    let id = 0
-    let sound = null
+    const made = []
     if (sounds) {
       const found = findTakes({ from, end: last, played, loop, rate })
-      // The last round of a loop is filled up with silence.
-      sound = channels.map((data) => {
-        const whole = new Float32Array(found.end - from)
-        whole.set(data.subarray(0, whole.length))
-        return whole
-      })
-      id = await importSample('Rescued recording', { rate, channels: sound })
-      if (!ui.exports.app_rescue(ui.handle, id, at, found.offset, found.pass, found.takes, found.take)) {
-        ui.exports.app_import_cancel(ui.handle, id)
+      const all = Array.from({ length: channels }, (_, i) => i)
+      for (const part of parts ?? [all]) {
+        const sound = []
+        for (const channel of part) {
+          // The last round of a loop is filled up with silence.
+          const whole = new Float32Array(found.end - from)
+          whole.set((await store.rescue.sound(channel)).subarray(0, whole.length))
+          sound.push(whole)
+        }
+        const name = made.length ? `Rescued recording ${made.length + 1}` : 'Rescued recording'
+        made.push([await importSample(name, { rate, channels: sound }), { rate, channels: sound }])
+      }
+      const placed = lend(ui.exports, [Uint32Array.from(made, ([id]) => id)], (ptr, length) =>
+        ui.exports.app_rescue(ui.handle, ptr, length, at, found.offset, found.pass, found.takes, found.take))
+      if (!placed) {
+        for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
         throw Error('there is no room for it in the project')
       }
-      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound`)
+      back.push(`${Math.round((last - Math.max(from, played)) / rate)} seconds of sound${made.length > 1 ? ` from ${made.length} tracks` : ''}`)
     }
     if (notes.length) {
       const events = Float64Array.from(notes.flatMap((part) => part.events.flat()))
@@ -1570,7 +1705,7 @@ async function recover() {
     }
     ui.wake()
     inform(`Your recording was cut off, and ${back.join(' and ')} are back in the song.`)
-    if (id) await keepRecording(id, { rate, channels: sound })
+    if (made.length) await keepRecordings(made)
     else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
@@ -1610,29 +1745,93 @@ function saveSheet(kind) {
   download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
 }
 
-async function loadDemo() {
-  await keepCurrent()
+// Active demo generation: incremented on every Demo press, New Project or Open Project.
+let demoTurn = 0
+let activeDemo = null
+
+function cancelDemo() {
+  demoTurn++
+  const current = activeDemo
+  activeDemo = null
+  if (!current) return
+  current.cancelled = true
+  current.cancelPool?.()
+  const ids = current.ids.splice(0)
+  if (ui && !appFailed) {
+    for (const id of ids) {
+      if (id) ui.exports.app_import_cancel(ui.handle, id)
+    }
+  }
+}
+
+async function loadDemo(turn = demoTurn) {
+  if (turn !== demoTurn) return
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
-  const ids = []
+  const run = { turn, cancelled: false, ids: [], cancelPool: null }
+  activeDemo = run
+  const isCurrent = () => !run.cancelled && turn === demoTurn
+  const imports = []
+  const ids = new Array(DEMO_LOOPS.length).fill(0)
+  let importError = null
   try {
     const rate = audio.sampleRate()
-    const loops = await synthesise(rate)
-    for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
+    const wasm = await loadEngine()
+    if (!isCurrent()) return
+    const url = new URL('./demo-worker.js', import.meta.url)
+    const pool = startDemoPool({
+      createWorker: () => {
+        const worker = new Worker(url, { type: 'module' })
+        const detach = problems.worker(worker)
+        return { worker, detach }
+      },
+      wasm,
+      count: DEMO_LOOPS.length,
+      bpm: DEMO_BPM,
+      rate,
+      concurrency: navigator.hardwareConcurrency,
+      order: DEMO_ORDER,
+      onStem: (index, channels) => {
+        if (!isCurrent()) return
+        // Feed each stem to the app as soon as its worker finishes so there is no extra copy wait at the end.
+        const job = importSample(DEMO_LOOPS[index], { rate, channels }).then((id) => {
+          if (!isCurrent()) {
+            if (!appFailed) exports.app_import_cancel(handle, id)
+            return
+          }
+          ids[index] = id
+          run.ids.push(id)
+        }).catch((error) => {
+          if (isCurrent() && !importError) importError = error
+        })
+        imports.push(job)
+      },
+    })
+    run.cancelPool = pool.cancel
+    const loops = await pool.promise
+    if (!isCurrent()) return
+    await Promise.all(imports)
+    if (!isCurrent()) return
+    if (importError) throw importError
+    await keepCurrent()
+    if (!isCurrent()) return
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
+    run.ids.length = 0
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
+    if (!isCurrent() || error?.name === 'AbortError') return
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-    for (const id of ids) exports.app_import_cancel(handle, id)
-    throw Error(`The demo song did not load: ${error.message}.`)
+    for (const id of run.ids.splice(0)) exports.app_import_cancel(handle, id)
+    throw Error(`The demo song did not load: ${error.message.replace(/\.$/, '')}.`)
   } finally {
-    status('')
+    if (activeDemo === run) activeDemo = null
+    if (turn === demoTurn) status('')
   }
 }
 
@@ -1759,7 +1958,39 @@ let liveSet = null
 // How to look in each folder chosen since the page opened, newest first. The next set looks there by itself.
 let audioFolders = []
 
-async function openLiveSet(file) {
+// The list of all sets in a folder or on the computer. Its folders are searched for recordings as well.
+let pluginNames = new Uint8Array(0)
+const liveSets = createLiveSets({
+  onAsk: () => inform('The Bloodline Companion asks in its own window whether it may look for Ableton Live sets.'),
+  companion: () => liveCompanion,
+  plugins: () => pluginNames,
+  send(news) {
+    if (!ui || appFailed) return
+    try {
+      lend(ui.exports, [new TextEncoder().encode(JSON.stringify(news))], (ptr, length) => ui.exports.app_live_sets(ui.handle, ptr, length))
+      ui.wake()
+    } catch (error) {
+      onAppError(error)
+    }
+  },
+})
+
+async function chooseSetsFolder() {
+  if (!window.showDirectoryPicker) {
+    const input = Object.assign(document.createElement('input'), { type: 'file', webkitdirectory: true })
+    input.addEventListener('change', () => input.files.length && settle(liveSets.look(listed([...input.files]))))
+    return input.click()
+  }
+  try {
+    const folder = await window.showDirectoryPicker({ id: 'live-sets' })
+    await liveSets.look(walk(folder))
+  } catch (error) {
+    if (error.name !== 'AbortError') show(`The folder could not be looked through: ${error.message}.`)
+  }
+}
+
+/** `beside` looks where the list of sets found the set. */
+async function openLiveSet(file, beside) {
   status(`Reading ${file.name}…`)
   const { exports, handle } = ui
   let opened = false
@@ -1779,10 +2010,10 @@ async function openLiveSet(file) {
   // The app says what is wrong with a set it refuses.
   if (opened) {
     const json = pull(exports, Uint8Array, (ptr, length) => exports.app_live_needs(handle, ptr, length))
-    liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map() }
+    liveSet = { needs: JSON.parse(new TextDecoder().decode(json)), found: new Map(), file, unsure: new Map() }
     // Without the user: at the paths themselves, and in the folders of earlier sets.
     if (liveCompanion?.files) await findAudio((files) => findOnComputer(liveCompanion, files), false)
-    for (const search of audioFolders) await findAudio(search, false)
+    for (const search of [beside ?? liveSets.search, ...audioFolders]) await findAudio(search, false)
   }
   ui.wake()
 }
@@ -1792,7 +2023,7 @@ async function chooseAudioFolder() {
   if (!window.showDirectoryPicker) return folderPicker.click()
   try {
     const folder = await window.showDirectoryPicker({ id: 'live-audio' })
-    enqueue(() => findAudio(remember((files) => findInFolder(folder, files))))
+    enqueue(() => findAudio(remember((files, about) => findInFolder(folder, files, about))))
   } catch (error) {
     // Closing the browser's dialog is not a problem.
     if (error.name !== 'AbortError') show(`The folder could not be opened: ${error.message}.`)
@@ -1806,21 +2037,43 @@ function remember(search) {
 
 /** Looks for the files still missing. `search` returns a file or undefined for each. `asked` is false if the user did not ask. */
 async function findAudio(search, asked = true) {
-  const { needs, found } = liveSet
+  const { needs, found, file: set, unsure } = liveSet
   const missing = needs.files.map((_, i) => i).filter((i) => !found.has(i))
   if (!missing.length) return
   status('Looking for the audio files…')
   try {
-    const files = await search(missing.map((i) => needs.files[i]))
+    let named = false
+    const onUnsure = (wanted, place, file) => {
+      const i = needs.files.indexOf(wanted)
+      // The folder that was chosen last comes first.
+      if (asked || !unsure.has(i)) unsure.set(i, { place, file })
+      named = true
+    }
+    const files = await search(missing.map((i) => needs.files[i]), { set, onUnsure })
     files.forEach((file, n) => file && found.set(missing[n], file))
-    if (asked && !files.some(Boolean)) show('None of the missing audio files are in that folder.')
+    if (asked && !named && !files.some(Boolean)) show('None of the missing audio files are in that folder.')
   } catch (error) {
     if (asked) throw error
   } finally {
     status('')
   }
+  tellFound()
+}
+
+/** Takes the files that have only the right name, because the user says that they are the right ones. */
+async function takeUnsure() {
+  if (!liveSet) return
+  for (const [i, { file }] of liveSet.unsure) if (!liveSet.found.has(i)) liveSet.found.set(i, file)
+  tellFound()
+}
+
+/** Tells the app which files are there. One that has only the right name comes with its folder, also after it was taken. */
+function tellFound() {
+  const { needs, found, unsure } = liveSet
   const flags = Uint8Array.from(needs.files, (_, i) => (found.has(i) ? 1 : 0))
-  lend(ui.exports, [flags], (ptr, length) => ui.exports.app_live_found(ui.handle, ptr, length))
+  const named = (i) => unsure.has(i) && (!found.has(i) || found.get(i) === unsure.get(i).file)
+  const places = new TextEncoder().encode(JSON.stringify(needs.files.map((_, i) => (named(i) ? unsure.get(i).place : ''))))
+  lend(ui.exports, [flags, places], (ptr, length, text, size) => ui.exports.app_live_found(ui.handle, ptr, length) && ui.exports.app_live_unsure(ui.handle, text, size))
   ui.wake()
 }
 
@@ -1846,7 +2099,6 @@ async function buildLiveSet() {
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
-  await keepCurrent()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -1880,6 +2132,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    if (!cancelled()) await keepCurrent()
     if (cancelled() || handle !== ui.handle || !lend(exports, [ids], (ptr, length) => build(handle, ptr, length))) {
       throw Error(problem)
     }
@@ -1892,12 +2145,6 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
   } finally {
     status('')
   }
-}
-
-async function synthesise(rate) {
-  const wasm = await loadEngine()
-  const url = new URL('./demo-worker.js', import.meta.url)
-  return ask(url, { wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
 }
 
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
@@ -2058,6 +2305,7 @@ function offerProjectFile(file) {
 }
 
 async function openProjectFile(file) {
+  cancelDemo()
   status(`Reading ${file.name}…`)
   try {
     const unpacked = await unpackProject(file).catch((error) => {
@@ -2384,7 +2632,7 @@ addEventListener(
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
   folderPicker.value = ''
-  if (files.length) enqueue(() => findAudio(remember((wanted) => findInList(files, wanted))))
+  if (files.length) enqueue(() => findAudio(remember((wanted, about) => findInList(files, wanted, about))))
 })
 
 /** Repaints the app in the theme the page has. It leaves the song and the sound alone. */
@@ -2456,6 +2704,7 @@ async function saveCurrent() {
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 
+/** Call it right before the project is replaced: people go on working while a replacement is being made. */
 async function keepCurrent(name) {
   // Demo and Live imports can still run in memory when this tab cannot save.
   if (!store.writable()) return

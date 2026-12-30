@@ -11,6 +11,8 @@ pub struct LiveReport {
 // The end of a clip is within this many beats of a note that begins there.
 priv const NEAR: f64 = 0.000001
 priv const NAMES: u64 = 3
+/// The words about a plugin that is missing, after its name.
+pub const KEPT_PLUGIN: str = "on this computer. Its place and settings are kept"
 priv const NAME_LENGTH: u64 = 24
 
 priv struct Builder {
@@ -246,14 +248,14 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
             let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
             if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
-            if p.damaged { tell_of(mut b.plugins, "The settings of $name, which are damaged or too large", on) }
+            if p.damaged { tell_of(mut b.plugins, "The settings of $name, ${if p.large { "because those of the whole set take more than ${session.MAX_PLUGIN_TEXT / 4 * 3 / 1000000} MB" } else { "which are damaged" }}", on) }
             if rack { tell_of(mut b.plugins, "$name, in a rack. It is kept, switched off", on); continue }
             if p.instrument && !sits && !(how is .Missing | .NoVersion) { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on); continue }
             match how {
                 .Ready => tell_of(mut b.plugins_came, "$name${if x.on { "" } else { ", switched off" }}", on)
                 .Waits => tell_of(mut b.plugins_changed, "$name plays once the companion is connected and has it", on)
-                .Missing => tell_of(mut b.plugins, "$name is not on this computer. Its place and settings are kept", on)
-                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version on this computer. Its place and settings are kept", on)
+                .Missing => tell_of(mut b.plugins, "$name is not $KEPT_PLUGIN", on)
+                .NoVersion => tell_of(mut b.plugins, "$name has no VST3 version $KEPT_PLUGIN", on)
                 .Replaced => tell_of(mut b.plugins_changed, "$name became its VST3 version, with its settings", on)
                 .Reset => tell_of(mut b.plugins_changed, "$name became its VST3 version, with the usual settings of that. Compare it with Live", on)
             }

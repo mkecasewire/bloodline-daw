@@ -41,6 +41,7 @@ priv fn open_instrument(mut m: Model, track: u32) {
     m.track = .Some(track)
     m.dock = .Some(Dock { track, instrument: true })
     m.check_dock()
+    if m.song.project().tracks.find_index({ x => x.id == track }) is .Some(row) { m.reveal_row(row) }
     if t.instrument.is_none() { m.menu = .Instrument { menu: .Kinds } }
 }
 
@@ -48,6 +49,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     if msg is .Open { track } { open_instrument(mut m, track); return }
     let .Some(d) = m.dock else { return }
     if !d.instrument {
+        if msg is .Assign { sample } { assign_room(mut m, d.device, sample) }
         // Effects share the sound menu and its single undo step.
         if msg is .Sound { index } && m.song.device(d.device) is .Some(x) {
             apply_sound(mut m, d, x.kind, index)
@@ -79,6 +81,17 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
         .Reveal => reveal_sample(mut m)
     }
+}
+
+// A track that nobody has named goes by its instrument, with a number if another track is called that.
+priv fn name_after(mut m: Model, track: u32, instrument: str) {
+    let name = instrument.clone()
+    let n: u64 = 1
+    while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != track }) {
+        n += 1
+        name = "$instrument $n"
+    }
+    let _ = m.name_track(track, name)
 }
 
 // Sample instruments have no factory banks. These variations use the catalog defaults and keep the files.
@@ -141,17 +154,7 @@ priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
             m.song.set_device_param(id, i.to_u32(), p.values[i])
         }
     }
-    // A track that nobody has named goes by its instrument.
-    if unnamed(old) {
-        let kind_name = catalog.kind_name(kind) ?? "Instrument"
-        let name = kind_name.clone()
-        let n: u64 = 1
-        while m.song.project().tracks.view_of().any({ t => t.name == name && t.id != d.track }) {
-            n += 1
-            name = "$kind_name $n"
-        }
-        m.name_track(d.track, name)
-    }
+    if unnamed(old) { name_after(mut m, d.track, catalog.kind_name(kind) ?? "Instrument") }
     m.song.commit()
     m.check_dock()
 }
@@ -216,7 +219,8 @@ priv fn instrument_indices(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
     // Order in the five columns of the synth drawing. Empty cells reserve space for the filter sketch.
     if voice_grid(m, x.kind) {
         if x.kind == catalog.SAMPLER {
-            return [13, 13, 13, 0, 7, 13, 13, 13, 1, 8, 13, 13, 13, 11, 9, 13, 13, 13, 12, 10, 2, 5, 3, 6, 4]
+            if d.page == 0 { return [99, 99, 99, 0, 7, 99, 99, 99, 1, 8, 99, 99, 99, 11, 9, 99, 99, 99, 12, 10, 2, 5, 3, 6, 4] }
+            return [13, 18, 23, 28, 99, 15, 19, 24, 29, 99, 16, 20, 25, 30, 99, 14, 21, 26, 31, 99, 17, 22, 27, 99, 99]
         }
         return [0, 6, 9, 13, 17, 1, 7, 10, 14, 18, 2, 8, 11, 15, 19, 3, 23, 12, 16, 20, 4, 23, 23, 23, 21, 5, 23, 23, 23, 22]
     }
@@ -240,7 +244,7 @@ priv fn instrument_strip(mut v: ui.View<Msg>, m: Model, d: Dock) {
             if x.kind == catalog.SAMPLED {
                 sampled_strip(mut v, m, x.to_owned())
             } else if voice_grid(m, x.kind) {
-                voice_strip(mut v, m, x.to_owned())
+                voice_strip(mut v, m, d, x.to_owned())
                 if x.kind == catalog.SAMPLER { sample_file(mut v, m, d, x.to_owned()) }
             } else if x.kind == catalog.GRANULAR {
                 if x.samples[0] == 0 {
@@ -305,7 +309,7 @@ priv fn voice_grid(m: Model, kind: u32) -> bool { (kind == catalog.SYNTH || kind
 
 priv fn voice_row(m: Model) -> f64 { if m.dock_h() == DOCK_H { CELL_H } else { 31.0 } }
 
-priv fn voice_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+priv fn voice_strip(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let here = m.sound_place(x) ?? 0
     let count = m.sound_total(x)
     let name = m.sound_label(x)
@@ -324,6 +328,14 @@ priv fn voice_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             let (_, next) = m.sound_at(x, (here + 1) % count)
             button(mut v, "next", "Next", .Plain, 94.0, 23.0, false, move next)
         }
+        if x.kind == catalog.SAMPLER {
+            v.row("pages", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
+                button(mut v, "sample", "Sample", if d.page == 0 { .On } else { .Plain }, 70.0, 23.0, false, Msg.Instrument { msg: .Page { page: 0 } })
+                v.describe(if d.page == 0 { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Sample")
+                button(mut v, "tone", "Filter and more", if d.page > 0 { .On } else { .Plain }, 118.0, 23.0, false, Msg.Instrument { msg: .Page { page: 1 } })
+                v.describe(if d.page > 0 { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "Filter and more")
+            }
+        }
         if x.kind == catalog.SYNTH {
             let pulse = x.params[0] == 1.0 || x.params[1] == 1.0
             v.stack("detail", ui.Box { h: px(14.0) }) { mut v =>
@@ -338,7 +350,8 @@ priv fn voice_strip(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn draw_voice(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let w = voice_width(m)
     let sampler = x.kind == catalog.SAMPLER
-    let titles = if sampler { ["", "", "", "Pitch and output", "Amplitude"] }
+    let titles = if sampler && d.page > 0 { ["Filter", "Filter envelope", "Pitch envelope", "Playing", ""] }
+        else if sampler { ["", "", "", "Pitch and output", "Amplitude"] }
         else { ["Oscillators", "Filter", "Filter envelope", "Amplitude", "Modulation and output"] }
     let shown = instrument_indices(m, d, x)
     let heard = m.heard(x)
@@ -361,7 +374,7 @@ priv fn draw_voice(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 }
             } }
         }
-        if sampler { sample_wave(mut v, m, x, x.samples[0]) }
+        if sampler && d.page == 0 { sample_wave(mut v, m, x, x.samples[0]) }
     }
 }
 
@@ -546,7 +559,9 @@ priv fn sample_menu(mut v: ui.View<Msg>, m: Model, page: u64) {
     let rows = end - first + (if first > 0 { 1 } else { 0 }) + (if end < m.files.len() { 1 } else { 0 }) + 1
     let w = 260.0
     let h = rows.to_f64() * ITEM_H
-    panel(mut v, m, 8.0, m.h - STATUS_H - 34.0 - h, w, h) { mut v =>
+    // An instrument has its files at the left edge, the room effect a button above its settings.
+    let (left, top): (f64, f64) = if d.instrument { (8.0, m.h - STATUS_H - 34.0 - h) } else { (m.w - 150.0 - w, std.f64.max(8.0, m.dock_top() + TABS_H - h)) }
+    panel(mut v, m, left, top, w, h) { mut v =>
         if first > 0 { item(mut v, "prev", "Previous files", w, false, Msg.Open { menu: .Instrument { menu: .Samples { page: page - 1 } } }) }
         for i in first..end {
             if m.song.sample(m.files[i]) is .Some(s) {

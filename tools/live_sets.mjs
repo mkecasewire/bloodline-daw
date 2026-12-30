@@ -75,7 +75,7 @@ export function clipsOf(xml) {
       continue
     }
     const inside = open.at(-1)
-    if (inside === 'Tracks' && open.length === 3 && (tag === 'MidiTrack' || tag === 'AudioTrack')) tracks.push([])
+    if (inside === 'Tracks' && open.length === 3 && (tag === 'MidiTrack' || tag === 'AudioTrack' || tag === 'GroupTrack')) tracks.push(Object.assign([], { group: tag === 'GroupTrack' }))
     if (inside === 'Events' && open.at(-2) === 'ArrangerAutomation' && open.at(-4) === 'MainSequencer' && (tag === 'MidiClip' || tag === 'AudioClip')) {
       clip = { audio: tag === 'AudioClip', depth: open.length + 1, values: new Map(), markers: [] }
       tracks.at(-1)?.push(clip)
@@ -86,7 +86,7 @@ export function clipsOf(xml) {
     }
     if (!empty) open.push(tag)
   }
-  return tracks.map((clips) => clips.map(({ audio, values, markers }) => {
+  return tracks.map((clips) => Object.assign(clips.map(({ audio, values, markers }) => {
     const number = (name) => Number(values.get(name) ?? 0)
     const [start, end] = [number('CurrentStart'), number('CurrentEnd')]
     if (values.get('Disabled') === 'true' || !(end > start) || start < 0) return
@@ -103,7 +103,7 @@ export function clipsOf(xml) {
     const looped = values.get('Loop/LoopOn') === 'true'
     // Without a loop it may begin after the recording has ended, or end before it begins.
     return { audio, start, end, silent: audio && (from < -1e-6 || !(from < seconds - 0.001)), looped }
-  }).filter(Boolean))
+  }).filter(Boolean), { group: clips.group }))
 }
 
 class Fault extends Error {}
@@ -203,6 +203,8 @@ function run({ wasm, app, engine }, xml, result, step) {
   }
 }
 
+// `RETURN` in session/session.blood.
+const RETURN = 2
 const isTrack = ({ kind }) => !kind
 
 function count({ tracks, clips, cells, main_effects: main, main_lanes: mainLanes }, lists) {
@@ -215,6 +217,29 @@ function count({ tracks, clips, cells, main_effects: main, main_lanes: mainLanes
 }
 
 /** Whether every clip of the set is in the song at its place, unless the report counts it. */
+/**
+ * The tracks of the song by id, each with its track in the set. Both are in the same order. A track with a rack whose chains
+ * run side by side is a group in the song, with a track for each chain that has the clips too.
+ */
+function pairs(wanted, tracks) {
+  const rest = tracks.filter(({ kind }) => kind !== RETURN)
+  const found = []
+  for (const set of wanted) {
+    const next = rest.shift()
+    if (!next) break
+    if (isTrack(next)) found.push([next.id, set])
+    else if (!set.group) {
+      const groups = new Set([next.id])
+      while (groups.has(rest[0]?.group)) {
+        const inside = rest.shift()
+        if (isTrack(inside)) found.push([inside.id, set])
+        else groups.add(inside.id)
+      }
+    }
+  }
+  return found
+}
+
 function checkClips(wanted, project, result) {
   // A list if the tempo changes. Clips that do not follow it then end at a beat that is not worked out here.
   const { bpm } = project
@@ -223,9 +248,9 @@ function checkClips(wanted, project, result) {
   const made = new Map(tracks.map(({ id }) => [id, []]))
   for (const { track, start, dur, tempo } of project.clips) made.get(track)?.push({ start, end: start + (dur * (tempo || bpm)) / 60, sure: steady || !!tempo })
   let [missing, late, short, outside] = [0, 0, 0, 0]
-  tracks.forEach(({ id }, i) => {
+  for (const [id, set] of pairs(wanted, project.tracks)) {
     const clips = made.get(id).sort((a, b) => a.start - b.start)
-    const own = (wanted[i] ?? []).sort((a, b) => a.start - b.start)
+    const own = set.sort((a, b) => a.start - b.start)
     let first = 0
     for (const { audio, start, end, silent } of own) {
       while (first < clips.length && clips[first].start < start - NEAR && !(clips[first].end > start + NEAR)) first++
@@ -244,7 +269,7 @@ function checkClips(wanted, project, result) {
       const place = own[at]
       if (!place || start < place.start - NEAR || (sure && end > place.end + NEAR)) outside++
     }
-  })
+  }
   // Tracks beyond the most that fit are named as such.
   const told = sum(result.leftOut.map((text) => Number(/^(\d+) clips?\b(?! of the Session)/.exec(text)?.[1] ?? 0)))
   if (missing > told) result.faults.push('Clips are missing, and the report does not say so.')

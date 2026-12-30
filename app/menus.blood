@@ -30,7 +30,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
             item(mut v, "import", "Import audio", 170.0, false, Msg.Import)
             item(mut v, "folder", "Import a folder…", 170.0, false, Msg.ImportFolder)
             item(mut v, "import-midi", "Import MIDI", 170.0, false, Msg.ImportMidi)
-            item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.OpenLiveSet)
+            item(mut v, "live", "Import from Ableton…", 170.0, false, Msg.LiveSets { msg: .Open })
             item(mut v, "reaper", "Import REAPER project…", 170.0, false, Msg.Reaper { msg: .Choose })
             item(mut v, "add-tracks", "Add tracks from a file…", 170.0, false, Msg.Tracks { msg: .Choose })
             divider(mut v, 3, 170.0, gap)
@@ -122,6 +122,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
+        .LiveSets => draw_live_sets(mut v, m)
         .LeftOut => if m.live is .Some(x) { draw_live_report(mut v, m, x) }
         .Inputs => {
             let names = m.rec.names
@@ -133,6 +134,8 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
         }
+        .PickInput { track } => draw_pick_menu(mut v, m, track)
+        .FewInputs => draw_few_inputs(mut v, m)
         .Preferences { page } => {
             let w = preferences_w()
             panel(mut v, m, (m.w - w) / 2.0, 80.0, w, preferences_h(m)) { mut v => draw_preferences(mut v, m, page) }

@@ -88,6 +88,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .MySounds { view: .Offer } { m.close_offer() }
             if m.menu is .Reaper { m.reaper = .None; m.ask(152, -1.0) }
             if m.drag.is_some() { m.cancel_drag() }
+            else if m.back_to_live_sets() { () }
             else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
             else if m.rec.stage is .CountIn { m.finish_take() }
@@ -107,6 +108,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Grid { msg: asked } => if m.drag.is_none() { m.on_launcher(move asked) }
+        .LiveSets { msg: asked } => if m.drag.is_none() { m.on_live_sets(move asked, mut cmds) }
         .Plugin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -114,6 +116,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .LaneRange { msg: asked } => cmds = m.on_lane_range(move asked, move cmds)
         .ShowLane { of } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -170,7 +173,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sound_written()
     m.sync_autos()
     m.focus_notes(mut cmds)
-    if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
+    // The effects and the instrument have their own track, which they reveal themselves.
+    if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
         m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })
@@ -358,12 +362,17 @@ priv fn command(mut m: Model, move msg: Msg) {
         .OpenFile => m.ask(CHOOSE_FILE, 0.0)
         .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .Guide => m.ask(136, 0.0)
+        .News { read } => m.on_news(read)
         .Idea { action } => on_idea(mut m, action)
         .Live { msg: asked } => m.on_live(asked)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
         .CheckMix { action } => check_mix(mut m, action)
+        .TakeUnsure => {
+            m.menu = .LiveSet
+            m.ask(CHOOSE_AUDIO_FOLDER, 1.0)
+        }
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -380,10 +389,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         .CloseRecorder => m.rec.open = false
         .OpenInput => m.open_input()
         .ChooseInput { device } => m.choose_input(device)
-        .ChooseChannel { channel } => {
-            m.rec.channel = channel
-            m.open_input()
+        .PickInput { track, pick } => {
+            m.menu = .None
+            m.pick_input(track, pick)
         }
+        .MoreArmed => m.more_armed()
         .CountIn { bars } => m.rec.bars = bars
         .MeasureDelay => m.measure_delay()
         .HearInput => m.hear(!m.rec.hear.on)
@@ -423,6 +433,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
         }
+        .Controllers { msg: action } => m.on_controllers(action)
         // These leave the panel open.
         .UseTheme { theme } => {
             m.menu = .Preferences { page: .Appearance }

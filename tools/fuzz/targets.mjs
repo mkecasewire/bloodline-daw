@@ -210,6 +210,10 @@ function ableton(modules, seeds) {
       app.load(text.encode(seeds.projects[0]))
       const before = app.save()
       const same = () => Buffer.compare(before, app.save()) === 0
+      const summary = new Uint8Array(app.call('app_live_summary', bytes.slice(), new Uint8Array(0), new Uint8Array(0)) >>> 0)
+      app.call('app_live_summary', bytes.slice(), new Uint8Array(0), summary)
+      const news = { rows: [{ at: 0, row: { name: 'Set', folder: 'D:/Sets', read: true, ...JSON.parse(new TextDecoder().decode(summary)) } }], waiting: 0, looking: false, stopped: false }
+      check(app.call('app_live_sets', app.handle, text.encode(JSON.stringify(news))), 'app_live_sets: refuses what app_live_summary said')
       if (!app.call('app_live_open', app.handle, text.encode('Set'), bytes.slice())) {
         check(same(), 'app_live_open: a refused set changed the project')
         return false
@@ -218,6 +222,7 @@ function ableton(modules, seeds) {
       app.call('app_live_needs', app.handle, json)
       const { files, sources } = JSON.parse(new TextDecoder().decode(json))
       check(app.call('app_live_found', app.handle, new Uint8Array(files.length).fill(1)), 'app_live_found: refuses one flag per file')
+      check(app.call('app_live_unsure', app.handle, text.encode(JSON.stringify(files.map(() => 'B Project/Samples')))), 'app_live_unsure: refuses one place per file')
       app.step()
       // The page leaves out a file that it cannot convert; here that is one that lasts too long.
       const ids = sources.map(({ file, map }, i) => {
@@ -302,6 +307,7 @@ const CALLS = {
     bl_sample_begin: ['h', 'id', 'channels', 'frames'],
     bl_sample_write: ['h', 'id', 'channel', 'at', 'f32'],
     bl_sample_drop: ['h', 'id'],
+    bl_room_step: ['h'],
     bl_play: ['h', 'time'],
     bl_stop: ['h'],
     bl_seek: ['h', 'time'],
@@ -315,10 +321,14 @@ const CALLS = {
     bl_note_keys: ['h', 'id', 'out64'],
     bl_latency: ['h'],
     bl_shed: ['h', 'level'],
-    bl_hear: ['h', 'id'],
-    bl_input: ['h', 'f32', 'same'],
+    bl_hear: ['h', 'channel', 'id'],
+    bl_input: ['h', 'channel', 'f32', 'same'],
     bl_played: ['h', 'id', 'f32', 'same'],
     bl_skip_late: ['h', 'channel'],
+    bl_outside: ['h', 'id', 'frames', 'channel'],
+    bl_outside_give: ['h', 'id', 'f32', 'same'],
+    bl_outside_take: ['h', 'id', 'out', 'same'],
+    bl_mixes_live: ['h'],
     bl_render: ['h', 'out', 'same'],
     bl_position: ['h'],
     bl_playing: ['h'],
@@ -385,6 +395,7 @@ const CALLS = {
     app_live_needs: ['h', 'out8'],
     app_live_report: ['h', 'out8'],
     app_live_found: ['h', 'out8'],
+    app_live_unsure: ['h', 'json'],
     app_live_converted: ['h', 'id', 'text'],
     app_live_build: ['h', 'ids'],
     app_file_ready: ['h'],
@@ -398,15 +409,23 @@ const CALLS = {
     app_tracks_add: ['h', 'json', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_news: ['h', 'text'],
+    app_run: ['h', 'text'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_companion: ['h', 'channel', 'frames', 'text'],
+    app_controllers: ['h', 'channel', 'text'],
+    app_control_snapshot: ['h', 'out8'],
+    app_control_gesture: ['h', 'channel', 'channel', 'id', 'time'],
+    app_controller_learn: ['h', 'out8'],
     app_sync: ['h', 'channel', 'json'],
     app_sync_config: ['h', 'out8'],
     app_follow_tempo: ['h', 'bpm'],
     app_transport_state: ['h', 'out64'],
     app_plugin_names: ['h', 'json'],
+    app_live_sets: ['h', 'json'],
+    app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
     app_sounds_audio: ['h', 'ids'],
     app_sounds_load: ['h', 'json'],
@@ -436,7 +455,8 @@ const CALLS = {
     app_live_keys: ['h', 'channel', 'time'],
     app_live_note: ['h', 'id', 'channel'],
     app_live_midi: ['h', 'text'],
-    app_input: ['h', 'channel'],
+    app_input: ['h', 'channel', 'channels'],
+    app_input_routes: ['h', 'ids'],
     app_finish: ['h', 'channel', 'out64', 'text'],
     app_match: ['h', 'channel', 'out64', 'text'],
     app_export_formats: ['h', 'channel'],
@@ -444,13 +464,13 @@ const CALLS = {
     app_export_settings: ['h', 'out8'],
     app_export_state: ['h', 'channel', 'time', 'time', 'time', 'frames', 'text'],
     app_inputs: ['h', 'text', 'channel'],
-    app_input_level: ['h', 'px'],
+    app_input_levels: ['h', 'f32'],
     app_input_delay: ['h', 'time', 'time', 'channel'],
     app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take_wheels: ['h', 'time', 'time', 'time'],
-    app_take: ['h', 'id', 'time', 'time', 'channels', 'channel'],
+    app_take: ['h', 'ids', 'time', 'time', 'channels', 'channel'],
     app_rescue_notes: ['h', 'id', 'time', 'time', 'channel', 'out64'],
-    app_rescue: ['h', 'id', 'time', 'time', 'time', 'channels', 'channel'],
+    app_rescue: ['h', 'ids', 'time', 'time', 'time', 'channels', 'channel'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],
     app_launched: ['h', 'channel'],

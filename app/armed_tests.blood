@@ -1,0 +1,124 @@
+namespace app
+
+// Tracks A and B of the song and two more, all armed, with a device of eight inputs open.
+priv fn band() -> (Rig, Vec<u32>) {
+    let r = ready()
+    for name in ["Snare", "Room"] { assert r.m.song.add_track(name).is_some() }
+    r.m.input_state(INPUT_OPEN, 8)
+    let ids = [t.id for t in r.m.song.project().tracks if t.kind == session.TRACK]
+    for id in ids { if !r.m.is_armed(id) { r.m.arm(id) } }
+    r.m.effects.clear()
+    r.redraw()
+    (r, ids)
+}
+
+test "each armed track gets an input of its own, and keeps the chosen one when it is armed again" {
+    let (r, ids) = band()
+    assert ids.len() == 4 && [a.pick.first for a in r.m.rec.armed] == [1, 2, 3, 4]
+    r.click_on(0, "Input of Snare")
+    r.click_on(0, "Inputs 5 + 6")
+    assert r.m.menu is .None && r.m.input_routes()[6..] == [ids[2], 5, 2, ids[3], 4, 1]
+    // The panel is open, so this lets go of the track.
+    r.m.arm(ids[2])
+    assert !r.m.is_armed(ids[2]) && r.m.rec.armed.len() == 3 && r.m.effects.is_empty()
+    r.m.arm(ids[2])
+    assert r.m.input_routes()[9..] == [ids[2], 5, 2]
+    // Someone else took it meanwhile.
+    r.m.arm(ids[2])
+    r.m.pick_input(ids[0], Pick { first: 6 })
+    r.m.arm(ids[2])
+    assert r.m.input_routes()[9..] == [ids[2], 1, 1]
+    for id in ids { r.m.arm(id) }
+    assert r.m.rec.armed.is_empty() && !r.m.rec.open && asked(mut r) == "8:0"
+}
+
+test "each input has its own meter, and a pair shows its louder side" {
+    let (r, ids) = band()
+    r.m.pick_input(ids[3], Pick { first: 7, pair: true })
+    r.m.input_levels([0.5, 1.25, 0.0, 0.0, 0.0, 0.0, 0.125, 0.25])
+    r.m.input_levels([0.25, std.f32.NAN, 0.0, 0.0])
+    assert [a.peak for a in r.m.rec.armed] == [0.5, 1.25, 0.0, 0.25] && r.m.rec.armed[0].level == 0.25
+    r.redraw()
+    assert r.controls("Input of B").len() == 1
+}
+
+test "a device without the chosen input says so and does not record" {
+    let (r, ids) = band()
+    r.m.pick_input(ids[1], Pick { first: 2, pair: true })
+    r.m.input_state(INPUT_OPEN, 2)
+    r.redraw()
+    // Only the left side of the pair is left.
+    assert r.m.rec.armed[1].pick == (Pick { first: 2 }) && r.m.input_routes()[..] == [ids[0], 1, 1, ids[1], 2, 1]
+    r.m.record()
+    assert !r.m.taking() && r.m.notice == "The input of Snare is not there: this browser offers 2 inputs of the device. Choose another one."
+    r.press_button("Are inputs missing?")
+    r.redraw()
+    assert r.m.menu is .FewInputs
+    r.m.menu = .None
+    let extra = r.m.song.add_track("Extra") ?? 0
+    r.m.arm(extra)
+    assert r.m.notice.starts_with("This browser offers 2 inputs") && r.m.input_routes()[6..] == [extra, 1, 1]
+}
+
+test "a take of four tracks becomes four clips in one undo step, with the takes of a loop for each" {
+    let (r, ids) = band()
+    let before = clips(r)
+    r.m.rec.bars = 0
+    r.m.record()
+    assert asked(mut r) == "86:0 9:1" && r.m.song.recording() == ids
+    r.redraw()
+    assert status_text(r.m) == "Recording to 4 tracks…"
+    r.m.transport(1.5, true)
+    r.m.input_levels([0.5, 0.5, 0.5, 0.5])
+    r.redraw()
+    assert r.m.rec.armed.view_of().all({ a => a.wave.len() == 1 })
+    r.m.record()
+    let samples = [sample(mut r.m, "take", 4.5) for _ in ids]
+    assert r.m.take(samples, 0.5, 2.0, 2, 1) && r.m.picked.len() == 4
+    for i in 0..4 {
+        assert r.m.song.clip(r.m.picked[i]) is .Some(c) && c.track == ids[i] && c.sample == samples[i]
+            && c.offset == 2.5 && c.dur == 2.0 && c.takes is .Some(x) && x.count == 2
+    }
+    assert r.m.song.undo() && clips(r) == before
+    // Without one of the recordings the others stay.
+    r.m.record()
+    r.m.record()
+    assert !r.m.take([samples[0], 0, samples[2]], 0.5, 0.0, 1, 0) && r.m.picked.len() == 2
+}
+
+test "recordings of one take that was cut off come back on tracks of their own, all or none" {
+    let r = Rig.empty()
+    let ids = [sample(mut r.m, "take", 2.0) for _ in 0..8]
+    let bad = ids.clone()
+    bad[7] = 99
+    assert !r.m.rescue(bad, 1.0, 0.0, 0.0, 1, 0) && r.m.song.project().tracks.is_empty()
+    assert r.m.rescue(ids, 1.0, 0.0, 0.0, 1, 0) && r.m.song.project().clips.len() == 8
+    assert r.m.song.project().tracks[7].name == "Rescued recording 8"
+    assert r.m.song.undo() && r.m.song.project().tracks.is_empty()
+}
+
+test "sixteen armed tracks show page by page, and the mixer arms too" {
+    let (r, ids) = band()
+    r.m.input_state(INPUT_OPEN, 32)
+    for i in 0..12 { r.m.arm(r.m.song.add_track("T$i") ?? 0) }
+    assert r.m.rec.armed.len() == 16
+    r.redraw()
+    let seen = 0u64
+    for _ in 0..8 {
+        if seen >= 16 { break }
+        for a in r.m.rec.armed { seen += r.controls("Input of ${track_name(r.m, a.track)}").len() }
+        r.m.more_armed()
+        r.redraw()
+    }
+    assert seen >= 16
+    for w in [700.0f64, 1024.0, 3000.0] { r.m.w = w; r.redraw() }
+    r.m.menu = .PickInput { track: ids[0] }
+    r.redraw()
+    r.m.menu = .None
+    r.m.w = 1440.0
+    r.m.mixer = true
+    r.redraw()
+    let (x, y, w, h) = r.controls("R")[1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert !r.m.is_armed(ids[1])
+}

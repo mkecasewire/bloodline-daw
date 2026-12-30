@@ -1,0 +1,52 @@
+namespace session
+
+test "undo and redo bring back long plugin settings, also those of a changed instrument" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let id = "5A1D0C113B7E4F029C6A2D8471E05B93"
+    let a = s.add_plugin(t, id, "A", "", 0) ?? 0
+    let b = s.set_plugin_instrument(t, id, "B", "") ?? 0
+    let (one, two) = ("QUJD".repeat(1000), "REVG".repeat(1000))
+    assert s.set_plugin_state(a, one) && s.set_plugin_state(b, one) && s.set_plugin_state(a, two)
+    let last = s.save()
+    assert s.set_name("Other") && s.undo() && s.save() == last
+    assert s.undo() && s.device(a) is .Some(d) && d.plugin is .Some(x) && s.settings(x.state) == one
+    assert s.undo() && s.device(b) is .Some(d) && d.plugin is .Some(x) && x.state.is_empty()
+    assert s.redo() && s.redo() && s.redo() && s.project().name == "Other" && s.undo() && s.save() == last
+}
+
+test "many edits keep megabytes of plugin settings only once, and old ones are forgotten" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let a = s.add_plugin(t, "5A1D0C113B7E4F029C6A2D8471E05B93", "A", "", 0) ?? 0
+    s.set_plugin_state(a, "QUJD".repeat(2000000))
+    for i in 0..60 { s.set_name("Song $i") }
+    assert s.texts.len() == 1
+    let steps: u64 = 0
+    while s.undo() { steps += 1 }
+    assert steps == 63
+    while s.redo() {}
+    assert s.device(a) is .Some(d) && d.plugin is .Some(x) && s.settings(x.state).len() == 8000000
+    // Every change of the settings is a text of its own, so only the last steps stay.
+    for i in 0..12 { s.set_plugin_state(a, "QUJ${["D", "E", "F"][i % 3]}".repeat(2000000 + i)) }
+    let held: u64 = 0
+    for x in s.texts { held += x.text.len() }
+    assert held <= MAX_HISTORY_TEXT && s.can_undo()
+}
+
+test "long plugin settings are whole in a saved song and in tracks for another one" {
+    let s = Session.new()
+    let t = s.add_track("T") ?? 0
+    let a = s.add_plugin(t, "5A1D0C113B7E4F029C6A2D8471E05B93", "A", "", 0) ?? 0
+    let long = "QUJD".repeat(1000)
+    let list = s.plugin_list()
+    s.set_plugin_state(a, long)
+    assert s.plugin_list() != list && s.save().contains(long) && !s.save().contains("#")
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.save() == s.save() && copy.project() == s.project() && copy.plugin_list() == s.plugin_list()
+    let .Some(file) = s.export_tracks([t]) else { assert false; return }
+    let other = Session.new()
+    let new = other.add_tracks(std.bytes.of_str(file), [])?
+    assert other.track(new[0]) is .Some(x) && other.whole_plugin(x.effects[0]) is .Some(p) && p.state == long
+}
