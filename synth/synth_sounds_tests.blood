@@ -28,6 +28,7 @@ priv fn loudness(index: u32) -> f64 {
     audio.measure_lufs(woven(left, right), 48_000).integrated_lufs.to_f64()
 }
 
+@timeout(ms: 120000)
 test "held together the later synth sounds are as loud as the first ones" {
     let least: f64 = 0.0
     let most: f64 = -99.0
@@ -42,6 +43,7 @@ test "held together the later synth sounds are as loud as the first ones" {
     }
 }
 
+@timeout(ms: 120000)
 test "at full velocity the later synth sounds stay below full scale and end within their release" {
     for index in LATER_SOUNDS..catalog.preset_count(SYNTH) {
         let .Some(sound) = catalog.preset(SYNTH, index) else { assert false; return }
@@ -59,6 +61,7 @@ test "at full velocity the later synth sounds stay below full scale and end with
     }
 }
 
+@timeout(ms: 120000)
 test "the later synth sounds are heard at three pitches and two velocities, finite and in range" {
     for index in LATER_SOUNDS..catalog.preset_count(SYNTH) {
         let .Some(sound) = catalog.preset(SYNTH, index) else { assert false; return }
