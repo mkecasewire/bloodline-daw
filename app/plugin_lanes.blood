@@ -178,3 +178,25 @@ pub fn app_plugin_moved(handle: u64, device: u32, setting: u32) -> bool {
     if s.model.menu is .PluginSettings { .. } { s.model.stale = true }
     true
 }
+
+/// Whether a knob that is turned in the window of a plugin writes its lane now.
+@export("app_plugin_writes")
+pub fn app_plugin_writes(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.writes()
+}
+
+/// A hand touches a knob in the window of a plugin (`phase` 0), moves it (1) or lets go (2). True while that writes its lane,
+/// and for 2 if it has a lane now.
+@export("app_plugin_turned")
+pub fn app_plugin_turned(handle: u64, device: u32, setting: u32, phase: u32, value: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !(value >= 0.0 && value <= 1.0) || !s.model.listed(device).view_of().any({ x => x.id == setting }) { return false }
+    if !(s.model.song.device(device) is .Some(d) && d.plugin.is_some()) { return false }
+    let turn = match phase { 0 => HandTurn.Touch, 1 => HandTurn.Move, 2 => HandTurn.Release, _ => return false }
+    let of = session.Control { track: s.model.track_of(device), target: device, param: setting }
+    s.model.stale = true
+    s.model.turn_knob(of, turn, value)
+}

@@ -1,0 +1,257 @@
+/// Effects on their way to another place: selected together, copied, pasted, dragged onto a track. And A and B of a device.
+namespace app;
+
+/// What this file keeps between two clicks.
+pub struct EffectDesk {
+    /// Effects chosen together, with the open one among them; read them through `chosen_effects`.
+    pub picked: Vec<u32> = []
+    /// The copied effects. Either these or `Model.clipboard`, so that there is one thing to paste.
+    pub held: Vec<session.EffectCopy> = []
+    /// The track that a dragged effect would go to, 0 for the main track, and whether as a copy.
+    pub over: Option<u32> = .None
+    pub copying: bool = false
+}
+
+/// What keys, menus and buttons ask for.
+@derive(Copy, Eq)
+pub enum ChainMsg {
+    Copy { cut: bool }
+    Paste
+    Duplicate
+    /// Opens the menu of the selected row.
+    Menu
+    /// Lets A or B be heard.
+    Hear { b: bool }
+    Switch
+    /// Copies the settings that are heard to the others.
+    Match
+    Reset
+}
+
+/// The selected effects in the order of the chain. Empty without an open chain.
+pub fn Model.chosen_effects(m: Model) -> Vec<u32> {
+    let .Some(d) = m.dock else { return [] }
+    if d.instrument || d.device == 0 { return [] }
+    if !m.desk.picked.contains(d.device) { return [d.device] }
+    [x.id for x in m.chain(d.track) if m.desk.picked.contains(x.id)]
+}
+
+/// Adds an effect to the selected ones or takes it away. With `through`, selects all from the open one to it.
+pub fn Model.choose_effect(mut m: Model, id: u32, through: bool) {
+    let .Some(d) = m.dock else { return }
+    let chain = [x.id for x in m.chain(d.track)]
+    let .Some(to) = chain.find_index({ x => x == id }) else { return }
+    if through {
+        m.desk.picked = chain[std.num.min(d.row, to)..std.num.max(d.row, to) + 1].to_vec()
+        return
+    }
+    let all = m.chosen_effects()
+    if !all.contains(id) { all.push(id) } else if all.len() > 1 { all.retain { x => x != id } }
+    m.pick_device(if all.contains(id) { id } else { all[0] })
+    m.desk.picked = move all
+}
+
+priv fn copied(n: u64) -> str { if n == 1 { "1 effect" } else { "$n effects" } }
+
+// Shows effects that were just placed.
+priv fn show_placed(mut m: Model, placed: session.Placed) {
+    m.pick_device(placed.ids[0])
+    m.desk.picked = placed.ids.clone()
+    if placed.cut_off > 0 {
+        m.notice = "${copied(placed.cut_off)} no longer ${if placed.cut_off == 1 { "follows" } else { "follow" }} another track here, because its sound would go round in a circle."
+    }
+}
+
+// Why effects cannot go to a track. A frozen track says so itself.
+priv fn no_place(m: Model, track: u32, notes: bool) -> str {
+    if notes && !(m.song.track(track) is .Some(t) && t.kind == session.TRACK) { return "Effects on notes work only on audio and instrument tracks." }
+    "No room here. A track holds up to ${session.MAX_EFFECTS} effects and a project up to ${session.MAX_DEVICES}."
+}
+
+/// Pastes the copied effects after the selected one of the open chain.
+priv fn Model.paste_chain(mut m: Model) {
+    if m.desk.held.is_empty() { m.notice = "Copy or cut an effect first."; return }
+    let .Some(d) = m.dock else { m.notice = "Open the effects of a track to paste ${copied(m.desk.held.len())}."; return }
+    if d.instrument { m.target_effects(d.track) }
+    let at = after_chosen(m, d.track)
+    let placed = m.song.paste_effects(m.desk.held, d.track, at)
+    if placed.ids.is_empty() { m.notice = no_place(m, d.track, m.desk.held.view_of().any({ x => x.is_on_notes() })); return }
+    show_placed(mut m, placed)
+}
+
+priv fn after_chosen(m: Model, track: u32) -> u64 {
+    let ids = m.chosen_effects()
+    let at: u64 = 0
+    let chain = m.chain(track)
+    for i in 0..chain.len() { if ids.contains(chain[i].id) { at = i + 1 } }
+    at
+}
+
+/// Handles a message of this file.
+pub fn Model.on_chain(mut m: Model, msg: ChainMsg, mut cmds: ui.Cmds<Msg>) {
+    let ids = m.chosen_effects()
+    let id = if m.dock is .Some(d) { d.device } else { 0 }
+    match msg {
+        .Copy { cut } => {
+            if ids.is_empty() { m.notice = "Select an effect first."; return }
+            let held = m.song.copy_effects(ids)
+            if cut && !m.remove_effects(ids) { return }
+            m.desk.held = move held
+            m.clipboard = .None
+            if cut { focus_row(m, mut cmds) } else { m.notice = "Copied ${copied(ids.len())}." }
+        }
+        .Paste => {
+            m.paste_chain()
+            focus_row(m, mut cmds)
+        }
+        .Duplicate => {
+            let .Some(d) = m.dock else { return }
+            if ids.is_empty() { return }
+            let placed = m.song.paste_effects(m.song.copy_effects(ids), d.track, after_chosen(m, d.track))
+            if placed.ids.is_empty() { m.notice = no_place(m, d.track, false) } else { show_placed(mut m, placed) }
+            focus_row(m, mut cmds)
+        }
+        .Menu => if m.dock is .Some(d) && d.device != 0 {
+            m.menu = .Effect { x: 60.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + DEVICE_H * (d.row - std.num.min(d.top, d.row) + 1).to_f64() }
+        }
+        .Hear { b } => if m.song.compared(id).1 != b { m.switch_sides(id) }
+        .Switch => m.switch_sides(id)
+        .Match => { let _ = m.song.match_settings(id) }
+        .Reset => m.reset_device(id)
+    }
+}
+
+priv fn Model.switch_sides(mut m: Model, id: u32) {
+    let first = !m.song.compared(id).0
+    if m.song.switch_settings(id) && first { m.notice = "B begins as a copy of A. Only the settings you hear are saved with the song." }
+}
+
+/// Removes effects as one undo step. False if one of them could not go.
+pub fn Model.remove_effects(mut m: Model, ids: [u32]) -> bool {
+    m.song.begin()
+    for id in ids { if !m.song.remove_device(id) { m.song.cancel(); return false } }
+    m.song.commit()
+    m.check_dock()
+    true
+}
+
+// Gives a device the settings it began with. What it follows and how it moves stay.
+priv fn Model.reset_device(mut m: Model, id: u32) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = found.to_owned()
+    if x.kind == session.PLUGIN { let _ = m.song.set_plugin_state(id, ""); return }
+    let track = if m.dock is .Some(d) { d.track } else { 0 }
+    let wet = m.song.track(track) is .Some(t) && t.kind == session.RETURN
+    m.song.begin()
+    let params = catalog.params(x.kind)
+    for i in 0..params.len() {
+        // As when it is added: the track itself is heard beside a return.
+        let value = if wet && params[i].name == "Mix" { params[i].max } else { params[i].default }
+        if x.params[i] != value { m.song.set_device_param(id, i.to_u32(), value) }
+    }
+    m.song.commit()
+}
+
+// Dragging
+
+// The track under the pointer, 0 for the main track. Not inside the effects panel.
+priv fn Model.goal_at(m: Model, x: f64, y: f64) -> Option<u32> {
+    if m.launch.open || y >= m.dock_top() { return .None }
+    if m.mixer {
+        if y < RULER_Y { return .None }
+        if x >= m.w - MAIN_W { return .Some(0) }
+        let (shown, w) = m.strips()
+        let ix = std.f64.floor(std.f64.max(0.0, x) / w).to_u64()
+        return if ix < shown { .Some(m.song.project().tracks[m.desk_first + ix].id) } else { .None }
+    }
+    if y < LANES_Y || x < TIMELINE_X { return .None }
+    let end = LANES_Y + m.lanes_h()
+    if y < end { m.track_at(y) } else if y < end + MAIN_H { .Some(0) } else { .None }
+}
+
+/// Follows a dragged effect with the pointer. False while it is still in the panel.
+pub fn Model.drag_to_track(mut m: Model, t: Touch) -> bool {
+    m.desk.copying = t.cmd
+    m.desk.over = m.goal_at(t.x, t.y)
+    if m.dock is .Some(d) && (m.desk.over.is_some() || t.x >= FILES_W) { m.dock = .Some(Dock { gap: .None, ..d }) }
+    m.desk.over.is_some() || t.x >= FILES_W
+}
+
+/// Puts dragged effects down: in their own chain, or on the track they were let go over.
+pub fn Model.drop_effects(mut m: Model, id: u32, copy: bool) {
+    let .Some(d) = m.dock else { return }
+    let over = std.mem.replace(mut m.desk.over, .None)
+    let ids = m.chosen_effects()
+    if !ids.contains(id) { ids = [id] }
+    m.dock = .Some(Dock { gap: .None, ..d })
+    let track = over ?? d.track
+    let at = if over.is_some() { session.MAX_EFFECTS } else if d.gap is .Some(gap) { gap } else { return }
+    if track == d.track && over.is_some() && !copy { return }
+    let notes = m.song.copy_effects(ids).view_of().any({ x => x.is_on_notes() })
+    let placed = if copy { m.song.paste_effects(m.song.copy_effects(ids), track, at) } else { m.song.move_effects(ids, track, at) }
+    if placed.ids.is_empty() { m.notice = no_place(m, track, notes); return }
+    if track != d.track { m.target_effects(track) }
+    show_placed(mut m, placed)
+}
+
+/// Marks the track that a dragged effect would go to.
+pub fn draw_effect_goal(mut v: ui.View<Msg>, m: Model) {
+    if !(m.drag is .Some(d) && d.moved && d.grab is .Device { .. }) { return }
+    let .Some(track) = m.desk.over else { return }
+    let row = m.song.project().tracks.find_index({ t => t.id == track }) ?? 0
+    let end = LANES_Y + m.lanes_h()
+    let (x, y, w, bottom) = if m.mixer {
+        if track == 0 { (m.w - MAIN_W, RULER_Y, MAIN_W, m.desk_end()) } else { (m.strip_x(row), RULER_Y, m.strips().1, m.desk_end()) }
+    } else if track == 0 { (TIMELINE_X, end, m.w - TIMELINE_X, end + MAIN_H) } else {
+        let top = LANES_Y + m.row_y(row)
+        (TIMELINE_X, std.f64.max(LANES_Y, top), m.w - TIMELINE_X, std.f64.min(end, top + m.height(track)))
+    }
+    if bottom <= y { return }
+    block(mut v, x, y, w, bottom - y, rgb(ON).with_alpha(0.25))
+    block(mut v, x, y, w, 2.0, rgb(SIGNAL))
+    write(mut v, if m.desk.copying { "Copy the effect here" } else { "Move the effect here" }, x + 6.0, y + 4.0, w - 8.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+}
+
+// Drawing
+
+/// The keys of a row of the chain.
+pub fn effect_keys(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { cmd: true }
+    v.on_key(.Char { ch: 'c' }, ctrl, Msg.Chain { msg: .Copy { cut: false } })
+    v.on_key(.Char { ch: 'x' }, ctrl, Msg.Chain { msg: .Copy { cut: true } })
+    v.on_key(.Char { ch: 'v' }, ctrl, Msg.Chain { msg: .Paste })
+    v.on_key(.Char { ch: 'd' }, ctrl, Msg.Chain { msg: .Duplicate })
+    v.on_key(.F { n: 10 }, ui.Mods { shift: true }, Msg.Chain { msg: .Menu })
+    v.on_key(.Char { ch: 63285 }, ui.Mods {}, Msg.Chain { msg: .Menu })
+}
+
+/// The menu of a row of the chain.
+pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    let w: f64 = 170.0
+    let held = !m.desk.held.is_empty()
+    panel(mut v, m, x, y, w, if held { 6.0 } else { 5.0 } * ITEM_H) { mut v =>
+        shortcut_item(mut v, "Cut", "Ctrl+X", w, Msg.Chain { msg: .Copy { cut: true } })
+        shortcut_item(mut v, "Copy", "Ctrl+C", w, Msg.Chain { msg: .Copy { cut: false } })
+        if held { shortcut_item(mut v, "Paste", "Ctrl+V", w, Msg.Chain { msg: .Paste }) }
+        shortcut_item(mut v, "Duplicate", "Ctrl+D", w, Msg.Chain { msg: .Duplicate })
+        item(mut v, "reset", "Reset settings", w, false, Msg.Chain { msg: .Reset })
+        shortcut_item(mut v, "Remove", "Delete", w, Msg.Device { msg: .Remove })
+    }
+}
+
+/// A and B of the open device, beside the tabs.
+pub fn draw_compare(mut v: ui.View<Msg>, m: Model, d: Dock) {
+    if m.song.device(d.device).is_none() { return }
+    let (has_b, b) = m.song.compared(d.device)
+    v.row("compare", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+        if has_b && m.w >= 1100.0 { line(mut v, "note", "${if b { "A" } else { "B" }} is not saved with the song", 11.0, 0, DIM_TEXT) }
+        group(mut v, "sides") { mut v =>
+            for side in [false, true] {
+                let name = if side { "B" } else { "A" }
+                value_button(mut v, name, "Settings $name", name, if side == b { .On } else { .Plain }, 26.0, 21.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), Msg.Chain { msg: .Hear { b: side } })
+            }
+        }
+        if has_b { button(mut v, "match", if b { "Copy B to A" } else { "Copy A to B" }, .Plain, 82.0, 21.0, false, Msg.Chain { msg: .Match }) }
+        button(mut v, "reset-all", "Reset settings", .Plain, 90.0, 21.0, false, Msg.Chain { msg: .Reset })
+    }
+}

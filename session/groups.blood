@@ -65,11 +65,11 @@ pub fn Session.ungroup(mut s: Session, id: u32) -> bool {
     finish(mut s, move before)
 }
 
-/// Sets how much of a track or group goes to a return, clamped to 0 to `MAX_GAIN`, adding the send if there is none.
-/// False from a return, to anything else than a return, and beyond `MAX_SENDS`.
+/// Sets how much of a track, group or return goes to a return, clamped to 0 to `MAX_GAIN`, adding the send if there is none.
+/// False to anything else than a return, for a return that would then feed itself, and beyond `MAX_SENDS`.
 pub fn Session.set_send(mut s: Session, track: u32, to: u32, gain: f64) -> bool {
     let .Some(i) = track_index(s.p, track) else { return false }
-    if s.p.tracks[i].kind == RETURN || kind_of(s.p, to) != .Some(RETURN) || !gain.is_finite() { return false }
+    if kind_of(s.p, to) != .Some(RETURN) || !gain.is_finite() { return false }
     let level = std.f64.clamp(gain, 0.0, MAX_GAIN)
     let before = s.p.clone()
     if s.p.tracks[i].sends.find_index({ x => x.to == to }) is .Some(k) {
@@ -79,6 +79,21 @@ pub fn Session.set_send(mut s: Session, track: u32, to: u32, gain: f64) -> bool 
         s.p.tracks[i].sends.push(Send { id, to, gain: level })
     }
     finish(mut s, move before)
+}
+
+/// Lets a send take the sound before volume and pan, or after them. False if there is none.
+pub fn Session.set_send_before(mut s: Session, track: u32, to: u32, before: bool) -> bool {
+    let .Some(i) = track_index(s.p, track) else { return false }
+    let .Some(k) = s.p.tracks[i].sends.find_index({ x => x.to == to }) else { return false }
+    let was = s.p.clone()
+    s.p.tracks[i].sends[k].before = before
+    finish(mut s, move was)
+}
+
+/// Whether a send from one to the other is possible: to a return whose sound does not reach the first, through sends, groups
+/// or the effects and motions that follow a track.
+pub fn Session.can_send(s: Session, track: u32, to: u32) -> bool {
+    track_index(s.p, track).is_some() && kind_of(s.p, to) == .Some(RETURN) && !has(fed_by(s.p, to), track)
 }
 
 /// Removes the send from a track to a return. False if there is none.

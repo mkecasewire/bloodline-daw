@@ -44,6 +44,30 @@ pub const ARP_HOLD: u32 = 6
 pub const ARP_SEED: u32 = 7
 /// Semitones from one time to the next.
 pub const ARP_SIZE: u32 = 8
+/// Begins the pattern this many notes later.
+pub const ARP_OFFSET: u32 = 9
+/// How often the pattern plays before it falls silent, 0 without end.
+pub const ARP_REPEATS: u32 = 10
+/// 0 begins the pattern again with a new chord only, 1 with every new key, 2 also at every `ARP_EVERY` of the song.
+pub const ARP_RESTART: u32 = 11
+/// 0 a quarter of a beat, and each choice twice the one before.
+pub const ARP_EVERY: u32 = 12
+/// 0 straight, 1 swings eighths of the song, 2 sixteenths, 3 thirty-seconds, each as triplets.
+pub const ARP_GROOVE: u32 = 13
+/// 0 counts `ARP_SIZE` in semitones, 1 in steps of the scale.
+pub const ARP_FOLLOW: u32 = 14
+/// The scale's first note, C = 0.
+pub const ARP_TONIC: u32 = 15
+/// Position in `SCALE_NAMES`.
+pub const ARP_SCALE: u32 = 16
+/// 1 lets the strength move to `ARP_FADE_TO`.
+pub const ARP_FADE: u32 = 17
+/// How long that takes, in beats.
+pub const ARP_FADE_BEATS: u32 = 18
+/// Where it ends.
+pub const ARP_FADE_TO: u32 = 19
+/// 1 begins the fade again with the pattern.
+pub const ARP_FADE_AGAIN: u32 = 20
 
 /// First of the six added notes. Each is a distance from the key, and 0 adds nothing.
 pub const CHORD_NOTE: u32 = 0

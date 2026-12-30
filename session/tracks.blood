@@ -14,7 +14,7 @@ priv fn add(mut s: Session, name: str, kind: u32) -> Option<u32> {
 }
 
 /// Copies a track with its clips, cells, sends, devices and automation to just below it. The copy of a group holds copies of its members.
-/// The copy of a return has no sends to it.
+/// The copy of a return has no sends to it, but those that it has itself.
 pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     let .Some(top) = track_index(s.p, id) else { return .None }
     let before = s.p.clone()
@@ -99,6 +99,11 @@ pub fn Session.set_track_gain(mut s: Session, id: u32, gain: f64) -> bool {
 /// Sets a track's pan, clamped to -1 (left) to 1 (right).
 pub fn Session.set_track_pan(mut s: Session, id: u32, pan: f64) -> bool {
     pan.is_finite() && edit_track(mut s, id, { mut t => t.pan = std.f64.clamp(pan, -1.0, 1.0) })
+}
+
+/// Has a track heard later than the others, or earlier below 0, in seconds, clamped to `MAX_TRACK_DELAY` either way.
+pub fn Session.set_track_delay(mut s: Session, id: u32, seconds: f64) -> bool {
+    seconds.is_finite() && edit_track(mut s, id) { mut t => t.delay = std.f64.clamp(seconds, -MAX_TRACK_DELAY, MAX_TRACK_DELAY) }
 }
 
 /// Mutes or unmutes a track.

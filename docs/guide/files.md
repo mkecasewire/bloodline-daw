@@ -70,6 +70,29 @@ to open it, or type a name or a style, such as "house", above the list.
 A sound you place becomes a file in **Project audio**. If you change the tempo later, drag the
 loop in again to get it at the new tempo.
 
+## Use your own sample folders
+
+Click **Sounds**, then **Add a folder…** below the list. The folder appears below the built-in groups with
+the folders in it. Only the names are read, so a large collection is there quickly, and nothing is copied into the
+song until you place a sound.
+
+- Listen, drag and double-click as with the built-in sounds. With **Auto** on, the up and down arrows play one
+  sound after the other.
+- If a file says its tempo, in its tags or in a name such as `Break 95 BPM.wav`, you hear it at the tempo of the
+  song, and in time with it while the song plays. A loop placed on a track
+  follows the tempo of the song too. Files over a minute play at their own tempo.
+- The field above the list searches the built-in sounds, your folders and **My sounds** at once. The names of folders
+  count too, so `packs kick` finds the kicks in **Packs**.
+- Click the star at the left of a chosen sound to find it under **Favourites**. **Used last** has the last fifty sounds
+  that you placed.
+- Click a sound under **My sounds** to put it on the track whose instrument or effects are open.
+- **…** beside a folder looks for new files or removes the folder from the list. Your files are never changed.
+
+Chrome and Edge remember the folder. After a restart they may ask again: click **Allow** beside it, or play one of its
+sounds. Firefox cannot keep a folder. The names and stars stay, but click **Choose** beside the folder and choose it again
+before you listen. With the Bloodline Companion app running, Firefox uses that instead: you choose the folder
+once, in the companion's window. **Forget sound folders…** there takes it back.
+
 ## Import MIDI
 
 Choose **Import MIDI** or drop a `.mid` or `.midi` file on the arrangement. Each part
@@ -77,10 +100,19 @@ with notes gets its own track. Open a clip to [edit its notes](notes.md).
 A song without clips takes over the tempo and time signature of the file, with all their changes.
 In a song with clips, the new notes follow your tempo.
 
-Channel 10 plays the drum machine. Notes without a matching pad can be silent.
-Other parts start with a synth. The sustain pedal, modulation and pitch bends of up to two
-semitones carry over. The file's instrument choices, other controllers, aftertouch, lyrics
-and markers do not.
+Each part gets the instrument of ours that is nearest to the one the file names, and a track
+without a name is called after it. Channel 10 plays the drum machine, where notes without a
+matching pad can be silent. A part without an instrument in the file starts with a synth. If the
+instrument changes within a track, the notes from there get a track of their own.
+
+Volume and pan set the mixer, and become [automation](automation.md) where they move. The sustain
+pedal, modulation and pitch bends of up to two semitones carry over. Markers become named parts of
+the song, and lyrics go to the notes beside the song. Other controllers and aftertouch do not
+carry over. A song holds up to 200,000 notes.
+
+If you use a SoundFont (`.sf2`), its panel opens after the import. Choose the file if it is not
+open, then **Use it for all parts of your MIDI file**. You can also do that later: [open the
+file](soundfonts.md) and the same line is on top of its sounds.
 Check the status line for anything left out.
 
 ## Import from Ableton Live

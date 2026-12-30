@@ -5,6 +5,7 @@ namespace engine
 priv fn major(transpose: f64) -> Vec<f64> {
     let words = [catalog.NOTE_SCALE.to_f64(), catalog.param_count(catalog.NOTE_SCALE).to_f64()]
     for p in catalog.params(catalog.NOTE_SCALE) { words.push(p.default) }
+    words.push(0.0)
     words[2 + catalog.SCALE_TRANSPOSE.to_u64()] = transpose
     words
 }
@@ -34,6 +35,14 @@ test "bad words, keys and buffers change nothing" {
     let long = major(0.0)
     long.push(203.0)
     let bad: Vec<Vec<f64>> = [[203.0], [203.0, 18.0], [1.0, 0.0], [std.f64.NAN, 1.0], major(99.0), major(std.f64.INFINITY), long]
+    // Lanes: a number of them, a setting, a number of points, and points that are not there or not in order.
+    let broken: Vec<Vec<f64>> = [[], [19.0], [1.0], [1.0, 18.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 2.0, 0.0, 0.0], [1.0, 0.0, 2.0, 4.0, 0.0, 0.0, 0.0], [1.0, 0.0, std.f64.NAN], [1.0, 0.0, 1.0, std.f64.NAN, 0.0]]
+    for lanes in broken {
+        let words = major(0.0)
+        let _ = words.pop() catch { NotFound { .. } => assert false }
+        for x in lanes { words.push(x) }
+        bad.push(words)
+    }
     for words in bad {
         assert e.set_note_effects(words, mut out).is_none()
     }
@@ -49,6 +58,7 @@ test "an arpeggio follows the song, and a chord outlives a stop" {
     assert e.set_plan(organ([])) == PLAN_OK
     let words: Vec<f64> = [catalog.NOTE_ARPEGGIATOR.to_f64(), catalog.param_count(catalog.NOTE_ARPEGGIATOR).to_f64()]
     for p in catalog.params(catalog.NOTE_ARPEGGIATOR) { words.push(p.default) }
+    words.push(0.0)
     assert e.set_note_effects(words, mut out) == .Some(0) && e.give_key(60, 0.5, true) && e.give_key(64, 0.5, true)
     let starts: Vec<f64> = []
     e.play(0.0)
@@ -64,6 +74,7 @@ test "an arpeggio follows the song, and a chord outlives a stop" {
     assert taken(mut e).is_empty() && (last.is_empty() || last[last.len() - 1] == 0.0)
     let chord: Vec<f64> = [catalog.NOTE_CHORD.to_f64(), catalog.param_count(catalog.NOTE_CHORD).to_f64()]
     for p in catalog.params(catalog.NOTE_CHORD) { chord.push(p.default) }
+    chord.push(0.0)
     assert e.set_note_effects(chord, mut out).is_some()
     e.play(0.0)
     assert e.give_key(60, 0.5, true) && taken(mut e) == [60.0, 0.5, 64.0, 0.5, 67.0, 0.5]
@@ -78,6 +89,7 @@ test "an arpeggio stays on the beat and in its order when the tempo changes" {
     assert e.set_plan(changing([])) == PLAN_OK
     let words: Vec<f64> = [catalog.NOTE_ARPEGGIATOR.to_f64(), catalog.param_count(catalog.NOTE_ARPEGGIATOR).to_f64()]
     for p in catalog.params(catalog.NOTE_ARPEGGIATOR) { words.push(p.default) }
+    words.push(0.0)
     // One key each beat.
     words[2 + notefx.ARP_STEP.to_u64()] = 2.0
     assert e.set_note_effects(words, mut out) == .Some(0) && e.give_key(60, 0.5, true) && e.give_key(64, 0.5, true)
