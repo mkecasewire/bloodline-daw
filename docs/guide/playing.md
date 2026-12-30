@@ -69,4 +69,19 @@ effect on the track adds a little more.
 If the sound comes late, use speakers or headphones with a cable: Bluetooth adds a delay
 that Bloodline can't remove.
 
+## When a device goes away
+
+Unplugged headphones, a Bluetooth break or a closed laptop do not harm the song. A line at the
+top of the page says what happened and goes away when all is well again.
+
+- After a short break the song goes on by itself. After half a minute or more, or when the
+  computer slept, it stops where it was. **Shift+Space** goes on from there.
+- A recording ends when its microphone or the sound is gone. Everything up to then is kept. The
+  microphone opens again when you plug it in.
+- Notes held on a MIDI keyboard end when it is unplugged. Plug it in again and play on.
+- When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
+  again and Bloodline finds it by itself.
+
+If there is still no sound, click the page once and check the output in the preferences.
+
 To keep what you play, see [Record notes and sound](recording.md).

@@ -73,6 +73,8 @@ test('an unplugged device falls back once with a message, and comes back by itse
   await new Promise(setImmediate)
   assert.equal(r.context.sinkId, 'h')
   assert.equal(r.last().chosen, 2)
+  // An empty text takes the sentence back.
+  assert.deepEqual(r.reports.slice(1), [''])
 })
 
 test('a device with a new id is found by its name', async () => {

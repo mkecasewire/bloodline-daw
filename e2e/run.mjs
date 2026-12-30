@@ -11,14 +11,14 @@ import { serve } from '../tools/serve.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const here = join(root, 'e2e')
 
-/** Serves web/, dist/engine.wasm and page/ as one site, so a change in web/ needs no build. Returns its address. */
+/** Serves web/, the built .wasm files and page/ as one site, so a change in web/ needs no build. Returns its address. */
 async function site() {
   const folder = join(here, 'out/site')
   rmSync(folder, { recursive: true, force: true })
   // Without the unit tests, which `node --test` would find there.
   cpSync(join(root, 'web'), folder, { recursive: true, filter: (path) => !path.endsWith('.test.mjs') })
   cpSync(join(here, 'page'), folder, { recursive: true })
-  cpSync(join(root, 'dist/engine.wasm'), join(folder, 'engine.wasm'))
+  for (const file of readdirSync(join(root, 'dist'))) if (file.endsWith('.wasm')) cpSync(join(root, 'dist', file), join(folder, file))
   const server = serve(folder).listen(0, '127.0.0.1')
   await once(server, 'listening')
   return `http://localhost:${server.address().port}`
