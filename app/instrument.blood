@@ -692,6 +692,9 @@ priv fn sample_wave(mut v: ui.View<Msg>, m: Model, dev: session.Device, id: u32)
         write(mut v, "Sample", 8.0, 8.0, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
         let unsure = m.clip_sound.unsure == dev.id && dev.params[catalog.SAMPLER_ROOT.to_u64()] == PLAIN_KEY
         write(mut v, if unsure { "No clear pitch: plays as recorded on C4." } else { "Loop edits start on the next note." }, 8.0, 37.0 + h, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        if m.song.sample(id).is_some() { v.stack("loop", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (w - 62.0).to_f32(), top: (32.0 + h).to_f32() } }) { mut v =>
+            button(mut v, "find", "Find loop", .Plain, 70.0, 22.0, false, .FindLoop)
+        } }
         block(mut v, 8.0, 28.0, w, h, rgb(LANE))
         if m.song.sample(id) is .Some(s) {
             write(mut v, clock_text(s.seconds(), 2), 8.0, 8.0, w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))

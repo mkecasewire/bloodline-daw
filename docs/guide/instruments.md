@@ -82,6 +82,8 @@ a long list. Choose a recording to assign it.
   repeats from the loop point. Move the loop handle to change what repeats.
   Loop edits take effect on the next note. With a handle selected, use the
   left and right arrows to move one frame, or **Shift** and an arrow for ten.
+- **Find loop** listens for a part between **Start** and **End** that can repeat unheard, so that a key can be held. It turns **Loop**
+  on and sets its start, its end and the **Crossfade**. Press it again for up to five different ones. Drums have none.
 - **Filter and more** has a filter with its own envelope, an envelope for the pitch, and four settings for how notes play.
 - **One voice** ends a note when the next one starts, as for a bass.
 - **Glide** slides from one note to the next. With **One voice** on, only notes that overlap slide, and the
