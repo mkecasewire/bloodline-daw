@@ -1,0 +1,179 @@
+namespace fx
+
+/// Instantaneous carrier frequency samples `(midpoint_s, hz)` from upward zero crossings after `skip` frames.
+priv fn flanger_test_inst_freqs(xs: [f32], skip: u64, rate: f64) -> (Vec<f64>, Vec<f64>) {
+    let times: Vec<f64> = []
+    let freqs: Vec<f64> = []
+    let have_prev = false
+    let prev_t: f64 = 0.0
+    for i in (skip + 1)..xs.len() {
+        let a = xs[i - 1].to_f64()
+        let b = xs[i].to_f64()
+        if a <= 0.0 && b > 0.0 {
+            let frac = -a / (b - a)
+            let t = ((i - 1).to_f64() + frac) / rate
+            if have_prev {
+                times.push(0.5 * (prev_t + t))
+                freqs.push(1.0 / (t - prev_t))
+            }
+            prev_t = t
+            have_prev = true
+        }
+    }
+    (times, freqs)
+}
+
+/// Upward crossing times (in seconds) where `vals` rises past `level`.
+priv fn flanger_test_up_crossings(times: [f64], vals: [f64], level: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for k in 1..vals.len() {
+        if vals[k - 1] <= level && vals[k] > level {
+            let frac = (level - vals[k - 1]) / (vals[k] - vals[k - 1])
+            out.push(times[k - 1] + frac * (times[k] - times[k - 1]))
+        }
+    }
+    out
+}
+
+/// Measures the LFO sweep rate in Hz directly from the modulated 2 kHz wet output.
+priv fn flanger_test_measure_rate(xs: [f32], carrier_hz: f64, skip: u64, rate: f64) -> f64 {
+    let (times, freqs) = flanger_test_inst_freqs(xs, skip, rate)
+    let crosses = flanger_test_up_crossings(times, freqs, carrier_hz)
+    assert crosses.len() >= 3
+    (crosses.len() - 1).to_f64() / (crosses[crosses.len() - 1] - crosses[0])
+}
+
+/// Peak-to-peak instantaneous frequency deviation in Hz measured from the output audio.
+priv fn flanger_test_freq_swing(xs: [f32], skip: u64, rate: f64) -> f64 {
+    let (_, freqs) = flanger_test_inst_freqs(xs, skip, rate)
+    assert freqs.len() >= 10
+    let lo = freqs[0]
+    let hi = freqs[0]
+    for f in freqs {
+        if f < lo { lo = f }
+        if f > hi { hi = f }
+    }
+    hi - lo
+}
+
+test "flanger modulation rate matches Hz setting in the output" {
+    let carrier = sine(192_000, 2000.0, 0.8, 48_000.0)
+    for hz in [1.0f64, 2.5, 6.0] {
+        let d = device(FLANGER, RATE, [
+            (FLANGER_SYNC, 0.0), (FLANGER_RATE, hz), (FLANGER_DEPTH, 100.0),
+            (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+        ])
+        let (l, _) = both(mut d, carrier)
+        let got = flanger_test_measure_rate(l, 2000.0, 1000, 48_000.0)
+        assert (got / hz - 1.0).abs() < 0.02
+    }
+}
+
+test "flanger beat sync locks modulation rate to tempo across BPMs" {
+    let carrier = sine(192_000, 2000.0, 0.8, 48_000.0)
+    for c in [(60.0f64, 0.5f64), (120.0, 1.0), (180.0, 1.5), (180.0, 0.5), (60.0, 1.0)] {
+        let (bpm, beats) = c
+        let want = bpm / (60.0 * beats)
+        let d = device(FLANGER, RATE, [
+            (FLANGER_SYNC, 1.0), (FLANGER_BEATS, beats), (FLANGER_DEPTH, 100.0),
+            (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+        ])
+        assert d.set_tempo(bpm)
+        let (l, _) = both(mut d, carrier)
+        let got = flanger_test_measure_rate(l, 2000.0, 1000, 48_000.0)
+        assert (got / want - 1.0).abs() < 0.02
+    }
+    // Reset preserves tempo so beat-synced modulation keeps running at the set BPM.
+    let d = device(FLANGER, RATE, [
+        (FLANGER_SYNC, 1.0), (FLANGER_BEATS, 1.0), (FLANGER_DEPTH, 100.0),
+        (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+    ])
+    assert d.set_tempo(180.0)
+    let _ = both(mut d, sine(4000, 2000.0, 0.8, 48_000.0))
+    d.reset()
+    let (l, _) = both(mut d, carrier)
+    let got = flanger_test_measure_rate(l, 2000.0, 1000, 48_000.0)
+    assert (got / 3.0 - 1.0).abs() < 0.02
+}
+
+test "flanger modulation depth grows pitch swing and creates sweeping comb notches" {
+    let carrier = sine(96_000, 2000.0, 0.8, 48_000.0)
+    let d0 = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 0.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+    ])
+    let d40 = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 40.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+    ])
+    let d100 = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 100.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+    ])
+    let (l0, _) = both(mut d0, carrier)
+    let (l40, _) = both(mut d40, carrier)
+    let (l100, _) = both(mut d100, carrier)
+    let swing0 = flanger_test_freq_swing(l0, 1000, 48_000.0)
+    let swing40 = flanger_test_freq_swing(l40, 1000, 48_000.0)
+    let swing100 = flanger_test_freq_swing(l100, 1000, 48_000.0)
+    assert swing0 < 1.0
+    assert swing40 > 40.0
+    assert swing100 > 2.2 * swing40
+
+    // At Mix = 50%, sweeping delay crosses 0.5 ms (half-cycle of 1 kHz), creating deep comb cancellations.
+    let tone = sine(48_000, 1000.0, 0.8, 48_000.0)
+    let comb = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 100.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 50.0),
+    ])
+    let (cl, _) = both(mut comb, tone)
+    let lo_rms: f64 = 1.0e9
+    let hi_rms: f64 = 0.0
+    let win: u64 = 48
+    for m in 20..(cl.len() / win) {
+        let rms = std.f64.sqrt(power(cl[m * win..(m + 1) * win]) / win.to_f64())
+        if rms < lo_rms { lo_rms = rms }
+        if rms > hi_rms { hi_rms = rms }
+    }
+    assert lo_rms < 0.05
+    assert hi_rms > 0.50
+}
+
+test "flanger stereo spread moves from identical mono to 180 degrees out of phase" {
+    let carrier = sine(144_000, 2000.0, 0.8, 48_000.0)
+    let mono = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 100.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 100.0),
+    ])
+    let (ml, mr) = both(mut mono, carrier)
+    assert ml == mr
+
+    let wide = device(FLANGER, RATE, [
+        (FLANGER_RATE, 2.0), (FLANGER_DEPTH, 100.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 100.0), (FLANGER_MIX, 100.0),
+    ])
+    let (wl, wr) = both(mut wide, carrier)
+    let (tl, fl) = flanger_test_inst_freqs(wl, 1000, 48_000.0)
+    let (tr, fr) = flanger_test_inst_freqs(wr, 1000, 48_000.0)
+    let cl = flanger_test_up_crossings(tl, fl, 2000.0)
+    let cr = flanger_test_up_crossings(tr, fr, 2000.0)
+    assert cl.len() >= 3 && cr.len() >= 3
+    let raw_lag = (cr[0] - cl[0]) * 2.0
+    let lag = raw_lag - std.f64.floor(raw_lag)
+    assert (lag - 0.5).abs() < 0.02
+}
+
+test "flanger positive feedback boosts even harmonics while negative feedback boosts odd harmonics" {
+    let imp = impulse(8192)
+    let d0 = device(FLANGER, RATE, [(FLANGER_DEPTH, 0.0), (FLANGER_FEEDBACK, 0.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 50.0)])
+    let dp = device(FLANGER, RATE, [(FLANGER_DEPTH, 0.0), (FLANGER_FEEDBACK, 80.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 50.0)])
+    let dn = device(FLANGER, RATE, [(FLANGER_DEPTH, 0.0), (FLANGER_FEEDBACK, -80.0), (FLANGER_SPREAD, 0.0), (FLANGER_MIX, 50.0)])
+    let (l0, _) = both(mut d0, imp)
+    let (lp, _) = both(mut dp, imp)
+    let (ln, _) = both(mut dn, imp)
+    // Static minimum delay is 0.3 ms (14.4 samples): zero feedback ends before frame 25; ±80% rings past frame 100.
+    assert power(l0[25..]) == 0.0
+    assert power(lp[25..]) > 0.15
+    assert power(ln[25..]) > 0.15
+    assert power(lp[100..]) > 0.01
+    assert power(ln[100..]) > 0.01
+    // Integer comb peak at 1/0.0003 = 3333.3 Hz (+11.7 dB for +fb over -fb at Mix=50%), odd at 1666.7 Hz (+19.1 dB for -fb).
+    let even_hz = 1.0 / 0.0003
+    let odd_hz = 0.5 / 0.0003
+    assert db(spectrum_at(lp, even_hz, 48_000.0) / spectrum_at(ln, even_hz, 48_000.0)) > 10.0
+    assert db(spectrum_at(ln, odd_hz, 48_000.0) / spectrum_at(lp, odd_hz, 48_000.0)) > 15.0
+}

@@ -1,2 +1,289 @@
-/// A guitar and bass amplifier with a speaker cabinet.
+/// A guitar and bass amplifier with a speaker cabinet and a microphone, all of it calculated.
+///
+/// The sound goes through the input level and gate, two to four amplifying stages with filters between them, tone
+/// controls, an output stage whose supply gives way under load, and the cabinet. The left and right channels are two
+/// amplifiers on one supply. All memory is taken in `Amp.new`; `set`, `process` and `reset` allocate nothing.
 namespace amp
+
+/// The most frames one `Amp.process` call takes.
+pub const MAX_BLOCK: u64 = 4096
+
+/// Which amplifier: one of the characters below. A change crossfades.
+pub const CHARACTER: u64 = 0
+/// Level into the amplifier.
+pub const INPUT: u64 = 1
+/// Switches the noise gate on.
+pub const GATE: u64 = 2
+/// Peak level after `INPUT` under which the gate closes.
+pub const GATE_LEVEL: u64 = 3
+/// How far the stages are driven, with the loudness held about equal.
+pub const GAIN: u64 = 4
+/// Low tone control.
+pub const BASS: u64 = 5
+/// Middle tone control.
+pub const MIDDLE: u64 = 6
+/// High tone control.
+pub const TREBLE: u64 = 7
+/// How far the output stage gives way under load.
+pub const SAG: u64 = 8
+/// Speaker cabinet: `NO_CABINET` or one of three sizes. A change crossfades.
+pub const CABINET: u64 = 9
+/// Microphone position, from the middle of the speaker to its edge.
+pub const MICROPHONE: u64 = 10
+/// Level out of the amplifier.
+pub const OUTPUT: u64 = 11
+/// Number of parameters.
+pub const PARAMS: u64 = 12
+
+/// Two gentle stages and scooped tone controls.
+pub const CLEAN: u32 = 0
+/// Two stages that bend softly and early.
+pub const WARM: u32 = 1
+/// Three stages with tight lows.
+pub const CRUNCH: u32 = 2
+/// Four stages, the last with a hard bend.
+pub const HIGH_GAIN: u32 = 3
+/// Two stages that keep the lowest notes.
+pub const BASS_AMP: u32 = 4
+/// The characters by number.
+pub const CHARACTERS: [str; 5] = ["Clean", "Warm", "Crunch", "High gain", "Bass"]
+
+/// No cabinet, for use with a recorded response.
+pub const NO_CABINET: u32 = 0
+/// The cabinets by number.
+pub const CABINETS: [str; 4] = ["Off", "Small", "Medium", "Large"]
+
+/// One parameter. Its index is its position in `params`, and never changes.
+pub struct Param {
+    pub name: str
+    /// Display unit, empty for a plain number.
+    pub unit: str = ""
+    pub min: f64 = 0.0
+    pub max: f64
+    pub default: f64 = 0.0
+    /// Only whole numbers are accepted: a switch (0 or 1) or a choice.
+    pub whole: bool = false
+}
+
+/// Describes one parameter, or `.None` for an unknown index.
+pub fn param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        CHARACTER => .Some(Param { name: "Character", max: 4.0, default: 1.0, whole: true })
+        INPUT => .Some(Param { name: "Input", unit: "dB", min: -24.0, max: 24.0 })
+        GATE => .Some(Param { name: "Gate", max: 1.0, whole: true })
+        GATE_LEVEL => .Some(Param { name: "Gate level", unit: "dB", min: -90.0, max: -20.0, default: -60.0 })
+        GAIN => .Some(Param { name: "Gain", unit: "%", max: 100.0, default: 50.0 })
+        BASS => .Some(Param { name: "Bass", unit: "%", max: 100.0, default: 50.0 })
+        MIDDLE => .Some(Param { name: "Middle", unit: "%", max: 100.0, default: 50.0 })
+        TREBLE => .Some(Param { name: "Treble", unit: "%", max: 100.0, default: 50.0 })
+        SAG => .Some(Param { name: "Sag", unit: "%", max: 100.0, default: 50.0 })
+        CABINET => .Some(Param { name: "Cabinet", max: 3.0, default: 2.0, whole: true })
+        MICROPHONE => .Some(Param { name: "Microphone", unit: "%", max: 100.0, default: 30.0 })
+        OUTPUT => .Some(Param { name: "Output", unit: "dB", min: -24.0, max: 24.0 })
+        _ => .None
+    }
+}
+
+/// The parameters in index order.
+pub fn params() -> Vec<Param> {
+    let all: Vec<Param> = []
+    while param(all.len().to_u32()) is .Some(p) { all.push(p.clone()) }
+    all
+}
+
+/// Whether the setting is in range and, for a switch or choice, a whole number.
+pub fn Param.accepts(p: Param, value: f64) -> bool {
+    value >= p.min && value <= p.max && (!p.whole || std.f64.floor(value) == value)
+}
+
+/// Frames from one update of the moving settings to the next; the values in between lie on straight lines.
+priv const TICK: u64 = 16
+/// Time for a parameter change to arrive, in seconds.
+priv const GLIDE_S: f64 = 0.02
+/// Crossfade to another character or cabinet, in seconds.
+priv const FADE_S: f64 = 0.04
+/// The loudest level that enters the amplifier. The stages are far into their limits by then.
+priv const LOUDEST: f32 = 1000.0
+priv const LARGEST_F32: f32 = 3.4028234e38
+
+/// An amplifier with its settings and its sound still ringing.
+pub struct Amp {
+    priv rate: f64
+    /// Where each parameter is heading, where it is, and how many ticks it still has to go.
+    priv target: [f64; 12]
+    priv now: [f64; 12]
+    priv ticks: [u64; 12]
+    /// Two complete amplifiers, so that one can fade into the other.
+    priv voices: Vec<Voice>
+    priv active: u64
+    /// Frames left of the crossfade to the other voice, 0 when there is none.
+    priv fade: u64
+    priv tick: u64
+    priv gate: Gate
+    /// No audio has gone through since `new` or `reset`, so settings apply at once instead of gliding.
+    priv fresh: bool
+}
+
+/// An amplifier with every parameter at its default, or `.None` for a rate outside 8000..=192000.
+pub fn Amp.new(rate: f32) -> Option<Amp> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let hz = rate.to_f64()
+    let values: [f64; 12] = [0.0; 12]
+    for i in 0..PARAMS { if param(i.to_u32()) is .Some(p) { values[i] = p.default } }
+    .Some(Amp {
+        rate: hz
+        target: values
+        now: values
+        ticks: [0; 12]
+        voices: [new_voice(hz), new_voice(hz)]
+        active: 0
+        fade: 0
+        tick: 0
+        gate: Gate {}
+        fresh: true
+    })
+}
+
+/// Changes a parameter; while audio plays the sound glides or crossfades there. False, with nothing changed, for an
+/// unknown parameter, a value that is not finite or out of range, or a fraction where only whole numbers make sense.
+pub fn Amp.set(mut a: Amp, index: u32, value: f64) -> bool {
+    let .Some(p) = param(index) else { return false }
+    if !p.accepts(value) { return false }
+    let i = index.to_u64()
+    if !a.fresh && !p.whole && a.target[i] != value { a.ticks[i] = glide_ticks(a.rate) }
+    a.target[i] = value
+    true
+}
+
+/// Runs the amplifier in place. Values that are not finite count as silence. Does nothing if the lengths differ or
+/// exceed `MAX_BLOCK`.
+pub fn Amp.process(mut a: Amp, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    if right.len() != n || n > MAX_BLOCK { return }
+    let fade_frames = std.f64.round(FADE_S * a.rate).to_u64()
+    for i in 0..n {
+        if a.tick == 0 { a.update(fade_frames) }
+        a.tick = if a.tick + 1 == TICK { 0 } else { a.tick + 1 }
+
+        let level = voice_input_gain(a.voices[a.active])
+        let l = within(finite(left[i]) * level)
+        let r = within(finite(right[i]) * level)
+        let open = a.gate.step(std.num.max(l.abs(), r.abs()))
+        let (x, y) = voice_frame(mut a.voices[a.active], l * open, r * open)
+        if a.fade > 0 {
+            let other = 1 - a.active
+            let (u, v) = voice_frame(mut a.voices[other], l * open, r * open)
+            let old = a.fade.to_f32() / fade_frames.to_f32()
+            x = x * old + u * (1.0 - old)
+            y = y * old + v * (1.0 - old)
+            a.fade -= 1
+            if a.fade == 0 { a.active = other }
+        }
+        left[i] = x
+        right[i] = y
+    }
+}
+
+/// Silences whatever still rings and finishes every glide. The settings stay.
+pub fn Amp.reset(mut a: Amp) {
+    a.fresh = true
+    a.fade = 0
+    a.tick = 0
+    a.gate = Gate {}
+    a.now = a.target
+    a.ticks = [0; 12]
+}
+
+/// How many frames late the output is: always 0. The oversampling filters delay the middle of the range by a few
+/// frames and have no fixed latency to make up for.
+pub fn Amp.latency(_a: Amp) -> u32 { 0 }
+
+/// Moves the settings on by one tick and starts a crossfade if a choice has changed.
+priv fn Amp.update(mut a: Amp, fade_frames: u64) {
+    let moving = a.fresh
+    for i in 0..PARAMS {
+        if a.ticks[i] == 0 {
+            a.now[i] = a.target[i]
+        } else {
+            a.now[i] += (a.target[i] - a.now[i]) / a.ticks[i].to_f64()
+            a.ticks[i] -= 1
+            moving = true
+        }
+    }
+    a.gate.set(a.now[GATE] == 1.0, a.now[GATE_LEVEL], a.rate)
+
+    let character = a.target[CHARACTER].to_u32()
+    let cabinet = a.target[CABINET].to_u32()
+    if a.fresh {
+        voice_start(mut a.voices[a.active], character, cabinet, a.now, 0.0)
+        a.gate.open = if a.gate.on { 0.0 } else { 1.0 }
+        a.fresh = false
+        return
+    }
+    voice_retune(mut a.voices[a.active], a.now, moving)
+    if a.fade > 0 {
+        voice_retune(mut a.voices[1 - a.active], a.now, moving)
+    } else if !voice_plays(a.voices[a.active], character, cabinet) {
+        let load = a.voices[a.active].load
+        voice_start(mut a.voices[1 - a.active], character, cabinet, a.now, load)
+        a.fade = fade_frames
+    }
+}
+
+priv fn glide_ticks(rate: f64) -> u64 { std.f64.ceil(GLIDE_S * rate / TICK.to_f64()).to_u64() }
+
+/// `x`, or 0 if it is NaN or infinite.
+@inline
+priv fn finite(x: f32) -> f32 { if x.abs() <= LARGEST_F32 { x } else { 0.0 } }
+
+@inline
+priv fn within(x: f32) -> f32 { if x > LOUDEST { LOUDEST } else if x < -LOUDEST { -LOUDEST } else { x } }
+
+priv fn db_to_gain(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// `x`, or 0 once it is far below anything audible, so that silence ends in zeros and never in denormal numbers.
+@inline
+priv fn settled(x: f32) -> f32 { if x.abs() < 1.0e-20 { 0.0 } else { x } }
+
+/// `settled` for both channels.
+@inline
+priv fn settled2(x: simd<f64, 2>) -> simd<f64, 2> {
+    std.simd.f64x2.select(std.simd.f64x2.abs(x) < std.simd.f64x2.splat(1.0e-20), std.simd.f64x2.splat(0.0), x)
+}
+
+/// Closes when the input stays under a level, and opens again 6 dB above it.
+@derive(Copy)
+priv struct Gate {
+    on: bool = false
+    /// Gain now, 0 closed to 1 open.
+    open: f32 = 1.0
+    level: f32 = 0.0
+    peak: f32 = 0.0
+    fall: f32 = 0.0
+    hold: u64 = 0
+    hold_frames: u64 = 0
+    rise_step: f32 = 1.0
+    fall_step: f32 = 1.0
+}
+
+/// Opens in 1 ms; closes 40 ms after the last peak above the level, in 60 ms.
+priv fn Gate.set(mut g: Gate, on: bool, level_db: f64, rate: f64) {
+    g.on = on
+    g.level = db_to_gain(level_db).to_f32()
+    g.fall = std.f64.exp(-1.0 / (0.01 * rate)).to_f32()
+    g.hold_frames = (0.04 * rate).to_u64()
+    g.rise_step = (1.0 / (0.001 * rate)).to_f32()
+    g.fall_step = (1.0 / (0.06 * rate)).to_f32()
+}
+
+@inline
+priv fn Gate.step(mut g: Gate, x: f32) -> f32 {
+    g.peak = settled(std.num.max(x, g.peak * g.fall))
+    if g.peak > g.level * 2.0 || (g.hold > 0 && g.peak > g.level) {
+        g.hold = g.hold_frames
+    } else if g.hold > 0 {
+        g.hold -= 1
+    }
+    g.open = if !g.on || g.hold > 0 { std.num.min(1.0, g.open + g.rise_step) } else { std.num.max(0.0, g.open - g.fall_step) }
+    g.open
+}

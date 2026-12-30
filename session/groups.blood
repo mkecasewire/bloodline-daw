@@ -1,0 +1,91 @@
+/// Groups, returns and the sends that feed returns.
+namespace session
+
+/// Adds an empty group at the bottom. `.None` for a blank name or a full project.
+pub fn Session.add_group(mut s: Session, name: str) -> Option<u32> { add(mut s, name, GROUP) }
+
+/// Adds a return at the bottom. `.None` for a blank name or a full project.
+pub fn Session.add_return(mut s: Session, name: str) -> Option<u32> { add(mut s, name, RETURN) }
+
+// A track with everything inside it, at any depth, in list order. Members stand below their group, so one pass finds all.
+priv fn family(p: Project, id: u32) -> Vec<u32> {
+    let ids: Vec<u32> = [id]
+    for t in p.tracks {
+        if t.group != 0 && has(ids, t.group) { ids.push(t.id) }
+    }
+    ids
+}
+
+// Takes a family out of the list and puts it back in one piece at row `to` of the others, but below the group it is in.
+priv fn move_family(mut p: Project, ids: [u32], to: u64) {
+    let moved = [t.clone() for t in p.tracks if has(ids, t.id)]
+    let others = [t.clone() for t in p.tracks if !has(ids, t.id)]
+    let lowest = if others.find_index({ t => t.id == moved[0].group }) is .Some(g) { g + 1 } else { 0 }
+    let at = std.num.clamp(to, lowest, others.len())
+    p.tracks = [t.clone() for t in others[0..at]]
+    p.tracks.append_move(move moved)
+    for t in others[at..] { p.tracks.push(t.clone()) }
+}
+
+/// Puts a track or group into a group, below its other members, or takes it out of all groups with 0, below the group
+/// it was in. Its own members come along. False for a return, for no such group, and for a group inside itself.
+pub fn Session.set_track_group(mut s: Session, id: u32, group: u32) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    if s.p.tracks[i].kind == RETURN { return false }
+    let moved = family(s.p, id)
+    if group != 0 && (kind_of(s.p, group) != .Some(GROUP) || has(moved, group)) { return false }
+    if s.p.tracks[i].group == group { return true }
+    // The group to stand below: the new one, or the outermost of those it leaves.
+    let beside = if group != 0 { group } else { s.p.tracks[i].group }
+    while group == 0 && s.track(beside) is .Some(t) && t.group != 0 { beside = t.group }
+    let members = family(s.p, beside)
+    let to: u64 = 0
+    let row: u64 = 0
+    for t in s.p.tracks {
+        if has(moved, t.id) { continue }
+        row += 1
+        if has(members, t.id) { to = row }
+    }
+    let before = s.p.clone()
+    s.p.tracks[i].group = group
+    move_family(mut s.p, moved, to)
+    finish(mut s, move before)
+}
+
+/// Removes a group and keeps its members, which join the group around it, if there is one. False if it is not a group.
+pub fn Session.ungroup(mut s: Session, id: u32) -> bool {
+    let .Some(i) = track_index(s.p, id) else { return false }
+    if s.p.tracks[i].kind != GROUP { return false }
+    let before = s.p.clone()
+    let around = s.p.tracks[i].group
+    for t in mut s.p.tracks {
+        if t.group == id { t.group = around }
+    }
+    s.p.tracks.retain { t => t.id != id }
+    finish(mut s, move before)
+}
+
+/// Sets how much of a track or group goes to a return, clamped to 0 to `MAX_GAIN`, adding the send if there is none.
+/// False from a return, to anything else than a return, and beyond `MAX_SENDS`.
+pub fn Session.set_send(mut s: Session, track: u32, to: u32, gain: f64) -> bool {
+    let .Some(i) = track_index(s.p, track) else { return false }
+    if s.p.tracks[i].kind == RETURN || kind_of(s.p, to) != .Some(RETURN) || !gain.is_finite() { return false }
+    let level = std.f64.clamp(gain, 0.0, MAX_GAIN)
+    let before = s.p.clone()
+    if s.p.tracks[i].sends.find_index({ x => x.to == to }) is .Some(k) {
+        s.p.tracks[i].sends[k].gain = level
+    } else {
+        let id = new_id(mut s.p)
+        s.p.tracks[i].sends.push(Send { id, to, gain: level })
+    }
+    finish(mut s, move before)
+}
+
+/// Removes the send from a track to a return. False if there is none.
+pub fn Session.remove_send(mut s: Session, track: u32, to: u32) -> bool {
+    let .Some(i) = track_index(s.p, track) else { return false }
+    let .Some(k) = s.p.tracks[i].sends.find_index({ x => x.to == to }) else { return false }
+    let before = s.p.clone()
+    s.p.tracks[i].sends.remove(k) catch { NotFound { .. } => return false }
+    finish(mut s, move before)
+}
