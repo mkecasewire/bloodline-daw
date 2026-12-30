@@ -210,6 +210,14 @@ pub fn app_live_found(handle: u64, found: [u8]) -> bool {
     s.model.live_found(found)
 }
 
+/// Tells how many files of a folder were looked through for the Live set. False if the host shall stop.
+@export("app_live_looking")
+pub fn app_live_looking(handle: u64, files: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_looking(files)
+}
+
 /// Says where files lie that only share the name of a missing one; see `Model.live_unsure`.
 @export("app_live_unsure")
 pub fn app_live_unsure(handle: u64, json: [u8]) -> bool {

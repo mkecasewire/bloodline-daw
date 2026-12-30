@@ -280,6 +280,8 @@ pub enum Msg {
     FindAudio
     /// Takes the recordings of a Live set that have only the right name.
     TakeUnsure
+    /// Ends the search for recordings in a folder.
+    StopLooking
     BuildLiveSet
     Tuner
     Video
