@@ -91,8 +91,8 @@ what changed and what was left out.
   follow slides.
 - **Automation.** Lanes use straight segments between points. Clip gain uses **Level line** on
   the audio clip (up to 32 points).
-- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows. There is no VST2 or
-  macOS/Linux plugin support. Plugins can listen to one sidechain track only, and do not hear it
+- **Plugins.** VST3 plugins run through **Bloodline Companion** on Windows and Linux. There is no VST2
+  support, and no download for macOS yet. Plugins can listen to one sidechain track only, and do not hear it
   while you play live or launch cells.
 - **Limits.** Up to 256 tracks, groups and returns, 16 effects per track chain, 8 macros per track
   (each moving up to 16 settings), 200,000 notes, and 100 undo steps.

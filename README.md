@@ -376,7 +376,7 @@ With many sets, choose **Choose folder…** in the same window. The list shows f
 
 ## VST3 plugins
 
-A web page cannot run plugins, so a small Windows program, the **Bloodline Companion**, does it. You need it only for VST3 plugins.
+A web page cannot run plugins, so a small program for Windows and Linux, the **Bloodline Companion**, does it. You need it only for VST3 plugins.
 
 On Windows 10 or 11:
 
@@ -388,6 +388,9 @@ On Windows 10 or 11:
 3. Type the six digits from the companion's window and click **Pair**. The browser remembers this.
 4. Wait for the scan. After you install another plugin, click **Look for new plugins**.
 
+On Linux, get the file that ends in `linux.tar.gz` from the same page, unpack it, put the folder where it can stay and open **BloodlineCompanion** in it.
+Then go on with step 2. It needs GTK 3 and plugins made for Linux: [where they must lie](docs/guide/plugins.md#on-linux).
+
 Then use your plugins:
 
 - **An effect:** **FX**, **+ Add**, **VST3 plugin…**.
@@ -398,7 +401,7 @@ Then use your plugins:
 
 Next time, click **Launch Bloodline Companion App** at the top of the page, and keep the companion running while you work. It works with
 the website in Chrome and with Bloodline on your own computer. If you downloaded the companion before 31 December 2026, download it again: older ones do not
-accept the website. VST2 plugins do not run, and there is no download for Mac or Linux yet. [More about plugins](docs/guide/plugins.md)
+accept the website. VST2 plugins do not run, and there is no download for the Mac yet. [More about plugins](docs/guide/plugins.md)
 
 ## Preferences
 
@@ -459,7 +462,7 @@ browser you use, what you did and what happened.
 ## What does not work yet
 
 - The browser keeps one song at a time. Save a copy before you start another.
-- VST3 plugins need the companion on a Windows computer. VST2 plugins do not run.
+- VST3 plugins need the companion on a Windows or Linux computer. VST2 plugins do not run.
 - Safari has no MIDI, and Bloodline has not been tested in it. It is made for a computer with a mouse, not for phones.
 
 ## All guide pages
