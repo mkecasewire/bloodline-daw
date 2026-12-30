@@ -27,6 +27,8 @@ export const wrong = (path) => [`${path}:x.wav`, `${path}\n`, '//127.0.0.1/c$/x.
 /** Answers a question of the companion, or presses a button in its window: see answer.cpp. */
 export const press = (exe, what) =>
   new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
+/** Presses a key in the window of a plugin: space, letter or enter. */
+export const key = press
 export const quit = (exe) => windows('taskkill', '/f', '/im', basename(exe))
 /** Opens an address as the page does. */
 export async function visit(address) {

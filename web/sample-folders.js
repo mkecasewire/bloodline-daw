@@ -1,6 +1,7 @@
 // The person's own folders of sounds beside the built-in ones: reads their names, keeps them for the next start, and opens a
 // file only when somebody listens to it or places it. See "Own sample folders" in docs/architecture.md.
 import { AUDIO_NAME, SYSTEM, readSound } from './gather.js'
+import { factsFromName } from './tags.js'
 
 // As `SampleRoot` in app/sample_folders.blood has them.
 const STATE = { ready: 0, reading: 1, ask: 2, choose: 3, gone: 4, connect: 5 }
@@ -92,8 +93,8 @@ export function treeOf(paths) {
   return top
 }
 
-/** Changes the length of audio in a worker of its own. */
-function stretchInWorker({ rate, channels }, ratio) {
+/** Changes the length and the pitch of audio in a worker of its own. */
+function stretchInWorker({ rate, channels }, ratio, semitones) {
   const worker = new Worker(new URL('./stretch-job.js', import.meta.url), { type: 'module' })
   return new Promise((resolve, reject) => {
     worker.onmessage = ({ data }) => {
@@ -101,17 +102,18 @@ function stretchInWorker({ rate, channels }, ratio) {
       else if (data.channels) resolve({ rate, channels: data.channels })
     }
     worker.onerror = (event) => reject(Error(event.message || 'a background task failed'))
-    worker.postMessage({ settings: { ratio, semitones: 0 }, rate, channels, offset: 0, dur: channels[0].length / rate })
+    worker.postMessage({ settings: { ratio, semitones }, rate, channels, offset: 0, dur: channels[0].length / rate })
   }).finally(() => worker.terminate())
 }
 
 /**
- * `app` has `news(news)`, `marks()`, `loadMarks(bytes)`, `heard(file, bpm, seconds)` and `beat(seconds)`; see the exports
- * `app_samples…`. `pickFolder()` resolves to a folder handle and is missing where a browser has none; `pickFiles()` resolves to
+ * `app` has `news(news)`, `marks()`, `loadMarks(bytes)`, `heard(file, bpm, seconds)`, `beat(seconds)`,
+ * `unkeyed(file, seconds)`, `key(file, tonic, minor, clear, next)` and `shift(file)`; see the exports `app_samples…`.
+ * `findKey(sample)` resolves to what `harmony` in listen.js gives. `pickFolder()` resolves to a folder handle and is missing where a browser has none; `pickFiles()` resolves to
  * all files of a folder. Both resolve to nothing if the user changes their mind. `companion()` is the companion app if it is
  * there, and `connect()` looks for it. `playhead()` is that of the song. `takeBack(text)` ends what `inform(text)` shows.
  */
-export function createSampleFolders({ app, pickFolder, pickFiles, companion = () => undefined, connect = async () => {}, decode, findTempo, stretch = stretchInWorker, playhead, report, inform, takeBack = () => {}, storage = openSampleStore() }) {
+export function createSampleFolders({ app, pickFolder, pickFiles, companion = () => undefined, connect = async () => {}, decode, findTempo, findKey, stretch = stretchInWorker, playhead, report, inform, takeBack = () => {}, storage = openSampleStore() }) {
   const roots = []
   // Where every file is, by its number in the app: `[root, folder, name]`.
   const files = []
@@ -119,6 +121,8 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
   let started
   // The file that was read last, because one is often heard and then placed.
   let last = {}
+  // One search for a key at a time.
+  let search = Promise.resolve()
 
   let out = { again: [], folders: [], files: [] }
   let names = 0
@@ -360,6 +364,19 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     return last.audio
   }
 
+  /** Tells the app the key in the tags of a file, or finds it in the sound. `wanted()` is false once it is of no use. */
+  function tellKey(number, sample, tags, seconds, wanted) {
+    // The app reads the name by itself, and knows drums.
+    if (tags.key && !factsFromName(files[number][2]).key) app.key(number, tags.key.tonic, tags.key.minor, 1, 0)
+    search = search.then(async () => {
+      if (!wanted() || !app.unkeyed(number, seconds)) return
+      const { key, runnerUp } = await findKey(sample)
+      app.key(number, key?.[0] ?? -1, key?.[1] === 1, key?.[2] ?? 0, runnerUp?.[2] ?? 0)
+      // Without a key the sound is still good, and the next time may find it.
+    }).catch(() => {})
+    return search
+  }
+
   return {
     start,
     /** Request 216: a new folder for 0, what is kept for −1, otherwise the folder with this id again. */
@@ -393,12 +410,16 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       const { sample, tags } = await sound(file)
       const seconds = sample.channels[0].length / sample.rate
       const own = tags.bpm ?? 0
+      await tellKey(file, sample, tags, seconds, () => place || last.number === file)
       const bpm = app.heard(file, own, seconds)
       if (place) return { ...sample, bpm: own || (await findTempo(sample)) }
-      if (!bpm || seconds > LONGEST_LOOP_S) return sample
-      const ratio = own / bpm
-      if (!(ratio >= 0.25 && ratio <= 4)) return sample
-      const made = Math.abs(ratio - 1) < 0.0005 ? sample : await stretch(sample, ratio)
+      if (seconds > LONGEST_LOOP_S) return sample
+      const semitones = app.shift(file)
+      const ratio = bpm ? own / bpm : 1
+      const most = ratio * 2 ** (semitones / 12)
+      if (!(Math.min(ratio, most) >= 0.25 && Math.max(ratio, most) <= 4)) return sample
+      const made = Math.abs(ratio - 1) < 0.0005 && !semitones ? sample : await stretch(sample, ratio, semitones)
+      if (!bpm) return made
       const beats = (seconds * own) / 60
       const whole = Math.round(beats)
       if (!whole || whole > MOST_BEATS || Math.abs(beats - whole) > 0.05) return made

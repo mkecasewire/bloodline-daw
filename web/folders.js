@@ -3,7 +3,7 @@ import { gather, decodeAll } from './gather.js'
 import { indexOf } from './live-sets.js'
 
 /** Connects the folder picker and drop target to the page's import queue. */
-export function connectFolders({ picker, enqueue, show, status, decode, openOurFile, openLiveSet, openVideo, importMidi, importFile }) {
+export function connectFolders({ picker, enqueue, show, status, decode, loading, openOurFile, openLiveSet, openVideo, importMidi, importFile }) {
   const progress = (text) => status('\x1f' + text)
   const pending = new Set()
   picker.addEventListener('change', () => {
@@ -24,7 +24,14 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
     const { signal } = controller
     pending.add(controller)
     // Read drop entries now, while the data transfer is available. Queue changes to the project.
-    const scan = gather(source, { signal })
+    let loaded
+    const scan = gather(source, {
+      signal,
+      // A project folder can take long to look through, and its set comes early in it.
+      seen: (path, kind) => {
+        if (point && kind === 'live' && path.split('/').length <= 2) loaded ??= loading.start()
+      },
+    })
     let crash
     enqueue(async () => {
       progress('Looking for audio and video…')
@@ -37,7 +44,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           const live = files.find((f) => f.kind === 'live')
           if (ours || live) progress('')
           if (ours) return openOurFile(ours.file)
-          if (live) return await openLiveSet(live.file)
+          if (live) return await loading.around(() => openLiveSet(live.file))()
         }
         if (await openWhole?.()) return
         // A dropped project folder of Live: its sets are right inside, and it brings their audio. Sets further down come with sounds.
@@ -46,7 +53,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
           const { file } = sets.reduce((a, b) => (b.file.lastModified > a.file.lastModified ? b : a))
           progress('')
           const index = await indexOf(files.map((f) => ({ folder: f.path.split('/').slice(0, -1).join('/'), name: f.file.name, source: f.file })))
-          await openLiveSet(file, index.search.bind(index))
+          await loading.around(() => openLiveSet(file, index.search.bind(index)))()
           if (sets.length > 1) show(`${file.name} was saved last of the ${sets.length} Live sets in this folder. To open another, drop its file.`)
           return
         }
@@ -103,6 +110,7 @@ export function connectFolders({ picker, enqueue, show, status, decode, openOurF
         if (messages.length) show([summary + reused, ...messages].join('\n'))
         else status(summary + reused)
       } finally {
+        loaded?.()
         pending.delete(controller)
         progress('')
       }
