@@ -1,0 +1,8 @@
+/// Calculates pictures of a sound's frequencies over time.
+Package {
+    name: "spectro"
+    // `audio` 0.0.24 declares `.Fs` (dropped after that release); nothing here touches files.
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+    ffi: Ffi { symbols: ["spectro_*"] }
+}

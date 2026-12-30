@@ -1,0 +1,270 @@
+/// The buffer every sound is built in, its cyclic effects, and the final level and rate.
+///
+/// Everything is made at 48 kHz, because the oscillators, drums and reverb in `audio` are fixed to it,
+/// and converted once at the end.
+namespace sounds
+
+priv const RATE: f64 = 48_000.0
+priv const RATE_F: f32 = 48_000.0
+
+/// No sample of any sound is above this: -1 dBFS.
+pub const CEILING: f32 = 0.89125
+
+/// Interleaved stereo at 48 kHz. In a loop, what runs past the end is added to the start.
+struct Bus {
+    data: Vec<f32>
+    frames: u64
+    wrap: bool
+    /// Semitones every note is moved by.
+    shift: f32 = 0.0
+}
+
+fn Bus.new(frames: u64, wrap: bool) -> Bus { Bus { data: Vec.filled(frames * 2, 0.0), frames, wrap } }
+
+/// A one-shot's workspace; `trim` cuts it to length.
+fn Bus.shot(seconds: f64) -> Bus { Bus.new((seconds * RATE).to_u64(), false) }
+
+fn Bus.add(mut b: Bus, at: u64, l: f32, r: f32) {
+    let i = at
+    if i >= b.frames {
+        if !b.wrap { return }
+        i = i % b.frames
+    }
+    b.data[i * 2] += l
+    b.data[i * 2 + 1] += r
+}
+
+/// Adds `src` at `at`, faded out over 4 ms from `cut` frames on.
+fn Bus.mix(mut b: Bus, src: Bus, at: u64, gain: f32, pan: f32, cut: u64) {
+    let (gl, gr) = audio.equal_power_pan(pan)
+    let fade: u64 = 192
+    for i in 0..src.frames {
+        let g = gain
+        if i >= cut {
+            if i >= cut + fade { return }
+            g *= 1.0 - (i - cut).to_f32() / fade.to_f32()
+        }
+        b.add(at + i, src.data[i * 2] * gl * g, src.data[i * 2 + 1] * gr * g)
+    }
+}
+
+/// How far to run a filter or saturator before its output counts, so a loop starts in the state it ends in.
+fn Bus.warm_up(b: Bus) -> u64 { if b.wrap { std.num.min(b.frames, 24_000) } else { 0 } }
+
+/// Two-pole filter over the whole sound.
+fn Bus.filter(mut b: Bus, mode: audio.SvfMode, hz: f32) {
+    let fl = audio.CytomicSvf.new(hz, 0.707)
+    let fr = audio.CytomicSvf.new(hz, 0.707)
+    let warm = b.warm_up()
+    for k in 0..warm + b.frames {
+        let i = (k + b.frames - warm) % b.frames
+        let l = fl.step(mode, b.data[i * 2])
+        let r = fr.step(mode, b.data[i * 2 + 1])
+        if k >= warm {
+            b.data[i * 2] = l
+            b.data[i * 2 + 1] = r
+        }
+    }
+}
+
+/// Tape-like saturation, driven as if the peak were at full scale.
+fn Bus.drive(mut b: Bus, grit: f32, warm: f32) {
+    let peak = b.peak()
+    if peak == 0.0 { return }
+    let tape = audio.TapeSaturator.new()
+    let lead = b.warm_up()
+    for k in 0..lead + b.frames {
+        let i = (k + b.frames - lead) % b.frames
+        let (l, r) = tape.step(b.data[i * 2] / peak, b.data[i * 2 + 1] / peak, grit, warm)
+        if k >= lead {
+            b.data[i * 2] = l
+            b.data[i * 2 + 1] = r
+        }
+    }
+}
+
+/// Adds reverberation. The tail that outlasts a loop is folded onto its start, which is exact only without
+/// the reverb's own slow modulation, so that is off.
+fn Bus.reverb(mut b: Bus, seconds: f32, damp: f32, mix: f32) {
+    let rev = audio.HouseholderFdnReverb.new(seconds, 8.0, damp)
+    rev.set_mod_depth(0.0)
+    let tail: u64 = if b.wrap { (seconds.to_f64() * RATE * 1.2).to_u64() } else { 0 }
+    for i in 0..b.frames + tail {
+        let l: f32 = 0.0
+        let r: f32 = 0.0
+        if i < b.frames {
+            l = b.data[i * 2]
+            r = b.data[i * 2 + 1]
+        }
+        let (wl, wr) = rev.step(l, r, (i & 63) == 0)
+        let g = mix
+        if i >= b.frames { g *= (b.frames + tail - i).to_f32() / tail.to_f32() }
+        b.add(i, wl * g, wr * g)
+    }
+}
+
+/// Adds three fading echoes `gap` frames apart that swap sides each time.
+fn Bus.echo(mut b: Bus, gap: u64, feedback: f32) {
+    let dry = b.data.clone()
+    let g = feedback
+    for k in 1..=3u64 {
+        let swap = k % 2
+        for i in 0..b.frames {
+            b.add(i + k * gap, dry[i * 2 + swap] * g, dry[i * 2 + 1 - swap] * g)
+        }
+        g *= feedback
+    }
+}
+
+/// Dips the level on every beat and lets it swell back, as if ducked by a kick.
+fn Bus.pump(mut b: Bus, beat: f64, depth: f32) {
+    for i in 0..b.frames {
+        let x = i.to_f64() / beat
+        let phase = (x - std.f64.floor(x)).to_f32()
+        // Down over the last 2% of the beat, back up over the first half.
+        let dip = if phase > 0.98 { (phase - 0.98) * 50.0 } else { audio.clamp_f32(1.0 - phase * 2.0, 0.0, 1.0) }
+        let g = 1.0 - depth * dip * dip * (3.0 - 2.0 * dip)
+        b.data[i * 2] *= g
+        b.data[i * 2 + 1] *= g
+    }
+}
+
+fn Bus.gain(mut b: Bus, g: f32) { for x in mut b.data { x *= g } }
+
+fn Bus.peak(b: Bus) -> f32 {
+    let peak: f32 = 0.0
+    for x in b.data { peak = std.num.max(peak, x.abs()) }
+    peak
+}
+
+/// Plays the sound backwards.
+fn Bus.reverse(mut b: Bus) {
+    for i in 0..b.frames / 2 {
+        let j = b.frames - 1 - i
+        for c in 0..2u64 {
+            let x = b.data[i * 2 + c]
+            b.data[i * 2 + c] = b.data[j * 2 + c]
+            b.data[j * 2 + c] = x
+        }
+    }
+}
+
+/// Ends a one-shot where it falls 66 dB below its peak, with a 10 ms fade.
+fn Bus.trim(mut b: Bus) {
+    let floor = b.peak() * 0.0005
+    let n = b.frames
+    while n > 1 && std.num.max(b.data[n * 2 - 2].abs(), b.data[n * 2 - 1].abs()) <= floor { n -= 1 }
+    let fade: u64 = 480
+    n = std.num.min(n + fade, b.frames)
+    let out: Vec<f32> = Vec.with_capacity(n * 2)
+    for i in 0..n {
+        let g: f32 = if n - i < fade { (n - 1 - i).to_f32() / fade.to_f32() } else { 1.0 }
+        out.push(b.data[i * 2] * g)
+        out.push(b.data[i * 2 + 1] * g)
+    }
+    b.data = move out
+    b.frames = n
+}
+
+/// Loudness of the loudest 100 ms of a one-shot or of a whole loop: dB, K-weighted as in ITU-R BS.1770.
+fn Bus.loudness(b: Bus) -> f32 {
+    let energy: Vec<f64> = []
+    let sum: f64 = 0.0
+    let shelf: [[f64; 2]; 2] = [[0.0; 2]; 2]
+    let low: [[f64; 2]; 2] = [[0.0; 2]; 2]
+    let warm = b.warm_up()
+    let n = std.num.max(b.frames, 4_800)
+    for k in 0..warm + n {
+        if k == warm { sum = 0.0 }
+        let i = (k + b.frames - warm) % b.frames
+        for c in 0..2u64 {
+            let x: f64 = if k < warm + b.frames { b.data[i * 2 + c].to_f64() } else { 0.0 }
+            let y = 1.53512485958697 * x + shelf[c][0]
+            shelf[c][0] = -2.69169618940638 * x + 1.69065929318241 * y + shelf[c][1]
+            shelf[c][1] = 1.19839281085285 * x - 0.73248077421585 * y
+            let z = y + low[c][0]
+            low[c][0] = -2.0 * y + 1.99004745483398 * z + low[c][1]
+            low[c][1] = y - 0.99007225036621 * z
+            sum += z * z
+        }
+        if !b.wrap && (k + 1) % 480 == 0 { energy.push(sum) }
+    }
+    let mean = sum / n.to_f64()
+    if !b.wrap {
+        mean = 0.0
+        for i in 9..energy.len() {
+            let before: f64 = if i < 10 { 0.0 } else { energy[i - 10] }
+            mean = std.num.max(mean, (energy[i] - before) / 4_800.0)
+        }
+    }
+    (10.0 * std.f64.log10(std.num.max(mean, 1.0e-12)) - 0.691).to_f32()
+}
+
+/// Makes both sides the same.
+fn Bus.mono(mut b: Bus) {
+    for i in 0..b.frames {
+        let x = (b.data[i * 2] + b.data[i * 2 + 1]) * 0.5
+        b.data[i * 2] = x
+        b.data[i * 2 + 1] = x
+    }
+}
+
+/// Removes rumble and any offset, then sets the loudness, or less where that would pass the ceiling.
+fn Bus.level(mut b: Bus, target: f32) {
+    b.filter(.HighPass, 22.0)
+    if !b.wrap { b.trim() }
+    let gain = audio.db_to_lin(target - b.loudness())
+    let peak = b.peak()
+    if peak > 0.0 { b.gain(std.num.min(gain, CEILING / peak)) }
+}
+
+/// Converts to `frames` frames at `rate`, in one channel or two.
+fn Bus.convert(b: Bus, frames: u64, rate: f64, stereo: bool) -> Audio {
+    // Padding lets the resampler see across a loop's seam, or silence around a one-shot.
+    let pad: u64 = 256
+    let ring: Vec<f32> = Vec.with_capacity((b.frames + 2 * pad) * 2)
+    for k in 0..b.frames + 2 * pad {
+        let inside = k >= pad && k < pad + b.frames
+        let i = (k + b.frames * pad - pad) % b.frames
+        for c in 0..2u64 { ring.push(if inside || b.wrap { b.data[i * 2 + c] } else { 0.0 }) }
+    }
+    let step = if b.wrap { b.frames.to_f64() / frames.to_f64() } else { RATE / rate }
+    let left: Vec<f32> = Vec.with_capacity(frames)
+    let right: Vec<f32> = Vec.with_capacity(if stereo { frames } else { 0 })
+    let sum_l: f64 = 0.0
+    let sum_r: f64 = 0.0
+    for i in 0..frames {
+        let (l, r) = audio.sinc_stereo_bandlimited(ring, b.frames + 2 * pad, pad.to_f64() + i.to_f64() * step, step)
+        if !b.wrap && i < 8 {
+            // The filter hears a sharp attack before it comes; start from silence all the same.
+            l *= i.to_f32() / 8.0
+            r *= i.to_f32() / 8.0
+        }
+        left.push(l)
+        sum_l += l.to_f64()
+        if stereo {
+            right.push(r)
+            sum_r += r.to_f64()
+        }
+    }
+    // A one-shot must start and end at zero, so only a loop can have its mean subtracted.
+    let mean_l = if b.wrap { (sum_l / frames.to_f64()).to_f32() } else { 0.0 }
+    let mean_r = if b.wrap { (sum_r / frames.to_f64()).to_f32() } else { 0.0 }
+    let peak = std.num.max(settle(mut left, mean_l), settle(mut right, mean_r))
+    if peak > CEILING {
+        // Conversion can overshoot the peak set by `level` a little.
+        for x in mut left { x *= 0.99999 * CEILING / peak }
+        for x in mut right { x *= 0.99999 * CEILING / peak }
+    }
+    Audio { rate, left, right }
+}
+
+/// Subtracts `mean` and returns the peak.
+priv fn settle(mut side: [f32], mean: f32) -> f32 {
+    let peak: f32 = 0.0
+    for i in 0..side.len() {
+        side[i] -= mean
+        peak = std.num.max(peak, side[i].abs())
+    }
+    peak
+}

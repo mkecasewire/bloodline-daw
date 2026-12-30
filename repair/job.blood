@@ -1,0 +1,114 @@
+/// A repair in steps, so that whoever waits for it can see how far it is.
+namespace repair
+
+/// What to repair.
+@derive(Copy)
+pub enum Kind {
+    /// Learns the noise from this place, or finds one.
+    Noise(Option<Span>)
+    Hum
+    Clicks
+    /// Makes everything outside the sound silent, without moving it. `amount` moves the threshold from -80 to -30 dBFS.
+    Pauses
+}
+
+priv enum Work {
+    Noise(Denoiser)
+    Hum(Dehummer)
+    Clicks(u64)
+    Pauses(Vec<Span>)
+    /// There is nothing to repair.
+    Nothing
+}
+
+/// One repair of a whole take. The take is passed to every call and must stay the same.
+pub struct Job {
+    priv work: Work
+    priv out: Sample
+    priv mix: f32
+    priv at: u64 = 0
+}
+
+/// Looks through the take for what the repair needs and starts it.
+pub fn Sample.repair(s: Sample, kind: Kind, amount: f32) -> Job {
+    let mix = std.f32.min(amount, 1.0)
+    if bypass(s, Edit { amount }) { return Job { work: .Nothing, out: s.clone(), mix } }
+    let work: Work = match kind {
+        .Noise(place) => match move denoiser(s, place, mix) {
+            .Some(d) => .Noise(move d)
+            .None => .Nothing
+        }
+        .Hum => match move dehummer(s, mix) {
+            .Some(d) => .Hum(move d)
+            .None => .Nothing
+        }
+        .Clicks => .Clicks(2)
+        .Pauses => {
+            let threshold = std.f64.pow(10.0, (-80.0 + 50.0 * mix.to_f64()) / 20.0).to_f32()
+            .Pauses(s.sound(threshold: threshold, gap: s.rate / 5, padding: s.rate / 20))
+        }
+    }
+    // The noise filter adds its windows up from nothing. The others change a copy.
+    let out = if work is .Noise(_) {
+        Sample { rate: s.rate, left: Vec.filled(s.left.len(), 0.0), right: Vec.filled(s.right.len(), 0.0) }
+    } else { copy_audio(s) }
+    Job { work: move work, out: move out, mix }
+}
+
+/// Goes on for about `frames` more frames, at least one. False once all of the take is done.
+pub fn Job.step(mut j: Job, s: Sample, frames: u64) -> bool {
+    let n = s.left.len()
+    if j.at >= n || j.out.left.len() != n || j.out.right.len() != s.right.len() { return false }
+    let stop = block_end(j.at, frames, n)
+    match move j.work {
+        .Noise(d) => {
+            run_noise(mut d, s, mut j.out, stop)
+            j.work = .Noise(move d)
+        }
+        .Hum(d) => {
+            run_hum(mut d, s, mut j.out, stop)
+            j.work = .Hum(move d)
+        }
+        .Clicks(from) => j.work = .Clicks(run_clicks(mut j.out, from, stop, j.mix))
+        .Pauses(sound) => {
+            silence(mut j.out.left, j.at, stop, sound, s.rate / 100)
+            if !s.right.is_empty() { silence(mut j.out.right, j.at, stop, sound, s.rate / 100) }
+            j.work = .Pauses(move sound)
+        }
+        .Nothing => {
+            stop = n
+            j.work = .Nothing
+        }
+    }
+    j.at = stop
+    stop < n
+}
+
+/// The part done, from 0 to 1.
+pub fn Job.progress(j: Job) -> f64 {
+    let n = j.out.left.len()
+    if n == 0 { 1.0 } else { j.at.to_f64() / n.to_f64() }
+}
+
+/// The take as far as it is repaired.
+pub fn Job.result(j: Job) -> Sample { j.out.clone() }
+
+// Silences frames that no span holds, and fades in and out inside the spans. Fades never touch the ends of the take.
+priv fn silence(mut x: [f32], from: u64, to: u64, spans: [Span], fade: u64) {
+    let k: u64 = 0
+    for i in from..to {
+        while k < spans.len() && spans[k].end <= i { k += 1 }
+        if k == spans.len() || i < spans[k].start { x[i] = 0.0; continue }
+        let rise = if spans[k].start == 0 { fade } else { i - spans[k].start }
+        let fall = if spans[k].end == x.len() { fade } else { spans[k].end - 1 - i }
+        let gain = std.num.min(rise, fall)
+        if gain < fade { x[i] *= gain.to_f32() / fade.to_f32() }
+    }
+}
+
+priv fn repaired(s: Sample, kind: Kind, edit: Edit) -> Sample {
+    let j = s.repair(kind, edit.amount)
+    while j.step(s, std.num.max(edit.chunk, 1)) {}
+    let Job { out, .. } = move j
+    out
+}

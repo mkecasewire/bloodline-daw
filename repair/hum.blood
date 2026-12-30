@@ -1,0 +1,214 @@
+namespace repair
+
+/// A sinusoid with independent levels and phases but the same frequency on both sides.
+@derive(Copy)
+priv struct Line {
+    lc: f64 = 0.0
+    ls: f64 = 0.0
+    rc: f64 = 0.0
+    rs: f64 = 0.0
+}
+
+priv fn Line.level(line: Line) -> f64 {
+    std.f64.sqrt(line.lc * line.lc + line.ls * line.ls + line.rc * line.rc + line.rs * line.rs)
+}
+
+@derive(Copy)
+priv struct Osc {
+    c: f64 = 1.0
+    s: f64 = 0.0
+    dc: f64
+    ds: f64
+}
+
+priv fn oscillator(hz: f64, rate: u64) -> Osc {
+    let step = std.f64.TAU * hz / rate.to_f64()
+    Osc { dc: std.f64.cos(step), ds: std.f64.sin(step) }
+}
+
+priv fn Osc.step(mut o: Osc) {
+    let c = o.c * o.dc - o.s * o.ds
+    o.s = o.s * o.dc + o.c * o.ds
+    o.c = c
+}
+
+/// Fit sine and cosine with a Hann window. Every fit looks at the original audio.
+priv fn fit(s: Sample, at: u64, window: [f64], hz: f64) -> Line {
+    let o = oscillator(hz, s.rate)
+    let line = Line {}
+    for i in 0..window.len() {
+        let l = clean(s.left[at + i]).to_f64() * window[i]
+        line.lc += o.c * l
+        line.ls += o.s * l
+        if !s.right.is_empty() {
+            let r = clean(s.right[at + i]).to_f64() * window[i]
+            line.rc += o.c * r
+            line.rs += o.s * r
+        }
+        o.step()
+    }
+    line
+}
+
+/// Estimate the distance from the nominal frequency from the two adjacent Hann bins.
+priv fn frequency(s: Sample, at: u64, window: [f64], nominal: f64) -> f64 {
+    let bin = s.rate.to_f64() / window.len().to_f64()
+    let mid = fit(s, at, window, nominal).level()
+    if mid < 0.00001 { return 0.0 }
+    let lo = fit(s, at, window, nominal - bin).level()
+    let hi = fit(s, at, window, nominal + bin).level()
+    let shift = 2.0 * bin * (hi - lo) / (2.0 * mid + hi + lo)
+    // Mains stays within half a hertz; a low G at 49 Hz must not pass for it.
+    if shift.abs() > 0.5 { return 0.0 }
+    nominal + shift
+}
+
+/// A narrow peak must stand above its neighbours on both sides.
+priv fn peak(s: Sample, at: u64, window: [f64], hz: f64, level: f64) -> bool {
+    let guard = 2.0 * s.rate.to_f64() / window.len().to_f64()
+    level >= 0.00001 &&
+        level >= 4.0 * fit(s, at, window, hz - guard).level() &&
+        level >= 4.0 * fit(s, at, window, hz + guard).level()
+}
+
+/// The mains fundamental in one window, or 0.
+priv fn fundamental(s: Sample, at: u64, window: [f64], nominal: f64) -> f64 {
+    let hz = frequency(s, at, window, nominal)
+    if hz > 0.0 && peak(s, at, window, hz, fit(s, at, window, hz).level()) { hz } else { 0.0 }
+}
+
+/// Choose 50 or 60 Hz for the whole take, or 0. One window can match by chance in noise
+/// or a decaying note, so a quarter of the windows that are not silent must agree.
+priv fn mains(s: Sample, window: [f64], last: u64) -> f64 {
+    let sounding: u64 = 0
+    let fifty: u64 = 0
+    let sixty: u64 = 0
+    let at: u64 = 0
+    loop {
+        let end = at + window.len()
+        if s.left[at..end].any({ x => clean(x) != 0.0 }) ||
+            (!s.right.is_empty() && s.right[at..end].any({ x => clean(x) != 0.0 })) {
+            sounding += 1
+            if fundamental(s, at, window, 50.0) > 0.0 { fifty += 1 }
+            if fundamental(s, at, window, 60.0) > 0.0 { sixty += 1 }
+        }
+        if at == last { break }
+        at = std.num.min(last, at + window.len() / 2)
+    }
+    if std.num.max(fifty, sixty) * 4 < std.num.max(sounding, 1) { return 0.0 }
+    if fifty >= sixty { 50.0 } else { 60.0 }
+}
+
+/// How much of a line to cut at 17 points across a window. Where the audio holds less
+/// energy than the line, the hum has not started or has stopped, and cutting would add it.
+priv fn presence(s: Sample, at: u64, n: u64, level: f64) -> [f64; 17] {
+    let edges = [1.0f64; 17]
+    for b in 0..16u64 {
+        let start = at + b * n / 16
+        let end = at + (b + 1) * n / 16
+        let sum: f64 = 0.0
+        for i in start..end {
+            let l = clean(s.left[i]).to_f64()
+            let r = if s.right.is_empty() { 0.0 } else { clean(s.right[i]).to_f64() }
+            sum += l * l + r * r
+        }
+        let ratio = 2.0 * sum / ((end - start).to_f64() * level * level)
+        let gain = std.f64.clamp(2.0 * ratio - 0.5, 0.0, 1.0)
+        edges[b] = std.f64.min(edges[b], gain)
+        edges[b + 1] = gain
+    }
+    edges
+}
+
+/// Overlap adjacent fits. The first and last windows reach the edges at full strength.
+priv fn subtract(mut out: Sample, at: u64, n: u64, previous: u64, next: u64, hz: f64, line: Line, edges: [f64], mix: f32) {
+    let o = oscillator(hz, out.rate)
+    let first = if previous == at { 0 } else { n / 2 - (at - previous) }
+    let stop = if next == at { n } else { n / 2 + (next - at) }
+    for i in 0..stop {
+        if i >= first {
+            let fade = if i < n / 2 && previous < at {
+                (i - first).to_f64() / (at - previous).to_f64()
+            } else if i >= n / 2 && next > at {
+                (stop - i).to_f64() / (next - at).to_f64()
+            } else { 1.0 }
+            let b = i * 16 / n
+            let part = (i * 16 - b * n).to_f64() / n.to_f64()
+            let weight = mix.to_f64() * fade * (edges[b] + part * (edges[b + 1] - edges[b]))
+            out.left[at + i] -= (weight * (line.lc * o.c + line.ls * o.s)).to_f32()
+            if !out.right.is_empty() {
+                out.right[at + i] -= (weight * (line.rc * o.c + line.rs * o.s)).to_f32()
+            }
+        }
+        o.step()
+    }
+}
+
+/// Only cut harmonics when the fundamental is present.
+priv fn cut_hum(s: Sample, mut out: Sample, at: u64, window: [f64], previous: u64, next: u64, nominal: f64, mix: f32) {
+    let root = fundamental(s, at, window, nominal)
+    if root == 0.0 { return }
+    for k in 1..=6u64 {
+        let hz = root * k.to_f64()
+        let line = fit(s, at, window, hz)
+        if !peak(s, at, window, hz, line.level()) { continue }
+        let edges = presence(s, at, window.len(), line.level())
+        subtract(mut out, at, window.len(), previous, next, hz, line, edges, mix)
+    }
+}
+
+/// Digital silence stays silent. A zero run over a millisecond is no zero crossing of hum.
+priv fn keep_silence(s: Sample, mut out: Sample) {
+    let start: u64 = 0
+    for i in 0..=s.left.len() {
+        if i < s.left.len() && clean(s.left[i]) == 0.0 && (s.right.is_empty() || clean(s.right[i]) == 0.0) { continue }
+        if i - start > s.rate / 1000 {
+            for j in start..i {
+                out.left[j] = 0.0
+                if !out.right.is_empty() { out.right[j] = 0.0 }
+            }
+        }
+        start = i + 1
+    }
+}
+
+/// Hum removal on its way through a take.
+priv struct Dehummer {
+    window: Vec<f64>
+    nominal: f64
+    mix: f32
+    last: u64
+    previous: u64 = 0
+    at: u64 = 0
+    done: bool = false
+}
+
+// `.None` without hum, or if the take is too short to tell.
+priv fn dehummer(s: Sample, mix: f32) -> Option<Dehummer> {
+    let n = std.num.min(s.rate, s.left.len())
+    if n < s.rate / 2 { return .None }
+    let window = Vec.filled<f64>(n, 0.0)
+    for i in 0..n {
+        let phase = std.f64.TAU * i.to_f64() / n.to_f64()
+        window[i] = 2.0 * (1.0 - std.f64.cos(phase)) / n.to_f64()
+    }
+    let last = s.left.len() - n
+    let nominal = mains(s, window, last)
+    if nominal == 0.0 { return .None }
+    .Some(Dehummer { window: move window, nominal, mix, last })
+}
+
+// Fits the windows that start before frame `stop`; at the end of the take, all that are left.
+priv fn run_hum(mut d: Dehummer, s: Sample, mut out: Sample, stop: u64) {
+    while !d.done && (d.at < stop || stop == s.left.len()) {
+        let next = std.num.min(d.last, d.at + d.window.len() / 2)
+        cut_hum(s, mut out, d.at, d.window, d.previous, next, d.nominal, d.mix)
+        d.done = d.at == d.last
+        d.previous = d.at
+        d.at = next
+    }
+    if stop == s.left.len() { keep_silence(s, mut out) }
+}
+
+/// Tracks mains hum and its first five overtones with at most one second of lookahead.
+pub fn Sample.dehum(s: Sample, edit: Edit) -> Sample { repaired(s, .Hum, edit) }

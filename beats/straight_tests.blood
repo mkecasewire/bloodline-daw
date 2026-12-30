@@ -1,0 +1,56 @@
+/// Tests of beats put on a grid.
+namespace beats
+
+priv fn row_of(move times: Vec<f64>, bar: u32) -> Beats {
+    let n = times.len()
+    Beats { times, place: [(i % bar.to_u64()).to_u32() for i in 0..n], beats_per_bar: bar, stretches: [Stretch { from: 0, count: n, confidence: 1.0 }] }
+}
+
+test "uneven beats land on the grid, and the ends keep the speed beside them" {
+    let b = row_of([1.0, 1.5, 2.1, 2.6], 4)
+    let s = b.straighten(3.0, 120.0) ?? Straight { map: [], times: [] }
+    assert s.times.len() == 4 && s.map.len() == 12
+    for i in 1..4u64 { assert (s.times[i] - s.times[i - 1] - 0.5).abs() < 1e-9 }
+    // The average beat lasts 1.6 / 3 seconds.
+    assert (s.times[0] - 0.5 / (1.6 / 3.0)).abs() < 1e-9
+    assert (s.map[11] - s.times[3] - 0.4 * 0.5 / (1.6 / 3.0)).abs() < 1e-9
+    assert (b.average() - 112.5).abs() < 1e-9
+}
+
+test "a pause lasts whole beats" {
+    let b = Beats {
+        times: [0.0, 0.5, 1.0, 3.6, 4.1], place: [0, 1, 2, 0, 1], beats_per_bar: 4
+        stretches: [Stretch { from: 0, count: 3, confidence: 1.0 }, Stretch { from: 3, count: 2, confidence: 1.0 }]
+    }
+    let s = b.straighten(4.1, 120.0) ?? Straight { map: [], times: [] }
+    assert s.times == [0.0, 0.5, 1.0, 3.5, 4.0]
+    assert s.map == [0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 3.6, 3.5, 4.1, 4.0]
+}
+
+test "speeds beyond four times and rows without beats are refused" {
+    let b = row_of([0.0, 1.0, 2.0], 4)
+    assert b.straighten(2.0, 240.0).is_some()
+    assert b.straighten(2.0, 241.0).is_none() && b.straighten(2.0, 14.0).is_none()
+    assert b.straighten(1.0, 60.0).is_none() && b.straighten(2.0, 0.0).is_none()
+    assert row_of([], 4).straighten(2.0, 60.0).is_none() && row_of([1.0], 4).straighten(2.0, 60.0).is_none()
+}
+
+test "a beat can be made the first of its bar" {
+    let b = row_of([0.0, 1.0, 2.0, 3.0, 4.0, 5.0], 4)
+    assert b.start_bar(5) && b.place == [3, 0, 1, 2, 3, 0]
+    assert !b.start_bar(6)
+}
+
+test "beats come back from their words, and damaged words do not" {
+    let b = row_of([0.5, 1.0, 1.5], 3)
+    let words = b.to_words()
+    assert Beats.from_words(words) == Option.Some(b)
+    for i in 0..words.len() {
+        for bad in [std.f64.NAN, -1.0, 1e300] {
+            let x = words.clone()
+            x[i] = bad
+            assert Beats.from_words(x).is_none()
+        }
+        assert Beats.from_words(words[0..i]).is_none()
+    }
+}

@@ -1,0 +1,240 @@
+/// The mixer of a Live set: groups, returns, sends, and the devices on every track.
+namespace ableton
+
+priv const MAX_DEVICES: u64 = 10000
+priv const MAX_PARAMS: u64 = 256
+priv const MAX_RACKS: u64 = 16
+// Live has at most 12 returns.
+priv const MAX_SEND_MOVES: u64 = 32
+
+/// A track, group, return or main track in the mixer. Unlike a `Track`'s own values, `gain` and `mute` here leave out
+/// those of the groups around it. `group` is an index into the set's `groups`. `sends` has a level for each of the set's
+/// `returns`, 0 for nothing. `volume`, `position` and `send_moves` are the automation of `gain`, `pan` and `sends`, in beats
+/// of the song. `place` counts tracks and groups together in the order of the set.
+pub struct Strip {
+    /// The track's own number in the file, as text, by which other devices name it.
+    pub id: str = ""
+    pub place: u64 = 0
+    pub name: str = ""
+    pub colour: u32 = 0
+    pub group: Option<u64> = .None
+    pub gain: f64 = 1.0
+    pub pan: f64 = 0.0
+    pub mute: bool = false
+    pub solo: bool = false
+    pub sends: Vec<f64> = []
+    pub devices: Vec<Device> = []
+    pub zones: Vec<Zone> = []
+    pub volume: Vec<Point> = []
+    pub position: Vec<Point> = []
+    pub send_moves: Vec<Vec<Point>> = []
+}
+
+/// A device in the order of its chain. `kind` is Live's name for it in the file, such as `Eq8`; `name` is the user's name
+/// for it if there is one. `params` is empty for plugins and Max devices. `chains` are those of a rack.
+pub struct Device {
+    pub kind: str
+    pub name: str
+    pub on: bool
+    pub params: Vec<Param>
+    pub chains: Vec<Chain>
+    pub plugin: Option<Plugin> = .None
+    /// Whether automation switches it on and off.
+    pub switched: bool = false
+    /// The `Strip.id` of the track its sidechain listens to, empty for none, and whether before that track's effects.
+    pub side: str = ""
+    pub side_before: bool = false
+}
+
+/// A setting by its name in the file, such as `Bands.0.ParameterA.Freq`, in Live's units; a switch is 1 or 0.
+/// `low` and `high` are the range that the file gives for it, both 0 without one. `moves` is its automation.
+@derive(Eq)
+pub struct Param {
+    pub name: str
+    pub value: f64
+    pub low: f64 = 0.0
+    pub high: f64 = 0.0
+    pub moves: Vec<Point> = []
+}
+
+/// One chain of a rack. `key` is the one that plays a pad of a drum rack.
+pub struct Chain {
+    pub name: str
+    pub gain: f64
+    pub pan: f64
+    pub mute: bool
+    pub devices: Vec<Device>
+    pub key: Option<u32> = .None
+}
+
+pub fn Reader.strip(mut r: Reader, node: u32, group: Option<u64>) -> Strip {
+    let mixer = r.doc.find(node, "DeviceChain/Mixer")
+    r.curves.clear()
+    for e in r.doc.all(r.doc.find(node, "AutomationEnvelopes/Envelopes"), "AutomationEnvelope") {
+        let id = r.doc.text(e, "EnvelopeTarget/PointeeId")
+        if !id.is_empty() && !r.curves.contains(id) { r.curves.insert(id, e) }
+    }
+    if r.curve(r.doc.child(mixer, "Speaker")) is .Some(e) && r.moving(e) { r.switched += 1 }
+    let sends: Vec<f64> = []
+    let send_moves: Vec<Vec<Point>> = []
+    for s in r.doc.all(r.doc.child(mixer, "Sends"), "TrackSendHolder") {
+        if sends.len() == MAX_TRACKS { break }
+        let level = std.f64.clamp(r.doc.num(s, "Send/Manual") ?? 0.0, 0.0, 1.0)
+        sends.push(if level > SEND_OFF { level } else { 0.0 })
+        if sends.len() > MAX_SEND_MOVES { continue }
+        let moves = r.moves(r.doc.child(s, "Send"), 0.0, 1.0)
+        for p in mut moves { if p.value <= SEND_OFF { p.value = 0.0 } }
+        send_moves.push(move moves)
+    }
+    r.strips += 1
+    let list = r.doc.find(node, "DeviceChain/DeviceChain/Devices")
+    let zones: Vec<Zone> = []
+    r.zones(list, EVERY_KEY, mut zones)
+    Strip {
+        place: r.strips
+        id: r.doc.attr(node, "Id"), name: r.track_name(node), colour: r.colour(node), group, sends, zones
+        gain: std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
+        pan: std.f64.clamp(r.doc.num(mixer, "Pan/Manual") ?? 0.0, -1.0, 1.0)
+        mute: r.doc.text(mixer, "Speaker/Manual") == "false", solo: r.doc.on(mixer, "SoloSink")
+        devices: r.device_list(list, 0)
+        volume: r.moves(r.doc.child(mixer, "Volume"), 0.0, 2.0), position: r.moves(r.doc.child(mixer, "Pan"), -1.0, 1.0)
+        send_moves
+    }
+}
+
+pub fn Reader.returns(mut r: Reader, live: u32) {
+    for node in r.doc.all(r.doc.child(live, "Tracks"), "ReturnTrack") {
+        if r.set.returns.len() == MAX_TRACKS {
+            r.set.cut_short = true
+            return
+        }
+        r.set.returns.push(r.strip(node, .None))
+    }
+    let before = r.doc.all(r.doc.child(live, "SendsPre"), "SendPreBool")
+    for i in 0..std.num.min(before.len(), r.set.returns.len()) {
+        if r.doc.attr(before[i], "Value") == "true" {
+            r.change("Sends to “${r.set.returns[i].name}”: taken before the volume of the track in Live, and after it here.")
+        }
+    }
+}
+
+// The devices under a `Devices` element, inside `depth` racks.
+pub fn Reader.device_list(mut r: Reader, list: u32, depth: u64) -> Vec<Device> {
+    let made: Vec<Device> = []
+    if list == 0 { return made }
+    let d = r.doc.first(list)
+    while d != 0 {
+        if r.devices_read == MAX_DEVICES || depth == MAX_RACKS {
+            r.set.cut_short = true
+            return made
+        }
+        r.devices_read += 1
+        let kind = r.doc.name(d)
+        let params: Vec<Param> = []
+        if !kind.contains("PluginDevice") && !kind.starts_with("MxDevice") { r.params(d, "", mut params) }
+        // 0 for stereo, 1 for left and right apart, 2 for middle and sides. Unlike a setting it has no `Manual`.
+        if kind == "Eq8" && r.doc.num(d, "Mode") is .Some(value) { params.push(Param { name: "Mode", value }) }
+        let chains: Vec<Chain> = []
+        for b in r.branches(d) {
+            let (gain, pan, mute) = r.branch_mixer(b)
+            chains.push(Chain { name: r.track_name(b), gain, pan, mute, devices: r.device_list(r.branch_devices(b), depth + 1), key: r.pad_key(b) })
+        }
+        let name = r.doc.text(d, "UserName")
+        if name.is_empty() { name = r.device_name(d) }
+        let plugin: Option<Plugin> = if kind == "PluginDevice" { read_plugin(mut r, d) } else { .None }
+        if plugin.is_some() { name = plugin_name(name) }
+        let (side, side_before) = r.side(d)
+        let switched = r.curve(r.doc.child(d, "On")) is .Some(e) && r.moving(e)
+        made.push(Device { kind, name, on: r.doc.text(d, "On/Manual") != "false", params, chains, plugin, switched, side, side_before })
+        d = r.doc.next(d)
+    }
+    made
+}
+
+// The envelope that automates a setting.
+pub fn Reader.curve(r: Reader, setting: u32) -> Option<u32> {
+    let id = r.doc.attr(r.doc.child(setting, "AutomationTarget"), "Id")
+    if !id.is_empty() && r.curves.get_cloned(id) is .Some(e) { return .Some(e) }
+    // Up to Live 9 the automation lies inside the setting.
+    let own = r.doc.child(setting, "ArrangerAutomation")
+    if own == 0 { .None } else { .Some(own) }
+}
+
+// The points of an envelope, which up to Live 9 is the setting's own.
+pub fn Reader.events(r: Reader, envelope: u32) -> u32 {
+    let events = r.doc.find(envelope, "Automation/Events")
+    if events != 0 { events } else { r.doc.child(envelope, "Events") }
+}
+
+// Whether an envelope has more than its one starting value.
+pub fn Reader.moving(r: Reader, envelope: u32) -> bool {
+    let events = r.events(envelope)
+    events != 0 && r.doc.first(events) != 0 && r.doc.next(r.doc.first(events)) != 0
+}
+
+// The track that a device's sidechain listens to, written as in `AudioIn/Track.12/PostFxOut`.
+pub fn Reader.side(r: Reader, device: u32) -> (str, bool) {
+    let chain = r.doc.child(device, "SideChain")
+    if chain == 0 || !r.doc.on(chain, "OnOff/Manual") { return ("", false) }
+    let parts = r.doc.text(chain, "RoutedInput/Routable/Target").split("/")
+    if parts.len() < 2 || !parts[1].starts_with("Track.") { return ("", false) }
+    (parts[1].replace("Track.", ""), parts.len() > 2 && parts[2].starts_with("PreFx"))
+}
+
+// The key that plays a pad of a drum rack, stored counted down from 128.
+pub fn Reader.pad_key(r: Reader, branch: u32) -> Option<u32> {
+    if !r.doc.is(branch, "DrumBranch") { return .None }
+    let key = 128.0 - std.f64.floor(r.doc.num(branch, "BranchInfo/ReceivingNote")?)
+    if key >= 0.0 && key <= 127.0 { .Some(key.to_u32()) } else { .None }
+}
+
+// Every element under `node` with a `Manual` value is a setting; those of an equaliser's bands lie deeper.
+pub fn Reader.params(mut r: Reader, node: u32, before: str, mut found: Vec<Param>) {
+    let c = r.doc.first(node)
+    while c != 0 && found.len() < MAX_PARAMS {
+        let name = "$before${r.doc.name(c)}"
+        if r.doc.child(c, "Manual") != 0 {
+            if name != "On" && setting(r.doc.text(c, "Manual")) is .Some(value) {
+                let range = r.doc.child(c, "MidiControllerRange")
+                let moves: Vec<Point> = if r.curve(c) is .Some(e) { r.points(e, 0.0) } else { [] }
+                found.push(Param { name, value, low: r.doc.num(range, "Min") ?? 0.0, high: r.doc.num(range, "Max") ?? 0.0, moves })
+            }
+        } else if std.text.split(name, ".").len() < 8 {
+            let inner = "$name."
+            r.params(c, inner, mut found)
+        }
+        c = r.doc.next(c)
+    }
+}
+
+// The chains of a rack; none for another device.
+pub fn Reader.branches(r: Reader, device: u32) -> Vec<u32> {
+    let made: Vec<u32> = []
+    let list = r.doc.child(device, "Branches")
+    let b = if list == 0 { 0 } else { r.doc.first(list) }
+    while b != 0 {
+        made.push(b)
+        b = r.doc.next(b)
+    }
+    made
+}
+
+// The `Devices` of a chain. The element around them is named after what goes in and out, as in `MidiToAudioDeviceChain`.
+pub fn Reader.branch_devices(r: Reader, branch: u32) -> u32 {
+    let chain = r.doc.child(branch, "DeviceChain")
+    let c = if chain == 0 { 0 } else { r.doc.first(chain) }
+    while c != 0 {
+        let list = r.doc.child(c, "Devices")
+        if list != 0 { return list }
+        c = r.doc.next(c)
+    }
+    0
+}
+
+// Level, position and mute of a chain.
+pub fn Reader.branch_mixer(r: Reader, branch: u32) -> (f64, f64, bool) {
+    let mixer = r.doc.child(branch, "MixerDevice")
+    let gain = std.f64.clamp(r.doc.num(mixer, "Volume/Manual") ?? 1.0, 0.0, 2.0)
+    let pan = std.f64.clamp(r.doc.num(mixer, "Panorama/Manual") ?? 0.0, -1.0, 1.0)
+    (gain, pan, r.doc.text(mixer, "Speaker/Manual") == "false")
+}

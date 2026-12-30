@@ -1,0 +1,131 @@
+/// The plugins of a Live set: which of them the companion has, and the settings of old VST2 versions.
+namespace app
+
+/// A proposed conversion of one device, not of every instance of the same plugin.
+@derive(std.Json)
+pub struct LiveConversion {
+    pub source: u32
+    pub original: str
+    pub replacement: str
+    pub state: str
+    pub converted: str = ""
+}
+
+/// The VST3 version of a VST2 plugin: the only one with exactly this maker and name. VST2 names often begin with the maker, which
+/// then need not be known, as in “FabFilter Pro-Q 3”.
+pub fn Vst.replacement(v: Vst, name: str, vendor: str, instrument: bool) -> str {
+    let maker = std.text.lower(vendor.trim())
+    let title = std.text.lower(name.trim())
+    if title.is_empty() { return "" }
+    let found = ""
+    for k in v.known {
+        let (by, called) = (std.text.lower(k.vendor.trim()), std.text.lower(k.name.trim()))
+        if k.id.len() != 32 || k.instrument != instrument || by.is_empty() { continue }
+        if (called == title && by == maker) || "$by $called" == title {
+            if !found.is_empty() && found != k.id { return "" }
+            found = k.id.clone()
+        }
+    }
+    found
+}
+
+// The reader normalises class IDs to upper case. Prefer the companion's own spelling when opening one.
+priv fn installed(v: Vst, id: str) -> str {
+    if id.len() != 32 { return "" }
+    let key = std.text.lower(id)
+    for k in v.known { if std.text.lower(k.id) == key { return k.id.clone() } }
+    ""
+}
+
+priv fn state_bytes(devices: [ableton.Device]) -> u64 {
+    let total: u64 = 0
+    for d in devices {
+        if d.plugin is .Some(p) { total += p.state.len() }
+        for chain in d.chains { total += state_bytes(chain.devices) }
+    }
+    total
+}
+
+/// Reserve space for all original settings before asking the host for any replacements.
+pub fn LiveImport.prepare_plugins(mut x: LiveImport, vst: Vst) {
+    x.room = session.MAX_PLUGIN_TEXT
+    for t in x.set.tracks { prepare_strip(vst, t.strip, mut x.conversions, mut x.room) }
+    for s in x.set.groups { prepare_strip(vst, s, mut x.conversions, mut x.room) }
+    for s in x.set.returns { prepare_strip(vst, s, mut x.conversions, mut x.room) }
+    prepare_strip(vst, x.set.main, mut x.conversions, mut x.room)
+}
+
+priv fn prepare_strip(vst: Vst, strip: ableton.Strip, mut requests: Vec<LiveConversion>, mut room: u64) {
+    room = std.u64.saturating_sub(room, state_bytes(strip.devices))
+    prepare_chain(vst, strip.devices, mut requests)
+}
+
+priv fn prepare_chain(vst: Vst, devices: [ableton.Device], mut requests: Vec<LiveConversion>) {
+    for d in devices {
+        if requests.len() >= session.MAX_DEVICES { return }
+        if d.chains.len() == 1 { prepare_chain(vst, d.chains[0].devices, mut requests) }
+        let .Some(p) = d.plugin else { continue }
+        if !p.vst2 || p.damaged || p.id.is_empty() || p.state.is_empty() { continue }
+        let id = vst.replacement(p.name, p.vendor, p.instrument)
+        if !id.is_empty() {
+            requests.push(LiveConversion { source: p.source, original: p.id.clone(), replacement: id, state: p.state.clone() })
+        }
+    }
+}
+
+/// Keeps a VST3 state returned by the companion only once, for a requested source in the pending import.
+pub fn LiveImport.converted(mut x: LiveImport, source: u32, text: str) -> bool {
+    if text.is_empty() || text.len() > x.room { return false }
+    for c in mut x.conversions {
+        if c.source == source && c.converted.is_empty() {
+            let _ = std.enc.base64_decode_vec(text, .Standard) catch { std.Malformed { .. } => return false }
+            c.converted = text.clone()
+            x.room -= text.len()
+            return true
+        }
+    }
+    false
+}
+
+/// Supplies base64 VST3 settings for one VST2 device, after the replacement accepted the original chunk.
+@export("app_live_converted")
+pub fn app_live_converted(handle: u64, source: u32, data: [u8]) -> bool {
+    if data.len() > session.MAX_PLUGIN_TEXT { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(data)? } catch { std.Malformed => return false }
+    let .Some(x) = std.mem.replace(mut s.model.live, .None) else { return false }
+    let kept = x.converted(source, text)
+    s.model.live = .Some(move x)
+    kept
+}
+
+priv fn accepted_state(conversions: [LiveConversion], source: u32, id: str) -> str {
+    for c in conversions {
+        if c.source == source && c.replacement == id { return c.converted.clone() }
+    }
+    ""
+}
+
+/// How a plugin of a set comes into the song.
+@derive(Copy)
+pub enum LiveMatch { Ready, Waits, Missing, Replaced, Reset, NoVersion }
+
+/// The plugin for the song. `Waits` is one that nobody looked for yet, because there was no companion.
+pub fn Vst.match_live(v: Vst, p: ableton.Plugin, conversions: [LiveConversion]) -> (session.Plugin, LiveMatch) {
+    let plugin = session.Plugin {
+        id: p.id.clone(), vendor: p.vendor.clone(), name: if p.name.is_empty() { "Unknown plugin" } else { p.name.clone() }
+        state: p.state.clone(), vst2: p.vst2
+    }
+    if p.vst2 {
+        plugin.replacement = v.replacement(p.name, p.vendor, p.instrument)
+        if plugin.replacement.is_empty() { return (move plugin, .NoVersion) }
+        plugin.replacement_state = accepted_state(conversions, p.source, plugin.replacement)
+        let kept = !plugin.replacement_state.is_empty()
+        return (move plugin, if kept { .Replaced } else { .Reset })
+    }
+    let found = installed(v, p.id)
+    if found.is_empty() { return (move plugin, if v.known.is_empty() && !p.id.is_empty() { .Waits } else { .Missing }) }
+    plugin.id = found
+    (move plugin, .Ready)
+}

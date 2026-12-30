@@ -1,0 +1,112 @@
+/// The measurements against the `meter` package fed with the audio the engine put out.
+namespace engine;
+
+// Two seconds of a loud square wave, then eight of a quieter one.
+priv fn song() -> Engine {
+    let e = open()
+    let data: Vec<f32> = Vec.with_capacity(80_000)
+    for i in 0..80_000u64 {
+        let level: f32 = if i < 16_000 { 0.8 } else { 0.2 }
+        data.push(if i / 8 % 2 == 0 { level } else { -level })
+    }
+    assert e.begin_sample(1, 1, 80_000)
+    assert e.write_sample(1, 0, 0, data)
+    assert e.set_plan(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 80_000.0)])) == PLAN_OK
+    e
+}
+
+priv fn read(e: Engine) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(MEASURED, 9.0)
+    assert e.read_measured(mut out) == MEASURED
+    out
+}
+
+priv fn read_closed(e: Engine) -> bool {
+    let out: Vec<f32> = [9.0]
+    e.read_measured(mut out) == 0 && out[0] == 9.0
+}
+
+priv fn panic_meter() -> meter.Meter {
+    assert false
+    panic_meter()
+}
+
+// What the package says about the same audio.
+priv fn expected(left: [f32], right: [f32]) -> Vec<f32> {
+    let e = open()
+    e.set_measuring(true)
+    let direct = meter.Meter.new(8000.0) ?? panic_meter()
+    let at: u64 = 0
+    while at < left.len() {
+        let to = std.num.min(at + 4096, left.len())
+        assert e.measure_audio(left[at..to], right[at..to])
+        assert direct.feed(left[at..to], right[at..to])
+        at = to
+    }
+    let out = read(e)
+    let r = direct.read()
+    assert out[0] == r.momentary_lufs && out[2] == r.short_term_lufs && out[4] == r.integrated_lufs
+    assert out[5] == r.loudness_range_lu && out[8] == r.true_peak_dbtp && out[9] == r.correlation
+    for i in 0..meter.SPECTRUM_BANDS { assert out[12 + i] == r.spectrum[i] }
+    out
+}
+
+test "playing measures what the package measures, without changing the sound" {
+    let e = song()
+    let closed = song()
+    e.set_measuring(true)
+    assert e.play(0.0) && closed.play(0.0)
+    let (left, right) = render(mut e, 48_000, 128)
+    let (plain, _) = render(mut closed, 48_000, 128)
+    assert left == plain
+    let got = read(e)
+    assert got == expected(left, right)
+    assert got[4] > -20.0 && got[4] < 0.0
+    assert read_closed(closed)
+}
+
+test "loops and seeks continue the measurement, playing from the beginning restarts it" {
+    let e = song()
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 80_000.0)])
+    words[4] = 1.0
+    words[6] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    e.set_measuring(true)
+    assert e.play(0.0)
+    let (left, right) = render(mut e, 20_000, 128)
+    assert e.seek(4.0)
+    let (more_l, more_r) = render(mut e, 20_000, 128)
+    left.append_move(move more_l)
+    right.append_move(move more_r)
+    assert read(e) == expected(left, right)
+
+    assert e.seek(0.0)
+    // The fade before the jump belongs to the old measurement.
+    let _ = render(mut e, 40, 40)
+    let (again_l, again_r) = render(mut e, 6_000, 128)
+    assert read(e) == expected(again_l, again_r)
+}
+
+priv fn play_and_stop(mut e: Engine) {
+    e.set_measuring(true)
+    assert e.play(0.0)
+    let _ = render(mut e, 30_000, 128)
+    e.stop()
+    let _ = render(mut e, 30_000, 128)
+}
+
+test "the metronome is not measured, and stopping keeps the numbers" {
+    let e = song()
+    let clicking = song()
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 80_000.0)])
+    words[3] = 1.0
+    assert clicking.set_plan(words) == PLAN_OK
+    play_and_stop(mut e)
+    play_and_stop(mut clicking)
+    assert read(e) == read(clicking)
+    assert read(e)[2] > -30.0
+    e.set_measuring(true)
+    assert read(e)[4] == meter.FLOOR_DB
+    e.set_measuring(false)
+    assert read_closed(e) && !e.measure_audio([], [])
+}

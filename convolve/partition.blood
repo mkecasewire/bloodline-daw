@@ -1,0 +1,171 @@
+/// Partitioned overlap-save. One complex transform carries both stereo channels.
+namespace convolve
+
+priv struct Spectrum {
+    direct: Vec<Pair>
+    mirror: Vec<Pair>
+}
+
+priv struct Tier {
+    hop: u64
+    stages: u64
+    twiddles: Vec<Pair>
+    opposite: Vec<u64>
+    filters: Vec<Spectrum>
+    history: Vec<Vec<Pair>>
+    head: u64 = 0
+    pos: u64 = 0
+    sum: Vec<Pair>
+    ready: Vec<Pair>
+}
+
+@inline
+priv fn times(a: Pair, b: Pair) -> Pair {
+    Pair { x: a.x * b.x - a.y * b.y, y: a.y * b.x + a.x * b.y }
+}
+
+// Unlike a whole-buffer FFT, a stage can pause after any butterfly. Forward
+// decimation in frequency leaves bins in bit-reversed order. The inverse reads
+// that order directly, so neither pass needs a separate permutation.
+priv fn butterflies(mut buf: Vec<Pair>, roots: [Pair], half: u64, first: u64, end: u64, inverse: bool) {
+    let i = first
+    while i < end {
+        let k = i % half
+        let stop = std.num.min(end, i + half - k)
+        let base = i - k
+        while i < stop {
+            let a = buf[base + i]
+            let b = buf[base + i + half]
+            let w = roots[half + i - base]
+            if inverse {
+                let v = times(b, Pair { x: w.x, y: -w.y })
+                buf[base + i] = Pair { x: a.x + v.x, y: a.y + v.y }
+                buf[base + i + half] = Pair { x: a.x - v.x, y: a.y - v.y }
+            } else {
+                buf[base + i] = Pair { x: a.x + b.x, y: a.y + b.y }
+                buf[base + i + half] = times(Pair { x: a.x - b.x, y: a.y - b.y }, w)
+            }
+            i += 1
+        }
+    }
+}
+
+priv fn reverse_bits(value: u64, bits: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..bits { out = (out << 1) | ((value >> i) & 1) }
+    out
+}
+
+priv fn make_tier(ir: [Vec<f32>], hop: u64, limit: u64) -> Tier {
+    let n = 2 * hop
+    let roots: Vec<Pair> = [Pair {}]
+    let stages: u64 = 0
+    let half: u64 = 1
+    while half < n {
+        for k in 0..half {
+            let angle = -3.141592653589793 * k.to_f64() / half.to_f64()
+            roots.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
+        }
+        stages += 1
+        half *= 2
+    }
+    let opposite: Vec<u64> = []
+    for i in 0..n {
+        let bin = reverse_bits(i, stages)
+        opposite.push(reverse_bits((n - bin) % n, stages))
+    }
+    // For z = L + iR, a stereo matrix is A*z + B*conj(z). In the
+    // spectrum conjugation also reverses bin indices. A mono IR needs only A.
+    // Fold the inverse transform's scale into the response once.
+    let filters: Vec<Spectrum> = []
+    let start = n
+    let scale = 0.5f32 / n.to_f32()
+    while start < limit {
+        let a = Vec.filled(n, Pair {})
+        let b: Vec<Pair> = if ir.len() == 1 { [] } else { Vec.filled(n, Pair {}) }
+        for j in 0..std.num.min(hop, limit - start) {
+            let h = tap(ir, start + j)
+            a[j] = Pair { x: (h.ll + h.rr) * scale, y: (h.lr - h.rl) * scale }
+            if !b.is_empty() { b[j] = Pair { x: (h.ll - h.rr) * scale, y: (h.lr + h.rl) * scale } }
+        }
+        half = hop
+        while half > 0 {
+            butterflies(mut a, roots, half, 0, hop, false)
+            if !b.is_empty() { butterflies(mut b, roots, half, 0, hop, false) }
+            half /= 2
+        }
+        filters.push(Spectrum { direct: move a, mirror: move b })
+        start += hop
+    }
+    // Two extra slots collect this hop and the first half of the next one.
+    let history: Vec<Vec<Pair>> = []
+    for _ in 0..filters.len() + 2 { history.push(Vec.filled(n, Pair {})) }
+    Tier {
+        hop, stages, twiddles: move roots, opposite: move opposite
+        filters: move filters, history: move history
+        sum: Vec.filled(n, Pair {}), ready: Vec.filled(n, Pair {})
+    }
+}
+
+priv fn accumulate(mut sum: Vec<Pair>, input: [Pair], h: Spectrum, opposite: [u64], first: u64, end: u64, clear: bool) {
+    for i in first..end {
+        let p = times(input[i], h.direct[i])
+        if !h.mirror.is_empty() {
+            let v = input[opposite[i]]
+            let q = times(Pair { x: v.x, y: -v.y }, h.mirror[i])
+            p.x += q.x
+            p.y += q.y
+        }
+        if !clear {
+            p.x += sum[i].x
+            p.y += sum[i].y
+        }
+        sum[i] = p
+    }
+}
+
+// Every hop has two FFTs of B butterflies per stage plus 2B bins per
+// partition. Divide that exact workload among the B / QUANTUM calls.
+priv fn work(mut t: Tier) {
+    let units = 2 * (t.stages + t.filters.len())
+    let cursor = (t.pos - QUANTUM) * units
+    let end = t.pos * units
+    let size = t.history.len()
+    let current = t.head + size - 1
+    while cursor < end {
+        let stage = cursor / t.hop
+        let first = cursor % t.hop
+        let count = std.num.min(end - cursor, t.hop - first)
+        if stage < t.stages {
+            butterflies(mut t.history[current % size], t.twiddles, t.hop >> stage, first, first + count, false)
+        } else if stage < units - t.stages {
+            let part = (stage - t.stages) / 2
+            let from = first + (stage - t.stages) % 2 * t.hop
+            accumulate(mut t.sum, t.history[(current - part) % size], t.filters[part], t.opposite, from, from + count, part == 0)
+        } else {
+            let half = 1u64 << (stage - (units - t.stages))
+            butterflies(mut t.sum, t.twiddles, half, first, first + count, true)
+        }
+        cursor += count
+    }
+}
+
+priv fn advance(mut t: Tier, input: [Pair], mut left: [f32], mut right: [f32]) {
+    let next = (t.head + 1) % t.history.len()
+    for i in 0..input.len() {
+        let at = t.pos + i
+        t.history[t.head][t.hop + at] = input[i]
+        t.history[next][at] = input[i]
+        // The first half is the circular overlap. Only the second is valid.
+        let out = t.ready[t.hop + at]
+        left[i] += out.x
+        right[i] += out.y
+    }
+    t.pos += input.len()
+    if t.pos % QUANTUM == 0 { work(mut t) }
+    if t.pos == t.hop {
+        t.pos = 0
+        t.head = next
+        std.mem.swap(mut t.sum, mut t.ready)
+    }
+}

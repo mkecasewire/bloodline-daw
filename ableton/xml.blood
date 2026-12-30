@@ -1,0 +1,230 @@
+/// A small reader for the XML of a Live set: elements and attributes only, everything else is skipped.
+namespace ableton
+
+priv const MAX_NODES: u64 = 8000000
+priv const MAX_DEPTH: u64 = 512
+// The longest path Windows allows, in bytes.
+priv const MAX_WIDE: u64 = 65534
+
+/// Why a set could not be read, in words for the user.
+@derive(Eq, Show)
+pub struct Refused { pub reason: str }
+
+// Positions are byte offsets; `child` and `next` are node numbers, 0 for none. The attributes lie in `name_end..end`.
+@derive(Copy)
+struct Node { name: u32, name_end: u32, end: u32, child: u32, next: u32 }
+
+// Node 0 stands above the outermost element.
+struct Doc { data: view [u8], nodes: Vec<Node> }
+
+priv fn refuse(reason: str) -> Refused { Refused { reason: reason.clone() } }
+
+// The position of the next `byte` at or after `at`.
+priv fn seek(data: [u8], at: u64, byte: u8) -> u64 fails { Refused } {
+    let i = at
+    while i < data.len() {
+        if data[i] == byte { return i }
+        i += 1
+    }
+    fail refuse("the file is damaged")
+}
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn starts(data: [u8], at: u64, word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    at + w.len() <= data.len() && same(data[at..at + w.len()], w)
+}
+
+priv fn parse(data: [u8]) -> Doc fails { Refused } {
+    let nodes: Vec<Node> = [Node { name: 0, name_end: 0, end: 0, child: 0, next: 0 }]
+    // Open elements, and the last child seen of each.
+    let open: Vec<(u32, u32)> = [(0, 0)]
+    let at: u64 = 0
+    while at < data.len() {
+        if data[at] != '<' {
+            at += 1
+            continue
+        }
+        at += 1
+        if at == data.len() { fail refuse("the file is damaged") }
+        if data[at] == '?' {
+            at = seek(data, at, '>')? + 1
+        } else if data[at] == '!' {
+            // A document type could define entities. Live writes none.
+            if !starts(data, at, "!--") { fail refuse("it is not an Ableton Live set") }
+            at += 3
+            while !starts(data, at, "-->") { at = seek(data, at + 1, '-')? }
+            at += 3
+        } else if data[at] == '/' {
+            let end = seek(data, at, '>')?
+            if open.len() < 2 { fail refuse("the file is damaged") }
+            let n = nodes[open[open.len() - 1].0.to_u64()]
+            let last = end
+            while last > at + 1 && is_space(data[last - 1]) { last -= 1 }
+            if !same(data[at + 1..last], data[n.name.to_u64()..n.name_end.to_u64()]) { fail refuse("the file is damaged") }
+            open.truncate(open.len() - 1)
+            at = end + 1
+        } else {
+            let name = at
+            while at < data.len() && !is_space(data[at]) && data[at] != '>' && data[at] != '/' { at += 1 }
+            let name_end = at
+            while at < data.len() && data[at] != '>' {
+                // A value may hold a `>`.
+                if data[at] == '"' || data[at] == '\'' { at = seek(data, at + 1, data[at])? }
+                at += 1
+            }
+            if at >= data.len() || name == name_end { fail refuse("the file is damaged") }
+            if nodes.len() == MAX_NODES { fail refuse("the set is too large") }
+            let id = nodes.len().to_u32()
+            nodes.push(Node { name: name.to_u32(), name_end: name_end.to_u32(), end: at.to_u32(), child: 0, next: 0 })
+            let top = open.len() - 1
+            let (parent, last) = open[top]
+            if last == 0 { nodes[parent.to_u64()].child = id } else { nodes[last.to_u64()].next = id }
+            open[top] = (parent, id)
+            if data[at - 1] != '/' {
+                if open.len() == MAX_DEPTH { fail refuse("the set is nested too deeply") }
+                open.push((id, 0))
+            }
+            at += 1
+        }
+    }
+    if open.len() != 1 || nodes.len() == 1 { fail refuse("the file is damaged") }
+    Doc { data, nodes }
+}
+
+pub fn Doc.first(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].child }
+
+pub fn Doc.next(d: Doc, n: u32) -> u32 { d.nodes[n.to_u64()].next }
+
+pub fn Doc.is(d: Doc, n: u32, name: str) -> bool {
+    let x = d.nodes[n.to_u64()]
+    n != 0 && x.name_end - x.name == name.len().to_u32() && starts(d.data, x.name.to_u64(), name)
+}
+
+pub fn Doc.name(d: Doc, n: u32) -> str {
+    let x = d.nodes[n.to_u64()]
+    std.text.from_utf8_slice(d.data[x.name.to_u64()..x.name_end.to_u64()]) catch { std.Malformed => "unknown" }
+}
+
+// The first child with this name, 0 for none.
+pub fn Doc.child(d: Doc, n: u32, name: str) -> u32 {
+    let c = d.first(n)
+    while c != 0 && !d.is(c, name) { c = d.next(c) }
+    c
+}
+
+// Follows names separated by `/`, taking the first of each. 0 when a step is missing.
+pub fn Doc.find(d: Doc, n: u32, path: str) -> u32 {
+    let c = n
+    for name in path.split("/") {
+        c = d.child(c, name)
+        if c == 0 { return 0 }
+    }
+    c
+}
+
+// All children with this name.
+pub fn Doc.all(d: Doc, n: u32, name: str) -> Vec<u32> {
+    let found: Vec<u32> = []
+    if n == 0 { return found }
+    let c = d.first(n)
+    while c != 0 {
+        if d.is(c, name) { found.push(c) }
+        c = d.next(c)
+    }
+    found
+}
+
+// An attribute with its entities replaced; empty when missing or not text.
+pub fn Doc.attr(d: Doc, n: u32, name: str) -> str {
+    if n == 0 { return "" }
+    let x = d.nodes[n.to_u64()]
+    let at = x.name_end.to_u64()
+    let end = x.end.to_u64()
+    while at < end {
+        while at < end && (is_space(d.data[at]) || d.data[at] == '/') { at += 1 }
+        let from = at
+        while at < end && d.data[at] != '=' { at += 1 }
+        let to = at
+        while at < end && d.data[at] != '"' && d.data[at] != '\'' { at += 1 }
+        if at >= end { return "" }
+        let quote = d.data[at]
+        let value = at + 1
+        at += 1
+        while at < end && d.data[at] != quote { at += 1 }
+        if to - from == name.len() && starts(d.data, from, name) {
+            let text = std.text.from_utf8_slice(d.data[value..at]) catch { std.Malformed => return "" }
+            return if text.contains("&") { unescape(text) } else { text }
+        }
+        at += 1
+    }
+    ""
+}
+
+// The words inside an element that holds them as hexadecimal UTF-16, up to the first zero. Empty for anything else.
+pub fn Doc.wide_text(d: Doc, n: u32) -> str {
+    let end = d.nodes[n.to_u64()].end.to_u64()
+    if n == 0 || d.data[end - 1] == '/' { return "" }
+    from_utf16(unhex(d.data, end + 1))
+}
+
+// The bytes written as hexadecimal digits from `at` to the next element. None if there is anything else but white space.
+priv fn unhex(data: [u8], at: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let high: Option<u8> = .None
+    let i = at
+    while i < data.len() && data[i] != '<' && bytes.len() < MAX_WIDE {
+        if !is_space(data[i]) {
+            let .Some(low) = std.enc.hex_nibble(data[i]) else { return [] }
+            if high is .Some(h) {
+                bytes.push(h * 16 + low)
+                high = .None
+            } else { high = .Some(low) }
+        }
+        i += 1
+    }
+    bytes
+}
+
+priv fn from_utf16(bytes: [u8]) -> str {
+    let text = ""
+    let high: u32 = 0
+    for k in 0..bytes.len() / 2 {
+        let unit = bytes[2 * k].to_u32() + bytes[2 * k + 1].to_u32() * 256
+        if unit == 0 { break }
+        if unit >= 0xD800 && unit < 0xDC00 && high == 0 {
+            high = unit
+            continue
+        }
+        let low = unit >= 0xDC00 && unit < 0xE000
+        if unit < 32 || low != (high != 0) { return "" }
+        text.push(std.text.from_scalar(if low { 0x10000 + (high - 0xD800) * 1024 + (unit - 0xDC00) } else { unit }))
+        high = 0
+    }
+    text
+}
+
+priv fn unescape(text: str) -> str {
+    let plain = text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+    // Last, so that an escaped ampersand cannot form a new entity.
+    plain.replace("&amp;", "&")
+}
+
+// The `Value` of the element at a path.
+pub fn Doc.text(d: Doc, n: u32, path: str) -> str { d.attr(d.find(n, path), "Value") }
+
+priv fn number(text: str) -> Option<f64> {
+    let x = std.num.parse_f64(text) catch { std.Malformed => return .None }
+    if x.is_finite() { .Some(x) } else { .None }
+}
+
+pub fn Doc.num(d: Doc, n: u32, path: str) -> Option<f64> { number(d.text(n, path)) }
+
+pub fn Doc.on(d: Doc, n: u32, path: str) -> bool { d.text(n, path) == "true" }

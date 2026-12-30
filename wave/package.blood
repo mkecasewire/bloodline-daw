@@ -1,0 +1,4 @@
+/// Reads WAV and AIFF files and what they say about themselves.
+Package {
+    name: "wave"
+}

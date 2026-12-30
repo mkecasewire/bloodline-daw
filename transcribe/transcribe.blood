@@ -1,0 +1,75 @@
+/// Turns recordings into notes. Supply as many consecutive blocks as needed, then analyse.
+namespace transcribe
+
+/// Mono analysis signal at the original sample rate.
+pub struct Recording {
+    priv rate: f64
+    priv samples: Vec<f32> = []
+    priv cross: f64 = 0.0
+    priv power: f64 = 0.0
+    priv difference: bool = false
+}
+
+/// Start an empty recording at a rate from 8 to 192 kHz.
+pub fn Recording.new(rate: f32) -> Option<Recording> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    .Some(Recording { rate: rate.to_f64() })
+}
+
+// Keep headroom for squared differences and frequency-domain products.
+priv fn sample(x: f32) -> f32 {
+    if std.f32.is_finite(x) { std.f32.clamp(x, -1.0e5, 1.0e5) } else { 0.0 }
+}
+
+priv fn Recording.room(r: Recording, count: u64) -> bool {
+    count <= 100_000_000 - r.samples.len()
+}
+
+/// Append mono frames. Non-finite samples count as silence. Refuse more than 100 million frames.
+pub fn Recording.mono(mut r: Recording, xs: [f32]) -> bool {
+    if !r.room(xs.len()) { return false }
+    r.samples.reserve(xs.len())
+    for x in xs { r.samples.push(sample(x)) }
+    true
+}
+
+/// Append equal-length channels. Use the difference when opposite polarity would cancel the sound.
+pub fn Recording.stereo(mut r: Recording, left: [f32], right: [f32]) -> bool {
+    if left.len() != right.len() || !r.room(left.len()) { return false }
+    r.samples.reserve(left.len())
+    let decay = 1.0 - 1.0 / (0.01 * r.rate)
+    for i in 0..left.len() {
+        let l = sample(left[i]).to_f64()
+        let y = sample(right[i]).to_f64()
+        r.power = decay * r.power + l * l + y * y
+        r.cross = decay * r.cross + 2.0 * l * y
+        if r.cross < -0.8 * r.power { r.difference = true }
+        if r.cross > -0.3 * r.power { r.difference = false }
+        let mix = if r.difference { l - y } else { l + y }
+        r.samples.push((0.5 * mix).to_f32())
+    }
+    true
+}
+
+/// Use seconds unless given a finite tempo in the engine range. No grid rounding.
+priv fn time_scale(bpm: Option<f64>) -> f64 {
+    if bpm is .Some(v) && v >= 1.0 && v <= 1000.0 { v / 60.0 } else { 1.0 }
+}
+
+/// A pitch estimate at a time in seconds. Zero hertz means unvoiced.
+@derive(Copy, Eq)
+pub struct Point {
+    pub time: f64
+    pub hz: f64
+    pub confidence: f64
+}
+
+/// A monophonic note. Pitch and velocity are MIDI values. Cents give the mean offset from pitch.
+@derive(Copy, Eq, Show)
+pub struct Note {
+    pub start: f64
+    pub length: f64
+    pub pitch: u8
+    pub velocity: u8
+    pub cents: f64
+}

@@ -1,0 +1,51 @@
+/// Tests for settings that move from the start of each note.
+namespace engine
+
+// The synth of `organ`, whose level or another setting moves.
+priv fn moving_organ(notes: [Placed], rows: [[f64; 4]]) -> Vec<f64> {
+    let words = organ(notes)
+    for r in rows { words.append_copy([3.0, 0.0, r[0], r[1], r[2], r[3], 5.0, 0.0]) }
+    words
+}
+
+test "notes move alike wherever they are, at every block size, after a seek and in a loop" {
+    // Half a beat apart from the round of the song.
+    let notes = [note(1024, 3000, 60), note(5120, 8000, 60)]
+    let level = catalog.SYNTH_LEVEL.to_f64()
+    let words = moving_organ(notes, [[level, 4.0, 0.25, 0.1], [catalog.SYNTH_CUTOFF.to_f64(), 6.0, 0.25, 0.4]])
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 9000, 128)
+    let loud = loudest(l[1100..1450])
+    let soft = loudest(l[1600..1950])
+    assert loud > 1.5 * soft && soft > 0.0
+    assert std.f32.abs(loudest(l[5200..5546]) - loud) < 0.1 * loud && std.f32.abs(loudest(l[5700..6046]) - soft) < 0.1 * soft
+    for block in [7u64, 64, 4096] {
+        let other = open()
+        assert other.set_plan(words) == PLAN_OK && other.play(0.0)
+        assert render(mut other, 9000, block).0 == l
+    }
+    // A short plan ends the motion, and allocates nothing in the audio.
+    let short = words[0..settings_at(1) + words[10].to_u64()].to_vec()
+    short[14] = 0.0
+    for i in 15..19u64 { short[i] = 0.0 }
+    assert e.seek(0.0) && e.set_plan(short) == PLAN_OK
+    let before = std.perf.heap_allocs()
+    let _ = render_without_heap(mut e, 8)
+    assert std.perf.heap_allocs() == before
+    let (still, _) = render(mut e, 1100, 128)
+    assert loudest(still) > 0.0
+}
+
+test "only an instrument has settings that move with notes, once each" {
+    let e = open()
+    let level = catalog.SYNTH_LEVEL.to_f64()
+    let row = [level, 4.0, 1.0, 0.1]
+    for bad in [[catalog.SYNTH_NOISE.to_f64(), 4.0, 1.0, 0.1], [level, 7.0, 1.0, 0.1], [level, 4.0, 1.0, 1.1], [99.0, 4.0, 1.0, 0.1]] {
+        assert e.set_plan(moving_organ([], [bad])) == PLAN_AUTOMATION
+    }
+    assert e.set_plan(moving_organ([], [row, row])) == PLAN_AUTOMATION && e.set_plan(moving_organ([], [row])) == PLAN_OK
+    let twice = moving_organ([], [row])
+    twice.append_copy([1.0, 0.0, level, 4.0, 1.0, 0.1, 0.0, 0.0])
+    assert e.set_plan(twice) == PLAN_AUTOMATION
+}
