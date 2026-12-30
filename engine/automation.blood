@@ -169,9 +169,8 @@ priv fn aim_lane(mut r: Ramp, value: f32, frames: u32) {
 
 // Send even a held target once per timeline step. The instrument owns
 // the glide and a repeated set can change its remaining trajectory.
-priv fn automate_device(mut e: Engine, row: Lane) {
-    let d = e.current.plan.devices[row.index]
-    let param = row.param
+priv fn automate_device(mut e: Engine, row: u64, param: u64) {
+    let d = e.current.plan.devices[row]
     let value = e.current.plan.params[d.first + param]
     if d.instrument {
         let slot = e.current.players[d.owner]
@@ -179,24 +178,27 @@ priv fn automate_device(mut e: Engine, row: Lane) {
         e.players[slot].values[param] = value
         let _ = e.players[slot].instrument.set(param.to_u32(), value)
     } else {
-        let slot = e.current.slots[row.index]
+        let slot = e.current.slots[row]
         if slot == NO_UNIT { return }
         e.units[slot].values[param] = value
         let _ = e.units[slot].device.set(param.to_u32(), value)
     }
 }
 
+priv fn is_moving(p: Plan) -> bool { !p.lanes.is_empty() || !p.motions.is_empty() }
+
 // Zero frames means a landing. While stopped the playhead stays where it
 // landed even as the tail clock advances.
 priv fn automate(mut e: Engine, frames: u32) {
-    if e.current.plan.lanes.is_empty() { return }
+    if !is_moving(e.current.plan) { return }
     let end = if e.playing { e.pos + frames.to_u64() } else { e.pos }
-    read_lanes(mut e.current.plan, end.to_f64() / e.rate)
+    let clock = e.clock() + frames.to_u64()
+    read_controls(mut e.current.plan, end, clock, e.rate)
     let last_track = NO_UNIT
     for row in e.current.plan.lanes {
         let i = row.index
         if row.what == 1 {
-            automate_device(mut e, row)
+            automate_device(mut e, i, row.param)
         } else if row.what == 2 {
             aim_lane(mut e.current.taps[i].gain, e.current.plan.sends[i].gain, frames)
         } else if i == e.current.strips.len() {
@@ -209,4 +211,5 @@ priv fn automate(mut e: Engine, frames: u32) {
             aim_lane(mut e.current.strips[i].right, t.right, frames)
         }
     }
+    for m in e.current.plan.motions { automate_device(mut e, m.device.to_u64(), m.at - e.current.plan.devices[m.device.to_u64()].first) }
 }

@@ -115,6 +115,30 @@ fn Sampled.recording_of(s: Sampled, voice: u64) -> Option<u64> {
 
 fn Sampled.active(s: Sampled) -> bool { s.voices.any({ v => v.used }) }
 
+// How many voices sound, the quietest of them and how to fade one, as in `Instrument`. A held one that still rises counts in full.
+fn Sampled.sounding(s: Sampled) -> u64 {
+    let count: u64 = 0
+    for v in s.voices { if v.used && !v.fading { count += 1 } }
+    count
+}
+
+fn Sampled.quietest(s: Sampled) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for i in 0..s.voices.len() {
+        let v = s.voices[i]
+        if !v.used || v.fading { continue }
+        let rising = v.amp.phase is .Delay | .Attack
+        let level = if rising { 1.0 } else { v.amp.level } * v.gain * s.level
+        if best is .Some((other, least)) {
+            if level > least || (level == least && v.press > s.voices[other].press) { continue }
+        }
+        best = .Some((i, level))
+    }
+    best
+}
+
+fn Sampled.fade_voice(mut s: Sampled, voice: u64) { if voice < s.voices.len() && s.voices[voice].used { s.voices[voice].fading = true } }
+
 fn Sampled.settle(mut s: Sampled, v: Values) {
     s.level = v.now(SAMPLED_LEVEL)
     s.level_step = 0.0

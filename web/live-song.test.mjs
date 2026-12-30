@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
 import { createStretches } from './stretches.js'
-import { chunks, instantiate, lend, planSamples, planSeconds, pull, stretch, warp } from './wasm.js'
+import { chunks, instantiate, lend, planSamples, planSeconds, pull, straighten, stretch } from './wasm.js'
 
 const RATE = 8000
 const BEATS = 16
@@ -40,7 +40,7 @@ function importSet(xml, recording) {
   const { sources } = json('app_live_needs')
   const samples = new Map()
   const ids = sources.map((source) => {
-    const sample = source.map.length ? { rate: RATE, channels: warp(instantiate(engineModule), source, recording) } : recording
+    const sample = source.map.length ? { rate: RATE, channels: straighten(instantiate(engineModule), source, recording) } : recording
     const [data] = sample.channels
     const id = lend(x, [encode('Clicks')], (name, length) => x.app_import_begin(h, name, length, RATE, 1, data.length))
     lend(x, [data], (ptr, length) => x.app_import_feed(h, id, ptr, length, ptr, length))
@@ -79,7 +79,8 @@ function importSet(xml, recording) {
   }
 }
 
-function render(plan, samples) {
+/** The left side of the song, or of a row of the launcher that starts with it, for `seconds`. */
+function render(plan, samples, seconds = planSeconds(plan), row = 0) {
   const engine = new Engine(engineModule, RATE)
   for (const id of planSamples(plan)) {
     const { channels } = samples.get(id)
@@ -88,7 +89,8 @@ function render(plan, samples) {
   }
   assert.equal(lend(engine.x, [plan], (ptr, length) => engine.x.bl_plan(engine.handle, ptr, length)), 0)
   engine.x.bl_play(engine.handle, 0)
-  const frames = Math.ceil(planSeconds(plan) * RATE)
+  if (row) lend(engine.x, [new Float64Array(2)], (ptr, length) => assert.equal(engine.x.bl_launch(engine.handle, 1, 1, row, 0, 0, 0, ptr, length), 0))
+  const frames = Math.ceil(seconds * RATE)
   const heard = new Float32Array(frames + 4096)
   const ptr = engine.x.blood_alloc(4096 * 8, 16) >>> 0
   for (let at = 0; at < frames; at += 4096) {
@@ -99,10 +101,10 @@ function render(plan, samples) {
 }
 
 /** How far the click of each beat of the clip is from its place at this tempo, at most, in seconds. */
-function lateness(heard, bpm) {
+function lateness(heard, bpm, first = 5) {
   const beat = 60 / bpm
   let worst = 0
-  for (let n = 5; n < 4 + BEATS; n++) {
+  for (let n = first; n < first + BEATS - 1; n++) {
     const from = Math.round((n - 0.5) * beat * RATE)
     let peak = 0
     let place = 0
@@ -134,3 +136,20 @@ for (const [name, times, marked, tempo, limit] of [
     }
   })
 }
+
+test('a scene of an imported set plays its loop in time, round after round', async () => {
+  const recording = clicks(steady.slice(0, 5))
+  // Four beats from half a beat before the second click; the recording ends within them.
+  recording.channels[0] = recording.channels[0].slice(0, Math.round((steady[4] + 0.1) * RATE))
+  const clip = /<AudioClip>.*<\/AudioClip>/.exec(liveSet(steady.slice(0, 5), [0, 1]))[0]
+    .replace('"0" /><LoopEnd Value="16" /><LoopOn Value="false"', '"0.5" /><LoopEnd Value="4.5" /><LoopOn Value="true"')
+    .replace(/DefaultDuration Value="\d+"/, `DefaultDuration Value="${recording.channels[0].length}"`)
+  const slots = `<ClipSlotList><ClipSlot><ClipSlot><Value>${clip}</Value></ClipSlot></ClipSlot></ClipSlotList>`
+  const song = importSet(liveSet(steady, [0, 1]).replace(/<AudioClip>.*<\/AudioClip>/, '').replace('<MainSequencer>', `<MainSequencer>${slots}`), recording)
+  const { clips, rows, cells } = song.project()
+  assert.deepEqual([clips.length, rows.length, cells[0].clip.dur], [0, 1, 2])
+  const heard = render(await song.at(120), song.samples, 8, rows[0].id)
+  // The first hit is half a beat after the start.
+  const late = lateness(heard.subarray(RATE / 4), 120, 1)
+  assert.ok(late < 0.002, `${late} s off`)
+})

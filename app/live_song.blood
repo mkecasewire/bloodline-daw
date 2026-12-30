@@ -28,6 +28,9 @@ priv struct Builder {
     muted_clips: u64 = 0
     chances: u64 = 0
     envelopes: u64 = 0
+    // Clips in the rows of the launcher.
+    cells: u64 = 0
+    short: u64 = 0
     // What does not fit in a project.
     full_clips: u64 = 0
     full_lanes: u64 = 0
@@ -62,6 +65,8 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32]) -> (session.Arrangemen
     if rows.len() > room { b.report.left_out.push("Tracks and groups after the first $room: ${rows.len() - room}.") }
     rows.truncate(room)
     let (groups, tracks): (u64, u64) = (0, 0)
+    // The tracks that came across, by place, with their devices.
+    let placed: Vec<(u64, LiveDevices)> = []
     for (_, is_group, i) in rows {
         if is_group {
             groups += 1
@@ -72,13 +77,15 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32]) -> (session.Arrangemen
         tracks += 1
         let t: view ableton.Track = set.tracks[i]
         b.strip(set, t.strip, session.TRACK, returns)
-        let devices = b.devices(set, t.strip, t.name, t.note_clips, ids)
+        let devices = b.devices(set, t.strip, t.name, t.all_notes(), ids)
         b.contents(t, devices, ids)
+        placed.push((i, move devices))
     }
     for i in 0..returns {
         b.strip(set, set.returns[i], session.RETURN, returns)
         b.devices(set, set.returns[i], set.returns[i].name, [], ids)
     }
+    b.launcher(set, placed, ids)
     b.main(set.main)
     b.devices(set, set.main, "Main", [], ids)
     b.tell(tracks, groups, returns)
@@ -225,7 +232,7 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, ids:
 
 // Whether there is room for one more clip that starts on this beat.
 fn Builder.fits(mut b: Builder, start: f64) -> bool {
-    if b.song.clips.len() + b.song.note_clips.len() < session.MAX_CLIPS && start <= session.MAX_BEATS { return true }
+    if b.song.clips.len() + b.song.note_clips.len() + b.cells < session.MAX_CLIPS && start <= session.MAX_BEATS { return true }
     b.full_clips += 1
     false
 }
@@ -239,20 +246,7 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
     let p = c.place
     // The list begins with the first beat that the clip can play.
     let first = if p.loop_on { std.f64.min(p.offset, p.loop_start) } else { p.offset }
-    let list: Vec<notes.Note> = []
-    for n in c.notes {
-        let start = n.start - first
-        if !(start >= -NEAR && start <= session.MAX_BEATS) { continue }
-        if n.off {
-            b.muted_notes += 1
-            continue
-        }
-        if n.chance < 1.0 { b.chances += 1 }
-        list.push(notes.Note {
-            start: std.f64.max(0.0, start), length: std.f64.clamp(n.length, notes.MIN_LENGTH, session.MAX_BEATS)
-            pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0
-        })
-    }
+    let list = b.list(c, first, session.MAX_BEATS, devices)
     let sample = b.song.notes.len().to_u32()
     let placed = false
     let start = p.start
@@ -285,6 +279,108 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
         b.notes += list.len()
         b.song.notes.push(list)
     }
+}
+
+// The notes of a clip that sound and begin less than `most` beats after `first`, counted from there.
+fn Builder.list(mut b: Builder, c: ableton.NoteClip, first: f64, most: f64, devices: LiveDevices) -> Vec<notes.Note> {
+    let list: Vec<notes.Note> = []
+    for n in c.notes {
+        let start = n.start - first
+        if !(start >= -NEAR && start < most - NEAR) { continue }
+        if n.off {
+            b.muted_notes += 1
+            continue
+        }
+        if n.chance < 1.0 { b.chances += 1 }
+        list.push(notes.Note {
+            start: std.f64.max(0.0, start), length: std.f64.clamp(n.length, notes.MIN_LENGTH, session.MAX_BEATS)
+            pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0
+        })
+    }
+    list
+}
+
+// The Session View as rows and cells. `placed` holds the tracks that came across.
+fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices)], ids: [u32]) {
+    let used: Vec<bool> = []
+    for (t, _) in placed {
+        for k in 0..set.tracks[t].slots.len() {
+            if k == used.len() { used.push(false) }
+            if !(set.tracks[t].slots[k].held is .Nothing) { used[k] = true }
+        }
+    }
+    while used.len() > 0 && !used[used.len() - 1] { used.truncate(used.len() - 1) }
+    // Scenes without a clip keep the others in their places, unless there are too many.
+    let kept: Vec<u64> = [k for k in 0..used.len() if used[k] || used.len() <= session.MAX_ROWS]
+    if kept.len() > session.MAX_ROWS {
+        b.report.left_out.push("Scenes after the first ${session.MAX_ROWS} with clips: ${kept.len() - session.MAX_ROWS}.")
+        kept.truncate(session.MAX_ROWS)
+    }
+    for k in kept {
+        let name = if k < set.scenes.len() { set.scenes[k].trim().clone() } else { "" }
+        b.song.rows.push(session.Row { id: k.to_u32() + 1, name: if name.is_empty() { "Scene ${k + 1}" } else { name } })
+    }
+    for (i, devices) in placed {
+        let t: view ableton.Track = set.tracks[i]
+        let track = strip_id(t.strip)
+        let filled: Vec<u64> = []
+        for k in kept {
+            if k < t.slots.len() && b.cell(t.slots[k].held, devices, ids) is .Some(clip) {
+                filled.push(k)
+                b.cells += 1
+                b.song.cells.push(session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) })
+            }
+        }
+        // A track that was never launched goes on with the song.
+        if filled.is_empty() { continue }
+        for k in kept {
+            if used[k] && k < t.slots.len() && t.slots[k].stops && filled.find_index({ x => x == k }).is_none() {
+                b.song.cells.push(session.Cell { row: k.to_u32() + 1, track, clip: .None })
+            }
+        }
+    }
+}
+
+fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [u32]) -> Option<session.CellClip> {
+    match held {
+        .Nothing => .None
+        .Audio { clip, once, moves } => {
+            if ids[clip.source] == 0 || !b.is_long(clip.dur) || !b.fits(0.0) { return .None }
+            if moves_any(moves) { b.envelopes += 1 }
+            .Some(session.CellClip {
+                id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
+                fade_in: 0.0, fade_out: 0.0, once
+            })
+        }
+        .Notes { clip, once } => {
+            if clip.off {
+                b.muted_clips += 1
+                return .None
+            }
+            let dur = std.f64.min(clip.place.length, session.MAX_BEATS)
+            if !b.is_long(session.beats_to_seconds(dur, b.song.bpm)) || !b.fits(0.0) { return .None }
+            let list = b.list(clip, clip.place.offset, dur, devices)
+            if b.shown + list.len() > session.MAX_NOTES {
+                b.full_clips += 1
+                return .None
+            }
+            if moves_any(clip.envelopes) { b.envelopes += 1 }
+            b.shown += list.len()
+            let sample = b.song.notes.len().to_u32()
+            b.song.notes.push(list)
+            .Some(session.CellClip {
+                id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO
+            })
+        }
+    }
+}
+
+// Whether the launcher can play something so short, which it counts otherwise.
+fn Builder.is_long(mut b: Builder, seconds: f64) -> bool {
+    let bpm = b.song.bpm
+    if seconds >= session.MIN_CELL_S && session.seconds_to_beats(seconds, bpm) >= session.MIN_CELL_BEATS { return true }
+    b.short += 1
+    false
 }
 
 // How many notes begin before a beat. They are in order.
@@ -331,6 +427,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if audio > 0 { b.report.came.push("${ableton.count(audio, "audio clip")}${if follow > 0 { ", $follow of them following the tempo" } else { "" }}.") }
     let clips = b.song.note_clips.len()
     if clips > 0 { b.report.came.push("${ableton.count(clips, "note clip")} with ${ableton.count(b.notes, "note")}.") }
+    if b.cells > 0 { b.report.came.push("The Session View, as ${ableton.count(b.song.rows.len(), "row")} of the launcher with ${ableton.count(b.cells, "clip")}. Press G to see it.") }
     if b.sends > 0 { b.report.came.push("${ableton.count(b.sends, "send")} to returns.") }
     if b.lanes > 0 { b.report.came.push("${ableton.count(b.lanes, "lane")} of automation.") }
 
@@ -342,6 +439,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
     }
     if b.envelopes > 0 { b.report.left_out.push("The envelopes inside ${ableton.count(b.envelopes, "clip")}.") }
+    if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
     if b.silent_sends > 0 { b.report.left_out.push("${ableton.count(b.silent_sends, "send")} from one return to another.") }
     if b.full_clips > 0 { b.report.left_out.push("${ableton.count(b.full_clips, "clip")} or more, because the project is full.") }
     if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }

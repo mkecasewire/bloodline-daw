@@ -53,6 +53,19 @@ the bottom. A blue line appears over the waveform.
 The waveform shows the result. The line adds to the clip's gain and fades, and moves with the sound when you move, copy, cut
 or reverse the clip. It stays when you switch **Level line** off, which only hides it. Loops in the clip launcher don't have one.
 
+## Name the parts of your song
+
+Place the start marker where a part begins and press **Shift+M**, or right-click the numbered
+ruler there and choose **Name this part**. Type a name, such as Verse, and press **Enter**.
+The part lasts until the next name. The song map at the top shows where each one begins.
+
+- Click a name to go there. **Shift+Page Up** and **Shift+Page Down** go from part to part.
+- Double-click the ruler beside a name to loop that part.
+- Drag a name to move where the part begins. Double-click it to rename it, or right-click it for a colour or **Delete**.
+
+Clips and time selections snap to the beginning of a part. The names stay on their bars when
+you move clips. **Insert silence here**, **Remove this time** and **Repeat this time** take them along.
+
 ## Repeat a clip
 
 Hold **Alt+Shift** and drag the right edge of a clip. The copies appear as you drag.
