@@ -1228,7 +1228,8 @@ opened or the page closes. For comparing, it turns down the louder one and plays
 1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` turns the arrangement,
    the Session View and the mixer into plain data, and says in words what it changes and leaves out.
 2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }], conversions }`. A page cannot open
-   those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
+   those paths, so the [companion app](design/companion.md) hands over those it finds there (`look`, `read`). For the
+   rest the user picks folders, one after the other, and `web/live-set.js` matches files by the end of their path.
 3. A *source* is one file at one map of time and pitch; each becomes a sample. A warped clip of one steady tempo uses the
    file itself, with `Clip.tempo` and `Clip.pitch`. Uneven markers, and speeds and pitches beyond those of a clip, are
    straightened once in `web/warp-worker.js`, by `bl_warp` or, at one speed, by `bl_stretch`; the result has the tempo of the set, so it follows later changes

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { connectCompanion } from './companion.js'
+import { findOnComputer } from './live-set.js'
 
 /** A socket whose other side is `answer(message, reply)`. */
 function fake(answer) {
@@ -113,4 +114,28 @@ test('when one plugin crashes, only its own requests are rejected', async () => 
   await assert.rejects(crashed, /crashed/)
   assert.deepEqual(events, [{ event: 'gone', plugin: 1 }])
   assert.equal(await Promise.race([other, Promise.resolve('waiting')]), 'waiting')
+})
+
+test('an audio file comes in parts, and one that is not there is refused', async () => {
+  const bytes = Uint8Array.from({ length: 600_000 }, (_, i) => i * 7)
+  const asked = []
+  const companion = await connectCompanion({
+    Socket: fake((message, reply) => {
+      const [, re, word, rest] = /^(\d+) (\w+) ?(.*)$/.exec(message)
+      if (word === 'hello') return reply(JSON.stringify({ re: Number(re), version: 1, paired: true, files: true }))
+      asked.push(`${word} ${rest}`)
+      if (rest.endsWith('gone.wav')) return reply(JSON.stringify({ re: Number(re), error: 'There is no such audio file on this computer' }))
+      if (word === 'look') return reply(JSON.stringify({ re: Number(re), size: bytes.length }))
+      const at = Number(rest.split(' ')[0])
+      const part = bytes.slice(at, at + 262_144)
+      const answer = new Uint8Array(48 + part.length)
+      new DataView(answer.buffer).setUint32(4, Number(re), true)
+      answer.set(part, 48)
+      reply(answer.buffer)
+    }),
+  })
+  const [found, gone] = await findOnComputer(companion, [{ path: 'D:/My  Drums/kick 1.wav' }, { path: 'D:/gone.wav' }])
+  assert.deepEqual([companion.files, found.name, found.size, gone, asked.length], [true, 'kick 1.wav', 600_000, undefined, 2])
+  assert.deepEqual(new Uint8Array(await found.arrayBuffer()), bytes)
+  assert.equal(asked.at(-1), 'read 524288 D:/My  Drums/kick 1.wav')
 })

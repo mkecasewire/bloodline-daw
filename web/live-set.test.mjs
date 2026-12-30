@@ -91,3 +91,10 @@ test('VST2 conversion only keeps accepted VST3 state and closes every temporary 
   assert.deepEqual(kept, [[80, 'CP8=']])
   assert.deepEqual(calls, [1, 2, 3, 4].flatMap(i => [[id, 48000], [i, 0, 255, 0x80000001], ['closed', i]]))
 })
+
+test('a file that shares only its name is not taken if the set gives no size', async () => {
+  const wanted = [{ path: 'D:/Audio/Drums/clap.wav', size: 0 }]
+  const at = (webkitRelativePath) => ({ webkitRelativePath, name: 'clap.wav', size: 10 })
+  assert.deepEqual(findInList([at('Downloads/clap.wav')], wanted), [undefined])
+  assert.equal(findInList([at('Downloads/clap.wav'), at('Drums/clap.wav')], wanted)[0].webkitRelativePath, 'Drums/clap.wav')
+})
