@@ -5,32 +5,36 @@ test "hearing yourself is off until it is switched on, and off again with every 
     let track = r.m.song.project().tracks[0].id
     assert !r.m.rec.hear.on && r.controls("Leave out").is_empty()
     r.press_button("Hear yourself")
-    assert asked(mut r) == "190:$track" && r.m.rec.hear.on
+    assert asked(mut r) == "190:1" && r.m.rec.hear.on
     assert r.m.input_delay(0.02, 0.0, true)
     r.press_button("Hear yourself")
     assert asked(mut r) == "190:0" && !r.m.rec.hear.on
     r.press_button("Hear yourself")
     let _ = asked(mut r)
-    r.m.input_state(INPUT_CLOSED)
+    r.m.input_state(INPUT_CLOSED, 0)
     assert asked(mut r) == "190:0" && !r.m.rec.hear.on
-    r.m.input_state(INPUT_OPEN)
+    r.m.input_state(INPUT_OPEN, 2)
     r.redraw()
     assert asked(mut r) == "" && !r.m.rec.hear.on
     r.press_button("Hear yourself")
-    r.press_button("Input 2")
-    assert asked(mut r) == "190:$track 190:0 8:2"
+    // Another input of the same device needs no question from the browser, and is heard at once.
+    r.m.pick_input(track, Pick { first: 2 })
+    assert asked(mut r) == "190:1 190:1" && r.m.rec.hear.on && r.m.input_routes()[..] == [track, 2, 1]
+    r.m.open_input()
+    assert asked(mut r) == "190:0 8:1" && !r.m.rec.hear.on
     // Without an input there is nothing to hear.
     r.m.hear(true)
     assert !r.m.rec.hear.on && r.m.notice == "Open an input first." && asked(mut r) == ""
 }
 
-test "hearing follows the armed track and ends when it is let go" {
+test "hearing follows the armed tracks and ends when the last is let go" {
     let r = ready()
-    let a = r.m.song.project().tracks[0].id
     let b = r.m.song.project().tracks[1].id
     r.press_button("Hear yourself")
     r.m.arm(b)
-    assert asked(mut r) == "190:$a 190:$b"
+    assert asked(mut r) == "190:1 190:1" && r.m.input_routes()[3..] == [b, 2, 1]
+    r.m.drop_track(b)
+    assert asked(mut r) == "190:1" && r.m.rec.hear.on
     r.m.disarm()
     assert asked(mut r) == "190:0 8:0"
 }
@@ -45,7 +49,7 @@ test "effects that look ahead are named and can be left out, but not in the midd
     r.press_button("Leave out")
     assert asked(mut r) == ""
     r.press_button("Hear yourself")
-    assert asked(mut r) == "190:$track 191:1"
+    assert asked(mut r) == "190:1 191:1"
     r.press_button("Record")
     let _ = asked(mut r)
     assert refusal(.LeaveLate) == .Some(stop_first("change which effects are left out"))
@@ -56,7 +60,7 @@ test "effects that look ahead are named and can be left out, but not in the midd
     assert asked(mut r) == "190:0"
     r.m.finish_take()
     let _ = asked(mut r)
-    assert !r.m.take(0, 0.0, 0.0, 1, 0) && asked(mut r) == "191:0"
+    assert !r.m.take([], 0.0, 0.0, 1, 0) && asked(mut r) == "191:0"
 }
 
 test "the delay says whether it was measured and what effects add, and bad values are refused" {
