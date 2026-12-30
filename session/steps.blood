@@ -163,25 +163,25 @@ priv fn compare_track_list(a: Project, b: Project) -> Option<Step> {
     .None
 }
 
-// The clips that are only in `a`, only in `b`, and in both but not the same.
-priv fn clip_changes(a: [Clip], b: [Clip]) -> (Vec<Clip>, Vec<Clip>, Vec<(Clip, Clip)>) {
-    let (gone, added): (Vec<Clip>, Vec<Clip>) = ([], [])
-    let both: Vec<(Clip, Clip)> = []
+// The clips that are only in `a`, only in `b`, and in both but not the same, by their places in `a` and `b`.
+priv fn clip_changes(a: [Clip], b: [Clip]) -> (Vec<u64>, Vec<u64>, Vec<(u64, u64)>) {
+    let (gone, added): (Vec<u64>, Vec<u64>) = ([], [])
+    let both: Vec<(u64, u64)> = []
     // Most stay in their places from the start on.
     let same = 0u64
     while same < a.len() && same < b.len() && a[same].id == b[same].id {
-        if a[same] != b[same] { both.push((a[same].clone(), b[same].clone())) }
+        if a[same] != b[same] { both.push((same, same)) }
         same += 1
     }
     let at: Map<u32, u64> = Map.new()
     for i in same..b.len() { let _ = at.insert(b[i].id, i) }
     for i in same..a.len() {
         if at.get_cloned(a[i].id) is .Some(k) {
-            if a[i] != b[k] { both.push((a[i].clone(), b[k].clone())) }
+            if a[i] != b[k] { both.push((i, k)) }
             let _ = at.remove(a[i].id)
-        } else { gone.push(a[i].clone()) }
+        } else { gone.push(i) }
     }
-    for i in same..b.len() { if at.get_cloned(b[i].id).is_some() { added.push(b[i].clone()) } }
+    for i in same..b.len() { if at.get_cloned(b[i].id).is_some() { added.push(i) } }
     (gone, added, both)
 }
 
@@ -191,9 +191,11 @@ priv fn is_tail(c: Clip, old: Clip) -> bool {
         && (c.offset + c.dur - old.offset - old.dur).abs() < 0.001
 }
 
-priv fn place_of(p: Project, clips: [Clip]) -> Option<(f64, f64)> {
+// The beats between which some of the clips of a song lie.
+priv fn place_of(p: Project, clips: [u64]) -> Option<(f64, f64)> {
     let place: Option<(f64, f64)> = .None
-    for c in clips {
+    for i in clips {
+        let c: view Clip = p.clips[i]
         let (from, to) = place ?? (c.start, c.start)
         place = .Some((std.f64.min(from, c.start), std.f64.max(to, c.end(p.bpm))))
     }
@@ -204,15 +206,19 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
     if a.clips == b.clips { return .None }
     let (gone, added, both) = clip_changes(a.clips, b.clips)
     if gone.is_empty() && added.is_empty() && both.is_empty() { return .None }
-    let moved = [y.clone() for (x, y) in both if (x.start != y.start || x.track != y.track) && x.dur == y.dur && x.offset == y.offset]
+    let moved = [k for (i, k) in both if is_moved(a.clips[i], b.clips[k])]
     // Clips that were cut leave a part behind, under a new id.
-    let from: Vec<Clip> = [x.clone() for (x, _) in both]
-    from.append_move(gone.clone())
-    let tails = [c.clone() for c in added if from.view_of().any({ x => is_tail(c, x) })]
-    let fresh = [c.clone() for c in added if !tails.view_of().any({ t => t.id == c.id })]
+    let from: Map<u32, Vec<u64>> = Map.new()
+    for (i, _) in both { let _ = from.update_or_insert(a.clips[i].track, || [i], |mut v| v.push(i)) }
+    for i in gone { let _ = from.update_or_insert(a.clips[i].track, || [i], |mut v| v.push(i)) }
+    let (tails, fresh): (Vec<u64>, Vec<u64>) = ([], [])
+    for k in added {
+        let c: view Clip = b.clips[k]
+        let cut = from.get_view(c.track) is .Some(own) && own.any({ i => is_tail(c, a.clips[i]) })
+        if cut { tails.push(k) } else { fresh.push(k) }
+    }
     if !moved.is_empty() && (a.markers != b.markers || a.bpm != b.bpm || a.beats_per_bar != b.beats_per_bar) {
-        let first = moved[0].id
-        let later = both.view_of().any({ x => x.1.id == first && x.1.start > x.0.start })
+        let later = both.view_of().any({ x => x.1 == moved[0] && b.clips[x.1].start > a.clips[x.0].start })
         return .Some(Step { name: if later { "Insert time" } else { "Delete time" }, place: place_of(b, moved) })
     }
     for i in 0..b.tracks.len() { if a.tracks[i].frozen.is_some() && b.tracks[i].frozen.is_none() && !fresh.is_empty() { return .Some(Step { name: "Flatten “${b.tracks[i].name}”", place: place_of(b, fresh) }) } }
@@ -220,31 +226,34 @@ priv fn compare_clips(lists: Vec<NoteList>, a: Project, b: Project) -> Option<St
         let n = fresh.len()
         let known = Set.new<u32>()
         for c in a.clips { let _ = known.insert(c.sample) }
-        let copies = fresh.view_of().all({ c => known.contains(c.sample) })
-        let what = if n == 1 { "clip “${fresh[0].name}”" } else { "$n clips" }
+        let copies = fresh.view_of().all({ k => known.contains(b.clips[k].sample) })
+        let what = if n == 1 { "clip “${b.clips[fresh[0]].name}”" } else { "$n clips" }
         return .Some(Step { name: if copies { "Copy $what" } else if gone.len() == n { "Replace $what" } else { "Add $what" }, place: place_of(b, fresh) })
     }
     if !moved.is_empty() {
-        return .Some(Step { name: if moved.len() == 1 { "Move clip “${moved[0].name}”" } else { "Move ${moved.len()} clips" }, place: place_of(b, moved) })
+        return .Some(Step { name: if moved.len() == 1 { "Move clip “${b.clips[moved[0]].name}”" } else { "Move ${moved.len()} clips" }, place: place_of(b, moved) })
     }
     if !tails.is_empty() {
         // Without a gap between the two parts it was split, else something between them went.
-        let split = tails.view_of().all({ t => b.clips.view_of().any({ c => c.track == t.track && (c.end(b.bpm) - t.start).abs() < 0.0001 }) })
-        let cut = [x.clone() for (x, _) in both]
+        let split = tails.view_of().all({ k => b.clips.view_of().any({ c => c.track == b.clips[k].track && (c.end(b.bpm) - b.clips[k].start).abs() < 0.0001 }) })
+        let cut = [i for (i, _) in both]
         return .Some(Step { name: if split && gone.is_empty() { "Split ${some(tails.len(), "a clip", "clips")}" } else { "Delete a part of the song" }, place: if split { place_of(b, tails) } else { place_of(a, cut) } })
     }
     if !gone.is_empty() {
-        let grown = [y.clone() for (x, y) in both if y.dur > x.dur]
-        if grown.len() == 1 && grown[0].sample == gone[0].sample { return .Some(Step { name: "Join clips", place: place_of(b, grown) }) }
+        let grown = [k for (i, k) in both if b.clips[k].dur > a.clips[i].dur]
+        if grown.len() == 1 && b.clips[grown[0]].sample == a.clips[gone[0]].sample { return .Some(Step { name: "Join clips", place: place_of(b, grown) }) }
         if !grown.is_empty() { return .Some(Step { name: "Change the length of ${some(grown.len(), "a clip", "clips")}", place: place_of(b, grown) }) }
-        return .Some(Step { name: if gone.len() == 1 { "Delete clip “${gone[0].name}”" } else { "Delete ${gone.len()} clips" }, place: place_of(a, gone) })
+        return .Some(Step { name: if gone.len() == 1 { "Delete clip “${a.clips[gone[0]].name}”" } else { "Delete ${gone.len()} clips" }, place: place_of(a, gone) })
     }
-    let now = [y.clone() for (_, y) in both]
-    let name = clip_change(lists, both[0].0, both[0].1)
-    for (x, y) in both { if clip_change(lists, x, y) != name { name = "Change clips" } }
+    let now = [k for (_, k) in both]
+    let name = clip_change(lists, a.clips[both[0].0], b.clips[both[0].1])
+    for (i, k) in both { if clip_change(lists, a.clips[i], b.clips[k]) != name { name = "Change clips" } }
     if both.len() > 1 && name != "Change clips" { name = "$name, ${both.len()} clips" }
     .Some(Step { name, place: place_of(b, now) })
 }
+
+// Whether a whole clip is at another place.
+priv fn is_moved(x: Clip, y: Clip) -> bool { (x.start != y.start || x.track != y.track) && x.dur == y.dur && x.offset == y.offset }
 
 // What changed in one clip that is still in its place.
 priv fn clip_change(lists: Vec<NoteList>, a: Clip, b: Clip) -> str {
