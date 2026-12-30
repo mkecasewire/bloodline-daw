@@ -10,6 +10,13 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
     if !x.is_finite() || !y.is_finite() { return false }
     m.finish_edit()
     m.cancel_drag()
+    let first = m.song.project().clips.is_empty() && m.song.project().cells.is_empty()
+    if m.on_grid_area(x, y) {
+        if !m.import_in_grid(sample, x, y) { return false }
+        m.heed_tempo(sample, first)
+        m.stale = true
+        return true
+    }
     let on_lanes = m.on_lanes(x, y)
     let beat = if on_lanes { m.snapped(m.beat_at(x), false) } else if m.clock.playing { m.playhead() } else { m.marker }
     let target = if on_lanes { m.track_at(y) } else { empty_track(m) }
@@ -17,7 +24,6 @@ pub fn Model.import_end(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
         target = .Some(d.track)
         beat = d.beat
     }
-    let first = m.song.project().clips.is_empty()
     if !m.add_clip(sample, target, beat) { return false }
     m.heed_tempo(sample, first)
     if m.song.clip(m.picked[0]) is .Some(c) { m.dropped = .Some(Dropped { x, y, track: c.track, beat: c.end(m.bpm()) }) }
@@ -50,12 +56,13 @@ pub fn Model.scale_tempo(mut m: Model, sample: u32, by: f64) {
 
 /// Sets the project's tempo. Where that makes the first clip of a project longer than the view, it zooms out.
 pub fn Model.use_tempo(mut m: Model, bpm: f64) {
-    m.song.set_bpm(bpm)
+    if !m.change_bpm(bpm) { return }
     if m.song.project().clips.len() == 1 && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
 }
 
 /// Adds a file of the project at the start marker: to the selected track if that is empty, otherwise to a new one.
 pub fn Model.add_file(mut m: Model, sample: u32) {
+    if m.launch.open { m.add_file_to_grid(sample); return }
     if !m.add_clip(sample, empty_track(m), m.marker) {
         m.notice = "The project is full."
         return

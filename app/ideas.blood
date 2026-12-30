@@ -126,6 +126,7 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
     if action is .Toggle {
         if m.ideas.open { close_ideas(mut m); return }
         m.mixer = false
+        m.launch.open = false
         m.ideas.open = true
         // The clock makes the first idea a different one each time.
         if m.ideas.last == 0 {

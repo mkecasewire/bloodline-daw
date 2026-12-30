@@ -1,0 +1,128 @@
+namespace app
+
+// Four bars at 100 BPM, placed away from beat zero in a 120 BPM song.
+priv fn tempo_loop() -> Model {
+    let m = Model.new(1440.0, 900.0)
+    let audio = sample(mut m, "Loop", 9.6)
+    assert m.song.set_sample_bpm(audio, 100.0)
+    let track = m.song.add_track("Drums") ?? 0
+    m.picked = [m.song.add_clip(track, audio, 8.0) ?? 0]
+    m
+}
+
+@derive(std.Json)
+priv struct StretchRequest { tool: str, clip: u32, settings: StretchSettings }
+
+test "Fit to the song puts four bars on the grid to within a frame, with undo and reload" {
+    let m = tempo_loop()
+    let id = m.picked[0]
+    let before = m.song.project().to_owned()
+    on(mut m, .OpenTempoPitch { fit: true }, ui.Cmds.new())
+    assert m.tool.at_once && m.menu is .None
+    assert m.effects.len() == 1 && m.effects[0] == (67, 0.0)
+    let request = std.json.decode_bytes<StretchRequest>(std.bytes.of_str(job_request(m)))?
+    assert request.tool == "stretch" && request.clip == id && request.settings.semitones == 0.0
+    m.effects.clear()
+    job_progress(mut m, 0.5)
+    assert m.effects.is_empty()
+    job_progress(mut m, 1.0)
+    assert m.tool.applying && m.effects.len() == 1 && m.effects[0] == (67, 1.0)
+    assert m.song.project() == before
+
+    // Stand in for the worker with a sample of exactly the requested length at 8 kHz.
+    let frames = std.f64.round(76800.0 * request.settings.ratio)
+    assert (frames - 64000.0).abs() <= 1.0
+    let dur = frames / 8000.0
+    let result = sample(mut m, "Fitted", dur)
+    assert m.song.replace_audio(id, result, 0.0, dur)
+    let .Some(c) = m.song.clip(id) else { fail NotFound {} }
+    assert c.start == 8.0 && c.sample == result
+    assert session.beats_to_seconds(c.end(m.bpm()) - 24.0, m.bpm()).abs() <= 1.0 / 8000.0
+    let saved = m.song.save()
+    assert m.song.undo() && m.song.project() == before
+    assert m.song.redo() && m.song.save() == saved
+    let copy = session.Session.new()
+    copy.load(std.bytes.of_str(saved))?
+    assert copy.project() == m.song.project()
+}
+
+test "bars, percent and tempos agree while a pitch change leaves the target length alone" {
+    let m = tempo_loop()
+    on(mut m, .OpenTempoPitch { fit: false }, ui.Cmds.new())
+    assert m.tempo_pitch.original == 100.0 && (m.tempo_pitch.bpm - 120.0).abs() < 1e-9
+    assert std.num.parse_f64(m.tempo_pitch.fields[0].value)? == 4.0
+    set_tempo_pitch(mut m, 2, 125.0)
+    assert (m.tempo_pitch.bpm - 120.0).abs() < 1e-9 && std.num.parse_f64(m.tempo_pitch.fields[0].value)? == 5.0
+    set_tempo_pitch(mut m, 0, 3.0)
+    assert (m.tempo_pitch.bpm - 200.0).abs() < 1e-9 && std.num.parse_f64(m.tempo_pitch.fields[1].value)? == 62.5
+    set_tempo_pitch(mut m, 1, 125.0)
+    assert (m.tempo_pitch.bpm - 100.0).abs() < 1e-9 && std.num.parse_f64(m.tempo_pitch.fields[0].value)? == 6.0
+    set_tempo_pitch(mut m, 3, 125.0)
+    for shift in [12.0f64, 12.37] {
+        set_tempo_pitch(mut m, 4, shift)
+        let job = std.json.decode_bytes<StretchRequest>(std.bytes.of_str(job_request(m)))?
+        assert job.settings.ratio == 1.0 && job.settings.semitones == shift
+    }
+}
+
+test "pitch and length share the warp limit and invalid edits never start jobs" {
+    let m = tempo_loop()
+    on(mut m, .OpenTempoPitch { fit: false }, ui.Cmds.new())
+    set_tempo_pitch(mut m, 1, 200.0)
+    set_tempo_pitch(mut m, 4, 12.0)
+    assert !job_request(m).is_empty()
+    for shift in [12.01f64, -36.01, 48.01, -48.01, 1.234] {
+        m.effects.clear()
+        set_tempo_pitch(mut m, 4, shift)
+        assert !m.tempo_pitch.error.is_empty() && job_request(m).is_empty()
+        assert !m.effects.view_of().any({ e => e.0 == 67 })
+    }
+    set_tempo_pitch(mut m, 4, -36.0)
+    assert !job_request(m).is_empty()
+    for (percent, shift) in [(400.0f64, -48.0f64), (25.0, 48.0)] {
+        set_tempo_pitch(mut m, 1, percent)
+        set_tempo_pitch(mut m, 4, shift)
+        let job = std.json.decode_bytes<StretchRequest>(std.bytes.of_str(job_request(m)))?
+        assert job.settings.ratio == percent / 100.0 && job.settings.semitones == shift
+    }
+}
+
+test "Fit needs a recognised tempo and neither command stretches notes" {
+    let m = Model.new(1440.0, 900.0)
+    let audio = sample(mut m, "Unknown", 1.0)
+    let track = m.song.add_track("A") ?? 0
+    m.picked = [m.song.add_clip(track, audio, 0.0) ?? 0]
+    on(mut m, .OpenTempoPitch { fit: true }, ui.Cmds.new())
+    assert job_request(m).is_empty() && m.effects.is_empty()
+    m.picked = [m.song.add_note_clip(track, "Notes", 8.0, 4.0, []) ?? 0]
+    for fit in [false, true] {
+        open_tempo_pitch(mut m, fit)
+        assert job_request(m).is_empty() && m.effects.is_empty()
+    }
+}
+
+test "Fit removes the source frame rounding error before slowing a loop down" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.song.set_bpm(40.0)
+    // Four bars at 137 BPM take 56058.394 frames at 8 kHz.
+    let audio = sample(mut m, "Loop", 56058.0 / 8000.0)
+    assert m.song.set_sample_bpm(audio, 137.0)
+    let track = m.song.add_track("Drums") ?? 0
+    m.picked = [m.song.add_clip(track, audio, 0.0) ?? 0]
+    open_tempo_pitch(mut m, true)
+    let job = std.json.decode_bytes<StretchRequest>(std.bytes.of_str(job_request(m)))?
+    assert (56058.0 * job.settings.ratio).round() == 192000.0
+}
+
+test "invalid length cancels the preview and Retry restores a usable job" {
+    let m = tempo_loop()
+    open_tempo_pitch(mut m, false)
+    job_progress(mut m, 1.0)
+    m.effects.clear()
+    set_tempo_pitch(mut m, 1, 0.0)
+    on(mut m, .Tool { action: .Apply }, ui.Cmds.new())
+    assert job_request(m).is_empty() && m.effects.len() == 1 && m.effects[0] == (68, 0.0)
+    m.effects.clear()
+    on(mut m, .Tool { action: .Retry }, ui.Cmds.new())
+    assert !job_request(m).is_empty() && m.effects.len() == 1 && m.effects[0] == (67, 0.0)
+}
