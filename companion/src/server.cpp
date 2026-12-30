@@ -1,4 +1,5 @@
 #include "server.h"
+#include "files.h"
 #include <bcrypt.h>
 #include <ws2tcpip.h>
 #include <algorithm>
@@ -345,6 +346,15 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 	children[number] = child;
 }
 
+static const char* const NO_FILE = "There is no such audio file on this computer";
+
+/** What follows the first words of a message, with all its spaces. */
+static std::string rest (const std::string& message, int words) {
+	size_t at = 0;
+	while (words-- && at != std::string::npos) at = message.find (' ', at + (at > 0));
+	return at == std::string::npos ? "" : message.substr (at + 1);
+}
+
 void Page::request (const std::string& message) {
 	std::stringstream stream (message);
 	std::string re, word, first, second;
@@ -354,7 +364,7 @@ void Page::request (const std::string& message) {
 
 	if (word == "hello") {
 		if (pairing.knows (first, origin)) paired = true;
-		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"paired\":" + (paired ? "true}" : "false}"));
+		text (ok + ",\"version\":1,\"notes\":true,\"settings\":true,\"files\":true,\"wheels\":true,\"paired\":" + (paired ? "true}" : "false}"));
 	} else if (word == "pair") {
 		text (pairing.ask (this) ? ok + "}" : failure (re, "Too many wrong codes. Try again in a minute"));
 	} else if (word == "code") {
@@ -368,6 +378,21 @@ void Page::request (const std::string& message) {
 	} else if (word == "scan") {
 		scanner->scan (true);
 		text (ok + "}");
+	} else if (word == "look") {
+		uint64_t size;
+		bool there = audio_size (rest (message, 2), size);
+		text (there ? ok + ",\"size\":" + std::to_string (size) + "}" : failure (re, NO_FILE));
+	} else if (word == "read") {
+		Bytes part;
+		uint64_t at = strtoull (first.c_str (), nullptr, 10);
+		if (!audio_part (rest (message, 3), at, part)) text (failure (re, NO_FILE));
+		else {
+			Head head {4, static_cast<uint32_t> (strtoul (re.c_str (), nullptr, 10)), 0, 0, static_cast<double> (at), 0, 0, static_cast<uint32_t> (part.size ()), 0};
+			Bytes answer (sizeof head + part.size ());
+			memcpy (answer.data (), &head, sizeof head);
+			std::copy (part.begin (), part.end (), answer.begin () + sizeof head);
+			frame (2, answer.data (), answer.size ());
+		}
 	} else if (word == "open") {
 		open (re, first, second);
 	} else if (word == "close") {
