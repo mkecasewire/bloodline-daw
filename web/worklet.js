@@ -182,6 +182,9 @@ class Player extends AudioWorkletProcessor {
         this.turnPlayed()
         this.quiet = false
         return
+      case 'pedal':
+        if (this.played?.track === message.track && Number.isFinite(message.value)) this.played.stream.pedal(message.value)
+        return
       case 'express':
         x.bl_express(handle, message.track, message.pitch, message.bend, message.brightness, message.pressure)
         return
@@ -208,8 +211,7 @@ class Player extends AudioWorkletProcessor {
         x.bl_play(handle, message.at)
         break
       case 'stop':
-        // A second stop silences what still sounds.
-        if (!x.bl_playing(handle)) this.endPlayed()
+        this.endPlayed()
         x.bl_stop(handle)
         break
       case 'seek':

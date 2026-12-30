@@ -15,9 +15,10 @@ const SHORTEST_MS = 150
  * it as `{ pitch, bend, brightness, pressure, time }`, after the note. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
  * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
+ * `pedal(track, value)` sends sustain to plugins as well as holding notes for every instrument.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
+export function createLivePlay({ context, play, wheels, pedal = () => {}, express = () => {}, onNote, onWheels, onFinger = () => {}, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Whether its instrument bends each note on its own. For the others the wheels do what all fingers have in common.
   let separate = false
@@ -63,7 +64,15 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
     onFinger({ pitch, ...finger, time })
   }
 
-  function control({ type, value, time, deviceId }) {
+  // All keyboards share the instrument's pedal. Lifting one leaves the others down.
+  const pedals = new Map()
+  function control({ type, value, time, deviceId, channel }) {
+    if (track && type === 'sustain') {
+      const key = `${deviceId}:${channel}`
+      if (value) pedals.set(key, value)
+      else pedals.delete(key)
+      return pedal(track, Math.max(0, ...pedals.values()))
+    }
     const wheel = { pitchBend: bend, modulation, pressure }[type]
     if (!track || !wheel) return
     wheel.device = deviceId
@@ -72,6 +81,14 @@ export function createLivePlay({ context, play, wheels, express = () => {}, onNo
   }
 
   function release(deviceId) {
+    // A half pedal below the sustain threshold gets no pedal-up event from note-input.
+    let lifted = false
+    for (const key of pedals.keys()) {
+      if (key.slice(0, key.lastIndexOf(':')) !== deviceId) continue
+      pedals.delete(key)
+      lifted = true
+    }
+    if (lifted) pedal(track, Math.max(0, ...pedals.values()))
     if (![bend, modulation, pressure].some((wheel) => wheel.device === deviceId)) return
     for (const wheel of [bend, modulation, pressure]) {
       if (wheel.device === deviceId) {

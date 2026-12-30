@@ -80,6 +80,11 @@ You can also [play it by hand](playing.md), and it plays notes in the
 [clip launcher](launcher.md) once Bloodline has prepared the cell. An older companion only knows effects. If yours finds no
 instruments, get the newest one.
 
+Play with the sustain pedal on a MIDI keyboard to hear the instrument’s own pedal sound. Pitch bend,
+modulation and key pressure also reach the instrument. Each plugin decides which controls it uses.
+Note clips keep the wheels and pressure. They keep the pedal’s effect as longer notes, so a separate
+pedal noise you hear while playing is missing from the recording, freeze and export.
+
 To make a knob change during the song, click **Automate a setting…** beside the plugin. See
 [Automation](automation.md).
 

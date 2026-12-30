@@ -849,6 +849,7 @@ const livePlay = createLivePlay({
     for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
     outside || audio.wheels(track, ...turn)
   },
+  pedal: audio.pedal,
   express: audio.express,
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')

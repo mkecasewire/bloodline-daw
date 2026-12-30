@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Engine } from './engine.js'
-import { BEND, MODULATION } from './played-stream.js'
+import { BEND, MODULATION, PEDAL, PRESSURE } from './played-stream.js'
 import { CLOCK } from './plugin-clock.js'
 import { STATUS, createPluginTracks, movesIn, toBase64 } from './plugin-tracks.js'
 
@@ -808,6 +808,40 @@ test('an instrument gets the wheels of its track and its cells, and those the so
   tracks.sync()
   await tracks.settled()
   assert.match(log.reports.at(-1), /without its bends, modulation and pressure/)
+})
+
+test('pressure and pedal reach the shared track sound on their frames, with the pedal held beyond the key', async () => {
+  const moves = [
+    { setting: PRESSURE, points: [0, 0, 0.25, 0, 0.25, 0.5] },
+    { setting: PEDAL, points: [0, 0, 0.375, 0, 0.375, 1, 0.625, 1, 0.625, 0] },
+  ]
+  const { tracks, heard, log } = rig({ rows: [{ device: 5, instrument: true, words: song([[0, 0.5, 60, 1]]), moves }] })
+  const companion = { ...fakeKeys(), settings: true, wheels: true, stream: () => 'port' }
+  const changes = []
+  const values = new Map()
+  let key = false
+  companion.process = async (_, block) => {
+    const left = new Float32Array(block.left.length)
+    for (let i = 0; i < left.length; i++) {
+      for (const { at, setting, value } of block.moves) {
+        if (at !== i || values.get(setting) === value) continue
+        changes.push([block.at + i, setting, value])
+        values.set(setting, value)
+      }
+      for (const note of block.notes) if (note.at === i) key = !!note.velocity
+      if (key || values.get(PEDAL)) left[i] = values.get(PRESSURE)
+    }
+    return { left, right: left, count: 0 }
+  }
+  tracks.sync()
+  tracks.use(companion, list)
+  await tracks.settled()
+  assert.deepEqual(changes, [[0, PRESSURE, 0], [0, PEDAL, 0], [2000, PRESSURE, 0.5], [3000, PEDAL, 1], [5000, PEDAL, 0]])
+  // Freeze and export read the same sample as playback, including the track's audio clip.
+  for (const i of [1999, 2000, 4000, 4999, 5000]) close(heard(5)[i], noise[i] + (i >= 2000 && i < 5000 ? 0.5 : 0))
+  tracks.play(1, 64, 1, true)
+  assert.deepEqual(log.live[0].lanes, [[]])
+  assert.deepEqual(log.live[0].wheels, [PRESSURE, PEDAL])
 })
 
 test('a plugin that is no longer in the project is closed, also when another song uses the number of its device', async () => {

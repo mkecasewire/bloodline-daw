@@ -177,6 +177,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let cells = false
   // The stream of `playStream`, and how many blocks after a key its sound came last time.
   let played = null
+  let pedal = null
   // The last message about effects on notes, for the next engine.
   let turning = null
   let layering = null
@@ -592,6 +593,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       sendLive({ type: 'express', track, pitch, bend, brightness, pressure })
     },
 
+    /** A pedal can go down before the first key opens the stream. */
+    pedal(track, value) {
+      pedal = { type: 'pedal', track, value }
+      if (played?.track === track) sendLive(pedal)
+    },
+
     wheels(track, bend, modulation, pressure) {
       sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
@@ -605,6 +612,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       played = { id: ++streams, track: stream.track }
       lead = Math.max(lead, this.blocks())
       sendLive({ type: 'played', id: played.id, lead, ...stream }, [stream.port])
+      if (pedal?.track === stream.track && pedal.value) sendLive(pedal)
     },
 
     /** How many blocks the browser asks for at once. None of them can wait for the companion. */
