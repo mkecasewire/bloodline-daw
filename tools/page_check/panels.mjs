@@ -95,10 +95,10 @@ export const PANELS = [
   panel('change notes', notes, 'Edit notes', 'Change notes…'),
   ...['velocity', 'how often notes play', 'the range of the velocities', 'pitch bend', 'modulation'].map((lane) =>
     ({ name: 'notes ' + lane, open: [notes, 'Edit notes', `Show ${lane} under the notes`], after: ['Show velocity under the notes'] })),
-  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
+  ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Voices', 'Winds and brass', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Space', 'Pitch and harmony', 'Shifter', 'Resonators', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Clipper', 'Worn tape and vinyl', 'Step effect', 'Bass and air', 'Freeze and blur'].map((name) => effect(name)),
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -224,9 +224,15 @@ const plain = PANELS.filter(({ name }) => !/^(effect|instrument) /.test(name))
 /** What a pull request checks: `[theme, size, panels]`. The effects and instruments share their drawing, so light is enough. */
 const FEW = [['light', 'small', PANELS], ['light', 'large', PANELS], ['dark', 'small', plain], ['contrast', 'small', plain]]
 
-/** Checks the panels in some or all themes and sizes, a few pages at a time. Fails with a list of the faults. */
-export async function checkPanels(open, { folder, readPng, all }) {
-  const views = all ? THEMES.flatMap((theme) => Object.keys(SIZES).map((size) => [theme, size, PANELS])) : FEW
+/**
+ * Checks the panels in some or all themes and sizes, a few pages at a time. Fails with a list of the faults. `only`
+ * checks just the panels with these words in their names.
+ */
+export async function checkPanels(open, { folder, readPng, all, only }) {
+  const wanted = (panels) => only ? panels.filter(({ name }) => only.some((part) => name.toLowerCase().includes(part.toLowerCase()))) : panels
+  if (!wanted(PANELS).length) throw Error(`No panel has "${only.join('" or "')}" in its name. They are listed in tools/page_check/panels.mjs`)
+  const views = (all ? THEMES.flatMap((theme) => Object.keys(SIZES).map((size) => [theme, size, PANELS])) : FEW)
+    .map(([theme, size, panels]) => [theme, size, wanted(panels)])
   const jobs = views.flatMap(([theme, size, panels]) => {
     const pages = Math.ceil(panels.length / 50)
     return Array.from({ length: pages }, (_, i) => ({ theme, size, folder: join(folder, theme + '-' + size), readPng, only: panels.filter((_, at) => at % pages === i) }))
@@ -237,7 +243,10 @@ export async function checkPanels(open, { folder, readPng, all }) {
       for (const [name, fault] of await panelFaults(open, job)) found.add(`${job.theme}, ${job.size}: ${name}: ${fault}`)
     }
   }))
-  if (found.size) throw Error('Faults in the panels:\n' + [...found].sort().join('\n'))
+  if (found.size) {
+    const names = [...new Set([...found].map((fault) => fault.split(': ')[1]))]
+    throw Error(`Faults in the panels:\n${[...found].sort().join('\n')}\nRepeat these alone with: node tools/page_check.mjs --only "${names.join()}"`)
+  }
 }
 
 const fmtNum = (n) => Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '')
