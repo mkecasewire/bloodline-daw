@@ -191,7 +191,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 25, and versions 1 to 24 still open. The number must rise with every new stored field, because
+- Saved files have version 26, and versions 1 to 25 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 - `Session` keeps the plain-text song `notepad` (up to 16,384 bytes) outside `Project` so text undo and song undo stay separate.
 
@@ -1466,6 +1466,10 @@ note plays now, because pads of a drum rack outside our sixteen keys move to fre
   can narrow or turn round that range, so a setting whose unit is known does not ask it. A
   setting without a value in the set keeps our default, and the report says so.
 - A change of level that one of ours cannot make is an equaliser with a low and a high shelf at one place, which is flat.
+- `ableton.Zone` says how a Simpler plays: its filter, loop, voice and glide, and for a warped one the map of the stretched
+  recording, which `add_live_recordings` adds as a source of its own. If all its notes play one key, their pitch goes into that
+  recording, since another key of our sampler also changes the speed. Slices are zones on the keys from 36 up, and `kit_of`
+  gives them the drum machine.
 - An equaliser of Live takes as many of ours as its bands need. A cut of 48 dB per octave is four bands.
 - A line of automation that our units bend, such as a factor in decibels, is cut into eight.
 

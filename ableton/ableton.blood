@@ -52,9 +52,12 @@ pub struct Source { pub file: u64, pub map: Vec<f64>, pub semitones: f64 }
 
 /// The number among `sources` of a file played as it is, which is added with its file if it is new. `.None` when there
 /// is no room.
-pub fn Set.recording(mut s: Set, file: File) -> Option<u64> {
+pub fn Set.recording(mut s: Set, file: File) -> Option<u64> { s.stretched(file, [], 0.0) }
+
+/// The same for a file that is stretched, with the map and semitones of its source.
+pub fn Set.stretched(mut s: Set, file: File, map: [f64], semitones: f64) -> Option<u64> {
     let n = s.files.find_index({ f => f.path == file.path }) ?? s.files.len()
-    let plain = Source { file: n, map: [], semitones: 0.0 }
+    let plain = Source { file: n, map: map.to_vec(), semitones }
     if s.sources.find_index({ x => x == plain }) is .Some(i) { return .Some(i) }
     if s.sources.len() >= MAX_SOURCES { return .None }
     if n == s.files.len() { s.files.push(file.clone()) }
