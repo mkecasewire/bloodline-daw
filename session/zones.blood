@@ -1,0 +1,27 @@
+/// Changing the zones of a sampled instrument.
+namespace session
+
+/// Gives a sampled instrument other zones, written by `multisample.write_zones`, and the recordings that they play. Its
+/// settings and its automation stay. False for no zones, for zones or samples that are not valid, and as for `set_device_param`.
+pub fn Session.set_zones(mut s: Session, id: u32, zones: [f64], samples: [u32]) -> bool {
+    let .Some(d) = s.device(id) else { return false }
+    if d.kind != catalog.SAMPLED || multisample.zone_count(zones) == 0 || !multisample.valid_zones(zones, samples.len()) { return false }
+    // A recording that is missing can stay so.
+    for x in samples { if !d.samples.contains(x) && !(s.sample(x) is .Some(y) && y.complete()) { return false } }
+    let settings = catalog.param_count(d.kind).to_u64()
+    let own = d.params[..settings].to_vec()
+    for x in zones { own.push(x) }
+    let list = samples.to_vec()
+    edit_device(mut s, id) { mut d =>
+        d.params = own.clone()
+        d.samples = list.clone()
+    }
+}
+
+// Whether the instruments of two tracks have the same zones. The host sends zones and recordings only with whole plans.
+priv fn same_zones(a: Track, b: Track) -> bool {
+    let .Some(x) = a.instrument else { return true }
+    let .Some(y) = b.instrument else { return true }
+    if x.kind != catalog.SAMPLED || y.kind != catalog.SAMPLED { return true }
+    x.samples == y.samples && x.zones() == y.zones()
+}
