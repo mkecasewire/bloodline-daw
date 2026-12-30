@@ -30,6 +30,8 @@ priv struct DawprojectExportAudio {
     track: u32 = 0
     stretched: bool
     start: f64
+    /// The start in seconds of the song, by which the host finds the clip in the plan.
+    start_s: f64
     offset: f64
     dur: f64
     dur_s: f64 = 0.0
@@ -44,6 +46,8 @@ priv struct DawprojectExportAudio {
 @derive(std.Json)
 priv struct DawprojectExportRender {
     track: u32
+    /// The id of the track in `project.xml`. Two tracks may have one name.
+    id: str
     name: str
     path: str
     frozen: bool
@@ -174,11 +178,12 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         let path = if stretched { "audio/clip-${c.id}.wav" } else { "audio/sample-${c.sample}.wav" }
         audio.push(DawprojectExportAudio {
             sample: c.sample, path, clip: c.id, track: c.track, stretched
-            start: c.start, offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
+            start: c.start, start_s: p.bpm.between(0.0, c.start), offset: c.offset, dur: c.dur, dur_s, tempo: c.tempo, pitch: c.pitch
             gain: clamp_gain(c.gain), fade_in: std.f64.max(0.0, c.fade_in), fade_out: std.f64.max(0.0, c.fade_out)
         })
     }
-    for t in p.tracks {
+    for i in 0..p.tracks.len() {
+        let t = p.tracks[i]
         let is_frozen = t.frozen.is_some()
         let plays_frozen = t.plays_frozen(p.bpm)
         let frozen_sample = if plays_frozen && t.frozen is .Some(f) { f.sample } else { 0u32 }
@@ -186,7 +191,7 @@ pub fn Model.export_dawproject_plan(m: Model) -> str {
         let has_inst = t.instrument.is_some() && t.kind == session.TRACK
         if is_frozen || has_inst {
             renders.push(DawprojectExportRender {
-                track: t.id, name: t.name.clone(), path: "audio/track-${t.id}.wav"
+                track: t.id, id: "tr_$i", name: t.name.clone(), path: "audio/track-${t.id}.wav"
                 frozen: is_frozen, plays_frozen, frozen_sample, frozen_seconds
                 instrument: has_inst
                 gain: clamp_gain(t.gain), pan: clamp_pan(t.pan), mute: t.mute, solo: t.solo

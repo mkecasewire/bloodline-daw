@@ -156,36 +156,17 @@ export function buildSingleClipPlan(clipRow, bpm = 120) {
   return Float64Array.from([...header, ...track, ...clip, ...noteCount])
 }
 
-function findClipRowInPlan(plan, item, tracks) {
+/** The clip of the plan that plays `item`: the one on its track that starts at the same second. */
+function findClipRowInPlan(plan, item) {
   const parsed = readPlan(plan)
-  const trackIdx = item.track ? parsed.tracks.findIndex((t) => t.row[0] === item.track) : -1
   const bpm = parsed.head[1] || 120
-  const startS = Number.isFinite(item.start) ? item.start * 60 / bpm : 0
-  const candidates = trackIdx >= 0 ? parsed.tracks[trackIdx].clips : parsed.clips
-  let best = null
-  let bestDist = Infinity
-  for (const row of candidates) {
-    const d = Math.abs(row[2] - startS)
-    if (d < bestDist) {
-      bestDist = d
-      best = row
-    }
-  }
-  if (best && bestDist < 0.05) return { row: best, bpm }
-  // Fallback: match by track's own clip list if tempo changes shifted start_s.
-  if (trackIdx >= 0 && tracks) {
-    const t = parsed.tracks[trackIdx]
-    const durS = item.dur_s > 0 ? item.dur_s : item.dur
-    const byDur = t.clips.find((row) => Math.abs(row[4] - durS) < 0.05)
-    if (byDur) return { row: byDur, bpm }
-  }
-  // Last resort: use the exact clip parameters from exportPlan.
+  const clips = parsed.tracks.find((t) => t.row[0] === item.track)?.clips ?? []
+  const away = (row) => Math.abs(row[2] - item.start_s)
+  const best = clips.reduce((a, b) => (a && away(a) <= away(b) ? a : b), null)
+  if (best && away(best) < 0.05) return { row: best, bpm }
+  // The plan leaves out a silent track, so play the clip as the project describes it.
   const durS = item.dur_s > 0 ? item.dur_s : item.dur
-  const speed = item.tempo > 0 ? bpm / item.tempo : 1
-  return {
-    row: [0, item.sample, 0, item.offset ?? 0, durS, 1, 0, 0, speed],
-    bpm,
-  }
+  return { row: [0, item.sample, 0, item.offset ?? 0, durS, 1, 0, 0, item.dur / durS], bpm }
 }
 
 /** Writes a single sample `{ rate, channels }` to the ZIP output in bounded chunks. */
@@ -369,7 +350,7 @@ export async function exportDawprojectArchive(
       report(label, 0, item.path)
 
       if (item.stretched && canRender) {
-        const { row, bpm } = findClipRowInPlan(plan, item, tracks)
+        const { row, bpm } = findClipRowInPlan(plan, item)
         const durS = Math.max(0.001, row[4])
         const frames = Math.max(1, Math.round(durS * rate))
         const clipPlan = buildSingleClipPlan(row, bpm)
@@ -442,7 +423,7 @@ export async function exportDawprojectArchive(
         await finishStreamEntry(entry, res.size, res.crc)
         const durS = res.frames / res.rate
         for (const t of tracks) {
-          if (t.id === `t${item.track}` || t.name === item.name) {
+          if (t.id === item.id) {
             for (const c of t.audioClips) {
               if (c.file === item.path) {
                 c.offset = 0
@@ -469,7 +450,6 @@ export async function exportDawprojectArchive(
         planSeconds(plan),
       )
       const base = Math.max(1, Math.round(songSeconds * rate))
-      const stop = Math.max(base, Math.round((songSeconds + LANES_TAIL_SECONDS) * rate))
       for (const item of instrumentWork) {
         signal?.throwIfAborted()
         report(`Rendering “${item.name}”…`, 0, item.name)
@@ -510,7 +490,7 @@ export async function exportDawprojectArchive(
 
     // Update DAWproject track list with rendered instrument tracks.
     for (const r of renderedTracks) {
-      const idx = tracks.findIndex((t) => t.id === `t${r.item.track}` || (t.name === r.item.name && t.noteClips?.length))
+      const idx = tracks.findIndex((t) => t.id === r.item.id)
       if (idx < 0) continue
       const orig = tracks[idx]
       const clip = {
@@ -529,28 +509,32 @@ export async function exportDawprojectArchive(
       if (mode === 'replace') {
         tracks[idx] = {
           ...orig,
-          gain: 1,
-          pan: 0,
           audioClips: [clip],
           noteClips: [],
         }
       } else {
         // Beside mode: insert a second, muted audio track right after the note track.
         const audioTrack = {
-          id: `${orig.id || `t${r.item.track}`}_sound`,
+          id: `${orig.id}_sound`,
           name: `${orig.name} (sound)`,
           colour: orig.colour,
           kind: 'track',
           parent: orig.parent,
-          gain: 1,
-          pan: 0,
+          gain: orig.gain,
+          pan: orig.pan,
           mute: true,
           solo: false,
-          sends: [],
+          sends: orig.sends.map((send) => ({ ...send })),
           audioClips: [clip],
           noteClips: [],
         }
         tracks.splice(idx + 1, 0, audioTrack)
+        // Groups and sends name tracks by their place in the list.
+        const moved = (place) => (place > idx ? place + 1 : place)
+        for (const t of tracks) {
+          if (t.parent !== null && t.parent !== undefined) t.parent = moved(t.parent)
+          for (const send of t.sends) send.to = moved(send.to)
+        }
       }
     }
 

@@ -2654,11 +2654,11 @@ async function exportDawproject(soundMode) {
     const needsRender = mode !== 'none' || (exportPlan.audio ?? []).some((a) => a.stretched)
     const plan = needsRender ? await finishedPlan({ silent: true }) : null
     controller.signal.throwIfAborted()
-    const wasm = needsRender ? await loadEngine() : null
+    const module = needsRender ? await WebAssembly.compile(await loadEngine()) : null
     controller.signal.throwIfAborted()
     const rate = exportPlan.rate || audio.sampleRate() || 48000
     const result = await exportDawprojectArchive({
-      module: wasm,
+      module,
       rate,
       plan,
       exportPlan,

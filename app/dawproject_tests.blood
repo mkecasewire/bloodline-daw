@@ -238,6 +238,7 @@ test "dawproject export plan and xml handle stretched clip song duration" {
     let plan = m.export_dawproject_plan()
     assert(plan.contains("\"stretched\":true"))
     assert(plan.contains("\"dur_s\":1.0"))
+    assert(plan.contains("\"start_s\":2.0"))
     let xml = m.export_dawproject_xml()
     assert(xml.contains("audio/clip-${c}.wav"))
     assert(xml.contains("playStart=\"0\"") || xml.contains("playStart=\"0.0\""))

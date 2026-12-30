@@ -153,11 +153,11 @@ function makeMixedExportPlan() {
     rate: RATE,
     audio: [
       { sample: 101, path: 'audio/sample-101.wav', clip: 100, track: 10, stretched: false, start: 0, offset: 0, dur: 0.5, dur_s: 0.5, tempo: 0, pitch: 0, gain: 1, fade_in: 0, fade_out: 0 },
-      { sample: 104, path: 'audio/clip-400.wav', clip: 400, track: 40, stretched: true, start: 0, offset: 0, dur: 0.25, dur_s: 0.5, tempo: 60, pitch: 0, gain: 1, fade_in: 0, fade_out: 0 },
+      { sample: 104, path: 'audio/clip-400.wav', clip: 400, track: 40, stretched: true, start: 0, start_s: 0, offset: 0, dur: 0.25, dur_s: 0.5, tempo: 60, pitch: 0, gain: 1, fade_in: 0, fade_out: 0 },
     ],
     renders: [
-      { track: 20, name: 'Synth', path: 'audio/track-20.wav', frozen: false, plays_frozen: false, frozen_sample: 0, frozen_seconds: 0, instrument: true, gain: 0.5, pan: 0.25, mute: false, solo: false, colour: '#55b066', group: 0 },
-      { track: 30, name: 'Frozen', path: 'audio/track-30.wav', frozen: true, plays_frozen: true, frozen_sample: 103, frozen_seconds: 0.5, instrument: false, gain: 0.7, pan: -0.2, mute: false, solo: false, colour: '#4a90e2', group: 0 },
+      { track: 20, id: 't20', name: 'Synth', path: 'audio/track-20.wav', frozen: false, plays_frozen: false, frozen_sample: 0, frozen_seconds: 0, instrument: true, gain: 0.5, pan: 0.25, mute: false, solo: false, colour: '#55b066', group: 0 },
+      { track: 30, id: 't30', name: 'Frozen', path: 'audio/track-30.wav', frozen: true, plays_frozen: true, frozen_sample: 103, frozen_seconds: 0.5, instrument: false, gain: 0.7, pan: -0.2, mute: false, solo: false, colour: '#4a90e2', group: 0 },
     ],
   }
 }
@@ -213,8 +213,8 @@ test('exports recording, instrument (beside muted), frozen, and stretched tracks
   const synthSound = read.project.tracks.find((t) => t.name === 'Synth (sound)')
   assert.ok(synthNotes && synthNotes.noteClips.length === 1 && !synthNotes.mute)
   assert.ok(synthSound && synthSound.audioClips.length === 1 && synthSound.mute)
-  assert.equal(synthSound.gain, 1)
-  assert.equal(synthSound.pan, 0)
+  assert.ok(Math.abs(synthSound.gain - 0.5) < 1e-6)
+  assert.ok(Math.abs(synthSound.pan - 0.25) < 1e-6)
 
   const frozenTrack = read.project.tracks.find((t) => t.name === 'Frozen')
   assert.ok(frozenTrack && frozenTrack.audioClips.length === 1)
@@ -268,9 +268,64 @@ test('replace mode replaces instrument note clips with rendered audio', async ()
   assert.ok(synth)
   assert.equal(synth.noteClips.length, 0)
   assert.equal(synth.audioClips.length, 1)
-  assert.equal(synth.gain, 1)
-  assert.equal(synth.pan, 0)
+  assert.ok(Math.abs(synth.gain - 0.5) < 1e-6)
+  assert.ok(Math.abs(synth.pan - 0.25) < 1e-6)
   assert.equal(read.project.tracks.find((t) => t.name === 'Synth (sound)'), undefined)
+})
+
+test('groups, sends, levels and tempo changes stay as they were', async () => {
+  const module = await loadEngineModule()
+  const frames = Math.round(0.5 * RATE)
+  const samples = new Map([[1, makeSine(frames, 440)], [2, makeSine(frames, 660)], [3, makeSine(frames, 330)]])
+  // 120 bpm falls to 60 at beat 16, so beat 8 is second 4 and beat 20 is second 12.
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 0, 1,
+    2, 0, 0, 0, 0, 1, 1,
+    3, 0, 0, 0, 0,
+    10, 0.25, -0.5, 1, 0, 2,
+    20, 1, 0, 1, 0, 2,
+    0, 1, 0, 0, 0.5, 1, 0, 0, 1,
+    1, 2, 4, 0, 0.5, 1, 0, 0, 0.5,
+    1, 3, 12, 0, 0.5, 1, 0, 0, 0.5,
+    0, 0,
+  ])
+  const track = (name, more) => ({ id: name, name, colour: '#808080', kind: 'track', parent: null, gain: 1, pan: 0, mute: false, solo: false, sends: [], audioClips: [], noteClips: [], ...more })
+  const clip = (name, start) => ({ name, file: `audio/${name}.wav`, start, offset: 0, dur: 0.5, gain: 1, fadeIn: 0, fadeOut: 0, sampleRate: RATE, channels: 2, fileDur: 0.5 })
+  const project = {
+    title: 'Places', bpm: 120, numerator: 4, denominator: 4,
+    tempos: [{ beat: 0, bpm: 120, ramp: false }, { beat: 16, bpm: 60, ramp: false }], signatures: [], markers: [],
+    tracks: [
+      track('Synth', { gain: 0.25, pan: -0.5, sends: [{ to: 3, gain: 0.5, pre: false }], noteClips: [{ name: 'Lead', start: 0, offset: 0, dur: 1, notes: [{ time: 0, duration: 0.5, channel: 0, key: 60, vel: 0.8 }] }] }),
+      track('Drums', { kind: 'group' }),
+      track('Kick', { parent: 1, sends: [{ to: 3, gain: 0.3, pre: true }], audioClips: [clip('clip-2', 8), clip('clip-3', 20)] }),
+      track('Reverb', { kind: 'return' }),
+      track('Master', { kind: 'master' }),
+    ],
+  }
+  const loop = (sample, start, start_s) => ({ sample, path: `audio/clip-${sample}.wav`, clip: sample, track: 20, stretched: true, start, start_s, offset: 0, dur: 0.25, dur_s: 0.5, tempo: 60, pitch: 0 })
+  const exportPlan = {
+    name: 'Places', duration_s: 13, rate: RATE, audio: [loop(2, 8, 4), loop(3, 20, 12)],
+    renders: [{ track: 10, id: 'Synth', name: 'Synth', path: 'audio/track-10.wav', frozen: false, plays_frozen: false, instrument: true }],
+  }
+  const result = await exportDawprojectArchive({ module, rate: RATE, plan, exportPlan, project, mode: 'beside', sample: async (id) => samples.get(id) ?? null })
+  const read = await readDawproject(result.file)
+  const tracks = read.project.tracks
+  const named = (name) => tracks.find((t) => t.name === name)
+  assert.equal(tracks[named('Kick').parent].name, 'Drums')
+  assert.deepEqual(named('Kick').sends.map((s) => tracks[s.to].name), ['Reverb'])
+  const sound = named('Synth (sound)')
+  assert.ok(sound.mute && Math.abs(sound.gain - 0.25) < 1e-6 && Math.abs(sound.pan + 0.5) < 1e-6)
+  assert.deepEqual(sound.sends.map((s) => tracks[s.to].name), ['Reverb'])
+  for (const id of [2, 3]) {
+    const [left] = renderWholePlan(module, RATE, buildSingleClipPlan([0, id, 0, 0, 0.5, 1, 0, 0, 0.5]), samples)
+    assert.ok(peakDiffDb(read.audio.get(`audio/clip-${id}.wav`).channels[0], left) < -80)
+  }
+})
+
+test('the page gives the renderer a compiled engine', async () => {
+  const main = await readFile(new URL('./main.js', import.meta.url), 'utf8')
+  const body = main.slice(main.indexOf('async function exportDawproject('))
+  assert.match(body.slice(0, body.indexOf('\n}')), /WebAssembly\.compile\(await loadEngine\(\)\)/)
 })
 
 test('cancelling in the middle stops export cleanly with AbortError', async () => {
