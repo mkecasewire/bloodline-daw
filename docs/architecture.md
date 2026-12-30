@@ -232,7 +232,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 58, and versions 1 to 55 still open. The number must rise with every new stored field, because
+- Saved files have version 59, and versions 1 to 58 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -248,6 +248,9 @@ Rows that a zone does not need are left out, so an instrument from before versio
 - `split_drums(track, only, names)` gives the pads of a drum machine tracks of their own, as one undo step. The track keeps its id and
   becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
   the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
+- `session/pads.blood` has `copy_pad`, `swap_pads`, `clear_pad` and `rename_pad`, one undo step each. The first three take the settings,
+  recordings, name, automation and motions of a pad along; a swap also takes what macros move. `Device.pad_names` (since version 59)
+  has sixteen names, empty for a pad that is called after its sound, or none at all.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
 - `copy_effects` takes several effects with their lanes out of a song, and `paste_effects` and `move_effects` place all or none.
   In another chain they get new ids, because the sound made for a plugin belongs to its id. One that would hear itself lets go of
@@ -2143,6 +2146,10 @@ Host requests: 213 finds the outputs, which may ask the user, and 214 ends all n
 - Every control goes through `Area.Handle`, which names what it changes sideways and upwards, and from there through `write_setting`.
 - A picture's handle is for the pointer only, so the same setting needs a `knob` or a `readout`, which have the keyboard and the name for a screen reader.
 - The panel is 250 to 480 pixels high (`Model.instrument_room`). The host keeps the height; the song does not have it.
+- `app/drum_view.blood` is the drum machine: the pads in place of the column on the left (`Model.strip_w` is its width), then the chosen
+  pad, its layers and a page with all pads. A file from the computer passes `import_on_pad` in `import_end` before it can become a
+  clip; the files of one drop come with the same point, so the later ones go to the pads after the first. A pad plays by host request
+  `193`. `lit_pads` finds which ones sound from the notes of the song, not from the engine, so it knows nothing of chance.
 - Colours come from `app/theme.blood`. A new page of an instrument needs a line in `tools/page_check/panels.mjs`; see `morePages` there.
 
 ## Freezing and bouncing

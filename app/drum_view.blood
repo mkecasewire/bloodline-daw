@@ -285,6 +285,9 @@ priv fn drum_strip(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
     }
 }
 
+// The middle suits a short name. A long one shows its beginning.
+priv fn name_font(name: str, w: f64, face: u8) -> ui.Font { ui.Font.aligned(11.0, face, if name.len().to_f64() * 6.0 > w { .Left } else { .Center }) }
+
 priv fn pad_menu_at(m: Model, pad: u32) -> DrumMenu {
     let (step, high) = (pad_step(m), pad_height(m) + PAD_GAP)
     .Pad { pad, x: 8.0 + (pad % 4).to_f64() * step + 16.0, y: m.dock_top() + 1.0 + TABS_H + PADS_TOP + (pad / 4).to_f64() * high + 16.0 }
@@ -316,7 +319,7 @@ priv fn draw_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad:
             if group > 0 { block(mut v, w - 22.0, 4.0, 18.0, 14.0, track_colour(group - 1)) }
             if group > 0 { write(mut v, "$group", w - 22.0, 4.0, 18.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
             write(mut v, "$key", 6.0, 4.0, 24.0, 14.0, ink, ui.Font.sized(11.0, 0))
-            write(mut v, name, 5.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 10.0, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, name, 5.0, std.f64.max(17.0, std.f64.round(h / 2.0) - 6.0), w - 10.0, 14.0, ink, name_font(name, w - 10.0, ui.FACE_SEMIBOLD))
         }
         if m.edit is .Some(e) && e.what is .Pad { pad: k, .. } && k == pad {
             v.row("name", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v => edit_field(mut v, e, "Name of pad ${pad + 1}", w - 4.0, 20.0) }
@@ -348,8 +351,8 @@ priv fn pad_chooser(mut v: ui.View<Msg>, m: Model, title: str, names: Vec<str>, 
             for row in 0..4u64 { v.row_at("row", row, ui.Box { h: px(26.0), gap: 3.0 }) { mut v =>
                 for col in 0..4u32 {
                     let to = row.to_u32() * 4 + col
-                    if to == from { v.stack("same", ui.Box { w: px(81.0), h: px(26.0) }) { mut v => write(mut v, names[to.to_u64()], 2.0, 6.0, 77.0, 14.0, OFF_TEXT, ui.Font.aligned(11.0, 0, .Center)) } }
-                    else { value_button(mut v, "to$to", "To pad ${to + 1}", names[to.to_u64()], .Plain, 81.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Drum { msg: make(to) }) }
+                    if to == from { v.stack("same", ui.Box { w: px(81.0), h: px(26.0) }) { mut v => write(mut v, names[to.to_u64()], 2.0, 6.0, 77.0, 14.0, OFF_TEXT, name_font(names[to.to_u64()], 77.0, 0)) } }
+                    else { value_button(mut v, "to$to", "To pad ${to + 1}", names[to.to_u64()], .Plain, 81.0, 26.0, name_font(names[to.to_u64()], 77.0, 0), Msg.Drum { msg: make(to) }) }
                 }
             } }
         }
@@ -561,7 +564,7 @@ priv fn drum_mixer(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, na
             v.col_at("strip", pad.to_u64(), ui.Box { w: px(w - 1.0), h: .Fill, style: bg }) { mut v =>
                 v.stack("name", ui.Box { h: px(20.0) }) { mut v =>
                     if chosen { block(mut v, 0.0, 0.0, w - 1.0, 18.0, rgb(ON)) }
-                    write(mut v, name, 1.0, 2.0, w - 3.0, 14.0, if chosen { WHITE } else { TEXT }, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+                    write(mut v, name, 1.0, 2.0, w - 3.0, 14.0, if chosen { WHITE } else { TEXT }, name_font(name, w - 3.0, ui.FACE_SEMIBOLD))
                 }
                 pad_rail(mut v, m, x, first + PAD_LEVEL, "Level of $name, pad ${pad + 1}", false, w - 1.0, pad_section_h(m) - 20.0 - 40.0)
                 pad_rail(mut v, m, x, first + PAD_PAN, "Pan of $name, pad ${pad + 1}", true, w - 1.0, 36.0)
