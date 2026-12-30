@@ -1,0 +1,2 @@
+/// Turns notes into sheet music, and writes MusicXML.
+namespace score
