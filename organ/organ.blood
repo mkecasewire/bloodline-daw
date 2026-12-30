@@ -157,6 +157,36 @@ pub fn Instrument.release_all(mut i: Instrument) {
     for v in mut i.voices { v.held = false }
 }
 
+/// How many voices sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for v in i.voices { if v.used && !v.stolen { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and how loud it is. A held one counts as loud as it will be. Of equal ones it is the oldest.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if !v.used || v.stolen { continue }
+        let strength = if i.kind == .Organ { 1.0 } else { v.tail * v.velocity }
+        let level = (if v.held { 1.0 } else { v.gain }) * strength * i.settings[LEVEL.to_u64()]
+        if best is .Some((other, least)) {
+            if level > least || (level == least && v.age > i.voices[other].age) { continue }
+        }
+        best = .Some((k, level))
+    }
+    best
+}
+
+/// Fades one voice out in 3 ms.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice >= i.voices.len() || !i.voices[voice].used { return }
+    i.voices[voice].held = false
+    i.voices[voice].stolen = true
+}
+
 /// Fade all sounding notes, including releases, as quickly as stolen notes.
 pub fn Instrument.silence(mut i: Instrument) {
     for v in mut i.voices {

@@ -1,10 +1,13 @@
 // The audio thread: runs engine.wasm and reports position and meters.
 import { Engine } from './engine.js'
+import { createLoad } from './load.js'
 import { alloc, pull } from './wasm.js'
 
 const REPORTS_PER_SECOND = 30
 // Of `bl_launch`: ask again before the next block.
 const LATER = 2
+// The highest level of `bl_shed`.
+const SHED_MAX = 8
 
 class Player extends AudioWorkletProcessor {
   constructor({ processorOptions }) {
@@ -20,6 +23,9 @@ class Player extends AudioWorkletProcessor {
     // Messages about samples that still have to be carried out, in order.
     this.incoming = []
     this.measuring = false
+    this.load = createLoad(sampleRate)
+    // How much gives way because the computer is too slow. It goes back to 0 only at rest, so it cannot flutter.
+    this.level = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -136,6 +142,27 @@ class Player extends AudioWorkletProcessor {
     if (changed) this.report()
   }
 
+  /** Goes to the next level that takes something away, and says what it was. */
+  shed() {
+    const { x, handle } = this.engine
+    for (let level = this.level + 1; level <= SHED_MAX; level++) {
+      const what = x.bl_shed(handle, level)
+      if (!what) continue
+      this.level = level
+      this.port.postMessage({ type: 'shed', what: what === 1 ? 'voices' : 'effects' })
+      return
+    }
+  }
+
+  /** At rest nothing has to give way any more. */
+  rest() {
+    this.load.reset()
+    if (!this.level) return
+    this.level = 0
+    this.engine.x.bl_shed(this.engine.handle, 0)
+    this.port.postMessage({ type: 'shed', what: '' })
+  }
+
   report() {
     const { x, handle } = this.engine
     const playing = !!x.bl_playing(handle)
@@ -143,6 +170,7 @@ class Player extends AudioWorkletProcessor {
     this.elapsed = 0
     // Echoes can be further apart than reports, so silent meters alone do not mean it is over.
     this.quiet = !playing && !x.bl_ringing(handle) && peaks.every((peak) => peak === 0)
+    if (this.quiet) this.rest()
     const state = { type: 'state', seq: this.seq, position: x.bl_position(handle), playing, peaks }
     const launches = pull(x, Float64Array, (ptr, length) => x.bl_launches(handle, ptr, length))
     if (launches.length) state.launches = launches
@@ -165,7 +193,8 @@ class Player extends AudioWorkletProcessor {
         this.report()
       }
       if (this.launches.length) this.launch()
-      this.engine.render(left.length)
+      const busy = this.load.overloaded(() => this.engine.render(left.length), left.length)
+      if (busy && !this.quiet) this.shed()
       left.set(this.engine.left)
       right.set(this.engine.right)
       if (this.incoming.length) this.takeIn()

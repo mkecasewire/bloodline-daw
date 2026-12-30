@@ -164,7 +164,7 @@ priv fn Notes.weakest(n: Notes) -> u64 {
     best
 }
 
-priv fn Note.fade_out(mut n: Note) {
+fn Note.fade_out(mut n: Note) {
     n.held = false
     n.fading = true
 }
