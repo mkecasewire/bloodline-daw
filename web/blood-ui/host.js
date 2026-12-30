@@ -1184,7 +1184,7 @@ export async function start(opts = {}) {
     width = nextW
     height = nextH
     scale = nextS
-    for (const canvas of surface.querySelectorAll('canvas')) {
+    for (const canvas of surface.querySelectorAll('canvas:not([data-own-size])')) {
       canvas.width = Math.round(scale === pixels ? width * scale : box.width * pixels)
       canvas.height = Math.round(scale === pixels ? height * scale : box.height * pixels)
     }
