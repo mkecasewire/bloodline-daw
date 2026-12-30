@@ -38,6 +38,7 @@ clip launcher stay as they are.
 | Ctrl+L | Loop the selected clips or time range. With neither selected, switch looping on or off. |
 | R | Open the [recording panel](recording.md). With it open, start or stop a take on an armed track. |
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
+| T | Begin the next line of the [lyrics](lyrics.md) at the playhead, or at the start marker while nothing plays. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
 | 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |

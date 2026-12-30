@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Sing from the screen.** Paste the words of your song, play it and press **T** when each line begins. A large view then shows the
+  present line and the next one, also while you record. Lyrics open from and save to LRC and SRT files. [Lyrics](app) Read more in
+  [Lyrics](lyrics.md).
 - **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
   key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
   can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
