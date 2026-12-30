@@ -86,14 +86,35 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     block(mut v, from + 1.0, 1.0, to - from - 2.0, tall - 2.0, rgb(MAP_VIEW))
     let pitch = std.f64.min(PITCH, (tall - 2.0) / p.tracks.len().to_f64())
     let scale = m.map_zoom()
-    for row in 0..p.tracks.len() {
-        let t = p.tracks[row]
-        let ink = TrackInks.of(track_colour(t.colour)).map
-        for c in p.clips {
-            if c.track != t.id { continue }
-            let x = std.f64.round(c.start * scale)
-            let w = std.f64.round(c.end(p.bpm) * scale) - x - 1.0
-            block(mut v, x, 2.0 + std.f64.floor(row.to_f64() * pitch), std.f64.max(1.0, w), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
+    // The clips of each row, found in one pass: a drag draws the map again on every move.
+    let ids: Map<u32, u64> = Map.new()
+    for row in 0..p.tracks.len() { ids.insert(p.tracks[row].id, row) }
+    let rows: Vec<Vec<u64>> = [[] for _ in p.tracks]
+    for i in 0..p.clips.len() { if ids.get_cloned(p.clips[i].track) is .Some(row) { rows[row].push(i) } }
+    // With many tracks several rows share a line of pixels, where the lowest row lies on top. So paint from the bottom
+    // up, and only what is still free: `taken` tells that for each pixel of the line at `line`.
+    let taken = Vec.filled(std.f64.ceil(m.w).to_u64(), false)
+    let line: f64 = -1.0
+    for k in 0..rows.len() {
+        let row = rows.len() - 1 - k
+        let y = 2.0 + std.f64.floor(row.to_f64() * pitch)
+        if y != line {
+            line = y
+            for x in mut taken { x = false }
+        }
+        let ink = TrackInks.of(track_colour(p.tracks[row].colour)).map
+        for i in rows[row] {
+            let c: view session.Clip = p.clips[i]
+            let from = std.f64.round(c.start * scale)
+            let to = std.f64.max(from + 1.0, std.f64.round(c.end(p.bpm) * scale) - 1.0)
+            let x = std.num.min(from.to_u64(), taken.len())
+            let end = std.num.min(to.to_u64(), taken.len())
+            while x < end {
+                if taken[x] { x += 1; continue }
+                let start = x
+                while x < end && !taken[x] { taken[x] = true; x += 1 }
+                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
+            }
         }
     }
     // The parts lie over the clips, with their flags at the bottom, where most songs leave room.

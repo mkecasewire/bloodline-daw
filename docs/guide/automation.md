@@ -27,6 +27,18 @@ evenly from point to point.
 
 Each drag, drawing or typed value is one step for **Undo**.
 
+## Automate a VST3 plugin
+
+The Bloodline Companion app must be running, in a version that lists settings. Bloodline says so if yours is too old.
+
+1. Click **FX** on the track and select the plugin. For an instrument, open its panel.
+2. Click **Automate a setting…**. If you just turned the knob you mean in the plugin's own window, click **Last knob moved**.
+   Otherwise type part of its name and click it.
+3. Draw in the lane that opens. It shows values the way the plugin writes them, such as 2.4 kHz.
+
+While it has a lane, the knob follows the lane and not your hand. If a plugin loses a setting, its lane stays and is marked
+as missing.
+
 ## Record your moves
 
 Move a control while you listen, and Bloodline writes the lane for you.
@@ -76,11 +88,15 @@ A blue control follows its lane. Change the lane, or right-click the control and
 
 ## Make a setting move by itself
 
-Right-click a setting of an effect or instrument and choose **Move by itself**. It swings up and
-down in time with the song, without a lane. In the panel you choose:
+Right-click a setting of an effect or instrument, a volume, a pan or a send and choose **Move by
+itself**. It swings up and down in time with the song, without a lane. In the panel you choose:
 
 - **Shape:** how it moves, for example smoothly (**Sine**) or in jumps (**Square**).
-- **Length:** how long one round takes, from a sixteenth note to eight bars.
+  **Steps** goes through a row of up to 32 values: drag across the bars to draw them. **Random**
+  jumps to a new value each time. **Other random values** draws again. The same place in the song
+  always gets the same value, in an export too.
+- **Length:** how long one round takes, from a sixteenth note to eight bars. For **Random**, how
+  long each value stays.
 - **Amount:** how far it goes to either side.
 
 The blue band on the slider shows how far it swings, and the red mark where it is now. Drag the
@@ -90,5 +106,5 @@ and choose **Stop moving** to end it.
 ## Good to know
 
 - Deleting an effect removes its lanes too. **Undo** brings both back.
-- Plugins on your computer have no lanes yet.
+- **Write** does not record knobs that you turn in the window of a VST3 plugin, and that window does not show what a lane does.
 - A switch, such as the ping-pong of a delay, changes halfway between two points.

@@ -178,7 +178,7 @@ test "the Session View becomes the launcher" {
     // A scene silences a track without a clip, except one that is never launched.
     assert p.cells.len() == 4 && s.cell(rows[0], t[0]).is_none() && s.cell(rows[1], t[2]).is_none()
     assert s.cell(rows[3], t[0]) is .Some(a) && a.clip.is_none() && s.cell(rows[1], t[1]) is .Some(b) && b.clip.is_none()
-    if s.cell(rows[1], t[0]) is .Some(c) && c.clip is .Some(x) { assert x.is_notes() && x.dur == 4.0 && !x.once && (s.clip_notes(x.id) ?? []).len() == 2 } else { assert false }
+    if s.cell(rows[1], t[0]) is .Some(c) && c.clip is .Some(x) { assert s.has_notes(x) && x.dur == 4.0 && !x.once && (s.clip_notes(x.id) ?? []).len() == 2 } else { assert false }
     if s.cell(rows[3], t[1]) is .Some(c) && c.clip is .Some(x) { assert x.sample == id && x.once && x.dur == 1.0 } else { assert false }
     assert p.tracks[0].instrument.is_some() && says(report.came, "4 rows of the launcher with 2 clips")
 }

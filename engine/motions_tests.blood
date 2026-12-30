@@ -13,14 +13,10 @@ priv fn made_up(base: f64, motions: [[f64; 4]]) -> Vec<f64> {
     add_motions(words, motions)
 }
 
-// Puts motions behind the settings of the only device.
+// Has settings of the only device move. Each row is a setting, a shape, its beats and its depth.
 priv fn add_motions(words: [f64], motions: [[f64; 4]]) -> Vec<f64> {
-    let after = settings_at(1) + words[10].to_u64()
-    let out = words[0..after].to_vec()
-    for row in motions { for x in row { out.push(x) } }
-    out[10] += 4.0 * motions.len().to_f64()
-    out[30] = out[10]
-    for x in words[after..] { out.push(x) }
+    let out = words.to_vec()
+    for row in motions { out.append_copy([1.0, 0.0, row[0], row[1], row[2], row[3], 0.0, 0.0]) }
     out
 }
 
@@ -79,19 +75,17 @@ test "a turned knob moves the middle, a lane takes it over and without the motio
     turned[14] = 0.0
     turned[15] = 0.0
     turned[settings_at(1) + MAKEUP] = 6.0
-    turned[settings_at(1) + words[10].to_u64() - 1] = 0.125
+    turned.append_copy([1.0, 0.0, 5.0, SQUARE, 1.0, 0.125, 0.0, 0.0])
     assert e.set_plan(turned) == PLAN_OK
     assert makeup_after(mut e, 900) == 9.0 && makeup_after(mut e, 2000) == 3.0
     // One motion fewer needs no whole plan either.
-    let fewer = turned[0..turned.len() - 4].to_vec()
-    fewer[10] -= 4.0
-    fewer[30] -= 4.0
+    let fewer = turned[0..turned.len() - 8].to_vec()
     assert e.set_plan(fewer) == PLAN_OK && makeup_after(mut e, 500) == 6.0 && makeup_after(mut e, 2000) == 6.0
-    let led = words.clone()
+    let led = made_up(12.0, [])
     led[13] = 2.0
     led[17] = 1.0
     led[18] = 1.0
-    led.append_copy([1.0, 0.0, 5.0, 1.0, 0.0, 6.0])
+    led.append_copy([1.0, 0.0, 5.0, 1.0, 0.0, 6.0, 1.0, 0.0, 5.0, SQUARE, 1.0, 0.25, 0.0, 0.0])
     assert e.set_plan(led) == PLAN_OK && e.seek(0.0)
     assert makeup_after(mut e, 1800) == 12.0 && makeup_after(mut e, 2000) == 0.0
     let rest = made_up(12.0, [])
@@ -117,13 +111,13 @@ test "the setting of an instrument moves on under a key held in a stopped song" 
 
 test "motions that make no sense refuse the plan" {
     let nan = std.f64.NAN
-    for bad in [[7.5f64, 0.0, 1.0, 0.5], [99.0, 0.0, 1.0, 0.5], [5.0, 5.0, 1.0, 0.5], [5.0, 0.0, 0.1, 0.5], [5.0, 0.0, nan, 0.5], [5.0, 0.0, 1.0, 1.5], [nan, 0.0, 1.0, 0.5], [-1.0, 0.0, 1.0, 0.5]] {
+    for bad in [[7.5f64, 0.0, 1.0, 0.5], [99.0, 0.0, 1.0, 0.5], [5.0, 7.0, 1.0, 0.5], [5.0, 5.0, 1.0, 0.5], [5.0, 0.0, 0.1, 0.5], [5.0, 0.0, nan, 0.5], [5.0, 0.0, 1.0, 1.5], [nan, 0.0, 1.0, 0.5], [-1.0, 0.0, 1.0, 0.5]] {
         let e = open()
-        assert e.set_plan(made_up(12.0, [bad])) == PLAN_DEVICE
+        assert e.set_plan(made_up(12.0, [bad])) == PLAN_AUTOMATION
     }
     let row = [5.0f64, 0.0, 1.0, 0.5]
     let e = open()
-    assert e.set_plan(made_up(12.0, [row, row])) == PLAN_DEVICE
+    assert e.set_plan(made_up(12.0, [row, row])) == PLAN_AUTOMATION
     // A choice stays a whole number: any other would be refused by the effect.
     let words = add_motions(with_devices(plan([1.0], []), [(2.0, 0.0, catalog.SATURATOR)]), [[0.0, 0.0, 1.0, 1.0]])
     assert e.set_plan(words) == PLAN_OK && e.play(0.0)
@@ -132,4 +126,127 @@ test "motions that make no sense refuse the plan" {
         let x = e.units[0].values[0]
         assert x == std.f64.floor(x) && x >= 0.0 && x <= 3.0
     }
+}
+
+// A constant of 0.5 on one track at this level, with rows for the table of motions.
+priv fn levelled(gain: f64, motions: [f64]) -> Vec<f64> {
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 60000.0)])
+    words[21] = gain
+    words.append_copy(motions.to_vec())
+    words
+}
+
+// What the sound is multiplied by at a level that has moved along its slider.
+priv fn moved(gain: f64, by: f64) -> f32 { (0.5 * catalog.LEVEL_SLIDER.moved(gain, by)).to_f32() }
+
+test "a volume swings along its slider, is there on the beat and does not click" {
+    // Four steps in a beat, each of 1000 frames.
+    let words = levelled(0.5, [0.0, 0.0, 0.0, 5.0, 1.0, 0.2, 0.0, 4.0, 1.0, -1.0, 0.5, 0.0])
+    let e = play_automated(words)
+    let (l, r) = render(mut e, 6000, 128)
+    assert l == r
+    for (frame, by) in [(1u64, 0.2f64), (800, 0.2), (1023, -0.2), (1800, -0.2), (2047, 0.1), (2800, 0.1), (3071, 0.0), (3800, 0.0), (4031, 0.2), (5500, -0.2)] {
+        assert near(l[frame], moved(0.5, by))
+    }
+    // At worst a step takes the slope of 10 ms, 80 frames.
+    assert largest_step(l) < (moved(0.5, 0.2) - moved(0.5, -0.2)) / 75.0
+}
+
+test "a pan, a send and the main volume move, each around its own value or that of its lane" {
+    let e = play_automated(levelled(1.0, [0.0, 0.0, 1.0, 4.0, 1.0, 0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 4.0, 2.0, 0.1, 0.0, 0.0]))
+    let (l, r) = render(mut e, 8000, 128)
+    let side = std.f32.sqrt(2.0)
+    let high = moved(1.0, 0.1)
+    let low = moved(1.0, -0.1)
+    // The pan goes round twice as fast as the main volume.
+    for (frame, left, right) in [(1000u64, 0.0f32, high), (3000, high, 0.0), (5000, 0.0, low), (7000, low, 0.0)] {
+        assert near(l[frame], side * left) && near(r[frame], side * right)
+    }
+    // Volume, pan and main are led here. The second send in the file is the first in the engine's order.
+    let words = automated_mix()
+    words.append_copy([0.0, 0.0, 0.0, 4.0, 1.0, 0.1, 0.0, 0.0, 2.0, 1.0, 0.0, 4.0, 1.0, 0.2, 0.0, 0.0, 0.0, 3.0, 0.0, 4.0, 1.0, 0.3, 0.0, 0.0])
+    let led = play_automated(words)
+    let (_, right) = render(mut led, 4000, 128)
+    for (frame, way) in [(1500u64, 1.0f64), (3000, -1.0)] {
+        let sent = catalog.LEVEL_SLIDER.moved(1.0, 0.2 * way)
+        let want = moved(0.75, 0.1 * way).to_f64() * (1.0 + 0.5 * sent) * catalog.LEVEL_SLIDER.moved(0.25, 0.3 * way) * std.f64.sqrt(2.0)
+        assert std.f64.abs(right[frame].to_f64() - want) < 1e-4
+    }
+}
+
+test "a muted track stays silent, comes back where the motion is, and rests without one" {
+    let square = [0.0f64, 0.0, 0.0, 4.0, 1.0, 0.2, 0.0, 0.0]
+    let words = levelled(0.5, square)
+    words[23] = 0.0
+    let e = play_automated(words)
+    let (l, _) = render(mut e, 1000, 128)
+    assert silent(l)
+    // Everything from here on goes in short plans.
+    let short = words[0..26].to_vec()
+    short[14] = 0.0
+    short[15] = 0.0
+    short[23] = 1.0
+    let rest = short.clone()
+    short.append_copy(square.to_vec())
+    assert e.set_plan(short) == PLAN_OK
+    let (heard, _) = render(mut e, 2000, 128)
+    assert near(heard[800], moved(0.5, 0.2)) && near(heard[1999], moved(0.5, -0.2))
+    assert e.set_plan(rest) == PLAN_OK
+    let (after, _) = render(mut e, 1000, 128)
+    assert near(after[999], 0.25) && largest_step(after) < 0.01
+}
+
+test "levels, steps and random values are the same at every block size, from any place and in a loop" {
+    let words = automated_mix()
+    words[4] = 1.0
+    words[6] = 6400.0 / RATE
+    words.append_copy([0.0, 0.0, 0.0, 6.0, 0.25, 0.4, 77.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.5, 0.0, 0.0])
+    words.append_copy([0.0, 3.0, 0.0, 6.0, 0.25, 0.4, 5.0, 0.0, 2.0, 1.0, 0.0, 5.0, 0.5, 0.5, 0.0, 3.0, 1.0, -0.5, 0.25])
+    let (want, _) = { let e = play_automated(words); render(mut e, 20000, 128) }
+    for block in [7u64, 64, 4096] {
+        let e = play_automated(words)
+        let (l, _) = render(mut e, 20000, block)
+        assert l == want
+    }
+    // The second time round, and from a place in the middle. Random values are not drawn again.
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK && e.play(3200.0 / RATE)
+    let (l, _) = render(mut e, 3000, 128)
+    for i in 200..3000u64 { assert near(l[i], want[3200 + i]) && near(want[6400 + i], want[i]) }
+}
+
+test "rendering motions of every level allocates nothing" {
+    let e = routed_engine(routed_plan())
+    let words = routed_plan()
+    for i in 0..5u64 { words.append_copy([2.0, i.to_f64(), 0.0, 6.0, 0.25, 0.4, i.to_f64(), 0.0]) }
+    for i in 0..6u64 { for param in [0.0f64, 1.0] { words.append_copy([0.0, i.to_f64(), param, 5.0, 0.25, 0.4, 0.0, 2.0, 1.0, -1.0]) } }
+    assert e.set_plan(words) == PLAN_OK
+    let _ = render_without_heap(mut e, 10)
+    let before = std.perf.heap_allocs()
+    let _ = render_without_heap(mut e, 100)
+    assert std.perf.heap_allocs() == before
+}
+
+test "motions of levels that make no sense refuse the plan" {
+    let e = open()
+    let good = [0.0f64, 0.0, 0.0, 5.0, 1.0, 0.5, 0.0, 2.0, 1.0, -1.0]
+    assert e.set_plan(levelled(1.0, good)) == PLAN_OK
+    // What moves, which one, the shape, the seed and how many steps.
+    for (i, x) in [(0u64, 3.0f64), (0, 2.0), (0, 1.0), (1, 2.0), (2, 2.0), (3, 7.0), (6, -1.0), (6, 0.5), (8, 1.5), (9, std.f64.NAN)] {
+        let bad = good.to_vec()
+        bad[i] = x
+        assert e.set_plan(levelled(1.0, bad)) == PLAN_AUTOMATION
+    }
+    let main_pan = good.to_vec()
+    main_pan[1] = 1.0
+    main_pan[2] = 1.0
+    assert e.set_plan(levelled(1.0, main_pan)) == PLAN_AUTOMATION
+    for n in [1u64, 7, 8, 9] { assert e.set_plan(levelled(1.0, good[0..n])) == PLAN_LENGTH }
+    let long = good.to_vec()
+    long[7] = 33.0
+    assert e.set_plan(levelled(1.0, long)) == PLAN_LENGTH
+    let twice = good.to_vec()
+    twice.append_copy(good.to_vec())
+    assert e.set_plan(levelled(1.0, twice)) == PLAN_AUTOMATION
 }

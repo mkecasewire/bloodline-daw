@@ -1,0 +1,89 @@
+/// The `tune_*` WebAssembly exports: listen to one voice, see its notes and where they go, and correct it. An empty right
+/// channel means mono.
+namespace tune
+
+/// Ten minutes at 48 kHz.
+priv const MAX_FRAMES: u64 = 28_800_000
+
+priv struct Job {
+    listener: Option<stretch.Listener>
+    voice: Option<stretch.Voice> = .None
+    targets: Vec<f64> = []
+    frames: u64 = 0
+}
+
+/// Begins a recording. 0 for a rate outside 8000 to 192,000 frames a second.
+@export("tune_open")
+pub fn tune_open(rate: f64) -> u64 {
+    if !rate.is_finite() { return 0 }
+    let made = stretch.Listener.new(rate)
+    if made.is_none() { return 0 }
+    std.hot.box_new<Job>(Job { listener: move made })
+}
+
+/// Takes the next frames. False, taking nothing, once `tune_find` was called or beyond ten minutes at 48 kHz.
+@export("tune_feed")
+pub fn tune_feed(h: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move j) }
+    if left.len() > MAX_FRAMES - j.frames { return false }
+    let listener = std.mem.replace(mut j.listener, .None)
+    let .Some(l) = move listener else { return false }
+    let ok = l.feed(left, right)
+    j.listener = .Some(move l)
+    if ok { j.frames += left.len() }
+    ok
+}
+
+/// Ends the listening and chooses the targets. Bit `i` of `steps` stands for the note `i` semitones above `root`, 0 for C.
+/// `own` has a number for each note, or none at all: 0 for the nearest note of the scale, -1 to leave it as sung, or else
+/// the MIDI pitch to go to, at most an octave away. Writes start, end, pitch sung and target of each note if all of them fit.
+/// Returns the numbers there are: 0 if there is no single voice.
+@export("tune_find")
+pub fn tune_find(h: u64, root: u32, steps: u32, own: [f64], mut out: [f64]) -> u32 {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return 0 }
+    defer { std.hot.box_put<Job>(h, move j) }
+    let listener = std.mem.replace(mut j.listener, .None)
+    if move listener is .Some(l) { j.voice = .Some(stretch.Listener.finish(move l)) }
+    let .Some(voice) = j.voice else { return 0 }
+    let notes = voice.notes()
+    if !voice.is_suitable() || notes.is_empty() { return 0 }
+    let scale = stretch.Scale { root: (root % 12).to_u64(), steps: [false; 12] }
+    for i in 0u32..12 { scale.steps[i.to_u64()] = (steps >> i) & 1 == 1 }
+    let targets = scale.targets(notes)
+    if own.len() == notes.len() {
+        for i in 0..notes.len() {
+            let to = own[i]
+            if to == -1.0 { targets[i] = stretch.AS_SUNG }
+            else if to > 0.0 && to <= 127.0 {
+                targets[i] = std.f64.clamp(to, notes[i].pitch - stretch.FARTHEST_TARGET, notes[i].pitch + stretch.FARTHEST_TARGET)
+            }
+        }
+    }
+    if out.len() == 4 * notes.len() {
+        for i in 0..notes.len() {
+            let n = notes[i]
+            out[4 * i] = n.start
+            out[4 * i + 1] = n.end
+            out[4 * i + 2] = n.pitch
+            out[4 * i + 3] = if targets[i] == stretch.AS_SUNG { n.pitch } else { targets[i] }
+        }
+    }
+    j.targets = move targets
+    (4 * notes.len()).to_u32()
+}
+
+/// Writes the whole recording corrected to the targets of `tune_find`, given the same audio again. `strength` and `vibrato`
+/// run from 0 to 1, `glide` is in seconds. False if anything does not fit.
+@export("tune_correct")
+pub fn tune_correct(h: u64, strength: f64, glide: f64, vibrato: f64, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> bool {
+    let .Some(j) = std.hot.try_box_take<Job>(h) else { return false }
+    defer { std.hot.box_put<Job>(h, move j) }
+    let .Some(voice) = j.voice else { return false }
+    if j.targets.is_empty() { return false }
+    stretch.retune(voice, j.targets, stretch.Tuning { strength, glide, vibrato }, left, right, mut out_left, mut out_right)
+}
+
+/// Frees a job.
+@export("tune_close")
+pub fn tune_close(h: u64) -> bool { std.hot.try_box_drop<Job>(h) }

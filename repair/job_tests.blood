@@ -1,0 +1,48 @@
+namespace repair
+
+// Half a second of quiet hiss with hum and one click, then a tone, then a pause.
+priv fn spoiled(stereo: bool) -> Sample {
+    let rate = 8000u64
+    let s = Sample { rate, left: [] }
+    let seed = 1u64
+    for i in 0..3 * rate {
+        seed = (seed * 48271) % 2147483647
+        let t = i.to_f64() / rate.to_f64()
+        let hiss = 0.01 * (seed.to_f64() / 1073741824.0 - 1.0)
+        let tone = if i >= rate / 2 && i < 2 * rate { 0.4 * std.f64.sin(std.f64.TAU * 440.0 * t) } else { 0.0 }
+        let click = if i == rate / 4 { 0.5 } else { 0.0 }
+        let x = (hiss + tone + click + 0.02 * std.f64.sin(std.f64.TAU * 50.0 * t)).to_f32()
+        s.left.push(x)
+        if stereo { s.right.push(0.5 * x) }
+    }
+    s
+}
+
+test "steps of any size give the same take and a progress that only grows" {
+    for stereo in [false, true] {
+        let s = spoiled(stereo)
+        for kind in [Kind.Noise(.Some(Span { start: 0, end: 3000 })), .Hum, .Clicks, .Pauses] {
+            let whole = s.repair(kind, 1.0)
+            assert !whole.step(s, s.left.len()) && whole.progress() == 1.0
+            let small = s.repair(kind, 1.0)
+            let last: f64 = 0.0
+            while small.step(s, 97) {
+                assert small.progress() > last
+                last = small.progress()
+            }
+            let (a, b) = (whole.result(), small.result())
+            assert a.left == b.left && a.right == b.right && a.left != s.left && a.left.len() == s.left.len()
+        }
+    }
+}
+
+test "pauses become silent without a click, and the sound stays where it is" {
+    let s = spoiled(false)
+    // At 100% everything under -30 dBFS is a pause. The click counts as sound.
+    let j = s.repair(.Pauses, 1.0)
+    while j.step(s, 1000) {}
+    let out = j.result().left
+    // The tone from 0.5 s to 2 s keeps 50 ms on either side, the first and last 10 ms of them faded.
+    assert out[4000..16000] == s.left[4000..16000]
+    assert out[16401..].all({ x => x == 0.0 }) && out[16399].abs() < 0.0001 && out[16300] == s.left[16300]
+}

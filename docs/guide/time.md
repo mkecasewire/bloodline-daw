@@ -22,6 +22,19 @@ Otherwise, click the **Use** button to set the project to the file’s tempo.
 their recorded speed. Slowing the tempo can leave gaps between copies of a loop.
 Speeding it up can make them overlap.
 
+## Make a live recording keep time
+
+A recording played without a click speeds up and slows down. Right-click its clip and choose
+**Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+
+- If the lines are twice too close or too far apart, click **Half** or **Double**.
+- If a bar begins on another line, click that line.
+- **Use this tempo** sets the song to the average tempo and moves the clip onto a bar.
+- **Straighten** makes a new recording whose beats keep the song’s tempo. The pitch stays.
+  Compare **Before** and **After**, then click **Apply**. **Undo** brings the old one back.
+
+For a live take, click **Use this tempo** first and then **Straighten**: that changes the sound least.
+
 ## Start and repeat a passage
 
 The top display counts bars, beats and sixteenth notes, then shows elapsed time.

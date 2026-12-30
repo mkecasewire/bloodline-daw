@@ -57,6 +57,7 @@ priv struct Ear {
     /// Levels one and two frames ago.
     before: Vec<f32>
     before2: Vec<f32>
+    // From the start on as if something had been heard: else the faintest edge of the first hit counts as the hit.
     loudest: f64
     /// For each frame, how much the level rises in all bands and in the low ones.
     rise: Vec<f32>
@@ -97,7 +98,7 @@ priv fn new_ear(rate: f64) -> Ear {
         ring: Vec.filled(RING, 0.0f32), written: 0, size, window: audio.hann_window(size)
         edges: move edges, low_bands, pitch: move pitch
         re: Vec.filled(size, 0.0f32), im: Vec.filled(size, 0.0f32)
-        before: Vec.filled(BANDS, 0.0f32), before2: Vec.filled(BANDS, 0.0f32), loudest: 0.0
+        before: Vec.filled(BANDS, 0.0f32), before2: Vec.filled(BANDS, 0.0f32), loudest: 0.05
         rise: [], low: [], chroma: []
     }
 }
