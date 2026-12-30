@@ -171,7 +171,8 @@ pub fn moves_with_notes(kind: u32, param: u32) -> bool {
     match kind {
         SYNTH => param == SYNTH_DETUNE || param == SYNTH_CUTOFF || param == SYNTH_RESONANCE || param == SYNTH_FILTER_AMOUNT
             || param == SYNTH_LFO_RATE || param == SYNTH_LFO_PITCH || param == SYNTH_LFO_FILTER || param == SYNTH_LEVEL
-        SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL
+        SAMPLER => param == SAMPLER_TUNE || param == SAMPLER_LEVEL || param == SAMPLER_CUTOFF || param == SAMPLER_RESONANCE
+            || param == SAMPLER_FILTER_AMOUNT || param == SAMPLER_PITCH_AMOUNT
         SAMPLED => param == SAMPLED_TUNE
         // The ratio and the level of each operator.
         FM => param == FM_LEVEL || (param >= FM_OP && param < param_count(FM) && (param - FM_OP) % 6 < 2)

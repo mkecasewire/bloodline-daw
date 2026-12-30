@@ -51,9 +51,9 @@ test "without a companion a plugin keeps its place and settings, and plays once 
     assert reopened.song.replace_plugin(effects[1].id, RUDE_ID) && reopened.song.set_device_on(effects[1].id, true)
 }
 
-test "a plugin instrument plays its track, and a second one, one in a rack and one switched off are kept" {
+test "a plugin instrument plays its track, and a second one, one in a rack that is off and one switched off are kept" {
     let m = with_companion()
-    let layers = "<InstrumentGroupDevice><Branches><InstrumentBranch><DeviceChain><MidiToAudioDeviceChain><Devices>${rude_device(true, 1)}</Devices></MidiToAudioDeviceChain></DeviceChain></InstrumentBranch><InstrumentBranch/></Branches></InstrumentGroupDevice>"
+    let layers = "<InstrumentGroupDevice><On><Manual Value=\"false\"/></On><Branches><InstrumentBranch><DeviceChain><MidiToAudioDeviceChain><Devices>${rude_device(true, 1)}</Devices></MidiToAudioDeviceChain></DeviceChain></InstrumentBranch><InstrumentBranch/></Branches></InstrumentGroupDevice>"
     let xml = plugin_set("${rude_device(true, 1)}${rude_device(false, 2)}${rude_device(true, 1)}$layers").replace("AudioTrack", "MidiTrack")
     assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
     let t = m.song.project().tracks[0].clone()
@@ -65,6 +65,18 @@ test "a plugin instrument plays its track, and a second one, one in a rack and o
     let copy = session.Session.new()
     copy.load(std.bytes.of_str(m.song.save()))?
     assert copy.project() == m.song.project()
+}
+
+test "plugins in chains side by side play, each on a track of its own" {
+    let m = with_companion()
+    let layer = "<InstrumentBranch><Name><UserName Value=\"One\"/></Name><DeviceChain><MidiToAudioDeviceChain><Devices>${rude_device(true, 1)}</Devices></MidiToAudioDeviceChain></DeviceChain></InstrumentBranch>"
+    let xml = plugin_set("<InstrumentGroupDevice><Branches>$layer${layer.replace("One", "Two")}</Branches></InstrumentGroupDevice>").replace("AudioTrack", "MidiTrack")
+    assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
+    let t = m.song.project().tracks.clone()
+    assert [x.name.clone() for x in t] == ["Keys", "One", "Two"] && t[0].kind == session.GROUP && t[1].group == t[0].id && t[2].group == t[0].id
+    for x in t[1..3] { assert x.instrument is .Some(d) && d.on && d.plugin is .Some(p) && p.id == RUDE_ID }
+    let .Some(info) = m.live else { assert false; return }
+    assert says(info.report.changed, "became groups with a track for each chain: an instrument rack on Keys (2 tracks)")
 }
 
 test "our synth plays for an instrument that this computer does not have, whose settings are kept" {
