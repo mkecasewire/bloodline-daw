@@ -150,7 +150,7 @@ test "a new chord bends the ringing sound without a click" {
     }
 }
 
-test "no setting clicks when it jumps across its range while a tone plays" {
+test "no setting of the resonators clicks when it jumps while a tone plays" {
     let tone = sine(48_000, 110.0, 0.5, 48_000.0)
     let list = params(RESONATORS)
     for i in 0..list.len() { for up in [true, false] {

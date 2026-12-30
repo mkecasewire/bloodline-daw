@@ -34,8 +34,8 @@ priv fn effect_cost(kind: u32) -> u32 {
         catalog.CLIPPER => 19
         catalog.COMPRESSOR => 17
         catalog.SHIFTER => 17
-        catalog.DE_ESSER => 15
-        catalog.DISTORTION => 16
+        catalog.DE_ESSER => 16
+        catalog.DISTORTION => 15
         catalog.CHORUS => 14
         catalog.TREMOLO => 13
         catalog.GRAINS => 11
