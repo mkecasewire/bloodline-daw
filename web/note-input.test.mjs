@@ -204,6 +204,9 @@ test('parseMidiMessage parses note-on, note-off, vel-0 note-off, sustain, bend, 
   assert.deepEqual(parseMidiMessage([0xb1, 1, 0]), { kind: 'modulation', channel: 1, value: 0 })
   assert.deepEqual(parseMidiMessage([0xb1, 1, 127]), { kind: 'modulation', channel: 1, value: 1 })
 
+  // A breath controller.
+  assert.deepEqual(parseMidiMessage([0xb1, 2, 127]), { kind: 'pressure', channel: 1, value: 1 })
+
   assert.deepEqual(parseMidiMessage([0xa3, 60, 127]), { kind: 'keyPressure', channel: 3, pitch: 60, value: 1 })
   assert.deepEqual(parseMidiMessage([0xd3, 0]), { kind: 'pressure', channel: 3, value: 0 })
   assert.deepEqual(parseMidiMessage([0xd3, 127]), { kind: 'pressure', channel: 3, value: 1 })

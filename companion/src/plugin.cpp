@@ -15,6 +15,7 @@
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/common/threadchecker.h"
 #include "public.sdk/source/vst/hosting/eventlist.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -472,8 +473,10 @@ void Plugin::process (Bytes& message) {
 			context.projectTimeMusic = beat;
 			context.barPositionMusic = bar + std::floor ((beat - bar) / beats) * beats;
 			context.tempo = tempo;
-			context.timeSigNumerator = static_cast<int32> (beats);
+			// A bar can end in half or a quarter of a beat, as in 7/8 and 5/16.
 			context.timeSigDenominator = 4;
+			for (; beats != std::floor (beats) && context.timeSigDenominator < 16; beats *= 2) context.timeSigDenominator *= 2;
+			context.timeSigNumerator = static_cast<int32> (beats);
 			if (data.numInputs) {
 				for (int c = 0; c < 2; c++) memcpy (data.inputs[0].channelBuffers32[c], channels[c] + from, count * sizeof (float));
 				data.inputs[0].silenceFlags = 0;
@@ -689,7 +692,8 @@ bool Plugin::show () {
 				height = size.getHeight ();
 				return true;
 			},
-			rescale
+			rescale,
+			[this] (bool shift) { send_event ("space", shift ? ",\"shift\":true" : ""); }
 		});
 		if (!window) return false;
 		view->setFrame (this);
@@ -721,6 +725,13 @@ void Plugin::show_meters () {
 }
 
 } // namespace
+
+/** The kit's own one has `PlugProvider` throw away what the sound of a plugin tells its window from another thread, such as
+ *  what its analyser draws. Other hosts pass it on at once, so plugins are ready for it. */
+struct AnyThread : ThreadChecker {
+	bool test (const char*, bool) override { return true; }
+};
+std::unique_ptr<ThreadChecker> ThreadChecker::create () { return std::make_unique<AnyThread> (); }
 
 static int run_plugin (Pipe& pipe, uint32_t number, const std::string& re, const std::string& id, double rate, const std::string& path) {
 	static Plugin plugin (pipe, number);

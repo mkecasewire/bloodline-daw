@@ -6,7 +6,7 @@ namespace session
 pub struct Arrangement {
     pub name: str = ""
     pub bpm: f64 = DEFAULT_BPM
-    pub beats_per_bar: u32 = 4
+    pub signature: Signature = Signature { bar: 0, beats: 4 }
     /// Every tempo and every time signature, the first on beat 0, if one of them changes. They take the place of the two above.
     pub tempos: Vec<TempoPoint> = []
     pub signatures: Vec<Signature> = []
@@ -23,6 +23,8 @@ pub struct Arrangement {
     pub notes: Vec<Vec<notes.Note>> = []
     /// How the wheels move, by the place of the list in `notes`. Lists after the last one here have none.
     pub wheels: Vec<Wheels> = []
+    /// Curves of single notes. The `curve` of a note is one more than the place of its own here.
+    pub curves: Vec<NoteCurves> = []
     pub note_clips: Vec<Clip> = []
     /// The clip launcher. The `sample` of a cell of notes is the place of its list.
     pub rows: Vec<Row> = []
@@ -48,7 +50,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     let a = move song
     if s.take.is_some() || a.tracks.len() > MAX_TRACKS || a.clips.len() + a.note_clips.len() > MAX_CLIPS || a.rows.len() > MAX_ROWS { return false }
     let tempo = if a.tempos.is_empty() { Tempo.steady(finite(a.bpm, MIN_BPM, MAX_BPM)) } else { Tempo.new(a.tempos.clone()) ?? return false }
-    let meter = if a.signatures.is_empty() { Meter.steady(std.num.clamp(a.beats_per_bar, 1, MAX_BEATS_PER_BAR)) } else { Meter.of(a.signatures.clone()) }
+    let meter = if a.signatures.is_empty() { Meter.of([a.signature]) } else { Meter.of(a.signatures.clone()) }
     if !meter.is_valid() { return false }
     let before = s.p.clone()
     // First of all, since every step below copies devices. The settings are checked while they are there.
@@ -83,7 +85,7 @@ pub fn Session.arrange(mut s: Session, move song: Arrangement) -> bool {
     }
     let lists: Vec<u32> = []
     for i in 0..a.notes.len() {
-        let .Some(clean) = tidy(a.notes[i]) else { return take_back(mut s, move before) }
+        let .Some(clean) = tidy(s.own_curves(a.notes[i], a.curves)) else { return take_back(mut s, move before) }
         let wheels = if i < a.wheels.len() && valid_wheels(a.wheels[i]) { a.wheels[i].clone() } else { Wheels {} }
         lists.push(add_list(mut s, move clean, move wheels))
     }
@@ -233,7 +235,9 @@ priv fn place_keys(mut p: Project, old: [u32]) {
 // Gives the motions the new ids of the tracks they follow. If any would go round in a circle, all that follow end.
 priv fn place_followed(mut p: Project, old: [u32]) {
     let ids = [(old[i], p.tracks[i].id) for i in 0..std.num.min(old.len(), p.tracks.len())]
-    for t in mut p.tracks { rename_followed(mut t, ids) }
+    for t in mut p.tracks { rename_followed(mut t, ids); rename_layer(mut t, ids) }
+    prune_layers(mut p)
+    if !layers_fit(p) { for t in mut p.tracks { t.layer = .None } }
     for d in mut p.main_effects {
         for x in mut d.motions { x.track = renamed(ids, x.track) }
         change_original(mut d) { mut x => rename_key(mut x, ids) }
@@ -282,7 +286,7 @@ priv fn place_clip(p: Project, old: [u32], c: Clip, sample: u32, length: f64, mu
     let dur = std.f64.min(c.dur, length - c.offset)
     if !(c.dur >= MIN_CLIP_S && dur >= MIN_CLIP_S) { return }
     let made = Clip {
-        id: 0, track: p.tracks[row].id, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
+        id: 0, track: p.tracks[row].id, link: .None, sample, name: clean_name(c.name) ?? if length == MAX_BEATS { "Notes" } else { "Audio" }
         dur, gain: finite(c.gain, 0.0, MAX_GAIN), fade_in: finite(c.fade_in, 0.0, dur), fade_out: finite(c.fade_out, 0.0, dur), ..c.clone()
     }
     if !valid_line(made.line, length) || length == MAX_BEATS { made.line = [] }

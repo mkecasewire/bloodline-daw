@@ -104,7 +104,7 @@ pub fn Session.arrange_clip(mut s: Session, id: u32, track: u32, pieces: [Piece]
         let own = parts.is_empty() && x.inside == 0.0
         let part = Clip {
             id: new_id(mut s.p), track, start: x.start, offset: c.offset + x.inside, dur: std.f64.min(x.dur, c.dur - x.inside), gain: c.gain * x.gain
-            fade_in: if own { c.fade_in } else { SLICE_FADE_IN_S * speed }, fade_out: SLICE_FADE_OUT_S * speed, cross_in: 0.0, cross_out: 0.0, ..c.clone()
+            fade_in: if own { c.fade_in } else { SLICE_FADE_IN_S * speed }, fade_out: SLICE_FADE_OUT_S * speed, cross_in: 0.0, cross_out: 0.0, link: .None, ..c.clone()
         }
         from = part.end(bpm)
         if from > end + TOUCH { s.p = before; return [] }

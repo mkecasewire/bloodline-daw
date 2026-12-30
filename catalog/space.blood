@@ -1,0 +1,96 @@
+/// Settings and starting points of Space, the reverb for huge, shimmering and frozen places. The saved order is also the
+/// order in the panel, so the first ten are those that most people need.
+namespace catalog
+
+/// Seconds for the tail to fall by 60 dB.
+pub const SPACE_DECAY: u64 = 0
+/// How long the echoes are apart.
+pub const SPACE_SIZE: u64 = 1
+/// Time before the space starts, unless `SPACE_START_IN` gives it in beats.
+pub const SPACE_START: u64 = 2
+/// How much comes back at another pitch in each round.
+pub const SPACE_SHIMMER: u64 = 3
+/// Which pitch comes back: one of `SPACE_INTERVALS`.
+pub const SPACE_INTERVAL: u64 = 4
+/// Holds the space without end.
+pub const SPACE_FREEZE: u64 = 5
+/// One of `SPACE_SHAPES`.
+pub const SPACE_SHAPE: u64 = 6
+/// Length of a tail that is cut off or swells.
+pub const SPACE_LENGTH: u64 = 7
+/// How much sooner the highs die.
+pub const SPACE_HIGHS: u64 = 8
+/// Share of the space in the result.
+pub const SPACE_MIX: u64 = 9
+/// How much sooner the lows die.
+pub const SPACE_LOWS: u64 = 10
+/// What lies below stays out of the space.
+pub const SPACE_LOW_CUT: u64 = 11
+/// Level of the first single echoes.
+pub const SPACE_EARLY: u64 = 12
+/// How much the echoes are smeared into each other.
+pub const SPACE_DENSITY: u64 = 13
+/// How fast the paths of the echoes change.
+pub const SPACE_MOVEMENT: u64 = 14
+/// The unit of the start: one of `SPACE_STARTS`.
+pub const SPACE_START_IN: u64 = 15
+/// How far the space gives way while the sound plays.
+pub const SPACE_DUCK: u64 = 16
+/// Whether new sound joins a frozen space.
+pub const SPACE_LET_IN: u64 = 17
+/// Number of settings.
+pub const SPACE_PARAMS: u64 = 18
+
+/// Largest size, 1 being 100%.
+pub const SPACE_SIZE_MAX: f64 = 3.0
+/// Longest tail that is cut off or swells, in milliseconds.
+pub const SPACE_LENGTH_MAX_MS: f64 = 1500.0
+/// The pitches of the shimmer.
+pub const SPACE_INTERVALS: [str; 4] = ["Octave up", "Fifth up", "Fifth down", "Octave down"]
+/// Ways for the tail to end.
+pub const SPACE_SHAPES: [str; 3] = ["Fades out", "Cut off", "Swells"]
+/// Units of the start, by number.
+pub const SPACE_STARTS: [str; 6] = ["ms", "1/64", "1/32", "1/16", "1/8", "1/4"]
+/// The same in beats; the first is not used.
+pub const SPACE_START_BEATS: [f64; 6] = [0.0, 0.0625, 0.125, 0.25, 0.5, 1.0]
+
+priv fn space_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        SPACE_DECAY => .Some(knob("Decay", "s", 0.5, 60.0, 8.0))
+        SPACE_SIZE => .Some(knob("Size", "%", 25.0, 100.0 * SPACE_SIZE_MAX, 150.0))
+        SPACE_START => .Some(knob("Pre-delay", "ms", 0.0, 500.0, 20.0))
+        SPACE_SHIMMER => .Some(knob("Shimmer", "%", 0.0, 100.0, 0.0))
+        SPACE_INTERVAL => .Some(choice("Pitch", 3.0, 0.0))
+        SPACE_FREEZE => .Some(choice("Freeze", 1.0, 0.0))
+        SPACE_SHAPE => .Some(choice("Tail", 2.0, 0.0))
+        SPACE_LENGTH => .Some(knob("Tail length", "ms", 50.0, SPACE_LENGTH_MAX_MS, 350.0))
+        SPACE_HIGHS => .Some(knob("Damp highs", "%", 0.0, 100.0, 40.0))
+        SPACE_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 30.0))
+        SPACE_LOWS => .Some(knob("Damp lows", "%", 0.0, 100.0, 20.0))
+        SPACE_LOW_CUT => .Some(knob("Low cut", "Hz", 20.0, 1000.0, 120.0))
+        SPACE_EARLY => .Some(knob("Early sound", "%", 0.0, 100.0, 30.0))
+        SPACE_DENSITY => .Some(knob("Density", "%", 0.0, 100.0, 85.0))
+        SPACE_MOVEMENT => .Some(knob("Movement", "%", 0.0, 100.0, 30.0))
+        SPACE_START_IN => .Some(choice("Delay in", 5.0, 0.0))
+        SPACE_DUCK => .Some(knob("Duck", "%", 0.0, 100.0, 0.0))
+        SPACE_LET_IN => .Some(choice("Add sound", 1.0, 0.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every setting, in saved order.
+pub struct SpaceSound {
+    pub name: str
+    pub values: [f64; 18]
+}
+
+/// Six settings to start from, named by what they are for.
+pub const SPACE_SOUNDS: [SpaceSound; 6] = [
+    //  decay, size, start, shimmer, pitch, freeze, tail, length, highs, mix, lows, low cut, early, density, movement, start in, duck, let in
+    SpaceSound { name: "Wide hall for pads", values: [12.0, 200.0, 30.0, 0.0, 0.0, 0.0, 0.0, 350.0, 45.0, 40.0, 30.0, 150.0, 15.0, 95.0, 40.0, 0.0, 0.0, 0.0] }
+    SpaceSound { name: "Glow above slow chords", values: [14.0, 180.0, 40.0, 60.0, 0.0, 0.0, 0.0, 350.0, 30.0, 45.0, 40.0, 250.0, 0.0, 95.0, 50.0, 0.0, 0.0, 0.0] }
+    SpaceSound { name: "Endless drone", values: [60.0, 300.0, 0.0, 25.0, 3.0, 0.0, 0.0, 350.0, 50.0, 100.0, 10.0, 60.0, 0.0, 100.0, 60.0, 0.0, 0.0, 1.0] }
+    SpaceSound { name: "Big cut-off snare", values: [3.0, 100.0, 0.0, 0.0, 0.0, 0.0, 1.0, 300.0, 15.0, 40.0, 0.0, 150.0, 20.0, 85.0, 0.0, 0.0, 0.0, 0.0] }
+    SpaceSound { name: "Swell into the next hit", values: [3.0, 150.0, 0.0, 0.0, 0.0, 0.0, 2.0, 900.0, 20.0, 60.0, 20.0, 200.0, 0.0, 95.0, 0.0, 0.0, 0.0, 0.0] }
+    SpaceSound { name: "Behind a lead voice", values: [5.0, 130.0, 20.0, 0.0, 0.0, 0.0, 0.0, 350.0, 50.0, 30.0, 40.0, 250.0, 10.0, 90.0, 25.0, 3.0, 65.0, 0.0] }
+]

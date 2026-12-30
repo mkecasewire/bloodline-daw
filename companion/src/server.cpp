@@ -234,6 +234,7 @@ private:
 	bool greet ();
 	void request (const std::string& message);
 	void open (const std::string& re, const std::string& id, const std::string& rate);
+	bool cancel (const std::string& re);
 	void look_for_sets (const std::string& re, bool stop);
 	void choose_folder (const std::string& re);
 	void list_folder (const std::string& re, const std::string& id);
@@ -473,7 +474,20 @@ void Page::open (const std::string& re, const std::string& id, const std::string
 			changed ();
 		});
 	if (!child) return text (failure (re, std::string (SYSTEM) + " could not start the plugin"));
+	child->request = re;
 	children[number] = child;
+}
+
+/** Gives up a plugin that has not opened yet, by the number of the request for it. */
+bool Page::cancel (const std::string& re) {
+	uint32_t number = 0;
+	{
+		std::lock_guard<std::mutex> guard (lock);
+		for (auto& c : children) if (c.second->request == re && !c.second->opened) number = c.first;
+	}
+	auto c = number ? remove (number) : nullptr;
+	if (c) c->stop ();
+	return c != nullptr;
 }
 
 static const char* const NO_FILE = "There is no such audio file on this computer";
@@ -537,6 +551,8 @@ void Page::request (const std::string& message) {
 		else send_part (re, at, part);
 	} else if (word == "open") {
 		open (re, first, second);
+	} else if (word == "cancel") {
+		text (cancel (first) ? ok + "}" : failure (re, "This plugin is not opening"));
 	} else if (word == "close") {
 		auto c = remove (strtoul (first.c_str (), nullptr, 10));
 		if (c) c->stop ();

@@ -13,14 +13,14 @@ pub enum ClipField { Start, End, Length, Gain, FadeIn, FadeOut, Tempo, Pitch }
 /// The clip the detail shows: the one selected last. None on a low window, and while a press that began without a
 /// selection lasts, so that the lanes do not move under the pointer.
 pub fn Model.detail_clip(m: Model) -> Option<u32> {
-    if m.notes_h() > 0.0 || m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
+    if m.reduced() || m.notes_h() > 0.0 || m.dock.is_some() || m.rec.open || m.h < DETAIL_MIN_H || m.picked.is_empty() { return .None }
     if m.drag is .Some(d) && d.picked.is_empty() { return .None }
     let id = m.picked[m.picked.len() - 1]
     if m.song.clip(id).is_some() { .Some(id) } else { .None }
 }
 
 /// The height of the clip detail, the notes, the effects or the recording panel under the lanes; 0 when none shows.
-pub fn Model.detail_h(m: Model) -> f64 { if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
+pub fn Model.detail_h(m: Model) -> f64 { if m.reduced() { 0.0 } else if m.notes_h() > 0.0 { m.notes_h() } else if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
 priv fn Model.detail_w(m: Model) -> f64 { std.f64.max(1.0, m.w - DETAIL_X) }
 
@@ -52,11 +52,12 @@ priv fn detail_handles(m: Model, c: session.Clip) -> (f64, f64) {
 pub fn Model.grab_detail(m: Model, x: f64, y: f64) -> Grab {
     let .Some(id) = m.detail_clip() else { return .None }
     let .Some(c) = m.song.clip(id) else { return .None }
-    let top = m.h - STATUS_H - DETAIL_H + 1.0 + DETAIL_RULER_H
-    if y >= top && y < top + 2.0 * GRIP && !m.has_notes(c) {
+    let top = m.h - m.status_h() - DETAIL_H + 1.0 + DETAIL_RULER_H
+    let reach = m.reach(GRIP, 20.0)
+    if y >= top && y < top + 2.0 * reach && !m.has_notes(c) {
         let (a, b) = detail_handles(m, c)
-        if std.f64.abs(x - DETAIL_X - a) <= GRIP { return .DetailFade { clip: id, right: false } }
-        if std.f64.abs(x - DETAIL_X - b) <= GRIP { return .DetailFade { clip: id, right: true } }
+        if std.f64.abs(x - DETAIL_X - a) <= reach { return .DetailFade { clip: id, right: false } }
+        if std.f64.abs(x - DETAIL_X - b) <= reach { return .DetailFade { clip: id, right: true } }
     }
     .Detail { clip: id }
 }
@@ -76,7 +77,7 @@ pub fn Model.clip_text(m: Model, c: session.Clip, field: ClipField) -> str {
     match field {
         .Start => session.position_text(c.start, bar)
         .End => session.position_text(end, bar)
-        .Length => session.length_text(end - c.start, bar.at(c.start))
+        .Length => session.length_text(end - c.start, bar.change(c.start))
         .Gain => gain_text(c.gain)
         // In seconds of the song.
         .FadeIn => "${std.text.fmt_f64_fixed(c.fade_in / c.speed(m.bpm()), 2)} s"
@@ -107,7 +108,7 @@ pub fn Model.set_clip_text(mut m: Model, id: u32, field: ClipField, text: str) -
     match field {
         .Start => if session.parse_position(text, bar) is .Some(at) { m.song.move_clips([id], at - start, 0) } else { false }
         .End => if session.parse_position(text, bar) is .Some(at) && at > start { m.song.trim_end(id, at) } else { false }
-        .Length => if session.parse_length(text, bar.at(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
+        .Length => if session.parse_length(text, bar.change(start)) is .Some(by) && by > 0.0 { m.song.trim_end(id, start + by) } else { false }
         .Gain => if parse_gain(text) is .Some(gain) { m.song.set_clip_gain(id, gain) } else { false }
         .FadeIn => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_in(id, s * speed) } else { false }
         .FadeOut => if parse_number(text, "s") is .Some(s) && s >= 0.0 { m.song.set_fade_out(id, s * speed) } else { false }
@@ -211,7 +212,8 @@ priv fn draw_info(mut v: ui.View<Msg>, m: Model, c: session.Clip, track: str, hu
         write(mut v, track, 10.0, 35.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
         if m.song.sample(c.sample) is .Some(s) { write(mut v, s.name, 10.0, 54.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         let about = if m.song.clip_notes(c.id) is .Some(xs) { "${counted(xs.len(), "note")}${if m.song.has_wheels(c.id) { ", with wheels" } else { "" }}" } else if m.song.clip_waits(c) { "Stretching its sound…" } else { "Starts ${clock_text(c.offset, 1)} into the file" }
-        write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let moved = m.moved_text(c.sample, c.pitch)
+        if moved.is_empty() { write(mut v, about, 10.0, 73.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) } else { draw_moved(mut v, moved) }
         if m.song.sample(c.sample) is .Some(s) && s.bpm > 0.0 && c.takes.is_none() {
             let bpm = s.bpm
             let sample = s.id
