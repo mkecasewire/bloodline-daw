@@ -142,25 +142,32 @@ pub fn Model.measure_delay(mut m: Model) {
     m.ask(MEASURE_DELAY, 0.0)
 }
 
-/// Starts a take at the start marker, or ends the one under way. With the loop on, the take goes round it from its start,
-/// unless the marker is behind it.
-pub fn Model.record(mut m: Model) {
-    if m.taking() { m.finish_take(); return }
+/// Whether everything that is armed can record. Otherwise it says what is missing.
+pub fn Model.ready_to_record(mut m: Model) -> bool {
     if m.rec.armed.is_empty() && m.rec.keys.is_none() {
         m.show_recorder()
-        m.notice = "Press R on a track to choose where to record."
-        return
+        m.notice = if m.launch.open { "Arm a track in the Recording panel first: select it, then press Arm." } else { "Press R on a track to choose where to record." }
+        return false
     }
     if !m.rec.armed.is_empty() && m.rec.input != INPUT_OPEN {
         m.show_recorder()
         m.notice = if m.rec.input == INPUT_OPENING { "Waiting for the input. Your browser may be asking for permission." } else { "The input is not open. Try again in the Recording panel." }
-        return
+        return false
     }
     if !m.rec.armed.is_empty() && m.without_input() is .Some(name) {
         m.show_recorder()
         m.notice = "The input of $name is not there: this browser offers ${m.count_inputs()} of the device. Choose another one."
-        return
+        return false
     }
+    true
+}
+
+/// Starts a take at the start marker, or ends the one under way. With the loop on, the take goes round it from its start,
+/// unless the marker is behind it.
+pub fn Model.record(mut m: Model) {
+    if m.taking() { m.finish_take(); return }
+    if m.launch.open || m.cell_taking() { m.record_cell(m.launch.grid.cursor.row); return }
+    if !m.ready_to_record() { return }
     let (loops, a, b) = {
         let p = m.song.project()
         (p.loop_on && m.marker < p.loop_end, p.loop_start, p.loop_end)
@@ -429,6 +436,7 @@ priv fn draw_commands(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+        if m.launch.open { draw_cell_length(mut v, m); return }
         button(mut v, "record", if m.taking() { "Stop recording" } else { "Start recording" }, if m.taking() { .Record } else { .Plain }, w, 28.0, false, Msg.Record)
         button(mut v, "close", "Close panel", .Plain, w, 24.0, false, Msg.CloseRecorder)
     }

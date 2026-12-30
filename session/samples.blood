@@ -110,6 +110,18 @@ pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -
     true
 }
 
+/// Begins to feed a complete sample once more, because its last part has only now arrived. Until all of it is fed again,
+/// clips keep their place but it is not complete. False for an unknown sample or one still being fed.
+pub fn Session.refeed_sample(mut s: Session, id: u32) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !s.samples[k].complete() { return false }
+    s.samples[k].fed = 0
+    s.samples[k].lo = std.f32.INFINITY
+    s.samples[k].hi = std.f32.NEG_INFINITY
+    s.samples[k].levels = [[]]
+    true
+}
+
 /// Notes the tempo recognised in a sample. It belongs to the audio, so undo leaves it alone. False, changing nothing,
 /// for an unknown sample or a tempo no project can have.
 pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {

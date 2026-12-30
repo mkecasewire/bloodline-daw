@@ -33,7 +33,7 @@ pub struct Playing {
 
 /// Commands around the grid. `Do` acts on the grid's cursor.
 @derive(Copy)
-pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 } }
+pub enum LauncherAct { Toggle, Start { start: Start }, Do { action: GridAction }, Once { on: bool }, Replace, MoveRow { down: bool }, DeleteRow, CopyClips, Details, Bars { bars: u32 }, NewNotes, ToSong, Follow { act: FollowAct }, RowKey { n: u32 }, Record, Length { bars: u32 } }
 
 /// The launcher's view and what the engine said. None of it is saved or undone.
 pub struct Launcher {
@@ -59,6 +59,8 @@ pub struct Launcher {
     /// The row and track where the pads of a box begin, counted as in the grid.
     pub pad_row: u64 = 0
     pub pad_col: u64 = 0
+    /// The bars that a recording into a cell lasts, 0 until it is stopped.
+    pub length: u32 = 0
 }
 
 priv const LAUNCH: u32 = 154
@@ -140,6 +142,7 @@ priv fn Model.show_playing(mut m: Model) {
         let stop = m.launch.stops.get_cloned(id) ?? 0
         for row in 0..m.launch.grid.rows.len() {
             let ix = row * cols + col
+            m.launch.grid.cells[ix].record = m.cell_mark(m.launch.grid.rows[row].id, id, m.launch.grid.cells[ix].kind is .Empty)
             let source = match m.launch.grid.cells[ix].kind {
                 .Audio => m.launch.grid.cells[ix].id.to_f64()
                 .Stop if m.launch.grid.rows[row].id == stop => -1.0
@@ -241,6 +244,8 @@ pub fn Model.launcher_act(mut m: Model, act: LauncherAct) {
         }
         .Follow { act: step } => m.follow_act(step)
         .RowKey { n } => m.row_key(n)
+        .Record => m.record_cell(g.row)
+        .Length { bars } => m.launch.length = bars
         .NewNotes => if m.cursor_place() is .Some(p) { m.ask_fill(.Notes, p) }
         .ToSong => {
             m.launch.focus = true
@@ -316,6 +321,7 @@ priv fn Model.grid_action(mut m: Model) {
         .Mute => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_mute(track, !t.mute) }
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
         .Transport => command(mut m, .PlayStop)
+        .Record => m.record_cell(at.row)
         .DropFile => if from is .Some(p) { m.ask_fill(.File { sample: m.launch.grid.source_id }, p) }
         .DropClip => if from is .Some(p) { m.ask_fill(.Song { clip: m.launch.grid.source_id }, p) }
         .None | .Select | .SelectRow | .CloseDetails => ()
@@ -588,7 +594,7 @@ pub fn Model.import_in_grid(mut m: Model, sample: u32, x: f64, y: f64) -> bool {
 }
 
 // The first row from `from` on that has nothing for a track. Adds one if there is none.
-priv fn Model.free_row(mut m: Model, track: u32, from: u64) -> Option<u32> {
+fn Model.free_row(mut m: Model, track: u32, from: u64) -> Option<u32> {
     let rows = m.song.project().rows.view_of()
     for r in rows[std.num.min(from, rows.len())..] { if m.song.cell(r.id, track).is_none() { return .Some(r.id) } }
     m.new_row()
@@ -720,7 +726,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
     let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
     let clip = m.clip_at(place).is_some()
     let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
-    let count: f64 = if place.is_none() { 1.0 } else { 14.0 + if noted { 1.0 } else { 0.0 } + if clip { 4.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
+    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 1.0 } else { 0.0 } + if clip { 4.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
     panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
         if place.is_some() {
             if clip {
@@ -734,6 +740,7 @@ pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
                 shortcut_item(mut v, "Copy", "Ctrl+C", w, on_cursor(.Copy))
                 shortcut_item(mut v, "Clear", "Delete", w, on_cursor(.Clear))
             }
+            item(mut v, "record", if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }, w, false, Msg.Launcher { act: .Record })
             shortcut_item(mut v, "Paste", "Ctrl+V", w, on_cursor(.Paste))
             item(mut v, "new-notes", "New notes", w, false, Msg.Launcher { act: .NewNotes })
             item(mut v, "stop-cell", "Insert stop", w, false, on_cursor(.InsertStop))

@@ -92,6 +92,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             if m.menu is .Align { cancel_align(mut m); return cmds }
             if m.controllers.state is .Learning { m.on_controllers(.CancelLearn) }
             else if m.drag.is_some() { m.cancel_drag() }
+            else if m.cell_take.stage is .Waiting { m.end_cell_take() }
             else if m.back_to_live_sets() { () }
             else if m.menu is .Export && m.export_ui.is_running() { () }
             else if m.edit.is_some() || !(m.menu is .None) { m.edit = .None; m.menu = .None }
@@ -195,6 +196,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         if msg is .PlayStop | .Continue | .Stop { m.finish_take(); return }
         if refusal(msg) is .Some(why) { m.notice = why; return }
     }
+    if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
     match move msg {
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
@@ -235,7 +237,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleLevelLines => m.level_lines = !m.level_lines
         .SetGrid { grid } => m.grid = grid
         .SetBeats { n } => m.change_signature(n)
-        .Undo => { m.settle_moves(); let _ = m.song.undo() }
+        .Undo => if !m.undo_cell_take() { m.settle_moves(); let _ = m.song.undo() }
         .Redo => { let _ = m.song.redo() }
         .Split => split(mut m)
         .Copy { cut } => copy_selection(mut m, cut)
@@ -497,7 +499,7 @@ pub fn app_file_ready(handle: u64) {
     defer { std.hot.box_put<State>(handle, move s) }
     if s.model.drag.is_some() { s.model.cancel_drag() }
     s.model.finish_edit()
-    if s.model.taking() {
+    if s.model.taking() || s.model.cell_taking() {
         s.model.notice = stop_first("open another project")
         s.model.stale = true
         return

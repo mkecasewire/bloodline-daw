@@ -46,7 +46,7 @@ priv fn chosen_track(m: Model) -> Option<u32> {
 
 /// The track whose instrument is played by hand, 0 for none.
 pub fn Model.live_track(m: Model) -> u32 {
-    if m.taking() && m.rec.keys is .Some(id) { return id }
+    if (m.taking() || m.cell_taking()) && m.rec.keys is .Some(id) { return id }
     if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() { id } else { 0 }
 }
 
