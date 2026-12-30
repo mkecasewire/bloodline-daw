@@ -573,8 +573,9 @@ async function launch() {
   if (!request.length) return
   const [action, id, grid, expected, at] = request
   const name = (names, number) => Object.keys(names).find((key) => names[key] === number)
-  const { code } = await audio.launch({ action: name(LAUNCHES, action), id, grid: name(LAUNCH_GRIDS, grid), expected, at })
+  const { code, frame, asked, beat } = await audio.launch({ action: name(LAUNCHES, action), id, grid: name(LAUNCH_GRIDS, grid), expected, at })
   exports.app_launched(handle, code)
+  if (!code) exports.app_capture(handle, action, id, frame, asked, beat)
   ui.wake()
 }
 

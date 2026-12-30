@@ -63,6 +63,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Cell => draw_cell_menu(mut v, m)
         .CellDetails => draw_cell_details(mut v, m)
         .ReplaceCell => ask_replace_cell(mut v, m)
+        .Capture => ask_capture(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .TempoPitch => tempo_pitch_panel(mut v, m)
         .Idea { list } => draw_idea_list(mut v, m, list)

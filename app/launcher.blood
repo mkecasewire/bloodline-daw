@@ -484,6 +484,7 @@ pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
         draw_files(mut v, m)
         v.stack("launcher", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v => draw_grid(m.launch.grid, mut v) }
+            draw_capture(mut v, m)
             if m.edit is .Some(e) && m.title_at(e.what) is .Some((x, y, w)) {
                 let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
                 v.col("title", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => edit_field(mut v, e, "Name", w, 22.0) }
@@ -539,6 +540,7 @@ pub fn draw_start(mut v: ui.View<Msg>, m: Model) {
 
 /// What the status bar says while the launcher is open.
 pub fn Model.launcher_hint(m: Model) -> str {
+    if m.capture_hint() is .Some(text) { return text }
     if m.launch.grid.rows.is_empty() { return "Drop a loop into the grid, or right-click a clip in the arrangement and choose Copy to launcher." }
     let when = match m.launch.start { .Now => "at once", .Beat => "on the next beat", .Bar => "on the next bar" }
     "Go starts a cell or a row $when. Back returns a track to the song. G goes to the arrangement."
