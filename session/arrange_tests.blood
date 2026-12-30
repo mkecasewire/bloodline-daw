@@ -130,3 +130,30 @@ test "effects follow the new tracks, except in a circle" {
     other.load(std.bytes.of_str(s.save()))?
     assert other.project().tracks == p.tracks
 }
+
+test "an arrangement brings the rows of the launcher" {
+    let (s, id) = with_sample()
+    let made = Arrangement {
+        tracks: [track(9), Track { kind: GROUP, ..track(8) }], rows: [Row { id: 1, name: "A" }, Row { id: 2, name: " " }]
+        notes: [[notes.Note { start: 1.0, length: 1.0, pitch: 60 }]]
+        cells: [
+            cell_with(1, 9, id, 99.0, 0.0), cell_with(2, 9, 0, 4.0, 60.0), cell_with(1, 8, id, 1.0, 0.0), cell_with(7, 9, id, 1.0, 0.0)
+        ]
+    }
+    assert s.arrange(move made)
+    let p = s.project()
+    assert [r.name.clone() for r in p.rows] == ["A", "Row"] && p.cells.len() == 2
+    assert p.cells[0].clip is .Some(x) && x.dur == 2.0 && x.sample == id
+    assert p.cells[1].clip is .Some(y) && (s.clip_notes(y.id) ?? []).len() == 1
+    s.start_over([])
+    assert s.sample(id).is_some()
+    let other = Session.new()
+    other.load(std.bytes.of_str(s.save()))?
+    // What the launcher cannot play stays out: too short, a missing list or an unknown sample.
+    let bad: Vec<Cell> = [cell_with(1, 9, id, 0.001, 0.0), cell_with(1, 9, 5, 4.0, 60.0), cell_with(1, 9, 77, 1.0, 0.0), cell_with(1, 9, id, 0.0 / 0.0, 0.0)]
+    assert s.arrange(Arrangement { tracks: [track(9)], rows: [Row { id: 1, name: "A" }], cells: bad }) && s.project().cells.is_empty()
+}
+
+priv fn cell_with(row: u32, track: u32, sample: u32, dur: f64, tempo: f64) -> Cell {
+    Cell { row, track, clip: .Some(CellClip { id: 0, sample, name: "c", offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once: false, tempo }) }
+}

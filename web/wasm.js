@@ -83,8 +83,8 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the cells of the clip launcher begin. Only changes of tempo and signature follow, in a song without cells. */
-const cellsAt = (plan) =>
+/** The end of the automation. After it come the notes of cells and the cells, or changes of tempo and signature. */
+const lanesEndAt = (plan) =>
   notesAt(plan) + plan[16] * NOTE_WORDS + plan[17] * LANE_WORDS + plan[18] * POINT_WORDS
 
 /** The ids of the samples that devices, clips and cells use, each once. */
@@ -93,7 +93,8 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  for (let i = cellsAt(plan), endCell = i + plan[19] * CELL_WORDS; i < endCell; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
+  // Plans end with the cells, or without cells perhaps with changes of the tempo.
+  for (let i = plan.length - plan[19] * CELL_WORDS; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
   return [...ids]
 }
 
@@ -127,13 +128,14 @@ export function planSeconds(plan) {
 /** Seconds from 0 to the last point of automation. */
 export function planLanesEnd(plan) {
   let end = 0
-  for (let i = cellsAt(plan) - plan[18] * POINT_WORDS; i < cellsAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
+  for (let i = lanesEndAt(plan) - plan[18] * POINT_WORDS; i < lanesEndAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
   return end
 }
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan[19] ? plan.slice(0, cellsAt(plan)) : plan.slice()
+  // Cells and their notes end a plan; without cells the changes of tempo and signature stay.
+  const words = plan[19] ? plan.slice(0, lanesEndAt(plan)) : plan.slice()
   words[19] = 0
   words[3] = 0
   words[4] = 0
@@ -167,6 +169,19 @@ export function warp(x, { map, semitones }, { rate, channels }) {
       x.blood_free(ptr, need * 4)
       return data
     })
+  })
+}
+
+/** A source of an imported song as audio. At one steady speed it is stretched, which keeps its hits closer to their places. */
+export function straighten(x, source, sample) {
+  const [, , from, to] = source.map
+  const speed = from / to
+  if (source.map.length !== 4 || Math.abs(source.semitones) > 24 || !(speed >= 0.25 && speed <= 4) || (speed === 1 && !source.semitones)) return warp(x, source, sample)
+  // The map may go on after the recording ends, with silence.
+  return stretch(x, { speed, semitones: source.semitones }, sample).map((made) => {
+    const data = new Float32Array(Math.round(to * sample.rate))
+    data.set(made.subarray(0, data.length))
+    return data
   })
 }
 

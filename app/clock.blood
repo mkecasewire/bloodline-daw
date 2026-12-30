@@ -65,6 +65,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.list_grid()
     m.sync_notes()
     m.tick_moves()
+    m.sound_written()
     m.sync_autos()
     m.check_tracks()
     if !m.clock.playing { return }

@@ -167,7 +167,7 @@ test "clips are bounced in place, or below a track whose devices would be heard 
     assert s.bounce([(range.clone(), 999)]).is_empty() && s.bounce([(Part.Range { track: 1, from: 50.0, to: 60.0 }, render)]).is_empty()
 }
 
-test "the plugin of a group hears a frozen member's render, and a track that follows another is left live" {
+test "the plugin of a group hears a frozen member's render, and a followed track can go" {
     let s = short_song()
     s.add_clip(1, 1, 0.0)
     s.add_clip(2, 1, 0.0)
@@ -176,7 +176,7 @@ test "the plugin of a group hears a frozen member's render, and a track that fol
     effect_on(mut s, 1)
     let follower = s.add_effect(2, catalog.COMPRESSOR, 0) ?? 0
     assert s.set_device_key(follower, 3, false)
-    assert s.can_freeze(group) == [1] && s.track(2) is .Some(t) && t.follows()
+    assert s.can_freeze(group) == [1, 2]
     let id = tone(mut s, 12.0)
     assert s.freeze([(1, id)])
 
@@ -194,4 +194,78 @@ test "the plugin of a group hears a frozen member's render, and a track that fol
     assert s.delete_track(3) && !s.take_refusal() && s.device(follower) is .Some(d) && d.key == 0
     s.undo()
     assert s.device(follower) is .Some(d) && d.key == 3 && s.frozen_tracks(2) == [2]
+}
+
+// Track 1, the bass, ducks under track 2, the kick, which ducks under track 3. The bass is frozen.
+priv fn ducked(before: bool) -> Session {
+    let s = short_song()
+    s.add_clip(1, 1, 0.0)
+    s.add_clip(2, 1, 2.0)
+    s.add_clip(3, 1, 4.0)
+    for t in [1u32, 2] {
+        let d = s.add_effect(t, catalog.COMPRESSOR, 0) ?? 0
+        assert s.set_device_key(d, t + 1, before)
+    }
+    s
+}
+
+priv fn plays(s: Session) -> bool { s.track(1) is .Some(t) && t.plays_frozen(s.project().bpm) }
+
+test "a track is rendered with those it follows, which are only keys" {
+    let s = ducked(false)
+    assert s.followed(1) == [2, 3] && s.followed(2) == [3] && s.followed(3).is_empty()
+    // The bass, a group at level 0, and both others in it.
+    let p = part_plan(s, Part.Track { id: 1 })
+    assert [[p[20 + 6 * i], p[21 + 6 * i], p[25 + 6 * i]] for i in 0..p[8].to_u64()]
+        == [[1.0, 1.0, 4.0], [FIRST_RENDER.to_f64(), 0.0, 4.0], [2.0, 1.0, 1.0], [3.0, 1.0, 1.0]]
+    assert plan_clips(p).len() == 3 && s.part_end(Part.Track { id: 1 }) == 2.0
+    // Only what a part can hear is rendered.
+    s.add_clip(2, 1, 200.0)
+    assert plan_clips(part_plan(s, Part.Track { id: 1 })).len() == 3
+}
+
+test "a render is out of date once a followed track sounds different, and until it sounds as before" {
+    for before in [false, true] {
+        let s = ducked(before)
+        let id = tone(mut s, 6.0)
+        assert s.freeze([(1, id)]) && plays(s) && s.outdated() == 0
+        let kick = [c.id for c in s.project().clips if c.track == 2][0]
+        let last = [c.id for c in s.project().clips if c.track == 3][0]
+        let frozen = s.project().to_owned()
+
+        // Nothing of this is in the key.
+        assert s.rename_track(2, "Kick") && s.set_track_gain(2, 0.3) && s.set_track_colour(2, 5) && s.set_track_mute(2, true)
+        s.reorder_track(3, 0)
+        assert plays(s) && s.undo() && s.undo() && s.undo() && s.undo() && s.undo() && s.project() == frozen
+        // Freezing the kick is no change either.
+        let other = tone(mut s, 6.0)
+        assert s.freeze([(2, other)]) && plays(s) && s.undo()
+
+        // A change of either is one, and the engine gets whole new material.
+        for clip in [kick, last] {
+            let material = planned(s)[13]
+            assert s.move_clips([clip], 1.0, 0) && !plays(s) && s.outdated() == 1 && s.can_freeze(1) == [1] && !s.flatten(1)
+            assert planned(s)[13] != material && s.move_clips([clip], -1.0, 0) && plays(s)
+            assert s.move_clips([clip], 1.0, 0) && s.undo() && plays(s)
+        }
+        // So is a setting that the kick runs through, and in a gesture it comes back.
+        let device = if s.track(2) is .Some(t) { t.effects[0].id } else { 0 }
+        s.begin()
+        s.set_device_param(device, 0, -40.0)
+        assert !plays(s) && s.restart() && plays(s)
+        s.commit()
+
+        // Saved, copied and sent, the render still fits.
+        let copy = Session.new()
+        copy.load(std.bytes.of_str(s.save()))?
+        assert plays(copy) && copy.set_track_gain(3, 0.5) && plays(copy)
+        let sets: Vec<Vec<u32>> = [[1, 2, 3], [1]]
+        for tracks in sets {
+            let friend = Session.new()
+            friend.begin_sample("Own", 8000.0, 1, 8000)
+            let added = friend.add_tracks(std.bytes.of_str(s.export_tracks(tracks) ?? ""), [])?
+            assert added.len() == tracks.len() && friend.outdated() == 0 && friend.frozen_tracks(added[0]) == [added[0]]
+        }
+        assert copy.move_clips([kick], 1.0, 0) && !plays(copy) && copy.freeze([(1, id)]) && plays(copy)
+    }
 }

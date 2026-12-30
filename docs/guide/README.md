@@ -31,6 +31,9 @@ or loading the demo can erase it. If you already have a song open, [keep a copy]
 before replacing it. To practise without disturbing that song, open Bloodline in a separate
 browser profile.
 
+If the window is too bright or too small, click the gear at the top right and open **Appearance**.
+It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
+
 Start with an empty song. If you're ready to replace an existing song, click its name at
 the top left and choose **New project**. Make the window large enough to see the controls
 at the bottom when you select a clip.
@@ -93,4 +96,4 @@ You can't reopen it as separate editable clips.
 
 You can arrange and mix recorded audio, record a microphone, and write, play and record notes for
 the built-in instruments. With the Bloodline Companion app on Windows you can also use your VST3 effects and
-instruments. VST3 instruments play note clips; you can't play them live yet.
+instruments, also live from a keyboard.

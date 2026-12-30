@@ -8,7 +8,7 @@ priv const PITCH: f64 = 3.0
 /// Beats across the whole map.
 pub fn Model.map_beats(m: Model) -> f64 {
     let p = m.song.project()
-    std.f64.max(p.length(), p.loop_end)
+    std.f64.max(std.f64.max(p.length(), p.loop_end), m.last_part())
 }
 
 /// Pixels per beat on the map.
@@ -88,12 +88,18 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     let scale = m.map_zoom()
     for row in 0..p.tracks.len() {
         let t = p.tracks[row]
-        let ink = ui.Color.mix_srgb(track_colour(t.colour), rgb(0), 0.5)
+        let ink = TrackInks.of(track_colour(t.colour)).map
         for c in p.clips {
             if c.track != t.id { continue }
             let x = std.f64.round(c.start * scale)
             let w = std.f64.round(c.end(p.bpm) * scale) - x - 1.0
             block(mut v, x, 2.0 + std.f64.floor(row.to_f64() * pitch), std.f64.max(1.0, w), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
         }
+    }
+    // The parts lie over the clips, with their flags at the bottom, where most songs leave room.
+    for x in p.markers {
+        let at = std.f64.min(std.f64.floor(x.beat * m.map_zoom()), m.w - 6.0)
+        block(mut v, at, 1.0, 1.0, tall - 2.0, rgb(DARK))
+        block(mut v, at + 1.0, tall - 7.0, 5.0, 6.0, track_colour(x.colour))
     }
 }

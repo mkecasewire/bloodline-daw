@@ -1,4 +1,4 @@
-/// Reads the arrangement of an Ableton Live set. `read` takes the unpacked XML; the caller finds and converts the audio.
+/// Reads the arrangement and the Session View of an Ableton Live set. `read` takes the unpacked XML; the caller finds and converts the audio.
 namespace ableton
 
 /// Largest set accepted, in bytes of XML.
@@ -28,6 +28,8 @@ pub struct Set {
     pub groups: Vec<Strip> = []
     pub returns: Vec<Strip> = []
     pub main: Strip = Strip {}
+    /// The rows of the Session View by name, which is empty for one without a name of its own.
+    pub scenes: Vec<str> = []
     /// More notes, points, zones, devices or racks in racks than this reader keeps.
     pub cut_short: bool = false
 }
@@ -64,6 +66,8 @@ pub struct Track {
     pub clips: Vec<Clip>
     pub note_clips: Vec<NoteClip> = []
     pub clip_moves: Vec<ClipMoves> = []
+    /// What it holds in the Session View, scene by scene.
+    pub slots: Vec<Slot> = []
     pub strip: Strip = Strip {}
 }
 
@@ -90,10 +94,14 @@ struct Reader {
     // Clips that could not be used, by reason.
     broken: u64 = 0
     too_many: u64 = 0
-    session: u64 = 0
+    // Clips of the Session View that lose something, by what.
+    launched: u64 = 0
+    followed: u64 = 0
+    late: u64 = 0
+    early: u64 = 0
+    fixed: u64 = 0
     // Tracks that automation switches on and off.
     switched: u64 = 0
-    curved: u64 = 0
     muted: u64 = 0
     rerouted: u64 = 0
     // Clips that sound different, by the kind of stretching in Live.
@@ -107,6 +115,7 @@ struct Reader {
     points_read: u64 = 0
     zones_read: u64 = 0
     devices_read: u64 = 0
+    plugin_text: u64 = 0
     // The envelopes of the track being read, by the id of the setting that they control.
     curves: Map<str, u32> = Map.new<str, u32>()
 }
@@ -131,6 +140,7 @@ pub fn read(xml: [u8]) -> Set fails { Refused } {
     r.song(live)
     r.tracks(live)
     r.returns(live)
+    r.scenes(live)
     r.report()
     move r.set
 }
@@ -147,7 +157,7 @@ pub fn Reader.song(mut r: Reader, live: u32) {
     r.set.bpm = std.f64.clamp(r.doc.num(mixer, "Tempo/Manual") ?? 120.0, MIN_BPM, MAX_BPM)
     r.set.master_gain = r.doc.num(mixer, "Volume/Manual") ?? 1.0
     if r.changes(main, r.doc.find(mixer, "Tempo/AutomationTarget")) {
-        r.change("The tempo changes during the song. It now stays at ${r.set.bpm}.")
+        r.change("The tempo changes during the song. It now stays at ${r.tempo()}.")
     }
     // One number for both parts of the signature: 99 per power of two of the lower one, plus the upper one less 1.
     let code = std.f64.clamp(r.doc.num(mixer, "TimeSignature/Manual") ?? 201.0, 0.0, 494.0).to_u64()
@@ -227,10 +237,6 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
             r.leave("Tracks after the first $MAX_TRACKS.")
             break
         }
-        for slot in r.doc.all(r.doc.find(node, "DeviceChain/MainSequencer/ClipSlotList"), "ClipSlot") {
-            let held = r.doc.find(slot, "ClipSlot/Value")
-            if held != 0 && r.doc.first(held) != 0 { r.session += 1 }
-        }
         let track = Track {
             name: name.clone()
             colour: std.f64.clamp(r.doc.num(node, "Color") ?? 0.0, 0.0, 1000.0).to_u32()
@@ -245,6 +251,7 @@ pub fn Reader.tracks(mut r: Reader, live: u32) {
                 r.audio_clip(mut track, c)
             }
         }
+        r.slots(mut track, node)
         r.set.tracks.push(move track)
     }
 }
@@ -264,14 +271,23 @@ pub fn Reader.report(mut r: Reader) {
     for (n, name) in [(r.beats_warp, "Beats"), (r.tones_warp, "Tones"), (r.texture_warp, "Texture")] { if n > 0 { warps.push("$name ($n)") } }
     if !warps.is_empty() { r.change("Stretched clips that sound different, because Live uses ${std.text.join(warps, ", ")}.") }
     if r.pitch_warp > 0 { r.change("${count(r.pitch_warp, "clip")} in Re-Pitch: a new tempo no longer changes the pitch.") }
-    if r.curved > 0 { r.change("${count(r.curved, "curve")} in the automation: now straight lines.") }
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
-    if r.session > 0 { r.leave("${count(r.session, "clip")} in the Session View. Only the arrangement is imported.") }
+    if r.fixed > 0 { r.change("${count(r.fixed, "clip")} of the Session View, now stretched to ${r.tempo()} bpm for good: a new tempo of the song leaves them as they are.") }
+    if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
+    if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }
+    if r.early > 0 { r.change("${count(r.early, "clip")} of the Session View with silence before the recording: now without it.") }
+    if r.followed > 0 { r.leave("The follow actions of ${count(r.followed, "clip or scene").replace("clip or scenes", "clips or scenes")}.") }
     if r.broken > 0 { r.leave("${count(r.broken, "clip")} whose audio or timing could not be read.") }
     if r.too_many > 0 { r.leave("${count(r.too_many, "clip")}, because the project is full.") }
     if r.set.cut_short { r.leave("What the set holds beyond 10,000 note clips or devices, or 200,000 notes or points of automation.") }
+}
+
+// The tempo of the set in words, without a needless ".0".
+fn Reader.tempo(r: Reader) -> str {
+    let whole = std.f64.round(r.set.bpm)
+    if whole == r.set.bpm { "${whole.to_u64()}" } else { "${r.set.bpm}" }
 }
 
 /// "1 clip" or "2 clips".
@@ -363,6 +379,49 @@ pub fn Reader.windows(r: Reader, clip: u32) -> Vec<Window> {
     made
 }
 
+// How a clip hears its recording. A position in its content is second `scale * x + shift` of the source's result, which is
+// `length` seconds long; a beat lasts `unit` seconds there. `tempo` and `pitch` are those of `Clip`.
+struct Heard { source: Source, scale: f64, shift: f64, unit: f64, length: f64, tempo: f64 = 0.0, pitch: f64 = 0.0 }
+
+// `.None` if its timing cannot be read. One that does not `follow` the tempo keeps that of the set, with the tempo 0.
+fn Reader.heard(mut r: Reader, clip: u32, file: u64, follow: bool) -> Option<Heard> {
+    let seconds = r.set.files[file].seconds
+    let beat = 60.0 / r.set.bpm
+    let pitch = (r.doc.num(clip, "PitchCoarse") ?? 0.0) + (r.doc.num(clip, "PitchFine") ?? 0.0) / 100.0
+    pitch = std.f64.clamp(pitch, -48.0, 48.0)
+    let plain = Source { file, map: [], semitones: 0.0 }
+    if !r.doc.on(clip, "IsWarped") {
+        // Without warping, content is counted in seconds of the file, and a change of pitch changes the speed too.
+        let speed = std.f64.exp2(pitch / 12.0)
+        let length = seconds / speed
+        if pitch.abs() > 0.001 { plain = Source { file, map: [0.0, 0.0, seconds, length], semitones: pitch } }
+        return .Some(Heard { source: plain, scale: 1.0 / speed, shift: 0.0, unit: beat, length })
+    }
+    let w = warp_map(r.markers(clip), seconds, beat)?
+    let length = w.map[w.map.len() - 1]
+    let mode = r.doc.num(clip, "WarpMode") ?? 0.0
+    // Mode 3 changes speed like a record: the pitch follows.
+    if mode == 3.0 { pitch = 12.0 * std.f64.log2(seconds / length) }
+    if pitch.abs() <= 0.001 { pitch = 0.0 }
+    // Rounding keeps clips of one recording at one speed, so that they share its stretched audio.
+    let same = (length - seconds).abs() <= 0.0005
+    let own = if same { r.set.bpm } else { std.f64.round(r.set.bpm * length / seconds * 10000.0) / 10000.0 }
+    let steady = w.map.len() == 4
+    if !same || pitch != 0.0 || !steady { r.count_warp(mode) }
+    if !follow {
+        let source = if same && pitch == 0.0 && steady { plain } else { Source { file, map: w.map.clone(), semitones: pitch } }
+        return .Some(Heard { source, scale: beat, shift: -w.first * beat, unit: beat, length })
+    }
+    let speed = r.set.bpm / own
+    if steady && own >= MIN_BPM && own <= MAX_BPM && speed >= 1.0 / MAX_STRETCH && speed <= MAX_STRETCH && pitch.abs() <= MAX_PITCH {
+        let unit = 60.0 / own
+        return .Some(Heard { source: plain, scale: unit, shift: -w.first * unit, unit, length: seconds, tempo: own, pitch })
+    }
+    .Some(Heard {
+        source: Source { file, map: w.map.clone(), semitones: pitch }, scale: beat, shift: -w.first * beat, unit: beat, length, tempo: r.set.bpm
+    })
+}
+
 pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
     if r.doc.on(clip, "Disabled") {
         r.muted += 1
@@ -372,59 +431,16 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         r.broken += 1
         return
     }
-    let seconds = r.set.files[file].seconds
-    let beat = 60.0 / r.set.bpm
-    let pitch = (r.doc.num(clip, "PitchCoarse") ?? 0.0) + (r.doc.num(clip, "PitchFine") ?? 0.0) / 100.0
-    pitch = std.f64.clamp(pitch, -48.0, 48.0)
-    let warped = r.doc.on(clip, "IsWarped")
     let windows = r.windows(clip)
-    // Seconds in the result for a position in the clip's content, as `scale * x + shift`.
-    let scale = 1.0
-    let shift = 0.0
-    let played = Source { file, map: [], semitones: 0.0 }
-    let length = seconds
-    let tempo = 0.0
-    // Seconds of the result in a beat.
-    let unit = beat
-    if warped {
-        let .Some(w) = warp_map(r.markers(clip), seconds, beat) else {
-            r.broken += 1
-            return
-        }
-        length = w.map[w.map.len() - 1]
-        let mode = r.doc.num(clip, "WarpMode") ?? 0.0
-        // Mode 3 changes speed like a record: the pitch follows.
-        if mode == 3.0 { pitch = 12.0 * std.f64.log2(seconds / length) }
-        if pitch.abs() <= 0.001 { pitch = 0.0 }
-        // Rounding keeps clips of one recording at one speed, so that they share its stretched audio.
-        let same = (length - seconds).abs() <= 0.0005
-        let own = if same { r.set.bpm } else { std.f64.round(r.set.bpm * length / seconds * 10000.0) / 10000.0 }
-        if !same || pitch != 0.0 || w.map.len() > 4 { r.count_warp(mode) }
-        let speed = r.set.bpm / own
-        tempo = r.set.bpm
-        if w.map.len() == 4 && own >= MIN_BPM && own <= MAX_BPM && speed >= 1.0 / MAX_STRETCH && speed <= MAX_STRETCH && pitch.abs() <= MAX_PITCH {
-            tempo = own
-            unit = 60.0 / own
-            length = seconds
-        } else {
-            played = Source { file, map: w.map.clone(), semitones: pitch }
-            pitch = 0.0
-        }
-        scale = unit
-        shift = -w.first * unit
-    } else {
-        // Without warping, content is counted in seconds of the file, and a change of pitch changes the speed too.
-        let speed = std.f64.exp2(pitch / 12.0)
-        scale = 1.0 / speed
-        length = seconds / speed
-        if pitch.abs() > 0.001 { played = Source { file, map: [0.0, 0.0, seconds, length], semitones: pitch } }
-        pitch = 0.0
+    let .Some(h) = r.heard(clip, file, true) else {
+        r.broken += 1
+        return
     }
     if windows.is_empty() {
         r.broken += 1
         return
     }
-    let .Some(source) = r.source(move played) else {
+    let .Some(source) = r.source(h.source.clone()) else {
         r.too_many += 1
         return
     }
@@ -433,11 +449,11 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
     for i in 0..windows.len() {
         let w = windows[i]
         r.push(mut track, Clip {
-            source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * scale + shift, dur: w.length * unit
-            fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * unit } else { 0.0 }
-            fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * unit } else { 0.0 }
-            tempo, pitch
-        }, length)
+            source, gain, name: r.doc.text(clip, "Name"), start: w.start, offset: w.from * h.scale + h.shift, dur: w.length * h.unit
+            fade_in: if i == 0 { (r.doc.num(clip, "Fades/FadeInLength") ?? 0.0) * h.unit } else { 0.0 }
+            fade_out: if i == last { (r.doc.num(clip, "Fades/FadeOutLength") ?? 0.0) * h.unit } else { 0.0 }
+            tempo: h.tempo, pitch: h.pitch
+        }, h.length)
     }
 }
 

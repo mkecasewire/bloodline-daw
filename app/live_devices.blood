@@ -8,6 +8,8 @@ pub struct LiveDevices {
     pub lanes: Vec<LiveLane> = []
     pub sides: Vec<LiveSide> = []
     pub plugins: Vec<LivePlugin> = []
+    /// What `changed` says about an instrument of ours that stands in for one we cannot see, if there is one.
+    pub guess: Option<str> = .None
     /// Keys of notes that moved, because our drum machine has sixteen: from and to.
     pub moved: Vec<(u32, u32)> = []
     /// What sounds different and what did not come across, one sentence each, without the name of the track.
@@ -22,9 +24,9 @@ pub struct LiveLane { pub effect: Option<u64>, pub param: u32, pub points: Vec<s
 @derive(Eq)
 pub struct LiveSide { pub effect: u64, pub track: str, pub before: bool }
 
-/// A plugin of another maker, with `at` effects in front of it.
+/// A plugin of another maker, with `at` effects in front of it. `rack` for one in a rack whose chains run side by side.
 @derive(Eq)
-pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64 }
+pub struct LivePlugin { pub name: str, pub on: bool, pub at: u64, pub rack: bool = false, pub plugin: Option<ableton.Plugin> = .None }
 
 /// The key that a note plays now.
 pub fn LiveDevices.key(x: LiveDevices, key: u32) -> u32 {
@@ -54,7 +56,7 @@ priv const MAX_BOOST_DB: f64 = 48.0
 pub fn add_live_recordings(mut set: ableton.Set) {
     let wanted: Vec<ableton.File> = []
     for t in set.tracks {
-        for i in used_zones(t.strip, t.note_clips) { wanted.push(t.strip.zones[i].file.clone()) }
+        for i in used_zones(t.strip, t.all_notes()) { wanted.push(t.strip.zones[i].file.clone()) }
     }
     for f in wanted { let _ = set.recording(f) }
 }
@@ -197,7 +199,9 @@ priv fn add_instrument(mut out: LiveDevices, set: ableton.Set, strip: ableton.St
     if catalog.preset(device.kind, choice) is .Some(p) {
         device.params = p.values.clone()
         let what = if found is .Some(d) { live_name(d) } else { "The instrument" }
-        out.changed.push("$what is replaced by our $label with the sound “${p.name}”.")
+        let text = "$what is replaced by our $label with the sound “${p.name}”."
+        if found.is_none() { out.guess = .Some(text.clone()) }
+        out.changed.push(move text)
     }
     out.instrument = .Some(device)
 }
@@ -257,6 +261,8 @@ priv fn add_drums(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip, 
             made += 1
             let drum = drum_for(p.name.lower())
             set_pad(mut kit, k, 0, drum.to_f64())
+            set_pad(mut kit, k, 1, 0.0)
+            set_pad(mut kit, k, 5, 0.0)
             set_pad(mut kit, k, 4, if drum == 2 { 0.07 } else { 0.3 })
             set_pad(mut kit, k, 6, 0.7 * p.gain / boost)
             set_pad(mut kit, k, 9, 0.0)
@@ -371,13 +377,16 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         let active = on && d.on
         let name = live_name(d)
         if d.kind.contains("PluginDevice") {
-            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len() })
+            out.plugins.push(LivePlugin { name: d.name.replace(" (plugin)", ""), on: active, at: out.effects.len(), plugin: d.plugin.clone() })
             continue
         }
         if d.switched { out.left_out.push("Automation that switches $name on and off.") }
         if is_live_instrument(d.kind) {
             let inside: u64 = 0
-            for c in d.chains { inside += effects_in(c.devices) }
+            for c in d.chains {
+                inside += effects_in(c.devices)
+                add_rack_plugins(mut out, c.devices)
+            }
             if inside > 0 { out.left_out.push("${many(inside, "effect")} on single pads of the drum rack.") }
             continue
         }
@@ -398,7 +407,10 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
                 }
             } else {
                 let inside: u64 = 0
-                for c in d.chains { inside += effects_in(c.devices) }
+                for c in d.chains {
+                    inside += effects_in(c.devices)
+                    add_rack_plugins(mut out, c.devices)
+                }
                 if inside > 0 { out.left_out.push("${many(inside, "effect")} in $name, whose chains run side by side.") }
             }
             continue
@@ -457,11 +469,19 @@ priv fn is_mapped(kind: str) -> bool {
 }
 
 // Effects in a chain and the racks in it.
+// The plugins in a rack that we cannot rebuild. They are kept, but do not run.
+priv fn add_rack_plugins(mut out: LiveDevices, devices: [ableton.Device]) {
+    for d in devices {
+        if d.plugin.is_some() { out.plugins.push(LivePlugin { name: d.name.clone(), on: d.on, at: out.effects.len(), rack: true, plugin: d.plugin.clone() }) }
+        for c in d.chains { add_rack_plugins(mut out, c.devices) }
+    }
+}
+
 priv fn effects_in(devices: [ableton.Device]) -> u64 {
     let n: u64 = 0
     for d in devices {
         if d.chains.is_empty() {
-            if !is_live_instrument(d.kind) && !d.kind.starts_with("Midi") && !d.kind.contains("GroupDevice") { n += 1 }
+            if d.plugin.is_none() && !is_live_instrument(d.kind) && !d.kind.starts_with("Midi") && !d.kind.contains("GroupDevice") { n += 1 }
         } else { for c in d.chains { n += effects_in(c.devices) } }
     }
     n

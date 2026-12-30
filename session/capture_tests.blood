@@ -40,6 +40,22 @@ test "a performance becomes clips where it was heard, and only there, in one ste
     assert s.redo() && s.project() == after
 }
 
+test "a performance of a cell with notes becomes note clips that share its notes" {
+    let s = fixture()
+    assert s.set_bpm(137.25)
+    let row = s.add_row("A") ?? 0
+    let id = s.set_cell_notes(row, 1, "Bass", 4.0, [
+        notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8, mute: false }
+        notes.Note { start: 3.0, length: 1.0, pitch: 62, velocity: 0.8, mute: false }
+    ]) ?? 0
+    let clip = if s.cell_of(id) is .Some(c) { c.clip.clone() } else { Option.None<CellClip> }
+    let .Some(made) = s.capture([played(1, 2.0, 12.0, move clip)]) else { fail NotFound {} }
+    let clips = [x.clone() for x in s.project().clips if x.track == 1]
+    clips.sort_by { x, y => x.start.cmp(y.start) }
+    assert made.len() == 3 && [(x.start, x.dur) for x in clips] == [(2.0, 4.0), (6.0, 4.0), (10.0, 2.0)]
+    assert clips[2].sample == clips[0].sample && s.clip_notes(clips[0].id) is .Some(xs) && xs.len() == 2
+}
+
 test "repeats keep the length of the loop, however long it runs" {
     let s = fixture()
     assert s.set_bpm(137.25)

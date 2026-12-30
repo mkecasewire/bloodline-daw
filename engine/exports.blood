@@ -113,6 +113,15 @@ pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bo
     e.play_live(track, key, velocity, on)
 }
 
+/// Lets more give way because the computer is too slow, up to level 8, or nothing again at 0. Returns 0 if that changed
+/// nothing, 1 for fewer voices, 2 for effects that are off; see `Engine.shed`.
+@export("bl_shed")
+pub fn bl_shed(handle: u64, level: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.shed(level)
+}
+
 /// Sends the input of `bl_input` through a track, by its id, or nowhere for 0. Off at first.
 @export("bl_hear")
 pub fn bl_hear(handle: u64, track: u32) -> bool {
@@ -128,6 +137,14 @@ pub fn bl_input(handle: u64, left: [f32], right: [f32]) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.give_input(left, right)
+}
+
+/// Gives the next render the sound of an instrument outside the engine that is played by hand; see `Engine.give_played`.
+@export("bl_played")
+pub fn bl_played(handle: u64, track: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.give_played(track, left, right)
 }
 
 /// Whether the plans from the next whole one on leave out the effects that look ahead.

@@ -136,7 +136,7 @@ test "damaged, hostile and unfitting files change nothing" {
     let b = fixture()
     let hit = b.begin_sample("kick", 8000.0, 1, 4000) ?? 0
     for (from, to) in [
-        ("\"version\":16", "\"version\":169"), ("\"pan\":0.0", "\"pan\":7.0"), ("\"group\":4", "\"group\":44"),
+        ("\"version\":22", "\"version\":229"), ("\"pan\":0.0", "\"pan\":7.0"), ("\"group\":4", "\"group\":44"),
         ("\"to\":6", "\"to\":5"), ("\"to\":6", "\"to\":77"), ("\"frames\":4000", "\"frames\":4000000000"), ("\"tracks\":[", "\"tracks\":[["),
     ] {
         let bad = std.text.replace(file, from, to)
