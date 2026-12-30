@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodline · MIDI clock test</title>
+<style>
+  :root { font: 16px/1.5 system-ui, sans-serif; background: #d3d4d5; color: #161616 }
+  body { margin: 4rem auto; max-width: 42rem; padding: 0 1rem }
+  h1 { margin-bottom: 0 }
+  section { background: #edeeee; border: 1px solid #7e8082; margin-top: 1rem; padding: 1rem }
+  header, fieldset { display: flex; flex-wrap: wrap; gap: .65rem; align-items: end }
+  fieldset { border: 0; margin: 1rem 0; padding: 0 }
+  button, input, select { font: inherit; border: 1px solid #7e8082; padding: .4rem .65rem; background: white }
+  button { cursor: pointer }
+  button:enabled:hover, #connect { background: #3d2a75; color: white }
+  select { max-width: 100% }
+  input { width: 5.5rem }
+  label { display: grid; gap: .25rem }
+  output { display: block; font: bold 1.05rem monospace; background: #161616; color: #dad1f4; padding: 1rem }
+  [role=alert] { color: #84381b }
+</style>
+</head>
+<body>
+<h1>MIDI clock test</h1>
+<p>Connect a MIDI device, then choose one direction. Use a dedicated output because a transport change clears its queue.</p>
+<header>
+  <button id="connect">Connect MIDI</button>
+  <select id="device" aria-label="Clock direction and device" disabled><option>Choose a device</option></select>
+</header>
+<section>
+  <output id="status">Stopped</output>
+  <fieldset id="controls" disabled>
+    <label>Tempo (BPM)<input id="bpm" type="number" min="30" max="300" value="120"></label>
+    <label>Offset (ms)<input id="offset" type="number" min="-100" max="100" value="0"></label>
+    <button id="play">Start</button><button id="resume">Continue</button>
+    <button id="jump">Jump 4 beats</button><button id="stop">Stop</button>
+  </fieldset>
+  <p>For input, start the external machine and watch for a lock. Stop its clock to test loss of sync. No sound is generated.</p>
+  <p id="problem" role="alert"></p>
+</section>
+<script type="module">
+import { createMidiSender, createMidiFollower } from '../../web/midi-sync.js'
+const $ = (id) => document.getElementById(id)
+const problem = (message) => { $('problem').textContent = message }
+let context, midi, sender, follower, input, port
+let from = 0, beat = 0, bpm = 120, playing = false
+const player = {
+  position: () => playing ? beat + (context.currentTime - from) * bpm / 60 : beat,
+  playing: () => playing,
+  tempo(value) {
+    if (value) {
+      player.seek(player.position())
+      bpm = value
+    }
+    return bpm
+  },
+  play() { from = context.currentTime; playing = true },
+  stop() { beat = player.position(); playing = false },
+  seek(value) { beat = value; from = context.currentTime },
+}
+
+function reset() {
+  sender?.close()
+  if (input) input.onmidimessage = null
+  input = sender = follower = port = undefined
+  playing = false
+  beat = 0
+  $('controls').disabled = true
+}
+function list() {
+  reset()
+  $('device').replaceChildren(new Option('Choose a device', ''))
+  for (const [label, ports] of [['Follow', midi.inputs], ['Send to', midi.outputs]]) {
+    for (const device of ports.values()) {
+      $('device').add(new Option(label + ' ' + device.name, device.type + ':' + device.id))
+    }
+  }
+  $('device').disabled = false
+  problem($('device').length > 1 ? '' : 'No MIDI devices found.')
+}
+$('connect').onclick = async () => {
+  try {
+    if (!navigator.requestMIDIAccess) return problem('Web MIDI is unavailable here.')
+    context ??= new AudioContext()
+    await context.resume()
+    midi = await navigator.requestMIDIAccess()
+    midi.onstatechange = (event) => {
+      if (event.port.state === 'disconnected' || !(event.port === port || event.port === input)) list()
+    }
+    list()
+  } catch (error) { problem(error.message) }
+}
+$('device').onchange = () => {
+  reset()
+  problem('')
+  const value = $('device').value
+  if (value.startsWith('input:')) {
+    input = midi.inputs.get(value.slice(6))
+    follower = createMidiFollower({ player, onProblem: problem })
+    input.onmidimessage = follower.receive
+  } else if (value.startsWith('output:')) {
+    port = midi.outputs.get(value.slice(7))
+    $('controls').disabled = false
+    bpm = $('bpm').valueAsNumber
+    $('offset').onchange()
+  }
+}
+$('offset').onchange = () => {
+  if (!$('offset').checkValidity()) return
+  sender?.close()
+  sender = createMidiSender({ context, player, outputs: [{ port, offset: $('offset').valueAsNumber }] })
+}
+$('bpm').onchange = () => { if ($('bpm').checkValidity()) player.tempo($('bpm').valueAsNumber) }
+$('play').onclick = () => { player.seek(0); player.play(); sender.update() }
+$('resume').onclick = () => { if (!playing) player.play(); sender.update() }
+$('jump').onclick = () => { player.seek(player.position() + 4); sender.update() }
+$('stop').onclick = () => { player.stop(); sender.update() }
+window.addEventListener('pagehide', reset)
+setInterval(() => {
+  try {
+    sender?.update()
+    const sync = follower?.update()
+    const state = sync ? (sync.locked ? 'Locked' : 'Listening') : (playing ? 'Sending' : 'Stopped')
+    $('status').textContent = [state, bpm.toFixed(2) + ' BPM', player.position().toFixed(3) + ' beats'].join(' · ')
+  } catch (error) { problem(error.message); reset() }
+}, 20)
+</script>
+</body>
+</html>

@@ -1,0 +1,141 @@
+/// ITU-R BS.1770-4 / BS.1770-5 Annex 2 4x-oversampled true-peak meter.
+namespace meter
+
+/// Phase 0 and Phase 1 of the 48-tap 4-phase polyphase FIR from ITU-R BS.1770-4/5 Annex 2.
+/// Phases 2 and 3 are the exact reverses of Phase 1 and Phase 0, making the 48-tap prototype
+/// symmetric with unity passband gain already baked into the coefficients.
+priv const TP_P0: [f64; 12] = [
+    0.0017089843750, 0.0109863281250, -0.0196533203125, 0.0332031250000,
+    -0.0594482421875, 0.1373291015625, 0.9721679687500, -0.1022949218750,
+    0.0476074218750, -0.0266113281250, 0.0148925781250, -0.0083007812500,
+]
+priv const TP_P1: [f64; 12] = [
+    -0.0291748046875, 0.0292968750000, -0.0517578125000, 0.0891113281250,
+    -0.1665039062500, 0.4650878906250, 0.7797851562500, -0.2003173828125,
+    0.1015625000000, -0.0582275390625, 0.0330810546875, -0.0189208984375,
+]
+
+/// Stereo 4x-oversampled true-peak meter using ITU-R BS.1770-4/5 Annex 2.
+/// Runs 4x oversampling at every supported sample rate (8..192 kHz) and includes
+/// the raw sample magnitude so true peak never reads below sample peak.
+priv struct TruePeakMeter {
+    r0: [f64; 144]
+    r1: [f64; 144]
+    r2: [f64; 144]
+    r3: [f64; 144]
+    hist_l: [f64; 12]
+    hist_r: [f64; 12]
+    pos: u64
+    max_l: f64
+    max_r: f64
+}
+
+/// Reverses a 12-tap phase to form its symmetric partner phase.
+@budget(max_heap_allocs: 0)
+priv fn tp_reverse12(coefs: [f64; 12]) -> [f64; 12] {
+    let out: [f64; 12] = [0.0; 12]
+    for i in 0..12u64 { out[i] = coefs[11 - i] }
+    out
+}
+
+/// Builds 12 pre-rotated 12-tap rows so row `head` aligns `coefs[k]` with `x[n - k]`
+/// in the circular history buffer without per-sample modulo indexing.
+@budget(max_heap_allocs: 0)
+priv fn tp_build_rot(coefs: [f64; 12]) -> [f64; 144] {
+    let rot: [f64; 144] = [0.0; 144]
+    for head in 0..12u64 {
+        let base = head * 12
+        for j in 0..12u64 { rot[base + j] = coefs[(head + 12 - j) % 12] }
+    }
+    rot
+}
+
+/// Evaluates one 12-tap FIR phase using the pre-rotated row starting at `b`.
+@inline(always)
+priv fn tp_dot12(hist: [f64; 12], rot: [f64; 144], b: u64) -> f64 {
+    if b > 132 { return 0.0 }
+    hist[0] * rot[b] + hist[1] * rot[b + 1] + hist[2] * rot[b + 2] + hist[3] * rot[b + 3]
+        + hist[4] * rot[b + 4] + hist[5] * rot[b + 5] + hist[6] * rot[b + 6] + hist[7] * rot[b + 7]
+        + hist[8] * rot[b + 8] + hist[9] * rot[b + 9] + hist[10] * rot[b + 10] + hist[11] * rot[b + 11]
+}
+
+/// Updates a running linear peak while ignoring non-finite values.
+@inline(always)
+priv fn tp_update_peak(cur: f64, val: f64) -> f64 {
+    let a = val.abs()
+    if std.f64.is_finite(a) && a > cur { a } else { cur }
+}
+
+/// Creates a stereo true-peak meter with pre-rotated BS.1770-4/5 Annex 2 tables.
+priv fn tp_new(rate: f64) -> TruePeakMeter {
+    let _ = rate
+    let p2 = tp_reverse12(TP_P1)
+    let p3 = tp_reverse12(TP_P0)
+    TruePeakMeter {
+        r0: tp_build_rot(TP_P0)
+        r1: tp_build_rot(TP_P1)
+        r2: tp_build_rot(p2)
+        r3: tp_build_rot(p3)
+        hist_l: [0.0; 12]
+        hist_r: [0.0; 12]
+        pos: 0
+        max_l: 0.0
+        max_r: 0.0
+    }
+}
+
+/// Clears the delay lines and held peaks without allocating.
+@budget(max_heap_allocs: 0)
+priv fn tp_reset(mut m: TruePeakMeter) {
+    m.hist_l = [0.0; 12]
+    m.hist_r = [0.0; 12]
+    m.pos = 0
+    m.max_l = 0.0
+    m.max_r = 0.0
+}
+
+/// Feeds stereo frames into the 4x oversampling FIR and updates held true peaks.
+@budget(max_heap_allocs: 0)
+priv fn tp_feed(mut m: TruePeakMeter, left: [f32], right: [f32]) {
+    let n = std.num.min(left.len(), right.len())
+    let pos = if m.pos < 12 { m.pos } else { 0 }
+    let max_l = m.max_l
+    let max_r = m.max_r
+    for i in 0..n {
+        let xl = if std.f32.is_finite(left[i]) { left[i].to_f64() } else { 0.0 }
+        let xr = if std.f32.is_finite(right[i]) { right[i].to_f64() } else { 0.0 }
+        pos = if pos + 1 == 12 { 0 } else { pos + 1 }
+        m.hist_l[pos] = xl
+        m.hist_r[pos] = xr
+        let b = pos * 12
+
+        max_l = tp_update_peak(max_l, xl)
+        max_l = tp_update_peak(max_l, tp_dot12(m.hist_l, m.r0, b))
+        max_l = tp_update_peak(max_l, tp_dot12(m.hist_l, m.r1, b))
+        max_l = tp_update_peak(max_l, tp_dot12(m.hist_l, m.r2, b))
+        max_l = tp_update_peak(max_l, tp_dot12(m.hist_l, m.r3, b))
+
+        max_r = tp_update_peak(max_r, xr)
+        max_r = tp_update_peak(max_r, tp_dot12(m.hist_r, m.r0, b))
+        max_r = tp_update_peak(max_r, tp_dot12(m.hist_r, m.r1, b))
+        max_r = tp_update_peak(max_r, tp_dot12(m.hist_r, m.r2, b))
+        max_r = tp_update_peak(max_r, tp_dot12(m.hist_r, m.r3, b))
+    }
+    m.pos = pos
+    m.max_l = max_l
+    m.max_r = max_r
+}
+
+/// Held true peak of the left channel, in dBTP (`FLOOR_DB` when silent).
+@budget(max_heap_allocs: 0)
+priv fn tp_left_dbtp(m: TruePeakMeter) -> f32 { amp_to_db(m.max_l) }
+
+/// Held true peak of the right channel, in dBTP (`FLOOR_DB` when silent).
+@budget(max_heap_allocs: 0)
+priv fn tp_right_dbtp(m: TruePeakMeter) -> f32 { amp_to_db(m.max_r) }
+
+/// Held true peak across both channels, in dBTP (`FLOOR_DB` when silent).
+@budget(max_heap_allocs: 0)
+priv fn tp_max_dbtp(m: TruePeakMeter) -> f32 {
+    amp_to_db(if m.max_l > m.max_r { m.max_l } else { m.max_r })
+}

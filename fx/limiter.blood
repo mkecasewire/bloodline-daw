@@ -1,0 +1,123 @@
+/// Look-ahead peak limiter for the main track.
+///
+/// The gain each frame needs is held as a minimum over the look-ahead window, released exponentially, then averaged
+/// over the same window. Every value in that average was held low enough for the frame now leaving, so the average is
+/// too: peaks meet a smooth ramp and never pass the ceiling. This limits sample peaks, not the peaks a converter
+/// may draw between samples.
+///
+/// The limiter inside `audio` (`apply_true_peak_limiter`) works on whole buffers, with a fixed release and a
+/// 192-frame window whatever the rate.
+namespace fx
+
+priv const LIMIT_CEILING: u64 = catalog.LIMIT_CEILING
+priv const LIMIT_RELEASE: u64 = catalog.LIMIT_RELEASE
+
+priv const LOOK_AHEAD_S: f64 = 0.002
+
+/// One frame on its way through the look-ahead.
+@derive(Copy)
+priv struct Held {
+    left: f32 = 0.0
+    right: f32 = 0.0
+    ceiling: f32 = 1.0
+    gain: f64 = 1.0
+}
+
+/// A gain that may still be the lowest in the window.
+@derive(Copy)
+priv struct Low {
+    frame: u64 = 0
+    gain: f64 = 1.0
+}
+
+priv struct Limiter {
+    rate: f64
+    ceiling: Glide
+    release: f64 = 0.0
+    /// The window: the look-ahead plus the frame leaving.
+    held: Vec<Held>
+    pos: u64 = 0
+    /// A ring of candidates with rising gains; the first is the lowest in the window.
+    lows: Vec<Low>
+    first: u64 = 0
+    count: u64 = 0
+    frame: u64 = 0
+    released: f64 = 1.0
+    sum: f64
+    now: f64 = 1.0
+}
+
+priv fn new_limiter(rate: f64) -> Limiter {
+    let window = frames_in(LOOK_AHEAD_S, rate) + 1
+    Limiter {
+        rate
+        ceiling: Glide {}
+        held: Vec.filled(window, Held {})
+        lows: Vec.filled(window, Low {})
+        sum: window.to_f64()
+    }
+}
+
+priv fn limiter_set(mut m: Limiter, index: u64, value: f64, snap: bool) {
+    match index {
+        catalog.LIMIT_CEILING => glide_to(mut m.ceiling, db_to_gain(value), if snap { 0 } else { frames_in(GLIDE_S, m.rate) })
+        _ => { m.release = decay_of(value, m.rate) }
+    }
+}
+
+priv fn limiter_reset(mut m: Limiter) {
+    glide_to(mut m.ceiling, m.ceiling.target, 0)
+    std.slice.fill(mut m.held, Held {})
+    m.pos = 0
+    m.first = 0
+    m.count = 0
+    m.frame = 0
+    m.released = 1.0
+    m.sum = m.held.len().to_f64()
+    m.now = 1.0
+}
+
+priv fn limiter_latency(m: Limiter) -> u32 { (m.held.len() - 1).to_u32() }
+
+priv fn limiter_reduction(m: Limiter) -> f32 { (-20.0 * std.f64.log10(std.num.clamp(m.now, 1.0e-10, 1.0))).to_f32() }
+
+/// The lowest of `gain` and the gains of the frames before it in the window.
+@inline
+priv fn Limiter.lowest(mut m: Limiter, gain: f64) -> f64 {
+    let window = m.lows.len()
+    if m.count > 0 && m.lows[m.first].frame + window <= m.frame {
+        m.first = if m.first + 1 == window { 0 } else { m.first + 1 }
+        m.count -= 1
+    }
+    while m.count > 0 {
+        let last = m.first + m.count - 1
+        if m.lows[if last >= window { last - window } else { last }].gain < gain { break }
+        m.count -= 1
+    }
+    let end = m.first + m.count
+    m.lows[if end >= window { end - window } else { end }] = Low { frame: m.frame, gain }
+    m.count += 1
+    m.frame += 1
+    m.lows[m.first].gain
+}
+
+priv fn limiter_process(mut m: Limiter, mut left: [f32], mut right: [f32]) {
+    let window = m.held.len()
+    for i in 0..left.len() {
+        let l = left[i]
+        let r = right[i]
+        let ceiling = glide_next(mut m.ceiling)
+        let peak = std.num.max(l.abs(), r.abs()).to_f64()
+        let lowest = m.lowest(if peak > ceiling { ceiling / peak } else { 1.0 })
+        m.released = std.num.min(lowest, lowest + m.release * (m.released - lowest))
+        // Rounding leaves this sum about 1e-12 off after hours of limiting, far below what an f32 can show.
+        m.sum += m.released - m.held[m.pos].gain
+        m.held[m.pos] = Held { left: l, right: r, ceiling: ceiling.to_f32(), gain: m.released }
+        m.pos = if m.pos + 1 == window { 0 } else { m.pos + 1 }
+        m.now = m.sum / window.to_f64()
+        // The oldest frame leaves. Rounding could still lift it past the ceiling by one step, so clip that off.
+        let out = m.held[m.pos]
+        left[i] = within((out.left.to_f64() * m.now).to_f32(), out.ceiling)
+        right[i] = within((out.right.to_f64() * m.now).to_f32(), out.ceiling)
+    }
+}

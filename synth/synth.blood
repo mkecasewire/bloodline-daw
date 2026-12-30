@@ -1,2 +1,174 @@
 /// Instruments played by note events: a synth and a sampler.
-namespace synth
+namespace synth;
+
+/// Two oscillators and noise through a resonant low-pass filter, 16 voices.
+pub const SYNTH: u32 = catalog.SYNTH
+/// Plays one recording at any pitch, 32 voices.
+pub const SAMPLER: u32 = catalog.SAMPLER
+/// Every kind of instrument.
+pub const KINDS: [u32; 2] = catalog.INSTRUMENTS
+
+/// The most frames one `Instrument.render` call may ask for.
+pub const MAX_BLOCK: u64 = 4096
+/// Pitch, filter and smoothed parameters are worked out once per this many frames.
+priv const TICK: u64 = 8
+
+/// The name of an instrument, or .None for any other kind.
+pub fn kind_name(kind: u32) -> Option<str> {
+    if catalog.is_instrument(kind) { catalog.kind_name(kind) } else { .None }
+}
+
+/// Describes a parameter of an instrument.
+pub fn param(kind: u32, index: u32) -> Option<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.param(kind, index) } else { .None }
+}
+
+/// Parameters in index order, empty for any other kind.
+pub fn params(kind: u32) -> Vec<catalog.Param> {
+    if catalog.is_instrument(kind) { catalog.params(kind) } else { [] }
+}
+
+/// One instrument. After `new` it allocates nothing.
+pub struct Instrument {
+    priv kind: u32
+    priv values: Values
+    priv notes: Notes
+    /// One of these holds the instrument's voices, and the other is empty.
+    priv analogs: Vec<Analog>
+    priv samplers: Vec<Sampler>
+    /// Frames of the current tick that have been rendered.
+    priv at: u64 = 0
+}
+
+/// An instrument of a kind with its default parameters, or `.None` for an unknown kind or a rate
+/// outside 8000..=192000.
+pub fn Instrument.new(kind: u32, rate: f32) -> Option<Instrument> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let hz = rate.to_f64()
+    let values = Values.new(kind, hz / TICK.to_f64())
+    let analogs: Vec<Analog> = []
+    let samplers: Vec<Sampler> = []
+    let voices: u64 = 0
+    if kind == SYNTH {
+        let cutoff = smoothed(kind, SYNTH_CUTOFF, values.target(SYNTH_CUTOFF))
+        values.all[SYNTH_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
+        analogs.push(Analog.new(hz, values))
+        voices = SYNTH_VOICES
+    } else if kind == SAMPLER {
+        samplers.push(Sampler.new(hz, values))
+        voices = SAMPLER_VOICES
+    } else {
+        return .None
+    }
+    .Some(Instrument {
+        kind
+        values: move values
+        notes: Notes.new(voices, hz)
+        analogs: move analogs
+        samplers: move samplers
+    })
+}
+
+/// Cutoff moves by octaves, everything else by its plain value.
+priv fn smoothed(kind: u32, param: u32, value: f64) -> f64 {
+    if kind == SYNTH && param == SYNTH_CUTOFF { std.f64.log2(value) } else { value }
+}
+
+/// Changes a parameter. False, and no change, for an unknown parameter or a value it does not accept.
+pub fn Instrument.set(mut i: Instrument, param: u32, value: f64) -> bool {
+    let .Some(p) = synth.param(i.kind, param) else { return false }
+    if !p.accepts(value) { return false }
+    i.values.move_to(param, smoothed(i.kind, param, value))
+    for a in mut i.analogs { a.set_times(i.values) }
+    for s in mut i.samplers { s.set_times(i.values) }
+    true
+}
+
+/// Starts a note. False, and no note, for a pitch above 127 or a velocity outside 0..=1.
+///
+/// A key holds one note: pressing it again releases the note it held. When every voice is busy, the
+/// quietest released note fades out in 5 ms, or the oldest held one if none is released. A note is dropped
+/// only when a whole set of voices was already stolen in the last 5 ms, because making room would click.
+pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    if !i.active() { i.settle() }
+    let .Some(slot) = i.notes.start(pitch, velocity) else { return true }
+    let (sensitivity, level) = i.loudness()
+    let n = i.notes.slots[slot]
+    n.gain = n.target_gain(sensitivity, level)
+    i.notes.slots[slot] = n
+    for a in mut i.analogs { a.start(slot, n, i.values) }
+    for s in mut i.samplers { s.start(slot, n, i.values) }
+    true
+}
+
+/// Releases the note this key holds, if there is one.
+pub fn Instrument.note_off(mut i: Instrument, pitch: u32) { i.notes.release(pitch) }
+
+/// Releases every held note.
+pub fn Instrument.release_all(mut i: Instrument) { i.notes.release_all() }
+
+/// Fades everything out in 5 ms.
+pub fn Instrument.silence(mut i: Instrument) { i.notes.silence() }
+
+/// Whether anything still sounds. Rendering an instrument that is not active changes nothing.
+pub fn Instrument.active(i: Instrument) -> bool {
+    i.notes.active() || i.analogs.any({ a => a.tail > 0 })
+}
+
+/// While nothing sounds, parameters arrive at once and the next note starts a new tick.
+priv fn Instrument.settle(mut i: Instrument) {
+    i.values.settle()
+    i.at = 0
+    for a in mut i.analogs { a.settle(i.values) }
+}
+
+/// Velocity sensitivity and level as they are now.
+priv fn Instrument.loudness(i: Instrument) -> (f64, f64) {
+    if i.kind == SYNTH {
+        (i.values.now(SYNTH_VELOCITY), i.values.now(SYNTH_LEVEL))
+    } else {
+        (i.values.now(SAMPLER_VELOCITY), i.values.now(SAMPLER_LEVEL))
+    }
+}
+
+/// Adds the next frames to `left` and `right`. False, and nothing added, when their lengths differ or
+/// exceed `MAX_BLOCK`, or when `sample_r` is neither empty nor as long as `sample_l`.
+///
+/// `sample_l` and `sample_r` are the sampler's recording, at the instrument's rate; `sample_r` is empty
+/// for a mono one. The synth ignores both. Call `silence` and let it end before passing another recording.
+pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], sample_l: [f32], sample_r: [f32]) -> bool {
+    let n = left.len()
+    if right.len() != n || n > MAX_BLOCK { return false }
+    if sample_r.len() != 0 && sample_r.len() != sample_l.len() { return false }
+    let done: u64 = 0
+    while done < n && i.active() {
+        if i.at == TICK {
+            i.tick()
+            if !i.active() { break }
+        }
+        let take = std.num.min(TICK - i.at, n - done)
+        let to = done + take
+        for a in mut i.analogs { a.render(mut i.notes, i.values, i.at, mut left[done..to], mut right[done..to]) }
+        for s in mut i.samplers {
+            s.render(mut i.notes, i.values, i.at, mut left[done..to], mut right[done..to], sample_l, sample_r)
+        }
+        i.at += take
+        done = to
+    }
+    true
+}
+
+priv fn Instrument.tick(mut i: Instrument) {
+    i.at = 0
+    i.values.tick()
+    let (sensitivity, level) = i.loudness()
+    for a in mut i.analogs {
+        i.notes.tick(sensitivity, level, a.steps().to_f64())
+        a.tick(i.notes, i.values)
+    }
+    for s in mut i.samplers {
+        i.notes.tick(sensitivity, level, TICK.to_f64())
+        s.tick(i.notes, i.values)
+    }
+}

@@ -1,0 +1,120 @@
+/// Building and recognising chords.
+namespace notes
+
+/// Supported triads, suspended chords and sevenths.
+@derive(Copy, Eq, Show)
+pub enum Quality {
+    Major, Minor, Diminished, Augmented, Sus2, Sus4,
+    Major7, Minor7, Dominant7, Diminished7, HalfDiminished7, MinorMajor7
+}
+
+priv fn offsets(q: Quality) -> Vec<i64> {
+    match q {
+        .Major => [0, 4, 7]
+        .Minor => [0, 3, 7]
+        .Diminished => [0, 3, 6]
+        .Augmented => [0, 4, 8]
+        .Sus2 => [0, 2, 7]
+        .Sus4 => [0, 5, 7]
+        .Major7 => [0, 4, 7, 11]
+        .Minor7 => [0, 3, 7, 10]
+        .Dominant7 => [0, 4, 7, 10]
+        .Diminished7 => [0, 3, 6, 9]
+        .HalfDiminished7 => [0, 3, 6, 10]
+        .MinorMajor7 => [0, 3, 7, 11]
+    }
+}
+
+/// Inversion counts low voices moved up. Spread adds whole octaves between adjacent voices.
+@derive(Copy)
+pub struct Voicing {
+    pub inversion: u32 = 0
+    pub spread: u32 = 0
+}
+
+priv fn voice(root: Note, intervals: [i64], v: Voicing) -> Vec<Note> fails { Invalid } {
+    check_note(root)?
+    let inversion = v.inversion.to_u64()
+    if inversion >= intervals.len { fail .BadSetting }
+    let out: Vec<Note> = []
+    let last = intervals[inversion] - 1
+    for i in 0..intervals.len {
+        let pitch = intervals[(i + inversion) % intervals.len]
+        while pitch <= last { pitch += 12 }
+        last = pitch
+        emit(mut out, root, root.pitch.to_i64() + pitch + 12 * i.to_i64() * v.spread.to_i64())
+    }
+    out
+}
+
+/// Builds on a root note, copying its time, velocity and mute flag to all voices.
+pub fn chord(root: Note, quality: Quality, voicing: Voicing) -> Vec<Note> fails { Invalid } {
+    voice(root, offsets(quality), voicing)?
+}
+
+/// Stacks alternate scale tones from a signed, zero-based degree, beginning at the given tonic note.
+pub fn scale_chord(tonic: Note, scale: Scale, degree: i32, seventh: bool, voicing: Voicing) -> Vec<Note> fails { Invalid } {
+    let tones = scale.intervals()
+    let count = if seventh { 4i64 } else { 3i64 }
+    let intervals = [interval(tones, degree.to_i64() + 2 * i) for i in 0..count]
+    voice(tonic, intervals, voicing)?
+}
+
+/// Root and bass are pitch classes (C = 0). The bass is the lowest sounding note.
+@derive(Copy, Eq, Show)
+pub struct ChordName {
+    pub root: i32
+    pub quality: Quality
+    pub bass: i32
+}
+
+/// Short chord symbol using sharps and a slash for inversions.
+pub fn ChordName.text(name: ChordName) -> str {
+    let names: Vec<str> = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    let suffix = match name.quality {
+        .Major => ""
+        .Minor => "m"
+        .Diminished => "dim"
+        .Augmented => "aug"
+        .Sus2 => "sus2"
+        .Sus4 => "sus4"
+        .Major7 => "maj7"
+        .Minor7 => "m7"
+        .Dominant7 => "7"
+        .Diminished7 => "dim7"
+        .HalfDiminished7 => "m7b5"
+        .MinorMajor7 => "mMaj7"
+    }
+    if name.root < 0 || name.root > 11 || name.bass < 0 || name.bass > 11 { return "?" }
+    let root = names[name.root.to_u64()]
+    let bass = names[name.bass.to_u64()]
+    if name.root == name.bass { "$root$suffix" } else { "$root$suffix/$bass" }
+}
+
+/// Exact pitch-class match, ignoring doubles and silent notes. Ambiguous sets favour the bass as root.
+pub fn name_chord(xs: [Note]) -> Option<ChordName> fails { Invalid } {
+    let heard = Vec.filled(12, false)
+    let low = 128i32
+    for n in xs {
+        check_note(n)?
+        if !n.mute && n.velocity > 0.0 {
+            low = std.num.min(low, n.pitch)
+            heard[n.pitch.to_u64() % 12] = true
+        }
+    }
+    let count = heard.count { present => present }
+    if count < 3 || count > 4 { return .None }
+    let bass = low % 12
+    for shift in 0..12i32 {
+        let root = (bass + shift) % 12
+        if !heard[root.to_u64()] { continue }
+        for quality in [Quality.Major, .Minor, .Diminished, .Augmented, .Sus2, .Sus4,
+                        .Major7, .Minor7, .Dominant7, .Diminished7, .HalfDiminished7, .MinorMajor7] {
+            let tones = offsets(quality)
+            if tones.len() == count && (tones.all { tone => heard[(root.to_u64() + tone.to_u64()) % 12] }) {
+                return .Some(ChordName { root, quality, bass })
+            }
+        }
+    }
+    .None
+}

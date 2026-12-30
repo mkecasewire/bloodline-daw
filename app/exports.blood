@@ -1,0 +1,191 @@
+/// The `app_*` functions of docs/architecture.md. Bad input is refused, never trapped on.
+namespace app;
+
+/// Changes when the plan or anything saved changes.
+@export("app_revision")
+pub fn app_revision(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.revision()
+}
+
+/// Writes the engine plan if `out` is long enough; returns the words it needs.
+@export("app_plan")
+pub fn app_plan(handle: u64, material: f64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    s.model.song.plan(material, mut out[0..len]).to_u32()
+}
+
+/// Takes the oldest request to the host; 0 when there is none.
+@export("app_effect")
+pub fn app_effect(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.effects.is_empty() { return 0 }
+    let (effect, arg) = s.model.effects[0]
+    s.model.effects.drop_front(1)
+    s.arg = arg
+    effect
+}
+
+/// The argument of the request `app_effect` returned last.
+@export("app_effect_arg")
+pub fn app_effect_arg(handle: u64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.arg
+}
+
+/// Reports the engine's position and whether it plays.
+@export("app_transport")
+pub fn app_transport(handle: u64, position: f64, playing: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.transport(position, playing)
+}
+
+/// Reports peaks: master left and right, then left and right of each track.
+@export("app_meters")
+pub fn app_meters(handle: u64, peaks: [f32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.meters(peaks)
+}
+
+/// Registers new audio; returns its sample id, 0 on failure.
+@export("app_import_begin")
+pub fn app_import_begin(handle: u64, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return 0 }
+    s.model.song.begin_sample(text, sample_rate.to_f64(), channels, frames.to_u64()) ?? 0
+}
+
+/// Adds the next frames of a sample.
+@export("app_import_feed")
+pub fn app_import_feed(handle: u64, id: u32, left: [f32], right: [f32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.feed_sample(id, left, right)
+}
+
+/// Notes the tempo recognised in a sample, before `app_import_end`. False if there is no such sample or tempo.
+@export("app_import_tempo")
+pub fn app_import_tempo(handle: u64, id: u32, bpm: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.set_sample_bpm(id, bpm)
+}
+
+/// Places a complete sample where it was dropped; a negative x means wherever fits best.
+@export("app_import_end")
+pub fn app_import_end(handle: u64, id: u32, x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.import_end(id, x.to_f64(), y.to_f64())
+}
+
+/// Forgets a sample that no clip uses.
+@export("app_import_cancel")
+pub fn app_import_cancel(handle: u64, id: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.drop_sample(id)
+}
+
+/// Writes the project as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_save")
+pub fn app_save(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.song.save()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Opens a saved project; false leaves the current one untouched.
+@export("app_load")
+pub fn app_load(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(json)? } catch { std.Malformed => return false }
+    s.model.load(text)
+}
+
+/// Replaces the project with the demo song made from four complete samples.
+@export("app_demo")
+pub fn app_demo(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.demo(ids)
+}
+
+/// Reads the unpacked XML of an Ableton Live set and shows what it needs; false after a notice that says what is wrong.
+@export("app_live_open")
+pub fn app_live_open(handle: u64, name: [u8], xml: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.open_live(text, xml)
+}
+
+/// Writes the files and sources of the open Live set as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_live_needs")
+pub fn app_live_needs(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let json = s.model.live_needs()
+    let need = json.len()
+    if out.len() >= need {
+        for i in 0..need { out[i] = json.byte(i) }
+    }
+    need.to_u32()
+}
+
+/// Tells which files of the Live set have been found: one number per file, 0 for missing.
+@export("app_live_found")
+pub fn app_live_found(handle: u64, found: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.live_found(found)
+}
+
+/// Replaces the project with the Live set. `ids` holds the sample made from each source, 0 where there is none.
+@export("app_live_build")
+pub fn app_live_build(handle: u64, ids: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.build_live(ids)
+}
+
+/// Tells the status bar about saving (0 saved, 1 saving, 2 not saved) and sound (0 off, 1 on).
+@export("app_host_state")
+pub fn app_host_state(handle: u64, save: u32, sound: u32, sample_rate: f32) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let rate = if sample_rate > 0.0 && sample_rate < 1000000.0 { sample_rate.to_f64() } else { 0.0 }
+    s.model.host = Host { save, sound, rate }
+    s.model.stale = true
+}
+
+/// Shows a message in the status bar until the next action; an empty one clears it.
+@export("app_notice")
+pub fn app_notice(handle: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.notice = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return }
+    s.model.stale = true
+}
+
+/// Scrolls or, with Ctrl or Cmd, zooms the timeline; true if it did. `mods`: 1 Cmd, 2 Shift, 4 Alt, 8 Ctrl.
+@export("app_wheel")
+pub fn app_wheel(handle: u64, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.wheel(x.to_f64(), y.to_f64(), dx.to_f64(), dy.to_f64(), mods)
+}

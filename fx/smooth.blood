@@ -1,0 +1,90 @@
+/// What the devices share: values and delay taps that move without clicks, and guards on levels.
+namespace fx
+
+/// Time for a parameter change to arrive, in seconds.
+priv const GLIDE_S: f64 = 0.02
+/// Crossfade from one delay length to another, in seconds.
+priv const TAP_FADE_S: f64 = 0.03
+/// The loudest level (+100 dB) that goes into a delay line, so no input can overflow one.
+priv const LOUDEST: f32 = 1.0e5
+priv const LARGEST_F32: f32 = 3.4028234e38
+
+/// `x`, or 0 if it is NaN or infinite.
+@inline
+priv fn finite(x: f32) -> f32 { if x.abs() <= LARGEST_F32 { x } else { 0.0 } }
+
+@inline
+priv fn within(x: f32, most: f32) -> f32 { if x > most { most } else if x < -most { -most } else { x } }
+
+priv fn frames_in(seconds: f64, rate: f64) -> u64 { std.f64.round(seconds * rate).to_u64() }
+
+priv fn db_to_gain(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// `a` at 0, `b` at 1, exactly.
+@inline
+priv fn mixed(a: f32, b: f32, share: f32) -> f32 { a * (1.0 - share) + b * share }
+
+/// The position `frames` before `pos` in a ring of `size`; `frames` is below `size`.
+@inline
+priv fn back(pos: u64, frames: u64, size: u64) -> u64 { if pos >= frames { pos - frames } else { pos + size - frames } }
+
+/// A value that moves to its target in a straight line, then rests exactly on it.
+@derive(Copy)
+priv struct Glide {
+    now: f64 = 0.0
+    target: f64 = 0.0
+    step: f64 = 0.0
+    left: u64 = 0
+}
+
+/// Heads for `target`, or jumps there if `frames` is 0.
+priv fn glide_to(mut g: Glide, target: f64, frames: u64) {
+    if frames == 0 {
+        g = Glide { now: target, target }
+        return
+    }
+    if g.target == target { return }
+    g = Glide { now: g.now, target, step: (target - g.now) / frames.to_f64(), left: frames }
+}
+
+@inline
+priv fn glide_next(mut g: Glide) -> f64 {
+    if g.left > 0 {
+        g.left -= 1
+        g.now = if g.left == 0 { g.target } else { g.now + g.step }
+    }
+    g.now
+}
+
+/// A delay length in whole frames. A change crossfades; changes during a crossfade wait for it to end.
+@derive(Copy)
+priv struct Tap {
+    now: u64 = 1
+    next: u64 = 1
+    want: u64 = 1
+    left: u64 = 0
+}
+
+priv fn tap_to(mut t: Tap, frames: u64, snap: bool) {
+    t.want = frames
+    if snap { t = Tap { now: frames, next: frames, want: frames } }
+}
+
+/// How much of the sound at `next` to mix in for this frame, 0..1. Then call `advance`.
+@inline
+priv fn tap_blend(mut t: Tap, fade: u64) -> f32 {
+    if t.left == 0 {
+        if t.want == t.now { return 0.0 }
+        t.next = t.want
+        t.left = fade
+    }
+    1.0 - t.left.to_f32() / fade.to_f32()
+}
+
+@inline
+priv fn tap_advance(mut t: Tap) {
+    if t.left > 0 {
+        t.left -= 1
+        if t.left == 0 { t.now = t.next }
+    }
+}

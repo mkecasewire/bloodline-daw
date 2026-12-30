@@ -16,8 +16,12 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 |---|---|---|
 | `session/` | pure Blood package, no UI or host access | the project: tracks, clips, tempo, loop, undo, JSON, and the plan sent to the engine |
 | `engine/` | Blood package, builds `engine.wasm` | turning a plan plus samples into audio |
-| `fx/`, `synth/`, `stretch/` | pure Blood packages, not connected to the engine yet | effects, instruments, time and pitch |
+| `ableton/` | pure Blood package | reading an Ableton Live set into plain data |
+| `stretch/` | pure Blood package | tempo of a recording, time and pitch |
+| `fx/`, `synth/` | pure Blood packages, not connected to the engine yet | effects and instruments |
 | `flac/`, `midi/`, `notes/`, `meter/`, `repair/`, `sounds/` | pure Blood packages, not connected yet | file formats, note editing, metering, clean-up, built-in sounds |
+| `wave/`, `harmony/`, `transcribe/`, `separate/`, `spectro/`, `patterns/`, `convolve/`, `catalog/` | pure Blood packages, not connected yet | sample files, key and chords, audio to notes, splitting recordings, spectrograms, pattern ideas, impulse responses, the list of devices |
+| `convert/`, `multisample/`, `amp/`, `multiband/`, `score/` | pure Blood packages, not connected yet | sample rate and dither, sampled instruments, guitar amplifiers, compression in bands, sheet music |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
@@ -25,7 +29,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 ## Rules
 
 - **`session` is the only source of truth.** Every change to tracks or clips goes through it. When its revision changes,
-  the host sends the engine a complete new plan. There are no incremental engine edits.
+  the host sends the engine a plan. The mixer settings are always complete. Unchanged material can be omitted.
 - **Time:** clip and loop positions are **beats** (`f64`). A clip's source offset and duration are **seconds**, because
   clips are not time-stretched yet. The plan is all seconds, so the engine never converts beats, except for the metronome.
 - **The audio thread does not allocate while rendering.** `bl_render` allocates nothing. `bl_plan` and
@@ -33,18 +37,28 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 - **Every export checks its input.** Bad handles, lengths, NaN and out-of-range indices return a failure value. They never
   trap: a trap in the worklet kills audio until reload.
 
-## Plan format, version 1
+## Plan format, version 2
 
-A flat `f64` array. Every integer is an exact `f64`; flags are 0 or 1.
+A flat `f64` array. Every integer is an exact `f64` and flags are 0 or 1.
+The current subset of [the design](design/devices-and-notes.md#2-plan-version-2) supports audio clips and direct
+routing to the main track. Device, parameter, device sample, send, note, lane and point counts must be zero.
 
 ```
-header (12)  version=1, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, master_gain,
-             track_count, clip_count, 0, 0
-track  (6)   id, gain, pan (-1..1), audible, 0, 0            × track_count
-clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, 0   × clip_count
+header (20)  version=2, bpm, beats_per_bar, metronome, loop_on, loop_start_s, loop_end_s, main_gain,
+             track_count, device_count, param_count, device_sample_count, send_count,
+             material, whole, clip_count, note_count, lane_count, point_count, 0
+track  (6)   id, gain, pan (-1..1), audible, kind=0, out=track_count        × track_count
+------------ only when whole = 1 ------------
+clip   (9)   track_index, sample_id, start_s, offset_s, dur_s, gain, fade_in_s, fade_out_s, speed=1   × clip_count
+note count (1)  0                                                          × track_count
 ```
 
-`gain` is linear. `audible` already combines mute and solo. The length must match the counts exactly.
+`gain` is linear. `audible` combines mute and solo. The length must match the counts exactly.
+`material` is a positive integer local to a session. The session compares tempo, clips and ordered track ids
+across edits, undo, redo, gesture restarts, resets and loads. A difference advances the number.
+It is never saved. With `whole = 0`, the clip count is zero and neither clips nor per-track note counts follow.
+Such a plan can reuse the newest accepted material, including material waiting for the current crossfade to end,
+only when its number and ordered track ids match.
 
 ## `engine.wasm`
 
@@ -67,12 +81,20 @@ bl_position(h) -> f64                            seconds
 bl_playing(h) -> bool
 bl_meters(h, mut out: [f32]) -> u32              peaks since the last call: master L, R, then L, R per plan track
 bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32
+bl_warp(map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> u32
+bl_tempo(left: [f32], right: [f32], sample_rate: f32) -> f64       beats per minute, 0 if there is no clear tempo
 ```
 
 `bl_demo_sample` synthesises the demo song's loops (0 drums, 1 bass, 2 chords, 3 lead) with the `audio` package. It returns
-the frames needed and writes only if both slices are long enough. It needs no handle and runs on the main thread.
+the frames needed and writes only if both slices are long enough. It needs no handle and runs in a
+worker, like `bl_tempo`, which the page asks about every imported file.
 
-`bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip. Limits: 512 tracks, 16,384 clips, gain
+`bl_warp` plays a recording along a map of time, at another pitch if asked. `map` holds pairs of seconds, in the recording
+and in the result, from 0 and rising. It returns the frames needed, 0 if it refuses the map, and writes only if both outputs
+hold exactly those. It needs no handle, allocates, and takes seconds for a long recording, so it runs in a worker.
+
+`bl_plan` codes: 1 bad handle, 2 wrong length, 3 version, 4 header, 5 track, 6 clip (including speed),
+7 device, 8 send or group, 9 note, 10 automation, 11 material mismatch. Limits: 256 tracks, 10,000 clips, gain
 0..100, times 0..1,000,000 s. There is no limiter, so output can pass ±1.0. Send at most one plan per animation frame.
 
 Samples are already at the engine's rate; the browser resamples when it decodes. Clips whose sample is missing are silent.
@@ -87,30 +109,52 @@ The `ui.web` surface exports (`open_surface`, `step_surface`, `edit_surface`, `c
 
 ```
 app_revision(h) -> u64                           changes when the plan or anything saved changes
-app_plan(h, mut out: [f64]) -> u32               words needed; writes only if `out` is large enough
+app_plan(h, material: f64, mut out: [f64]) -> u32    words needed, writes only if out is large enough
 app_effect(h) -> u32                             next request to the host, 0 when there are none
 app_effect_arg(h) -> f64                         argument of the effect just returned
 app_transport(h, position_s: f64, playing: bool)
 app_meters(h, peaks: [f32])                      layout of bl_meters
 app_import_begin(h, name: [u8], sample_rate: f32, channels: u32, frames: u32) -> u32     sample id, 0 on failure
 app_import_feed(h, id: u32, left: [f32], right: [f32]) -> bool       in order; updates waveform peaks
-app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the playhead
+app_import_tempo(h, id: u32, bpm: f64) -> bool   the tempo recognised in it, before app_import_end
+app_import_end(h, id: u32, x: f32, y: f32) -> bool  places a clip where it was dropped; negative x adds it at the start marker, or at the playhead while playing
 app_import_cancel(h, id: u32) -> bool
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_load(h, json: [u8]) -> bool                  false leaves the project untouched
 app_demo(h, ids: [u32]) -> bool                  replaces the project with the demo arrangement (drums, bass, chords, lead)
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_notice(h, text: [u8])                        a message from the host for the status bar
+app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and asks for its audio; false after a notice that says why not
+app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
+app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
+app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
 app_wheel(h, x: f32, y: f32, dx: f32, dy: f32, mods: u32) -> bool    scroll and Ctrl+wheel zoom; true if handled
 ```
 
-`app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed.
+`app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
+of a project that still has the default tempo sets the tempo, if one was recognised.
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
-`6` load the demo project, `7` start a new project (the host clears stored samples).
+`6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
+choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
+[design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## Importing an Ableton Live set
+
+1. The host unpacks the `.als` file (gzip) and hands the XML to `app_live_open`. `ableton.read` takes tempo, bar length,
+   loop, tracks and arrangement clips from it, and lists in words what it leaves out.
+2. `app_live_needs` answers `{ files: [{ path, size, seconds }], sources: [{ file, map, semitones }] }`. A page cannot open
+   those paths, so the user picks a folder and `web/live-set.js` matches files by the end of their path.
+3. Our clips play at their own speed, so warping and transposing are done once, during the import. A *source* is one file at
+   one map of time and pitch; each becomes a sample, made by `bl_warp` in `web/warp-worker.js` unless its map is empty. A
+   later change of tempo does not stretch these clips again.
+4. `app_live_build` replaces the project through `Session.arrange` and shows the list of what was left out.
+
+A looped clip becomes one clip for each time round. Notes of a Simpler or Sampler with one recording become audio clips.
+Fade lengths are read as beats and a Simpler's velocity as linear; both are guesses, because the format is not documented.
 
 ## Host glue
 
@@ -124,6 +168,10 @@ ui.wake()                    // step and draw again on the next animation frame
 ```
 
 `web/main.js` owns everything else: in `onFrame` it drains `app_effect`, and when `app_revision` changes it posts
-`app_plan` to the worklet and autosaves. `web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
+the latest plan to the worklet and autosaves. The host passes the last posted `material` to `app_plan`.
+For the first plan on a new port, export or recovery after code 11 it passes 0 to get a whole plan.
+After each whole plan it waits 1 ms per 2,000 words, keeping only the newest change. A repeated refusal of the
+same stale material triggers just one whole plan. A rejected whole plan is reported to the user.
+`web/worklet.js` runs `engine.wasm` and posts position and meters back about 30
 times a second. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
 Projects and decoded samples are kept in IndexedDB.
