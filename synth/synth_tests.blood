@@ -570,7 +570,7 @@ test "a long release ends without subnormal values" {
 test "catalog instrument limits and defaults agree with what the instrument accepts and plays" {
     assert SYNTH == 101 && SAMPLER == 102
     assert catalog.sample_count(SYNTH) == 0 && catalog.sample_count(SAMPLER) == 1
-    assert catalog.preset_count(SYNTH) == 18
+    assert catalog.preset_count(SYNTH) == 78
     assert catalog.preset_count(SAMPLER) == 0 && catalog.preset(SAMPLER, 0) is .None
     let sample = tape()
     for kind in catalog.INSTRUMENTS {

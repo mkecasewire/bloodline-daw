@@ -219,7 +219,7 @@ pub fn preset_count(kind: u32) -> u32 {
         STEP_FX => STEP_SOUNDS.len().to_u32()
         WARMTH => WARMTH_SOUNDS.len().to_u32()
         SPECTRAL => SPECTRAL_SOUNDS.len().to_u32()
-        SYNTH => PRESETS.len().to_u32() + SYNTH_NEW
+        SYNTH => PRESETS.len().to_u32() + SYNTH_NEW + SYNTH_SOUNDS
         FM => FM_EARLIER + FM_MORE
         WAVETABLE => WT_PRESET_COUNT
         ORGAN | PIANO => keys_count(kind)
@@ -344,6 +344,7 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == ACID { return .Some(filled(ACID, ACID_PRESETS[i].name, ACID_PRESETS[i].values, [])) }
+    if i >= PRESETS.len() + SYNTH_NEW.to_u64() { return .Some(synth_sound(index - PRESETS.len().to_u32() - SYNTH_NEW)) }
     if i >= PRESETS.len() { return .Some(new_synth_preset(index - PRESETS.len().to_u32())) }
     .Some(filled(SYNTH, PRESETS[i].name, PRESETS[i].values, []))
 }
