@@ -32,6 +32,12 @@ priv struct Builder {
     // Clips whose envelopes are worked in, and those with some that are not.
     drawn_clips: u64 = 0
     envelopes: u64 = 0
+    // Points of wheels, clips that bend further than ours can, and those whose wheels found no room.
+    turns: u64 = 0
+    wide: u64 = 0
+    still: u64 = 0
+    // Clips with wheels that play a plugin, which does not hear them yet.
+    unheard: u64 = 0
     // Clips in the rows of the launcher.
     cells: u64 = 0
     short: u64 = 0
@@ -42,6 +48,9 @@ priv struct Builder {
     silent_sends: u64 = 0
     full_devices: u64 = 0
     devices: u64 = 0
+    // Settings that move by themselves, and effects that found no room for theirs.
+    motions: u64 = 0
+    at_rest: u64 = 0
     // Compressors whose track to listen to is not there.
     sides: u64 = 0
     // Sentences about devices, and plugins, each with the names of its tracks.
@@ -94,7 +103,7 @@ pub fn live_song(name: str, set: ableton.Set, ids: [u32], vst: Vst, conversions:
         let drawn = b.drawn(t)
         b.strip(set, t.strip, session.TRACK, returns, drawn.courses)
         let devices = b.devices(set, t.strip, t.name, t.all_notes(), ids)
-        b.contents(t, devices, drawn.steady, ids)
+        b.contents(t, devices, drawn, ids)
         placed.push((i, move devices))
     }
     for i in 0..returns {
@@ -118,7 +127,10 @@ fn Builder.new_id(mut b: Builder) -> u32 {
 
 fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, returns: u64, drawn: [Course]) {
     let lanes: Vec<session.Lane> = []
-    let gain = b.course(b.with_drawn(s.volume, s.gain, drawn, "volume"), s.gain, 0, session.VOLUME, mut lanes)
+    let louder = drawn.to_vec()
+    // A track that is switched off is silent, and so are its sends.
+    if !s.switches.is_empty() { louder.push(Course { target: "volume", points: as_steps(s.switches) }) }
+    let gain = b.course(b.with_drawn(s.volume, s.gain, louder, "volume"), s.gain, 0, session.VOLUME, mut lanes)
     let pan = b.course(b.with_drawn(s.position, s.pan, drawn, "pan"), s.pan, 0, session.PAN, mut lanes)
     let sends: Vec<session.Send> = []
     for i in 0..std.num.min(s.sends.len(), returns) {
@@ -139,7 +151,7 @@ fn Builder.strip(mut b: Builder, set: ableton.Set, s: ableton.Strip, kind: u32, 
     }
     let group = if s.group is .Some(g) { strip_id(set.groups[g]) } else { 0 }
     b.song.tracks.push(session.Track {
-        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute, solo: s.solo, kind, group, sends, lanes
+        id: strip_id(s), name: s.name.clone(), colour: live_colour(s.colour), gain, pan, mute: s.mute && s.switches.is_empty(), solo: s.solo, kind, group, sends, lanes
     })
 }
 
@@ -184,7 +196,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     // The id of each effect, 0 for one that does not fit.
     let named: Vec<u32> = []
     let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
-    let (plugins, player_plugin) = b.plugins_of(made, on, kind == session.TRACK)
+    let (plugins, player_plugin) = b.plugins_of(made, on, kind == session.TRACK, mut lanes)
     for d in made.effects {
         for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
         named.push(b.place_device())
@@ -203,6 +215,24 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
         let target = if l.effect is .Some(k) { named[k] } else { player }
         if target != 0 && b.has_room(l.points.len()) { lanes.push(session.Lane { target, param: l.param, points: l.points.clone() }) }
     }
+    if b.tempo is .Some(_) {
+        // A delay in beats keeps time where the tempo changes.
+        for (k, beats) in made.timed {
+            let time = catalog.DELAY_TIME.to_u32()
+            let .Some(p) = catalog.param(catalog.DELAY, time) else { continue }
+            if named[k] == 0 || made.lanes.view_of().any({ l => l.effect == .Some(k) && l.param == time }) { continue }
+            let points = converted(set.tempos, p) { bpm => beats * 60.0 / bpm }
+            if b.has_room(points.len()) { lanes.push(session.Lane { target: named[k], param: time, points }) }
+        }
+    }
+    for d in mut effects {
+        b.motions += d.motions.len()
+        if b.motions > session.MAX_MOTIONS {
+            b.motions -= d.motions.len()
+            d.motions = []
+            b.at_rest += 1
+        }
+    }
     if s.place == set.main.place {
         b.song.main_effects = effects
         b.song.main_lanes.append_move(move lanes)
@@ -220,7 +250,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
 
 // The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
 // Those in racks come last, so that they take no room from the ones that run.
-fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -> (Vec<(u64, session.Device)>, Option<session.Device>) {
+fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool, mut lanes: Vec<session.Lane>) -> (Vec<(u64, session.Device)>, Option<session.Device>) {
     let effects: Vec<(u64, session.Device)> = []
     let player: Option<session.Device> = .None
     let free = plays && (made.instrument.is_none() || made.guess.is_some())
@@ -245,6 +275,15 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             let id = b.place_device()
             if id == 0 { continue }
             b.kept_plugins += 1
+            if p.vst2 && !p.moved.is_empty() {
+                // It counts its settings in its own way, and nothing in the set says which one of the other version is the same.
+                tell_of(mut b.device_losses, "Automation of ${many(p.moved.len(), "setting")} of $name.", on)
+            } else {
+                for x in p.moved {
+                    if !b.has_room(x.points.len()) { continue }
+                    lanes.push(session.Lane { target: id, param: x.id, name: x.name.clone(), points: [session.Point { beat: q.time, value: q.value } for q in x.points] })
+                }
+            }
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
             let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
             if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
@@ -300,13 +339,13 @@ priv fn tell_of(mut lines: Vec<(str, Vec<str>)>, text: str, on: str) {
 }
 
 // The clips of a track, which is the last one of the song.
-fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, steady: [Steady], ids: [u32]) {
+fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, drawn: Drawn, ids: [u32]) {
     let track = strip_id(t.strip)
     for c in t.clips {
         if ids[c.source] == 0 { continue }
         if !b.fits(c.start) { continue }
         let (gain, pitch) = (c.gain, c.pitch)
-        for x in steady {
+        for x in drawn.steady {
             if !inside(x.place, c) { continue }
             gain *= x.gain
             pitch += x.pitch
@@ -314,6 +353,10 @@ fn Builder.contents(mut b: Builder, t: ableton.Track, devices: LiveDevices, stea
         let made = session.Clip {
             id: 0, track, sample: ids[c.source], name: c.name.clone(), start: c.start, offset: c.offset, dur: c.dur
             gain, fade_in: c.fade_in, fade_out: c.fade_out, tempo: c.tempo, pitch
+        }
+        if drawn.lines.find_index({ x => inside(x.0, c) }) is .Some(i) {
+            let beats = if c.tempo != 0.0 { c.dur * c.tempo / 60.0 } else { c.dur * b.song.bpm / 60.0 }
+            made.line = level_line(drawn.lines[i].1, c.start, c.start + beats, made)
         }
         let pieces = if b.tempo is .Some(tempo) { through_changes(made, c.window, tempo, mut b.fast) } else {
             let one: Vec<session.Clip> = [made.clone()]
@@ -340,6 +383,7 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
     // The list begins with the first beat that the clip can play.
     let first = if p.loop_on { std.f64.min(p.offset, p.loop_start) } else { p.offset }
     let list = b.list(c, first, session.MAX_BEATS, devices)
+    let wheels = b.wheels(c, first, devices)
     let sample = b.song.notes.len().to_u32()
     let placed = false
     let start = p.start
@@ -357,6 +401,7 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
                 b.full_clips += 1
                 break
             }
+            if !b.has_turns(wheels) { wheels = session.Wheels {} }
             b.shown += inside
             placed = true
             b.song.note_clips.push(session.Clip {
@@ -369,14 +414,41 @@ fn Builder.note_clip(mut b: Builder, track: u32, c: ableton.NoteClip, devices: L
         at = p.loop_start
     }
     if placed {
+        if !wheels.is_empty() && b.song.tracks[b.song.tracks.len() - 1].instrument is .Some(d) && d.kind == session.PLUGIN { b.unheard += 1 }
         b.notes += list.len()
         b.song.notes.push(list)
+        b.song.wheels.push(move wheels)
     }
+}
+
+// How the wheels move under the notes of a clip.
+fn Builder.wheels(mut b: Builder, c: ableton.NoteClip, first: f64, devices: LiveDevices) -> session.Wheels {
+    let range = devices.bend ?? OUR_BEND
+    let most = 0.0
+    for p in wheel_way(c, BEND_WHEEL, first) { most = std.f64.max(most, p.value.abs() / 8192.0 * range) }
+    if most > OUR_BEND + 0.01 { b.wide += 1 }
+    wheels_of(c, first, range)
+}
+
+// Whether the song has room to move these wheels once more under a clip, which takes it. A clip without them can bring those
+// of another back to rest.
+fn Builder.has_turns(mut b: Builder, w: session.Wheels) -> bool {
+    let more = 10 + w.bend.len() + w.modulation.len()
+    if b.turns + more > session.MAX_TURNS - 4 * session.MAX_CLIPS {
+        if !w.is_empty() { b.still += 1 }
+        return w.is_empty()
+    }
+    if !w.is_empty() { b.turns += more }
+    true
 }
 
 // The notes of a clip that sound and begin less than `most` beats after `first`, counted from there.
 fn Builder.list(mut b: Builder, c: ableton.NoteClip, first: f64, most: f64, devices: LiveDevices) -> Vec<notes.Note> {
     let list: Vec<notes.Note> = []
+    // Drums ring out by themselves.
+    let drums = devices.instrument is .Some(d) && d.kind == catalog.DRUMS
+    let pedal = if drums { [] } else { wheel_way(c, SUSTAIN_PEDAL, first) }
+    let last = (if c.place.loop_on { c.place.loop_end } else { c.place.offset + c.place.length }) - first
     for n in c.notes {
         let start = n.start - first
         if !(start >= -NEAR && start < most - NEAR) { continue }
@@ -386,7 +458,7 @@ fn Builder.list(mut b: Builder, c: ableton.NoteClip, first: f64, most: f64, devi
         }
         if n.chance < 1.0 || n.range != 0.0 { b.chances += 1 }
         list.push(notes.Note {
-            start: std.f64.max(0.0, start), length: std.f64.clamp(n.length, notes.MIN_LENGTH, session.MAX_BEATS)
+            start: std.f64.max(0.0, start), length: std.f64.clamp(pedal_end(pedal, start + n.length, last) - start, notes.MIN_LENGTH, session.MAX_BEATS)
             pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0, chance: n.chance, range: n.range / 127.0
         })
     }
@@ -458,10 +530,13 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
                 b.full_clips += 1
                 return .None
             }
-            if moves_any(clip.envelopes) { b.envelopes += 1 }
+            if moves_any([e.clone() for e in clip.envelopes if !is_wheel(e, clip.place)]) { b.envelopes += 1 }
+            let wheels = b.wheels(clip, clip.place.offset, devices)
+            if !b.has_turns(wheels) { wheels = session.Wheels {} }
             b.shown += list.len()
             let sample = b.song.notes.len().to_u32()
             b.song.notes.push(list)
+            b.song.wheels.push(move wheels)
             .Some(session.CellClip {
                 id: 0, sample, name: clip.name.clone(), offset: 0.0, dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, once, tempo: session.NOTE_TEMPO
             })
@@ -486,6 +561,16 @@ priv fn notes_before(xs: Vec<notes.Note>, beat: f64) -> u64 {
         if xs[mid].start < beat - NEAR { lo = mid + 1 } else { hi = mid }
     }
     lo
+}
+
+// A switch as a course: each value holds until the next.
+priv fn as_steps(xs: [ableton.Point]) -> Vec<ableton.Point> {
+    let made: Vec<ableton.Point> = []
+    for i in 0..xs.len() {
+        if i > 0 { made.push(ableton.Point { time: xs[i].time, value: xs[i - 1].value }) }
+        made.push(xs[i])
+    }
+    made
 }
 
 priv fn moves_any(xs: Vec<ableton.Envelope>) -> bool {
@@ -536,6 +621,9 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }
     }
     if b.envelopes > 0 { b.report.left_out.push("Envelopes inside ${ableton.count(b.envelopes, "clip")} that cannot be worked in.") }
+    if b.wide > 0 { b.report.left_out.push("Bends of more than two semitones, inside ${ableton.count(b.wide, "clip")}. They stop there.") }
+    if b.unheard > 0 { b.report.left_out.push("Bend and modulation of ${ableton.count(b.unheard, "clip")} played by plugins, which cannot follow them yet. The notes keep them.") }
+    if b.still > 0 { b.report.left_out.push("Bend and modulation inside ${ableton.count(b.still, "clip")}, because the project is full.") }
     if b.fast > 0 { b.report.left_out.push("${ableton.count(b.fast, "piece")} of warped clips, at a tempo more than four times faster or slower than the recording.") }
     if b.short > 0 { b.report.left_out.push("${ableton.count(b.short, "clip")} of the Session View, too short for the launcher.") }
     if b.silent_sends > 0 { b.report.left_out.push("${ableton.count(b.silent_sends, "send")} from one return to another.") }
@@ -543,6 +631,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     if b.full_sends > 0 { b.report.left_out.push("${ableton.count(b.full_sends, "send")}, because the project is full.") }
     if b.full_lanes > 0 { b.report.left_out.push("${ableton.count(b.full_lanes, "automation lane")}, because the project is full.") }
     if b.full_devices > 0 { b.report.left_out.push("${ableton.count(b.full_devices, "device")}, because the project is full.") }
+    if b.at_rest > 0 { b.report.left_out.push("The movement of ${ableton.count(b.at_rest, "effect")}, because the project is full.") }
     if b.sides > 0 { b.report.left_out.push("The track that ${ableton.count(b.sides, "compressor")} should listen to.") }
     for (name, on) in b.plugins { b.report.left_out.push("${some_names(on)}: $name.") }
     for (text, on) in b.device_losses { b.report.left_out.push("${some_names(on)}: $text") }
