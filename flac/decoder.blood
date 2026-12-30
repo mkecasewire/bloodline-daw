@@ -86,6 +86,8 @@ pub struct Decoder {
     priv variable: bool = false
     // A block too short to be followed by another has been read.
     priv last: bool = false
+    // The data after the declared end has been looked at.
+    priv past_end: bool = false
     priv channels: Vec<Vec<i32>>
     priv bytes: Vec<u8>
     priv sum: Md5
@@ -137,10 +139,11 @@ priv fn step(mut d: Decoder, mut out: Vec<i32>) -> Step fails { Error } {
     let have = d.input.len() - d.at
     if head.info.frames is .Some(total) && d.frames == total {
         // Tags are sometimes added after the audio, but another block means that the length is wrong.
-        if have >= 2 {
+        if have >= 2 && !d.past_end {
             if d.input.view_of()[d.at] == 0xff && d.input.view_of()[d.at + 1] >> 1 == 0x7c { fail .Invalid }
-            d.at = d.input.len()
+            d.past_end = true
         }
+        if d.past_end { d.at = d.input.len() }
         return ending(d, head)?
     }
     if have == 0 && d.finished {
@@ -207,7 +210,9 @@ priv fn read_metadata(mut d: Decoder) -> bool fails { Error } {
     if kind == 127 || (kind == 0) != d.head.is_none() || (kind == 0 && size != 34) { fail .Invalid }
     if kind == 0 {
         if data.len() < 38 { return false }
-        d.head = .Some(read_head(data[4..38])?)
+        let head = read_head(data[4..38])?
+        d.channels = [[] for _ in 0..head.info.channels]
+        d.head = .Some(head)
     } else { d.skip = size }
     d.last_metadata = data[0] >= 0x80
     d.at += if kind == 0 { 38 } else { 4 }
@@ -253,12 +258,12 @@ priv fn read_block(data: [u8], head: Head, mut channels: Vec<Vec<i32>>) -> (Bloc
     let r = reader(data)
     let block = read_block_header(mut r, head)?
     let count = head.info.channels.to_u64()
-    while channels.len() < count { channels.push([]) }
     for c in 0..count {
         if channels[c].len() < block.size { channels[c] = Vec.filled<i32>(block.size, 0) }
         // The difference of two channels needs one more bit.
-        let side = (c == 1 && (block.stereo == LEFT_SIDE || block.stereo == MID_SIDE)) || (c == 0 && block.stereo == SIDE_RIGHT)
-        read_channel(mut r, mut channels[c].slice_mut(0, block.size), head.info.bits.to_u64() + (if side { 1 } else { 0 }))?
+        let side = block.stereo != 0 && (c == 0) == (block.stereo == SIDE_RIGHT)
+        let bits = head.info.bits.to_u64() + (if side { 1 } else { 0 })
+        read_channel(mut r, mut channels[c].slice_mut(0, block.size), bits)?
     }
     if take(mut r, (8 - r.pos % 8) % 8)? != 0 { fail .Invalid }
     let end = r.pos / 8

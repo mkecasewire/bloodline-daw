@@ -1,8 +1,8 @@
 /// Small FLAC files made outside this package, and the audio they hold.
 ///
 /// Unless a line says "by hand", they come from the reference `flac` 1.4.3 with the options shown and
-/// `--no-padding --no-seektable`. Its input was the raw audio of `sample_at`. The two made by hand use features the tool
-/// cannot write; they were put together bit by bit from RFC 9639, and `flac -d` gives back the audio of `sample_at`.
+/// `--no-padding --no-seektable`. Its input was the raw audio of `sample_at`. The two made by hand use features the
+/// tool cannot write; they were put together bit by bit from RFC 9639, and `flac -d` gives back the same audio.
 namespace flac
 
 @derive(Copy)
