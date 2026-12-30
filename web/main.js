@@ -7,6 +7,8 @@ import { packProject, unpackProject } from './bundle.js'
 import { connectListening } from './clip-listen.js'
 import { createBuiltin, createMaker } from './builtin.js'
 import { connectClipJobs } from './clip-job.js'
+import { DEMO_ORDER, startDemoPool } from './demo-worker.js'
+import { createControls } from './controls.js'
 import { collection as webEffects } from './effects/collection.js'
 import { registerEdits } from './edits-worker.js'
 import { clipSpectrum } from './clip-spectrum.js'
@@ -14,7 +16,7 @@ import { addTracks, packTracks, unpackTracks } from './exchange.js'
 import { available, encode } from './encode.js'
 import { connectFolders } from './folders.js'
 import { createFreezer } from './freeze.js'
-import { createGuide } from './help.js'
+import { createGuide, listNews, newsLine } from './help.js'
 import { createHearNotes } from './hear-notes.js'
 import { createClipPitch } from './clip-pitch.js'
 import { createSlicing } from './slice-worker.js'
@@ -81,6 +83,9 @@ const EFFECT = {
   allowOutputs: 41,
   useOutput: 42,
   keepStorage: 43,
+  controllers: 92,
+  controllerLearn: 93,
+  controllerPair: 94,
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
@@ -117,6 +122,7 @@ const EFFECT = {
   checkMix: 130,
   stopCheck: 131,
   guide: 136,
+  news: 206,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -166,7 +172,8 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 const surface = document.getElementById('surface')
 const settings = openSettings()
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
-const openGuide = createGuide(document.getElementById('guide'), surface)
+const guide = document.getElementById('guide')
+const openGuide = createGuide(guide, surface, runCommand)
 const overlay = document.getElementById('drop')
 const notice = document.getElementById('error')
 const picker = document.getElementById('files')
@@ -273,6 +280,22 @@ function status(text) {
   if (appFailed) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_notice(handle, ptr, length))
+  ui.wake()
+}
+/** Tells what an update added. On the first visit everything is new, so nothing is told. */
+function tellNews(returning) {
+  const entries = listNews(guide)
+  const seen = settings.get('news')
+  // Versions before this one stored nothing, so a stored song tells who was here before.
+  if (!Array.isArray(seen) && !returning) return settings.set('news', entries)
+  const line = newsLine(entries, Array.isArray(seen) ? seen : [])
+  lend(ui.exports, [new TextEncoder().encode(line)], (ptr, length) => ui.exports.app_news(ui.handle, ptr, length))
+  ui.wake()
+}
+/** Runs a command of the app that the guide names. */
+function runCommand(name) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [new TextEncoder().encode(name)], (ptr, length) => ui.exports.app_run(ui.handle, ptr, length))
   ui.wake()
 }
 
@@ -490,6 +513,21 @@ const freezer = createFreezer({
   report: show,
 })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
+const controls = createControls({
+  settings,
+  readSnapshot: () => {
+    if (!ui || appFailed) return ''
+    const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_control_snapshot(ui.handle, ptr, length))
+    return bytes.length ? new TextDecoder().decode(bytes) : ''
+  },
+  gesture: (op, kind, trackId, value) => {
+    if (!ui || appFailed) return false
+    const ok = Boolean(ui.exports.app_control_gesture(ui.handle, op, kind, trackId, value))
+    ui.wake()
+    return ok
+  },
+  report: sendControllers,
+})
 let companionTried = false
 let liveCompanion
 let notesKept = 0
@@ -632,6 +670,7 @@ try {
   sendHostState(store.writable() ? SAVE.saved : SAVE.failed)
   settle(output.refresh())
   startOffline(offerUpdate, updateNotice)
+  tellNews(!!saved)
   settle(resumeMidi())
   settle(syncPanel.resume())
   settle(mySounds.start())
@@ -789,8 +828,11 @@ function perform(effect, argument) {
     }
     case EFFECT.cancelExport:
       return cancelExport()
-    case EFFECT.demo:
-      return enqueue(loadDemo)
+    case EFFECT.demo: {
+      cancelDemo()
+      const turn = demoTurn
+      return enqueue(() => loadDemo(turn))
+    }
     case EFFECT.chooseReaper:
       return chooseReaperFiles(false, false)
     case EFFECT.addReaperAudio:
@@ -822,6 +864,7 @@ function perform(effect, argument) {
     case EFFECT.chooseFile:
       return projectPicker.click()
     case EFFECT.openFile: {
+      cancelDemo()
       const file = projectFile
       return enqueue(() => openProjectFile(file))
     }
@@ -833,6 +876,7 @@ function perform(effect, argument) {
       return saveSheet(argument)
     case EFFECT.newProject:
       media.stop(true)
+      cancelDemo()
       opening = null
       stretches.forget()
       audio.dropSamples()
@@ -845,6 +889,9 @@ function perform(effect, argument) {
     case EFFECT.useKeys: return livePlay.useKeys(!!argument)
     case EFFECT.useMidi: return settle(useMidi())
     case EFFECT.guide: return openGuide()
+    case EFFECT.news:
+      settings.set('news', listNews(guide))
+      return argument ? openGuide('new') : undefined
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
@@ -889,7 +936,25 @@ function perform(effect, argument) {
       return enqueue(freezer.run)
     case EFFECT.preferences:
       settle(output.refresh())
+      controls.refresh()
       return settle(sendStorage())
+    case EFFECT.controllers:
+      if (argument === 0) return settle(controls.connect())
+      if (argument === 1) return controls.disconnect()
+      if (argument === 2) return controls.refresh()
+      if (argument === 3) return controls.cancelLearn()
+      if (argument >= 100) return settle(Promise.resolve(controls.remove(Math.floor(argument - 100))))
+      return
+    case EFFECT.controllerLearn: {
+      const bytes = pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_controller_learn(ui.handle, ptr, length))
+      const key = bytes.length ? new TextDecoder().decode(bytes) : ''
+      return settle(controls.learn(key || null))
+    }
+    case EFFECT.controllerPair: {
+      const inIndex = Math.floor(argument % 1024)
+      const outIndex = Math.floor(argument / 1024)
+      return settle(Promise.resolve(controls.pair(inIndex, outIndex)))
+    }
     case EFFECT.useTheme:
       return appearance.useTheme(argument)
     case EFFECT.useSize:
@@ -987,6 +1052,13 @@ function sendCompanion({ state, count = 0, text = '' }) {
   if (!ui) return
   const { exports, handle } = ui
   lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_companion(handle, state, count, ptr, length))
+  ui.wake()
+}
+
+function sendControllers(state, text = '') {
+  if (!ui || appFailed) return
+  const { exports, handle } = ui
+  lend(exports, [new TextEncoder().encode(text)], (ptr, length) => exports.app_controllers(handle, state, ptr, length))
   ui.wake()
 }
 
@@ -1243,6 +1315,7 @@ function onState({ position, playing, peaks, measured, latency, launches = new F
   problems.pulse()
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  controls.sync()
   lend(exports, [launches], (ptr, length) => exports.app_launches(handle, ptr, length))
   // Six numbers for each track. The second is what it plays and the fifth what comes next.
   if (playing) pluginTracks.watch()
@@ -1610,29 +1683,93 @@ function saveSheet(kind) {
   download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
 }
 
-async function loadDemo() {
-  await keepCurrent()
+// Active demo generation: incremented on every Demo press, New Project or Open Project.
+let demoTurn = 0
+let activeDemo = null
+
+function cancelDemo() {
+  demoTurn++
+  const current = activeDemo
+  activeDemo = null
+  if (!current) return
+  current.cancelled = true
+  current.cancelPool?.()
+  const ids = current.ids.splice(0)
+  if (ui && !appFailed) {
+    for (const id of ids) {
+      if (id) ui.exports.app_import_cancel(ui.handle, id)
+    }
+  }
+}
+
+async function loadDemo(turn = demoTurn) {
+  if (turn !== demoTurn) return
   const progress = 'Making the demo song…'
   status(progress)
   const { exports, handle } = ui
-  const ids = []
+  const run = { turn, cancelled: false, ids: [], cancelPool: null }
+  activeDemo = run
+  const isCurrent = () => !run.cancelled && turn === demoTurn
+  const imports = []
+  const ids = new Array(DEMO_LOOPS.length).fill(0)
+  let importError = null
   try {
     const rate = audio.sampleRate()
-    const loops = await synthesise(rate)
-    for (const [i, channels] of loops.entries()) ids.push(await importSample(DEMO_LOOPS[i], { rate, channels }))
+    const wasm = await loadEngine()
+    if (!isCurrent()) return
+    const url = new URL('./demo-worker.js', import.meta.url)
+    const pool = startDemoPool({
+      createWorker: () => {
+        const worker = new Worker(url, { type: 'module' })
+        const detach = problems.worker(worker)
+        return { worker, detach }
+      },
+      wasm,
+      count: DEMO_LOOPS.length,
+      bpm: DEMO_BPM,
+      rate,
+      concurrency: navigator.hardwareConcurrency,
+      order: DEMO_ORDER,
+      onStem: (index, channels) => {
+        if (!isCurrent()) return
+        // Feed each stem to the app as soon as its worker finishes so there is no extra copy wait at the end.
+        const job = importSample(DEMO_LOOPS[index], { rate, channels }).then((id) => {
+          if (!isCurrent()) {
+            if (!appFailed) exports.app_import_cancel(handle, id)
+            return
+          }
+          ids[index] = id
+          run.ids.push(id)
+        }).catch((error) => {
+          if (isCurrent() && !importError) importError = error
+        })
+        imports.push(job)
+      },
+    })
+    run.cancelPool = pool.cancel
+    const loops = await pool.promise
+    if (!isCurrent()) return
+    await Promise.all(imports)
+    if (!isCurrent()) return
+    if (importError) throw importError
+    await keepCurrent()
+    if (!isCurrent()) return
     if (!lend(exports, [Uint32Array.from(ids)], (ptr, length) => exports.app_demo(handle, ptr, length))) {
       throw Error('the app refused it')
     }
     loops.forEach((channels, i) => store.putSample(ids[i], { rate, channels }))
+    run.ids.length = 0
     const bpm = planBpm(readPlan())
     if (bpm !== DEMO_BPM) inform(`The demo song is at ${bpm} bpm but its loops are made for ${DEMO_BPM}.`)
     ui.wake()
   } catch (error) {
+    if (!isCurrent() || error?.name === 'AbortError') return
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
-    for (const id of ids) exports.app_import_cancel(handle, id)
-    throw Error(`The demo song did not load: ${error.message}.`)
+    for (const id of run.ids.splice(0)) exports.app_import_cancel(handle, id)
+    throw Error(`The demo song did not load: ${error.message.replace(/\.$/, '')}.`)
   } finally {
-    status('')
+    if (activeDemo === run) activeDemo = null
+    if (turn === demoTurn) status('')
   }
 }
 
@@ -1846,7 +1983,6 @@ async function buildLiveSet() {
 
 async function buildSet({ needs, found }, build, problem, { cancelled = () => false, requireFound = false } = {}) {
   problems.step('import')
-  await keepCurrent()
   const { exports, handle } = ui
   const ids = new Uint32Array(needs.sources.length)
   const samples = new Map()
@@ -1880,6 +2016,7 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
         show(`${file.name} was not imported: ${error.message}.`)
       }
     }
+    if (!cancelled()) await keepCurrent()
     if (cancelled() || handle !== ui.handle || !lend(exports, [ids], (ptr, length) => build(handle, ptr, length))) {
       throw Error(problem)
     }
@@ -1892,12 +2029,6 @@ async function buildSet({ needs, found }, build, problem, { cancelled = () => fa
   } finally {
     status('')
   }
-}
-
-async function synthesise(rate) {
-  const wasm = await loadEngine()
-  const url = new URL('./demo-worker.js', import.meta.url)
-  return ask(url, { wasm, count: DEMO_LOOPS.length, bpm: DEMO_BPM, rate })
 }
 
 /** The tempo of decoded audio, or 0. An import never fails for lack of one. */
@@ -2058,6 +2189,7 @@ function offerProjectFile(file) {
 }
 
 async function openProjectFile(file) {
+  cancelDemo()
   status(`Reading ${file.name}…`)
   try {
     const unpacked = await unpackProject(file).catch((error) => {
@@ -2456,6 +2588,7 @@ async function saveCurrent() {
   if (!(await saveNow(true))) throw Error('Could not save this project. It has not been replaced.')
 }
 
+/** Call it right before the project is replaced: people go on working while a replacement is being made. */
 async function keepCurrent(name) {
   // Demo and Live imports can still run in memory when this tab cannot save.
   if (!store.writable()) return
