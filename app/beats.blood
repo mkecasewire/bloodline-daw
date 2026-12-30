@@ -520,9 +520,9 @@ priv fn beats_panel(mut v: ui.View<Msg>, m: Model) {
         v.row("bars", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
             line(mut v, "label", "Beats in a bar", 11.0, 0, DIM_TEXT)
             let now = shown_bar(m)
-            v.row("counts", ui.Box { h: px(24.0), gap: 2.0 }) { mut v =>
+            v.row("counts", ui.Box { w: .Hug, h: px(24.0), gap: 2.0 }) { mut v =>
                 for n in beats.LEAST_BAR..beats.MOST_BAR + 1 {
-                    v.row_at("count", n.to_u64(), ui.Box { h: px(24.0) }) { mut v =>
+                    v.row_at("count", n.to_u64(), ui.Box { w: px(22.0), h: px(24.0) }) { mut v =>
                         let look: Look = if now == n { .On } else if any && free { .Plain } else { .Off }
                         value_button(mut v, "set", "$n beats in a bar", "$n", look, 22.0, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beats { action: .Bar { count: n } })
                     }

@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .None => ()
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
+        .Songs => draw_songs(mut v, m)
         .Part { id, x } => part_menu(mut v, m, id, x)
         .Ruler { x } => ruler_menu(mut v, m, x)
         .Signature => panel(mut v, m, signature_x(mut v, m), BAR_H, 200.0, SIGNATURES_H + ITEM_H) { mut v =>
@@ -134,11 +135,11 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
-            question(mut v, m, text, "Saved projects are kept in Earlier versions.", yes, Msg.ReplaceNow { demo })
+            question(mut v, m, text, "This project is not saved in this browser and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project has changes that are not saved to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither in this browser nor to a file.", "Open file", Msg.OpenFileNow)
         .Templates => draw_templates(mut v, m)
-        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "Saved projects are kept in Earlier versions.", "Use template", Msg.Template { msg: .Make { which } })
+        .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved in this browser and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
     }
 }
 

@@ -9,6 +9,14 @@ priv fn laptop() -> Rig {
 
 priv fn track_names(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], " ") }
 
+// The host's part: a new, empty song and then the template in it.
+priv fn answer(mut r: Rig) {
+    let (effect, which) = r.m.effects.pop() ?? (0, 0.0)
+    assert effect == NEW_PROJECT && which >= 1.0
+    r.m.make_template(TEMPLATES[which.to_u64() - 1])
+    r.redraw()
+}
+
 test "every template starts from an empty song, is saved and opened, and is undone in one step" {
     let expected: [(str, str, u64); 4] = [
         ("Beat", "Drums Bass", 4), ("Song", "Rhythm Drums Bass Melody Keys Voice Reverb", 10),
@@ -18,8 +26,8 @@ test "every template starts from an empty song, is saved and opened, and is undo
         let r = laptop()
         let empty = r.m.song.save()
         r.click_on(0, name)
+        answer(mut r)
         assert track_names(r) == tracks && r.m.song.project().clips.len() == clips
-        assert [e.0 for e in r.m.effects] == [NEW_PROJECT]
         assert r.m.launch.open == (name == "Loops")
         // Everything a template asked for was accepted.
         for t in r.m.song.project().tracks {
@@ -31,6 +39,7 @@ test "every template starts from an empty song, is saved and opened, and is undo
 
         let again = laptop()
         again.click_on(0, name)
+        answer(mut again)
         assert again.m.song.save() == saved
         again.key(CTRL, 122.0)
         assert again.m.song.save() == empty
@@ -40,6 +49,7 @@ test "every template starts from an empty song, is saved and opened, and is undo
 test "the song template joins its groups, sends and voice effects" {
     let r = laptop()
     r.click_on(0, "Song")
+    answer(mut r)
     let tracks = r.m.song.project().tracks.view_of()
     assert [t.group for t in tracks] == [0, tracks[0].id, tracks[0].id, 0, tracks[3].id, tracks[3].id, 0]
     assert [t.sends.len() for t in tracks] == [0, 1, 0, 0, 1, 1, 0]
@@ -50,6 +60,8 @@ test "the song template joins its groups, sends and voice effects" {
 test "with the keyboard alone, and a question before a song is replaced" {
     let r = laptop()
     r.m.song.add_track("Mine")
+    // The question is only for a song that the browser could not save.
+    r.m.host.save = 2
     r.redraw()
     let mine = r.m.song.save()
     for answer in ["Cancel", "Use template"] {
@@ -62,6 +74,7 @@ test "with the keyboard alone, and a question before a song is replaced" {
         r.key(0, 13.0)
         assert r.m.menu is .None
     }
+    answer(mut r)
     assert [x.name.clone() for x in r.m.song.project().rows] == ["Intro", "Verse", "Chorus", "Break", "Ending"]
     // Escape closes the list. Another template leaves the launcher.
     r.click_on(0, "Project menu")
@@ -72,6 +85,7 @@ test "with the keyboard alone, and a question before a song is replaced" {
     r.click_on(0, "New from template…")
     r.click_on(0, "Beat template")
     r.click_on(0, "Use template")
+    answer(mut r)
     assert track_names(r) == "Drums Bass" && !r.m.launch.open
 }
 

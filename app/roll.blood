@@ -44,7 +44,7 @@ pub enum RollPart { Grid, Velocity }
 pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp }
 
 @derive(Copy, Eq)
-pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane }
+pub enum RollMenu { None, Grid, Scale, Parts, Change, Lane, More }
 
 /// A value of the selected notes that can be typed.
 @derive(Copy, Eq)
@@ -1017,7 +1017,10 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             }
         }
         .Key { pitch } => r.key = pitch
-        .ToggleHear => r.hear = !r.hear
+        .ToggleHear => {
+            r.hear = !r.hear
+            if r.menu is .More { r.menu = .None }
+        }
         // The settings keep the keys while they are changed.
         .Change { msg: asked } => if r.drag.is_none() {
             r.notice = ""
