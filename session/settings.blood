@@ -56,6 +56,7 @@ priv fn store_texts(mut s: Session) {
     let p = std.mem.replace(mut s.p, empty_project())
     store_tracks(mut s, mut p.tracks, mut p.main_effects)
     for x in mut p.others { store_text(mut s, mut x.kept.plugin) }
+    for d in mut p.mix_devices { store_device(mut s, mut d) }
     s.p = p
 }
 
@@ -83,6 +84,7 @@ priv fn without_texts(p: Project) -> Project {
         }
     }
     for d in mut out.main_effects { drop_texts(mut d) }
+    for d in mut out.mix_devices { drop_texts(mut d) }
     out
 }
 
@@ -132,6 +134,7 @@ priv fn with_texts(s: Session, p: Project) -> Project {
         }
     }
     for d in mut whole.main_effects { fill_texts(s.texts, mut d) }
+    for d in mut whole.mix_devices { fill_texts(s.texts, mut d) }
     whole
 }
 
@@ -139,6 +142,10 @@ priv fn mark_texts(texts: Vec<Text>, p: Project, mut used: Vec<bool>) {
     let plugins = [d.plugin.clone() for d in all_devices(p)]
     for x in originals(p) { plugins.push(.Some(x.plugin.clone())) }
     for x in p.others { plugins.push(x.kept.plugin.clone()) }
+    for d in p.mix_devices {
+        plugins.push(d.plugin.clone())
+        if d.original is .Some(x) { plugins.push(.Some(x.plugin.clone())) }
+    }
     for y in plugins {
         let .Some(x) = y else { continue }
         for i in 0..texts.len() { if texts[i].key == x.state || texts[i].key == x.replacement_state { used[i] = true } }
@@ -169,6 +176,10 @@ priv fn trim_texts(mut s: Session) {
 priv fn plugin_text(texts: Vec<Text>, p: Project) -> u64 {
     let size: u64 = 0
     for d in all_devices(p) { if d.plugin is .Some(x) { size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() } }
+    for d in p.mix_devices {
+        if d.plugin is .Some(x) { size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() }
+        if d.original is .Some(y) { size += text_of(texts, y.plugin.state).len() + text_of(texts, y.plugin.replacement_state).len() }
+    }
     for y in originals(p) { let x = y.plugin.clone(); size += text_of(texts, x.state).len() + text_of(texts, x.replacement_state).len() }
     size
 }

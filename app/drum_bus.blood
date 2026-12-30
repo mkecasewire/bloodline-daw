@@ -1,0 +1,37 @@
+/// What the panel of "Drum bus" has beside its settings: the button that gives Boom the key of the song.
+namespace app;
+
+/// The note of Boom nearest to `now` that is the tonic of a key.
+priv fn boom_note(now: f64, tonic: u32) -> f64 {
+    let .Some(p) = catalog.param(catalog.DRUM_BUS, catalog.DB_NOTE) else { return now }
+    let best = now
+    let least = std.f64.INFINITY
+    for note in p.min.to_u32()..p.max.to_u32() + 1 {
+        let way = std.f64.abs(note.to_f64() - now)
+        if note % 12 == tonic && way < least {
+            best = note.to_f64()
+            least = way
+        }
+    }
+    best
+}
+
+/// Gives Boom of the open effect the tonic of the song. A song without a key is asked for one.
+pub fn Model.tune_boom(mut m: Model) {
+    let device = if m.dock is .Some(d) && !d.instrument { d.device } else { 0 }
+    let now = if m.song.device(device) is .Some(x) && x.kind == catalog.DRUM_BUS { x.params[catalog.DB_NOTE.to_u64()] } else {
+        m.notice = "Open a Drum bus first."
+        return
+    }
+    let .Some(k) = m.song.song_key() else { on_song_key(mut m, .Open); return }
+    let _ = write_setting(mut m, device, catalog.DB_NOTE, boom_note(now, k.tonic))
+}
+
+priv fn boom_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let key = m.song.song_key()
+    let note = x.params[catalog.DB_NOTE.to_u64()]
+    let label = if key is .Some(k) { "Boom in ${PITCH_NAMES[k.tonic.to_u64()]}" } else { "Key of the song…" }
+    let there = key is .Some(k) && boom_note(note, k.tonic) == note
+    button(mut v, "boom", label, if there { .On } else { .Plain }, 104.0, 23.0, false, Msg.Device { msg: .TuneBoom })
+    v.describe(0, if key.is_some() { "Give Boom the nearest note of the key of the song" } else { "Boom can follow the key of the song. Choose one first." })
+}

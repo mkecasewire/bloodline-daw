@@ -305,9 +305,12 @@ if (metered?.window) {
   for (let at = 0; Date.now() < end; at += 256, await pause(4)) await play(number, at, noise.subarray(0, 256))
   const during = turns() - before
   assert.ok(during >= 15, `its window moved ${during} times in two seconds`)
-  assert.equal((await companion.settingsOf(number))[3].value, 0, 'the sound was not interrupted')
+  const settings = await companion.settingsOf(number)
+  assert.equal(settings[3].value, 0, 'the sound was not interrupted')
+  const shown = Math.round(settings[4].value * 1000)
+  assert.ok(shown >= 50, `it was told its meters only ${shown} times in two seconds`)
   await companion.close(number)
-  step(`a window with slow meters moves while sound runs (${during} times in two seconds)`)
+  step(`a window with slow meters moves while sound runs (${during} times in two seconds, meters ${shown} times)`)
 }
 
 // The knob of the same plugin multiplies the sound, so a test can work out what a lane does.
@@ -428,6 +431,48 @@ for (const name of ['Listener', 'Mono Listener']) {
 }
 await assert.rejects(companion.listen(plugin.plugin, true), /no second input/)
 step('a second input arrives on its exact frames')
+
+// The space bar in the window of a plugin is for the song, unless the user writes there.
+if (rude && system.key) {
+  const { plugin: number } = await companion.open(rude.id, 48000)
+  await companion.show(number)
+  const spaces = () => events.filter((e) => e.event === 'space').length
+  await system.key(exe, 'space')
+  await until(() => spaces() === 1)
+  await system.key(exe, 'letter')
+  await system.key(exe, 'space')
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(spaces(), 1, 'a space between letters')
+  await system.key(exe, 'enter')
+  await system.key(exe, 'space')
+  await until(() => spaces() === 2)
+  await companion.close(number)
+  step('the space bar in a window is told, except after letters')
+}
+
+if (rude) {
+  // One that is given up while it opens leaves no process behind. A page may have 64 plugins, so these would fill it.
+  for (let i = 0; i < 70; i++) {
+    const stop = new AbortController()
+    const opening = companion.open(rude.id, 48000, stop.signal)
+    stop.abort()
+    await assert.rejects(opening, /closed/)
+  }
+  const { plugin: number } = await companion.open(rude.id, 48000)
+  await companion.close(number)
+  step('plugins that are given up while they open leave nothing behind')
+}
+
+// Its sound tells its controls something on another thread, which is how some analysers get what they draw.
+const teller = list.plugins.find((p) => p.name === 'Teller')
+if (teller && companion.settings) {
+  const { plugin: number } = await companion.open(teller.id, 48000)
+  await play(number, 0, new Float32Array(1000).fill(0.25))
+  const [{ value }] = await companion.settingsOf(number)
+  assert.equal(value, 0.25, 'its window does not hear its sound')
+  await companion.close(number)
+  step('the window of a plugin hears what its sound tells it')
+}
 
 const clock = list.plugins.find((p) => p.name === 'Clock')
 if (clock) {

@@ -1,0 +1,85 @@
+/// Tremolo and pan settings and factory presets in saved order.
+namespace catalog
+
+/// Level, stereo pan or both, a place in `TREMOLO_MODES`.
+pub const TRM_MODE: u32 = 0
+/// How far the level or pan moves, in percent.
+pub const TRM_DEPTH: u32 = 1
+/// Free rate in hertz or locked to the song beat, a place in `TREMOLO_SYNCS`.
+pub const TRM_SYNC: u32 = 2
+/// Speed of the wave when running free, in hertz.
+pub const TRM_RATE: u32 = 3
+/// Length of one cycle when locked to the song beat, a place in `TRM_DIVISIONS`.
+pub const TRM_DIVISION: u32 = 4
+/// Shape of the modulating wave, a place in `TREMOLO_SHAPES`.
+pub const TRM_SHAPE: u32 = 5
+/// Morphs the custom shape from soft to hard, in percent.
+pub const TRM_HARDNESS: u32 = 6
+/// Phase difference between the left and right channels, in degrees.
+pub const TRM_OFFSET: u32 = 7
+/// Splits low and high frequencies and modulates them in anti-phase, in percent.
+pub const TRM_HARMONIC: u32 = 8
+/// How strongly the input level speeds up or slows down the wave, in percent.
+pub const TRM_DYNAMICS: u32 = 9
+/// Dry and wet balance, in percent. Zero passes the dry signal unchanged.
+pub const TRM_MIX: u32 = 10
+/// Number of parameters.
+pub const TRM_PARAMS: u32 = 11
+
+/// The modulation modes by number.
+pub const TREMOLO_MODES: [str; 3] = ["Level", "Pan", "Both"]
+/// The timing modes by number.
+pub const TREMOLO_SYNCS: [str; 2] = ["Free", "In time"]
+/// The wave shapes by number.
+pub const TREMOLO_SHAPES: [str; 6] = ["Sine", "Triangle", "Ramp up", "Ramp down", "Square", "Custom"]
+
+/// Beat-locked cycle lengths by number, from a thirty-second triplet to eight bars.
+pub const TRM_DIVISIONS: [str; 20] = [
+    "1/32T", "1/32", "1/16T", "1/32D", "1/16",
+    "1/8T", "1/16D", "1/8", "1/4T", "1/8D",
+    "1/4", "1/2T", "1/4D", "1/2", "1 bar T",
+    "1/2D", "1 bar", "2 bars", "4 bars", "8 bars",
+]
+
+/// Length of one cycle in beats for each choice in `TRM_DIVISIONS`, strictly ascending.
+pub const TRM_BEATS: [f64; 20] = [
+    1.0 / 12.0, 0.125, 1.0 / 6.0, 0.1875, 0.25,
+    1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75,
+    1.0, 4.0 / 3.0, 1.5, 2.0, 8.0 / 3.0,
+    3.0, 4.0, 8.0, 16.0, 32.0,
+]
+
+/// One tremolo and pan setting in saved order.
+pub fn tremolo_param(index: u32) -> Option<Param> {
+    match index {
+        TRM_MODE => .Some(choice("Mode", 2.0, 0.0))
+        TRM_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 60.0))
+        TRM_SYNC => .Some(choice("Sync", 1.0, 0.0))
+        TRM_RATE => .Some(knob("Rate", "Hz", 0.1, 20.0, 4.0))
+        TRM_DIVISION => .Some(choice("Division", 19.0, 10.0))
+        TRM_SHAPE => .Some(choice("Shape", 5.0, 0.0))
+        TRM_HARDNESS => .Some(knob("Hardness", "%", 0.0, 100.0, 0.0))
+        TRM_OFFSET => .Some(knob("Offset", "°", 0.0, 180.0, 0.0))
+        TRM_HARMONIC => .Some(knob("Harmonic", "%", 0.0, 100.0, 0.0))
+        TRM_DYNAMICS => .Some(knob("Dynamics", "%", -100.0, 100.0, 0.0))
+        TRM_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        _ => .None
+    }
+}
+
+/// A name and a value for every parameter, in index order.
+pub struct TremoloSound {
+    pub name: str
+    pub values: [f64; 11]
+}
+
+/// Six starting points covering amp tremolo, harmonic sway, wide panning and beat-synced chops.
+pub const TREMOLO_SOUNDS: [TremoloSound; 6] = [
+    //                                       mode, depth, sync, rate, div, shape, hard, offset, harm, dyn, mix
+    TremoloSound { name: "Classic amp", values: [0.0, 65.0, 0.0, 4.2, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0] }
+    TremoloSound { name: "Harmonic sway", values: [0.0, 75.0, 0.0, 3.5, 10.0, 0.0, 0.0, 0.0, 100.0, 0.0, 100.0] }
+    TremoloSound { name: "Wide pad pan", values: [1.0, 80.0, 1.0, 4.0, 17.0, 0.0, 0.0, 180.0, 0.0, 0.0, 100.0] }
+    TremoloSound { name: "Eighth chop", values: [0.0, 100.0, 1.0, 4.0, 7.0, 4.0, 100.0, 0.0, 0.0, 0.0, 100.0] }
+    TremoloSound { name: "Triplet bounce", values: [2.0, 85.0, 1.0, 4.0, 5.0, 5.0, 65.0, 90.0, 0.0, 0.0, 100.0] }
+    TremoloSound { name: "Dynamic tremble", values: [0.0, 70.0, 0.0, 3.0, 10.0, 1.0, 0.0, 0.0, 35.0, 75.0, 100.0] }
+]
