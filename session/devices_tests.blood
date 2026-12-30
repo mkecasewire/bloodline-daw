@@ -156,8 +156,14 @@ test "devices survive saving, and damaged ones are refused" {
 test "amp and multiband settings round trip alongside older devices" {
     let old = rack()
     let s = Session.new()
-    s.load(std.bytes.of_str(old.save().replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")))?
-    assert s.project() == old.project()
+    let v6 = old.save().replace("\"version\":7", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let v5 = v6.replace("\"version\":6", "\"version\":5").replace(",\"plugin\":null", "")
+    assert v6.contains("\"version\":6") && !v6.contains("lanes")
+    assert v5.contains("\"version\":5") && !v5.contains("plugin")
+    for file in [v5, v6] {
+        s.load(std.bytes.of_str(file))?
+        assert s.project() == old.project()
+    }
     // Bass amp on the track and a 3.5:1 ratio in the third band on the main output.
     assert s.add_effect(1, catalog.AMP, 0) == .Some(9) && s.set_device_param(9, 0, 4.0)
     assert s.add_effect(0, catalog.MULTIBAND, 0) == .Some(10) && s.set_device_param(10, 26, 3.5)
