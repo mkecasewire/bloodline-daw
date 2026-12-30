@@ -114,6 +114,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.prune()
         }
         .Lane { id, msg: asked } => cmds = m.on_auto(id, move asked, move cmds)
+        .LaneRange { msg: asked } => cmds = m.on_lane_range(move asked, move cmds)
         .ShowLane { of } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""

@@ -315,7 +315,8 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   share of the range. `clear_lane_range` and `move_lane_range` work on a range of time and leave the curve outside it alone.
 - A copied track or effect brings its lanes, which name the new ids. Lanes go with their device or send. `ripple` moves
   automation with the bars.
-- `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. It takes the curve
+- `session/carry.blood` takes automation along when clips are moved, copied, pasted, repeated or deleted. A trim takes away what lies
+  under the piece that it cuts off, and a split changes nothing. It takes the curve
   under them from the project before the edit, lays it over the lanes at the new place, and adds points at the edges only
   where they change something. On another track a lane goes to the control with the same role: volume, pan, the send to the
   same return, or the device of the same kind and number. `take_left_behind` says once that some found none.
@@ -941,6 +942,11 @@ list of `session.Point`, but no project state:
   answer the status bar and `app_cursor`.
 
 Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
+`app/lane_range.blood` works on the selected time (`AutoLane.act`): copying, scaling, mirroring and shapes, all in height, the
+place between the lowest and the highest value. `AutoLane.kept` is the copied range, which `Model.autos.kept` hands from lane to
+lane, those of the note editor too. `Model.on_lane_range` sends a command from the search to the lane that has a range.
+`AutoLane.live` holds the courses that `Model.written` gives while a move is written, drawn over the curve.
+
 Curves with more than 192 corners in view are painted by pixel columns, because a canvas draws at most 256 strokes.
 
 `app/song_lanes.blood` joins the lanes to the project. `Model.autos` holds the open ones: view state, neither saved nor
