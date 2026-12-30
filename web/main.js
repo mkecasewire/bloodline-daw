@@ -1553,6 +1553,7 @@ function pluginCalls() {
     texts: (device, setting, all) =>
       woken(lend(ui.exports, [new TextEncoder().encode(JSON.stringify(all))], (ptr, length) => ui.exports.app_plugin_texts(ui.handle, device, setting, ptr, length))),
     writes: () => !!ui.exports.app_plugin_writes(ui.handle),
+    stays: (device, setting) => !!ui.exports.app_plugin_stays(ui.handle, device, setting),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
     listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),

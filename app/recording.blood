@@ -213,6 +213,11 @@ pub fn Model.finish_take(mut m: Model) {
     // Asked again while saving, the host tries again if it ran out of memory.
     if !(m.rec.stage is .Saving) { m.close_notes(); m.rec.then = .None }
     m.rec.stage = .Saving
+    if m.clock.playing {
+        // What a hand writes belongs to the song as it is now. The end of the take takes back any drag.
+        m.song.commit()
+        m.settle_moves()
+    }
     m.place(m.position(), false)
     m.ask(STOP, 0.0)
     // Notes are here already, only audio has to come from the host.

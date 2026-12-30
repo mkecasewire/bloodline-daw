@@ -1,0 +1,172 @@
+/// Work on whole automation lanes: copying one to another control, moving all of a track in time, and finding those whose
+/// setting is gone. Also the menu that says how moves are written.
+namespace app;
+
+priv const WAYS_MENU_W: f64 = 250.0
+priv const MOVE_LANES_W: f64 = 330.0
+priv const GONE_W: f64 = 440.0
+priv const GONE_ROWS: u64 = 8
+
+/// What the menus and commands for whole lanes ask for.
+pub enum LaneToolMsg {
+    /// Opens the menu of ways to write at a place.
+    Ways { x: f64, y: f64 }
+    Way { way: WriteWay }
+    Copy { of: session.Control }
+    /// Puts what was copied on this control, at the same place in the song. A whole lane takes the place of the one there.
+    Paste { of: session.Control }
+    /// Opens the panel that moves all lanes of a track.
+    Move { track: u32 }
+    Typed { change: ui.FieldChange }
+    Shift { track: u32, later: bool }
+    /// Lists the lanes whose setting is gone.
+    Lost
+    Remove { of: session.Control }
+    RemoveAll
+}
+
+/// Handles a message for whole lanes.
+pub fn Model.on_lane_tool(mut m: Model, move msg: LaneToolMsg, mut cmds: ui.Cmds<Msg>) {
+    if !(msg is .Typed { .. }) { m.finish_edit(); m.notice = "" }
+    match move msg {
+        .Ways { x, y } => m.menu = .WriteWays { x, y }
+        .Way { way } => { m.menu = .None; m.write_as(way) }
+        .Copy { of } => { m.menu = .None; let _ = m.act_on(of, .CopyLane) }
+        .Paste { of } => {
+            m.menu = .None
+            if m.act_on(of, .PasteInPlace) { m.show_lane(of, mut cmds) }
+        }
+        .Move { track } => {
+            m.menu = .MoveLanes { track }
+            m.autos.by.set("1")
+            m.autos.by.select_all()
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("move-lanes").child("amount").child("beats"))
+        }
+        .Typed { change } => { let _ = m.autos.by.apply_change(change) }
+        .Shift { track, later } => m.shift_by(track, later)
+        .Lost => m.menu = .LostLanes
+        .Remove { of } => { let _ = m.song.set_lane_points(of, []) }
+        .RemoveAll => {
+            m.song.commit()
+            m.song.begin()
+            for of in m.lost_lanes() { let _ = m.song.set_lane_points(of, []) }
+            m.song.commit()
+            m.menu = .None
+        }
+    }
+}
+
+// Copies the lane of a control or puts what was copied there. True if the project has changed.
+priv fn Model.act_on(mut m: Model, of: session.Control, act: RangeAct) -> bool {
+    if m.song.control_range(of).is_none() { return false }
+    let none = ui.Id.root()
+    let l = AutoLane.new(0, none, none, "", lane_knob(m, of), m.song.control_value(of) ?? m.plugin_value(of) ?? 0.5)
+    if m.song.lane(of) is .Some(x) { let _ = l.show(x.points) }
+    let before = l.list.clone()
+    l.kept = std.mem.replace(mut m.autos.kept, .None)
+    l.act(act)
+    m.autos.kept = std.mem.replace(mut l.kept, .None)
+    m.notice = l.notice.clone()
+    if l.list == before { return false }
+    // A plugin's lane keeps what the plugin calls the setting.
+    if l.knob is .Plugin { m.song.name_setting(of, m.setting_name(of)) }
+    if m.song.set_lane_points(of, l.list) { return true }
+    m.notice = "A project holds up to ${session.MAX_LANES} lanes with ${session.MAX_POINTS} points."
+    false
+}
+
+// A number of beats, or a part of one such as 1/4.
+priv fn parse_beats(text: str) -> Option<f64> {
+    let parts = text.split("/")
+    let .Some(x) = parse_number(parts[0], "beats") else { return .None }
+    if parts.len() == 1 { return .Some(x) }
+    let .Some(y) = parse_number(parts[1], "") else { return .None }
+    if parts.len() == 2 && y > 0.0 { .Some(x / y) } else { .None }
+}
+
+priv fn Model.shift_by(mut m: Model, track: u32, later: bool) {
+    let beats = parse_beats(m.autos.by.value) ?? 0.0
+    if !(beats > 0.0 && beats < session.MAX_BEATS) { m.notice = "Type a number of beats such as 2, 0.5 or 1/4."; return }
+    if m.song.shift_lanes(track, if later { beats } else { -beats }) {
+        m.notice = "Moved all automation of ${m.owner_name(track)} ${short_number(beats, 3)} ${if beats == 1.0 { "beat" } else { "beats" }} ${if later { "later" } else { "earlier" }}."
+    } else { m.notice = "${m.owner_name(track)} has no automation that can move." }
+}
+
+priv fn Model.owner_name(m: Model, track: u32) -> str { if m.song.track(track) is .Some(t) { t.name.clone() } else { "Main" } }
+
+/// The lanes of settings that their plugin does not have any more. A plugin that has not listed its settings may still have
+/// them. The lanes of a deleted effect go with it.
+pub fn Model.lost_lanes(m: Model) -> Vec<session.Control> {
+    let p = m.song.project()
+    let all: Vec<session.Control> = []
+    for t in p.tracks { for l in t.lanes { all.push(session.Control { track: t.id, target: l.target, param: l.param }) } }
+    for l in p.main_lanes { all.push(session.Control { track: 0, target: l.target, param: l.param }) }
+    [of for of in all if m.song.device(of.target) is .Some(d) && d.plugin.is_some() && {
+        let settings = m.listed(of.target)
+        !settings.is_empty() && !settings.view_of().any({ x => x.id == of.param })
+    }]
+}
+
+/// The menu beside **Write**.
+pub fn write_ways(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    panel(mut v, m, x, y, WAYS_MENU_W, WRITE_WAYS.len().to_f64() * 40.0) { mut v =>
+        for i in 0..WRITE_WAYS.len() { v.col_ix(i, ui.Box { h: px(40.0) }) { mut v =>
+            let (way, name, about) = WRITE_WAYS[i]
+            item(mut v, "way", name, WAYS_MENU_W, m.moves.way == way, Msg.LaneTool { msg: .Way { way } })
+            v.stack("about", ui.Box { h: px(16.0) }) { mut v => write(mut v, about, 10.0, 0.0, WAYS_MENU_W - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        } }
+    }
+}
+
+/// The panel that moves all lanes of a track.
+pub fn draw_move_lanes(mut v: ui.View<Msg>, m: Model, track: u32) {
+    let w = MOVE_LANES_W
+    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 116.0) { mut v =>
+        v.col("move-lanes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            whole_line(mut v, "title", "Move all automation of ${m.owner_name(track)}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.row("amount", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: px(72.0), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, ui.FACE_MONO)) }
+                v.text_field("beats", "Beats to move by", m.autos.by, spec, |move change| Msg.LaneTool { msg: .Typed { change } })
+                v.on_key(.Enter, ui.Mods {}, Msg.LaneTool { msg: .Shift { track, later: true } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                line(mut v, "unit", "beats", 12.0, 0, TEXT)
+                v.space()
+                button(mut v, "earlier", "Earlier", .Plain, 74.0, 26.0, false, Msg.LaneTool { msg: .Shift { track, later: false } })
+                button(mut v, "later", "Later", .Plain, 74.0, 26.0, false, Msg.LaneTool { msg: .Shift { track, later: true } })
+            }
+            v.row("foot", ui.Box { h: px(26.0) }) { mut v =>
+                v.space()
+                button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// The list of lanes whose setting is gone.
+pub fn draw_lost_lanes(mut v: ui.View<Msg>, m: Model) {
+    let all = m.lost_lanes()
+    let shown = std.num.min(all.len(), GONE_ROWS)
+    let w = GONE_W
+    let h = 104.0 + ITEM_H * std.num.max(1, shown).to_f64()
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), w, h) { mut v =>
+        v.col("lost-lanes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            whole_line(mut v, "title", "Automation of settings that are gone", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.col("rows", ui.Box { h: px(ITEM_H * std.num.max(1, shown).to_f64()) }) { mut v =>
+                if all.is_empty() { whole_line(mut v, "none", "Every lane has its setting. Plugins that are not open are not checked.", 11.0, 0, DIM_TEXT) }
+                for i in 0..shown { v.row_ix(i, ui.Box { h: px(ITEM_H), align: .Center }) { mut v =>
+                    let of = all[i]
+                    let name = "${m.owner_name(of.track)}: ${knob_name(m, of)}"
+                    v.stack("name", ui.Box { w: px(w - 108.0), h: px(ITEM_H) }) { mut v => write(mut v, name, 0.0, 5.0, w - 112.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+                    value_button(mut v, "remove", "Remove the automation of $name", "Remove", .Plain, 74.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.LaneTool { msg: .Remove { of } })
+                } }
+            }
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                if all.len() > shown { line(mut v, "more", "and ${all.len() - shown} more", 11.0, 0, DIM_TEXT) }
+                v.space()
+                if !all.is_empty() { button(mut v, "all", "Remove all", .Plain, 90.0, 26.0, false, Msg.LaneTool { msg: .RemoveAll }) }
+                button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

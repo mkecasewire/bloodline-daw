@@ -1,0 +1,74 @@
+/// Whole lanes: copied, moved in time and removed when their setting is gone.
+namespace app;
+
+priv fn lane_tool(mut r: Rig, move msg: LaneToolMsg) {
+    let _ = on(mut r.m, .LaneTool { msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "a lane goes to another control and track with its range fitted" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let pan = session.Control { track: a, target: 0, param: session.PAN }
+    let xs = [session.Point { beat: 2.0, value: -1.0, bend: 0.5 }, session.Point { beat: 6.0, value: 1.0 }, session.Point { beat: 9.0, value: 0.0 }]
+    assert r.m.song.set_lane_points(pan, xs) && r.m.song.set_lane_points(volume_of(b), [session.Point { beat: 1.0, value: 0.5 }])
+    let before = r.m.song.save()
+    lane_tool(mut r, .Copy { of: pan })
+    // The same control elsewhere gets the same points.
+    lane_tool(mut r, .Paste { of: session.Control { track: b, ..pan } })
+    assert r.m.song.lane(session.Control { track: b, ..pan }) is .Some(l) && l.points.view_of() == xs
+    // Another range: from the lowest to the highest value, and what was there goes.
+    lane_tool(mut r, .Paste { of: volume_of(b) })
+    let .Some(l) = r.m.song.lane(volume_of(b)) else { assert false; return }
+    assert l.points.len() == 3 && l.points[0] == session.Point { beat: 2.0, value: 0.0, bend: 0.5 } && std.f64.abs(l.points[1].value - session.MAX_GAIN) < 0.001
+    assert std.f64.abs(l.points[2].value - fader_gain(0.5)) < 0.000001
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a stretch lands at the same place in the song, over what is there" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let (from, to) = (session.Control { track: a, target: 0, param: session.PAN }, session.Control { track: b, target: 0, param: session.PAN })
+    assert r.m.song.set_lane_points(from, [session.Point { beat: 0.0, value: 0.0 }, session.Point { beat: 8.0, value: 0.8 }])
+    r.m.autos.kept = .Some(LaneCopy { knob: .Pan, points: [session.Point { beat: 0.0, value: 0.2 }, session.Point { beat: 2.0, value: 0.4 }], at: 2.0 })
+    assert r.m.song.set_lane_points(to, [session.Point { beat: 0.0, value: -0.5 }])
+    lane_tool(mut r, .Paste { of: to })
+    assert points_of(r, to) == "0:-0.5 2:-0.5 2:0.2 4:0.4 4:-0.5"
+}
+
+test "all automation of a track moves by the beats that were typed" {
+    let r = Rig.new()
+    let (a, b) = (r.m.song.project().tracks[0].id, r.m.song.project().tracks[1].id)
+    let pan = session.Control { track: a, target: 0, param: session.PAN }
+    assert r.m.song.set_lane_points(volume_of(a), [session.Point { beat: 0.0, value: 1.0 }, session.Point { beat: 4.0, value: 0.0 }])
+    assert r.m.song.set_lane_points(pan, [session.Point { beat: 3.0, value: 0.5 }]) && r.m.song.set_lane_points(volume_of(b), [session.Point { beat: 3.0, value: 0.5 }])
+    lane_tool(mut r, .Move { track: a })
+    r.m.autos.by.set("1/2")
+    r.press_button("Earlier")
+    assert r.m.menu is .MoveLanes { .. } && points_of(r, volume_of(a)) == "0:0.88 3.5:0" && points_of(r, pan) == "2.5:0.5" && points_of(r, volume_of(b)) == "3:0.5"
+    r.m.autos.by.set("soon")
+    r.press_button("Later")
+    assert r.m.notice.contains("Type a number") && points_of(r, pan) == "2.5:0.5"
+    let _ = r.m.song.undo()
+    assert points_of(r, volume_of(a)) == "0:1 4:0" && points_of(r, pan) == "3:0.5"
+}
+
+test "lanes of settings that a plugin has lost are listed and removed in one step" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let device = r.m.song.add_plugin(track, "AB12", "Pro-Q 3", "FabFilter", 0) ?? 0
+    let first = session.Control { track, target: device, param: 7 }
+    let (second, third) = (session.Control { param: 8, ..first }, session.Control { param: 9, ..first })
+    for of in [first, second, third] { assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.5 }]) }
+    // Until the plugin has listed its settings nobody knows.
+    assert r.m.lost_lanes().is_empty()
+    r.m.vst.lanes.listed.insert(device, [PluginSetting { id: 7, name: "Gain", value: 0.5 }])
+    assert r.m.lost_lanes().view_of() == [second, third]
+    lane_tool(mut r, .Lost)
+    r.press_button("Remove all")
+    assert r.m.menu is .None && r.m.lost_lanes().is_empty() && r.m.song.lane(first).is_some()
+    let _ = r.m.song.undo()
+    assert r.m.lost_lanes().len() == 2
+}

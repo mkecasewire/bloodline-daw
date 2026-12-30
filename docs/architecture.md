@@ -1005,7 +1005,8 @@ app_plugin_moved(h, device: u32, setting: u32) -> bool     the user turned this 
 app_stand_ins(h, mut out: [u8]) -> u32           the remembered choices for missing plugins as JSON; writes only if `out` holds it
 app_use_stand_ins(h, json: [u8]) -> bool         take them again from the host's settings; false changes nothing
 app_plugin_writes(h) -> bool                      whether a knob turned in a plugin's window writes its lane now
-app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool    a hand touches (0), moves (1) or releases (2) that knob; true while it writes, and for 2 if there is a lane now
+app_plugin_stays(h, device: u32, setting: u32) -> bool     whether that knob was let go, but its last value is written until the song stops
+app_plugin_turned(h, device: u32, setting: u32, phase: u32, value: f64) -> bool    a hand touches (0), moves (1) or releases (2) that knob; true while it writes, and for 2 if there is a lane now or its value stays
 app_clicks(h, mut out: [f64]) -> u32             the metronome: level in dB, sound, clicks in a beat, when, whether the song has them now; 5
 app_use_clicks(h, level: f64, sound: u32, parts: u32, time: u32) -> bool   restores the first four; false for bad values
 app_carry(h, set: u32) -> bool                   whether automation goes along with clips; 1 and 0 set it, others only ask
@@ -1415,6 +1416,14 @@ fader and setting follows. `Model.refuse_led` keeps them from being set by hand:
 `set_knob` and `write_setting` give their value to `write_value` before they touch the project. `tick_moves` follows the
 playhead before each frame and starts a new run where it jumps. Letting go writes all runs at once, so a drag's own
 session gesture stays empty. A setting that does not go through these two functions is not written.
+`Moves.way` says what a move becomes. With `Stay` a control that was let go rests: it stays in `held` and is written when the song
+stops. With `Trim` the course of the hand is kept as it is, and `Trim.curve` (`app/lane_trim.blood`) makes the new lane of it and the
+old one, by a factor for levels and settings on a logarithmic slider and by a sum for others. Until then the control is held at the
+trimmed value of its lane, frame by frame. Moves are written during a take too: `finish_take` writes what is held.
+
+`app/lane_tools.blood` works on whole lanes: copying one to another control (`RangeAct.CopyLane` and `PasteInPlace`), moving all of a
+track (`Session.shift_lanes`) and removing those of settings that a plugin does not list any more (`Model.lost_lanes`). A project
+cannot hold the lane of a deleted effect.
 
 ## Turning a recording into notes
 
@@ -2158,6 +2167,7 @@ What a hand does in a window goes to `app_plugin_turned`. If **Write** is on and
 the playhead, as for its own controls, and answers true. Until the hand lets go, `movesOf` gives the plugin the value of the hand in
 place of the lane, and nothing is kept in the settings of the plugin. The release writes the lane before it returns, so the new lane
 follows without a gap. A plugin that never says when a hand comes and goes has let go after half a second without a move.
+While `app_plugin_stays` is true after a release, the plugin keeps the value of the hand; `sync` ends that once the song has stopped.
 
 A plugin with a second input can listen to a track. `Session.plugin_key_input` gives the plan of that track, before or after its
 effects, with the results of the plugins in it, and with its and our track delay. An engine of its own plays it (`stage.side`), started earlier

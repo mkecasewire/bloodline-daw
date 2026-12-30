@@ -21,12 +21,22 @@ pub enum LaneShape { RampUp, RampDown, Sine, Triangle, Steps }
 pub const LANE_SHAPES: [(str, LaneShape); 5] = [("Ramp up", .RampUp), ("Ramp down", .RampDown), ("Sine", .Sine), ("Triangle", .Triangle), ("Steps", .Steps)]
 
 @derive(Copy, Eq)
-pub enum RangeAct { Copy, Cut, Paste, Duplicate, Larger, Smaller, Flip, Reverse, Shape { shape: LaneShape } }
+pub enum RangeAct { CopyLane, PasteInPlace, Copy, Cut, Paste, Duplicate, Larger, Smaller, Flip, Reverse, Shape { shape: LaneShape } }
 
 /// A copied range: what it was copied from, and its points from beat 0 on, with one at both ends.
 pub struct LaneCopy {
     knob: LaneKnob
     points: Vec<session.Point>
+    // The beat that it was copied from, and whether it is all of its lane.
+    at: f64
+    whole: bool = false
+}
+
+// Its points for a lane of this kind. In another unit they keep their height.
+priv fn LaneCopy.fitted(c: LaneCopy, k: LaneKnob) -> Vec<session.Point> {
+    let (from, to) = (c.knob.param(), k.param())
+    if c.knob == k { return c.points.clone() }
+    [session.Point { value: k.value(to, c.knob.up(from, p.value)), ..p } for p in if k.bends() { c.points.clone() } else { session.straightened(c.points) }]
 }
 
 /// Whether time is selected, or several points.
@@ -105,19 +115,31 @@ priv fn is_idle(before: [session.Point], x: session.Point, next: Option<session.
 /// Does something with the selected range. The caller stores the new points.
 pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
     let part = l.part()
-    if act is .Paste {
+    if act is .CopyLane {
+        if l.list.is_empty() { l.notice = "This lane has no points to copy."; return }
+        let at = l.list[0].beat
+        l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - at, ..p } for p in l.list], at, whole: true })
+        l.notice = "Copied the lane. Paste it into any other lane, or right-click another control and choose Paste automation."
+        return
+    }
+    if act is .Paste | .PasteInPlace {
         let .Some(kept) = l.kept.clone() else { l.notice = "Copy a range of an automation lane first."; return }
-        let (from, to) = (kept.knob.param(), l.knob.param())
-        let xs = if kept.knob == l.knob { kept.points.clone() }
-            else { [session.Point { value: l.knob.value(to, kept.knob.up(from, p.value)), ..p } for p in if l.knob.bends() { kept.points.clone() } else { session.straightened(kept.points) }] }
-        l.put_at(xs, if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
+        let xs = kept.fitted(l.knob)
+        if kept.whole {
+            // A whole lane takes the place of another one.
+            l.list = [session.Point { beat: std.f64.min(session.MAX_BEATS, p.beat + kept.at), ..p } for p in xs]
+            l.picked = Vec.filled(l.list.len(), false)
+            l.pick_none()
+            return
+        }
+        l.put_at(xs, if act is .PasteInPlace { kept.at } else if part is .Some(s) { s.0 } else { std.f64.clamp(l.playhead, 0.0, session.MAX_BEATS) })
         return
     }
     let .Some(s) = part else { l.notice = "Hold Shift and drag in the lane to select time first."; return }
     let xs = l.stretch(l.list, s.0, s.1)
     match act {
         .Copy | .Cut => {
-            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, ..p } for p in xs] })
+            l.kept = .Some(LaneCopy { knob: l.knob, points: [session.Point { beat: p.beat - s.0, ..p } for p in xs], at: s.0 })
             if act is .Cut { l.clear_part(s.0, s.1) } else { l.notice = "Copied. Ctrl+V pastes it at the selection or the playhead, in any lane." }
         }
         .Duplicate => l.put_at(xs, s.1)
@@ -133,7 +155,7 @@ pub fn AutoLane.act(mut l: AutoLane, act: RangeAct) {
             value: xs[xs.len() - 1 - i].value, bend: if i + 1 == xs.len() { 0.0 } else { -xs[xs.len() - 2 - i].bend }
         } for i in 0..xs.len()])
         .Shape { shape } => l.shaped(shape, xs)
-        .Paste => ()
+        .Paste | .PasteInPlace | .CopyLane => ()
     }
 }
 
@@ -332,6 +354,8 @@ pub fn range_commands() -> Vec<Command> {
         on_range("Copy", "Ctrl+C", .Range { act: .Copy }),
         on_range("Cut", "Ctrl+X", .Range { act: .Cut }),
         Command { needs: .AutoLane, ..on_range("Paste", "Ctrl+V", .Range { act: .Paste }) },
+        Command { needs: .AutoLane, ..on_range("Paste at the same place in the song", "", .Range { act: .PasteInPlace }) },
+        Command { needs: .AutoLane, ..on_range("Copy the whole lane", "", .Range { act: .CopyLane }) },
         on_range("Duplicate", "Ctrl+D", .Range { act: .Duplicate }),
         on_range("Larger", "Alt+Up", .Range { act: .Larger }),
         on_range("Smaller", "Alt+Down", .Range { act: .Smaller }),
