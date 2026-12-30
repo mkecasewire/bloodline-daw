@@ -34,7 +34,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                         draw_lanes(mut v, m)
                         draw_take(mut v, m)
                         draw_autos(mut v, m)
-                        if m.song.project().tracks.is_empty() { draw_empty(mut v) }
+                        if m.song.project().tracks.is_empty() { draw_empty(mut v, m) }
                     }
                     draw_main_autos(mut v, m, false)
                     draw_seconds(mut v, m)
@@ -101,7 +101,7 @@ priv fn arrow(mut v: ui.View<Msg>, x: f64, y: f64) {
     }
 }
 
-priv fn draw_empty(mut v: ui.View<Msg>) {
+priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
     v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
         let title = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
         v.text("title", "Drop audio or MIDI files here to start", title)
@@ -110,8 +110,13 @@ priv fn draw_empty(mut v: ui.View<Msg>) {
             button(mut v, "audio", "Add audio track", .Plain, 110.0, 28.0, false, Msg.AddTrack)
             button(mut v, "instrument", "Add instrument track", .Plain, 134.0, 28.0, false, Msg.AddInstrument)
             button(mut v, "demo", "Load the demo song", .Plain, 140.0, 28.0, false, Msg.Demo)
+            button(mut v, "songs", "Songs…", .Plain, 70.0, 28.0, false, Msg.Song { action: .Show })
         }
         draw_template_buttons(mut v)
+        v.row("backup", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            line(mut v, "last", m.backup, 12.0, 0, DIM_TEXT)
+            button(mut v, "open", "Back up all songs…", .Plain, 130.0, 24.0, false, Msg.Song { action: .BackUp })
+        }
     }
 }
 

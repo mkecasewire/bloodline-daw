@@ -270,7 +270,7 @@ pub fn draw_live_set(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 write(mut v, if x.by_name(i) { "by name" } else if x.by_place(i) { "by place" } else if x.found[i] { "found" } else { "missing" }, LIVE_W - 86.0, y, 70.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
             }
             if !m.song.project().tracks.is_empty() {
-                write(mut v, "This replaces the open project. Saved versions stay in Earlier versions.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
+                write(mut v, "This makes a new song. The open one stays in Songs.", 16.0, h - 56.0, LIVE_W - 32.0, 14.0, DIM_TEXT, small)
             }
             if unsure > 0 {
                 let what = if unsure == 1 { "1 has the right name, but may be from another song." } else { "$unsure have the right name, but may be from another song." }

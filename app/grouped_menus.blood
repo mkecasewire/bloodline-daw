@@ -49,6 +49,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Project, "", "Save a copy", "Save a copy")
     (.Project, "", "Export…", "Export song or tracks as WAV…")
     (.Project, "Project", "Rename", "Rename the project")
+    (.Project, "Project", "Songs…", "Songs…")
+    (.Project, "Project", "Back up all songs…", "Back up all songs…")
     (.Project, "Project", "New from template…", "New from template…")
     (.Project, "Project", "Earlier versions…", "Earlier versions…")
     (.Project, "Project", "Load the demo song", "Load the demo song")
