@@ -261,7 +261,7 @@ pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
 /// The menu of changes, the plain ones on the left.
 pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
     let w = 276.0
-    roll_menu(mut v, std.f64.min(719.0, r.w - FILES_W - w - 8.0), w, PLAIN_TOOLS) { mut v =>
+    roll_menu(mut v, std.f64.min(714.0, r.w - FILES_W - w - 8.0), w, PLAIN_TOOLS) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, NOTE_TOOLS.len())] {
                 v.col(key, ui.Box { w: px(w / 2.0) }) { mut v =>

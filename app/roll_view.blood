@@ -120,7 +120,7 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             v.text("effect", "Moves ${q.changed} ${if q.changed == 1 { "note" } else { "notes" }}.$lost", style)
             return
         }
-        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 118.0, 23.0, false, ask(.Open { menu: .Scale }))
+        button(mut v, "key", "${PITCH_NAMES[r.tonic.to_u64()]} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale }))
         button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock))
         button(mut v, "quantise", "Quantise", .Plain, 60.0, 23.0, false, ask(.Quantise))
         value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear))

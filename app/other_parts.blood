@@ -3,7 +3,7 @@ namespace app;
 
 priv const PART_W: f64 = 176.0
 /// How far the button is into the tools of the note editor.
-priv const PARTS_X: f64 = 615.0
+priv const PARTS_X: f64 = 609.0
 
 /// Which other parts show behind the notes. Kept while the app is open.
 pub struct Parts { pub on: bool = false, pub hidden: Vec<u32> = [] }
