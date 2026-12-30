@@ -142,10 +142,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             let now = m.clock.now
             m.tap(now)
         }
-        .ToggleFollow => {
-            m.follow = !m.follow
-            m.follow_paused = false
-        }
+        .View { action } => m.view_command(action)
         .FitSong => m.fit()
         .ToggleSnap => m.snapping = !m.snapping
         .SetGrid { grid } => m.grid = grid

@@ -361,6 +361,8 @@ const CALLS = {
     app_input_level: ['h', 'px'],
     app_take: ['h', 'id', 'time', 'time', 'channels'],
     app_cursor: ['h'],
+    app_view: ['h', 'channel'],
+    app_restore_view: ['h', 'px', 'time', 'px'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
