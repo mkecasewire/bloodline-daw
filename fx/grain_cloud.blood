@@ -1,0 +1,218 @@
+/// Keeps the last four seconds of the sound and plays a cloud of short grains from them.
+///
+/// What chance decides about a grain comes from the place in the song where it starts, so the same song always gives the
+/// same cloud. Overlapping grains are averaged, and what scattered ones lose by cancelling each other is made up from the
+/// power of the last 30 ms, as in `granular/`. Only the average goes into the memory again, so feedback cannot grow.
+/// Grains read between samples with `audio.hermite4`.
+namespace fx
+
+/// Time for the recording to fade out before a freeze and in after it.
+priv const RECORD_FADE_S: f64 = 0.005
+/// Where the numbers of chance for the grains begin.
+priv const GRAIN_SEED: u32 = 0x6c0d
+/// A jump in the song, in beats. The tempo cannot move the place that far within a block.
+priv const PLACE_JUMP: f64 = 0.03125
+
+@derive(Copy)
+priv struct CloudGrain {
+    /// The frame of the recording it reads next, and how far it goes from there.
+    pos: f64
+    step: f64
+    age: u64 = 0
+    frames: u64
+    left: f32
+    right: f32
+}
+
+priv struct GrainCloud {
+    rate: f64
+    values: Vec<f64>
+    left: Vec<f32>
+    right: Vec<f32>
+    /// Frames recorded so far. It begins at the size of the memory, so that no place lies before 0.
+    written: u64
+    /// Frames of the four seconds that are filled, counted from the first sound on.
+    filled: u64 = 0
+    /// Frozen before there was any sound: it records four seconds first.
+    waiting: bool = false
+    recording: Glide
+    grains: Vec<CloudGrain>
+    /// Frames until the next free grain.
+    wait: f64 = 0.0
+    feedback: Glide
+    mix: Glide
+    power_in: f32 = 0.0
+    power_out: f32 = 0.0
+    /// The place in the song of the next frame, in frames and beats, and the tempo.
+    frame: f64 = 0.0
+    beat: f64 = 0.0
+    bpm: f64 = DEFAULT_BPM
+}
+
+priv fn new_grain_cloud(rate: f64) -> GrainCloud {
+    let size = pow2_ring_cap(frames_in(catalog.GRAINS_MEMORY, rate) + 8)
+    GrainCloud {
+        rate
+        values: Vec.filled(catalog.GRAINS_PARAMS, 0.0)
+        left: Vec.filled(size, 0.0)
+        right: Vec.filled(size, 0.0)
+        written: size
+        recording: Glide { now: 1.0, target: 1.0 }
+        grains: Vec.with_capacity(catalog.GRAINS_MOST)
+        feedback: Glide {}
+        mix: Glide {}
+    }
+}
+
+priv fn grain_cloud_set(mut u: GrainCloud, index: u64, value: f64, snap: bool) {
+    if index == catalog.GRAINS_FREEZE && value != u.values[index] { u.waiting = value == 1.0 && u.filled == 0 }
+    u.values[index] = value
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    match index {
+        catalog.GRAINS_FEEDBACK => glide_to(mut u.feedback, value / 100.0, n)
+        catalog.GRAINS_MIX => glide_to(mut u.mix, value / 100.0, n)
+        _ => ()
+    }
+}
+
+priv fn grain_cloud_reset(mut u: GrainCloud) {
+    std.slice.fill(mut u.left, 0.0)
+    std.slice.fill(mut u.right, 0.0)
+    u.written = u.left.len()
+    u.filled = 0
+    u.waiting = u.values[catalog.GRAINS_FREEZE] == 1.0
+    u.recording = Glide { now: 1.0, target: 1.0 }
+    u.grains.clear()
+    u.wait = 0.0
+    glide_to(mut u.feedback, u.feedback.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    u.power_in = 0.0
+    u.power_out = 0.0
+    u.frame = 0.0
+    u.beat = 0.0
+}
+
+/// The beat of the next frame, and the tempo.
+priv fn grain_cloud_place(u: GrainCloud) -> (f64, f64) { (u.beat, u.bpm) }
+
+priv fn GrainCloud.launch(mut u: GrainCloud, key: f64) {
+    if u.grains.len() == catalog.GRAINS_MOST { return }
+    let number = std.f64.clamp(key, 0.0, 1.0e15).to_u64()
+    let frames = std.f64.round(u.values[catalog.GRAINS_LENGTH] * u.rate / 1000.0)
+    let wide = u.values[catalog.GRAINS_PITCH_SPREAD] * catalog.chance(GRAIN_SEED, number)
+    let semitones = catalog.grains_pitch(u.values[catalog.GRAINS_PITCH] + wide, u.values[catalog.GRAINS_SCALE].to_u32())
+    let speed = std.f64.exp2(std.f64.clamp(semitones, -24.0, 24.0) / 12.0)
+    // `chance` never reaches 1.
+    let turned = 50.0 * (catalog.chance(GRAIN_SEED + 1, number) + 1.0) < u.values[catalog.GRAINS_REVERSE]
+    let step = if turned { -speed } else { speed }
+    let further = u.values[catalog.GRAINS_SPREAD] * 0.5 * (catalog.chance(GRAIN_SEED + 2, number) + 1.0)
+    let back = std.f64.round((u.values[catalog.GRAINS_POSITION] + further) * u.rate)
+    // While the grain plays, its distance from the newest frame grows by this. It must stay inside the memory.
+    let grows = frames * (if u.recording.target == 0.0 { -step } else { 1.0 - step })
+    let most = std.f64.floor(catalog.GRAINS_MEMORY * u.rate - std.f64.max(0.0, grows))
+    let least = std.f64.ceil(4.0 + std.f64.max(0.0, -grows))
+    let pan = u.values[catalog.GRAINS_PAN] / 100.0 * catalog.chance(GRAIN_SEED + 3, number)
+    u.grains.push(CloudGrain {
+        pos: u.written.to_f64() - std.f64.max(least, std.f64.min(back, most)), step, frames: frames.to_u64()
+        left: std.f64.min(1.0, 1.0 - pan).to_f32(), right: std.f64.min(1.0, 1.0 + pan).to_f32()
+    })
+}
+
+/// Frames between two free grains on average. No more than `GRAINS_MOST` overlap then.
+priv fn GrainCloud.even_gap(u: GrainCloud) -> f64 {
+    u.rate * std.f64.max(1.0 / u.values[catalog.GRAINS_DENSITY], u.values[catalog.GRAINS_LENGTH] / 1000.0 / catalog.GRAINS_MOST.to_f64())
+}
+
+/// The average of all grains, and how much louder it has to be.
+priv fn GrainCloud.sound(mut u: GrainCloud, ease: f32) -> (f32, f32, f32) {
+    let mask = u.left.len() - 1
+    let newest = u.written.to_f64() - 3.0
+    let oldest = u.written.to_f64() - u.left.len().to_f64() + 1.0
+    let l: f32 = 0.0
+    let r: f32 = 0.0
+    let weight: f32 = 0.0
+    let power: f32 = 0.0
+    let keep = 0u64
+    for j in 0..u.grains.len() {
+        let g = u.grains[j]
+        // Out of reach only if a freeze began or ended under way.
+        let pos = std.f64.clamp(g.pos, oldest, newest)
+        let at = pos.to_u64()
+        let t = (pos - at.to_f64()).to_f32()
+        let (a, b, c, d) = ((at - 1) & mask, at & mask, (at + 1) & mask, (at + 2) & mask)
+        let half = std.num.min(g.age, g.frames - 1 - g.age).to_f32() * 2.0 / g.frames.to_f32()
+        let w = half * half * (3.0 - 2.0 * half)
+        let x = g.left * audio.hermite4(u.left[a], u.left[b], u.left[c], u.left[d], t)
+        let y = g.right * audio.hermite4(u.right[a], u.right[b], u.right[c], u.right[d], t)
+        weight += w
+        l += w * x
+        r += w * y
+        power += w * (x * x + y * y)
+        g.pos += g.step
+        g.age += 1
+        if g.age < g.frames {
+            u.grains[keep] = g
+            keep += 1
+        }
+    }
+    u.grains.truncate(keep)
+    let scale = 1.0f32 / std.num.max(1.0f32, weight)
+    l *= scale
+    r *= scale
+    u.power_in = audio.denorm_guard(u.power_in + ease * (power * scale - u.power_in))
+    u.power_out = audio.denorm_guard(u.power_out + ease * (l * l + r * r - u.power_out))
+    let boost = std.f32.sqrt(std.f32.clamp(u.power_in / (u.power_out + 1.0e-12), 1.0, std.num.max(1.0f32, weight)))
+    (l, r, boost)
+}
+
+priv fn grain_cloud_process(mut u: GrainCloud, mut left: [f32], mut right: [f32], beat: f64, bpm: f64, fresh: bool) {
+    if !(bpm > 0.0 && std.f64.is_finite(bpm) && std.f64.abs(beat) < 1.0e12) { return }
+    let of_beat = 60.0 * u.rate / bpm
+    if fresh || std.f64.abs(beat - u.beat) > PLACE_JUMP { u.frame = std.f64.round(beat * of_beat) }
+    let mask = u.left.len() - 1
+    let memory = frames_in(catalog.GRAINS_MEMORY, u.rate)
+    let fade = frames_in(RECORD_FADE_S, u.rate)
+    let ease = (1.0 / (0.03 * u.rate)).to_f32()
+    let step = catalog.GRAINS_STEPS[u.values[catalog.GRAINS_IN_TIME].to_u64()]
+    let even = u.even_gap()
+    let frozen = u.values[catalog.GRAINS_FREEZE] == 1.0
+    for i in 0..left.len() {
+        let l = left[i]
+        let r = right[i]
+        if u.waiting && u.filled == memory { u.waiting = false }
+        glide_to(mut u.recording, if frozen && !u.waiting { 0.0 } else { 1.0 }, fade)
+        let open = glide_next(mut u.recording).to_f32()
+
+        if step > 0.0 {
+            // The bit more keeps rounding from putting a grain one frame late.
+            let place = (beat + (i.to_f64() + 1.0e-3) / of_beat) / step
+            let number = std.f64.floor(place)
+            if (place - number) * step * of_beat < 1.0 { u.launch(number) }
+            u.wait = 0.0
+        } else {
+            // A higher density counts at once.
+            u.wait = std.f64.min(u.wait, 2.0 * even) - 1.0
+            if u.wait <= 0.0 {
+                u.launch(u.frame)
+                let uneven = 0.9 * u.values[catalog.GRAINS_TIMING] / 100.0 * catalog.chance(GRAIN_SEED + 4, std.f64.clamp(u.frame, 0.0, 1.0e15).to_u64())
+                u.wait += even * (1.0 + uneven)
+            }
+        }
+        let (cloud_l, cloud_r, boost) = u.sound(ease)
+
+        let again = glide_next(mut u.feedback).to_f32()
+        if open > 0.0 {
+            let at = u.written & mask
+            u.left[at] = audio.denorm_guard(open * within(within(l, LOUDEST) + again * cloud_l, LOUDEST))
+            u.right[at] = audio.denorm_guard(open * within(within(r, LOUDEST) + again * cloud_r, LOUDEST))
+            u.written += 1
+            if u.filled < memory && (u.filled > 0 || l != 0.0 || r != 0.0) { u.filled += 1 }
+        }
+        let mix = glide_next(mut u.mix).to_f32()
+        left[i] = mixed(l, cloud_l * boost, mix)
+        right[i] = mixed(r, cloud_r * boost, mix)
+        u.frame += 1.0
+    }
+    u.beat = beat + left.len().to_f64() / of_beat
+    u.bpm = bpm
+}
