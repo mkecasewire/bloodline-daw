@@ -29,7 +29,7 @@ pub const MAX_CLIPS: u64 = 10000
 pub const MAX_NAME: u64 = 200
 /// Most undo steps kept.
 pub const MAX_UNDO: u64 = 100
-// The history also holds at most this many clips in total, which bounds its memory near 20 MB.
+// The history also holds at most this many clips in total, counting eight device settings as one, which bounds its memory near 20 MB.
 priv const MAX_HISTORY_CLIPS: u64 = 200000
 // Clips closer than this many beats count as touching: far below one audio frame at any tempo.
 priv const TOUCH: f64 = 0.000001
@@ -66,6 +66,10 @@ pub struct Track {
     pub group: u32 = 0
     /// At most one to each return.
     pub sends: Vec<Send> = []
+    /// What plays the notes of the track. Groups and returns have none.
+    pub instrument: Option<Device> = .None
+    /// The effects its sound runs through, in order.
+    pub effects: Vec<Device> = []
 }
 
 /// A piece of a sample on a track. `start` is in beats; `offset`, `dur` and the fades are in seconds.
@@ -96,7 +100,9 @@ pub struct Project {
     pub master_gain: f64
     pub tracks: Vec<Track>
     pub clips: Vec<Clip>
-    // Tracks, clips and sends share one id sequence.
+    /// The effects of the main track, in order.
+    pub main_effects: Vec<Device> = []
+    // Tracks, clips, sends and devices share one id sequence.
     priv next_id: u32
 }
 
@@ -245,13 +251,13 @@ priv fn within(x: f64, lo: f64, hi: f64) -> bool { x >= lo && x <= hi }
 
 /// Compare both projects at every transition, including a load or a reversal of a gesture.
 /// Track order determines the row numbers written into the clip table. The engine also ties the material to the kinds
-/// and routes of tracks and to the ids and routes of sends.
+/// and routes of tracks and to the ids and routes of sends, and to the devices in use and their order.
 priv fn changed(mut s: Session, other: Project) {
     s.rev += 1
     let p = s.p
     let same_tracks = p.tracks.len() == other.tracks.len() && for i in 0..p.tracks.len() {
         if !same_routes(p.tracks[i], other.tracks[i]) { break false }
-    } else { true }
+    } else { true } && same_chain(p.main_effects, other.main_effects)
     if !same_tracks || p.bpm != other.bpm || p.clips != other.clips { new_material(mut s) }
 }
 
@@ -265,13 +271,14 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to { return false }
     }
-    true
+    same_chain(track_devices(a), track_devices(b))
 }
 
 // Ends an edit that began from `before`: records the undo step unless a gesture is open.
 // An edit that outgrew the project limits is taken back and answers false.
 priv fn finish(mut s: Session, move before: Project) -> bool {
-    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS {
+    if s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
+        || device_count(s.p) > MAX_DEVICES {
         s.p = before
         return false
     }
@@ -285,11 +292,22 @@ priv fn record(mut s: Session, move before: Project) {
     s.redos.clear()
     s.undos.push(move before)
     let clips: u64 = 0
-    for p in s.undos { clips += p.clips.len() }
+    for p in s.undos { clips += weight(p) }
     while s.undos.len() > MAX_UNDO || (clips > MAX_HISTORY_CLIPS && s.undos.len() > 1) {
-        clips -= s.undos[0].clips.len()
+        clips -= weight(s.undos[0])
         s.undos.drop_front(1)
     }
+}
+
+// What a project adds to the history, in clips.
+priv fn weight(p: Project) -> u64 {
+    let settings: u64 = 0
+    for t in p.tracks {
+        if t.instrument is .Some(d) { settings += d.params.len() + d.samples.len() }
+        for d in t.effects { settings += d.params.len() }
+    }
+    for d in p.main_effects { settings += d.params.len() }
+    p.clips.len() + settings / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
@@ -430,12 +448,19 @@ pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
         for c in p.clips { if c.track != armed { clips += 1 } }
     }
     let sends = send_count(p)
-    let need = 20 + 6 * tracks + 4 * sends + 9 * clips + if whole { tracks } else { 0 }
+    let devices = [d.clone() for d in all_devices(p) if d.on]
+    let params: u64 = 0
+    let slots: u64 = 0
+    for d in devices {
+        params += d.params.len()
+        slots += d.samples.len()
+    }
+    let need = 20 + 6 * tracks + 6 * devices.len() + params + slots + 4 * sends + 9 * clips + if whole { tracks } else { 0 }
     if out.len() < need { return need }
     let head: [f64; 20] = [
         2.0, p.bpm, p.beats_per_bar.to_f64(), flag(p.metronome), flag(p.loop_on && armed == 0),
         beats_to_seconds(p.loop_start, p.bpm), beats_to_seconds(p.loop_end, p.bpm), p.master_gain,
-        tracks.to_f64(), 0.0, 0.0, 0.0, sends.to_f64(), s.material.to_f64(), flag(whole),
+        tracks.to_f64(), devices.len().to_f64(), params.to_f64(), slots.to_f64(), sends.to_f64(), s.material.to_f64(), flag(whole),
         clips.to_f64(), 0.0, 0.0, 0.0, 0.0,
     ]
     let at: u64 = 0
@@ -446,6 +471,13 @@ pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
         let t: view Track = p.tracks[i]
         put(mut out, mut at, [t.id.to_f64(), t.gain, t.pan, flag(audible[i]), t.kind.to_f64(), to[i].to_f64()])
     }
+    for i in 0..tracks {
+        if p.tracks[i].instrument is .Some(d) && d.on { put_device(mut out, mut at, d, i, 1.0) }
+        for d in p.tracks[i].effects { if d.on { put_device(mut out, mut at, d, i, 0.0) } }
+    }
+    for d in p.main_effects { if d.on { put_device(mut out, mut at, d, tracks, 0.0) } }
+    for d in devices { put(mut out, mut at, d.params) }
+    for d in devices { for x in d.samples { put(mut out, mut at, [x.to_f64()]) } }
     for i in 0..tracks {
         for x in p.tracks[i].sends {
             put(mut out, mut at, [x.id.to_f64(), i.to_f64(), (track_index(p, x.to) ?? tracks).to_f64(), x.gain])
@@ -466,6 +498,12 @@ pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
 }
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
+
+priv fn put_device(mut out: [f64], mut at: u64, d: Device, owner: u64, role: f64) {
+    put(mut out, mut at, [
+        d.id.to_f64(), owner.to_f64(), role, d.kind.to_f64(), d.params.len().to_f64(), d.samples.len().to_f64(),
+    ])
+}
 
 priv fn put(mut out: [f64], mut at: u64, row: [f64]) {
     for x in row {
