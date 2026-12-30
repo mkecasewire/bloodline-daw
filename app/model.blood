@@ -726,8 +726,7 @@ pub fn Model.reset_view(mut m: Model) {
 /// Drops selected clips and tracks that are gone, and the time range once there are selected clips.
 pub fn Model.prune(mut m: Model) {
     m.check_dock()
-    let old = std.mem.replace(mut m.picked, [])
-    m.picked = [id for id in old if m.song.clip(id).is_some()]
+    m.picked = m.song.known_clips(m.picked)
     if m.range is .Some(r) {
         let tracks = [id for id in r.tracks if m.song.track(id).is_some()]
         m.range = if m.picked.is_empty() && !m.on_track && !tracks.is_empty() { .Some(Range { from: r.from, to: r.to, tracks }) } else { .None }
