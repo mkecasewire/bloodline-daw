@@ -89,7 +89,8 @@ companion itself stays as it is, and starts the Intel program for the files that
 **Recommendation: Apple chips only at first**, and show Intel plugins in the list of failed ones with that reason. This does not rest on numbers yet.
 
 - For a second helper: a plugin that the owner needs is for Intel only.
-- Against it: a second program to build, sign and test, Rosetta must be installed, and Apple has said that it will end most of Rosetta after macOS 27.
+- Against it: a second program to build, sign and test, Rosetta must be installed, and it would stop working:
+  [Apple keeps Rosetta up to macOS 27](https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment), and after that only for some old games.
 - To keep the way open: the process of a plugin should be started by a path that is chosen for each file.
 
 The kind can be read without loading the plugin, for example with `lipo -archs` or `CFBundleCopyExecutableArchitecturesForURL`.
