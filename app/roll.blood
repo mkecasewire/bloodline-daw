@@ -178,6 +178,8 @@ pub struct Roll {
     /// The other tracks with notes at this time.
     pub parts: Vec<Part> = []
     pub parts_on: bool = false
+    /// The chords of the song, marked behind the notes.
+    pub chords: Vec<session.SongChord> = []
     /// The notes copied or cut last, from the start of the first one on.
     pub copied: Vec<notes.Note> = []
     // The first clip listed beside the grid.
@@ -1278,4 +1280,11 @@ priv fn Roll.middle(r: Roll) -> f64 {
         if x >= 0.0 && x < r.grid_w() { return x }
     }
     r.grid_w() / 2.0
+}
+
+/// Marks these chords behind the notes.
+pub fn Roll.lay_chords(mut r: Roll, xs: [session.SongChord]) {
+    if r.chords.view_of() == xs { return }
+    r.chords = xs.to_vec()
+    r.laid += 1
 }

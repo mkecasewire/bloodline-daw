@@ -257,6 +257,11 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
+        Command { name: "Show or hide the chord track", msg: .Chords { msg: .Toggle } },
+        Command { name: "Chord at the start marker…", msg: .Chords { msg: .Open { beat: .None } } },
+        Command { name: "Find the chords", msg: .Chords { msg: .Find }, lanes: true },
+        Command { name: "Draw chord", msg: .Chords { msg: .Draw }, needs: .Notes },
+        Command { name: "Move notes to the chords…", msg: .Chords { msg: .Move }, needs: .NoteClip, lanes: true },
         Command { name: "Groove…", msg: .Groove { msg: .Open }, needs: .Groove, lanes: true },
         Command { name: "Join clips", keys: "Ctrl+J", msg: .Join, lanes: true },
         Command { name: "Crossfade, or remove the crossfade", msg: .Crossfade, needs: .Clips, lanes: true },
@@ -387,7 +392,7 @@ pub fn missing_on(m: Model, needs: Need, id: u32) -> str {
     let (met, why) = match needs {
         .Nothing => (true, "")
         .Selected => (some, "Select clips or drag across audio first.")
-        .Chosen => (some || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
+        .Chosen => (some || m.has_chords() || (m.on_track && m.track.is_some()), "Select clips, time or a track first.")
         .Clip => (m.picked.len() == 1, "Select one clip first.")
         .Audio => (m.picked.len() == 1 && m.song.clip(m.picked[0]) is .Some(c) && m.song.sample(c.sample).is_some(), "Select one audio clip first.")
         .NoteClip => (m.picked.view_of().any({ x => m.song.clip_notes(x).is_some() }), "Select a note clip first.")

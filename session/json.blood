@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 61
+priv const VERSION: u64 = 62
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Slack for rounding when checking clip lengths, sample bounds and fades.
@@ -303,6 +303,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
     check_motions(p)?
     check_grid(p, samples, lists)?
     check_markers(p)?
+    check_chords(p)?
     check_macros(p)?
     check(p.tuning is .None || p.tuning is .Some(t) && t.is_valid(), "invalid tuning")?
     if p.video is .Some(v) { check(valid_video(v), "invalid video")? }

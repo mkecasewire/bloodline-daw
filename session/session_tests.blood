@@ -550,7 +550,7 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         37 | 38 | 39 | 40 => random_automation(mut s, mut t, chain, beat)
         41 => { let _ = if t.bool() { s.set_clip_tempo(clip, if t.pick(3) == 0 { 0.0 } else { 40.0 + beat * 4.0 }) } else { s.set_clip_pitch(clip, by) } }
         42 => { if next_of(mut s, beat) is .Some(x) { let _ = s.end_stretch(x.id, if t.pick(4) == 0 { 0 } else { 5000 }) } }
-        43 => { let _ = s.add_marker(beat, "Part") }
+        43 => { let _ = if by < 0.0 { s.add_marker(beat, "Part").is_some() } else { s.put_chord(SongChord { beat, length: by, root: 2, kind: 7, bass: 0 }) } }
         44 => {
             let marker = pick_id([x.id for x in s.project().markers], mut t)
             match t.pick(4) {

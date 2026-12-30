@@ -236,7 +236,7 @@ Rows that a zone does not need are left out, so an instrument from before versio
   name such as "Change the song" until a line is added there. `go_to_step(done)` goes over many steps as one change.
 - `app/take_lanes.blood` draws a lane for each take between a track's clips and its automation lanes. Which tracks show them
   is in `Model.takes_open`. Listening ends with playback and before anything that uses the whole mix; see `check_takes`.
-- Saved files have version 58, and versions 1 to 55 still open. The number must rise with every new stored field, because
+- Saved files have version 62, and versions 1 to 55 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Version 50 has more settings for Synth, FM and Wavetable, at the end and at rest. `fill_instrument` adds them to older songs and saved sounds.
 - Since version 35 `Project.tuning` holds the name, the root and the 128 places of the plan, not the Scala text. `set_tuning` is
@@ -393,6 +393,18 @@ launcher have no line. In the app, `app/level.blood` finds, drags and draws it, 
   points of wheels, stored and as placed. A wheel stays where one clip leaves it until the next clip of the track starts.
   The notes of a cell follow the wheels of its own list, not those of the song below it. `clip_wheels` and
   `set_clip_wheels` take the clip of a cell too.
+
+## Chords of the song in `session`
+
+- `Project.chords` (since version 62, absent when empty) holds at most 4,000 `SongChord`s in order, which never overlap: a beat,
+  a length, a root and a bass as pitch classes, and a place in `CHORD_KINDS`, whose order must not change because files hold
+  the number. A chord has no id: its beat names it.
+- `session/chords.blood` puts, names, moves, resizes and deletes them, each one undo step. What is put somewhere cuts what lay
+  there. `ripple` moves them with the bars. They sound nowhere, so a plan does not hold them, and freezing ignores them.
+- `session/find_chords.blood` finds them in notes, suggests what may come next in the key, and moves notes to them.
+- In `app`, `chord_track.blood` has the line, its commands and the panel's messages, and `chord_panels.blood` draws the panels.
+  `Model.lanes_y` is where the lanes begin, lower while the line shows. "Move notes to the chords…" holds a gesture of the session
+  open while its panel shows, and `end_chord_trial` takes it back before any other message.
 
 ## Key of the song in `session`
 
@@ -1121,7 +1133,7 @@ a separate child for its clips. Like Live import, replacement clears the previou
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the
 delay from playing a sound to recording it, `190` hear the inputs of `app_input_routes` through their tracks (1) or not (0, as at first and after
-`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
+`8`), `191` leave out the effects that look ahead (1) or not (0), `193` play the note held in the editor (key × 128 + velocity from 1 to 127) or end it (−1), `245` play a chord (the first key, plus 128 times the second, plus 128² times the third and so on), `206` remember that the news were seen and open the guide at them (1) or not (0), `220` store what `app_stand_ins` writes, `211` get ready what armed tracks record of the song, as `app_input_routes` tells, `212` the take of
 the next `9` leaves the song alone and begins with its first sound. `2` also ends a recording.
 
 Effect `154` launches cells: the host takes one request with `app_launch`, passes it to the engine and answers with
@@ -1707,6 +1719,8 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
 - Parts are added as notes unless the panel is set to audio. The app then makes the notes itself with `patterns`, from the
   same settings, and the host is not asked. The chords, bass and melody use the synth sounds that `lab_part` uses, the drums
   the drum machine, whose sounds differ from those in the loop.
+- Where the song has chords at the start marker, `app/ideas_over_chords.blood` moves the notes of `patterns` to them. The app
+  then sends each part but the drums as `notes` with the values of its `sound`, and the host has `lab_notes` play them.
 
 ## Built-in sounds
 

@@ -438,7 +438,7 @@ pub fn draw_builtin_key(mut v: ui.View<Msg>, m: Model) {
 pub fn draw_builtin_keys(mut v: ui.View<Msg>, m: Model) {
     let w: f64 = 90.0
     let h = 13.0 * ITEM_H
-    let bottom = if m.launch.open { m.desk_end() } else { LANES_Y + m.lanes_h() + m.main_autos_h() + MAIN_H }
+    let bottom = if m.launch.open { m.desk_end() } else { m.lanes_y() + m.lanes_h() + m.main_autos_h() + MAIN_H }
     panel(mut v, m, FILES_W - w - 8.0, std.f64.max(BAR_H, bottom - 52.0 - h), w, h) { mut v =>
         item(mut v, "own", "Own key", w, m.builtin.tonic.is_none(), Msg.Builtin { msg: .Key { tonic: .None } })
         for i in 0..12u64 { v.col_ix(i, ui.Box {}) { mut v =>
@@ -456,8 +456,8 @@ pub fn draw_builtin_drop(mut v: ui.View<Msg>, m: Model) {
     let (track, beat, beats) = m.builtin_drop(d, index)
     let row = std.num.max(0, m.row_at(d.at.y)).to_u64()
     let tracks = m.song.project().tracks.len()
-    let top = LANES_Y + std.f64.max(0.0, m.row_y(std.num.min(row, tracks)))
-    let tall = std.f64.min(LANES_Y + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
+    let top = m.lanes_y() + std.f64.max(0.0, m.row_y(std.num.min(row, tracks)))
+    let tall = std.f64.min(m.lanes_y() + m.lanes_h() - top, if track is .Some(t) { m.height(t) } else { ROW_H }) - 1.0
     let name = m.sound_title(index)
     let from = std.f64.max(0.0, m.x_of(beat))
     let to = std.f64.min(m.timeline_w(), m.x_of(beat) + std.f64.max(beats * m.zoom, 7.0 * name.len().to_f64() + 12.0))

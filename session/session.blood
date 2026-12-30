@@ -166,6 +166,9 @@ pub struct Project {
     /// See `song_key.blood`.
     @std.Json(omit_empty)
     pub key: Option<SongKey> = .None
+    /// See `chords.blood`.
+    @std.Json(omit_empty)
+    pub chords: Vec<SongChord> = []
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -451,7 +454,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || motion_count(s.p) > MAX_MOTIONS || plugin_text(s.texts, s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !macros_fit(s.p) || !notes_fit(s.lists, s.p) || !wheels_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
-        || s.p.markers.len() > MAX_MARKERS
+        || s.p.markers.len() > MAX_MARKERS || s.p.chords.len() > MAX_CHORDS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
         trim_texts(mut s)
@@ -490,7 +493,7 @@ priv fn weight(p: Project) -> u64 {
     }
     for d in p.main_effects { settings += d.params.len() }
     for x in p.others { settings += x.kept.params.len() + x.kept.samples.len() }
-    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8
+    p.clips.len() + p.cells.len() + p.markers.len() + p.chords.len() / 4 + (settings + point_count(p)) / 8
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.

@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
+  key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
+  can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
 - **Pulse and pan with Tremolo and pan.** Move level, stereo position, or both at a free rate or in time with the song, with six wave
   shapes, L/R phase offset, harmonic split, and level-driven speed. Find it under **Movement** in **Effects**. Read more in
   [Mixing](mixing.md).

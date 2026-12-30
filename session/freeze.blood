@@ -462,6 +462,8 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
     song.clips.sort_by { a, b => a.id.cmp(b.id) }
     for c in mut song.clips { c.id = 0; c.track = renamed(rows, c.track); c.name = ""; c.takes = .None; c.colour = .None; c.link = .None }
     song.video = .None
+    // Chords change no sound.
+    song.chords.clear()
     let text = std.json.encode(song)
     // Songs were frozen before there were these, so where they are not used they must not count.
     for unused in [",\"original\":null", ",\"was_off\":true", ",\"was_off\":false", ",\"delay\":0.0", ",\"before\":false", ",\"throws\":0", ",\"macros\":[]", ",\"main_macros\":[]"] { text = std.text.replace(text, unused, "") }

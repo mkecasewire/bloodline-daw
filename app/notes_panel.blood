@@ -35,7 +35,7 @@ pub fn Model.notes_h(m: Model) -> f64 {
 priv fn Model.normal_notes(m: Model) -> f64 { if m.h < LOW_H { NOTES_LOW_H } else { NOTES_H } }
 
 // The tallest the panel gets: one track stays in view above it.
-priv fn Model.tallest_notes(m: Model) -> f64 { std.f64.max(m.normal_notes(), m.h - LANES_Y - ROW_H - MAIN_H - m.status_h()) }
+priv fn Model.tallest_notes(m: Model) -> f64 { std.f64.max(m.normal_notes(), m.h - m.lanes_y() - ROW_H - MAIN_H - m.status_h()) }
 
 // The height of the panel while it shows.
 priv fn Model.notes_room(m: Model) -> f64 {
@@ -267,6 +267,7 @@ priv fn Model.follow_clips(mut m: Model) {
         n.roll.name = c.name.clone()
         n.roll.colour = c.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.lay_chords(m.song.chords())
         m.name_keys(mut n.roll, c.track)
         n.roll.styles = if m.song.track(c.track) is .Some(t) && t.instrument is .Some(x) { style_keys(x) } else { [] }
         n.roll.leave_out(m.silent_keys(c.track))
@@ -313,6 +314,7 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         n.roll.name = x.name.clone()
         n.roll.colour = x.colour ?? if m.song.track(c.track) is .Some(t) { t.colour } else { 0 }
         n.roll.meter = m.bars().to_owned()
+        n.roll.lay_chords([])
         n.roll.leave_out(m.silent_keys(c.track))
         n.roll.clip = n.clip
         n.roll.clips = []
@@ -411,7 +413,13 @@ pub fn draw_notes(mut v: ui.View<Msg>, m: Model) {
                 }
                 if !steps { draw_step_tools(mut v, m) }
             }
-            button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
+            v.row("right", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                if !n.cell && m.chord_to_draw() is .Some(c) {
+                    value_button(mut v, "draw", "Draw chord", "Draw ${c.text()}", .Plain, 90.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Chords { msg: .Draw })
+                    v.describe(0, "Writes the chord at the start marker as notes and goes on to the next one")
+                }
+                button(mut v, "close", "Close", .Plain, 64.0, 23.0, false, Msg.CloseNotes)
+            }
         }
         v.on_input(|move e| { pointer(m, e, .NotesEdge) })
         v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v => if steps { draw_step_grid(mut v, m, n.roll) } else { draw_roll(mut v, n.roll, !n.cell) } }

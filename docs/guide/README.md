@@ -93,6 +93,7 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 | Set the beat, loop a section or fit a clip to the tempo | [Time and tempo](time.md) |
 | Try loops against the song | [Launching loops](launcher.md) |
 | Write a melody or a beat | [Writing notes](notes.md) |
+| Find the chords of a song, or write some without knowing theory | [Chords of the song](chords.md) |
 | Play with a computer keyboard or MIDI controller | [Play an instrument](playing.md) |
 | Pick a sound or load a sample | [Instruments](instruments.md) |
 | Play an SF2 or SFZ instrument | [SF2 and SFZ instruments](soundfonts.md) |
