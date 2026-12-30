@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Duck with your own compressor.** A VST3 plugin with a sidechain can listen to another track, and Ableton sets bring that along.
+  Select the plugin on a track and choose the track beside **Listens to**. Plugins also follow every tempo change now. This needs the
+  newest companion. Read more in [Plugins](plugins.md).
 - **Replace plugins that you do not have.** One list names every missing plugin of a song once. Choose another plugin or one of our
   effects for all its places, and go back to the original at any time. [Missing plugins…](app) Read more in
   [Plugins](plugins.md).

@@ -54,6 +54,7 @@ project first, so that one folder is enough.
 | The MIDI effects Scale, Arpeggiator, Chord, Pitch, Random, Velocity and Note Length | The same, in front of the instrument, with their automation |
 | Common effects, such as EQ Eight, Compressor, Glue Compressor, Multiband Dynamics, Reverb, Delay, Echo, Drum Buss and Auto Pan | The closest effect, with its settings. The movement of Auto Filter and Auto Pan comes too |
 | The sidechain of Compressor | The same, listening to the same track, with its low, high or band pass |
+| The sidechain of a VST2 or VST3 plugin | The plugin listens to the same track, without the gain that Live has there |
 | Automation of volume, pan, sends and those devices | The same; a curve becomes a few straight lines close to it |
 | Automation that switches tracks and effects on and off | Silence in the volume; bands or mix of the effect |
 | Automation of VST3 plugins | The same, also while the plugin is not there |
