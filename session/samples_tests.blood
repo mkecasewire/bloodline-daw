@@ -26,6 +26,23 @@ test "samples are checked and fed in order" {
     assert s.add_clip(1, id, 0.0).is_some()
 }
 
+test "a sample that is fed again keeps its waveform, also in a saved file, until all of it has arrived" {
+    let s = Session.new()
+    let id = s.begin_sample("", 8000.0, 1, 512) ?? 0
+    assert !s.refeed_sample(id)
+    assert s.feed_sample(id, Vec.filled<f32>(512, 0.0), [])
+    s.add_track("T")
+    assert s.add_clip(1, id, 0.0).is_some()
+    let old = s.save()
+    let rev = s.revision()
+    assert s.refeed_sample(id) && s.feed_sample(id, Vec.filled<f32>(256, 0.5), [])
+    assert s.save() == old && s.revision() == rev
+    assert !s.feed_sample(id, Vec.filled<f32>(257, 0.5), [])
+    assert s.feed_sample(id, Vec.filled<f32>(256, 0.5), [])
+    assert s.save() != old && s.revision() != rev
+    assert !s.feed_sample(id, Vec.filled<f32>(1, 0.5), []) && !s.refeed_sample(9)
+}
+
 test "a sample can be dropped only while nothing uses it" {
     let s = Session.new()
     s.add_track("T")

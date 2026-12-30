@@ -238,6 +238,10 @@ function span(plan, range) {
   return [from, to]
 }
 
+// What the lanes of a plan move, by their first number: 3 is the wheels of a track and 5 the level of a clip. Those of the
+// launcher's cells, 4, are not in a mix.
+const laneLists = (tracks, devices, sends, clips) => [tracks, devices, sends, tracks, [], clips]
+
 /** Takes a plan apart, so that parts can be left out. Every track holds what belongs to it; the main track is dropped. */
 function readSong(plan, named) {
   const words = mixPlan(plan)
@@ -262,10 +266,11 @@ function readSong(plan, named) {
   const sends = rows(words[12], 4).map((row) => ({ row, to: tracks[row[2] % tracks.length], before: row[2] >= tracks.length }))
   for (const send of sends) tracks[send.row[1]].sends.push(send)
   // On a group or return, a clip stands in for what reaches it, with a plugin applied.
-  for (const clip of rows(words[15], 9)) tracks[clip[0]]?.clips.push(clip)
+  const clips = rows(words[15], 9)
+  for (const clip of clips) tracks[clip[0]]?.clips.push(clip)
   const counts = take(tracks.length)
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
-  const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
+  const lanes = rows(words[17], 4).map((row) => ({ row, target: laneLists(tracks, devices, sends, clips)[row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
   const motions = []
   // The changes of the tempo and signature come last, with the tuning.
@@ -309,9 +314,11 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
   const sounds = (track) => (track.row[4] === RETURN && track !== open && !relays.has(track) ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
   const known = ({ row, target }) => places[row[0]].has(target)
-  const kept = lanes.filter(known)
-
+  const heard = having.flatMap((track) => track.clips)
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
+  const rowsOf = laneLists(tracks, devices, sends, heard).map((list) => new Map(list.map((x, i) => [x, i])))
+  // A clip that is left out takes its line along.
+  const kept = lanes.filter(({ row, target }) => rowsOf[row[0]].has(target))
   const notes = having.map((track) => track.notes)
   const body = [
     ...tracks.map((track) => [...track.row.slice(0, 3), sounds(track), track.row[4], outOf(track)]),
@@ -322,7 +329,7 @@ function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, o
     ...clips,
     notes.map((list) => list.length),
     ...notes.flat(),
-    ...kept.map(({ row, target }) => [row[0], places[row[0]].get(target), row[2], row[3]]),
+    ...kept.map(({ row, target }) => [row[0], rowsOf[row[0]].get(target), row[2], row[3]]),
     ...kept.map(({ points }) => points),
     ...motions.filter(known).flatMap(({ row, target, steps, key }) => [
       [row[0], places[row[0]].get(target), ...row.subarray(2, 6), key ? 2 * place.get(key) + (row[6] % 2) : row[6], row[7]], steps,
@@ -466,7 +473,7 @@ function unevenGroups(song, stems) {
 }
 
 /** The name without what Windows, macOS or Linux refuse in one. */
-function fileName(name) {
+export function fileName(name) {
   return name.toWellFormed().replace(/[\p{Cc}<>:"/\\|?*]/gu, '_').replace(/^[. ]+|[. ]+$/g, '') || 'Untitled'
 }
 
@@ -557,7 +564,7 @@ function encodeBlock(view, to, left, right, bits, gain) {
 }
 
 /** Somewhere to build the ZIP: a file in private storage, which can pass 500 MB in Chrome, or else a Blob. */
-async function openOutput() {
+export async function openOutput() {
   if (globalThis.navigator?.storage?.getDirectory && globalThis.FileSystemFileHandle?.prototype.createWritable) {
     try {
       const root = await navigator.storage.getDirectory()
@@ -579,7 +586,7 @@ async function openOutput() {
         },
       }
     } catch (error) {
-      console.warn('The stems could not be built on disk', error) // private windows may refuse this storage
+      console.warn('The ZIP could not be built on disk', error) // private windows may refuse this storage
     }
   }
   const parts = []
@@ -592,7 +599,7 @@ async function openOutput() {
       const file = new Blob(parts.map(({ data }) => data), { type: 'application/zip' })
       // Chrome reports that it had no room for a Blob only when the Blob is read.
       await file.slice(-22).arrayBuffer().catch(() => {
-        throw Error('These stems are too large for this browser to put in one file.')
+        throw Error('These files are too large for this browser to put in one file.')
       })
       return file
     },

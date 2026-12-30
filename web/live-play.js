@@ -6,39 +6,41 @@ const SHORTEST_MS = 150
 /**
  * Sends the notes of MIDI keyboards and computer keys to one track.
  *
- * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation)` sets bend (−1 to 1)
- * and modulation (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
+ * `play(track, pitch, velocity, on)` makes the sound. `wheels(track, bend, modulation, pressure)` sets bend (−1 to 1),
+ * modulation and the pressure of the held keys (0 to 1) for the whole track. `onNote({ type, pitch, velocity, time, track, source })` hears
  * every note that was sent, with its time in seconds on the audio clock of `context`; `type` is `on` or `off`. A pitch held
- * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, time })` hears every
+ * on several keyboards is one note, which ends with the last of them. `onWheels({ bend, modulation, pressure, time })` hears every
  * move of the wheels in the same way. `onKeys({ octave, velocity })` hears
  * about the computer keys, `onDevices(names)` about MIDI keyboards, `onGone(names)` about those that were just unplugged, none once all are back,
- * and `report(text)` about problems.
+ * and `report(text)` about problems. `taken(deviceId, data)` says that a press is not a note but for a control.
  * Create it before the UI host, so that a key that is a note never becomes a shortcut.
  */
-export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report }) {
+export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys, onDevices, onGone = () => {}, report, taken }) {
   let track = 0
   // Pitch to the keyboards that hold it, for the notes that sound.
   const held = new Map()
   // The last keyboard to move each wheel owns it until another takes over.
   const bend = { value: 0 }
   const modulation = { value: 0 }
+  // The channel's own pressure, or that of the hardest pressed key.
+  const pressure = { value: 0 }
 
   function move(time) {
-    wheels(track, bend.value, modulation.value)
-    onWheels({ bend: bend.value, modulation: modulation.value, time })
+    wheels(track, bend.value, modulation.value, pressure.value)
+    onWheels({ bend: bend.value, modulation: modulation.value, pressure: pressure.value, time })
   }
 
   function control({ type, value, time, deviceId }) {
-    if (!track || (type !== 'pitchBend' && type !== 'modulation')) return
-    const wheel = type === 'pitchBend' ? bend : modulation
+    const wheel = { pitchBend: bend, modulation, pressure }[type]
+    if (!track || !wheel) return
     wheel.device = deviceId
     wheel.value = value
     move(time)
   }
 
   function release(deviceId) {
-    if (bend.device !== deviceId && modulation.device !== deviceId) return
-    for (const wheel of [bend, modulation]) {
+    if (![bend, modulation, pressure].some((wheel) => wheel.device === deviceId)) return
+    for (const wheel of [bend, modulation, pressure]) {
       if (wheel.device === deviceId) {
         wheel.value = 0
         wheel.device = undefined
@@ -94,6 +96,7 @@ export function createLivePlay({ context, play, wheels, onNote, onWheels, onKeys
       onDevices(now)
     },
     onProblem: report,
+    taken,
   })
 
   return {

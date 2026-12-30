@@ -151,7 +151,7 @@ priv fn apply_players(mut m: Mix, mut players: Vec<Player>, pool: [Sample]) {
         // Without its curves the song plays in tune.
         if players[slot].led && !m.plan.lanes.any({ l => l.what >= WHEELS }) {
             players[slot].led = false
-            let _ = players[slot].instrument.song_wheels(0.0, 0.0)
+            let _ = players[slot].instrument.song_wheels(0.0, 0.0, 0.0)
         }
         for i in 0..d.count {
             let value = m.plan.params[d.first + i]
@@ -257,6 +257,7 @@ priv fn drain_one(mut players: Vec<Player>) {
 priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u64, round: u64) {
     if p.soonest == NEVER && !late { return }
     if p.stale { p.drain() }
+    if late && p.instrument.has_styles() { p.find_style(xs, now, round) }
     let seen = [false; 128]
     let under: [Option<u64>; 128] = [.None; 128]
     let i = first_note(xs, now)
@@ -279,6 +280,15 @@ priv fn Player.compare(mut p: Player, xs: [Note], now: u64, late: bool, long: u6
         }
     }
     p.find_soonest()
+}
+
+/// Takes the playing style that the song chose last before `now`, so that it also sounds right from the middle.
+priv fn Player.find_style(mut p: Player, xs: [Note], now: u64, round: u64) {
+    let i = first_note(xs, now)
+    while i > 0 {
+        i -= 1
+        if notes.plays(xs[i].odds, round) && p.instrument.is_switch(xs[i].pitch) { p.instrument.switch_to(xs[i].pitch); return }
+    }
 }
 
 /// The first note that starts at `now` or later.

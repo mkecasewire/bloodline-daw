@@ -1,0 +1,105 @@
+/// Drives the list of missing plugins with real events.
+namespace app
+
+priv const HERE: str = "[{\"id\":\"AA01\",\"name\":\"Pro-Q 4\",\"vendor\":\"FabFilter\",\"instrument\":false},{\"id\":\"AA02\",\"name\":\"Pro-C 2\",\"vendor\":\"FabFilter\",\"instrument\":false},{\"id\":\"AA03\",\"name\":\"Zed\",\"vendor\":\"Other\",\"instrument\":false},{\"id\":\"AA04\",\"name\":\"Diva\",\"vendor\":\"u-he\",\"instrument\":true}]"
+
+priv fn Rig.tell(mut r: Rig, move msg: Msg) {
+    let _ = on(mut r.m, move msg, ui.Cmds.new())
+}
+
+priv fn Rig.nth(mut r: Rig, name: str, i: u64) {
+    let (x, y, w, h) = r.controls(name)[i]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+// Thirty places of four plugins, on fifteen tracks.
+priv fn lost_song() -> (Rig, Vec<u32>) {
+    let r = effects_rig()
+    let ids: Vec<u32> = []
+    for i in 0..15 {
+        let t = r.m.song.add_track("Lost $i") ?? 0
+        let (a, b) = if i % 2 == 0 { (("BB01", "Pro-Q 2", "FabFilter"), ("BB02", "Oracle", "Nobody")) } else { (("BB03", "ValhallaRoom", "Valhalla DSP, LLC"), ("BB04", "The Glue", "Cytomic")) }
+        for x in [a, b] { ids.push(r.m.song.add_plugin(t, x.0, x.1, x.2, 9) ?? 0) }
+    }
+    assert r.m.set_companion(4, 4, "") && r.m.set_plugins(std.bytes.of_str(HERE))
+    r.redraw()
+    (move r, move ids)
+}
+
+priv fn lost_names(m: Model) -> Vec<(str, u64, u64)> { [(x.name.clone(), x.places.len(), x.open.len()) for x in m.lost_plugins()] }
+
+test "thirty missing places are four choices, each one undo step" {
+    let (r, ids) = lost_song()
+    assert ids.len() == 30 && lost_names(r.m) == [("Oracle", 8, 8), ("Pro-Q 2", 8, 8), ("The Glue", 7, 7), ("ValhallaRoom", 7, 7)]
+    r.tell(Msg.Plugin { msg: .Stand { msg: .List } })
+    r.redraw()
+    assert r.controls("Choose…").len() == 4
+    r.nth("Choose…", 1)
+    // The newer version of the same plugin comes first, then our own, then others of that maker.
+    let first = [x.0.clone() for x in r.m.stand_choices(r.m.lost_plugins()[1])]
+    assert first[0] == "Pro-Q 4, FabFilter (likely)" && first[1] == "Pro-C 2, FabFilter (likely)" && first[2] == "Equaliser, in Bloodline (likely)" && first[3] == "Zed, Other"
+    assert !first.contains("Diva, u-he")
+    r.redraw()
+    r.click_on(0, "Pro-Q 4, FabFilter (likely)")
+    assert r.m.menu is .StandIns && lost_names(r.m)[1] == ("Pro-Q 2", 8, 0) && r.m.lost_plugins()[1].stands == ["Pro-Q 4"]
+    r.redraw()
+    r.nth("Choose…", 2)
+    r.redraw()
+    r.click_on(0, "Reverb, in Bloodline (likely)")
+    assert r.m.song.device(ids[2]) is .Some(d) && d.kind == catalog.REVERB && d.on
+    let done = r.m.song.save()
+    assert r.m.song.undo() && lost_names(r.m)[3] == ("ValhallaRoom", 7, 7) && lost_names(r.m)[1] == ("Pro-Q 2", 8, 0)
+    assert r.m.song.redo() && r.m.song.save() == done
+}
+
+test "a choice for one place leaves the others, and the original comes back from its panel" {
+    let (r, ids) = lost_song()
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Choose { device: ids[0], all: true } } })
+    r.redraw()
+    r.click_on(0, "In all 8 places")
+    r.redraw()
+    r.click_on(0, "Equaliser, in Bloodline (likely)")
+    assert r.m.menu is .None && lost_names(r.m)[1] == ("Pro-Q 2", 8, 7)
+    r.m.target_effects(r.m.song.project().tracks[r.m.song.project().tracks.len() - 15].id)
+    r.redraw()
+    r.click_on(0, "Use the original again")
+    assert lost_names(r.m)[1] == ("Pro-Q 2", 8, 8) && r.m.song.device(ids[0]) is .Some(d) && d.kind == session.PLUGIN
+    r.redraw()
+    r.click_on(0, "Replace…")
+    assert r.m.menu is .StandIn { .. }
+}
+
+test "choices are offered in the next song, used only by a click, and can be removed" {
+    let (r, ids) = lost_song()
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Choose { device: ids[0], all: true } } })
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Pick { device: ids[0], by: StandChoice { id: "AA01", name: "Pro-Q 4", vendor: "FabFilter" } } } })
+    assert r.m.effects.view_of().any({ e => e.0 == 220 })
+    let kept = r.m.vst.stands.remembered.clone()
+    let (next, others) = lost_song()
+    next.m.vst.stands.remembered = kept
+    next.tell(Msg.Plugin { msg: .Stand { msg: .List } })
+    next.redraw()
+    assert lost_names(next.m)[1] == ("Pro-Q 2", 8, 8)
+    next.click_on(0, "Use Pro-Q 4")
+    assert lost_names(next.m)[1] == ("Pro-Q 2", 8, 0) && next.m.song.device(others[0]) is .Some(d) && d.plugin is .Some(p) && p.id == "AA01"
+    next.tell(Msg.Preferences { page: .Plugins })
+    next.redraw()
+    next.click_on(0, "Earlier choices…")
+    next.redraw()
+    next.click_on(0, "Remove")
+    assert next.m.vst.stands.remembered.is_empty()
+}
+
+test "an original that is installed later is offered again" {
+    let (r, ids) = lost_song()
+    assert r.m.song.replace_plugins(ids[0..1], .Own { kind: catalog.EQUALISER })
+    assert !r.m.lost_plugins()[1].back
+    let more = HERE.replace("AA03", "bb01")
+    assert r.m.set_plugins(std.bytes.of_str(more))
+    // Only the place with a stand-in is left in the list.
+    assert lost_names(r.m)[1] == ("Pro-Q 2", 1, 0) && r.m.lost_plugins()[1].back
+    r.tell(Msg.Plugin { msg: .Stand { msg: .List } })
+    r.redraw()
+    r.click_on(0, "Use the original again")
+    assert lost_names(r.m).len() == 3 && r.m.song.device(ids[0]) is .Some(d) && d.on
+}

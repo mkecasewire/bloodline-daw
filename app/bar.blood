@@ -56,11 +56,22 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
             v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
         group(mut v, "history") { mut v =>
-            icon_button(mut v, "undo", m.with_key("Undo", "Ctrl+Z"), .Undo, if m.song.can_undo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Undo)
-            v.describe(if m.song.can_undo() { 0 } else { ui.DISABLED }, "")
-            icon_button(mut v, "redo", m.with_key("Redo", "Ctrl+Shift+Z"), .Redo, if m.song.can_redo() { .Plain } else { .Off }, 25.0, 22.0, true, Msg.Redo)
-            v.describe(if m.song.can_redo() { 0 } else { ui.DISABLED }, "")
+            history_button(mut v, m, true)
+            history_button(mut v, m, false)
         }
+    }
+}
+
+// Undo, or Redo. The line at the bottom says what it will do.
+priv fn history_button(mut v: ui.View<Msg>, m: Model, undo: bool) {
+    let can = if undo { m.song.can_undo() } else { m.song.can_redo() }
+    v.stack(if undo { "undo" } else { "redo" }, ui.Box { w: px(25.0), h: px(22.0) }) { mut v =>
+        let look: Look = if can { .Plain } else { .Off }
+        let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
+        v.button_box("press", if undo { m.with_key("Undo", "Ctrl+Z") } else { m.with_key("Redo", "Ctrl+Shift+Z") }, .Fill, .Fill, style, if undo { Msg.Undo } else { Msg.Redo })
+        v.describe(if can { 0 } else { ui.DISABLED }, "")
+        if can { v.on_input { move e => hint_step(m, e, undo) } }
+        icon_at(mut v, if undo { .Undo } else { .Redo }, 25.0, 22.0, colours(look).2)
     }
 }
 
@@ -89,14 +100,14 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             v.on_input(|move e| { if e.kind is .Down { button: .Left, .. } { .Send(.Tap) } else { .Pass } })
             v.describe(0, "Click in time with the music to set the tempo.")
             value_button(mut v, "signature", "Beats per bar", "${m.bars().at(m.marker)}/4", .Field, 43.0, 24.0, mono(13.0, ui.FACE_MONO), Msg.Open { menu: .Signature })
-            icon_button(mut v, "metronome", "Metronome", .Metronome, if p.metronome { .On } else { .Plain }, 27.0, 24.0, true, Msg.ToggleMetronome)
+            metronome_button(mut v, p.metronome)
         }
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing
-            icon_button(mut v, "play", m.with_key(if playing { "Pause" } else { "Play" }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, true, Msg.PlayStop)
-            icon_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, true, Msg.Stop)
-            icon_button(mut v, "loop", m.with_key("Loop", "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, true, Msg.ToggleLoop)
-            icon_button(mut v, "record", if m.taking() { "Stop recording" } else { "Record" }, .Record, if m.taking() { .Record } else { .Plain }, 29.0, 24.0, true, Msg.Record)
+            transport_button(mut v, "play", m.with_key(if playing { "Pause" } else { "Play" }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
+            transport_button(mut v, "stop", "Stop and return to the start marker", .Stop, .Plain, 29.0, 24.0, Msg.Stop)
+            transport_button(mut v, "loop", m.with_key("Loop", "Ctrl+L"), .Loop, if p.loop_on { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            transport_button(mut v, "record", if (m.taking() || m.cell_taking()) { "Stop recording" } else { "Record" }, .Record, if (m.taking() || m.cell_taking()) { .Record } else { .Plain }, 29.0, 24.0, Msg.Record)
         }
         let edge = fill(mut v, BUTTON_EDGE)
         v.stack("position", ui.Box { w: px(155.0), h: px(26.0), style: edge }) { mut v =>

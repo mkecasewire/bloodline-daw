@@ -1,0 +1,190 @@
+/// The undo steps with their names: the hint of the Undo and Redo buttons, and a list to go back and forward in.
+namespace app;
+
+/// Rows of the list.
+priv const STEP_ROWS: u64 = 16
+priv const STEP_H: f64 = 22.0
+priv const STEPS_W: f64 = 460.0
+
+/// What the buttons and the list ask for.
+@derive(Copy)
+pub enum StepMsg {
+    Open
+    /// Leaves so many steps done.
+    Go { done: u64 }
+    /// The pointer is over a step of the list, or none.
+    Over { at: Option<u64> }
+    Turn { down: bool }
+    /// The pointer is over Undo or Redo, or neither.
+    Hint { undo: Option<bool> }
+}
+
+/// Names are made only for what is shown. None of it is saved.
+pub struct UndoSteps {
+    // All steps, the oldest first, and how many of them are done.
+    priv list: Vec<session.Step> = []
+    priv done: u64 = 0
+    // Rows scrolled, from the newest step on.
+    priv top: u64 = 0
+    priv over: Option<u64> = .None
+    priv hint: Option<bool> = .None
+    priv text: str = ""
+    // The states of the song that `list` and `text` are about.
+    priv rev: u64 = 0
+    priv named: u64 = 0
+}
+
+/// Handles a message of the buttons or of the list.
+pub fn Model.on_steps(mut m: Model, msg: StepMsg) {
+    match msg {
+        .Open => {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .None
+            if m.taking() { m.notice = stop_first("go back to an earlier step"); return }
+            m.settle_moves()
+            m.list_steps()
+            if m.undo_steps.list.is_empty() { m.notice = "There is nothing to undo yet."; return }
+            m.undo_steps.top = std.u64.saturating_sub(m.undo_steps.list.len() - m.undo_steps.done, STEP_ROWS / 2)
+            m.undo_steps.over = .None
+            m.menu = .UndoSteps
+        }
+        .Go { done } => {
+            // Something else may have changed the song meanwhile.
+            if m.song.revision() != m.undo_steps.rev { m.list_steps(); return }
+            let was = m.undo_steps.done
+            if done == was || !m.song.go_to_step(done) { return }
+            m.undo_steps.done = done
+            m.undo_steps.rev = m.song.revision()
+            m.prune()
+            m.clamp_view()
+            m.say(if done < was { "${steps_text(was - done)} undone" } else { "${steps_text(done - was)} redone" })
+        }
+        .Over { at } => m.undo_steps.over = at
+        .Turn { down } => m.scroll_steps(if down { STEP_ROWS.to_i64() } else { -STEP_ROWS.to_i64() })
+        .Hint { undo } => { m.undo_steps.hint = undo; m.name_step() }
+    }
+}
+
+priv fn steps_text(n: u64) -> str { if n == 1 { "1 step" } else { "$n steps" } }
+
+priv fn Model.list_steps(mut m: Model) {
+    m.undo_steps.list = m.song.steps()
+    m.undo_steps.done = m.song.step_counts().0
+    m.undo_steps.rev = m.song.revision()
+}
+
+/// Scrolls the list.
+pub fn Model.scroll_steps(mut m: Model, rows: i64) {
+    // One row more than there are steps, for the song before them.
+    let most = std.u64.saturating_sub(m.undo_steps.list.len() + 1, STEP_ROWS)
+    m.undo_steps.top = std.num.min(scrolled(m.undo_steps.top, rows), most)
+    m.undo_steps.over = .None
+    m.stale = true
+}
+
+/// Keeps the hint up to date while the pointer stays on a button. Not during a gesture, whose step is not finished.
+pub fn Model.check_hint(mut m: Model) {
+    if m.undo_steps.hint.is_some() && m.song.revision() != m.undo_steps.named && !m.song.in_gesture() { m.name_step() }
+}
+
+priv fn Model.name_step(mut m: Model) {
+    let .Some(undo) = m.undo_steps.hint else { return }
+    m.undo_steps.named = m.song.revision()
+    // A button that turns grey under the pointer does not hear the pointer leave.
+    if if undo { !m.song.can_undo() } else { !m.song.can_redo() } { m.undo_steps.hint = .None }
+    m.undo_steps.text = m.step_text(if undo { "Undo" } else { "Redo" }, undo)
+    m.stale = true
+}
+
+/// "Undo: move 3 clips", or `word` alone when there is no such step.
+pub fn Model.step_text(m: Model, word: str, undo: bool) -> str {
+    let .Some(step) = m.song.next_step(undo) else { return word.clone() }
+    "$word: ${std.text.lower(step.name[0..1])}${step.name[1..]}"
+}
+
+/// What the status bar says while the pointer is on Undo or Redo.
+pub fn Model.step_hint(m: Model) -> Option<str> { if m.undo_steps.hint.is_some() { .Some(m.undo_steps.text.clone()) } else { .None } }
+
+/// Turns the pointer over a button into its hint.
+pub fn hint_step(m: Model, e: ui.InputEvent, undo: bool) -> ui.Reply<Msg> {
+    match e.kind {
+        .Move => if m.undo_steps.hint == .Some(undo) { .Pass } else { .Send(.UndoSteps { msg: .Hint { undo: .Some(undo) } }) }
+        .Leave => .Send(.UndoSteps { msg: .Hint { undo: .None } })
+        _ => .Pass
+    }
+}
+
+/// Draws the list, with the newest step on top.
+fn draw_undo_steps(mut v: ui.View<Msg>, m: Model) {
+    let s = m.undo_steps
+    let n = s.list.len()
+    let rows = std.num.min(STEP_ROWS, n + 1)
+    let h = 88.0 + STEP_H * rows.to_f64()
+    panel(mut v, m, (m.w - STEPS_W) / 2.0, (m.h - h) / 2.0, STEPS_W, h) { mut v =>
+        v.stack("steps", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "Undo steps", 14.0, 10.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "Click a step to go back to it. Later steps stay until you change something.", 14.0, 28.0, STEPS_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+            for i in 0..rows {
+                let row = s.top + i
+                if row > n { break }
+                // How many steps are done when this row is the last of them.
+                let done = n - row
+                let pad = ui.Insets { left: 8.0, top: (48.0 + STEP_H * i.to_f64()).to_f32(), right: 8.0, bottom: 0.0 }
+                v.col_ix(row, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => step_row(mut v, m, done) }
+            }
+            placed(mut v, "turn", 14.0, h - 32.0) { mut v => v.row("box", ui.Box { w: px(STEPS_W - 28.0), h: px(24.0), gap: 6.0 }) { mut v =>
+                if n + 1 > STEP_ROWS {
+                    button(mut v, "newer", "Newer", if s.top > 0 { .Plain } else { .Off }, 64.0, 24.0, false, Msg.UndoSteps { msg: .Turn { down: false } })
+                    button(mut v, "older", "Older", if s.top + STEP_ROWS <= n { .Plain } else { .Off }, 64.0, 24.0, false, Msg.UndoSteps { msg: .Turn { down: true } })
+                }
+                v.space()
+                button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
+            } }
+        }
+    }
+}
+
+// The step that is the last done of `done`, or the song before all steps.
+priv fn step_row(mut v: ui.View<Msg>, m: Model, done: u64) {
+    let s = m.undo_steps
+    let name = if done == 0 { "The song before these steps" } else { s.list[done - 1].name.clone() }
+    let w = STEPS_W - 16.0
+    v.stack("row", ui.Box { w: px(w), h: px(STEP_H) }) { mut v =>
+        let on = done == s.done
+        let over = s.over == .Some(done)
+        let style = button_style(mut v, if on { .On } else { .Bare }, true, ui.Font.sized(0.0, 0))
+        v.button_box("go", if done > s.done { "$name, undone" } else { name }, .Fill, .Fill, style, Msg.UndoSteps { msg: .Go { done } })
+        v.on_input { move e => match e.kind {
+            .Move => if over { .Pass } else { .Send(Msg.UndoSteps { msg: .Over { at: .Some(done) } }) }
+            .Leave => .Send(Msg.UndoSteps { msg: .Over { at: .None } })
+            _ => .Pass
+        } }
+        let ink = if on { WHITE } else if done > s.done { DIM_TEXT } else { TEXT }
+        v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, if done > s.done { "$name (undone)" } else { name }, 8.0, 4.0, w - 140.0, 14.0, ink, ui.Font.sized(11.0, 0))
+            if done > 0 && s.list[done - 1].place is .Some((from, to)) {
+                let text = if to > from { "${session.position_text(from, m.bars())} to ${session.position_text(to, m.bars())}" } else { session.position_text(from, m.bars()) }
+                write(mut v, text, w - 128.0, 4.0, 120.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
+            }
+        }
+    }
+}
+
+/// Shows where in the song the step under the pointer was, over the song map and the lanes.
+fn draw_step_place(mut v: ui.View<Msg>, m: Model) {
+    if !(m.menu is .UndoSteps) { return }
+    let .Some(at) = m.undo_steps.over else { return }
+    if at == 0 || at > m.undo_steps.list.len() { return }
+    let .Some((from, to)) = m.undo_steps.list[at - 1].place else { return }
+    let a = std.f64.clamp(from * m.map_zoom(), 0.0, m.w)
+    let b = std.f64.clamp(to * m.map_zoom(), 0.0, m.w)
+    let band = rgb(ON).with_alpha(0.3)
+    block(mut v, a, BAR_H, std.f64.max(2.0, b - a), MAP_H - 1.0, band)
+    if m.mixer || m.launch.open { return }
+    let left = std.f64.clamp(m.x_of(from), 0.0, m.timeline_w())
+    let right = std.f64.clamp(m.x_of(to), 0.0, m.timeline_w())
+    let bottom = m.h - STATUS_H - m.detail_h()
+    if right > left || (m.x_of(from) >= 0.0 && m.x_of(from) < m.timeline_w()) { block(mut v, TIMELINE_X + left, RULER_Y, std.f64.max(2.0, right - left), bottom - RULER_Y, band) }
+}

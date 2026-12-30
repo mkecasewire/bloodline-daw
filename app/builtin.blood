@@ -327,8 +327,8 @@ pub fn Model.place_builtins(mut m: Model) {
                 let line: Option<u32> = if row is .Some(r) && m.song.project().rows.view_of().any({ x => x.id == r }) { row } else { .None }
                 let lane: Option<u32> = if track is .Some(t) && m.song.track(t).is_some() { track } else { .None }
                 // Asks first if the cell has something.
-                if line is .Some(r) && lane is .Some(t) { m.ask_fill(.File { sample }, Place { row: r, track: t }); true }
-                else { m.fill_beside(sample, line, lane) }
+                if line is .Some(r) && lane is .Some(t) { m.ask_fill(.File { sample, bpm: m.loop_tempo(index) }, Place { row: r, track: t }); true }
+                else { m.fill_beside(sample, line, lane, m.loop_tempo(index)) }
             }
             .Slot { dock } => m.song.device(dock.device).is_some() && assign_sample(mut m, dock, sample)
         }

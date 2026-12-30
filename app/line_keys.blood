@@ -1,0 +1,397 @@
+/// Points of automation and of level lines without a pointer: their commands and keys, what is read out about them, and the
+/// keyboard's way through the level line of a clip. The points of a lane themselves change in automation.blood.
+namespace app;
+
+/// A key of a lane or a level line, from the table of commands.
+pub struct LineKey { pub key: ui.KeyIn, pub mods: ui.Mods, pub msg: LaneMsg, pub needs: Need }
+
+/// The line whose points a command changes.
+@derive(Copy, Eq)
+pub enum LineAt { Lane { id: u32 }, Level { clip: u32 } }
+
+/// What the keyboard has done with points.
+@derive(Copy)
+pub struct LineKeys {
+    /// The chosen point of a level line: the clip and the place in its line.
+    pub point: Option<(u32, u64)> = .None
+    // The line whose point was moved last, and the song after that. As long as both are the same, moves are one undo step.
+    priv run: Option<(LineAt, u64)> = .None
+    // The message being handled goes on with it.
+    priv joining: bool = false
+    // The song after the last step was taken back for it.
+    priv base: u64 = 0
+}
+
+// How far a key raises a point, as a part of the height of the line, and how much less a fine step is.
+priv const RAISE: f64 = 0.02
+/// How much smaller a fine step is.
+pub const FINE: f64 = 0.1
+// How far a place may lie beside a sixteenth and still be called by it, in beats.
+priv const OFF_PLACE: f64 = 0.00125
+
+/// The commands for single points. Their keys work while a lane or a level line has the focus.
+pub fn line_commands() -> Vec<Command> {
+    [
+        point("Go to the next", "Ctrl+Right", .Step { later: true }),
+        point("Go to the previous", "Ctrl+Left", .Step { later: false }),
+        point("Add at the start marker", "N", .Add),
+        point("Move later", "Right", .Nudge { later: true, fine: false }),
+        point("Move earlier", "Left", .Nudge { later: false, fine: false }),
+        point("Move a little later", "Ctrl+Shift+Right", .Nudge { later: true, fine: true }),
+        point("Move a little earlier", "Ctrl+Shift+Left", .Nudge { later: false, fine: true }),
+        point("Raise", "Up", .Shift { up: true, fine: false }),
+        point("Lower", "Down", .Shift { up: false, fine: false }),
+        point("Raise a little", "Shift+Up", .Shift { up: true, fine: true }),
+        point("Lower a little", "Shift+Down", .Shift { up: false, fine: true }),
+        point("Add a jump", "J", .Jump),
+        point("Type its place", "P", .Edit { field: .Beat }),
+        point("Type its value", "T", .Edit { field: .Value }),
+        Command { also: "Backspace", ..point("Delete", "Delete", .Delete) },
+        Command { name: "Automation: Select all points", keys: "Ctrl+A", msg: .LaneRange { msg: .SelectAll }, reach: .Line, needs: .AutoLane, lanes: true },
+        Command { name: "Automation: Draw by hand", keys: "D", msg: .LaneRange { msg: .Draw { on: true } }, reach: .Line, needs: .AutoLane, lanes: true },
+        Command { name: "Automation: Stop drawing by hand", keys: "V", msg: .LaneRange { msg: .Draw { on: false } }, reach: .Line, needs: .AutoLane, lanes: true },
+    ]
+}
+
+priv fn point(name: str, keys: str, move msg: LaneMsg) -> Command {
+    Command { name: "Point: $name", keys: keys.clone(), msg: .LinePoint { msg }, reach: .Line, needs: .Line, lanes: true }
+}
+
+/// The keys of a line. `keys_of` says which ones a command has: two at most.
+pub fn line_keys(keys_of: |Command| -> Vec<str>) -> Vec<LineKey> {
+    let out: Vec<LineKey> = []
+    let all = line_commands()
+    all.append_move(range_commands())
+    for c in all {
+        if !(c.reach is .Line) { continue }
+        for text in keys_of(c) {
+            let .Some((key, mods)) = parse_keys(text) else { continue }
+            if out.view_of().any({ x => x.key == key && x.mods == mods }) { continue }
+            if c.msg is .LinePoint { msg } | .LaneRange { msg } { out.push(LineKey { key, mods, msg: msg.clone(), needs: c.needs }) }
+        }
+    }
+    out
+}
+
+// Places
+
+/// A place as it is typed: bar, beat and sixteenth, and beside one also how many hundredths of the way to the next.
+pub fn place_text(beat: f64, meter: session.Meter) -> str {
+    let near = std.f64.round(beat * 4.0) / 4.0
+    if std.f64.abs(beat - near) < OFF_PLACE { return session.position_text(near, meter) }
+    let part = std.f64.floor(beat * 4.0) / 4.0
+    let share = std.num.clamp(std.f64.round((beat - part) * 400.0).to_u64(), 1, 99)
+    "${session.position_text(part, meter)}.${if share < 10 { "0" } else { "" }}$share"
+}
+
+/// The beat a `place_text` stands for. `.None` if it is not a place.
+pub fn parse_place(text: str, meter: session.Meter) -> Option<f64> {
+    let parts = [x.trim() for x in std.text.split(text.trim(), ".")]
+    if parts.len() != 4 { return session.parse_position(text, meter) }
+    let part = std.text.parse_u64(parts[3]) ?? 100
+    if part > 99 || parts[3].len() > 2 { return .None }
+    // One figure is tenths, as in 1.5.
+    let share = part.to_f64() * if parts[3].len() == 1 { 10.0 } else { 1.0 }
+    let beat = session.parse_position("${parts[0]}.${parts[1]}.${parts[2]}", meter) ?? return .None
+    .Some(std.f64.min(session.MAX_BEATS, beat + share / 400.0))
+}
+
+// A place in words, with what `place_text` adds.
+priv fn told_place(beat: f64, meter: session.Meter) -> str {
+    let parts = [x.clone() for x in place_text(beat, meter).split(".")]
+    let text = "bar ${parts[0]} beat ${parts[1]}"
+    if parts.len() == 4 { "$text sixteenth ${parts[2]} and ${std.text.parse_u64(parts[3]) ?? 0} hundredths" } else if parts[2] == "1" { text } else { "$text sixteenth ${parts[2]}" }
+}
+
+// Lanes
+
+/// Where the keys add a point: the start marker, or the playhead during playback.
+pub fn Model.key_beat(m: Model) -> f64 { if m.clock.playing { m.playhead() } else { m.marker } }
+
+/// What a control is called when it is read out, such as Volume of Bass.
+pub fn Model.told_control(m: Model, of: session.Control) -> str {
+    let track = if m.song.track(of.track) is .Some(t) { t.name.clone() } else { "Main" }
+    let (group, name) = control_name(m, of)
+    if of.target == 0 { "$name of $track" } else if group == "Send" { "Send to $name of $track" } else { "$group $name of $track" }
+}
+
+/// The selection of a lane in words: a point with its place in the list, or how many there are.
+pub fn AutoLane.told(l: AutoLane, name: str) -> str {
+    let count = l.list.len()
+    if l.lead() is .Some(ix) { return "$name, ${told_place(l.list[ix].beat, l.lines.meter)}, ${l.text(l.list[ix].value)}, ${ix + 1} of $count" }
+    let mine = l.chosen().len()
+    if mine > 0 { "$name, $mine of $count points selected" } else { "$name, ${std.text.lower(count_text(count))}" }
+}
+
+// Whether something was asked for that a person who sees nothing has to hear about.
+priv fn is_told(msg: LaneMsg) -> bool {
+    msg is .Step { .. } | .Add | .Nudge { .. } | .Shift { .. } | .Jump | .Delete | .Enter | .Other | .SelectAll | .EditDone | .TypedTab
+}
+
+priv fn is_move(msg: LaneMsg) -> bool { msg is .Nudge { .. } | .Shift { .. } }
+
+/// Handles a message of a lane, reads out what came of a key and makes moves of one selection in a row one undo step.
+pub fn Model.on_lane_key(mut m: Model, id: u32, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Hover { .. } { return m.on_auto(id, move msg, move cmds) }
+    let (told, moves) = (is_told(msg), is_move(msg))
+    let line = LineAt.Lane { id }
+    // The keys act on the lane now, so clips must not be what a command changes.
+    if told && id != NOTE_LANE { m.picked.clear(); m.range = .None }
+    let before = m.song.revision()
+    m.begin_run(line, moves)
+    let out = m.on_auto(id, move msg, move cmds)
+    m.end_run(line, moves, before)
+    if told { m.tell_lane(id) }
+    out
+}
+
+priv fn Model.goes_on(m: Model, line: LineAt) -> bool { m.point_keys.run == .Some((line, m.song.revision())) }
+
+/// Takes the last step back if the next one goes on with it, so that both are one.
+pub fn Model.join_step(mut m: Model) {
+    if m.point_keys.joining && m.song.undo() { m.point_keys.base = m.song.revision() }
+}
+
+// Begins a message to a line, and notes at the end whether the next move can go on with it.
+priv fn Model.begin_run(mut m: Model, line: LineAt, moves: bool) {
+    m.point_keys.joining = moves && m.goes_on(line)
+    m.point_keys.base = 0
+    if !m.point_keys.joining { m.point_keys.run = .None }
+}
+
+priv fn Model.end_run(mut m: Model, line: LineAt, moves: bool, before: u64) {
+    m.point_keys.joining = false
+    let now = m.song.revision()
+    // Back where it began there is no step to go on with. A move that was stopped changes nothing.
+    if now == m.point_keys.base { m.point_keys.run = .None } else if moves && now != before { m.point_keys.run = .Some((line, now)) }
+}
+
+priv fn Model.tell_lane(mut m: Model, id: u32) {
+    let at: Option<f64> = .None
+    let text = ""
+    if id == NOTE_LANE {
+        if m.notes is .Some(n) { text = "${with_stop(n.roll.curve.notice)}${n.roll.curve.told(n.roll.curve.name)}" }
+    } else if m.autos.open.find_index({ o => o.auto.id == id }) is .Some(i) {
+        let l = m.autos.open[i].auto
+        text = "${with_stop(l.notice)}${l.told(m.told_control(m.autos.open[i].of))}"
+        if l.lead() is .Some(ix) { at = .Some(l.list[ix].beat) }
+    }
+    m.say(text)
+    if at is .Some(beat) { show_beat(mut m, beat) }
+}
+
+priv fn with_stop(notice: str) -> str { if notice.is_empty() { "" } else { "$notice " } }
+
+/// Gives the keys to the first lane of the selected track, which opens if there is none.
+pub fn Model.focus_lane(mut m: Model, mut cmds: ui.Cmds<Msg>) {
+    let .Some(track) = chosen_track(m) else { return }
+    let mine = m.autos_of(track)
+    let of = if mine.is_empty() || m.is_folded(track) {
+        let lanes: Vec<session.Lane> = if m.song.track(track) is .Some(t) { t.lanes.clone() } else { [] }
+        session.Control { track, target: if lanes.is_empty() { 0 } else { lanes[0].target }, param: if lanes.is_empty() { session.VOLUME } else { lanes[0].param } }
+    } else { m.autos.open[mine[0]].of }
+    choose_track(mut m, track)
+    if mine.is_empty() || m.is_folded(track) { m.show_lane(of, mut cmds) } else { m.reveal_lane(of) }
+    for o in m.autos.open { if o.of == of {
+        m.autos.last = .Some(o.auto.id)
+        cmds.focus(o.auto.paper_id())
+    } }
+    if m.autos.last is .Some(id) { m.tell_lane(id) }
+}
+
+// From the command search
+
+/// The line that a command for points works on: the level line of the only selected clip, or else the lane used last.
+pub fn Model.line_at(m: Model) -> Option<LineAt> {
+    if m.level_clip() is .Some(c) { return .Some(.Level { clip: c.id }) }
+    if m.range_lane() is .Some(id) { .Some(.Lane { id }) } else { .None }
+}
+
+/// Sends a message to that line.
+pub fn Model.on_line_point(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m.line_at() ?? return cmds {
+        .Lane { id } => m.on_lane_key(id, move msg, move cmds)
+        .Level { .. } => m.on_level_line(move msg, move cmds)
+    }
+}
+
+// Level lines
+
+/// The only selected clip, if it has sound for a level line.
+priv fn Model.level_clip(m: Model) -> Option<session.Clip> {
+    if m.picked.len() != 1 || m.mixer || m.launch.open { return .None }
+    let c = m.song.clip(m.picked[0]) ?? return .None
+    if m.has_notes(c) { .None } else { .Some(c.to_owned()) }
+}
+
+// The places in its line of the points that a clip shows.
+priv fn shown_points(c: session.Clip) -> Vec<u64> { [i for i in 0..c.line.len() if c.line[i].at >= c.offset && c.line[i].at <= c.offset + c.dur] }
+
+// The beat of a point in the song.
+priv fn Model.point_beat(m: Model, c: session.Clip, k: u64) -> f64 { c.beat_at(c.line[k].at - c.offset, m.bpm()) }
+
+// The chosen point, if it is still there and in view of the clip.
+priv fn Model.level_point(m: Model, c: session.Clip) -> Option<u64> {
+    let (clip, k) = m.point_keys.point ?? return .None
+    if clip == c.id && shown_points(c).contains(k) { .Some(k) } else { .None }
+}
+
+priv fn Model.told_level(m: Model, c: session.Clip) -> str {
+    let mine = shown_points(c)
+    let name = "Level line of ${c.name}"
+    let k = m.level_point(c) ?? return "$name, ${std.text.lower(count_text(mine.len()))}"
+    "$name, ${told_place(m.point_beat(c, k), m.bars())}, ${gain_text(c.line[k].level)}, ${(mine.find_index({ x => x == k }) ?? 0) + 1} of ${mine.len()}"
+}
+
+priv fn level_element(id: u32) -> ui.Id {
+    ui.Id.root().child("root").child("page").child("middle").child("timeline").child("lanes-box").child("level").index(id.to_u64()).child("press")
+}
+
+/// Handles a key of the level line of the selected clip, which shows and gets the focus.
+pub fn Model.on_level_line(mut m: Model, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if m.drag.is_some() { return cmds }
+    m.notice = ""
+    m.menu = .None
+    if msg is .Escape && m.edit is .Some(e) && e.what is .Point { .. } { m.edit = .None } else { m.finish_edit() }
+    let c = m.level_clip() ?? return cmds
+    if m.is_folded(c.track) { m.fold(c.track, false) }
+    m.level_lines = true
+    let line = LineAt.Level { clip: c.id }
+    let before = m.song.revision()
+    m.begin_run(line, is_move(msg))
+    m.change_level(c, msg)
+    m.end_run(line, is_move(msg), before)
+    if m.edit.is_none() { cmds.focus(level_element(c.id)) }
+    let now = m.level_clip() ?? return cmds
+    m.say(m.told_level(now))
+    if m.level_point(now) is .Some(k) { show_beat(mut m, m.point_beat(now, k)) } else { show_beat(mut m, now.start) }
+    cmds
+}
+
+priv fn Model.change_level(mut m: Model, c: session.Clip, msg: LaneMsg) {
+    let mine = shown_points(c)
+    let here = m.level_point(c)
+    let marker = m.key_beat()
+    match msg {
+        .Step { later } => {
+            let next: Option<u64> = if here is .Some(k) { mine.find_index({ x => if later { x > k } else { x + 1 == k } }) }
+                else if later { mine.find_index({ x => m.point_beat(c, x) >= marker - SAME }) }
+                else { let n = mine.count({ x => m.point_beat(c, x) <= marker + SAME }); if n > 0 { Option<u64>.Some(n - 1) } else { .None } }
+            if next is .Some(i) { m.point_keys.point = .Some((c.id, mine[i])) } else { m.notice = no_step(mine.len(), later) }
+        }
+        .Add => m.add_level(c, marker)
+        .Enter => if here is .Some(point) { m.start_edit(.Point { clip: c.id, point, field: .Beat }) } else { m.add_level(c, marker) }
+        .Edit { field } => if here is .Some(point) { m.start_edit(.Point { clip: c.id, point, field }) } else { m.notice = NO_POINT }
+        .Nudge { later, fine } => if here is .Some(k) {
+            let beat = m.point_beat(c, k)
+            let lines = m.lines()
+            let step = if m.snapping { lines.step(beat) } else { 0.0 }
+            let by = (if step > 0.0 { step } else { 0.25 }) * if fine { FINE } else { 1.0 }
+            m.put_level(c, k, .Some(beat + if later { by } else { -by }), c.line[k].level)
+        } else { m.notice = NO_POINT }
+        .Shift { up, fine } => if here is .Some(k) {
+            let by = RAISE * if fine { FINE } else { 1.0 }
+            let level = fader_gain(fader_at(c.line[k].level) + if up { by } else { -by })
+            m.put_level(c, k, .None, level)
+        } else { m.notice = NO_POINT }
+        // The line cannot jump, but it can climb within a thousandth of a second.
+        .Jump => if here is .Some(k) {
+            if m.song.add_level_point(c.id, c.line[k].at + session.LEVEL_GAP_S, c.line[k].level) is .Some(made) { m.point_keys.point = .Some((c.id, made)) }
+            else { m.notice = "There is no room for a jump here." }
+        } else { m.notice = NO_POINT }
+        .Delete => if here is .Some(k) { let _ = m.song.remove_level_point(c.id, k); m.point_keys.point = .None } else { m.notice = NO_POINT }
+        _ => ()
+    }
+}
+
+/// Why nothing was changed.
+pub const NO_POINT: str = "Go to a point first, or add one."
+
+/// Why there is no point to go to.
+pub fn no_step(count: u64, later: bool) -> str {
+    if count == 0 { "There are no points yet." } else if later { "There are no later points." } else { "There are no earlier points." }
+}
+
+// Adds a point on the line at a beat, or goes to the one that is there.
+priv fn Model.add_level(mut m: Model, c: session.Clip, beat: f64) {
+    if beat < c.start - SAME || beat > c.end(m.bpm()) + SAME { m.notice = "The start marker is outside the clip."; return }
+    let at = std.f64.clamp(c.offset + c.inside(beat, m.bpm()), c.offset, c.offset + c.dur)
+    for k in shown_points(c) { if std.f64.abs(c.line[k].at - at) < session.LEVEL_GAP_S { m.point_keys.point = .Some((c.id, k)); return } }
+    if m.song.add_level_point(c.id, at, c.level_at(at)) is .Some(k) { m.point_keys.point = .Some((c.id, k)) }
+    else { m.notice = if c.line.len() >= session.MAX_LEVEL_POINTS { "A clip can have ${session.MAX_LEVEL_POINTS} points." } else { "The level line of this clip cannot be changed." } }
+}
+
+// Moves a point to a beat, if one is given, and to a level.
+priv fn Model.put_level(mut m: Model, c: session.Clip, k: u64, beat: Option<f64>, level: f64) {
+    let at = if beat is .Some(x) { c.offset + c.inside(std.f64.clamp(x, c.start, c.end(m.bpm())), m.bpm()) } else { c.line[k].at }
+    m.join_step()
+    let _ = m.song.move_level_point(c.id, k, at, level)
+}
+
+/// The text of a point's place or level for typing. `.None` if the point is gone.
+pub fn Model.point_text(m: Model, clip: u32, k: u64, field: PointField) -> Option<str> {
+    let c = m.song.clip(clip) ?? return .None
+    if k >= c.line.len() { return .None }
+    .Some(if field is .Beat { place_text(m.point_beat(c, k), m.bars()) } else { gain_text(c.line[k].level) })
+}
+
+/// Applies a typed place or level.
+pub fn Model.type_point(mut m: Model, clip: u32, k: u64, field: PointField, text: str) {
+    let old = m.point_text(clip, k, field) ?? return
+    // The text may be rounded, so leaving it as it is must not move anything.
+    if text.trim() == old { return }
+    let c = (m.song.clip(clip) ?? return).to_owned()
+    if field is .Beat {
+        if parse_place(text, m.bars()) is .Some(beat) { m.put_level(c, k, .Some(beat), c.line[k].level) } else { m.notice = PLACE_HELP }
+    } else if parse_gain(text) is .Some(level) && level <= session.MAX_LEVEL { m.put_level(c, k, .None, level) }
+    else { m.notice = "Type a level in decibels, up to 6, or off." }
+}
+
+/// What a place is typed as.
+pub const PLACE_HELP: str = "Type a position as bar.beat.sixteenth, such as 17.3.1."
+
+/// Puts an element over the level line of the selected clip, for the keyboard and screen readers, and marks its chosen point.
+pub fn draw_level_keys(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let c = m.level_clip() ?? return
+    if !m.shows_level(c) { return }
+    let row = rows.find_index({ r => m.song.project().tracks[r.ix].id == c.track }) ?? return
+    let (w, h) = (m.timeline_w(), m.lanes_h())
+    let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)))
+    let to = std.f64.min(w, std.f64.floor(m.x_of(c.end(m.bpm()))))
+    let top = std.f64.max(0.0, rows[row].y + CLIP_HEAD_H)
+    let tall = std.f64.min(h, rows[row].y + rows[row].h - 1.0) - top
+    if to <= from || tall <= 0.0 || rows[row].folded_by.is_some() { return }
+    let here = m.level_point(c)
+    v.col_at("level", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: from.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let clear = invisible(mut v)
+        v.button_box("press", "Level line of ${c.name}", px(to - from), px(tall), clear, Msg.LevelLine { msg: .Enter })
+        v.describe(0, if here is .Some(k) { "${m.point_text(c.id, k, .Beat) ?? ""}, ${gain_text(c.line[k].level)}" } else { count_text(shown_points(c).len()) })
+        for x in m.shortcuts.line { if x.needs is .Line { v.on_key(x.key, x.mods, Msg.LevelLine { msg: x.msg.clone() }) } }
+        v.on_key(.Escape, ui.Mods {}, Msg.PickClip { id: c.id })
+    }
+    let k = here ?? return
+    let (x, y) = (m.x_of(m.point_beat(c, k)), rows[row].y + CLIP_HEAD_H + level_y(c.line[k].level, wave_h(m, c.track)))
+    v.stack("level-mark", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        block(mut v, std.f64.round(x) - 6.0, std.f64.round(y) - 6.0, 12.0, 12.0, rgb(OUTLINE))
+        block(mut v, std.f64.round(x) - 5.0, std.f64.round(y) - 5.0, 10.0, 10.0, rgb(ON))
+    }
+}
+
+/// Where the place or level of a point is typed: over the clip, beside the point.
+pub fn draw_level_typing(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    let .Some(e) = m.edit else { return }
+    let .Point { clip, point, field } = e.what else { return }
+    let c = m.song.clip(clip) ?? return
+    if point >= c.line.len() { return }
+    let row = rows.find_index({ r => m.song.project().tracks[r.ix].id == c.track }) ?? return
+    let left = std.f64.clamp(m.x_of(m.point_beat(c, point)) + 10.0, 0.0, std.f64.max(0.0, m.timeline_w() - 100.0))
+    placed(mut v, "point", left, std.f64.clamp(rows[row].y + CLIP_HEAD_H + 2.0, 0.0, std.f64.max(0.0, m.lanes_h() - 24.0))) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(ON)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: px(92.0), h: px(21.0), style, font: .Some(ui.Font.sized(11.0, ui.FACE_MONO)) }
+        v.text_field("edit", if field is .Beat { "Position" } else { "Level" }, e.field, spec, |move change| Msg.Typed { change })
+        v.on_key(.Enter, ui.Mods {}, Msg.LevelLine { msg: .EditDone })
+        v.on_key(.Escape, ui.Mods {}, Msg.LevelLine { msg: .Escape })
+        v.on_input(|move ev| { if ev.kind is .Blur { .Send(.EditDone) } else { .Pass } })
+    }
+}

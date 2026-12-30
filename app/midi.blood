@@ -70,7 +70,7 @@ pub fn Model.import_midi(mut m: Model, name: str, bytes: [u8], x: f64, y: f64) -
     if over > 0 { left_out.push("${counted(over, "note")} more than the ${session.MAX_NOTES} of a song") }
     if lost > 0 { left_out.push("${counted(lost, "note")} beyond the end of the timeline") }
     if silent > 0 { left_out.push("the sound of ${counted(silent, "drum note")} that no pad plays") }
-    if still { left_out.push("pitch bends and modulation without room") }
+    if still { left_out.push("pitch bends, modulation and pressure without room") }
     if steady { left_out.push("moves of volume and pan without room") }
     if homeless > 0 { left_out.push("${counted(homeless, "marker")} without room or on the place of another") }
     if !place_lyrics(mut m, song) { left_out.push("lyrics that are too long for the notes beside the song") }
@@ -221,15 +221,13 @@ priv fn has_pad(pitch: i32) -> bool {
 
 // Lists what else a file has that a note clip does not.
 priv fn list_expression(song: midi.Song, mut left_out: Vec<str>) {
-    let (controls, bends, pressures) = (false, false, false)
+    let (controls, bends) = (false, false)
     for t in song.tracks {
         if t.controls.any({ c => !is_kept(c.number) && !sets_part(c.number) }) { controls = true }
         if has_wide_bends(t) { bends = true }
-        if !t.pressures.is_empty() { pressures = true }
     }
     if controls { left_out.push("other controllers than volume, pan, the pedal and modulation") }
     if bends { left_out.push("what bends go beyond two semitones") }
-    if pressures { left_out.push("aftertouch") }
 }
 
 // The tempos and time signatures from a beat on, which becomes beat 0. A MIDI file has no ramps, so on those every beat has

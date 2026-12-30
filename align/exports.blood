@@ -2,7 +2,8 @@
 namespace align
 
 /// Finds where the second recording starts within the first, writing `[offset, ratio, confidence, flipped]` to `out`.
-/// Returns 4 on a match, or 0 if unsure, invalid, non-finite, bad rate, or `out` has fewer than 4 slots. Never traps.
+/// Returns 4 on a match, 1 if several places fit equally well, or 0 if none does, the input or the rate is invalid, or
+/// `out` has fewer than 4 slots. Never traps.
 @export("align_line_up")
 pub fn align_line_up(
     left: [f32],
@@ -16,7 +17,11 @@ pub fn align_line_up(
     if left.is_empty() || second_left.is_empty() { return 0 }
     if !right.is_empty() && right.len() != left.len() { return 0 }
     if !second_right.is_empty() && second_right.len() != second_left.len() { return 0 }
-    let .Some(m) = line_up(left, right, second_left, second_right, rate) else { return 0 }
+    let m = match line_up(left, right, second_left, second_right, rate) {
+        .Fits(m) => m
+        .Several => { return 1 }
+        .Unlike => { return 0 }
+    }
     if !m.offset.is_finite() || !m.ratio.is_finite() || !m.confidence.is_finite() { return 0 }
     out[0] = m.offset
     out[1] = m.ratio

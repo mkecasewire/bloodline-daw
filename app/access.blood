@@ -26,9 +26,8 @@ pub fn describe_slider(mut v: ui.View<Msg>, at: f64, text: str) {
 
 /// A place in the song, in words.
 pub fn spoken_beat(beat: f64, meter: session.Meter) -> str {
-    let parts = [x.clone() for x in session.position_text(beat, meter).split(".")]
-    let text = "bar ${parts[0]} beat ${parts[1]}"
-    if parts[2] == "1" { text } else { "$text sixteenth ${parts[2]}" }
+    let (bar, of_bar, sixteenth) = session.position_places(beat, meter)
+    if sixteenth == 1 { "bar $bar beat $of_bar" } else { "bar $bar beat $of_bar sixteenth $sixteenth" }
 }
 
 /// What a clip is called: its name, kind, track and place.

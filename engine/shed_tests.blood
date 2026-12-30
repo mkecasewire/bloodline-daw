@@ -210,3 +210,22 @@ test "effects left out while an input is heard are not counted" {
     assert e.shed(3) == SHED_EFFECTS && e.shed(4) == SHED_NOTHING
     let _ = render(mut e, 256, 128)
 }
+
+test "32 notes of seven voices each play, and give way whole and without a click" {
+    for (kind, unison) in [(catalog.SYNTH, catalog.SYNTH_UNISON), (catalog.FM, catalog.FM_UNISON), (catalog.WAVETABLE, catalog.WT_UNISON)] {
+        let e = open()
+        let notes = Vec.from_fn(32) { i => Placed { track: i / 16, start: 0, end: 20000, pitch: (36 + i).to_u32(), velocity: 0.5 + (i % 16).to_f64() / 40.0 } }
+        let words = with_devices(with_notes(plan([1.0, 2.0], []), notes), [(9.0, 0.0, kind), (10.0, 1.0, kind)])
+        // The settings follow two tracks and two devices.
+        for d in 0..2u64 { words[44 + d * catalog.param_count(kind).to_u64() + unison.to_u64()] = 7.0 }
+        assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+        let (before, _) = render(mut e, 4096, 128)
+        // A voice counts once with all its copies.
+        assert e.voices() == 32 && loudest(before) > 0.01
+        assert e.shed(1) == SHED_NOTHING && e.shed(2) == SHED_VOICES
+        let (after, _) = render(mut e, 4096, 128)
+        assert e.voices() == 16
+        for x in after { assert x.is_finite() }
+        assert largest_step(after) < 1.3 * largest_step(before)
+    }
+}

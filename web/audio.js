@@ -1,4 +1,5 @@
 // Audio output, decoding and export. Owns the AudioContext and the worklet that runs engine.wasm.
+import { sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { createPreview } from './preview.js'
 import { breathe, chunks, mixPlan, planMaterial, planSamples, wholePlan } from './wasm.js'
@@ -19,6 +20,8 @@ const SHED = {
 }
 // Seconds the playhead runs on without a report of the engine, which come 30 times a second.
 const LONGEST_GUESS = 0.25
+// Two for each of `MAX_OUTLETS` in engine/outlets.blood.
+const SONG_CHANNELS = 32
 const NO_ENGINE = { code: 1, frame: -1, beat: 0 }
 
 let engineBytes
@@ -30,6 +33,21 @@ export function loadEngine() {
   })
   engineBytes.catch(() => (engineBytes = undefined))
   return engineBytes
+}
+
+async function decodeWithWorker(file, rate) {
+  const wasm = await loadEngine()
+  const worker = new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onmessageerror = () => reject(Error('a background task failed'))
+      worker.onerror = (event) => reject(Error(event.message?.replace(/^Uncaught Error: /, '') || 'a background task failed'))
+      worker.onmessage = ({ data }) => resolve(data)
+      worker.postMessage({ wasm, file, rate })
+    })
+  } finally {
+    worker.terminate()
+  }
 }
 
 /** Whether a sample must be converted before an engine running at `rate` can play it. */
@@ -130,6 +148,8 @@ export function planSender(read, post, now = () => performance.now(), later = se
  */
 export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onPlayed = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {} }) {
   let context = null
+  // Another sample rate than the output's own, if `renew` got one.
+  let rate
   let opening = null
   let port = null
   let engineNode = null
@@ -137,6 +157,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let input = null
   let hearing = []
   let skipping = false
+  // How the metronome sounds, once that was said.
+  let clicks = null
+  // The effect that is open in the page, or 0.
+  let watching = 0
+  // The recorder's node, and what of the song it gets.
+  let songTo = null
+  let outlets = null
   // The list of `reach`.
   let reach = []
   let cells = false
@@ -171,7 +198,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
   function ensureContext() {
     if (context) return context
-    const made = (context = new AudioContext({ latencyHint: 'interactive' }))
+    const made = (context = new AudioContext({ latencyHint: 'interactive', sampleRate: rate }))
     made.addEventListener('statechange', () => {
       if (made !== context) return
       // The page never closes it, so this was the browser or the system.
@@ -182,13 +209,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     return made
   }
 
-  /** Lets go of an output that is of no use any more and opens a new one. The song stops where it was. */
-  function renew() {
+  /** Lets go of an output that is of no use any more and opens a new one, at `wanted` Hz if given. The song stops where it was. */
+  function renew(wanted) {
     const old = context
     if (!old) return
+    rate = wanted
     preview.stop()
     letGo()
     input = null
+    songTo = null
     lead = 0
     context = null
     if (old.state !== 'closed') old.close().catch(() => {})
@@ -235,7 +264,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       channelCount: 32,
       channelCountMode: 'clamped-max',
       channelInterpretation: 'discrete',
-      outputChannelCount: [2],
+      // The second output has what is recorded of the song, a pair of channels for each source.
+      numberOfOutputs: 2,
+      outputChannelCount: [2, SONG_CHANNELS],
       processorOptions: { wasm },
     })
     node.onprocessorerror = (event) => fail(node, event?.error ?? Error('The audio processor stopped'))
@@ -246,7 +277,11 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     port = node.port
     engineNode = node
     input?.connect(node)
+    if (songTo) node.connect(songTo, 1, 1)
+    if (outlets) port.postMessage(outlets)
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
+    if (clicks) port.postMessage(clicks)
+    if (watching) port.postMessage({ type: 'watch', device: watching })
     if (hearing.length) port.postMessage({ type: 'hear', inputs: hearing })
     if (reach.length) port.postMessage({ type: 'reach', list: reach })
     if (turning) port.postMessage(turning)
@@ -490,8 +525,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage(turning)
     },
 
-    wheels(track, bend, modulation) {
-      sendLive({ type: 'wheels', track, bend, modulation })
+    wheels(track, bend, modulation, pressure) {
+      sendLive({ type: 'wheels', track, bend, modulation, pressure })
     },
 
     /**
@@ -546,6 +581,29 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       open().catch((error) => report(error.message))
     },
 
+    /** Sets how the metronome sounds: `level` in dB, `sound`, clicks in a beat, and whether the song has them too. */
+    clicks({ level, sound, parts, song }) {
+      clicks = { type: 'clicks', level: 10 ** (level / 20), sound, parts, song }
+      port?.postMessage(clicks)
+    },
+
+    /** Gives a node of the recorder the sound of `outlets` at its second input, and no other node any more. */
+    connectSong(node) {
+      if (engineNode && songTo) engineNode.disconnect(songTo, 1, 1)
+      songTo = node
+      if (engineNode && node) engineNode.connect(node, 1, 1)
+    },
+
+    /**
+     * What is recorded of the song: `{ track, after }` for each source, with track 0 for the main track and `after` for the
+     * sound after its volume. Each gets two channels, in this order. They come `later` frames after they are heard.
+     */
+    outlets(sources, later = 0) {
+      outlets = { type: 'outlets', sources, later }
+      if (port) return port.postMessage(outlets)
+      open().catch((error) => report(error.message))
+    },
+
     /** Leaves out the effects that look ahead, from the next whole plan on. */
     skipLate(on) {
       skipping = on
@@ -565,6 +623,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       open()
         .then(() => port?.postMessage({ type: 'measure', action }))
         .catch((error) => report(error.message))
+    },
+
+    /** Measures what this effect does, or none for 0. The reports then have `effect`. See `bl_watch`. */
+    watch(device) {
+      watching = device
+      port?.postMessage({ type: 'watch', device })
     },
 
     /** Replaces the arrangement and loads the samples it is the first to use. */
@@ -619,6 +683,13 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     async decode(file) {
       // For an empty file WebKit never answers, and then decodes nothing after it either.
       if (!file.size) throw Error('it is empty')
+      const kind = await sniffFormat(file)
+      if (kind && typeof Worker !== 'undefined') {
+        const rate = ensureContext().sampleRate
+        const result = await decodeWithWorker(file, rate).catch(() => ({ ok: false }))
+        if (result?.ok) return result.sample
+        if (kind === 'aiff') throw Error('it could not be read as AIFF')
+      }
       const channels = []
       let rate
       for await (const part of monoFiles(await file.arrayBuffer())) {

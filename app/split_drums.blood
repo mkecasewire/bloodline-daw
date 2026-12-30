@@ -33,7 +33,7 @@ pub fn Model.split_drums(mut m: Model, track: u32, only: Option<u32>) {
         m.check_dock()
     }
     if only.is_some() { return }
-    let silent = [names[k.to_u64()].clone() for k in made.unplayed if names[k.to_u64()] != "Empty"]
+    let silent = [names[k.to_u64()].clone() for k in made.unplayed if names[k.to_u64()] != "Empty" && names[k.to_u64()] != "Silent"]
     let left = if silent.is_empty() { "" } else { " No note plays ${std.text.join(silent, ", ")}: left out. Undo brings them back." }
     m.notice = "${made.tracks.len()} drums have tracks of their own.$left"
 }
