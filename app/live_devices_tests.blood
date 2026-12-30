@@ -103,9 +103,24 @@ test "Compressor with a sidechain" {
     assert x.effects[1].kind == catalog.COMPRESSOR && holds(x.effects[1], 0, [-20.0, 4.0, 2.0, 80.0, 3.0, 0.0, 50.0])
     assert x.effects[2].kind == catalog.EQUALISER && holds(x.effects[2], 3, [-3.0])
     assert x.sides == [LiveSide { effect: 1, track: "36", before: true }] && told(x.changed, "make-up")
-    // Without a range, and below zero, a level is in decibels. Ratios without end stop at ours.
-    let y = effects_of(device_xml("Compressor2", [("Threshold", "-12", "-60..6"), ("Ratio", "340282326", "")], ""), "")
+    // Ratios without end stop at ours.
+    let y = effects_of(device_xml("Compressor2", [("Threshold", "0.251188643", "0.1..0.5"), ("Ratio", "340282326", "")], ""), "")
     assert holds(y.effects[0], 0, [-12.0, 20.0]) && told(y.changed, "Compressor: Ratio went to the end") && told(y.changed, "no value for Attack")
+}
+
+test "Glue Compressor counts the places of its switches" {
+    // Macros narrow the ranges in the file and can turn them round.
+    let settings = [
+        ("Threshold", "-12", "0..-30"), ("Range", "70", "0..70"), ("Makeup", "3", "0..15"), ("Attack", "4", "0..6"), ("Ratio", "1", "0..2")
+        ("Release", "2", "0..6"), ("DryWet", "0.5", "0..1")
+    ]
+    let side = "<SideChain><OnOff>${el("Manual", "true")}</OnOff><RoutedInput><Routable>${el("Target", "AudioIn/Track.36/PostFxOut")}</Routable></RoutedInput></SideChain>"
+    let x = effects_of(device_xml("GlueCompressor", settings, side), "")
+    // 3 ms, 400 ms and 4 to 1.
+    assert x.effects.len() == 1 && holds(x.effects[0], 0, [-12.0, 4.0, 3.0, 400.0, 6.0, 3.0, 50.0]) && x.left_out.is_empty()
+    assert x.sides == [LiveSide { effect: 0, track: "36", before: false }]
+    let y = effects_of("${device_xml("GlueCompressor", [("Release", "6", "0..6"), ("Range", "10", "0..70")], "")}${device_xml("Gate", [("Threshold", "0", "0..-30")], "")}", "")
+    assert told(y.changed, "automatic release") && told(y.left_out, "limit on how far") && holds(y.effects[1], 0, [0.0])
 }
 
 test "Delay and Reverb" {
@@ -264,7 +279,7 @@ test "synths get a sound by the name of the track" {
 test "damaged values stay inside our ranges" {
     let kinds = [
         ("Compressor2", "Threshold"), ("Limiter", "Release"), ("Saturator", "Type"), ("AutoFilter", "Cutoff"), ("Gate", "Return"), ("Delay", "Filter_Bandwidth"), ("Reverb", "BandWidth")
-        ("StereoGain", "Gain"), ("Redux", "SampleHard"), ("Chorus2", "Mode"), ("PhaserNew", "Mode"), ("Eq8", "GlobalGain")
+        ("StereoGain", "Gain"), ("Redux", "SampleHard"), ("Chorus2", "Mode"), ("PhaserNew", "Mode"), ("Eq8", "GlobalGain"), ("GlueCompressor", "Attack")
     ]
     for value in ["", "nan", "inf", "-1", "1e300", "-1e300", "0", "1e-300", "true", "x"] {
         let all = simpler_xml(part_xml("a.wav", value, "127", el("TuneScale", value)), knob_xml("Volume", value, "$value..$value"), "<Pitch>${knob_xml("TransposeKey", value, "")}</Pitch>")

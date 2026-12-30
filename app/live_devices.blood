@@ -340,10 +340,12 @@ priv fn add_sampler(mut out: LiveDevices, set: ableton.Set, strip: ableton.Strip
         // All that comes from elsewhere, such as the racks around it, stays as it is while Live's volume moves.
         let other = z.gain / boost / db_gain(setting_of(x, "VolumeAndPan.Volume") ?? 0.0)
         draft.follow(x, 12, "VolumeAndPan.Volume") { v => db_gain(v) * other }
-        draft.follow(x, 7, "VolumeAndPan.Envelope.AttackTime") { v => v / 1000.0 }
-        draft.follow(x, 8, "VolumeAndPan.Envelope.DecayTime") { v => v / 1000.0 }
-        draft.follow(x, 9, "VolumeAndPan.Envelope.SustainLevel") { v => v }
-        if !whole { draft.follow(x, 10, "VolumeAndPan.Envelope.ReleaseTime") { v => v / 1000.0 } }
+        if whole { draft.follow(x, 7, "VolumeAndPan.OneShotEnvelope.FadeInTime") { v => v / 1000.0 } } else {
+            draft.follow(x, 7, "VolumeAndPan.Envelope.AttackTime") { v => v / 1000.0 }
+            draft.follow(x, 8, "VolumeAndPan.Envelope.DecayTime") { v => v / 1000.0 }
+            draft.follow(x, 9, "VolumeAndPan.Envelope.SustainLevel") { v => v }
+            draft.follow(x, 10, "VolumeAndPan.Envelope.ReleaseTime") { v => v / 1000.0 }
+        }
         leave_automation(mut out, x, draft.used)
     }
     for l in draft.lanes { out.lanes.push(l.clone()) }
@@ -422,6 +424,7 @@ priv fn add_chain(mut out: LiveDevices, devices: [ableton.Device], on: bool, bpm
         let drafts = match d.kind {
             "Eq8" => equaliser_from(mut out, d)
             "Compressor2" => compressor_from(mut out, d)
+            "GlueCompressor" => glue_from(mut out, d)
             "Delay" => delay_from(mut out, d, bpm)
             "Reverb" => reverb_from(d)
             "Limiter" => limiter_from(d)
@@ -555,8 +558,7 @@ priv fn equaliser_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
 
 priv fn compressor_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     let x = Draft { device: new_device(catalog.COMPRESSOR) }
-    let linear = is_linear(d, "Threshold")
-    x.take(d, catalog.COMP_THRESHOLD, "Threshold") { v => if linear { gain_db(v) } else { v } }
+    x.take(d, catalog.COMP_THRESHOLD, "Threshold") { v => gain_db(v) }
     x.take(d, catalog.COMP_RATIO, "Ratio") { v => v }
     x.take(d, catalog.COMP_ATTACK, "Attack") { v => v }
     x.take(d, catalog.COMP_RELEASE, "Release") { v => v }
@@ -573,6 +575,23 @@ priv fn compressor_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
     let made = [move x]
     add_level(mut made, d, "Gain|OutputGain", false)
     made
+}
+
+// Its threshold and make-up are in decibels; attack, release and ratio count the places of a switch.
+priv fn glue_from(mut out: LiveDevices, d: ableton.Device) -> Vec<Draft> {
+    let x = Draft { device: new_device(catalog.COMPRESSOR) }
+    x.take(d, catalog.COMP_THRESHOLD, "Threshold") { v => v }
+    x.take(d, catalog.COMP_MAKEUP, "Makeup") { v => v }
+    x.take(d, catalog.COMP_RATIO, "Ratio") { v => [2.0f64, 4.0, 10.0][std.f64.clamp(v, 0.0, 2.0).to_u64()] }
+    // The two fastest places, 0.01 and 0.1 ms, are both our fastest.
+    x.take(d, catalog.COMP_ATTACK, "Attack") { v => [0.1f64, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0][std.f64.clamp(v, 0.0, 6.0).to_u64()] }
+    x.take(d, catalog.COMP_RELEASE, "Release") { v => [100.0f64, 200.0, 400.0, 600.0, 800.0, 1200.0, 600.0][std.f64.clamp(v, 0.0, 6.0).to_u64()] }
+    x.take(d, catalog.COMP_MIX, "DryWet") { v => v * 100.0 }
+    if (setting_of(d, "Release") ?? 0.0) >= 6.0 { out.changed.push("Glue Compressor: automatic release is a fixed release here.") }
+    if (setting_of(d, "Range") ?? 70.0) < 40.0 { out.left_out.push("The limit on how far Glue Compressor turns down.") }
+    if is_on(d, "SideChainEq.On") { out.left_out.push("The equaliser in the sidechain of Glue Compressor.") }
+    if is_on(d, "SideChain.OnOff") && d.side.is_empty() { out.left_out.push("The sidechain of Glue Compressor, because it does not name a track.") }
+    [move x]
 }
 
 priv fn delay_from(mut out: LiveDevices, d: ableton.Device, bpm: f64) -> Vec<Draft> {
@@ -839,9 +858,10 @@ priv fn setting_of(d: ableton.Device, names: str) -> Option<f64> {
 
 priv fn is_on(d: ableton.Device, names: str) -> bool { (setting_of(d, names) ?? 0.0) != 0.0 }
 
-// Whether a level is stored as a plain factor. Levels in decibels have a range that goes below 0.
+// Whether a level is stored as a plain factor. Levels in decibels have a range that goes below 0. A macro that turns a
+// setting backwards has its range in the file from high to low.
 priv fn is_linear(d: ableton.Device, names: str) -> bool {
-    param_of(d, names) is .Some(p) && p.low >= 0.0 && p.value >= 0.0
+    param_of(d, names) is .Some(p) && p.low >= 0.0 && p.high >= 0.0 && p.value >= 0.0
 }
 
 // Takes one of our settings from Live's, with its automation.
