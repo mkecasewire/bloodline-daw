@@ -640,6 +640,9 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
+        if x.kind == catalog.MAKE_ROOM && x.key == 0 && x.on {
+            line(mut v, "ask", "Choose the track that needs room, such as the voice.", 11.0, 0, TEXT)
+        }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
         if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
@@ -690,7 +693,7 @@ pub const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
 // What an effect does without a track to follow.
-priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER || kind == session.PLUGIN { "No track" } else { "Its own sound" } }
+priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER || kind == catalog.MAKE_ROOM || kind == session.PLUGIN { "No track" } else { "Its own sound" } }
 
 // What the effect follows, and whether it takes that before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {

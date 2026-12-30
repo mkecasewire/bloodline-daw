@@ -208,6 +208,18 @@ test "a vocoder keeps its settings and its voice in a saved file, and loses a de
     assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
 }
 
+test "make room keeps its settings, its automation and the track it follows in a saved file" {
+    let s = rack()
+    let id = s.add_effect(1, catalog.MAKE_ROOM, 99) ?? 0
+    assert s.set_device_param(id, catalog.MAKE_AMOUNT.to_u32(), 11.0) && s.set_device_key(id, 2, true)
+    assert s.add_point(Control { track: 1, target: id, param: catalog.MAKE_THRESHOLD.to_u32() }, 2.0, -30.0)
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 40 && d.params.len() == 9 && d.params[0] == 11.0 && d.key == 2 && d.key_before
+    assert copy.delete_track(2) && copy.device(id) is .Some(d) && d.key == 0
+}
+
 test "strings and granular sample slots, undo protection and save round trip" {
     let old = rack()
     let old_saved = old.save()

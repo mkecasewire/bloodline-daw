@@ -53,8 +53,10 @@ pub const VOCODER: u32 = catalog.VOCODER
 pub const FILTER: u32 = catalog.FILTER
 /// Level tremolo, equal-power stereo pan, harmonic crossover and beat-synced shapes.
 pub const TREMOLO: u32 = catalog.TREMOLO
+/// Turns down only the frequencies that its key has at that moment. Without one the sound passes through.
+pub const MAKE_ROOM: u32 = catalog.MAKE_ROOM
 /// Every kind, in menu order.
-pub const KINDS: [u32; 23] = catalog.EFFECTS
+pub const KINDS: [u32; 24] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -95,6 +97,7 @@ priv enum Unit {
     Vocoder(vocoder.Device)
     Filter(Filter)
     Tremolo(Tremolo)
+    MakeRoom(MakeRoom)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -151,6 +154,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         }
         catalog.FILTER => .Filter(new_filter(hz))
         catalog.TREMOLO => .Tremolo(new_tremolo(hz))
+        catalog.MAKE_ROOM => .MakeRoom(new_make_room(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -277,6 +281,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Tremolo(u) => {
             tremolo_set(mut u, i, value, snap)
             d.unit = .Tremolo(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_set(mut u, i, value, snap)
+            d.unit = .MakeRoom(move u)
         }
     }
     true
@@ -432,11 +440,15 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             tremolo_process_at(mut u, mut left, mut right, beat, bpm)
             d.unit = .Tremolo(move u)
         }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .None)
+            d.unit = .MakeRoom(move u)
+        }
     }
 }
 
-/// Like `process`, but a compressor follows the key instead of the sound it turns down, and a vocoder gives the sound
-/// the shape of the key. Other kinds ignore the key.
+/// Like `process`, but a compressor follows the key instead of the sound it turns down, a vocoder gives the sound
+/// the shape of the key, and Make room turns down what the key has. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
     let n = left.len()
@@ -456,6 +468,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Vocoder(u) => {
             u.process(mut left, mut right, key_left, key_right)
             d.unit = .Vocoder(move u)
+        }
+        .MakeRoom(u) => {
+            make_room_process(mut u, mut left, mut right, .Some((key_left, key_right)))
+            d.unit = .MakeRoom(move u)
         }
         other => { d.unit = move other }
     }
@@ -558,6 +574,10 @@ pub fn Device.reset(mut d: Device) {
             tremolo_reset(mut u)
             d.unit = .Tremolo(move u)
         }
+        .MakeRoom(u) => {
+            make_room_reset(mut u)
+            d.unit = .MakeRoom(move u)
+        }
     }
 }
 
@@ -587,6 +607,7 @@ pub fn Device.reduction(d: Device) -> f32 {
             most
         }
         .Ducker(u) => ducker_reduction(u)
+        .MakeRoom(u) => make_room_reduction(u)
         _ => 0.0
     }
 }

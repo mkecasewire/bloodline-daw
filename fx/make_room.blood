@@ -1,0 +1,309 @@
+/// Makes room for another track: turns down only the frequencies that the other track has at that moment.
+///
+/// 24 bands, evenly spaced in octaves. Each band measures the key with two band-pass filters in a row and turns the
+/// sound down with one, whose output is taken away from the sound (a bell that only cuts). The bells stand in a row, so
+/// there is no delay, and with nothing to turn down the sound passes bit for bit. What is taken away is added up
+/// apart: the result and it are always the whole sound.
+///
+/// A loud tone is measured by the bands beside it too. A band that has little more than what its filters let through from
+/// a louder one is therefore left alone. The louder one would cover a real sound there anyway.
+///
+/// Neighbouring bells add up. Their exact response at each centre is therefore calculated, and every bell made
+/// shallower until the sum is what was asked for.
+///
+/// The filters are trapezoidal state-variable filters. Without a key the effect takes nothing away.
+namespace fx
+
+priv const MAKE_BANDS: u64 = 24
+priv const MAKE_LOWEST: f64 = 40.0
+priv const MAKE_HIGHEST: f64 = 16_000.0
+/// How sharp the bells are, and each of the two filters in a row that measure.
+priv const MAKE_BELL_Q: f64 = 1.7
+priv const MAKE_KEY_Q: f64 = 3.0
+/// The share of the dB between a louder band and what comes through from it below which a band is covered.
+priv const MAKE_COVERED: f64 = 0.75
+/// A band that much below what covers it does not count at all.
+priv const MAKE_COVER_FADE: f64 = 2.0
+/// Bands whose centre is above this share of the sample rate are left out.
+priv const MAKE_TOP: f64 = 0.45
+
+priv struct RoomBand {
+    /// The bell for the two sides.
+    a: f64
+    b: f64
+    g: f64
+    width: f64
+    one: simd<f64, 2>
+    two: simd<f64, 2>
+    /// The filters that measure: the first for left and right, then the second, one frame later.
+    key_a: f32
+    key_b: f32
+    key_g: f32
+    key_width: f32
+    key_one: simd<f32, 4>
+    key_two: simd<f32, 4>
+    key_out: simd<f32, 4>
+    /// Squares since the last look, and their moving average for each side.
+    sum: simd<f32, 4>
+    power_l: f64 = 0.0
+    power_r: f64 = 0.0
+    blur: f64
+    /// Voices have less up high, so the same level counts for more there, in dB.
+    lift: f64
+    /// What the last look found, in dB.
+    level: f64 = 0.0
+    /// How far this band should go down, after attack and release, in dB.
+    wish: f64 = 0.0
+    /// What the bell takes for that, in dB.
+    bell: f64 = 0.0
+    /// The share that the bell takes away at its centre: now, by how much it moves each frame, and where to.
+    share: f64 = 0.0
+    slope: f64 = 0.0
+    goal: f64 = 0.0
+}
+
+priv struct MakeRoom {
+    rate: f64
+    bands: Vec<RoomBand>
+    /// How much of bell `i` reaches the centre of band `j`, at `i * bands + j`.
+    reach: Vec<f64>
+    /// By how many dB band `i` covers band `j` less than itself, at the same place.
+    cover: Vec<f64>
+    /// Frames from one look at the key to the next, and since the last one.
+    look: u64
+    age: u64 = 0
+    amount: f64 = 0.0
+    threshold: f64 = 0.0
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    from: f64 = 0.0
+    to: f64 = 0.0
+    middle: Glide = Glide {}
+    listen: Glide = Glide {}
+    mix: Glide = Glide {}
+}
+
+/// The damping that keeps a width in octaves near the top, where the bilinear transform narrows filters.
+priv fn kept_width(q: f64, omega: f64) -> f64 {
+    let half = std.f64.ln(0.5 / q + std.f64.sqrt(0.25 / (q * q) + 1.0))
+    2.0 * std.f64.sinh(half * omega / std.f64.sin(omega))
+}
+
+priv fn room_hz(i: u64) -> f64 { MAKE_LOWEST * std.f64.pow(MAKE_HIGHEST / MAKE_LOWEST, i.to_f64() / (MAKE_BANDS - 1).to_f64()) }
+
+priv fn new_make_room(rate: f64) -> MakeRoom {
+    // About 0.7 ms.
+    let look: u64 = if rate <= 50_000.0 { 32 } else if rate <= 100_000.0 { 64 } else { 128 }
+    let bands: Vec<RoomBand> = []
+    for i in 0..MAKE_BANDS {
+        let hz = room_hz(i)
+        if hz > MAKE_TOP * rate { break }
+        let omega = TAU_F64 * hz / rate
+        let g = std.f64.tan(0.5 * omega)
+        let width = kept_width(MAKE_BELL_Q, omega)
+        let a = 1.0 / (1.0 + g * (g + width))
+        let key_width = kept_width(MAKE_KEY_Q, omega)
+        let key_a = 1.0 / (1.0 + g * (g + key_width))
+        let none = std.simd.f32x4.splat(0.0)
+        bands.push(RoomBand {
+            a, b: g * a, g, width, one: std.simd.f64x2.splat(0.0), two: std.simd.f64x2.splat(0.0)
+            key_a: key_a.to_f32(), key_b: (g * key_a).to_f32(), key_g: g.to_f32(), key_width: key_width.to_f32()
+            key_one: none, key_two: none, key_out: none, sum: none
+            // Half a round of the lowest tone in the band, and a little more.
+            blur: 1.0 - std.f64.exp(-look.to_f64() / (rate * (0.5 / hz + 0.001)))
+            lift: std.num.clamp(3.0 * std.f64.log2(hz / 500.0), 0.0, 12.0)
+        })
+    }
+    let n = bands.len()
+    let reach: Vec<f64> = Vec.with_capacity(n * n)
+    let cover: Vec<f64> = Vec.with_capacity(n * n)
+    for i in 0..n {
+        for j in 0..n {
+            let ratio = bands[j].g / bands[i].g
+            let x = (ratio - 1.0 / ratio) / bands[i].width
+            reach.push(1.0 / (1.0 + x * x))
+            let y = (ratio - 1.0 / ratio) / bands[j].key_width.to_f64()
+            cover.push(MAKE_COVERED * 20.0 * std.f64.log10(1.0 + y * y))
+        }
+    }
+    MakeRoom { rate, bands: move bands, reach: move reach, cover: move cover, look }
+}
+
+priv fn make_room_set(mut u: MakeRoom, index: u64, value: f64, snap: bool) {
+    let n: u64 = if snap { 0 } else { frames_in(GLIDE_S, u.rate) }
+    // What decides how far a band goes down needs no glide: attack and release smooth it.
+    match index {
+        catalog.MAKE_AMOUNT => { u.amount = value }
+        catalog.MAKE_THRESHOLD => { u.threshold = value }
+        catalog.MAKE_ATTACK => { u.attack = 1.0 - std.f64.exp(-1000.0 * u.look.to_f64() / (value * u.rate)) }
+        catalog.MAKE_RELEASE => { u.release = 1.0 - std.f64.exp(-1000.0 * u.look.to_f64() / (value * u.rate)) }
+        catalog.MAKE_FROM => { u.from = value }
+        catalog.MAKE_TO => { u.to = value }
+        catalog.MAKE_MIDDLE => glide_to(mut u.middle, value, n)
+        catalog.MAKE_LISTEN => glide_to(mut u.listen, value, n)
+        _ => glide_to(mut u.mix, value / 100.0, n)
+    }
+}
+
+priv fn make_room_reset(mut u: MakeRoom) {
+    u.age = 0
+    glide_to(mut u.middle, u.middle.target, 0)
+    glide_to(mut u.listen, u.listen.target, 0)
+    glide_to(mut u.mix, u.mix.target, 0)
+    let none = std.simd.f32x4.splat(0.0)
+    for x in mut u.bands {
+        x.one = std.simd.f64x2.splat(0.0)
+        x.two = std.simd.f64x2.splat(0.0)
+        x.key_one = none
+        x.key_two = none
+        x.key_out = none
+        x.sum = none
+        x.power_l = 0.0
+        x.power_r = 0.0
+        x.wish = 0.0
+        x.bell = 0.0
+        x.share = 0.0
+        x.slope = 0.0
+        x.goal = 0.0
+    }
+}
+
+/// How far the band that gives way most is turned down now, in dB.
+priv fn make_room_reduction(u: MakeRoom) -> f32 {
+    let most: f64 = 0.0
+    for x in u.bands { most = std.num.max(most, x.wish) }
+    (-20.0 * std.f64.log10(1.0 - u.mix.now * (1.0 - db_to_gain(-most)))).to_f32()
+}
+
+@inline
+priv fn settle_pair(x: simd<f64, 2>) -> simd<f64, 2> {
+    std.simd.f64x2.select(std.simd.f64x2.abs(x) < std.simd.f64x2.splat(1.0e-30), std.simd.f64x2.splat(0.0), x)
+}
+
+@inline
+priv fn settle_four(x: simd<f32, 4>) -> simd<f32, 4> {
+    std.simd.f32x4.select(std.simd.f32x4.abs(x) < std.simd.f32x4.splat(1.0e-15), std.simd.f32x4.splat(0.0), x)
+}
+
+/// Decides from the key of the last frames how far each band goes down.
+priv fn MakeRoom.listen_to_key(mut u: MakeRoom) {
+    let n = u.bands.len()
+    let low = std.f64.log2(std.num.min(u.from, u.to))
+    let high = std.f64.log2(std.num.max(u.from, u.to))
+    let spacing = std.f64.log2(MAKE_HIGHEST / MAKE_LOWEST) / (MAKE_BANDS - 1).to_f64()
+    for i in 0..n {
+        let x = std.simd.f32x4.to_array(u.bands[i].sum)
+        u.bands[i].sum = std.simd.f32x4.splat(0.0)
+        let l = u.bands[i].power_l
+        let r = u.bands[i].power_r
+        let blur = u.bands[i].blur
+        l = settle_f64(l + blur * (x[2].to_f64() / u.look.to_f64() - l))
+        r = settle_f64(r + blur * (x[3].to_f64() / u.look.to_f64() - r))
+        u.bands[i].power_l = l
+        u.bands[i].power_r = r
+        // The square of a tone is half that of its peak. The louder side counts.
+        let level = 3.010299956639812 * std.f32.log2((2.0 * std.num.max(l, r)).to_f32() + 1.0e-20).to_f64()
+        u.bands[i].level = level
+    }
+    let any = false
+    for i in 0..n {
+        let level = u.bands[i].level
+        let cover = level
+        for j in 0..n { cover = std.num.max(cover, u.bands[j].level - u.cover[j * n + i]) }
+        let heard = std.num.max(0.0, 1.0 - (cover - level) / MAKE_COVER_FADE)
+        // Bands at the ends of the range count in part, so that its ends can move without steps.
+        let place = std.f64.log2(MAKE_LOWEST) + spacing * i.to_f64()
+        let inside = std.num.clamp(0.5 + (place - low) / spacing, 0.0, 1.0) * std.num.clamp(0.5 + (high - place) / spacing, 0.0, 1.0)
+        let over = std.num.clamp(level + u.bands[i].lift - u.threshold, 0.0, u.amount)
+        let want = over * heard * inside
+        let was = u.bands[i].wish
+        let next = was + (if want > was { u.attack } else { u.release }) * (want - was)
+        u.bands[i].wish = if std.f64.abs(next - want) < 1.0e-4 { want } else { next }
+        any = any || u.bands[i].wish > 0.0
+    }
+    if any { u.set_bells() }
+    for x in mut u.bands {
+        x.share = x.goal
+        x.goal = if x.wish > 0.0 { 1.0 - bell_gain(x.bell) } else { 0.0 }
+        x.slope = (x.goal - x.share) / u.look.to_f64()
+        x.one = settle_pair(x.one)
+        x.two = settle_pair(x.two)
+        x.key_one = settle_four(x.key_one)
+        x.key_two = settle_four(x.key_two)
+        x.key_out = settle_four(x.key_out)
+    }
+}
+
+/// 0.16609640474 = log2(10) / 20
+@inline
+priv fn bell_gain(db: f64) -> f64 { audio.fast_exp2((db * -0.16609640474).to_f32()).to_f64() }
+
+/// Finds bells that together turn down each centre as far as wished. Three rounds come within half a dB.
+priv fn MakeRoom.set_bells(mut u: MakeRoom) {
+    let n = u.bands.len()
+    for x in mut u.bands { x.bell = x.wish }
+    for _ in 0..3 {
+        // The square of the response at each centre, as a product over the bells.
+        let left: [f64; 24] = [1.0; 24]
+        for i in 0..n {
+            if u.bands[i].wish == 0.0 { continue }
+            let m = bell_gain(u.bands[i].bell)
+            let taken = 1.0 - m * m
+            for j in 0..n { left[j] *= 1.0 - taken * u.reach[i * n + j] }
+        }
+        for j in 0..n {
+            let wish = u.bands[j].wish
+            if wish == 0.0 { continue }
+            let sum = -3.010299956639812 * std.f32.log2(left[j].to_f32()).to_f64()
+            // No bell is deeper than its band's wish, also where rounding hides a tiny one.
+            u.bands[j].bell = std.num.min(wish, u.bands[j].bell * wish / std.num.max(1.0e-6, sum))
+        }
+    }
+}
+
+priv fn make_room_process(mut u: MakeRoom, mut left: [f32], mut right: [f32], key: Option<([f32], [f32])>) {
+    let two = std.simd.f32x4.splat(2.0)
+    for i in 0..left.len() {
+        let l = left[i]
+        let r = right[i]
+        let x = std.simd.f64x2.from_array([within(l, LOUDEST).to_f64(), within(r, LOUDEST).to_f64()])
+        let taken = std.simd.f64x2.splat(0.0)
+        let (kl, kr) = if key is .Some((a, b)) { (within(finite(a[i]), LOUDEST), within(finite(b[i]), LOUDEST)) } else { (0.0f32, 0.0f32) }
+        for band in mut u.bands {
+            // The first filter's last output goes into the second one.
+            let before = std.simd.f32x4.to_array(band.key_out)
+            let into = std.simd.f32x4.from_array([kl, kr, before[0], before[1]])
+            let k = std.simd.f32x4.splat(band.key_a) * band.key_one + std.simd.f32x4.splat(band.key_b) * (into - band.key_two)
+            band.key_one = two * k - band.key_one
+            band.key_two += two * std.simd.f32x4.splat(band.key_g) * k
+            band.key_out = std.simd.f32x4.splat(band.key_width) * k
+            band.sum += band.key_out * band.key_out
+
+            let v = std.simd.f64x2.splat(band.a) * band.one + std.simd.f64x2.splat(band.b) * (x - band.two)
+            band.one = v + v - band.one
+            band.two += std.simd.f64x2.splat(2.0 * band.g) * v
+            band.share += band.slope
+            let part = std.simd.f64x2.splat(band.share * band.width) * v
+            x -= part
+            taken += part
+        }
+        u.age += 1
+        if u.age == u.look {
+            u.age = 0
+            u.listen_to_key()
+        }
+        let away = std.simd.f64x2.to_array(taken)
+        let mix = glide_next(mut u.mix)
+        let middle = glide_next(mut u.middle)
+        let half = 0.5 * (away[0] + away[1])
+        let al = (mix * (away[0] + middle * (half - away[0]))).to_f32()
+        let ar = (mix * (away[1] + middle * (half - away[1]))).to_f32()
+        left[i] = l - al
+        right[i] = r - ar
+        if u.listen.left > 0 || u.listen.now > 0.0 {
+            let share = glide_next(mut u.listen).to_f32()
+            left[i] = mixed(left[i], al, share)
+            right[i] = mixed(right[i], ar, share)
+        }
+    }
+}

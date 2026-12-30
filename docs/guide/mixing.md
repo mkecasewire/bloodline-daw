@@ -185,6 +185,7 @@ In a narrow window some of the numbers are left out.
 | **Vocoder** | Make a synth speak with the voice from another track. |
 | **Filter** | Sweep, wobble or morph the tone with an LFO, envelope follower and drive. |
 | **Tremolo and pan** | Move level or stereo position in time with the song or at a free rate, with harmonic split and dynamic speed. |
+| **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -216,6 +217,20 @@ it takes to recover.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
+
+## Let the voice through
+
+When guitars cover the voice, turning them down makes the song small. **Make room** turns down only the frequencies that the voice has,
+and only while it has them.
+
+1. Open the **Effects** panel of the guitars, or of a group with all the instruments, and add **Make room**.
+2. Choose the voice’s track under **Follows**. Until you do, the sound passes unchanged.
+3. **Amount** is the most that any frequency goes down. Lower **Threshold** until **Turns down** moves while somebody sings.
+4. Switch on **Listen** to hear only what is taken away. Switch it off again afterwards.
+
+**Attack** and **Release** set how fast the sound gives way and comes back. **From** and **To** keep the frequencies outside of them as
+they are. **Mid only** turns down only what is the same on both sides, so wide guitars stay wide. It works for more than voices: the sound
+**Bass under a kick** makes room for a kick drum.
 
 ## Make a synth speak
 

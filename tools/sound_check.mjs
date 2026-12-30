@@ -31,6 +31,11 @@ const songs = [
   } },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
+  // The second track gets the number 102 and needs the room, though it cannot be heard itself.
+  { name: 'Make room with automation', stereo: true, project: { next_id: 100 }, tracks: [{
+    effects: [{ id: 50, kind: 40, on: true, key: 102, key_before: true, params: [12, -45, 10, 150, 20, 12000, 0, 0, 100] }],
+    lanes: [{ target: 50, param: 0, points: [{ beat: 0, value: 0 }, { beat: 1, value: 18 }] }],
+  }, { mute: true, clips: [{ start: 0.5, dur: 0.4 }] }] },
 ]
 
 export const db = (value) => 20 * Math.log10(value)
