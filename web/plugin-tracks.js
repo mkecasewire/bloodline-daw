@@ -36,6 +36,8 @@ const KEEP_MS = 500
 const QUIET_MS = 1000
 // A result is stored once nothing has changed for this long.
 const STORE_MS = 2000
+// After a failure, sound is run past an open window again this much later.
+const LOOK_AGAIN_MS = 1000
 // The sounds of launcher cells take at most this much memory. Those that play go first.
 const MOST_CELL_BYTES = 2 ** 28
 
@@ -134,6 +136,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   let busy = null
   let again = false
   let following = false
+  // Under way while sound runs past an open window for its meters.
+  let watching = null
   // Track id, 0 for the main track, to `{ stages, level, end, sound, fits, dirty, turned }`; device id to its stage. `sound`
   // is the newest finished result, and `fits` says that it came from storage and nothing has changed since. A track goes
   // only into those of a higher level.
@@ -178,7 +182,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   function start() {
-    busy ??= work().finally(() => {
+    // A window can wait for what is heard.
+    if (watching) again = true
+    busy ??= (watching ? watching.then(work) : work()).finally(() => {
       busy = null
       following = false
       batch = []
@@ -216,6 +222,38 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       // A finished sound changes what goes into the groups around its track.
       sync()
     }
+  }
+
+  /**
+   * A finished track plays from its sound, so nothing goes through its plugins any more and their meters would stand still.
+   * While one shows its window and the song plays, the track goes through them once more just ahead of the playhead, and
+   * what comes out is dropped.
+   */
+  function watch() {
+    if (busy || watching || !companion || !audio.playhead().playing) return
+    const list = [...tracks.values()].filter((track) => track.stages.some((stage) => stage.shown) && !blocked(track) && !needsNew(track) && !(Date.now() < track.restUntil))
+    if (!list.length) return
+    again = false
+    batch = list
+    watching = look(list)
+      .catch(() => {
+        for (const track of list) track.restUntil = Date.now() + LOOK_AGAIN_MS
+      })
+      .finally(() => {
+        watching = null
+        batch = []
+      })
+  }
+
+  async function look(list) {
+    const parts = []
+    for (const track of list) {
+      const frames = framesOf(track)
+      for (const [place, stage] of track.stages.entries()) await ready(stage, place, frames)
+      parts.push({ track, sound: track.sound, frames, chain: [...track.stages], dropped: true })
+    }
+    const { position } = audio.playhead()
+    await stretch(parts, Math.floor(position * audio.sampleRate()), Infinity, true, true)
   }
 
   /** What to process now: what is heard already and has changed, with all it goes into, before anything new. */
@@ -560,7 +598,10 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       report(`${stage.name} plays without its ${stage.moves.every(isWheel) || companion.settings ? 'bends and modulation' : 'automation'}, which needs a newer Bloodline Companion.`)
     }
     if (windows.delete(stage.device)) {
-      if (stage.window) await companion.show(stage.number)
+      if (stage.window) {
+        await companion.show(stage.number)
+        stage.shown = true
+      }
       else report(`${stage.name} has no window of its own.`)
     }
   }
@@ -731,7 +772,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   function due(parts, goal, rate) {
     const { position, playing } = audio.playhead()
     const frames = Math.ceil((position + lead) * rate) - goal
-    if (!playing || Math.abs(frames) > rate || parts.every(({ track }) => !(Date.now() - track.turned < TURN_MS))) return
+    if (!playing || Math.abs(frames) > rate || parts.every(({ track, dropped }) => !dropped && !(Date.now() - track.turned < TURN_MS))) return
     return frames < LEAST_STEP ? 0 : frames
   }
 
@@ -774,7 +815,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     while (parts.some((part) => part.done < part.to)) {
       if (follow) {
         const frames = due(parts, goal, rate)
-        following = follow = frames !== undefined
+        if (frames === undefined && parts[0].dropped) return
+        following = (follow = frames !== undefined) && !parts[0].dropped
         if (frames === 0) {
           await new Promise((resolve) => later(resolve, PAUSE_MS))
           if (again) return
@@ -835,6 +877,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       if (track.gone) return
       if (!sides[0].length) continue
       part.done = at + sides[0].length
+      if (part.dropped) continue
       if (!part.joined) {
         const { position, playing } = audio.playhead()
         part.from = Math.max(at, Math.floor((position + (playing ? AHEAD_S : 0)) * sound.rate))
@@ -868,7 +911,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   function hand(id, track) {
     const [stage] = track.stages
     track.live = true
-    if (batch.includes(track)) again = track.dirty = true
+    if (busy && batch.includes(track)) again = track.dirty = true
     const [bpm, beatsPerBar] = stage.words.subarray(1, 3)
     const held = [...(stage.held ?? [])]
     stage.held = undefined
@@ -982,6 +1025,9 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
   }
 
   return {
+    /** Call it again and again while the song plays. Keeps the meters of open plugin windows moving. */
+    watch,
+
     /** Call it whenever the project changed. False if it has no plugins. */
     sync,
 
@@ -993,7 +1039,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       for (const stage of stages.values()) {
         if (other) {
           stage.number = stage.settings = stage.worded = undefined
-          stage.told = false
+          stage.told = stage.shown = false
           stage.crashed = stage.refused = stage.edited = false
           if (!companion) setStatus(stage, [...tracks.values()].some((track) => track.sound && track.stages.includes(stage)) ? STATUS.stored : STATUS.offline)
         }
@@ -1026,6 +1072,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
       const stage = [...stages.values()].find((one) => usable(one) && one.number === plugin)
       if (!stage) return
       const track = [...tracks.values()].find((one) => one.stages.includes(stage))
+      if (event === 'gone' || event === 'hidden') stage.shown = false
       if (event === 'gone') {
         stage.number = undefined
         stage.crashed = true
