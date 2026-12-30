@@ -1,0 +1,528 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bloodline panel studies</title>
+<style>
+  body { margin: 0; background: #c8c9ca }
+  svg { display: block; font: 11px Arial, sans-serif; font-variant-numeric: tabular-nums }
+  text { dominant-baseline: central }
+</style>
+<svg xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+// Static design studies. Open index.html?view=effects at either size, append &alt=1 for the comparison.
+const peaks = [[100,86,36,14,6,4,2,1,0,0,0,0,0,0,0,8,1,0,0,0,0,0,53,52,27,11,5,2,1,0,62,22,11,3,2,1,1,1,1,1,1,0,1,0,0,85,76,32,13,6,3,1,1,54,27,7,2,1,1,1,14,2,1,0,0,0,0,0,24,11,3,1,1,0,0,75,67,28,11,5,3,1,1,6,2,0,0,0,0,1,77,28,9,4,2,1,1,1,1,1,1,1,0,0,1,11,1,0,0,0,0,0,0,0,0,0,0,0,0,0,97,85,36,14,6,4,2,1,0,0,0,0,0,0,0,13,1,0,0,0,0,0,53,50,27,11,5,2,1,0,72,26,12,4,2,1,1,1,1,1,1,0,0,0,0,87,77,32,13,6,3,1,1,48,23,6,2,1,1,1,20,2,1,1,1,0,0,0,28,13,4,1,1,0,0,76,66,28,11,5,3,1,1,5,2,0,0,0,0,0,72,28,9,4,2,1,1,53,48,26,11,5,3,1,1,16,9,6,5,3,3,1,1,1,1,0,0,0,0,0],[89,86,82,82,79,77,77,70,47,31,20,26,65,60,58,57,56,55,54,44,29,18,57,83,75,73,72,71,70,69,68,67,67,55,37,24,15,80,77,77,77,75,74,73,72,53,35,23,15,72,71,66,65,64,63,62,59,39,25,16,80,95,93,92,90,89,88,69,54,32,24,33,63,69,67,66,65,63,63,43,33,19,63,87,86,85,83,82,81,79,79,78,77,58,45,26,18,55,84,82,80,79,78,76,75,57,37,22,15,58,60,59,58,56,56,55,48,34,24,14,100,100,98,95,94,93,91,78,57,34,24,31,74,70,68,67,66,65,64,53,31,22,50,93,89,87,86,84,83,82,81,80,80,60,43,30,17,64,83,82,81,79,78,76,75,55,35,22,15,61,73,72,71,70,69,68,65,42,29,18,84,83,83,82,81,80,78,73,48,30,18,29,62,61,60,59,58,57,56,40,31,19,78,75,77,76,75,73,72,71,71,70,69,52,40,25,15,71,84,84,83,81,80,79,78,57,40,25,17,69,64,58,57,56,55,54,49,35,23,14],[100,92,81,71,67,64,64,53,72,59,71,53,51,55,48,54,49,57,48,43,46,39,42,63,60,55,49,54,48,46,38,39,39,37,33,36,33,33,33,30,28,66,68,65,55,50,48,43,48,44,44,44,39,42,38,42,39,38,35,31,89,94,77,64,65,59,58,65,58,61,57,49,54,58,59,47,51,44,51,56,55,51,72,74,67,66,57,60,55,49,56,56,56,48,47,52,55,52,46,45,44,44,55,51,48,47,40,35,32,37,38,32,28,29,28,25,24,22,23,21,91,80,66,57,61,58,61,59,57,61,52,57,56,51,53,45,45,45,46,52,51,45,45,69,60,56,48,53,55,45,43,45,46,39,46,45,36,41,38,37,38,54,60,52,42,39,39,42,39,40,35,34,36,34,36,30,29,27,27,24,84,86,81,66,61,55,58,57,55,58,51,50,52,59,51,46,48,52,51,53,44,45,57,60,59,60,63,51,44,48,48,54,53,47,40,45,46,43,36,37,35,73,73,64,55,52,44,47,46,44,44,46,45,45,36,36,40,39,40,38],[72,62,56,49,46,40,35,31,27,26,22,19,17,16,14,53,46,39,36,33,29,26,72,57,49,43,44,37,29,30,75,63,59,46,46,40,38,31,30,27,23,49,47,46,38,36,33,29,25,25,22,19,58,56,49,44,40,37,35,32,91,67,60,53,49,49,40,37,34,29,29,25,22,22,18,62,54,46,39,37,33,29,81,71,63,56,47,45,40,35,83,78,61,59,55,47,42,39,37,33,30,68,59,52,39,38,34,29,25,23,23,21,51,51,43,40,35,32,33,26,100,88,74,70,58,54,52,45,40,36,34,31,28,27,25,66,53,47,40,35,34,32,61,54,51,43,39,34,30,31,79,64,59,54,45,41,36,31,28,27,25,59,57,43,43,38,32,33,27,25,24,20,78,65,56,49,45,40,35,33,79,69,59,53,46,43,39,37,32,31,27,26,23,21,19,69,64,57,49,43,36,31,63,62,52,47,44,38,41,37,80,71,67,56,50,44,42,37,35,32,27,53,51,47,41,38,35,31,30,26,22,19,19,18,15,15,13,11,10,9]]
+const params = new URLSearchParams(location.search)
+const view = params.get('view') || 'effects'
+const alt = params.has('alt')
+const W = innerWidth >= 1440 ? 1440 : 1280, short = W === 1280, H = short ? 720 : 900
+const svg = document.querySelector('svg')
+svg.setAttribute('width', W)
+svg.setAttribute('height', H)
+const ink='#161616', dim='#3A3B3C', rule='#7E8082', soft='#A4A6A8', base='#C8C9CA'
+const panel='#D3D4D5', face='#DCDDDE', field='#EDEEEE', blue='#2457A6', red='#A3152A'
+const colors=['#E0785C','#DD9F48','#C6B63F','#82B35C','#4FAE95','#62A5CF','#A08BDD','#D285B4','#B98A6A','#9A9FA6']
+const white='#FFFFFF', link='#1F4C94', green='#6CC07A'
+const picture=[]
+function box(x,y,w,h,fill,edge='none') {
+  if(w>0 && h>0) picture.push('<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+fill+'" stroke="'+edge+'"/>')
+}
+function text(x,y,s,weight=400,color=ink,align='start',size=11) {
+  picture.push('<text x="'+x+'" y="'+y+'" font-weight="'+weight+'" font-size="'+size+'" fill="'+color+'" text-anchor="'+align+'">'+String(s).replaceAll('&','&amp;').replaceAll('<','&lt;')+'</text>')
+}
+function button(x,y,w,s,bg=face,h=23) {
+  box(x+.5,y+.5,w-1,h-1,bg,bg===blue?'#173B73':'#8E9092')
+  text(x+w/2,y+h/2,s,400,bg===blue||bg===red?white:ink,'middle')
+}
+function bar(x,y,w,f,center=false) {
+  box(x+.5,y-2.5,w-1,5,'#E4E5E6',rule)
+  if(!center) box(x+1,y-2,w*f,4,'#55585B')
+  box(x+w*f-1,y-5,3,10,ink)
+}
+function meter(x,y,h,f) {
+  for (const [i,level] of [f,Math.max(0,f-.06)].entries()) {
+    box(x+i*8,y,6,h,'#3B3D3F')
+    box(x+i*8,y+h*(1-level),6,h*level,green)
+    if(level) box(x+i*8,y+Math.max(0,h*(1-level)-5),6,2,white)
+  }
+}
+function lines(points,color=ink,width=1) {
+  picture.push('<polyline points="'+points.map(p=>p.join(',')).join(' ')+'" fill="none" stroke="'+color+'" stroke-width="'+width+'"/>')
+}
+function wave(x,y,w,h,i,color=dim) {
+  const data=peaks[i%4]
+  for(let j=0;j<Math.floor(w);j++) {
+    const a=Math.max(1,data[Math.floor(j*data.length/w)]*h/100)
+    box(x+j,y+(h-a)/2,1,a,color)
+  }
+}
+function strip(x,y,w,title,value,f) {
+  text(x,y,title)
+  text(x+w,y,value,600,ink,'end')
+  if(f!==undefined) bar(x,y+14,w,f)
+}
+function stack(x,y,w,title,items,dy=34) {
+  box(x,y,w,21,base)
+  text(x+8,y+11,title,700)
+  items.forEach(([key,value,f],i)=>strip(x+9,y+36+i*dy,w-18,key,value,f))
+}
+const tracks=['Drums','Bass','Chords','Lead','Backing','Keys','Pad','Percussion']
+const gains=['−0.9','−1.9','−3.1','−4.4','−7.2','−8.0','−6.5','−9.0']
+const isRec=view==='recording', isMix=view==='mixer', isAuto=view==='automation'
+const selected=isRec?3:view==='synth'?1:view==='notes'?2:view==='sampler'?3:0
+const sound=tracks[selected]
+const desk=H-22, right=W-248, left=208, width=right-left
+const dock=desk-(view==='notes'?(short?306:370):short?250:288)
+const playhead=left+width*0.573
+function transport() {
+  box(0,0,W,H,base)
+  text(12,20,'Bloodline',700,ink,'start',13)
+  button(79,8,96,'Demo song',field)
+  text(187,20,'Saved')
+  button(234,8,45,'Undo')
+  button(278,8,45,'Redo')
+  let x=W/2-236
+  button(x,8,65,'112.00',field)
+  button(x+64,8,42,'4/4',field)
+  button(x+105,8,49,'Click')
+  button(x+164,8,45,'Pause',blue)
+  button(x+208,8,38,'Stop')
+  button(x+245,8,42,'Loop',blue)
+  button(x+286,8,56,'Record',isRec?red:face)
+  button(x+350,6,126,'14.4.1     /     0:29.5',field,27)
+  let a=W-321
+  button(a,8,63,'Grid 1/16',field)
+  button(a+62,8,41,'Snap',blue)
+  button(a+113,8,48,'Mixer',isMix?blue:face)
+  button(a+169,8,60,'Import')
+  button(a+228,8,85,'Export WAV')
+  box(0,39,W,1,ink)
+  box(0,40,W,27,'#9FA1A3')
+  box(1,40,W-2,26,'#C4C6C7',ink)
+  for(let i=0;i<8;i++) box([4,4,0,8,2,0,10,4][i]*W/24,42+i*3,[16,16,24,12,14,18,12,16][i]*W/24,2,colors[i])
+  box(W*.573,40,1,26,red)
+}
+function files(bottom) {
+  box(0,68,left-1,bottom-68,panel)
+  text(10,82,'Project audio',700)
+  text(188,82,'+',700,dim,'middle',17)
+  box(8.5,97.5,191,23,field,rule)
+  text(15,109,'Filter by name',400,dim)
+  for(let i=0;i<4;i++) {
+    const y=126+25*i
+    if(i===selected) box(0,y,207,25,'#2B2C2D')
+    const color=i===selected?white:ink
+    wave(10,y+5,16,14,i,color)
+    text(34,y+12,tracks[i],i===selected?700:400,color)
+    text(196,y+12,['0:08.6','0:17.1','0:08.6','0:08.6'][i],400,color,'end')
+  }
+  if(bottom>340) {
+    box(0,bottom-66,left-1,1,soft)
+    text(10,bottom-50,sound,700)
+    text(10,bottom-31,'Stereo     48 kHz     112 bpm')
+    text(10,bottom-13,'4 files in this browser',400,dim)
+  }
+}
+function clip(i,x,y,w,h,part) {
+  const color=colors[i]
+  box(x+.5,y+.5,w-1,h-1,color,dim)
+  text(x+5,y+8,tracks[i]+(w>135?'   /   '+part:''),600)
+  box(x+1,y+16,w-2,h-17,'#ffffff90')
+  if(view==='notes'&&(i===2||i===3)) {
+    for(let j=0;j<16;j++) box(x+3+j*(w-6)/16,y+20+(j*7)%Math.floor(h-25),(w-10)/21,3,dim)
+  } else wave(x+2,y+17,w-4,h-19,i,'#29292ACB')
+}
+function header(i,y,h) {
+  box(right,y,248,h,selected===i?'#E2E3E4':panel)
+  box(right,y,5,h,colors[i])
+  text(right+13,y+15,tracks[i],700,ink,'start',12)
+  if(h>38) {
+    button(right+99,y+4,36,'FX',view==='effects'&&i===0?blue:face,21)
+    button(right+140,y+4,26,'R',isRec&&i===3?red:face,21)
+    button(right+165,y+4,26,'M',face,21)
+    button(right+190,y+4,26,'S',face,21)
+    text(right+14,y+34,gains[i]+' dB')
+    bar(right+14,y+46,128,.72-i*.041)
+    text(right+182,y+34,['C','C','24L','20R','C','10R','C','C'][i],400,ink,'middle')
+    bar(right+154,y+46,57,[.5,.5,.38,.6,.5,.55,.5,.5][i],true)
+    meter(W-22,y+5,h-10,.78-i*.045)
+  } else text(W-12,y+15,'Expand',400,link,'end')
+  box(right,y+h-1,248,1,rule)
+}
+function arrangement(bottom,mode) {
+  files(bottom)
+  box(left,68,width,bottom-68,'#B3B5B7')
+  box(left,68,width,30,panel)
+  box(right,68,248,30,panel)
+  text(right+11,83,'Tracks',700)
+  button(W-92,72,84,'Automation',isAuto?blue:face,21)
+  const unit=width/24
+  box(left+unit*8,68,unit*8,14,'#2B2C2D')
+  text(left+unit*12,75,'Loop 8 bars',700,white,'middle',10)
+  box(left+unit*8,98,unit*8,bottom-142,'#C0C2C4')
+  for(let n=0;n<24;n++) {
+    box(left+n*unit,83,1,bottom-127,n%4===0?rule:'#A7A9AB')
+    text(left+n*unit+4,90,n+1,400,dim,'start',10)
+  }
+  let y=98
+  const end=bottom-44
+  for(let i=0;i<8;i++) {
+    const h=mode==='takes'&&i===3?60:mode==='auto'&&i===1?30:66
+    if(y+h>end) break
+    header(i,y,h)
+    for(let [a,b,label] of [
+      [[4,12,'A'],[12,20,'B']],[[4,12,'Verse'],[12,20,'Chorus']],
+      [[0,12,'Verse'],[12,24,'Chorus']],[[8,12,'A'],[16,24,'B']],
+      [[4,16,'Double']],[[0,8,'A'],[12,20,'B']],[[10,22,'Chorus']],[[4,20,'Shaker']]
+    ][i]) if(!(isRec&&i===3&&a===8)) clip(i,left+Math.round(a*unit),y,Math.round(b*unit)-Math.round(a*unit),h-1,label)
+    if(isRec&&i===3) {
+      box(left+8*unit,y,playhead-left-8*unit,h-1,'#F1CED2',red)
+      box(left+8*unit,y,playhead-left-8*unit,16,red)
+      text(left+8*unit+6,y+8,'Recording    /    Take 3',600,white)
+      wave(left+8*unit+2,y+18,playhead-left-8*unit-4,h-22,3,red)
+    }
+    y+=h
+    box(left,y-1,width,1,'#8A8C8E')
+    if(mode==='auto'&&(i===0||i===2)) {
+      const h=short?104:137
+      automationLane(y,h,i)
+      y+=h
+    }
+    if(mode==='takes'&&i===3) {
+      for(let j=1;j<=3;j++) {
+        box(left,y,width,56,panel)
+        box(right,y,248,56,j===2?'#E2E3E4':panel)
+        text(right+14,y+26,'Take '+j,600)
+        button(right+130,y+15,92,j===2?'Selected':'Use take',j===2?blue:face)
+        wave(left+unit*8,y+4,unit*(j===3?5.75:8),45,j,dim)
+        y+=56
+        box(left,y-1,W-left,1,rule)
+      }
+    }
+  }
+  box(left,end,width,44,'#BFC1C2')
+  box(right,end,248,44,'#BFC1C2')
+  box(left,end,W-left,1,rule)
+  for(let i=0;i<5;i++) text(left+8+width*i/5,end+28,'0:'+String(10*i).padStart(2,'0'),400,dim)
+  box(playhead,83,2,end-83,red)
+  text(right+12,end+22,'Main',700)
+  text(right+93,end+12,'0.0 dB')
+  bar(right+80,end+28,136,.76)
+  meter(W-22,end+4,36,.83)
+  box(left-1,68,1,bottom-68,rule)
+  box(right-1,68,1,bottom-68,rule)
+}
+function tabs(y,active) {
+  box(0,y,W,desk-y,panel)
+  box(0,y,W,1,ink)
+  box(0,y+1,W,32,base)
+  box(0,y+1,207,31,colors[selected])
+  text(10,y+17,sound,700,ink,'start',12)
+  const keys=['Clip','Effects','Instrument','Notes','Recording']
+  keys.forEach((t,i)=>button(216+90*i,y+5,91,t,t===active?blue:face))
+  button(W-72,y+5,64,'Close')
+  return y+33
+}
+
+function effects() {
+  arrangement(dock)
+  const y=tabs(dock,'Effects'), h=desk-y
+  const chain=['Equaliser','Compressor','Delay','Reverb','Limiter']
+  if(alt) {
+    const w=W/5
+    const controls=[
+      [['Band 2','Bell'],['Frequency','400 Hz',.43],['Gain','−4.0 dB',.42],['Q','0.71',.45]],
+      [['Threshold','−18 dB',.7],['Ratio','4 : 1',.44],['Attack','10 ms',.5],['Release','150 ms',.31],['Mix','100%',1]],
+      [['Time','0.375 s',.4],['Feedback','35%',.35],['Low cut','100 Hz',.23],['High cut','8 kHz',.7],['Mix','30%',.3]],
+      [['Size','100%',.62],['Decay','1.8 s',.39],['Pre-delay','10 ms',.22],['Damping','50%',.5],['Mix','25%',.25]],
+      [['Ceiling','−0.3 dB',.97],['Release','100 ms',.53]]
+    ]
+    chain.forEach((name,i)=>{
+      const x=i*w
+      box(x,y,1,h,rule)
+      text(x+10,y+18,(i+1)+'   '+name,700)
+      button(x+w-116,y+6,62,'Preset')
+      button(x+w-48,y+6,40,i===2?'Off':'On',i===2?face:blue)
+      controls[i].forEach(([s,v,f],k)=>strip(x+12,y+48+32*k,w-24,s,v,f))
+    })
+    return
+  }
+  box(0,y,207,h,field)
+  text(9,y+14,'Chain     5 / 16',700)
+  button(145,y+3,54,'+ Add')
+  chain.forEach((name,i)=>{
+    const t=y+30+i*27
+    if(!i) box(0,t,207,27,blue)
+    text(9,t+13,'0'+(i+1),400,i?dim:white)
+    text(35,t+13,name,600,i?ink:white)
+    button(154,t+3,44,i===2?'Off':'On',i===2?base:face,21)
+  })
+  button(8,desk-34,48,'Up')
+  button(55,desk-34,54,'Down')
+  button(118,desk-34,81,'Remove')
+  text(220,y+16,'Equaliser',700,ink,'start',12)
+  button(305,y+5,151,'Kit • open room',field)
+  button(462,y+5,70,'Save as')
+  text(548,y+16,'Modified',400,dim)
+  const x=218, w=W-x-269, t=y+34, bh=h-44, center=t+bh/2
+  box(x,t,w,bh,field,rule)
+  const freq=f=>x+40+Math.log10(f/20)*(w-60)/3
+  for(let db=-12;db<=12;db+=6) {
+    const k=center-db*(bh-42)/24
+    text(x+30,k,db>0?'+'+db:db,400,dim,'end',10)
+    box(x+35,k,w-43,1,db?'#CACBCC':rule)
+  }
+  for(let f of [20,50,100,200,500,1000,2000,5000,10000,20000]) {
+    box(freq(f),t+6,1,bh-25,'#C9CACA')
+    text(freq(f),t+bh-10,f>=1000?f/1000+'k':f,400,dim,'middle',10)
+  }
+  const bands=[100,400,2500,8000]
+  const py=f=>center-(bh-42)/24*(3/(1+(f/100)**3)-4*Math.exp(-(Math.log(f/400)**2)/0.44)+
+    3*Math.exp(-(Math.log(f/2500)**2)/.28)+2/(1+(8000/f)**4))
+  lines(Array.from({length:161},(_,i)=>{const f=20*1000**(i/160);return [freq(f),py(f)]}),blue,2)
+  bands.forEach((f,i)=>{
+    box(freq(f)-8,py(f)-8,16,16,i===1?blue:white,blue)
+    text(freq(f),py(f),i+1,700,i===1?white:blue,'middle')
+  })
+  const a=W-247
+  text(a,y+16,'Band 2',700)
+  button(a+171,y+5,64,'On',blue)
+  button(a,y+36,234,'Bell',field)
+  strip(a,y+79,233,'Frequency','400 Hz',.434)
+  strip(a,y+119,233,'Gain','−4.0 dB',.417)
+  strip(a,y+159,233,'Q','0.71',.37)
+  button(a,desk-32,109,'Reset band')
+  button(a+114,desk-32,119,'Show lane')
+}
+function instrument() {
+  arrangement(dock)
+  const y=tabs(dock,'Instrument'), sample=view==='sampler'
+  box(0,y,207,desk-y,field)
+  button(8,y+9,143,sample?'Sampler':'Synth',face)
+  button(156,y+9,42,'On',blue)
+  text(9,y+51,sample?'Project audio':'Sound',700)
+  button(8,y+65,190,sample?'Lead':'Bass',white)
+  button(8,y+94,91,sample?'Replace':'Previous')
+  button(103,y+94,95,sample?'Reveal file':'Next')
+  text(9,y+142,sample?'Stereo    /    48 kHz':'2 oscillators    /    1 filter',400,dim)
+  button(8,desk-33,190,'Show notes')
+  const a=214, y0=y+6, u=(W-220)/5
+  const adsr=[['Attack','0.002 s',.08],['Decay','0.5 s',.55],['Sustain','0.75',.75],['Release','0.12 s',.4]]
+  if(sample) {
+    const w=u*3-10
+    text(a+8,y+16,'Lead     /     Source position',700)
+    button(a+w-68,y+4,68,'Loop',blue)
+    const t=y+34,h=desk-t-69
+    box(a+7,t,w-8,h,field,rule)
+    box(a+7+w*.42,t,w*.48,h,'#C4D5E9')
+    wave(a+8,t+7,w-10,h-14,3,'#2E4B20')
+    for(let [p,s] of [[.08,'Start'],[.42,'Loop'],[.9,'End']]) {
+      box(a+7+p*w,t,2,h,blue)
+      box(a+7+p*w-14,t,30,15,blue)
+      text(a+7+p*w,t+7,s,600,white,'middle',10)
+    }
+    for(let [i,[s,v]] of [['Start','8%'],['Loop start','42%'],['End','90%'],['Crossfade','0.02 s']].entries())
+      strip(a+9+w*i/4,desk-39,w/4-17,s,v,[.08,.42,.9,.04][i])
+    stack(a+u*3,y0,u-4,'Pitch and output',[['Root','C4  /  60',.47],['Tune','+4 cents',.501],['Velocity','1.0',1],['Level','0.5',.5]])
+    stack(a+u*4,y0,u-4,'Amplitude',adsr)
+    return
+  }
+  const groups=[
+    ['Oscillators',[['Wave 1','Saw'],['Wave 2','Pulse'],['Detune','−1200 cents',.25],['Mix','0.45',.45],['Pulse width','0.50',.5],['Noise','0.00',0]]],
+    ['Filter',[['Cutoff','260 Hz',.37],['Resonance','0.25',.25],['Envelope','+2.5 oct',.66]]],
+    ['Filter envelope',[['Attack','0.001 s',0],['Decay','0.35 s',.5],['Sustain','0.2',.2],['Release','0.15 s',.41]]],
+    ['Amplitude',adsr],
+    ['Modulation and output',[['LFO rate','5 Hz',.77],['To pitch','0 cents',0],['To filter','0 oct',0],['Glide','0 s',0],['Velocity','0.5',.5],['Level','0.36',.36]]]
+  ]
+  groups.forEach(([s,items],i)=>stack(a+i*u,y0,u-4,s,items,short?30:36))
+  const x=a+u+9,t=desk-66
+  box(x,t,u-22,54,field,rule)
+  lines([[x+4,t+7],[x+42,t+7],[x+70,t+20],[x+112,t+37],[x+u-26,t+50]],blue,2)
+}
+function notes() {
+  arrangement(dock)
+  const y=tabs(dock,'Notes'), x=267, w=W-x, pitchTop=y+53, height=desk-pitchTop-60
+  box(0,y,207,desk-y,field)
+  text(10,y+16,'Clips in view',700)
+  button(9,y+34,189,'Chords    /    Chorus',blue)
+  button(9,y+62,189,'Lead    /    B')
+  text(10,y+103,'Selected note',700)
+  for(let [i,[s,v]] of [['Pitch','E4'],['Start','14.3.1'],['Length','0.1.0'],['Velocity','96']].entries())
+    strip(10,y+130+25*i,184,s,v)
+  button(9,desk-35,189,'+ New note clip')
+  let a=217
+  for(let [s,b] of [['Select',60],['Draw',57],['1/16',67],['C major',88],['Scale',57],['Quantise',81],['Zoom −',69],['Zoom +',69]]) {
+    button(a,y+4,b,s,['Draw','Scale'].includes(s)?blue:face)
+    a+=b+4
+  }
+  const rh=height/14
+  const labels=['B4','A#','A4','G#','G4','F#','F4','E4','D#','D4','C#','C4','B3','A#']
+  labels.forEach((p,i)=>{
+    const t=pitchTop+i*rh, black=p.includes('#')
+    box(208,t,59,rh,black?'#2B2C2D':field,soft)
+    text(252,t+rh/2,black?'':p,p.startsWith('C')?700:400,ink,'end',10)
+    box(x,t,w,rh,black?'#C6C8C9':'#E3E8EE','#C3C4C5')
+  })
+  box(x,desk-59,w,59,field)
+  for(let i=0;i<64;i++) {
+    const xx=x+i*w/64
+    box(xx,pitchTop,i%16?1:2,desk-pitchTop,i%16===0?rule:i%4===0?soft:'#D3D4D5')
+    if(i%4===0) text(xx+5,pitchTop-11,(13+Math.floor(i/16))+'.'+(i%16/4+1),400,dim,'start',10)
+  }
+  const time=i=>x+w*i/64
+  const notes=[[0,11,8],[0,7,8],[0,4,8],[10,7,4],[16,9,6],[16,6,6],[16,2,6],[24,7,4],[30,9,2],
+    [32,11,8],[32,6,8],[32,2,8],[42,4,4],[48,11,12],[48,7,12],[48,4,12]]
+  for(let [i,p,len] of [[32,0,2],[35,2,4],[40,4,4],[44,2,2],[48,7,5],[54,9,2],[58,7,5]]) {
+    box(time(i)+1,pitchTop+p*rh+1,w*len/64-2,rh-2,'#A9C9A0','#608742')
+  }
+  for(let [i,p,len] of notes) {
+    const picked=i===24
+    const top=pitchTop+p*rh+1
+    box(time(i)+1,top,w*len/64-2,rh-2,picked?blue:colors[2],picked?ink:'#786923')
+    if(picked&&rh>12) text(time(i)+6,top+rh/2,'E4',600,white,'start',10)
+    const height=picked?43:27+(p*7+i)%25
+    box(time(i)+2,desk-height,7,height,picked?blue:'#978327')
+  }
+  text(214,desk-31,'Velocity',600)
+  box(time(28),pitchTop-21,2,desk-pitchTop+21,red)
+}
+
+function automationLane(y,h,i) {
+  const points=i?[[0,.62],[5,.62],[8,.4],[12,.68],[14,.68],[18,.3],[22,.4],[24,.42]]:
+    [[0,.67],[4,.67],[6,.25],[8,.54],[12,.54],[14,.24],[16,.24],[16,.64],[20,.43],[24,.43]]
+  const screen=points.map(([u,f])=>[left+u*width/24,y+12+f*(h-25)])
+  box(left,y,width,h,field)
+  for(let n=0;n<24;n++) box(left+n*width/24,y,1,h,n%4===0?soft:panel)
+  for(let n=1;n<=3;n++) box(left,y+n*h/4,width,1,'#D6D7D8')
+  if(alt) {
+    wave(left+3,y+8,width-6,h-16,i,'#99999980')
+  }
+  lines(screen,blue,2)
+  screen.forEach(([x,t],j)=>box(Math.min(x-4,right-10),t-4,8,8,j===5?blue:white,ink))
+  if(!i) {
+    const [x,t]=screen[5]
+    box(x+8,t-23,117,19,blue)
+    text(x+15,t-14,'15.1.1      45%',600,white)
+  }
+  box(right,y,248,h,panel)
+  box(right,y,5,h,colors[i])
+  button(right+13,y+7,158,i?'Track  /  Volume':'Delay  /  Feedback',field)
+  button(right+177,y+7,59,'Hide')
+  text(right+15,y+45,i?'−3.1 dB':'45%',700)
+  text(right+230,y+45,points.length+' points',400,dim,'end')
+  button(right+13,y+h-33,76,'+ Lane')
+  button(right+95,y+h-33,76,'Delete')
+  box(left,y+h-1,W-left,1,rule)
+}
+function mixer() {
+  const top=alt?dock-100:68
+  if(alt) arrangement(top)
+  const names=['Band','Drums','Bass','Chords','Lead','Backing','Keys','Pad','Room','Echo','Main']
+  const step=Math.floor(W/names.length)
+  const levelY=top+(alt?147:307)
+  const h=desk-levelY-73
+  box(0,top,W,desk-top,panel)
+  box(0,top,W,32,base)
+  button(7,top+4,103,'Arrangement')
+  button(115,top+4,86,'+ Group')
+  button(206,top+4,86,'+ Return')
+  text(W-12,top+16,'8 strips      /      2 returns      /      Main',600,dim,'end')
+  const inserts=[['Compressor'],['Equaliser','Compressor','Delay','Reverb','Limiter'],['Equaliser','Compressor'],['Reverb'],['Equaliser','Delay'],[],['Equaliser'],[],['Reverb'],['Delay'],['Limiter']]
+  names.forEach((name,i)=>{
+    const x=i*step,w=i===10?W-x:step,color=i===10?base:i===0?colors[9]:colors[i-1]
+    const q=top+32
+    box(x,q,w,desk-q,i===1?'#E2E3E4':i>=8?'#BFC1C2':panel)
+    box(x,q,w,25,color)
+    text(x+8,q+12,name,700,ink,'start',12)
+    text(x+w-8,q+12,i===0?'Group':i===10?'Out':i>=8?'Return':'0'+i,400,ink,'end',10)
+    button(x+6,q+30,w-12,i===10?'Stereo out':i>0&&i<4?'To Band':'To Main',field,20)
+    if(!alt) {
+      text(x+7,q+64,'Effects',600)
+      text(x+w-8,q+64,'+ Add',400,link,'end')
+      box(x+6,q+76,w-12,96,field,soft)
+      inserts[i].forEach((fx,k)=>{
+        if(i===1&&k===0) box(x+6,q+76,w-12,19,blue)
+        text(x+12,q+85+19*k,fx,400,i===1&&!k?white:i===1&&k===2?rule:ink)
+      })
+      if(i<8) {
+        strip(x+8,q+190,w-16,'Room',i===3?'Off':'−'+(12+i)+' dB',i===3?0:.61-i*.03)
+        strip(x+8,q+226,w-16,'Echo',i<2?'Off':'−'+(18+i)+' dB',i<2?0:.4-i*.025)
+      } else text(x+9,q+190,'No sends',400,dim)
+    } else {
+      button(x+6,q+54,w-12,'FX   '+inserts[i].length,field,20)
+      if(i<8) button(x+6,q+78,w-12,'Sends   2',field,20)
+    }
+    const pan=i===3?.38:i===4?.6:.5
+    text(x+8,levelY-15,'Pan',400,dim)
+    bar(x+37,levelY-15,w-46,pan,true)
+    box(x+w*.4-2,levelY,4,h,'#55585B')
+    for(let tick=0;tick<9;tick++) {
+      const ty=levelY+tick*h/8
+      box(x+w*.4+6,ty,7,1,rule)
+      text(x+21,ty,['+6','0','−6','−12','−18','−24','−36','−48','−∞'][tick],400,dim,'end',10)
+    }
+    const f=[.85,.81,.7,.65,.78,.56,.49,.62,.54,.47,.86][i]
+    const gain=i===10||i===0?'0.0':gains[i-1]||'−8.0'
+    const ty=levelY+h*(6-Number(gain.replace('−','-')))/48
+    box(x+w*.4-12,ty-6,24,12,field,dim)
+    box(x+w*.4-11,ty,22,1,ink)
+    meter(x+w-33,levelY,h,f*.9)
+    text(x+w/2,desk-49,gain+' dB',700,ink,'middle',12)
+    if(i===10) button(x+7,desk-30,w-14,'Main FX')
+    else if(i>=8) button(x+7,desk-30,w-14,'Mute')
+    else {
+      button(x+7,desk-30,w/2-8,'M')
+      button(x+w/2+1,desk-30,w/2-8,'S')
+    }
+    box(x,top+32,1,desk-top-32,rule)
+  })
+}
+function recording() {
+  arrangement(dock,alt?'takes':'')
+  const y=tabs(dock,'Recording')
+  box(0,y,207,desk-y,field)
+  text(10,y+16,'Input',700)
+  button(8,y+32,190,'USB interface')
+  button(8,y+61,190,'Mono    /    Input 1')
+  button(8,y+90,190,'Lead armed',red)
+  text(10,y+137,'Count-in',600)
+  button(8,y+153,190,'1 bar')
+  const x=224,t=y+44,w=W-x-20
+  text(x,y+18,'Take 3    /    Recording',700,red,'start',12)
+  text(x+179,y+18,'9.1.1 – 17.1.1',600)
+  text(x+w-3,y+18,'Input peak   −6.0 dBFS',600,ink,'end')
+  const a=x+88,m=w-88
+  box(x,y+35,w,9,'#3B3D3F')
+  box(x,y+35,w*.82,9,green)
+  box(x+w*.9,y+35,2,9,white)
+  const rh=(desk-t-48)/3
+  for(let i=0;i<3;i++) {
+    const k=t+12+rh*i
+    button(x,k+(rh-24)/2-1,78,'Take '+(i+1),i===2?red:face)
+    box(a,k,m,rh-3,field,soft)
+    for(let j=1;j<8;j++) box(a+j*m/8,k,1,rh-3,panel)
+    wave(a+1,k+2,(m-2)*(i===2?5.75/8:1),rh-7,i,i===2?red:dim)
+  }
+  text(x,desk-17,'Stop to choose a take. The last complete pass is selected first.',400,dim)
+  button(W-132,desk-31,113,'Stop recording',red)
+}
+transport()
+if(isMix) mixer()
+else if(isRec) recording()
+else if(isAuto) arrangement(desk,'auto')
+else if(view==='notes') notes()
+else if(view==='effects') effects()
+else instrument()
+box(0,desk,W,22,panel)
+box(0,desk,W,1,rule)
+const tips={
+  effects:'Drag a name to reorder. Double-click a value to type. Shift-drag for fine changes.',
+  synth:'Drag a value to adjust it. Double-click a value to type. Esc cancels the change.',
+  sampler:'Drag the start, loop or end handle. New loop settings apply on the next note.',
+  automation:'Click to add a point. Drag to move. Alt-drag to ignore the grid. Delete removes the selection.',
+  notes:'Draw a note in the grid. Drag its end to resize. Shift-click to extend the selection.',
+  recording:'Recording to Lead    /    Loop on    /    3 passes    /    Stop before changing input.',
+  mixer:'Select a strip to inspect it. Click an effect to edit. M returns to the arrangement.'
+}
+text(9,desk+11,tips[view])
+text(W-10,desk+11,'Sound on, 48 kHz',400,dim,'end')
+svg.innerHTML=picture.join('')
+</script>
