@@ -99,7 +99,6 @@ struct Reader {
     followed: u64 = 0
     late: u64 = 0
     early: u64 = 0
-    fixed: u64 = 0
     // Tracks that automation switches on and off.
     switched: u64 = 0
     muted: u64 = 0
@@ -274,7 +273,6 @@ pub fn Reader.report(mut r: Reader) {
     if r.rerouted > 0 { r.change("${count(r.rerouted, "track")} that Live plays through another track or output: now through the group or Main.") }
     if r.switched > 0 { r.leave("Automation that switches ${count(r.switched, "track")} on and off.") }
     if r.muted > 0 { r.leave("${count(r.muted, "audio clip")} that ${if r.muted == 1 { "is" } else { "are" }} switched off.") }
-    if r.fixed > 0 { r.change("${count(r.fixed, "clip")} of the Session View, now stretched to ${r.tempo()} bpm for good: a new tempo of the song leaves them as they are.") }
     if r.launched > 0 { r.change("${count(r.launched, "clip")} with a launch mode, legato or quantisation of ${if r.launched == 1 { "its" } else { "their" }} own: now as chosen at the top of the launcher.") }
     if r.late > 0 { r.change("${count(r.late, "clip")} of the Session View that Live starts elsewhere than at the loop: now from the start of the loop.") }
     if r.early > 0 { r.change("${count(r.early, "clip")} of the Session View with silence before the recording: now without it.") }
@@ -383,8 +381,8 @@ pub fn Reader.windows(r: Reader, clip: u32) -> Vec<Window> {
 // `length` seconds long; a beat lasts `unit` seconds there. `tempo` and `pitch` are those of `Clip`.
 struct Heard { source: Source, scale: f64, shift: f64, unit: f64, length: f64, tempo: f64 = 0.0, pitch: f64 = 0.0 }
 
-// `.None` if its timing cannot be read. One that does not `follow` the tempo keeps that of the set, with the tempo 0.
-fn Reader.heard(mut r: Reader, clip: u32, file: u64, follow: bool) -> Option<Heard> {
+// `.None` if its timing cannot be read.
+fn Reader.heard(mut r: Reader, clip: u32, file: u64) -> Option<Heard> {
     let seconds = r.set.files[file].seconds
     let beat = 60.0 / r.set.bpm
     let pitch = (r.doc.num(clip, "PitchCoarse") ?? 0.0) + (r.doc.num(clip, "PitchFine") ?? 0.0) / 100.0
@@ -408,10 +406,6 @@ fn Reader.heard(mut r: Reader, clip: u32, file: u64, follow: bool) -> Option<Hea
     let own = if same { r.set.bpm } else { std.f64.round(r.set.bpm * length / seconds * 10000.0) / 10000.0 }
     let steady = w.map.len() == 4
     if !same || pitch != 0.0 || !steady { r.count_warp(mode) }
-    if !follow {
-        let source = if same && pitch == 0.0 && steady { plain } else { Source { file, map: w.map.clone(), semitones: pitch } }
-        return .Some(Heard { source, scale: beat, shift: -w.first * beat, unit: beat, length })
-    }
     let speed = r.set.bpm / own
     if steady && own >= MIN_BPM && own <= MAX_BPM && speed >= 1.0 / MAX_STRETCH && speed <= MAX_STRETCH && pitch.abs() <= MAX_PITCH {
         let unit = 60.0 / own
@@ -432,7 +426,7 @@ pub fn Reader.audio_clip(mut r: Reader, mut track: Track, clip: u32) {
         return
     }
     let windows = r.windows(clip)
-    let .Some(h) = r.heard(clip, file, true) else {
+    let .Some(h) = r.heard(clip, file) else {
         r.broken += 1
         return
     }

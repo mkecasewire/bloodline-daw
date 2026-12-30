@@ -10,7 +10,7 @@ const CLIP_WORDS = 9
 const NOTE_WORDS = 4
 const LANE_WORDS = 4
 const POINT_WORDS = 2
-const CELL_WORDS = 10
+const CELL_WORDS = 12
 const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {
@@ -73,7 +73,7 @@ export function* chunks(channels) {
 /** Header fields used by the page and the audio thread. */
 export const planBpm = (plan) => plan[1]
 export const planMaterial = (plan) => plan[13]
-export const wholePlan = (plan) => plan[14] === 1
+export const wholePlan = (plan) => plan[14] > 0
 
 function deviceSamplesAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10]
@@ -83,9 +83,11 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** The end of the automation. After it come the notes of cells and the cells, or changes of tempo and signature. */
-const lanesEndAt = (plan) =>
-  notesAt(plan) + plan[16] * NOTE_WORDS + plan[17] * LANE_WORDS + plan[18] * POINT_WORDS
+/** Where the changes of the tempo and signature begin, which only a song without cells can have. They end a plan. */
+export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
+
+/** Where the cells of the clip launcher begin. They end a plan too. */
+const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
 
 /** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
@@ -93,8 +95,7 @@ export function planSamples(plan) {
   const ids = new Set(plan.subarray(at, at + plan[11]))
   ids.delete(0) // an empty slot
   for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
-  // Plans end with the cells, or without cells perhaps with changes of the tempo.
-  for (let i = plan.length - plan[19] * CELL_WORDS; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
+  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2] && plan[i + 3]) ids.add(plan[i + 3]) // no Stop, no notes
   return [...ids]
 }
 
@@ -128,14 +129,18 @@ export function planSeconds(plan) {
 /** Seconds from 0 to the last point of automation. */
 export function planLanesEnd(plan) {
   let end = 0
-  for (let i = lanesEndAt(plan) - plan[18] * POINT_WORDS; i < lanesEndAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
+  if (!plan[18]) return end
+  const points = notesAt(plan) + plan[16] * NOTE_WORDS + plan[17] * LANE_WORDS
+  for (let i = points; i < points + plan[18] * POINT_WORDS; i += POINT_WORDS) end = Math.max(end, plan[i])
   return end
 }
 
 /** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  // Cells and their notes end a plan; without cells the changes of tempo and signature stay.
-  const words = plan[19] ? plan.slice(0, lanesEndAt(plan)) : plan.slice()
+  let end = cellsAt(plan)
+  // The notes of cells stand before them. A cell with an id but no sample holds as many as its fifth word says.
+  for (let i = end; i < plan.length; i += CELL_WORDS) if (plan[i + 2] && !plan[i + 3]) end -= plan[i + 4] * NOTE_WORDS
+  const words = plan.slice(0, end)
   words[19] = 0
   words[3] = 0
   words[4] = 0

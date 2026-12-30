@@ -5,6 +5,8 @@ priv const TEMPO_WORDS: u64 = 3
 priv const BAR_WORDS: u64 = 2
 /// Most changes of each kind in a plan.
 priv const MAX_CHANGES: u64 = 1000
+// Two counts and the rows of both kinds.
+priv const MAX_CHANGE_WORDS: u64 = 2 + MAX_CHANGES * (TEMPO_WORDS + BAR_WORDS)
 priv const MAX_BEATS: f64 = 1_000_000.0
 
 /// The tempo from `beat` on: `bpm`, and `rise` more with each beat.

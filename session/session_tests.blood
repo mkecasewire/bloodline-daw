@@ -521,7 +521,7 @@ priv fn random_edit(mut s: Session, mut t: std.Tape, tempo: bool) {
         12 => { let _ = s.split(clip, beat) }
         13 => { let _ = s.duplicate_clips(clips) }
         14 => { let _ = s.delete_clips(clips) }
-        15 => { let _ = s.set_fade_in(clip, beat / 8.0) }
+        15 => { let _ = if t.bool() { s.set_fade_in(clip, beat / 8.0) } else { s.add_level_point(clip, beat / 8.0, by / 10.0).is_some() } }
         16 => { let _ = s.set_fade_out(clip, beat / 8.0) }
         17 => { let _ = s.set_loop(beat, by) }
         18 => { let _ = if t.bool() { s.add_group("G") } else { s.add_return("R") } }
@@ -760,7 +760,7 @@ test "equal material means identical omitted tables over 60 runs of 60 edits" {
             }
             let full = read_words(s, 0.0)
             let posted = read_words(s, before[13])
-            assert full[13] >= before[13] && full[14] == 1.0
+            assert full[13] >= before[13] && full[14] >= 1.0
             if full[13] == before[13] {
                 assert full[8] == before[8]
                 assert full[12] == before[12]

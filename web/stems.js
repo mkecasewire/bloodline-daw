@@ -1,7 +1,7 @@
 // Exporting every track as its own WAV file, together in one ZIP. Holds the audio of one file at a time.
 import { PACK_FOLDER, deleteOldPacks, writeArchive } from './bundle.js'
 import { Engine } from './engine.js'
-import { breathe, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
+import { breathe, changesAt, chunks, mixPlan, planBpm, planLanesEnd, planSamples, planSeconds, wholePlan } from './wasm.js'
 
 const BLOCK = 4096
 // Blocks between pauses, and in one piece of a file: a few milliseconds of work.
@@ -264,8 +264,14 @@ function readSong(plan, named) {
   for (const [i, track] of tracks.entries()) track.notes = rows(counts[i], 4)
   const lanes = rows(words[17], 4).map((row) => ({ row, target: [tracks, devices, sends][row[0]][row[1]] }))
   for (const lane of lanes) lane.points = take(2 * lane.row[3])
-  // Whatever follows are the changes of the tempo and signature.
-  return { head: words.slice(0, HEADER_WORDS), tracks, lanes, changes: words.slice(at) }
+  const motions = []
+  // The changes of the tempo and signature come last.
+  const changes = changesAt(words)
+  while (at < changes) {
+    const row = take(8)
+    motions.push({ row, target: [tracks, devices, sends][row[0]][row[1]], steps: take(row[7]) })
+  }
+  return { head: words.slice(0, HEADER_WORDS), tracks, lanes, motions, changes: words.slice(changes) }
 }
 
 /**
@@ -273,7 +279,7 @@ function readSong(plan, named) {
  * silent, or with `open` all but that one, and then nothing else reaches the main track. Those in `away` play for the
  * effects that follow them, without being heard.
  */
-function writeSong({ head, tracks: listed, lanes, changes }, playing, open = null, away = new Set()) {
+function writeSong({ head, tracks: listed, lanes, motions, changes }, playing, open = null, away = new Set()) {
   // A silent group takes what would go straight to the main track, but not what goes to a return.
   const hush = { row: [0, 1, 0, 0, 1], group: null, devices: [], sends: [], clips: [], notes: [] }
   const tracks = open || away.size ? [hush, ...listed] : listed
@@ -290,7 +296,8 @@ function writeSong({ head, tracks: listed, lanes, changes }, playing, open = nul
   const roleOf = ({ row, key }) => (key ? 2 + 2 * place.get(key) + (row[2] % 2) : row[2])
   const sounds = (track) => (track.row[4] === RETURN && track !== open ? 0 : track.row[3])
   const having = tracks.map((track) => (playing.includes(track) ? track : hush))
-  const kept = lanes.filter(({ row, target }) => places[row[0]].has(target))
+  const known = ({ row, target }) => places[row[0]].has(target)
+  const kept = lanes.filter(known)
 
   const clips = having.flatMap((track, i) => track.clips.map((clip) => [i, ...clip.subarray(1)]))
   const notes = having.map((track) => track.notes)
@@ -305,6 +312,7 @@ function writeSong({ head, tracks: listed, lanes, changes }, playing, open = nul
     ...notes.flat(),
     ...kept.map(({ row, target }) => [row[0], places[row[0]].get(target), row[2], row[3]]),
     ...kept.map(({ points }) => points),
+    ...motions.filter(known).flatMap(({ row, target, steps }) => [[row[0], places[row[0]].get(target), ...row.subarray(2)], steps]),
     changes,
   ]
   const sum = (list, count) => list.reduce((total, x) => total + count(x), 0)

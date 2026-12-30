@@ -21,15 +21,13 @@ priv struct Tap {
 
 // Short plans carry all the controls but may not change the routing graph.
 priv fn same_material(a: Plan, b: Plan) -> bool {
-    if a.material != b.material || a.bpm != b.bpm || a.devices.len() != b.devices.len() { return false }
+    if a.material != b.material || a.bpm != b.bpm || a.devices != b.devices { return false }
     if a.tracks.len() != b.tracks.len() || a.sends.len() != b.sends.len() { return false }
     for i in 0..a.tracks.len() {
         let x = a.tracks[i]
         let y = b.tracks[i]
         if x.id != y.id || x.kind != y.kind || x.out != y.out { return false }
     }
-    // Motions come with either form, and move the settings of later devices along in the table.
-    for i in 0..a.devices.len() { if a.devices[i] != (DeviceSpec { first: a.devices[i].first, ..b.devices[i] }) { return false } }
     for i in 0..a.sends.len() {
         let x = a.sends[i]
         let y = b.sends[i]

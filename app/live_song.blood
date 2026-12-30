@@ -410,7 +410,8 @@ fn Builder.launcher(mut b: Builder, set: ableton.Set, placed: [(u64, LiveDevices
             if k < t.slots.len() && b.cell(t.slots[k].held, devices, ids) is .Some(clip) {
                 filled.push(k)
                 b.cells += 1
-                b.song.cells.push(session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) })
+                let made = session.Cell { row: k.to_u32() + 1, track, clip: .Some(clip.clone()) }
+                if t.slots[k].held is .Notes { .. } { b.song.note_cells.push(move made) } else { b.song.cells.push(move made) }
             }
         }
         // A track that was never launched goes on with the song.
@@ -427,11 +428,11 @@ fn Builder.cell(mut b: Builder, held: ableton.Held, devices: LiveDevices, ids: [
     match held {
         .Nothing => .None
         .Audio { clip, once, moves } => {
-            if ids[clip.source] == 0 || !b.is_long(clip.dur) || !b.fits(0.0) { return .None }
+            if ids[clip.source] == 0 || !b.is_long(if clip.tempo == 0.0 { clip.dur } else { clip.dur * clip.tempo / b.song.bpm }) || !b.fits(0.0) { return .None }
             if moves_any(moves) { b.envelopes += 1 }
             .Some(session.CellClip {
                 id: 0, sample: ids[clip.source], name: clip.name.clone(), offset: clip.offset, dur: clip.dur, gain: clip.gain
-                fade_in: 0.0, fade_out: 0.0, once
+                fade_in: 0.0, fade_out: 0.0, once, tempo: clip.tempo, pitch: clip.pitch
             })
         }
         .Notes { clip, once } => {

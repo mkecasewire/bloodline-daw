@@ -85,7 +85,7 @@ priv fn refused(m: Model, beat: f64, bpm: f64) -> str {
     let least = std.f64.INFINITY
     let short: str = ""
     for c in p.cells {
-        if c.clip is .Some(x) && !x.is_notes() && x.dur < least {
+        if c.clip is .Some(x) && x.tempo == 0.0 && x.dur < least {
             least = x.dur
             short = x.name.clone()
         }

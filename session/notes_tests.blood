@@ -225,7 +225,7 @@ test "damaged notes are refused, and older files have none" {
         assert load_reason(mut s, good.replace(from, to)) == why
         assert s.save() == good
     }
-    let old = saved_song().replace("\"version\":22", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
+    let old = saved_song().replace("\"version\":23", "\"version\":3").replace(",\"tempo\":0.0", "").replace("\"notes\":[],", "")
     assert !old.contains("tempo") && !old.contains("notes")
     s.load(std.bytes.of_str(old))?
     assert s.save() == saved_song()
@@ -271,4 +271,23 @@ test "a take of notes keeps the loop, and lands in one undo step together with t
     // Nothing was played and nothing recorded.
     assert s.begin_takes(2, 1, 4.0) && s.end_takes(0, 0.0, PlayedNotes { start: 0.0, dur: 4.0, notes: [] }).is_empty()
     assert s.project() == before && s.set_bpm(100.0)
+}
+
+test "tried notes change what one clip plays and nothing else" {
+    let s = Session.new()
+    let t = s.add_track("Keys") ?? 0
+    let a = s.add_note_clip(t, "A", 0.0, 4.0, tune([(0.0, 1.0, 60)])) ?? 0
+    assert s.copy_clips([a], 4.0, 0).len() == 1
+    let saved = s.save()
+    let (posted, count) = (read_words(s, 0.0)[13], read_words(s, 0.0)[16])
+    let new = tune([(0.0, 1.0, 62), (1.0, 1.0, 64), (2.0, 1.0, 65)])
+    let before = s.revision()
+    assert s.try_notes(a, .Some(new)) && s.revision() != before
+    let words = read_words(s, posted)
+    // The copy, which shares the list, still has its one note.
+    assert count == 2.0 && words[14] == 1.0 && words[16] == 4.0
+    let same = s.revision()
+    assert s.try_notes(a, .Some(new)) && s.revision() == same && s.save() == saved
+    assert !s.try_notes(a, .Some(tune([(0.0, 1.0, 200)]))) && !s.try_notes(a + 100, .Some(new))
+    assert s.try_notes(a, .None) && read_words(s, 0.0)[16] == 2.0
 }

@@ -1,0 +1,63 @@
+/// Tests for the lines that shape the level of clips, against values worked out by hand.
+namespace engine
+
+// Adds lines over clips to a plan of `engine_tests.blood`: the clip, then points in frames.
+priv fn with_lines(move words: Vec<f64>, lines: [(f64, Vec<(f64, f64)>)]) -> Vec<f64> {
+    words[17] = lines.len().to_f64()
+    for (clip, xs) in lines {
+        for x in [4.0f64, clip, 0.0, xs.len().to_f64()] { words.push(x) }
+        words[18] += xs.len().to_f64()
+    }
+    for (_, xs) in lines { for x in xs { words.push(x.0 / RATE); words.push(x.1) } }
+    words
+}
+
+test "a line is multiplied with the sound, frame by frame, for every block size and speed" {
+    for speed in [1.0f64, 0.5] {
+        let first: Vec<f32> = []
+        for block in [1u64, 64, 100, 128, 4096] {
+            let e = open()
+            add_constant(mut e, 7, 4000, 0.5)
+            let w = plan([1.0], [clip(0.0, 7.0, 100.0, 0.0, 800.0)])
+            w[26 + 5] = 0.5
+            w[26 + 8] = speed
+            assert e.set_plan(with_lines(w, [(0.0, [(100.0, 1.0), (300.0, 0.0), (500.0, 2.0), (900.0, 2.0)])])) == 0
+            assert e.play(0.0)
+            let (left, _) = render(mut e, 1000, block)
+            // Sample times gain is a quarter. Down to nothing over 200 frames, up to twice over 200 more, then level.
+            for (at, want) in [(100u64, 0.25f32), (200, 0.125), (300, 0.0), (400, 0.25), (450, 0.375), (500, 0.5), (850, 0.5)] {
+                assert near(left[at], want)
+            }
+            assert silent(left[0..100]) && silent(left[900..])
+            if first.is_empty() { first = left } else { assert left == first }
+        }
+    }
+}
+
+test "fades multiply with the line, the halves of a cut clip meet, and a line alone does not make the cut heard" {
+    let e = open()
+    add_constant(mut e, 7, 4000, 0.5)
+    // Cut at frame 200, where the line is at 1.
+    let w = plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 200.0), clip(0.0, 7.0, 200.0, 200.0, 200.0)])
+    w[26 + 9 + 7] = 100.0 / RATE
+    assert e.set_plan(with_lines(w, [(0.0, [(0.0, 0.0), (200.0, 1.0)]), (1.0, [(200.0, 1.0), (400.0, 2.0)])])) == 0
+    assert e.play(0.0)
+    let (left, _) = render(mut e, 500, 128)
+    for i in 0..300u64 { assert near(left[i], 0.5 * (i.to_f32() / 200.0)) }
+    assert near(left[350], 0.5 * 1.75 * 0.5) && silent(left[400..])
+}
+
+test "a plan with a wrong line is refused and rendering with one allocates nothing" {
+    let words = plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 200.0)])
+    let good: Vec<(f64, f64)> = [(0.0, 1.0), (200.0, 0.5)]
+    let e = open()
+    add_constant(mut e, 7, 90000, 0.5)
+    for (index, xs) in [
+        (1.0f64, good.clone()), (-1.0, good.clone()), (0.5, good.clone()), (std.f64.NAN, good.clone()), (0.0, []),
+        (0.0, [(200.0f64, 1.0f64), (0.0, 1.0)]), (0.0, [(0.0, std.f64.NAN)]), (0.0, [(0.0, -1.0)]), (0.0, [(std.f64.INFINITY, 1.0)]),
+    ] { assert e.set_plan(with_lines(words.clone(), [(index, xs.clone())])) == PLAN_AUTOMATION }
+    assert e.set_plan(with_lines(words.clone(), [(0.0, good.clone()), (0.0, good.clone())])) == PLAN_AUTOMATION
+    let long = plan([1.0], [clip(0.0, 7.0, 0.0, 0.0, 80000.0)])
+    assert e.set_plan(with_lines(long, [(0.0, [(0.0, 1.0), (80000.0, 0.5)])])) == 0 && e.play(0.0)
+    assert render_without_heap(mut e, 100) == 12800
+}

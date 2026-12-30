@@ -187,6 +187,42 @@ test "a tempo at which a cell would be too short is refused with a reason" {
     assert r.m.bpm().start() == 130.0 && r.m.notice.contains("120 BPM")
 }
 
+// Types into a field of the details.
+priv fn type_value(mut r: Rig, name: str, text: str) {
+    r.click_on(0, name)
+    if r.m.edit is .Some(e) {
+        let field = e.field.clone()
+        field.set(text)
+        r.m.edit = .Some(Edit { what: e.what, field, focused: true })
+    } else { assert false }
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "a cell follows the tempo from its details, and keeps that on the way to the song" {
+    let r = stage()
+    r.drag(0, list_row(0.0), body(0.0, 0.0))
+    r.click(0, body(0.0, 0.0).0, body(0.0, 0.0).1)
+    r.key(0, 13.0)
+    r.click_on(0, "Follow tempo")
+    let at = Place { row: row_id(r, 0), track: track_id(r, 0) }
+    let id = r.m.clip_at(.Some(at)) ?? 0
+    assert r.m.menu is .CellDetails && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) && x.tempo == 120.0
+    type_value(mut r, "Pitch", "3")
+    type_value(mut r, "Clip tempo", "100")
+    assert r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(y) && y.tempo == 100.0 && y.pitch == 3.0
+    type_value(mut r, "Clip tempo", "10")
+    assert r.m.notice.contains("Type the tempo") && r.m.song.cell_of(id) is .Some(c) && c.clip is .Some(z) && z.tempo == 100.0
+    r.key(0, 27.0)
+    r.redraw()
+    assert r.m.menu is .None && r.m.launcher_hint().contains("Stretching")
+    r.m.launcher_act(.ToSong)
+    let clip = r.m.song.project().clips[0].clone()
+    assert clip.tempo == 100.0 && clip.pitch == 3.0
+    // A tempo out of reach is refused with a reason.
+    assert !r.m.change_bpm(20.0) && r.m.notice.contains("cannot play that fast or slow")
+}
+
 test "names are typed in place, details change a cell and the wheel scrolls the grid" {
     let r = stage()
     r.drag(0, list_row(0.0), body(0.0, 0.0))
