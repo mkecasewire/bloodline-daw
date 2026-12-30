@@ -5,7 +5,7 @@ namespace app;
 priv const CHOOSE_SAMPLED: u32 = 177
 priv const LOAD_SAMPLED: u32 = 178
 
-priv const SOUNDS_W: f64 = 420.0
+priv const SOUNDS_W: f64 = 440.0
 priv const SOUNDS_ROWS: u64 = 16
 
 /// What the controls of the panels ask for.
