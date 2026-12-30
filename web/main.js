@@ -668,7 +668,8 @@ try {
     .catch(() => {})
   storedRevision = opened.exports.app_revision(opened.handle)
   if (store.writable()) session.open()
-  enqueue(() => recover(true))
+  // What was cut off stays in storage until it is in the song.
+  enqueue(() => recover(true), 0)
 } catch (error) {
   if (error instanceof WebAssembly.RuntimeError) onAppError(error)
   show(`Bloodline could not start: ${error.message}`)
@@ -1182,10 +1183,10 @@ async function keepStorage() {
   await sendStorage(!(await navigator.storage.persist()))
 }
 
-/** Imports, exports and the demo take a while and run one after another. */
-function enqueue(job) {
-  working++
-  jobs = settle(jobs.then(job)).then(() => working--)
+/** Imports, exports and the demo take a while and run one after another. Closing the page asks first, unless nothing is `lost` then. */
+function enqueue(job, lost = 1) {
+  working += lost
+  jobs = settle(jobs.then(job)).then(() => (working -= lost))
 }
 
 function readPlan(material = 0) {
@@ -2596,7 +2597,7 @@ async function openSong(id) {
     await store.openSong(id)
     replaceSong(await store.project())
   })
-  enqueue(() => recover())
+  enqueue(() => recover(), 0)
 }
 
 /** Imports audio for a song that is still being put together. */

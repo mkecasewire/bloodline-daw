@@ -288,7 +288,7 @@ async function reload() {
 /** All songs go into one file and come back beside themselves, with the same sound. */
 async function backUp() {
   const panel = (work) => until(`the backup panel with ${work.slice(0, 200)}`, () => page.run(`(() => { const panel = document.getElementById('backup'); return panel && (${work}) })()`))
-  const button = (label) => panel(`[...panel.querySelectorAll('button')].find(b => b.textContent === '${label}' && !b.disabled && (b.click(), true))`)
+  const button = (label) => panel(`[...panel.querySelectorAll('button')].some(b => b.textContent === '${label}' && !b.disabled && (b.click(), true))`)
   const says = (text) => panel(`panel.querySelector('[data-status]').textContent.includes('${text}')`)
   const songs = () => page.run(`(async () => {
     const { openStore } = await import('./store.js')
