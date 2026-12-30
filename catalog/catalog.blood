@@ -46,12 +46,14 @@ pub const DUCKER: u32 = 20
 pub const VOCODER: u32 = 21
 /// Moving filter with LFO, envelope follower, drive and morphing response.
 pub const FILTER: u32 = 22
+/// Modulates level, stereo pan or both, free or in time with the song.
+pub const TREMOLO: u32 = 28
 /// Every effect, in menu order.
-pub const EFFECTS: [u32; 22] = [
+pub const EFFECTS: [u32; 23] = [
     EQUALISER, COMPRESSOR, DELAY, REVERB, LIMITER,
     SATURATOR, CHORUS, FLANGER, PHASER, BITCRUSHER,
     GATE, DE_ESSER, STEREO_TOOL, TRANSIENT_SHAPER, GLITCH, DYNAMIC_EQ,
-    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER,
+    AMP, MULTIBAND, ROOM, DUCKER, VOCODER, FILTER, TREMOLO,
 ]
 
 /// Two oscillators and noise through a resonant low-pass filter, 16 voices.
@@ -124,6 +126,7 @@ pub fn kind_name(kind: u32) -> Option<str> {
         DUCKER => .Some("Duck to the beat")
         VOCODER => .Some("Vocoder")
         FILTER => .Some("Filter")
+        TREMOLO => .Some("Tremolo and pan")
         NOTE_ARPEGGIATOR => .Some("Arpeggiator")
         NOTE_CHORD => .Some("Chord")
         NOTE_SCALE => .Some("Scale")
@@ -172,6 +175,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         DUCKER => ducker_param(index)
         VOCODER => vocoder_param(index)
         FILTER => filter_param(index)
+        TREMOLO => tremolo_param(index)
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
