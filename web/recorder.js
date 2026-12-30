@@ -5,6 +5,11 @@ import { breathe } from './wasm.js'
 const BLOCK = 1 << 19
 // Blocks copied between pauses when a recording is put together.
 const BLOCKS_PER_SLICE = 4
+// How much of a recording is handed over at a time for safe keeping.
+const PIECE_SECONDS = 4
+// Rounds of a loop: the most a clip can have, and the shortest last one that counts.
+const MAX_TAKES = 999
+const LEAST_TAKE_SECONDS = 0.25
 // The page goes on without the end of a recording once this many checks in a row, this far apart, saw nothing arrive.
 // One long wait would not do: after a freeze its timer can run before the sound that is waiting for the page.
 const QUIET_CHECKS = 4
@@ -114,6 +119,18 @@ export class Take {
     const lost = this.begun ? this.skip(frame) : []
     this.next = Math.max(this.from, Math.min(this.next, frame))
     return lost
+  }
+
+  /** A copy of the sound between two frames, which must have arrived. */
+  copy(from, to) {
+    return this.channels.map((blocks) => {
+      const part = new Float32Array(to - from)
+      for (let at = from - this.from; at < to - this.from; at = (Math.floor(at / BLOCK) + 1) * BLOCK) {
+        const block = blocks[Math.floor(at / BLOCK)]
+        if (block) part.set(block.subarray(at % BLOCK, Math.min(BLOCK, (at % BLOCK) + to - this.from - at)), at - (from - this.from))
+      }
+      return part
+    })
   }
 
   /** Leaves silence up to `frame` if that has not been reached. */
@@ -425,10 +442,16 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     take.quiet = 0
     if (message.type === 'begin') {
       take.audio.begin(message.at)
+      take.kept = message.at
     } else if (message.type === 'audio') {
       // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
       const clock = performance.now() - (Date.now() - message.clock)
       for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
+      const { next } = take.audio
+      if (take.onPiece && next - take.kept >= PIECE_SECONDS * rate) {
+        take.onPiece(take.kept, take.audio.copy(take.kept, next))
+        take.kept = next
+      }
     } else {
       finish(take, true)
     }
@@ -455,8 +478,10 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     )
   }
 
-  function begin(from) {
+  function begin(from, onPiece) {
     take = {
+      onPiece,
+      kept: from,
       id: ++takes,
       audio: new Take(from, input.channels, rate),
       port: input.node.port,
@@ -524,8 +549,10 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     mine.resolve()
   }
 
-  async function collect(mine) {
+  async function collect(mine, fit) {
     await mine.ended
+    // Silence beyond the end, or less than there is.
+    if (fit) mine.audio.next = Math.max(mine.audio.from, fit(mine.audio.next))
     try {
       const channels = await mine.audio.join()
       if (mine.losses > 1) {
@@ -588,21 +615,25 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
     /** Lets go of the input. A recording in progress ends, and `stop` still returns it. */
     close,
 
-    /** Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. */
-    start(at = context.currentTime) {
+    /**
+     * Records from exactly `at`, or at once if that has passed; the result's `startTime` tells which. Every few seconds
+     * `onPiece(frame, channels)` gets a copy of what came since, from that frame of the context on.
+     */
+    start(at = context.currentTime, onPiece = null) {
       requireReady()
-      begin(frameOf(at))
+      begin(frameOf(at), onPiece)
       if (input.track.muted) onProblem(MUTED, false)
     },
 
     /**
      * Ends the recording exactly at `at`, which may be in the future; a second call can end it sooner. Resolves to
-     * `{ rate, channels, startTime }`, with empty channels if it was stopped before it began.
+     * `{ rate, channels, startTime }`, with empty channels if it was stopped before it began. `fit(frame)` can move the
+     * end: it gets the context's frame after the last one and answers with another, up to which there is silence.
      */
-    async stop(at = context.currentTime) {
+    async stop(at = context.currentTime, fit = null) {
       if (!take || measuring) throw Error('Nothing is being recorded.')
       if (recording() && !take.interrupted) end(frameOf(at))
-      take.result ??= collect(take)
+      take.result ??= collect(take, fit)
       return take.result
     },
 
@@ -646,27 +677,66 @@ export function createRecorder({ context, onLevel, onProblem, listen = (node) =>
   }
 }
 
+// The frame of the engine at a time of the song, rounded as `to_frame` in engine/plan.blood does.
+const engineFrame = (seconds, rate) => Math.floor(seconds * rate + 0.5001)
+
+/**
+ * Finds the takes in a recording from frame `from` to `end` of the context, in which the player heard the song begin at
+ * frame `played`. `loop` is `{ start, end }` in seconds if the song went round it, each round being a take. Returns what
+ * `app_take` needs, `{ offset, pass, takes, take }`, and as `end` where the recording should end: after a whole round.
+ * `take` is the last round that was played to its end. With one take, `pass` is 0.
+ */
+export function findTakes({ from, end, played, loop, rate }) {
+  const one = { offset: (played - from) / rate, pass: 0, takes: 1, take: 0, end }
+  if (!loop || !Number.isFinite(played)) return one
+  const pass = engineFrame(loop.end, rate) - engineFrame(loop.start, rate)
+  const full = Math.floor((end - played) / pass)
+  if (full < 1) return one
+  const rest = end - played - full * pass
+  const takes = full + (rest >= LEAST_TAKE_SECONDS * rate ? 1 : 0)
+  const fitted = { ...one, end: Math.ceil(played + takes * pass) }
+  if (takes === 1) return fitted
+  const gone = Math.max(0, takes - MAX_TAKES)
+  return { ...fitted, offset: one.offset + (gone * pass) / rate, pass: pass / rate, takes: takes - gone, take: full - 1 - gone }
+}
+
 /**
  * Records a take of the song: starts `recorder` at once, then the song through `count()`, which resolves to the context's
  * `{ frame, latency }` of its first frame (see `count` in audio.js). `delay()` is the time in seconds from playing a sound
- * to having it recorded.
+ * to having it recorded. `loop` is as in `findTakes`. `keep` stores what there is in case the page is lost: `begin(info)`
+ * gets `{ rate, played, loop }` once the song is counted in, and `piece(frame, channels)` the sound.
  */
-export function startTake(recorder, rate, count, delay) {
-  recorder.start()
+export function startTake(recorder, rate, count, delay, { loop = null, keep = null } = {}) {
+  // Pieces that came before the song was counted in.
+  let early = []
+  recorder.start(undefined, keep && ((...piece) => (early ? early.push(piece) : keep.piece(...piece))))
   // When the song's first frame, as the player heard it, is in the recording.
   let played = Infinity
+  let found = null
   const started = count().then(({ frame, latency }) => {
     if (frame < 0) throw Error('The song could not start, so nothing was recorded.')
-    played = (frame + latency) / rate + delay()
+    played = frame + latency + delay() * rate
+    if (!keep) return
+    keep.begin({ rate, played, loop })
+    for (const piece of early) keep.piece(...piece)
+    early = null
   })
   return {
     /** Resolves once the song is counted in; rejects if it cannot start. */
     started,
 
-    /** Resolves to the recording with `offset`, the second in it where the take starts. Past its end, there is no take. */
+    /**
+     * Resolves to the recording with `offset`, the second in it where the take starts, and `pass`, `takes` and `take` of
+     * `findTakes`. If `offset` is past its end, there is no take.
+     */
     async stop() {
-      const recording = await recorder.stop()
-      return { ...recording, offset: played - recording.startTime }
+      const { channels, startTime } = await recorder.stop(undefined, (end) => {
+        // Only once: after a failure this is asked again with the end it gave.
+        found ??= findTakes({ from: 0, end, played, loop, rate })
+        return found.end
+      })
+      const { pass, takes, take, offset } = found
+      return { rate, channels, startTime, pass, takes, take, offset: offset - startTime }
     },
   }
 }

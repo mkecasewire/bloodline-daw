@@ -1,0 +1,39 @@
+/// Drum steps are temporary. Only the resulting notes enter the project.
+namespace app
+
+priv const OPEN_STEPS: u32 = 121
+
+priv fn add_steps(mut m: Model, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool {
+    if m.drag.is_some() || m.taking() || meter != m.song.project().beats_per_bar { return false }
+    let .Some(hits) = patterns.step_notes(steps, bars, meter, swing, grid) else { return false }
+    if hits.is_empty() { return false }
+    let xs: Vec<notes.Note> = []
+    for n in hits { xs.push(notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity }) }
+    let first = m.song.project().clips.is_empty()
+    m.song.begin()
+    let .Some(track) = m.song.add_track("Drum steps") else { m.song.cancel(); return false }
+    let .Some(kit) = m.song.set_instrument(track, catalog.DRUMS) else { m.song.cancel(); return false }
+    for (key, pitch) in patterns.TOM_TUNING {
+        m.song.set_device_param(kit, (key - catalog.DRUM_FIRST) * catalog.PAD_PARAMS + 1, pitch)
+    }
+    let dur = (bars * meter).to_f64()
+    let .Some(clip) = m.song.add_note_clip(track, "Drum steps", m.marker, dur, xs) else { m.song.cancel(); return false }
+    m.song.commit()
+    m.picked = [clip]
+    m.range = .None
+    m.track = .Some(track)
+    m.on_track = false
+    if first && m.song.project().length() * m.zoom > m.timeline_w() { m.fit() }
+    m.clamp_view()
+    m.reveal_picked()
+    m.stale = true
+    true
+}
+
+/// Adds the grid as one note clip on a new Drum machine track at the start marker.
+@export("app_steps_add")
+pub fn app_steps_add(handle: u64, steps: u32, bars: u32, meter: u32, swing: f64, grid: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    add_steps(mut s.model, steps, bars, meter, swing, grid)
+}
