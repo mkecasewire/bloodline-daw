@@ -368,6 +368,8 @@ pub enum Msg {
     Group { id: u32 }
     AddReturn
     Ungroup { id: u32 }
+    /// Gives the drums of a track tracks of their own, or one pad.
+    SplitDrums { track: u32, only: Option<u32> }
     /// Puts a track into a group, or with 0 into none.
     Route { id: u32, group: u32 }
     RemoveSend { track: u32, to: u32 }

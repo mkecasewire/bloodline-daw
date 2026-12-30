@@ -418,7 +418,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     // How many tracks an entry acts on, where it is more than this one.
     let count = m.along(id).len()
     let all = if count > 1 { " $count tracks" } else { "" }
-    let rows: f64 = 6.0 + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
+    let drums = t.instrument is .Some(d) && d.kind == catalog.DRUMS
+    let rows: f64 = 6.0 + if drums { 1.0 } else { 0.0 } + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 2.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
@@ -430,6 +431,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
             item(mut v, "new-notes", "New note clip", w, false, Msg.NewNotes { track: id })
             item(mut v, "group", "Group$all", w, false, Msg.Group { id })
         }
+        if drums { item(mut v, "drums", "Split all drums", w, false, Msg.SplitDrums { track: id, only: .None }) }
         if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
         if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }
