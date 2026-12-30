@@ -160,23 +160,23 @@ priv fn vowel_way(u: Vowel, beat: f64) -> f64 {
 }
 
 @inline
-priv fn toward(now: f64, goal: f64, part: f64) -> f64 { now + part * (goal - now) }
+priv fn vowel_toward(now: f64, goal: f64, part: f64) -> f64 { now + part * (goal - now) }
 
 /// Aims the resonances at where the vowel is at `beat`, to arrive `VOW_STEP` frames later.
 priv fn vowel_tune(mut u: Vowel, beat: f64) {
     let way = vowel_way(u, beat)
     let pull = if u.jump { 1.0 } else { u.pull }
-    u.now.width = toward(u.now.width, u.a.width, pull)
-    u.now.size = toward(u.now.size, u.a.size, pull)
-    u.now.output = toward(u.now.output, u.a.output, pull)
-    u.now.drive = toward(u.now.drive, u.a.drive, pull)
+    u.now.width = vowel_toward(u.now.width, u.a.width, pull)
+    u.now.size = vowel_toward(u.now.size, u.a.size, pull)
+    u.now.output = vowel_toward(u.now.output, u.a.output, pull)
+    u.now.drive = vowel_toward(u.now.drive, u.a.drive, pull)
     let widen = std.f64.exp(u.now.width)
     let highest = 0.45 * u.rate
     let t = VowelTuning {}
     let power: f64 = 0.0
     for i in 0..5u64 {
-        u.now.centres[i] = toward(u.now.centres[i], toward(u.a.centres[i], u.b.centres[i], way), pull)
-        u.now.levels[i] = toward(u.now.levels[i], toward(u.a.levels[i], u.b.levels[i], way), pull)
+        u.now.centres[i] = vowel_toward(u.now.centres[i], vowel_toward(u.a.centres[i], u.b.centres[i], way), pull)
+        u.now.levels[i] = vowel_toward(u.now.levels[i], vowel_toward(u.a.levels[i], u.b.levels[i], way), pull)
         let place = u.now.centres[i] + u.now.size
         let hz = std.f64.exp(place)
         t.k[i] = VOW_WIDTHS[i] * widen / std.f64.exp(u.now.centres[i])

@@ -1,13 +1,13 @@
 namespace fx
 
-priv fn speaker(rate: f32, settings: [(u32, f64)]) -> Device {
+priv fn vowel_speaker(rate: f32, settings: [(u32, f64)]) -> Device {
     let d = Device.new(VOWEL, rate) ?? panic_device()
     for s in settings { assert d.set(s.0, s.1) }
     d
 }
 
 /// Where an effect that made `xs` of `input` lets the most power through, from `low` to `high` Hz.
-priv fn strongest(xs: [f32], input: [f32], low: f64, high: f64, rate: f64) -> f64 {
+priv fn vowel_strongest(xs: [f32], input: [f32], low: f64, high: f64, rate: f64) -> f64 {
     let best = (0.0f64, 0.0f64)
     for i in 0..=16u64 {
         let hz = low + (high - low) * i.to_f64() / 16.0
@@ -27,26 +27,26 @@ priv fn strongest(xs: [f32], input: [f32], low: f64, high: f64, rate: f64) -> f6
 test "white noise has its peaks where Peterson and Barney measured them, for every voice and vowel and at every rate" {
     for (rate, voices) in [(48_000.0f32, [0u64, 1, 2, 3].to_vec()), (44_100.0, [0u64].to_vec()), (96_000.0, [3u64].to_vec())] {
         for voice in voices { for vowel in 0..5u64 {
-            let d = speaker(rate, [(catalog.VOW_VOICE, voice.to_f64()), (catalog.VOW_VOWEL, vowel.to_f64())])
+            let d = vowel_speaker(rate, [(catalog.VOW_VOICE, voice.to_f64()), (catalog.VOW_VOWEL, vowel.to_f64())])
             let input = noise(40 * 4096, 0.5, 40 + vowel)
             let (l, _) = both(mut d, input)
             for hz in catalog.VOW_CENTRES[voice][vowel] {
-                let found = strongest(l, input, 0.88 * hz, 1.12 * hz, rate.to_f64())
+                let found = vowel_strongest(l, input, 0.88 * hz, 1.12 * hz, rate.to_f64())
                 assert std.f64.abs(found / hz - 1.0) < 0.055
             }
         } }
     }
 }
 
-test "a bigger head moves the resonances down" {
-    let d = speaker(48_000.0, [(catalog.VOW_SIZE, 125.0)])
+test "vowels: a bigger head moves the resonances down" {
+    let d = vowel_speaker(48_000.0, [(catalog.VOW_SIZE, 125.0)])
     let input = noise(40 * 4096, 0.5, 7)
     let (l, _) = both(mut d, input)
-    assert std.f64.abs(strongest(l, input, 500.0, 680.0, 48_000.0) / 584.0 - 1.0) < 0.05
+    assert std.f64.abs(vowel_strongest(l, input, 500.0, 680.0, 48_000.0) / 584.0 - 1.0) < 0.05
 }
 
 /// The level as the ear weighs it, after ITU-R BS.1770: a bass cut and 4 dB more above 1.7 kHz.
-priv fn weighed_db(xs: [f32], rate: f64) -> f64 {
+priv fn vowel_weighed_db(xs: [f32], rate: f64) -> f64 {
     let low = svf64_new()
     svf64_tune(mut low, rate, 38.0, 0.5)
     let high = svf64_new()
@@ -62,7 +62,7 @@ priv fn weighed_db(xs: [f32], rate: f64) -> f64 {
 }
 
 /// Noise with the same power in every octave from about 20 Hz: a sum of slow and fast random walks.
-priv fn pink(frames: u64, seed: u64) -> Vec<f32> {
+priv fn vowel_pink(frames: u64, seed: u64) -> Vec<f32> {
     let white = noise(frames, 1.0, seed)
     let slow = [0.0f64; 10]
     let xs: Vec<f32> = Vec.with_capacity(frames)
@@ -84,14 +84,14 @@ test "the vowels of a voice are equally loud within 3 dB, for noise, music and a
         let part = i.to_f64() * 110.0 / rate
         (0.8 * (part - std.f64.floor(part)) - 0.4).to_f32()
     } }
-    for (name, input) in [("white", noise(480_000, 0.5, 3)), ("pink", pink(480_000, 4)), ("saw", saw)] {
+    for (name, input) in [("white", noise(480_000, 0.5, 3)), ("pink", vowel_pink(480_000, 4)), ("saw", saw)] {
         for voice in 0..4u64 {
             let low = std.f64.INFINITY
             let high = -std.f64.INFINITY
             for vowel in 0..5u64 {
-                let d = speaker(48_000.0, [(catalog.VOW_VOICE, voice.to_f64()), (catalog.VOW_VOWEL, vowel.to_f64())])
+                let d = vowel_speaker(48_000.0, [(catalog.VOW_VOICE, voice.to_f64()), (catalog.VOW_VOWEL, vowel.to_f64())])
                 let (l, _) = both(mut d, input)
-                let level = weighed_db(l[9600..], rate) - weighed_db(input[9600..], rate)
+                let level = vowel_weighed_db(l[9600..], rate) - vowel_weighed_db(input[9600..], rate)
                 low = std.num.min(low, level)
                 high = std.num.max(high, level)
             }
@@ -103,16 +103,16 @@ test "the vowels of a voice are equally loud within 3 dB, for noise, music and a
     }
 }
 
-test "a sweep through all vowels in 20 ms, or a jump, makes no click" {
+test "vowels: a sweep through all vowels in 20 ms, or a jump, makes no click" {
     for (hz, kind) in [(110.0f64, 0u64), (440.0, 0), (110.0, 1), (440.0, 1)] {
         let input = sine(48_000, hz, 0.5, 48_000.0)
         let most: f32 = 0.0
         for i in 0..=40u64 {
-            let d = speaker(48_000.0, [(catalog.VOW_VOWEL, i.to_f64() / 10.0)])
+            let d = vowel_speaker(48_000.0, [(catalog.VOW_VOWEL, i.to_f64() / 10.0)])
             let (l, _) = both(mut d, input[..12_000])
             most = std.num.max(most, sharpest(l[6000..]))
         }
-        let d = speaker(48_000.0, [(catalog.VOW_VOWEL, 0.0)])
+        let d = vowel_speaker(48_000.0, [(catalog.VOW_VOWEL, 0.0)])
         let l = input.clone()
         let r = input.clone()
         play(mut d, mut l[..24_000], mut r[..24_000], 128)
@@ -134,7 +134,7 @@ test "a sweep through all vowels in 20 ms, or a jump, makes no click" {
 }
 
 /// The second resonance in Hz at this moment.
-priv fn second(u: Vowel) -> f64 { std.f64.exp(u.now.centres[1]) }
+priv fn vowel_second(u: Vowel) -> f64 { std.f64.exp(u.now.centres[1]) }
 
 test "the vowel is on the beat before and after a change of tempo, and after a jump in the song" {
     let u = new_vowel(48_000.0)
@@ -151,17 +151,17 @@ test "the vowel is on the beat before and after a change of tempo, and after a j
             let part = beat - std.f64.floor(beat)
             // The resonances arrive 5 ms late.
             let late = 0.012 * bpm / 60.0
-            if std.f64.abs(part - late) < 0.004 { assert second(u) > 2200.0 }
-            if std.f64.abs(part - 0.5 - late) < 0.004 { assert second(u) < 870.0 }
+            if std.f64.abs(part - late) < 0.004 { assert vowel_second(u) > 2200.0 }
+            if std.f64.abs(part - 0.5 - late) < 0.004 { assert vowel_second(u) < 870.0 }
         }
     }
     vowel_process(mut u, mut l, mut r, 100.5, 180.0)
     vowel_process(mut u, mut l, mut r, 100.5, 180.0)
     vowel_process(mut u, mut l, mut r, 100.5, 180.0)
-    assert second(u) < 900.0
+    assert vowel_second(u) < 900.0
     // Without a beat from outside it goes on from there at the tempo it was told.
-    let d = speaker(48_000.0, [(catalog.VOW_MOVEMENT, 1.0), (catalog.VOW_TIME, 10.0), (catalog.VOW_PATH, 2.0)])
-    let e = speaker(48_000.0, [(catalog.VOW_MOVEMENT, 1.0), (catalog.VOW_TIME, 10.0), (catalog.VOW_PATH, 2.0)])
+    let d = vowel_speaker(48_000.0, [(catalog.VOW_MOVEMENT, 1.0), (catalog.VOW_TIME, 10.0), (catalog.VOW_PATH, 2.0)])
+    let e = vowel_speaker(48_000.0, [(catalog.VOW_MOVEMENT, 1.0), (catalog.VOW_TIME, 10.0), (catalog.VOW_PATH, 2.0)])
     let a = noise(48_000, 0.3, 5)
     let b = a.clone()
     let c = a.clone()
@@ -177,7 +177,7 @@ test "the vowel is on the beat before and after a change of tempo, and after a j
     assert a == c
 }
 
-test "a loud sound opens the vowel and a quiet one closes it" {
+test "vowels: a loud sound opens the vowel and a quiet one closes it" {
     let u = new_vowel(48_000.0)
     vowel_set(mut u, catalog.VOW_MOVEMENT.to_u64(), 2.0, true)
     vowel_set(mut u, catalog.VOW_FROM.to_u64(), 0.0, true)
@@ -187,14 +187,14 @@ test "a loud sound opens the vowel and a quiet one closes it" {
         let l = sine(48_000, 1000.0, level, 48_000.0)
         let r = l.clone()
         vowel_process(mut u, mut l, mut r, 0.0, 120.0)
-        assert second(u) > low && second(u) < high
+        assert vowel_second(u) > low && vowel_second(u) < high
     }
 }
 
-test "full noise for 10 seconds with every setting at its ends stays finite and bounded at every rate" {
+test "vowels: full noise for 10 seconds with every setting at its ends stays finite and bounded at every rate" {
     let list = params(VOWEL)
     for rate in [44_100.0f32, 48_000.0, 96_000.0] {
-        let d = speaker(rate, [])
+        let d = vowel_speaker(rate, [])
         let most: f32 = 0.0
         let input = noise(4096, 1.0, 77)
         let blocks = 10 * rate.to_u64() / 4096 + 1
@@ -213,11 +213,11 @@ test "full noise for 10 seconds with every setting at its ends stays finite and 
     }
 }
 
-test "the time per 128 frames beside the reverb" {
+test "vowels: the time per 128 frames beside the reverb" {
     let times: Vec<u64> = []
     let settings: [(u32, f64); 2] = [(catalog.VOW_MOVEMENT, 1.0), (catalog.VOW_DRIVE, 40.0)]
     for kind in 0..3u64 {
-        let d = if kind == 2 { device(REVERB, 48_000.0, lively(REVERB)) } else { speaker(48_000.0, settings[..2 * kind]) }
+        let d = if kind == 2 { device(REVERB, 48_000.0, lively(REVERB)) } else { vowel_speaker(48_000.0, settings[..2 * kind]) }
         let input = noise(128, 0.5, 1)
         let l = input.clone()
         let r = input.clone()
