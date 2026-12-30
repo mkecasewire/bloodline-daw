@@ -116,3 +116,23 @@ test('limiter delay keeps the final peak at its original time', async () => {
     assert.ok(rows.some((r) => r.id === id && r.title === 'Clipping' && r.at === (rate - 2) / rate))
   }
 })
+
+test('an isolated track keeps its own volume and device automation without the main fader', async () => {
+  const plan = Float64Array.from([
+    2, 120, 4, 0, 0, 0, 8, 1, 2, 2, 4, 0, 0, 1, 1, 1, 0, 3, 3, 0,
+    1, 1, 0, 1, 0, 2,
+    2, 0, 0, 1, 0, 2,
+    3, 0, 0, 5, 2, 0, 4, 1, 0, 5, 2, 0,
+    -0.3, 100, -18, 100,
+    1, 5, 0, 0, 1, 1, 0, 0, 1, 0, 0,
+    0, 1, 0, 1, 1, 1, 0, 1, 0, 2, 0, 1, // track gain, limiter ceiling, main gain
+    0, 2, 0, -0.3, 0, 0.25,
+  ])
+  const audio = new Float32Array(rate)
+  audio[rate / 2] = 0.65
+  const sample = () => ({ rate, channels: [audio] })
+  const bytes = await checkMix({ plan, wasm, analyser, rate, sample, progress() {} })
+  const rows = JSON.parse(new TextDecoder().decode(bytes))
+  assert.ok(rows.some((r) => r.id === 2 && r.title === 'Clipping'))
+  assert.ok(!rows.some((r) => r.id === 0 && r.title === 'Clipping'))
+})

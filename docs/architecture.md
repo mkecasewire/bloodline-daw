@@ -483,7 +483,8 @@ samples and loads them again. Autosave waits meanwhile.
 Project → Check the mix requests an offline check (effect 130). The host takes a whole plan, waits for plugin
 renders as it does on export, and starts `web/advice-worker.js`. The worker uses a separate engine to render the
 arrangement, then each audible track with clips or notes. The mix includes buses and main effects. Tracks include
-their own devices, pan and fader, before buses. Each pass stops at the last clip or note. The worker requests
+their own devices, pan, fader and automation, before buses. Each pass compensates for engine latency and
+stops at the last clip or note. The worker requests
 recordings as it reaches them, releases them after their last use and feeds at most 4096 frames at a time to
 `advice.wasm`. Only compact measurements and findings survive a pass. The mix loudness target is −16 LUFS.
 

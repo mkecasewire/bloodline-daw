@@ -9,15 +9,17 @@ const BLOCK = 4096
 function streams(plan) {
   const tracks = Array.from({ length: plan[8] }, (_, i) => ({
     row: plan.subarray(20 + 6 * i, 26 + 6 * i),
-    devices: [], params: [], slots: [], clips: [],
+    devices: [], params: [], slots: [], clips: [], lanes: [], points: [],
   }))
   const devices = 20 + tracks.length * 6
+  const owners = []
   let param = devices + plan[9] * 6
   let slot = param + plan[10]
   for (let i = 0; i < plan[9]; i++) {
     const device = plan.slice(devices + i * 6, devices + i * 6 + 6)
     const track = tracks[device[1]]
     if (track) {
+      owners[i] = { track, index: track.devices.length / 6 }
       device[1] = 0
       track.devices.push(...device)
       track.params.push(...plan.subarray(param, param + device[4]))
@@ -35,15 +37,29 @@ function streams(plan) {
     track.notes = plan.subarray(note, note + plan[at++] * 4)
     note += track.notes.length
   }
+  // A stem has one track and just its devices. Keep their lanes and remap their indices.
+  let lane = note
+  let point = lane + plan[17] * 4
+  for (let i = 0; i < plan[17]; i++, lane += 4) {
+    const [what, index, param, count] = plan.subarray(lane, lane + 4)
+    const track = what === 0 ? tracks[index] : what === 1 ? owners[index]?.track : null
+    if (track) {
+      track.lanes.push(what, what === 0 ? 0 : owners[index].index, param, count)
+      track.points.push(plan.subarray(point, point + count * 2))
+    }
+    point += count * 2
+  }
   return tracks.filter(({ row, clips, notes }) => row[3] && row[4] === 0 && (clips.length || notes.length))
 }
 
-function stem(plan, { row, devices, params, slots, clips, notes }) {
+function stem(plan, { row, devices, params, slots, clips, notes, lanes, points }) {
   const header = plan.slice(0, 20)
   header.set([1, 1, devices.length / 6, params.length, slots.length, 0], 7)
   header[15] = clips.length / 9
   header[16] = notes.length / 4
-  const parts = [header, row, devices, params, slots, clips, [header[16]], notes]
+  header[17] = lanes.length / 4
+  header[18] = points.reduce((n, data) => n + data.length / 2, 0)
+  const parts = [header, row, devices, params, slots, clips, [header[16]], notes, lanes, ...points]
   const words = new Float64Array(parts.reduce((n, part) => n + part.length, 0))
   let at = 0
   for (const part of parts) {
