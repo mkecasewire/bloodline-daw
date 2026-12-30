@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -168,6 +168,8 @@ pub enum Msg {
     Repeat { how: session.Repeat }
     /// Sets the project to the tempo of an audio file.
     UseTempo { bpm: f64 }
+    /// Makes an audio clip follow the song's tempo, or keep its own speed again.
+    Follow { clip: u32 }
     /// Corrects the tempo recognised in an audio file.
     ScaleTempo { sample: u32, by: f64 }
     Delete
@@ -253,6 +255,11 @@ pub enum Msg {
     Roll { msg: RollMsg }
     /// For an automation lane; see `on_lane`.
     Lane { id: u32, msg: LaneMsg }
+    /// Shows or hides the open lanes.
+    ToggleAutos
+    ToggleTrackAutos { id: u32 }
+    ShowLane { of: session.Control }
+    ClearLane { of: session.Control }
     ToggleMixer
     /// For the clip launcher; see `on_launcher` and `launcher_act`.
     Grid { msg: GridMsg }
@@ -307,6 +314,8 @@ pub struct Model {
     pub top: f64
     /// The rows whose height was changed, by track. Those of deleted tracks stay, for undo.
     pub heights: Map<u32, Height>
+    /// The open automation lanes.
+    pub autos: Autos
     /// Wheel movement over the audio list not yet amounting to a whole row.
     pub wheel_y: f64
     /// The files the audio list shows, by name, and the revision that was made for.
@@ -386,7 +395,7 @@ pub struct Model {
 /// An empty project on a surface of this size.
 pub fn Model.new(w: f64, h: f64) -> Model {
     Model {
-        song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), wheel_y: 0.0
+        song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), autos: Autos.new(), wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
@@ -424,6 +433,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.clock = Clock {}
     m.top = 0.0
     m.heights = Map.new()
+    m.autos = Autos.new()
     m.left = 0.0
     m.before_zoom = .None
     m.zoom = START_ZOOM

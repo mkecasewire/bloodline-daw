@@ -471,6 +471,10 @@ pub fn Model.change_bpm(mut m: Model, bpm: f64) -> bool {
             name = x.name.clone()
         }
     }
+    if !least.is_finite() || least * bpm / 60.0 >= session.MIN_CELL_BEATS {
+        m.notice = "A clip that follows the tempo cannot play that fast or slow."
+        return false
+    }
     let slowest = std.f64.ceil(session.MIN_CELL_BEATS * 60.0 / least * 100.0) / 100.0
     m.notice = "The tempo cannot go below ${tempo_text(slowest)}: the cell “$name” would be shorter than a sixteenth of a beat."
     false

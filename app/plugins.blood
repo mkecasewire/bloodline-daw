@@ -34,11 +34,6 @@ pub enum PluginMsg {
     Window { device: u32 }
 }
 
-/// Whether the open effects panel is on a track that plugins can be on.
-pub fn Model.takes_plugins(m: Model) -> bool {
-    m.dock is .Some(d) && m.song.track(d.track) is .Some(t) && t.kind == session.TRACK
-}
-
 /// The name of an effect.
 pub fn device_name(d: session.Device) -> str {
     if d.plugin is .Some(x) { x.name.clone() } else { catalog.kind_name(d.kind) ?? "Effect" }
@@ -58,7 +53,7 @@ priv fn Model.matching(m: Model) -> Vec<u64> {
 pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Choose => {
-            if !m.takes_plugins() { return }
+            if m.dock.is_none() { return }
             m.menu = .Plugins
             m.vst.filter = ui.TextField {}
             m.vst.page = 0
