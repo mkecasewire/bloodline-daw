@@ -236,6 +236,30 @@ test('a frozen group sounds as it did, and all of it comes back', async () => {
   assert.deepEqual(app.json().project.tracks[1].effects, [])
 })
 
+test('a bass line with slides and accents sounds the same live, frozen and opened again', async () => {
+  const app = openApp()
+  app.import('Loop', { rate: RATE, channels: [new Float32Array(RATE)] })
+  app.x.app_import_end(app.handle, 1, 500, 150)
+  for (const name of ['Loop menu', 'Instrument', 'Bass line']) app.press(name)
+  const json = app.json()
+  assert.equal(json.project.tracks[0].instrument.kind, 112)
+  json.project.clips = [{ ...json.project.clips[0], start: 0, offset: 0, dur: 2, sample: 50, tempo: 60 }]
+  json.project.next_id = 200
+  json.notes = [{ id: 50, notes: [0, 0.3125, 36, 1, 0, 0.25, 0.125, 48, 0.7, 0, 0.75, 0.3125, 39, 0.7, 0, 1, 0.125, 43, 1, 0] }]
+  assert(app.load(json), 'the app refused the song')
+  const live = await listen(app)
+  assert(live.sides[0].some((x) => Math.abs(x) > 0.1))
+  const again = openApp()
+  assert(again.load(app.json()))
+  assert.equal(difference(live, await listen(again)), -Infinity)
+  await turnIntoAudio(app, () => {
+    for (const name of ['Loop menu', 'Freeze and flatten', 'Freeze']) app.press(name)
+  })
+  assert.equal(devices(app), 0)
+  const apart = difference(live, await listen(app))
+  assert(apart < -85, `frozen and live differ by ${apart} dB`)
+})
+
 test('bounced clips sound as they did', async () => {
   const app = song()
   const live = await listen(app)

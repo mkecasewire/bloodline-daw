@@ -71,8 +71,8 @@ The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
 ## Press harder for more
 
-If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth** and the
-**Wavetable** says what that does:
+If your keyboard has aftertouch, press a key harder after you struck it. **Pressure** in the **Synth**, the **FM synth**, the
+**Wavetable** and the **Bass line** says what that does:
 
 - **Vibrato**, half as deep as the modulation wheel goes. This is the choice until you change it.
 - **Filter** opens it by up to two octaves. In the FM synth, **Brightness** does the same.

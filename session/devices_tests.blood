@@ -240,6 +240,21 @@ test "strings and granular sample slots, undo protection and save round trip" {
     assert copy.device(gr_id) is .Some(cg) && cg.kind == 109 && cg.params.len() == 23 && cg.samples == [1]
 }
 
+test "a bass line and its overlapping notes are saved and opened as they were" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.ACID) ?? 0
+    assert s.device(id) is .Some(d) && d.kind == 112 && d.params.len() == 12 && d.samples.is_empty()
+    assert s.set_device_param(id, catalog.ACID_RESONANCE, 1.0) && s.set_device_param(id, catalog.ACID_ACCENT_OVER, 127.0)
+    assert s.device(id) is .Some(d) && d.params[7] == 126.0
+    let xs = [notes.Note { start: 0.0, length: 0.3125, pitch: 36, velocity: 1.0 }, notes.Note { start: 0.25, length: 0.125, pitch: 48, velocity: 0.7 }]
+    let clip = s.add_note_clip(1, "Line", 100.0, 4.0, xs) ?? 0
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(s.save()))?
+    assert copy.project() == s.project()
+    assert copy.device(id) is .Some(d) && d.kind == 112 && d.params[3] == 1.0
+    assert copy.clip_notes(clip) is .Some(back) && back.len() == 2 && (back[0].length - 0.3125).abs() < 0.0001 && back[1].start == 0.25
+}
+
 test "only the levels of a room can move, because its other settings make it anew" {
     let s = Session.new()
     let track = s.add_track("Source") ?? 0

@@ -51,6 +51,7 @@ silent until you choose an instrument again.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
   an audio file on the left of the panel.
+- **Bass line** plays one note at a time through a steep filter, for acid house and other sliding basses. See below.
 
 ## Make a synth wide or let it move
 
@@ -68,6 +69,31 @@ The others show the ten most useful first, and **More** has the rest.
   the song. In Wavetable, use its connections.
 
 Try the presets **Sliding bass**, **Wide saw lead**, **Glass pad** and **Drifting pad**.
+
+## Write a sliding bass line
+
+The **Bass line** listens to how its notes are written:
+
+- A note that begins before the one before it has ended **slides** there. **Slide** sets how long that takes. A note on its own
+  starts the filter envelope again.
+- A note with a velocity over **Accent over** is an **accent**: louder, sharper and wilder. **Accent** sets how much.
+- **Cutoff**, **Resonance**, **Filter envelope** and **Decay** shape the sound. Turn them while the song plays. With **Resonance** at 1 the filter
+  nearly whistles. **Drive** makes it rougher.
+
+So you can play it on a keyboard or write in the note editor. For the classic way, use the steps:
+
+1. Select a note clip of up to 16 steps, which is one bar in 4/4, on the track of the Bass line. Without one, move the start
+   marker to an empty place.
+2. Open **Instrument** and press **Steps**, then **Another pattern**. It throws notes in the
+   [key of the song](notes.md), or in C minor if the song has none. Without a clip it makes one.
+3. Click a **Note** or an **Octave** to choose another one. **A** makes an accent, **S** slides into the next step and **R** is a rest.
+   A slide into a rest, or into the same note, holds the note.
+
+Each click is one step of **Undo**. The steps are the notes of the clip, so you can go on in the note editor and come back. A clip that is
+longer, or has notes beside the steps or at the same time, does not fit: the panel says so and leaves it as it is. The last step cannot slide,
+because the clip ends there.
+
+Try the sounds **Wet rubber**, **Nearly whistling** and **Angry wasp**.
 
 ## Play a recording
 

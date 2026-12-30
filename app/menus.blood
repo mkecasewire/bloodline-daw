@@ -42,6 +42,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .MoveWith { of, x, y } => macro_choice(mut v, m, of, x, y)
         .Followed { of, x, y } => followed_menu(mut v, m, of, x, y)
         .Instrument { menu } => instrument_menu(mut v, m, menu)
+        .BassStep { step, octave, x, y } => bass_step_menu(mut v, m, step, octave, x, y)
         .MySounds { view } => draw_my_sounds(mut v, m, view)
         .Effect { x, y } => effect_menu(mut v, m, x, y)
         .Choice { index, x, y } => panel(mut v, m, x, y, 104.0, m.choices(index) * ITEM_H) { mut v =>

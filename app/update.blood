@@ -400,6 +400,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Slices { msg: asked } => m.on_slices(asked)
         .Beat { msg: asked } => m.on_beat(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
+        .Bass { msg: act } => on_bass(mut m, act)
         .ShowEffects { track } => m.show_effects(track)
         .NewNotes { track } => m.new_notes(track)
         .EditNotes { clip } => m.open_notes(clip)
