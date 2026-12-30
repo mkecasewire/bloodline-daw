@@ -68,6 +68,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     let all = song_commands()
     if m.song.is_imported() { all.push(Command { name: "What the import changed…", msg: .Imported { msg: .Open } }) }
     all.append_move(clip_commands())
+    all.append_move(layout_commands())
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(id))
     all.append_move(line_commands())
@@ -272,6 +273,8 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Delete the selection", keys: "Delete", also: "Backspace", msg: .Delete, needs: .Chosen, lanes: true },
         Command { name: "Repeat the selection…", msg: .OpenRepeat, needs: .Selected, lanes: true },
         Command { name: "Split clips", keys: "Ctrl+E", msg: .Split, lanes: true },
+        Command { name: "Split at every…", msg: .Open { menu: .ClipLayout { cut: true, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
+        Command { name: "Place clips…", msg: .Open { menu: .ClipLayout { cut: false, x: 400.0, y: 200.0 } }, needs: .Selected, lanes: true },
         Command { name: "Cut at hits…", msg: .Slices { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "New beat from this loop…", msg: .Beat { msg: .Open }, needs: .Audio, lanes: true },
         Command { name: "Show or hide the chord track", msg: .Chords { msg: .Toggle } },
@@ -350,6 +353,26 @@ priv fn clip_commands() -> Vec<Command> {
         Command { name: "Insert silence here", msg: .Ripple { edit: .Insert }, needs: .Time, lanes: true },
         Command { name: "Remove this time", msg: .Ripple { edit: .Remove }, needs: .Time, lanes: true },
         Command { name: "Repeat this time", msg: .Ripple { edit: .Repeat }, needs: .Time, lanes: true },
+    ]
+}
+
+/// The lines of "Split at every…" and "Place clips…", in their order there.
+pub fn layout_commands() -> Vec<Command> {
+    [
+        Command { name: "Split at every beat", msg: .Layout { msg: .Cut { at: .Beats } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every bar", msg: .Layout { msg: .Cut { at: .Bars { count: 1 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 2 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 2 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 4 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 4 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at every 8 bars", msg: .Layout { msg: .Cut { at: .Bars { count: 8 } } }, needs: .Selected, lanes: true },
+        Command { name: "Split at the named parts", msg: .Layout { msg: .Cut { at: .Parts } }, needs: .Selected, lanes: true },
+        Command { name: "Split where other chosen clips begin", msg: .Layout { msg: .Cut { at: .Others } }, needs: .Selected, lanes: true },
+        Command { name: "One after another", msg: .Layout { msg: .Place { how: .Close { gap: .None } } }, needs: .Clips, lanes: true },
+        Command { name: "One after another, a beat apart", msg: .Layout { msg: .Place { how: .Close { gap: .Beat } } }, needs: .Clips, lanes: true },
+        Command { name: "One after another, a bar apart", msg: .Layout { msg: .Place { how: .Close { gap: .Bar } } }, needs: .Clips, lanes: true },
+        Command { name: "Spread evenly", msg: .Layout { msg: .Place { how: .Spread } }, needs: .Clips, lanes: true },
+        Command { name: "Swap", msg: .Layout { msg: .Place { how: .Swap } }, needs: .Selected, lanes: true },
+        Command { name: "Fill the selected time", msg: .Layout { msg: .Place { how: .Fill } }, needs: .Time, lanes: true },
+        Command { name: "To the start of the next bar", msg: .Layout { msg: .Place { how: .NextBar } }, needs: .Clips, lanes: true },
     ]
 }
 

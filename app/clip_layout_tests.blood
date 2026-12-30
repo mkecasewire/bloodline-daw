@@ -1,0 +1,80 @@
+/// The two menus that cut many clips and put many in place, driven with the pointer and the search.
+namespace app;
+
+test "a clip is cut at every beat from the right-click menu, and one undo joins it again" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    r.click(0, at(1.0), strip(0.0))
+    r.click(RIGHT_BUTTON, at(1.0), strip(0.0))
+    r.click_on(0, "Time")
+    r.click_on(0, "Split at every…")
+    assert r.m.menu is .ClipLayout { cut: true, .. } && !r.controls("Split at every 8 bars").is_empty() && r.controls("Swap").is_empty()
+    r.press_button("Split at every beat")
+    assert r.m.menu is .None && r.m.picked.len() == 4 && r.m.song.project().clips.len() == 6
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "named parts and other chosen clips cut too, and only inside the selected time" {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (first, last, other) = (p.clips[0].id, p.clips[1].id, p.clips[2].id)
+    let (a, b) = (p.tracks[0].id, p.tracks[1].id)
+    r.m.picked = [first, last, other]
+    r.run("Split at the named parts")
+    assert r.m.notice.contains("No named part") && r.m.song.project().clips.len() == 3
+    assert r.m.song.add_marker(10.0, "Chorus").is_some() && r.m.song.move_clips([other], 5.0, 0)
+    r.run("Split at the named parts")
+    // Both the clip from 8 to 12 and the one from 9 to 13.
+    assert r.m.picked.len() == 5 && r.m.song.undo()
+    r.m.picked = [last, other]
+    r.run("Split where other chosen clips begin")
+    assert [c.start for c in r.m.song.project().clips if c.track == a] == [0.0, 8.0, 9.0] && r.m.song.undo()
+    r.m.picked.clear()
+    r.m.range = .Some(Range { from: 1.0, to: 3.0, tracks: [a, b] })
+    r.run("Split at every beat")
+    let starts = [c.start for c in r.m.song.project().clips if c.track == a]
+    starts.sort()
+    assert starts == [0.0, 1.0, 2.0, 3.0, 8.0] && r.m.range.is_some()
+}
+
+test "clips are put in place from the search, and a line that cannot work says why" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    r.m.picked = ids[0..2].to_vec()
+    r.run("One after another, a bar apart")
+    assert clips(r).starts_with("0:0+4 0:8+4") && r.m.notice.contains("already lie")
+    r.run("One after another")
+    assert clips(r).starts_with("0:0+4 0:4+4")
+    r.run("Spread evenly")
+    assert r.m.notice.contains("three or more clips")
+    r.run("To the start of the next bar")
+    assert clips(r).starts_with("0:4+4 0:8+4")
+    r.m.picked = [ids[0], ids[2]]
+    r.run("Swap")
+    assert r.m.song.clip(ids[0]) is .Some(c) && c.track == r.m.song.project().tracks[1].id
+    // Without selected time there is nothing to fill.
+    r.m.menu = .ClipLayout { cut: false, x: 100.0, y: 100.0 }
+    r.redraw()
+    r.press_button("Fill the selected time")
+    assert r.m.notice == "Drag across the tracks to select time first." && r.m.menu is .ClipLayout { .. }
+}
+
+test "two stretches change places in two steps, and an edit in between starts again" {
+    let r = Rig.new()
+    let p = r.m.song.project()
+    let (a, b) = (p.tracks[0].id, p.tracks[1].id)
+    r.m.range = .Some(Range { from: 0.0, to: 4.0, tracks: [a, b] })
+    r.run("Swap")
+    assert r.m.notice.starts_with("Now select where") && clips(r) == "0:0+4 0:8+4 1:4+4"
+    r.m.range = .Some(Range { from: 4.0, to: 5.0, tracks: [b] })
+    r.run("Swap")
+    assert clips(r) == "0:4+4 0:8+4 1:0+4" && r.m.range is .Some(x) && x.to == 8.0
+    r.run("Swap")
+    assert r.m.song.undo()
+    r.m.range = .Some(Range { from: 8.0, to: 12.0, tracks: [a] })
+    r.run("Swap")
+    assert r.m.notice.starts_with("Now select where") && clips(r) == "0:0+4 0:8+4 1:4+4"
+    r.m.range = .Some(Range { from: 12.0, to: 20.0, tracks: [a] })
+    r.run("Fill the selected time")
+    assert clips(r) == "0:0+4 0:8+4 0:12+4 0:16+4 1:4+4"
+}

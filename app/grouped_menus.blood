@@ -125,6 +125,8 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Time", "Beats…", "Beats…")
     (.Clip, "Time", "Groove…", "Groove…")
     (.Clip, "Time", "Line up", "Line up")
+    (.Clip, "Time", "Split at every…", "Split at every…")
+    (.Clip, "Time", "Place clips…", "Place clips…")
     (.Clip, "Time", "Insert silence here", "Insert silence here")
     (.Clip, "Time", "Remove this time", "Remove this time")
     (.Clip, "Time", "Repeat this time", "Repeat this time")
@@ -264,6 +266,7 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Select all clips" => if m.song.project().clips.is_empty() { e.why = "There are no clips yet." }
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
         "Colour…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipColour { x, y } } }
+        "Split at every…" | "Place clips…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipLayout { cut: e.label == "Split at every…", x, y } } }
         "Put on a drum pad…" => if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
         _ => ()
     }
@@ -484,13 +487,15 @@ priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
 
 /// Handles the pointer and the keys in a menu.
 pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
+    // Smaller menus have lines of this kind too.
+    if msg is .Why { text } { m.notice = text.clone(); return }
     let all = entries(m)
     if all.is_empty() { return }
     let lines = menu_lines(all)
     let inner = members(all, m.grouped.open)
     match msg {
         .Open { name } => { m.grouped.open = name.clone(); m.grouped.inside = false; m.grouped.line = lines.find_index({ l => l is .Group { name: x } && x == name }) }
-        .Why { text } => m.notice = text.clone()
+        .Why { .. } => ()
         .Step { by } => {
             let count = if m.grouped.inside { inner.len() } else { lines.len() }
             let to = if m.grouped.line is .Some(at) { (at.to_i64() + by + count.to_i64()) % count.to_i64() } else if by > 0 { 0 } else { count.to_i64() - 1 }

@@ -137,6 +137,28 @@ For one clip, hold **Alt+Shift** and drag its right edge. Pull back to remove
 copies before you let go. The edge still snaps. Turn **Snap** off to finish
 between grid lines.
 
+## Cut and place many clips at once
+
+Select clips, or drag across time on the tracks, then right-click. Every line is one step for **Undo**, and automation
+goes along with the clips that move.
+
+**Time › Split at every…** cuts all of them at once: at every beat or bar, every 2, 4 or 8 bars, at the
+named parts of your song, or where other chosen clips begin. Groups of bars count from the bar line nearest to the
+start of the first clip. With selected time, only the clips in it are cut.
+
+**Time › Place clips…** puts them in order:
+
+- **One after another** closes the gaps, or leaves a beat or a bar between them. The first clip stays. Clips that sound at the
+  same time, such as several microphones on a drum kit, stay together.
+- **Spread evenly** lets three or more clips begin at equal distances between the first and the last.
+- **Swap** lets two clips change places. For whole stretches of the song, select time on one or more tracks and choose **Swap**,
+  then select where the other stretch begins and choose **Swap** again. Both get the length of the first.
+- **Fill the selected time** repeats the clip before it on every selected track, up to the end of the selection.
+- **To the start of the next bar** moves the chosen clips together, so that the first begins there.
+
+As when you drag, a clip replaces what lies where it lands. All of this is in the search too (**Ctrl+K**), and you can give each
+line a key of its own under **Preferences › Keyboard**.
+
 ## Make a whole song from a few bars
 
 You have eight good bars and no song? Drag across them on all the tracks they use, or select their clips. Right-click and choose
