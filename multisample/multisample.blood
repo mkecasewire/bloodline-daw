@@ -43,6 +43,8 @@ pub struct Filter {
     pub cutoff: f64
     /// Height of the peak at the cutoff, in dB.
     pub resonance: f64 = 0.0
+    /// How far a shelf raises its side, in dB.
+    pub gain: f64 = 0.0
     /// How far the envelope moves the cutoff at its peak, in cents.
     pub depth: f64 = 0.0
     pub envelope: Envelope = Envelope {}
@@ -72,6 +74,8 @@ pub struct Zone {
     pub start: u64 = 0
     /// `None` is the end of the recording.
     pub end: Option<u64> = .None
+    /// Frames left out before the end of a compressed recording, whose length is not known before it is decoded.
+    pub cut: u64 = 0
     pub loop_kind: LoopKind = .Off
     /// `None` is the loop in the recording's own file, or else all of the recording.
     pub loop_start: Option<u64> = .None
@@ -97,6 +101,10 @@ pub struct Zone {
     pub random_low: f64 = 0.0
     pub random_high: f64 = 1.0
     pub trigger: Trigger = .Attack
+    /// For `.Control`: which controller, and where it starts the zone.
+    pub turned: Gate = Gate {}
+    pub velocity_fade: Option<Crossfade> = .None
+    pub key_fade: Option<Crossfade> = .None
     /// For a sound on release: dB that it loses for each second the key was down.
     pub release_loss: f64 = 0.0
     /// It only plays after one of these keys was pressed, from the first to the last.
@@ -140,13 +148,12 @@ pub struct Loaded { pub instrument: Instrument, pub left_out: Vec<LeftOut>, pub 
 
 /// Why a file cannot be read.
 @derive(Copy, Eq, Show)
-pub enum Error { NotSf2, Compressed, Truncated, Damaged, Limit, Empty, NoPreset }
+pub enum Error { NotSf2, Truncated, Damaged, Limit, Empty, NoPreset }
 
 /// Explains a failure to the user.
 pub fn Error.reason(error: Error) -> str {
     match error {
         .NotSf2 => "This is not an SF2 file of version 2."
-        .Compressed => "The recordings in this file are compressed (SF3). Only SF2 can be read."
         .Truncated => "The file ends too early. It may not have been copied completely."
         .Damaged => "The file is damaged: its parts do not fit together."
         .Limit => "The instrument is too large to read."
@@ -164,6 +171,8 @@ pub struct Hit {
     pub speed: f64 = 1.0
     /// Linear, with the effect of velocity.
     pub gain: f64 = 0.0
+    /// How much the crossfades between keys and between loudnesses leave of it.
+    pub fade: f64 = 1.0
 }
 
 /// The first `count` of `hits` sound. `missed` more would have, but there was no room.
@@ -193,6 +202,10 @@ pub fn choose_now(instrument: Instrument, key: u8, velocity: u8, turn: u64, rand
         if turn % std.num.max(1, z.round_length) != z.round_place { continue }
         if chance < z.random_low || chance >= z.random_high { continue }
         if !fits(z, moment) { continue }
+        let fade = 1.0
+        if z.velocity_fade is .Some(c) { fade = c.level(velocity.to_f64()) }
+        if z.key_fade is .Some(c) { fade *= c.level(key.to_f64()) }
+        if fade == 0.0 { continue }
         if chosen.count == MAX_HITS {
             chosen.missed += 1
             continue
@@ -204,11 +217,19 @@ pub fn choose_now(instrument: Instrument, key: u8, velocity: u8, turn: u64, rand
             zone: i
             // Ten octaves either way.
             speed: std.f64.exp2(std.f64.min(std.f64.max(cents, -12000.0), 12000.0) / 1200.0)
-            gain: z.gain * follow
+            gain: z.gain * follow, fade
         }
         chosen.count += 1
     }
     chosen
+}
+
+/// How a zone sounds that a controller starts, which has no key. `turn` counts how often it did. `.None` if it is not its turn.
+/// Allocates nothing.
+pub fn answer(instrument: Instrument, zone: u64, turn: u64, random: f64, moment: Moment) -> Option<Hit> {
+    let z: view Zone = instrument.zones[zone]
+    if turn % std.num.max(1, z.round_length) != z.round_place || !(random >= z.random_low && random < z.random_high) || !allows(z, moment) { return .None }
+    .Some(Hit { zone, speed: std.f64.exp2(std.f64.clamp(z.tune, -12000.0, 12000.0) / 1200.0), gain: z.gain })
 }
 
 /// Whether starting `new` stops `old`, which an earlier key press started. The zones of one key press never

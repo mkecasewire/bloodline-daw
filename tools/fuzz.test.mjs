@@ -5,7 +5,7 @@ import { fuzz } from './fuzz.mjs'
 import { damageBytes, damageJson, damageXml, Random, randomFlac, randomMidi, randomWave } from './fuzz/damage.mjs'
 import { TARGETS } from './fuzz/targets.mjs'
 
-const CASES = { project: 150, plan: 25, app: 15, engine: 15, sampled: 300, flac: 1000, midi: 2000, wave: 2000, ableton: 60, reaper: 1000, dawproject: 500 }
+const CASES = { project: 150, plan: 25, app: 15, engine: 15, sampled: 300, flac: 1000, midi: 2000, wave: 2000, ableton: 60, reaper: 1000, dawproject: 500, score: 1000 }
 
 test('the readers and exports survive a short attack', async () => {
   for (const name of TARGETS) {
