@@ -80,9 +80,8 @@ what changed and what was left out.
 
 ## What works differently
 
-- **One song in the browser.** Bloodline keeps one current song in this browser and saves as you
-  edit. Choose **Save a copy** to download a `.bloodline` file that holds the project and its used
-  audio.
+- **Your songs live in the browser.** They are saved as you edit, and **Songs…** in the project menu lists them. Choose **Save a
+  copy** to download one as a `.bloodline` file with its audio, or [back up all of them](storage.md) in one file.
 - **Short menus and command search.** No menu has more than twelve lines. Entries with **›** open
   more lines beside them. Press **Ctrl+K** to find commands, tracks, clips and files; it also shows
   which menu holds a command.

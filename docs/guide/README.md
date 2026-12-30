@@ -6,8 +6,8 @@ You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds
 ## 1. Start with an empty project
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
-If a song is open, click its name at the top left and choose **Save a copy**.
-Wait for your download before choosing **New project**.
+If a song is open, click its name at the top left and choose **New project**.
+The old one stays under **Songs…**.
 
 ## 2. Open Ideas
 
@@ -105,15 +105,15 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 | Keep a song safe or go back to an earlier version | [Saving and backups](storage.md) |
 | Share editable parts of a song | [Swap tracks](sharing.md) |
 | Find out why a part is silent | [Sound problems](sound.md) |
+| Use a tablet, a pen or a phone | [Tablets, pens and phones](touch.md) |
 | Work faster | [Keyboard and mouse shortcuts](shortcuts.md) |
 
 ## What does not work yet
 
-- The browser keeps one current song. Save a copy before you start another.
+- Your songs live in this browser only. [Back them up](storage.md) to a file.
 - VST3 plugins need the companion app on a Windows computer. VST2 plugins and plugins on macOS or Linux are not supported. An [Ableton import](ableton.md) can use the VST3 version of a VST2 plugin.
 - How far a pitch bend goes on a VST3 plugin is set in the plugin itself.
 - While you play by hand or a launcher cell plays, a VST3 plugin does not hear its sidechain track. A plugin can listen to one track only.
-- Automation uses straight lines between points. Curves from Ableton Live become straight lines close to the curve.
 - Audio clips that follow the tempo cannot play while the tempo slides, and are cut at tempo jumps. Loops in the launcher do follow slides.
 - Time signatures only cover **2/4** to **7/4** (whole quarter notes in each bar).
 - Hardware MIDI synths cannot be exported, frozen or bounced directly. Record their audio return first.
