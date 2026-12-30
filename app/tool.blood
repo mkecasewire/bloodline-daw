@@ -15,6 +15,8 @@ pub struct ToolPanel {
     request: str = ""
     progress: f64 = -1.0
     applying: bool = false
+    /// Has no panel and applies its result by itself.
+    at_once: bool = false
 }
 
 // Open or restart a tool on the selected clip. Pass its own menu and JSON settings.
@@ -30,7 +32,7 @@ priv fn start_tool(mut m: Model, menu: Menu, tool: str, settings: str) {
 }
 
 priv fn tool_valid(m: Model) -> bool {
-    if m.menu != m.tool.menu || m.tool.clip == 0 { return false }
+    if (m.menu != m.tool.menu && !m.tool.at_once) || m.tool.clip == 0 { return false }
     let .Some(c) = m.song.clip(m.tool.clip) else { return false }
     c.sample == m.tool.sample && c.offset == m.tool.offset && c.dur == m.tool.dur
 }
@@ -43,11 +45,14 @@ priv fn job_progress(mut m: Model, progress: f64) {
     if m.tool.clip == 0 { return }
     if !tool_valid(m) { cancel_tool(mut m); return }
     m.tool.progress = progress
+    let applied = m.tool.applying
     if progress < 0.0 || progress == 1.0 { m.tool.applying = false }
+    if m.tool.at_once { edit_progress(mut m, progress, applied) }
     m.stale = true
 }
 
 priv fn close_tool(mut m: Model) {
+    if m.tool.at_once { m.notice = "" }
     if m.menu == m.tool.menu { m.menu = .None }
     m.tool = ToolPanel {}
     m.stale = true

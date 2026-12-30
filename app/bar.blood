@@ -97,7 +97,8 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             write(mut v, clock_text(m.position(), 1), 86.0, 5.0, 68.0, 16.0, DIM_TEXT, mono(12.0, ui.FACE_MONO))
         }
         if m.w >= BAR_EXTRAS {
-            icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.ToggleFollow)
+            icon_button(mut v, "follow", "Follow the playhead", .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, false, Msg.Open { menu: .Follow })
+            v.describe(if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { "Off" } else if m.centre_playhead { "Centred" } else { "By pages" })
         }
     }
 }
