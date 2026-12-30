@@ -1,0 +1,2 @@
+/// Calculates pictures of a sound's frequencies over time.
+namespace spectro
