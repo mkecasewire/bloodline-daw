@@ -4,11 +4,20 @@ namespace synth;
 priv fn tape() -> Vec<f32> { sine(110.0, 48_000.0, 48_000, 0.9) }
 
 /// The pitched instruments can make a sine at concert pitch. The kit has its own pad tests.
-priv const PITCHED: [u32; 3] = [SYNTH, SAMPLER, FM]
+priv const PITCHED: [u32; 4] = [SYNTH, SAMPLER, FM, WAVETABLE]
 
 /// The synth with its oscillator, the sampler with a loop
 /// over whole cycles of `tape`, whose root is key 45.
 priv fn pure(kind: u32) -> Instrument {
+    if kind == WAVETABLE {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [
+            (catalog.WT_TABLE_A, 20.0), (catalog.WT_MIX, 0.0), (catalog.WT_CUTOFF, 20_000.0),
+            (catalog.WT_RESONANCE, 0.0), (catalog.WT_ATTACK, 0.001), (catalog.WT_SUSTAIN, 1.0),
+            (catalog.WT_VELOCITY, 0.0), (catalog.WT_LEVEL, 1.0),
+        ])
+        return i
+    }
     if kind == SYNTH { return plain(3.0, 48_000.0) }
     if kind == FM {
         let i = make(FM, 48_000.0)
@@ -31,8 +40,14 @@ priv fn pure(kind: u32) -> Instrument {
 }
 
 priv fn voices_of(kind: u32) -> u32 { if kind == SAMPLER || kind == DRUMS { 32 } else { 16 } }
-priv fn release_of(kind: u32) -> u32 { if kind == FM { FM_RELEASE } else if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE } }
-priv fn level_of(kind: u32) -> u32 { if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL } }
+priv fn release_of(kind: u32) -> u32 {
+    if kind == WAVETABLE { return catalog.WT_RELEASE }
+    if kind == FM { FM_RELEASE } else if kind == SYNTH { SYNTH_RELEASE } else { SAMPLER_RELEASE }
+}
+priv fn level_of(kind: u32) -> u32 {
+    if kind == WAVETABLE { return catalog.WT_LEVEL }
+    if kind == DRUMS { 6 } else if kind == FM { FM_LEVEL } else if kind == SYNTH { SYNTH_LEVEL } else { SAMPLER_LEVEL }
+}
 
 /// Whether the note at `key` sounds in `xs`, 0.2 s of `pure`.
 priv fn hears(xs: [f32], key: u32) -> bool { level_at(xs, hertz(key.to_f64()), 48_000.0) > 0.02 }
@@ -388,7 +403,8 @@ test "one stolen voice leaves no step" {
             let i = pure(kind)
             // One loud low note, and quiet company in the other voices.
             assert i.note_on(33, 1.0)
-            let amount = if kind == FM { FM_VELOCITY } else if kind == SYNTH { SYNTH_VELOCITY } else { SAMPLER_VELOCITY }
+            let amount = if kind == WAVETABLE { catalog.WT_VELOCITY }
+                else if kind == FM { FM_VELOCITY } else if kind == SYNTH { SYNTH_VELOCITY } else { SAMPLER_VELOCITY }
             assert i.set(amount, 1.0)
             let _ = play(mut i, sample, 1200)
             for k in 1..n { assert i.note_on(33 + k, 0.0) }
@@ -406,7 +422,7 @@ test "no parameter clicks when it moves" {
     let sample = tape()
     let checked: u32 = 0
     // Higher operator ratios and drum noise need separate low-frequency probes.
-    for kind in [SYNTH, SAMPLER] {
+    for kind in [SYNTH, SAMPLER, WAVETABLE] {
         for index in 0..param_count(kind) {
             // Noise is nothing but steps, so it has its own test.
             if kind == SYNTH && index == SYNTH_NOISE { continue }
@@ -435,7 +451,7 @@ test "no parameter clicks when it moves" {
             assert largest_step(xs) < 0.05
         }
     }
-    assert checked == 35
+    assert checked == 35 + catalog.WT_COUNT
 }
 
 test "noise fades in and out when it moves" {
