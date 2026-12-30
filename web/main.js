@@ -41,6 +41,7 @@ import { createProblems, createSession } from './problems.js'
 import { watchSound } from './devices.js'
 import { openVideos } from './video-store.js'
 import { createOutput } from './output.js'
+import { outputDelay } from './output-time.js'
 import { createPlugins } from './plugins.js'
 import { createPluginTracks } from './plugin-tracks.js'
 import { SONG, createRecorder, findTakes, startTake } from './recorder.js'
@@ -1641,7 +1642,7 @@ function onState(state) {
   refreshReload()
   songPosition = position
   // The sound is heard a little after it is made.
-  film.follow({ position, playing, at: performance.now() + (audio.opened()?.outputLatency || 0) * 1000 })
+  film.follow({ position, playing, at: performance.now() + (audio.opened() ? outputDelay(audio.opened()) : 0) * 1000 })
   lastPlayed.song({ time, position, playing })
   const { exports, handle } = ui
   // Wait for real playback. Starting the worklet and loading samples can take seconds.
