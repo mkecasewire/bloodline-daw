@@ -1,6 +1,5 @@
 // Measures how smooth the app is with the large song in Chrome or Firefox, and whether the sound stays whole meanwhile.
-// node tools/browser_speed.mjs [--dist folder] [--minutes n] [--only actions]
-// With BLOODLINE_BROWSER=firefox it takes Firefox and needs geckodriver.
+// node tools/browser_speed.mjs [--dist folder] [--minutes n]   With BLOODLINE_BROWSER=firefox it takes Firefox and needs geckodriver.
 // It listens to the computer's own output through PulseAudio. Without that the column for the sound stays empty.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -106,11 +105,9 @@ const rows = []
 /** Runs one action while the song plays, and notes the time between frames and the gaps in the sound. */
 async function during(name, work) {
   if (values.only && !values.only.toLowerCase().split(',').some((part) => name.toLowerCase().includes(part))) return
-  await page.run('(window.T = { n: 0 }, 0)')
   await delay(500)
   const from = sound.at
   const { times, took } = await work()
-  console.log('TIMES', name, JSON.stringify(await page.run('T')))
   await delay(200)
   const gaps = sound.gaps(from, sound.at)
   rows.push([name, took, quantile(times, 0.5), quantile(times, 0.95), Math.max(...times), sound.at > from ? gaps.length : null, Math.max(0, ...gaps)])
@@ -163,8 +160,12 @@ try {
   for (const ms of [100, 300, 1000, 3000]) {
     await during(`Page busy for ${ms} ms`, smooth(30, `(i) => { if (i === 10) for (const end = performance.now() + ${ms}; performance.now() < end;); }`))
   }
+  if (values.only === 'latency') for (let i = 0; i < 20; i++) {
+    const began = Date.now()
+    console.log('LATENCY', i, await page.run('[C.baseLatency, C.sampleRate, "x"].join()'), Date.now() - began, await page.run('C.outputLatency'), Date.now() - began)
+    await delay(300)
+  }
   const stopAt = Date.now() + 50000
-  console.log('CONTEXT', await page.run('JSON.stringify(window.C && [C.baseLatency, C.outputLatency, C.sampleRate])'))
   await during('Exporting the song', waiting(async () => { assert(await press('Export…')); await delay(500); assert(await press('Export')) },
     () => page.downloads.length > 0 || (process.env.TRY && Date.now() > stopAt), 400))
 
@@ -178,7 +179,8 @@ try {
   process.exitCode = 1
 } finally {
   sound.stop()
-  await page.close()
+  await Promise.race([page.close(), delay(5000)])
+  if (process.env.TRY) process.exit()
   server.close()
   server.closeAllConnections()
 }

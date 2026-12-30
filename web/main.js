@@ -1402,6 +1402,7 @@ async function saveNow(force = false) {
 
 function onState({ position, playing, mixing = false, peaks, measured, latency, launches = new Float64Array(0) }) {
   if (!ui || appFailed) return
+  if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing })
   songPlaying = playing
   refreshReload()
   songPosition = position
@@ -2557,6 +2558,7 @@ async function startExport(settings) {
 
     const worker = new Worker(new URL('./export-worker.js', import.meta.url), { type: 'module' })
     job.worker = worker
+    worker.postMessage({ type: 'playing', playing: songPlaying })
     const onAbort = () => {
       try {
         worker.postMessage({ type: 'cancel' })
