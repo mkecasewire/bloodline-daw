@@ -127,6 +127,8 @@ pub enum DeviceMsg {
     ResetBand
     Set { index: u32, value: f64 }
     Nudge { index: u32, up: bool, fine: bool }
+    Follow { track: u32 }
+    KeyBefore { before: bool }
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
@@ -175,6 +177,14 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .Set { index, value } => { let _ = write_setting(mut m, d.device, index, value) }
+        .Follow { track } => {
+            let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
+            let _ = m.song.set_device_key(d.device, track, before)
+        }
+        .KeyBefore { before } => {
+            let track = if m.song.device(d.device) is .Some(x) { x.key } else { 0 }
+            let _ = m.song.set_device_key(d.device, track, before)
+        }
         .Nudge { index, up, fine } => {
             let .Some((p, value)) = m.setting(d.device, index) else { return }
             if p.whole { let _ = write_setting(mut m, d.device, index, value + if up { 1.0 } else { -1.0 }); return }
@@ -286,6 +296,7 @@ priv fn choice_text(kind: u32, index: u32, value: f64) -> str {
         else if kind == catalog.SYNTH { ["Saw", "Pulse", "Triangle", "Sine"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.SATURATOR && index.to_u64() == catalog.SAT_CURVE { ["Soft", "Tube", "Hard", "Fold"] }
+        else if kind == catalog.DUCKER { ["1/4 beat", "1/2 beat", "1 beat", "2 beats", "4 beats"] }
         else if kind == catalog.PHASER && index.to_u64() == catalog.PHASER_STAGES { ["4", "6", "8", "12"] }
         else { [] }
     let i = value.to_u64()
@@ -522,6 +533,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
         write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+        if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
         if curve {
             group(mut v, "bands") { mut v =>
                 for band in 0..catalog.BANDS { v.col_ix(band, ui.Box { w: px(28.0), h: px(21.0) }) { mut v =>
@@ -543,12 +555,81 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
     let x = m.heard(stored)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         if x.kind == catalog.EQUALISER { draw_curve(mut v, m, d, x) }
-        v.col("fields", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let (columns, each) = m.columns(x)
+        let wide: ui.Sizing = if x.kind == catalog.DUCKER { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
+        v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let shown = m.shown_settings(d, x)
             for r in 0..rows_of(shown.len(), m.columns(x).0) { v.row_at("row", r, ui.Box { h: px(CELL_H), gap: CELL_GAP.to_f32() }) { mut v =>
                 let columns = m.columns(x).0
                 for i in r * columns..std.num.min(shown.len(), (r + 1) * columns) { draw_setting(mut v, m, x, shown[i], i) }
             } }
+        }
+        if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) }
+    }
+}
+
+priv const FOLLOW_W: f64 = 160.0
+priv const FOLLOW_PLACE_W: f64 = 98.0
+
+// What the effect follows, and whether it takes that before or after the effects there.
+priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Its own sound" }
+    line(mut v, "follows", "Follows", 11.0, 0, TEXT)
+    value_button(mut v, "key", "Track to follow", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    if x.key == 0 { return }
+    group(mut v, "place") { mut v =>
+        for before in [true, false] {
+            let on = x.key_before == before
+            button(mut v, if before { "before" } else { "after" }, if before { "Before its effects" } else { "After its effects" }, if on { .On } else { .Plain }, FOLLOW_PLACE_W, 21.0, true, Msg.Device { msg: .KeyBefore { before } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        }
+    }
+}
+
+/// The menu of tracks that the effect can follow, in as many columns as they need.
+pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    let key = x.key
+    let names: Vec<(u32, str)> = [(0, "Its own sound")]
+    for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
+    let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
+    let columns = rows_of(names.len(), rows)
+    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
+    panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
+        v.row("columns", ui.Box { h: .Fill }) { mut v =>
+            for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
+                for i in c * rows..std.num.min(names.len(), (c + 1) * rows) { v.col_ix(i, ui.Box {}) { mut v =>
+                    let (track, name) = names[i].clone()
+                    item(mut v, "track", name, FOLLOW_W, track == key, Msg.Device { msg: .Follow { track } })
+                } }
+            } }
+        }
+    }
+}
+
+// Four beats of the level that the ducker leaves.
+priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (columns, each) = m.columns(x)
+    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - columns.to_f64() * (each + CELL_GAP))
+    if w < 120.0 { return }
+    let h = m.dock_h() - TABS_H - TITLE_H - 11.0
+    let p = x.params
+    let round = catalog.DUCK_BEATS[p[catalog.DUCK_EVERY].to_u64()]
+    let levels = [{
+        let at = 4.0 * i.to_f64() / 240.0 / round
+        catalog.duck_level(at - std.f64.floor(at), p[catalog.DUCK_DEPTH], p[catalog.DUCK_HOLD], p[catalog.DUCK_RECOVER], p[catalog.DUCK_SHAPE])
+    } for i in 0..240u64]
+    v.col("ducking", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+            v.decorative()
+            for beat in 1..4 { block(mut v, std.f64.round(w * beat.to_f64() / 4.0), 0.0, 1.0, h, rgb(MAP_VIEW)) }
+            let step = w / 240.0
+            for i in 0..240u64 {
+                let top = std.f64.round((h - 8.0) * (1.0 - levels[i])) + 4.0
+                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { ON } else { BUTTON_EDGE }))
+            }
         }
     }
 }

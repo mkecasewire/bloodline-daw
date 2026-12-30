@@ -504,7 +504,11 @@ pub fn Model.set_knob(mut m: Model, knob: Knob, value: f64) {
         .Master => m.song.set_master_gain(value)
         .Volume { id } => m.song.set_track_gain(id, value)
         .Pan { id } => m.song.set_track_pan(id, value)
-        .Send { track, to } => m.song.set_send(track, to, value)
+        .Send { track, to } => {
+            let sent = m.song.set_send(track, to, value)
+            if !sent { m.notice = "Cannot send there. The return may control an effect on this track." }
+            sent
+        }
         .Cell { row, track } => m.song.set_cell_gain(row, track, value)
     }
 }

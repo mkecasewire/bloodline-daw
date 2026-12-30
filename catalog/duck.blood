@@ -1,0 +1,34 @@
+/// Settings of the ducker and the curve it draws, which the app shows too.
+namespace catalog
+
+/// How often it ducks, the place of the choice in `DUCK_BEATS`.
+pub const DUCK_EVERY: u64 = 0
+/// How far down it goes, in percent.
+pub const DUCK_DEPTH: u64 = 1
+/// How long it stays down, in percent of one round.
+pub const DUCK_HOLD: u64 = 2
+/// How long it takes to come back, in percent of one round.
+pub const DUCK_RECOVER: u64 = 3
+/// Bend of the way back: below 0 it rises fast first, above 0 slowly first.
+pub const DUCK_SHAPE: u64 = 4
+/// The length of a round in beats, for each choice of `DUCK_EVERY`.
+pub const DUCK_BEATS: [f64; 5] = [0.25, 0.5, 1.0, 2.0, 4.0]
+
+priv fn ducker_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        DUCK_EVERY => .Some(choice("Every", 4.0, 2.0))
+        DUCK_DEPTH => .Some(knob("Depth", "%", 0.0, 100.0, 80.0))
+        DUCK_HOLD => .Some(knob("Hold", "%", 0.0, 90.0, 10.0))
+        DUCK_RECOVER => .Some(knob("Recover", "%", 1.0, 100.0, 50.0))
+        DUCK_SHAPE => .Some(knob("Shape", "%", -100.0, 100.0, 0.0))
+        _ => .None
+    }
+}
+
+/// The level at `phase` of a round, from 0 to 1, with the depth, hold, recover and shape settings.
+pub fn duck_level(phase: f64, depth: f64, hold: f64, recover: f64, shape: f64) -> f64 {
+    let back = (phase - hold / 100.0) / (recover / 100.0)
+    if back >= 1.0 { return 1.0 }
+    if back <= 0.0 { return 1.0 - depth / 100.0 }
+    1.0 - depth / 100.0 * (1.0 - std.f64.pow(back, std.f64.pow(4.0, shape / 100.0)))
+}

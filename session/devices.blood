@@ -18,6 +18,9 @@ pub struct Device {
     pub samples: Vec<u32> = []
     /// Which plugin it is, for the kind `PLUGIN` only.
     pub plugin: Option<Plugin> = .None
+    /// The track it follows instead of its own sound, or 0, and whether it takes that before the effects there.
+    pub key: u32 = 0
+    pub key_before: bool = false
 }
 
 // A new device with the default settings.
@@ -49,9 +52,9 @@ priv fn device_count(p: Project) -> u64 {
     n
 }
 
-// Whether the plan would hold the same devices in the same order. Settings may differ.
+// Whether the plan would hold the same devices in the same order, with the same keys. Settings may differ.
 priv fn same_chain(a: [Device], b: [Device]) -> bool {
-    [(d.id, d.kind) for d in a if d.on] == [(d.id, d.kind) for d in b if d.on]
+    [(d.id, d.kind, d.key, d.key_before) for d in a if d.on] == [(d.id, d.kind, d.key, d.key_before) for d in b if d.on]
 }
 
 // Gives the sends and devices of a copied track ids of their own, which its lanes follow.
@@ -222,6 +225,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     let settings = catalog.params(d.kind)
     for i in 0..settings.len() { check(settings[i].accepts(d.params[i]), "a device setting is out of range")? }
     check(d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
+    check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
