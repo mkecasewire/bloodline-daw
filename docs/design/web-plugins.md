@@ -138,21 +138,26 @@ From the root after `node tools/build.mjs engine`, download
 outside the checkout. Run `python3 -m http.server 4652 --bind 127.0.0.1` and visit
 `http://127.0.0.1:4652/docs/design/web-plugins/`. Choose the file. Stop the server after the test.
 
-The page instantiates two fresh pairs of engine and phaser in one worker. A version 1 engine plan loops a mono
+The page instantiates two fresh pairs of engine and phaser in one worker. A version 2 engine plan loops a mono
 impulse and deterministic noise. Check the first dry and wet sample over 0.000001, changed output, finite stereo
 and exact repeatability of the first 4,096 left frames. Alternate dry and processed batches after warm-up.
 Each batch averages 256 calls of 128 frames. Report the median and 95th percentile of 41 batch means.
 This includes both stereo copies. It excludes setup, browser output, GUI and any live inter-thread queue.
 The page uses the known pinned binary layout. It does not implement general admission or a full WAM host.
 
-Headless Chromium 156 on Debian x86-64, three launches while other builds saturated the four available CPUs.
+Headless Chromium 156 on Debian x86-64. The first three runs used plan 1 while simultaneous builds saturated the four available CPUs.
+I repeated the experiment using the plan 2 engine built for [#44](https://github.com/mkecasewire/bloodline/pull/44)
+after the load fell. This is a compatibility check. The load difference prevents a speed comparison between versions.
 Times are wall-clock microseconds per stereo block. The 48 kHz deadline is 2,667 µs.
 
-| Run | Engine median / p95 | Engine and phaser median / p95 | Added onset delay |
+| Plan / run | Engine median / p95 | Engine and phaser median / p95 | Added onset delay |
 |---|---|---|---|
-| 1 | 2.73 / 223.44 | 812.89 / 3,779.30 | 0 frames |
-| 2 | 3.52 / 249.61 | 663.67 / 2,637.50 | 0 frames |
-| 3 | 3.91 / 332.03 | 983.59 / 5,069.92 | 0 frames |
+| v1 / 1 | 2.73 / 223.44 | 812.89 / 3,779.30 | 0 frames |
+| v1 / 2 | 3.52 / 249.61 | 663.67 / 2,637.50 | 0 frames |
+| v1 / 3 | 3.91 / 332.03 | 983.59 / 5,069.92 | 0 frames |
+| v2 / 1 | 2.73 / 7.03 | 41.41 / 71.48 | 0 frames |
+| v2 / 2 | 2.73 / 5.08 | 33.98 / 51.56 | 0 frames |
+| v2 / 3 | 2.73 / 6.64 | 35.16 / 64.84 | 0 frames |
 
 Every repeat matched. Both dry and processed impulses first crossed the threshold at frame 512. Zero extra
 onset delay for this direct call says nothing about phase response or the latency of a buffered live path.

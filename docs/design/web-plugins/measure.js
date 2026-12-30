@@ -16,9 +16,11 @@ function makeSource(module) {
   }
   const end = sample.length / rate
   const plan = Float64Array.of(
-    1, 120, 4, 0, 1, 0, end, 1, 1, 1, 0, 0,
-    1, 1, 0, 1, 0, 0,
-    0, 1, 0, 0, end, 1, 0, 0, 0,
+    // Version 2, whole material with one track routed to Main and one clip.
+    2, 120, 4, 0, 1, 0, end, 1, 1, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0,
+    1, 1, 0, 1, 0, 1,
+    0, 1, 0, 0, end, 1, 0, 0, 1,
+    0, // No notes on this track.
   )
   if (!engine.begin(1, 1, sample.length) || !engine.write(1, 0, [sample]) ||
       engine.plan(plan) || !engine.x.bl_play(engine.handle, 0)) throw Error('Engine rejected the test source')
