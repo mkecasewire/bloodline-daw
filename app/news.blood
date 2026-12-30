@@ -1,0 +1,55 @@
+/// The line that tells what an update added, and the way from the page "What is new" into the app.
+namespace app
+
+/// Asks the host for the page (1), or to remember that its line was closed (0).
+const SHOW_NEWS: u32 = 206
+
+priv const LINK_W: f64 = 84.0
+priv const CLOSE_W: f64 = 22.0
+/// Where the text of the news begins, after its buttons.
+const NEWS_X: f64 = 12.0 + LINK_W + CLOSE_W + 8.0
+
+/// Tells what an update added; an empty text takes the line away.
+@export("app_news")
+pub fn app_news(handle: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.news = try { std.text.from_utf8_slice(text)? } catch { std.Malformed => return }
+    s.model.stale = true
+}
+
+/// Runs a command of the search by its name, for the guide. False if there is none.
+@export("app_run")
+pub fn app_run(handle: u64, name: [u8]) -> bool {
+    let wanted = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.stale = true
+    if s.model.drag.is_some() { s.model.cancel_drag() }
+    s.model.finish_edit()
+    s.model.menu = .None
+    s.model.notice = ""
+    // The keyboard is still in the guide, so where the command would put it does not matter.
+    let (found, _) = run_command(mut s.model, wanted, ui.Cmds.new<Msg>())
+    found
+}
+
+/// Reads or closes the news. Either way they do not come back.
+pub fn Model.on_news(mut m: Model, read: bool) {
+    m.news = ""
+    m.menu = .None
+    m.ask(SHOW_NEWS, if read { 1.0 } else { 0.0 })
+}
+
+/// Whether the status bar tells the news. Playing, recording and messages come first.
+pub fn Model.shows_news(m: Model) -> bool {
+    !m.news.is_empty() && m.notice.is_empty() && !m.clock.playing && !m.taking() && m.drag.is_none()
+}
+
+/// The buttons before the news in the status bar.
+pub fn news_buttons(mut v: ui.View<Msg>) {
+    v.row("news", ui.Box { w: px(NEWS_X), h: px(STATUS_H), pad: ui.Insets { left: 12.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        button(mut v, "read", "What is new", .Plain, LINK_W, 20.0, false, Msg.News { read: true })
+        value_button(mut v, "close", "Close the news", "×", .Plain, CLOSE_W, 20.0, ui.Font.aligned(13.0, 0, .Center), Msg.News { read: false })
+    }
+}
