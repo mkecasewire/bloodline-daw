@@ -283,8 +283,8 @@ test('a launch is answered with the frame and the beat of the bar, and heard fro
   p.render(1)
   const beat = RATE / 2
   assert.deepEqual(posted.slice(0, 2), [
-    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000 },
-    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000 },
+    { type: 'launch', seq: 1, code: 0, frame: 5000 + beat - 10 * BLOCK, beat: 1, asked: 5000, latency: 0 },
+    { type: 'launch', seq: 2, code: 4, frame: -1, beat: 0, asked: 5000, latency: 0 },
   ])
   assert.deepEqual([...posted[2].launches], [1, 0, 0, 1, 20, 1])
   // The switch falls inside the last of these blocks.
@@ -313,7 +313,7 @@ test('a launch waits for a stop to finish, starts the song, and a newer transpor
   posted = []
   p.send({ type: 'launch', seq: 2, action: 5, id: 0, expected: 0, grid: 0, at: 0 })
   p.send({ type: 'stop', seq: 3 })
-  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000 })
+  assert.deepEqual(posted[0], { type: 'launch', seq: 2, code: 2, frame: -1, beat: 0, asked: 5000, latency: 0 })
   p.render(20)
   assert.equal(posted.at(-1).launches, undefined)
 })
@@ -348,10 +348,12 @@ test('switches that come by themselves are reported once, with their frame on th
   assert.equal(posted.find((x) => x.switches)?.switches[0], 60)
 })
 
+// Unison, one voice, the sub, the pitch envelope and the LFOs of the Synth, at rest.
+const REST = [1, 15, 0.5, 0, 0, 0, 0, 0, 0, 0.2, 0, 0.3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
 function withSynth() {
   const p = player()
   // One track with the synth at its defaults, and no clips.
-  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2]
+  const params = [0.0, 0.0, 8.0, 0.5, 0.5, 0.0, 4000.0, 0.1, 0.0, 0.005, 0.5, 0.5, 0.3, 0.005, 0.5, 0.8, 0.3, 5.0, 0.0, 0.0, 0.0, 0.7, 0.2, ...REST]
   const words = [...PLAN.slice(0, 26), 9, 0, 1, 101, params.length, 0, ...params, 0]
   words[9] = 1
   words[10] = params.length

@@ -39,6 +39,7 @@ the note editor, automation lanes and the clip launcher stay as they are.
 | Shift+R | [Keep what you just played](recording.md), though nothing was recording. |
 | M | Switch between the arrangement and the mixer. |
 | G | Open the clip launcher or go back to the arrangement. |
+| 1 to 9, and 0 | With the launcher open, launch the first ten rows. If [pads](launcher.md) were moved down, count from their first row. |
 | Alt+T or Alt+Shift+T | Add an audio track or an instrument track. |
 | Esc | Cancel a drag, typed edit or count-in. Close a menu or panel. |
 
@@ -121,7 +122,7 @@ using the letter keys. See [Writing notes](notes.md).
 | --- | --- |
 | D or V | Switch to Draw or Select. |
 | Left or Right | Move notes one grid step earlier or later. With the grid off, move a sixteenth. |
-| Up or Down | Move one semitone, or one scale step with Scale on. |
+| Up or Down | Move one semitone, or one scale step with Scale on. With Fold on, one row. |
 | Shift+Left or Shift+Right | Shorten or lengthen notes by a grid step. |
 | N | Add a note after the selected one, like it. With none selected, it goes to the start marker. |
 | Ctrl+Left or Ctrl+Right | Select the previous or next note. |

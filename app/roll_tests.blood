@@ -2,9 +2,9 @@
 namespace app;
 
 // What a caller does with the editor: it keeps the list, and every one before it.
-priv struct Desk { roll: Roll, now: Vec<notes.Note>, past: Vec<Vec<notes.Note>> }
+pub struct Desk { roll: Roll, now: Vec<notes.Note>, past: Vec<Vec<notes.Note>> }
 
-priv struct RollRig { d: Desk, s: ui.web.Surface<Msg>, t: u64 }
+pub struct RollRig { d: Desk, s: ui.web.Surface<Msg>, t: u64 }
 
 priv const GRID_X: f64 = FILES_W + KEYS_W
 priv const GRID_Y: f64 = ROLL_TOOLS_H + ROLL_RULER_H
@@ -28,9 +28,9 @@ priv fn on_desk(mut d: Desk, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
 }
 
 // C4 for a beat from beat 0 of the clip, E4 for two from 2 and G4 for one from 4. The clip lasts from beat 16 to 32.
-priv fn RollRig.new() -> RollRig { RollRig.with([roll_note(0.0, 1.0, 60), roll_note(2.0, 2.0, 64), roll_note(4.0, 1.0, 67)]) }
+pub fn RollRig.new() -> RollRig { RollRig.with([roll_note(0.0, 1.0, 60), roll_note(2.0, 2.0, 64), roll_note(4.0, 1.0, 67)]) }
 
-priv fn RollRig.with(xs: [notes.Note]) -> RollRig {
+pub fn RollRig.with(xs: [notes.Note]) -> RollRig {
     let w = GRID_X + 16.0 * BEAT
     let roll = Roll.new(ui.Id.root(), w, 338.0)
     assert roll.show(xs, 16.0, 0.0, 16.0)
@@ -41,7 +41,7 @@ priv fn RollRig.with(xs: [notes.Note]) -> RollRig {
 
 priv fn roll_note(start: f64, length: f64, pitch: i32) -> notes.Note { notes.Note { start, length, pitch, velocity: 0.5 } }
 
-priv fn RollRig.send(mut r: RollRig, kind: u32, mods: u32, a: f64, b: f64) {
+pub fn RollRig.send(mut r: RollRig, kind: u32, mods: u32, a: f64, b: f64) {
     r.t += 16000000
     let k = if kind == 7 { 1.0 } else { 16.0 }
     let _ = r.s.step_with(mut r.d, r.t, kind, mods, (a * k).to_i32(), (b * k).to_i32(), draw_desk, on_desk)
@@ -51,47 +51,47 @@ priv fn RollRig.send(mut r: RollRig, kind: u32, mods: u32, a: f64, b: f64) {
     }
 }
 
-priv fn RollRig.redraw(mut r: RollRig) {
+pub fn RollRig.redraw(mut r: RollRig) {
     r.s.win.invalidate()
     r.send(0, 0, 0.0, 0.0)
 }
 
-priv fn RollRig.press(mut r: RollRig, mods: u32, at: (f64, f64)) {
+pub fn RollRig.press(mut r: RollRig, mods: u32, at: (f64, f64)) {
     r.send(3, mods, at.0, at.1)
     r.send(4, mods, at.0, at.1)
 }
 
-priv fn RollRig.lift(mut r: RollRig, mods: u32, at: (f64, f64)) {
+pub fn RollRig.lift(mut r: RollRig, mods: u32, at: (f64, f64)) {
     r.send(5, mods, at.0, at.1)
     // Long enough for the next press not to be a double click.
     r.t += 1000000000
     r.redraw()
 }
 
-priv fn RollRig.click(mut r: RollRig, mods: u32, at: (f64, f64)) {
+pub fn RollRig.click(mut r: RollRig, mods: u32, at: (f64, f64)) {
     r.press(mods, at)
     r.lift(mods, at)
 }
 
-priv fn RollRig.twice(mut r: RollRig, at: (f64, f64)) {
+pub fn RollRig.twice(mut r: RollRig, at: (f64, f64)) {
     r.press(0, at)
     r.send(5, 0, at.0, at.1)
     r.click(0, at)
 }
 
-priv fn RollRig.drag(mut r: RollRig, mods: u32, from: (f64, f64), to: (f64, f64)) {
+pub fn RollRig.drag(mut r: RollRig, mods: u32, from: (f64, f64), to: (f64, f64)) {
     r.press(mods, from)
     r.send(3, mods, (from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0)
     r.send(3, mods, to.0, to.1)
     r.lift(mods, to)
 }
 
-priv fn RollRig.key(mut r: RollRig, mods: u32, code: f64) {
+pub fn RollRig.key(mut r: RollRig, mods: u32, code: f64) {
     r.send(7, mods, code, 0.0)
     r.redraw()
 }
 
-priv fn RollRig.push(mut r: RollRig, name: str) {
+pub fn RollRig.push(mut r: RollRig, name: str) {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()
@@ -107,7 +107,7 @@ priv fn RollRig.push(mut r: RollRig, name: str) {
 }
 
 // Types over what a field holds.
-priv fn RollRig.enter(mut r: RollRig, field: str, text: str) {
+pub fn RollRig.enter(mut r: RollRig, field: str, text: str) {
     r.push(field)
     let typed = ui.TextField {}
     typed.set(text)
@@ -117,7 +117,7 @@ priv fn RollRig.enter(mut r: RollRig, field: str, text: str) {
 }
 
 // A beat of the clip and a pitch on the screen.
-priv fn RollRig.at(r: RollRig, beat: f64, pitch: i32) -> (f64, f64) {
+pub fn RollRig.at(r: RollRig, beat: f64, pitch: i32) -> (f64, f64) {
     (GRID_X + r.d.roll.x_of(16.0 + beat), GRID_Y + r.d.roll.y_of(pitch) + PITCH_H / 2.0)
 }
 

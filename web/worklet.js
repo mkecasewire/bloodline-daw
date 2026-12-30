@@ -44,6 +44,8 @@ class Player extends AudioWorkletProcessor {
     this.wheels = null
     // The track whose keys go through effects on notes, or 0.
     this.turned = 0
+    // How many outlets of the engine are on.
+    this.outlets = 0
     this.port.onmessage = ({ data }) => {
       if (this.failed) return
       try {
@@ -107,6 +109,11 @@ class Player extends AudioWorkletProcessor {
         return
       case 'clicks':
         x.bl_click(handle, message.level, message.sound, message.parts, message.song)
+        return
+      case 'outlets':
+        message.sources.forEach(({ track, after }, i) => x.bl_outlet(handle, i, track, after ? 2 : 1, message.later))
+        for (let i = message.sources.length; i < this.outlets; i++) x.bl_outlet(handle, i, 0, 0, 0)
+        this.outlets = message.sources.length
         return
       case 'skipLate':
         x.bl_skip_late(handle, message.on)
@@ -227,7 +234,8 @@ class Player extends AudioWorkletProcessor {
   }
 
   answerLaunch(code, frame = -1, beat = 0) {
-    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame })
+    const { x, handle } = this.engine
+    this.port.postMessage({ type: 'launch', seq: this.launches.shift().seq, code, frame, beat, asked: currentFrame, latency: x.bl_latency(handle) })
   }
 
   dropLaunches() {
@@ -353,6 +361,8 @@ class Player extends AudioWorkletProcessor {
       left.set(this.engine.left)
       right.set(this.engine.right)
       this.next = currentFrame + left.length
+      const song = outputs[1]
+      for (let i = 0; i < this.outlets; i++) this.engine.outlet(i, song[2 * i], song[2 * i + 1])
       for (const bus of this.buses.values()) bus.after(this.engine, left.length)
       if (this.incoming.length) this.takeIn()
       this.elapsed += left.length

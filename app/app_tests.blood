@@ -2065,8 +2065,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     let (bytes24, exact24) = r.m.export_expected_bytes()
     assert exact24 && bytes24 == 44 + 6 * 48000 * 6
     let (_, ey0, _, eh0) = r.control("Export")
-    let top0 = (r.m.h - 364.0) / 2.0
-    assert ey0 + eh0 <= top0 + 364.0
+    let top0 = (r.m.h - 432.0) / 2.0
+    assert ey0 + eh0 <= top0 + 432.0
 
     // Bit depth and sample rate update expected WAV size exactly.
     r.click_on(0, "16-bit")
@@ -2086,8 +2086,8 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     r.click_on(0, "Loop")
     assert r.controls("Fold tail to start").len() == 1 && !r.m.export_ui.fold_tail
     let (_, ey1, _, eh1) = r.control("Export")
-    let top1 = (r.m.h - 396.0) / 2.0
-    assert ey1 + eh1 <= top1 + 396.0
+    let top1 = (r.m.h - 464.0) / 2.0
+    assert ey1 + eh1 <= top1 + 464.0
     r.click_on(0, "Fold tail to start")
     assert r.m.export_ui.fold_tail
     let (ls, le) = r.m.export_bounds_s()
@@ -3207,7 +3207,7 @@ test "the last wavetable setting is editable and paging the instrument adds no u
     let (x, y, w, h) = r.control("Mod 6 amount")
     assert x + w <= 1280.0 && y + h <= 720.0 - STATUS_H
     r.drag(0, (x + w / 2.0, y + 23.0), (x - 50.0, y + 23.0))
-    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_COUNT.to_u64() - 1] == -1.0
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.WT_AMOUNT.to_u64() + 15] == -1.0
     r.press_button("Earlier")
     r.press_button("Earlier")
     assert r.controls("Osc A position").len() == 1
@@ -3526,4 +3526,25 @@ test "Turn into notes leaves the song alone for silence or a damaged reply" {
         assert !place_heard(mut r.m, data) && r.m.song.save() == before
         if data.is_empty() { assert r.m.notice.contains("No notes") }
     }
+}
+
+test "the first page of a synth has the ten settings that matter most, and the Synth keeps its movement on a second one" {
+    for kind in [catalog.SYNTH, catalog.FM, catalog.WAVETABLE] {
+        let pages = paged_settings(kind)
+        // Every setting is there once.
+        assert pages.len() == catalog.param_count(kind).to_u64()
+        for i in 0..catalog.param_count(kind) { assert pages.contains(i) }
+        assert pages[0..10].to_vec().contains(if kind == catalog.SYNTH { catalog.SYNTH_UNISON } else if kind == catalog.FM { catalog.FM_UNISON } else { catalog.WT_UNISON })
+    }
+    let grid = synth_page(0).to_vec()
+    for i in synth_page(1) { grid.push(i) }
+    for i in 0..catalog.param_count(catalog.SYNTH) { assert grid.contains(i) }
+    let r = instrument_rig(catalog.SYNTH)
+    assert r.controls("Cutoff").len() == 1 && r.controls("LFO 2 to pitch").is_empty()
+    r.press_button("Pitch and LFOs")
+    assert r.controls("Cutoff").is_empty() && r.controls("LFO 2 to pitch").len() == 1
+    let id = edited(r)
+    let (x, y, w, _) = r.control("Sub")
+    r.drag(0, (x + 1.0, y + 23.0), (x + w / 2.0, y + 23.0))
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.SYNTH_SUB.to_u64()] > 0.3
 }

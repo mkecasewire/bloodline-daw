@@ -8,6 +8,8 @@ namespace session
 @derive(Copy, Eq)
 enum Role {
     Track { param: u32 }
+    // A macro is the same one on another track if it has the same place and name.
+    Macro { param: u32, name: u64 }
     Send { to: u32 }
     // The `nth` device of its sort on the track.
     Setting { sort: (u32, u64), nth: u64, param: u32 }
@@ -39,6 +41,10 @@ priv fn sort_of(d: Device) -> (u32, u64) {
 }
 
 priv fn lane_role(t: Track, l: Lane) -> Option<Role> {
+    if l.target == 0 && l.param >= MACRO {
+        for x in t.macros { if x.slot == l.param - MACRO { return .Some(.Macro { param: l.param, name: name_hash(x) }) } }
+        return .None
+    }
     if l.target == 0 { return .Some(.Track { param: l.param }) }
     for x in t.sends { if x.id == l.target { return .Some(.Send { to: x.to }) } }
     let all = track_devices(t)
@@ -46,10 +52,13 @@ priv fn lane_role(t: Track, l: Lane) -> Option<Role> {
     .Some(.Setting { sort: sort_of(all[i]), nth: [d.id for d in all[0..i] if sort_of(d) == sort_of(all[i])].len(), param: l.param })
 }
 
+priv fn name_hash(m: Macro) -> u64 { std.hash.xxh64(std.bytes.of_str(m.name), 0) }
+
 // The control with a role on a track.
 priv fn control_as(t: Track, role: Role) -> Option<Control> {
     match role {
         .Track { param } => .Some(Control { track: t.id, target: 0, param })
+        .Macro { param, name } => if t.macros.view_of().any({ x => x.slot == param - MACRO && name_hash(x) == name }) { .Some(Control { track: t.id, target: 0, param }) } else { .None }
         .Send { to } => .Some(Control { track: t.id, target: t.sends[t.sends.find_index({ x => x.to == to }) ?? return .None].id, param: VOLUME })
         .Setting { sort, nth, param } => {
             let same = [d.id for d in track_devices(t) if sort_of(d) == sort]

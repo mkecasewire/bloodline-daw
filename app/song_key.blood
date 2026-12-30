@@ -1,0 +1,187 @@
+/// "Key of the song…": the key where Ideas, the note editor, "Correct pitch…" and the built-in loops begin. Each of them may
+/// go on to another one, until the song gets a new key.
+namespace app;
+
+priv const SONG_KEY_W: f64 = 420.0
+priv const SONG_KEY_HEAD: f64 = 104.0
+priv const SONG_KEY_FOOT: f64 = 44.0
+priv const SONG_TONIC_W: f64 = 60.0
+// The place in `MODES` of Ideas for each of `session.SONG_SCALES`, by its third and seventh.
+priv const IDEA_MODES: [u32; 12] = [0, 1, 1, 1, 2, 1, 0, 3, 1, 0, 1, 1]
+
+/// What the controls of the panel ask for.
+@derive(Copy, Eq)
+pub enum SongKeyMsg {
+    Open
+    Tonic { tonic: u32 }
+    Scale { scale: u32 }
+    /// Chooses a key that was suggested.
+    Pick { key: session.SongKey }
+    /// Gives the song the chosen key.
+    Use
+    Clear
+    /// Shows what moving the notes would do, or goes back.
+    Ask { on: bool }
+    Move
+}
+
+/// The panel and what the other places know of the key.
+pub struct SongKeyPanel {
+    priv chosen: session.SongKey = session.SongKey { tonic: 0, scale: 0 }
+    priv likely: Vec<session.SongKey> = []
+    // The key before the last change, while the notes can still be moved along.
+    priv before: Option<session.SongKey> = .None
+    priv asking: bool = false
+    // The key that the other places began with.
+    priv seen: Option<session.SongKey> = .None
+}
+
+/// A key in words, such as "F# minor".
+pub fn key_words(k: session.SongKey) -> str { "${PITCH_NAMES[k.tonic.to_u64()]} ${ROLL_SCALES[k.scale.to_u64()].0}" }
+
+/// The key of the song in words, "" without one.
+pub fn Model.song_key_text(m: Model) -> str { if m.song.song_key() is .Some(k) { key_words(k) } else { "" } }
+
+/// Lets the four places begin with the key of the song once it has changed, also by undo.
+pub fn Model.follow_song_key(mut m: Model) { if m.song.song_key() != m.song_key.seen { m.start_in_key() } }
+
+/// The same for a song that was just opened. Without a key, places that still have the one before go back to how they were.
+pub fn Model.start_in_key(mut m: Model) {
+    let old = m.song_key.seen
+    m.song_key.seen = m.song.song_key()
+    let next = m.song_key.seen
+    if next is .Some(k) {
+        m.ideas.tonic = k.tonic
+        m.ideas.mode = IDEA_MODES[k.scale.to_u64()]
+        m.tune.root = k.tonic.to_u64()
+        m.tune.scale = k.scale.to_u64() + 1
+        m.builtin.tonic = .Some(k.tonic)
+    } else if old is .Some(k) {
+        let (ideas, tune) = (Ideas {}, TunePanel {})
+        if m.ideas.tonic == k.tonic && m.ideas.mode == IDEA_MODES[k.scale.to_u64()] { m.ideas.tonic = ideas.tonic; m.ideas.mode = ideas.mode }
+        if m.tune.root == k.tonic.to_u64() && m.tune.scale == k.scale.to_u64() + 1 { m.tune.root = tune.root; m.tune.scale = tune.scale }
+        if m.builtin.tonic == .Some(k.tonic) { m.builtin.tonic = .None }
+    }
+    m.with_notes { mut n => n.roll.start_in(next, old) }
+}
+
+/// Begins with a key; without one, a scale that is still the old key goes back to C major. Whether notes are kept on the scale
+/// stays as it was.
+pub fn Roll.start_in(mut r: Roll, key: Option<session.SongKey>, old: Option<session.SongKey>) {
+    if key is .Some(k) {
+        r.tonic = k.tonic.to_i32()
+        r.scale = k.scale.to_u64()
+    } else if old is .Some(k) && r.tonic == k.tonic.to_i32() && r.scale == k.scale.to_u64() {
+        r.tonic = 0
+        r.scale = 0
+    }
+}
+
+/// Handles a message of the panel, which stays open.
+pub fn on_song_key(mut m: Model, msg: SongKeyMsg) {
+    if msg is .Open {
+        m.finish_edit()
+        m.with_notes { mut n => n.roll.menu = .None }
+        m.menu = .None
+        if m.taking() { m.notice = stop_first("choose a key"); return }
+        let likely = m.song.likely_keys()
+        let first = if likely.is_empty() { session.SongKey { tonic: 0, scale: 0 } } else { likely[0] }
+        m.song_key = SongKeyPanel { chosen: m.song.song_key() ?? first, likely, seen: m.song_key.seen }
+        m.menu = .SongKey
+        return
+    }
+    if !(m.menu is .SongKey) { return }
+    match msg {
+        .Open => ()
+        .Tonic { tonic } => m.song_key.chosen = session.SongKey { tonic: tonic % 12, ..m.song_key.chosen }
+        .Scale { scale } => if scale.to_u64() < ROLL_SCALES.len() { m.song_key.chosen = session.SongKey { scale, ..m.song_key.chosen } }
+        .Pick { key } => m.song_key.chosen = key
+        .Use | .Clear => {
+            let old = m.song.song_key()
+            let next: Option<session.SongKey> = if msg is .Use { .Some(m.song_key.chosen) } else { .None }
+            if next == old || !m.song.set_song_key(next) { return }
+            // After several changes the notes are still in the first key.
+            m.song_key.before = if next.is_none() { .None } else if m.song_key.before.is_some() { m.song_key.before } else { old }
+        }
+        .Ask { on } => m.song_key.asking = on
+        .Move => {
+            if m.song.song_key() is .Some(to) && m.song_key.before is .Some(from) {
+                let (n, _) = m.song.notes_to_move(from, to)
+                if !m.song.move_to_key(from, to) {
+                    m.menu = .None
+                    m.notice = "The notes did not fit into the project."
+                    return
+                }
+                m.notice = "${counted(n, "note")} moved to ${key_words(to)}. Recordings and drums stayed."
+            }
+            m.menu = .None
+        }
+    }
+}
+
+/// Draws the panel.
+pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
+    let x = m.song_key
+    let w = SONG_KEY_W
+    let small = ui.Font.sized(11.0, 0)
+    let now = m.song.song_key()
+    let (many, tracks) = if x.before is .Some(from) && now is .Some(to) { m.song.notes_to_move(from, to) } else { (0u64, 0u64) }
+    if x.asking && many > 0 && x.before is .Some(from) && now is .Some(to) {
+        panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
+            v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
+                line(mut v, "text", "Move the notes from ${key_words(from)} to ${key_words(to)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+                line(mut v, "count", "${counted(many, "note")} on ${counted(tracks, "track")} will change, in the song and the launcher.", 11.0, 0, TEXT)
+                line(mut v, "more", "Recordings and drums stay as they are, so recordings may no longer fit.", 11.0, 0, DIM_TEXT)
+                v.space()
+                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    v.space()
+                    button(mut v, "no", "Back", .Plain, 80.0, 26.0, false, Msg.SongKey { msg: .Ask { on: false } })
+                    button(mut v, "yes", "Move notes", .On, 110.0, 26.0, false, Msg.SongKey { msg: .Move })
+                }
+            }
+        }
+        return
+    }
+    let h = SONG_KEY_HEAD + 12.0 * ITEM_H + SONG_KEY_FOOT
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("head", ui.Box { w: .Fill, h: px(66.0) }) { mut v =>
+            write(mut v, "Key of the song", 16.0, 12.0, w - 32.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            write(mut v, if now is .Some(k) { "The song is in ${key_words(k)}." } else { "The song has no key yet." }, 16.0, 34.0, w - 32.0, 15.0, TEXT, small)
+            write(mut v, "Ideas, the note editor, Correct pitch and the built-in loops begin with it.", 16.0, 50.0, w - 32.0, 15.0, DIM_TEXT, small)
+        }
+        v.row("likely", ui.Box { w: .Fill, h: px(SONG_KEY_HEAD - 66.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            if many > 0 {
+                line(mut v, "still", "No note has moved.", 11.0, 0, TEXT)
+                v.space()
+                button(mut v, "move", "Move the notes too…", .Plain, 140.0, 23.0, false, Msg.SongKey { msg: .Ask { on: true } })
+                return
+            }
+            if x.likely.is_empty() { line(mut v, "none", "Once the song has notes of a melody or chords, likely keys show here.", 11.0, 0, DIM_TEXT); return }
+            line(mut v, "from", "From the notes:", 11.0, 0, TEXT)
+            for i in 0..x.likely.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                let words = key_words(x.likely[i])
+                group(mut v, "suggested") { mut v =>
+                    value_button(mut v, "key", "Suggested: $words", words, if x.chosen == x.likely[i] { .On } else { .Plain }, 84.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.SongKey { msg: .Pick { key: x.likely[i] } })
+                }
+            } }
+        }
+        v.row("choices", ui.Box { w: .Fill, h: px(12.0 * ITEM_H) }) { mut v =>
+            v.col("tonics", ui.Box { w: px(SONG_TONIC_W), h: .Fill }) { mut v =>
+                for i in 0..12u32 { v.col_ix(i.to_u64(), ui.Box {}) { mut v =>
+                    item(mut v, "tonic", PITCH_NAMES[i.to_u64()], SONG_TONIC_W, x.chosen.tonic == i, Msg.SongKey { msg: .Tonic { tonic: i } })
+                } }
+            }
+            v.col("scales", ui.Box { w: px(w - SONG_TONIC_W), h: .Fill }) { mut v =>
+                for i in 0..ROLL_SCALES.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                    item(mut v, "scale", ROLL_SCALES[i].0, w - SONG_TONIC_W, x.chosen.scale.to_u64() == i, Msg.SongKey { msg: .Scale { scale: i.to_u32() } })
+                } }
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: px(SONG_KEY_FOOT), align: .Center, gap: 8.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            if now.is_some() { button(mut v, "clear", "No key", .Plain, 70.0, 26.0, false, Msg.SongKey { msg: .Clear }) }
+            v.space()
+            button(mut v, "close", "Close", .Plain, 70.0, 26.0, false, Msg.Escape)
+            if now != .Some(x.chosen) { button(mut v, "use", "Use ${key_words(x.chosen)}", .On, 150.0, 26.0, false, Msg.SongKey { msg: .Use }) }
+        }
+    }
+}

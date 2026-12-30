@@ -1,0 +1,239 @@
+/// Unison, one voice, the pitch envelope and the LFOs of the synths. Expected values are worked out by hand.
+namespace synth
+
+/// The index of the sounds that use these settings begins here, for each synth.
+priv const NEW_SOUNDS: [(u32, u32); 3] = [(SYNTH, 8), (FM, 6), (WAVETABLE, 30)]
+
+test "the new sounds are as loud as each other, never clip and end" {
+    for (kind, first) in NEW_SOUNDS {
+        for index in first..catalog.preset_count(kind) {
+            let .Some(sound) = catalog.preset(kind, index) else { assert false; return }
+            let i = make(kind, 48_000.0)
+            for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+            let keys: Vec<u32> = if sound.name.contains("bass") { [36] } else if sound.name.contains("lead") { [69] } else { [57, 60, 64, 69] }
+            for key in keys { assert i.note_on(key, 0.8) }
+            let (left, right) = play_stereo(mut i, [], 96_000)
+            let both: Vec<f32> = Vec.with_capacity(192_000)
+            for k in 0..left.len() { both.push(left[k]); both.push(right[k]) }
+            let loud = audio.measure_lufs(both, 48_000).integrated_lufs
+            assert loud > -21.5 && loud < -18.0
+            assert peak(both) < 0.85
+            i.release_all()
+            let _ = play_stereo(mut i, [], 5 * 48_000)
+            assert !i.active()
+        }
+    }
+}
+
+priv const SYNTHS: [u32; 3] = [SYNTH, FM, WAVETABLE]
+
+priv const UNISON: [(u32, u32, u32); 3] = [
+    (catalog.SYNTH_UNISON, catalog.SYNTH_SPREAD, catalog.SYNTH_STEREO), (catalog.FM_UNISON, catalog.FM_SPREAD, catalog.FM_STEREO)
+    (catalog.WT_UNISON, catalog.WT_DETUNE, catalog.WT_STEREO)
+]
+
+test "three copies lie at the detune below, on and above the key with the power of one" {
+    for k in 0..3u64 {
+        let i = pure(SYNTHS[k])
+        let one = pure(SYNTHS[k])
+        let (count, spread, stereo) = UNISON[k]
+        set_all(mut i, [(count, 3.0), (spread, 50.0), (stereo, 0.0)])
+        assert i.note_on(69, 1.0) && one.note_on(69, 1.0)
+        let xs = play(mut i, [], 48_000)
+        let full = level_at(play(mut one, [], 48_000), 440.0, 48_000.0)
+        // The wavetable shares its level by the number of copies, as it did.
+        let part = if SYNTHS[k] == WAVETABLE { 1.0 / 3.0 } else { 0.57735 }
+        for hz in [427.474f64, 440.0, 452.893] { assert (level_at(xs, hz, 48_000.0) / full - part).abs() < 0.005 }
+        assert level_at(xs, 433.0, 48_000.0) < 0.002
+    }
+}
+
+test "two copies at full width play one on each side" {
+    for k in 0..3u64 {
+        let i = pure(SYNTHS[k])
+        let (count, spread, stereo) = UNISON[k]
+        // The wavetable's detune lies between neighbours.
+        set_all(mut i, [(count, 2.0), (spread, if SYNTHS[k] == WAVETABLE { 50.0 } else { 25.0 }), (stereo, 1.0)])
+        assert i.note_on(69, 1.0)
+        let (left, right) = play_stereo(mut i, [], 48_000)
+        for (side, near_one, far) in [(left[..], 433.692f64, 446.4f64), (right[..], 446.4, 433.692)] {
+            assert level_at(side, near_one, 48_000.0) > 0.6 && level_at(side, far, 48_000.0) < 0.001
+        }
+    }
+}
+
+priv const LEADING: [(u32, u32); 3] = [
+    (catalog.SYNTH_ONE_VOICE, SYNTH_GLIDE), (catalog.FM_ONE_VOICE, catalog.FM_GLIDE), (catalog.WT_ONE_VOICE, catalog.WT_GLIDE)
+]
+
+test "one voice slides to a connected key and back, and starts a key of its own at its pitch" {
+    for k in 0..3u64 {
+        let i = pure(SYNTHS[k])
+        let (one, glide) = LEADING[k]
+        set_all(mut i, [(one, 1.0), (glide, 1.0)])
+        assert i.note_on(60, 1.0)
+        let _ = play(mut i, [], 1000)
+        assert i.note_on(72, 1.0) && i.voices() == 1
+        // Half a second into a slide of one second and twelve semitones.
+        let _ = play(mut i, [], 23_000)
+        assert cents_off(play(mut i, [], 2000), hertz(66.0), 48_000.0).abs() < 30.0
+        let _ = play(mut i, [], 25_000)
+        assert cents_off(play(mut i, [], 4800), hertz(72.0), 48_000.0).abs() < 0.5
+        i.note_off(72)
+        let _ = play(mut i, [], 49_000)
+        assert cents_off(play(mut i, [], 4800), hertz(60.0), 48_000.0).abs() < 0.5
+        i.note_off(60)
+        let _ = play(mut i, [], 48_000)
+        assert !i.active()
+        assert i.note_on(67, 1.0)
+        assert cents_off(play(mut i, [], 4800), hertz(67.0), 48_000.0).abs() < 1.0
+    }
+}
+
+test "one voice slides to where a tuning puts the key" {
+    let tuning: [f64; 128] = [0.0; 128]
+    for k in 0..128u64 { tuning[k] = k.to_f64() + if k == 72 { 0.5 } else { 0.0 } }
+    for k in 0..3u64 {
+        let i = pure(SYNTHS[k])
+        let (one, glide) = LEADING[k]
+        set_all(mut i, [(one, 1.0), (glide, 0.02)])
+        i.tune_keys(.Some(tuning))
+        assert i.note_on(60, 1.0)
+        let _ = play(mut i, [], 1000)
+        assert i.note_on(72, 1.0)
+        let _ = play(mut i, [], 2000)
+        assert cents_off(play(mut i, [], 4800), hertz(72.5), 48_000.0).abs() < 0.5
+    }
+}
+
+test "a voice that another note takes over leaves no click" {
+    for k in 0..3u64 {
+        for glide in [0.0f64, 0.03] {
+            let i = pure(SYNTHS[k])
+            set_all(mut i, [(LEADING[k].0, 1.0), (LEADING[k].1, glide)])
+            let xs: Vec<f32> = []
+            for key in [33u32, 36, 31, 35] {
+                assert i.note_on(key, 1.0)
+                for x in play(mut i, [], 3001) { xs.push(x) }
+                if glide == 0.0 { assert i.voices() == 1 }
+            }
+            // A sine of 65 Hz moves by 0.009 a frame. Two of them cross within 5 ms, and one starts in 1 ms.
+            assert largest_step(xs) < 0.05
+        }
+    }
+}
+
+test "the pitch envelope holds its share of the amount" {
+    for kind in SYNTHS {
+        let i = pure(kind)
+        if kind == SYNTH { set_all(mut i, [(catalog.SYNTH_PITCH_AMOUNT, 12.0), (catalog.SYNTH_PITCH_SUSTAIN, 0.5)]) }
+        else if kind == FM { set_all(mut i, [(catalog.FM_PITCH_AMOUNT, 12.0), (catalog.FM_PITCH_SUSTAIN, 0.5)]) }
+        // An eighth of 96 semitones, from envelope 2.
+        else { set_all(mut i, [(catalog.WT_SOURCE, 1.0), (catalog.WT_DESTINATION, catalog.WT_TO_PITCH.to_f64()), (catalog.WT_AMOUNT, 0.125), (catalog.WT_SUSTAIN_2, 0.5)]) }
+        assert i.note_on(57, 1.0)
+        let _ = play(mut i, [], 60_000)
+        assert cents_off(play(mut i, [], 9600), hertz(63.0), 48_000.0).abs() < 0.5
+    }
+}
+
+// The settings of each LFO: sync, level and pan.
+priv const LFOS: [(u32, u32, u32, u32); 4] = [
+    (SYNTH, catalog.SYNTH_LFO_SYNC, catalog.SYNTH_LFO_LEVEL, catalog.SYNTH_LFO_PAN)
+    (SYNTH, catalog.SYNTH_LFO_2_SYNC, catalog.SYNTH_LFO_2_LEVEL, catalog.SYNTH_LFO_2_PAN)
+    (FM, catalog.FM_LFO_SYNC, catalog.FM_LFO_LEVEL, catalog.FM_LFO_PAN), (FM, catalog.FM_LFO_2_SYNC, catalog.FM_LFO_2_LEVEL, catalog.FM_LFO_2_PAN)
+]
+
+test "an LFO of one beat follows the tempo in level and from side to side" {
+    for (kind, sync, level, pan) in LFOS {
+        for bpm in [120.0f64, 60.0] {
+            let quarter = (15.0 / bpm * 48_000.0).to_u64()
+            for to in [level, pan] {
+                let i = pure(kind)
+                let moves: Vec<NoteMove> = []
+                i.swap_moves(mut moves, bpm)
+                set_all(mut i, [(sync, 4.0), (to, 1.0)])
+                assert i.note_on(69, 1.0)
+                let _ = play_stereo(mut i, [], quarter - 240)
+                let (left, right) = play_stereo(mut i, [], 480)
+                let _ = play_stereo(mut i, [], 2 * quarter - 480)
+                let (late_left, late_right) = play_stereo(mut i, [], 480)
+                if to == level {
+                    assert left == right && peak(left) > 0.9 && peak(late_left) < 0.02
+                } else {
+                    // Everything on the right after a quarter of a beat, with the power of both sides.
+                    assert peak(left) < 0.12 && peak(right) > 1.3 && peak(late_right) < 0.12 && peak(late_left) > 1.3
+                }
+            }
+        }
+    }
+}
+
+test "the wavetable's LFOs can follow the song and move the sound to the sides" {
+    let i = pure(WAVETABLE)
+    let moves: Vec<NoteMove> = []
+    i.swap_moves(mut moves, 60.0)
+    set_all(mut i, [(catalog.WT_FOLLOW, 1.0), (catalog.WT_SYNC, 4.0), (catalog.WT_SOURCE, 3.0), (catalog.WT_DESTINATION, catalog.WT_TO_PAN.to_f64()), (catalog.WT_AMOUNT, 0.5)])
+    assert i.note_on(69, 1.0)
+    let _ = play_stereo(mut i, [], 11_760)
+    let (left, right) = play_stereo(mut i, [], 480)
+    assert peak(left) < 0.12 && peak(right) > 1.3
+}
+
+test "the LFO opens and closes the pulse" {
+    let i = plain(1.0, 48_000.0)
+    set_all(mut i, [(SYNTH_LFO_RATE, 1.0), (catalog.SYNTH_LFO_WIDTH, 0.5)])
+    assert i.note_on(45, 1.0)
+    let _ = play(mut i, [], 12_000 - 2400)
+    let xs = play(mut i, [], 4800)
+    // Half a share of 0.5 more than the middle: high for three quarters of each round.
+    let high = xs.filter({ x => x > 0.0 }).len()
+    assert (high.to_f64() / 4800.0 - 0.75).abs() < 0.02
+}
+
+test "the filter types keep what they should, and the steep one takes twice as much" {
+    // A decade below 1 kHz a high pass of 12 dB leaves −40 dB, and a decade above it a low pass does.
+    for (key, kind, steep, want) in [(43u32, 2.0f64, 0.0f64, -40.4f64), (43, 2.0, 1.0, -80.8), (43, 0.0, 1.0, 0.0), (83, 3.0, 0.0, -30.0), (43, 3.0, 0.0, 0.0), (43, 1.0, 0.0, -20.2)] {
+        for synth_kind in SYNTHS {
+            let i = pure(synth_kind)
+            if synth_kind == SYNTH { set_all(mut i, [(SYNTH_CUTOFF, 1000.0), (catalog.SYNTH_FILTER, kind), (catalog.SYNTH_STEEP, steep)]) }
+            else if synth_kind == FM { set_all(mut i, [(catalog.FM_CUTOFF, 1000.0), (catalog.FM_RESONANCE, 0.0), (catalog.FM_FILTER, kind + 1.0), (catalog.FM_STEEP, steep)]) }
+            else { set_all(mut i, [(catalog.WT_CUTOFF, 1000.0), (catalog.WT_HIGH_PASS, 20.0), (catalog.WT_FILTER, kind), (catalog.WT_STEEP, steep)]) }
+            assert i.note_on(key, 1.0)
+            let _ = play(mut i, [], 9600)
+            let db = decibels(level_at(play(mut i, [], 48_000), hertz(key.to_f64()), 48_000.0))
+            if want == -30.0 { assert db < want } else { assert (db - want).abs() < 1.0 }
+        }
+    }
+}
+
+test "the sub sounds an octave below" {
+    for (kind, sub) in [(SYNTH, catalog.SYNTH_SUB), (FM, catalog.FM_SUB)] {
+        let i = pure(kind)
+        assert i.set(sub, 0.5) && i.note_on(69, 1.0)
+        let xs = play(mut i, [], 48_000)
+        assert (level_at(xs, 220.0, 48_000.0) - 0.5).abs() < 0.01 && level_at(xs, 440.0, 48_000.0) > 0.9
+    }
+}
+
+test "the new sounds are the same for every block size" {
+    for (kind, first) in NEW_SOUNDS {
+        for index in first..catalog.preset_count(kind) {
+            let .Some(sound) = catalog.preset(kind, index) else { assert false; return }
+            let once: Option<(Vec<f32>, Vec<f32>)> = .None
+            for block in [4096u64, 128, 7] {
+                let i = make(kind, 48_000.0)
+                for k in 0..sound.values.len() { assert i.set(k.to_u32(), sound.values[k]) }
+                assert i.note_on(48, 0.8) && i.note_on(55, 0.8)
+                let left = Vec.filled<f32>(4096, 0.0)
+                let right = left.clone()
+                let at: u64 = 0
+                while at < 4096 {
+                    let to = std.num.min(4096, at + block)
+                    assert i.render(mut left[at..to], mut right[at..to], [], [])
+                    at = to
+                }
+                if once is .Some(want) { assert left == want.0 && right == want.1 } else { once = .Some((left, right)) }
+            }
+        }
+    }
+}
