@@ -479,6 +479,26 @@ Its keys work only while the grid or the velocity lane has the focus, so the arr
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
 and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
 
+## Automation lanes
+
+`app/automation.blood` holds the lane of one parameter: the curve (`draw_lane`), the controls beside it (`draw_lane_head`)
+and their menus (`draw_lane_menu`, drawn last, over everything). It is not in the arrangement yet, because the project has no
+lanes. `AutoLane` keeps the selection, its height and a copy of one list of `LanePoint`, but no project state:
+
+- `AutoLane.show(points)` shows a list. False, changing nothing, for points out of order, outside the range of the
+  parameter (`LaneKnob`) or more than two on a beat. `AutoLane.place` gives it the view of the song, the grid and the
+  playhead, before every frame.
+- Its messages are `Msg.Lane`, with the lane's id, and go to `on_lane`.
+- `AutoLane.take()` gives the new points once after each gesture, key or typed value that changed them: one undo step. An
+  empty list means that the lane is deleted. A drag shows its result before that. To take it back, the caller shows the
+  older points.
+- `AutoLane.wish()` says once that the user wants to hide the lane, show another of `choices` in it or open one more.
+- `AutoLane.now()` is the value at the playhead, for the controls of the parameter. `AutoLane.hint` and `AutoLane.cursor`
+  answer the status bar and `app_cursor`.
+
+Values run straight between points, as the engine will play them, so on a scale in decibels or octaves the line bends.
+Curves with more than 192 corners in view are painted by pixel columns, because a canvas draws at most 256 strokes.
+
 ## Project files
 
 `web/bundle.js` reads and writes `.bloodline` files. The host handles Ctrl+S and Ctrl+O itself, so they also work while
