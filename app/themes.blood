@@ -123,11 +123,11 @@ priv fn Repaint.half(p: Repaint, c: simd<f16, 4>) -> simd<f16, 4> {
     let x = std.simd.f16x4.to_array(c)
     let a = x[3].to_f32()
     if !(a > 0.0) { return c }
-    let to = rgb(p.area(hex(ui.Color { r: whole(x[0], a), g: whole(x[1], a), b: whole(x[2], a), a: 1.0 })))
+    let to = rgb(p.area(hex(ui.Color { r: unmixed(x[0], a), g: unmixed(x[1], a), b: unmixed(x[2], a), a: 1.0 })))
     std.simd.f16x4.from_array([(to.r * a).to_f16(), (to.g * a).to_f16(), (to.b * a).to_f16(), x[3]])
 }
 
-priv fn whole(x: f16, a: f32) -> f32 { std.f32.clamp(x.to_f32() / a, 0.0, 1.0) }
+priv fn unmixed(x: f16, a: f32) -> f32 { std.f32.clamp(x.to_f32() / a, 0.0, 1.0) }
 
 /// Repaints rectangles. A waveform is thousands of them in one colour, so the last answer is kept.
 pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
