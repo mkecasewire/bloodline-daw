@@ -4,7 +4,17 @@
 
 A **note clip** holds notes instead of a recording. The instrument of its track plays them.
 
+## Add an instrument track
+
+1. Below the tracks on the right, choose **Instrument track**, or press **Alt+Shift+T**. The track
+   starts with a synth, and its sounds open at the bottom.
+2. Pick another sound or another kind of instrument there. The small keys beside **FX** on the
+   track open this panel again.
+3. **Double-click** an empty place on the track to write notes. The new clip is one bar long.
+
 ## Make a note clip
+
+On an instrument track, double-click an empty place. On any track:
 
 1. Right-click an empty place on a track and choose **New note clip**. The clip starts there and
    lasts one bar. For another length, drag across the time you want first, then right-click it.
