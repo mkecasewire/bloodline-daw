@@ -107,7 +107,13 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Curve => m.grab_band(t.x, t.y)
     }
     if t.clicks == 2 {
-        if grab is .Head { id } | .Strip { id } { m.start_edit(.Track { id }); return }
+        if grab is .Head { id } {
+            // Unlike the FX button, a second double click leaves the panel open.
+            if m.dock is .Some(d) && d.track == id { return }
+            m.show_effects(id)
+            return
+        }
+        if grab is .Strip { id } { m.start_edit(.Track { id }); return }
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if area is .Map { m.fit(); return }

@@ -19,6 +19,21 @@ pub fn Model.detail_clip(m: Model) -> Option<u32> {
     if m.song.clip(id).is_some() { .Some(id) } else { .None }
 }
 
+/// Selects the chosen track's clip at the start marker, or else its first one.
+pub fn Model.pick_track_clip(mut m: Model) {
+    let first: Option<(u32, f64)> = .None
+    for c in m.song.project().clips {
+        if m.track != .Some(c.track) { continue }
+        if c.start <= m.marker && m.marker < c.end(m.bpm()) { first = .Some((c.id, c.start)); break }
+        if first is .Some(f) && f.1 <= c.start { continue }
+        first = .Some((c.id, c.start))
+    }
+    let .Some(found) = first else { return }
+    m.picked = [found.0]
+    m.range = .None
+    m.on_track = false
+}
+
 /// The height of the clip detail, the effects or the recording panel under the lanes; 0 when none shows.
 pub fn Model.detail_h(m: Model) -> f64 { if m.dock.is_some() { m.dock_h() } else if m.rec.open || m.detail_clip().is_some() { DETAIL_H } else { 0.0 } }
 
