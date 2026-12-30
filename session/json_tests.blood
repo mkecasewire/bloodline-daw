@@ -80,9 +80,9 @@ test "damaged projects are refused and change nothing" {
     let good = saved_song()
     // Each row replaces one piece of a good file.
     let cases: Vec<(str, str, str)> = [
-        ("\"version\":2", "\"version\":3", "made by a different version of Bloodline"),
-        ("\"version\":2", "\"version\":0", "made by a different version of Bloodline"),
-        ("\"version\":2", "\"version\":\"1\"", "not a Bloodline project"),
+        ("\"version\":3", "\"version\":4", "made by a different version of Bloodline"),
+        ("\"version\":3", "\"version\":0", "made by a different version of Bloodline"),
+        ("\"version\":3", "\"version\":\"1\"", "not a Bloodline project"),
         ("\"bpm\":97.3", "\"bpm\":19.9", "invalid tempo"),
         ("\"beats_per_bar\":4", "\"beats_per_bar\":0", "invalid beats per bar"),
         ("\"loop_end\":16.0", "\"loop_end\":0.1", "invalid loop"),
@@ -91,7 +91,7 @@ test "damaged projects are refused and change nothing" {
         ("My \\\"song\\\" é", "", "invalid project name"),
         ("\"next_id\":3", "\"next_id\":2", "invalid id"),
         ("\"next_id\":3", "\"next_id\":4294967295", "invalid id"),
-        ("\"id\":2", "\"id\":1", "two tracks, clips or sends share an id"),
+        ("\"id\":2", "\"id\":1", "two tracks, clips, sends or devices share an id"),
         ("\"id\":2", "\"id\":0", "invalid id"),
         ("\"colour\":0", "\"colour\":12", "invalid track"),
         ("\"pan\":0.0", "\"pan\":1.5", "invalid track"),

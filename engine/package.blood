@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "audio", source: .Blood, caps: [.Fs] },
         Dep { name: "stretch", caps: [.Fs] },
+        Dep { name: "meter", caps: [.Fs] },
         Dep { name: "catalog", caps: [] },
         Dep { name: "fx", caps: [.Fs] },
     ]

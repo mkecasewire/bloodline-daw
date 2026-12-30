@@ -1,10 +1,12 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { createAudio, loadEngine } from './audio.js'
 import { start } from './blood-ui/host.js'
+import { Engine } from './engine.js'
+import { packProject, unpackProject } from './bundle.js'
 import { findInFolder, findInList, unpackSet } from './live-set.js'
 import { createOutput } from './output.js'
 import { openSettings } from './settings.js'
-import { openStore } from './store.js'
+import { openStore, savedSampleIds } from './store.js'
 import { breathe, chunks, drainEffects, lend, planBpm, pull } from './wasm.js'
 
 const EFFECT = {
@@ -18,10 +20,15 @@ const EFFECT = {
   chooseLiveSet: 11,
   chooseAudioFolder: 12,
   buildLiveSet: 13,
+  measure: 14,
+  measureFile: 15,
   preview: 20,
   stopPreview: 21,
   previewVolume: 22,
   dropFile: 23,
+  saveFile: 24,
+  chooseFile: 25,
+  openFile: 26,
   preferences: 40,
   allowOutputs: 41,
   useOutput: 42,
@@ -32,6 +39,12 @@ const DEMO_LOOPS = ['Drums', 'Bass', 'Chords', 'Lead']
 const DEMO_BPM = 112
 const SAVE_DELAY_MS = 500
 const LINE_PIXELS = 24
+// The 24-bit stereo files `bounce` makes, and the most frames `bl_measure_audio` takes.
+const WAV_HEADER = 44
+const WAV_FRAME = 6
+const MEASURE_FRAMES = 4096
+// Read in larger pieces, because the page draws between them.
+const READ_BYTES = 16 * MEASURE_FRAMES * WAV_FRAME
 
 const surface = document.getElementById('surface')
 const overlay = document.getElementById('drop')
@@ -39,11 +52,15 @@ const notice = document.getElementById('error')
 const picker = document.getElementById('files')
 const setPicker = document.getElementById('live-set')
 const folderPicker = document.getElementById('audio-folder')
+const projectPicker = Object.assign(document.createElement('input'), { type: 'file', accept: '.bloodline' })
 
 let ui = null
 let revision = 0n
 let planFrame = 0
 let saveTimer = 0
+// The project file to open once the app agrees, and a token while its contents replace the stored project.
+let projectFile = null
+let opening = null
 let jobs = Promise.resolve()
 
 const lines = new Set()
@@ -172,7 +189,22 @@ function perform(effect, argument) {
       return chooseAudioFolder()
     case EFFECT.buildLiveSet:
       return enqueue(buildLiveSet)
+    case EFFECT.measure:
+      return audio.measure(argument)
+    case EFFECT.measureFile: {
+      const plan = readPlan()
+      return enqueue(() => measureFile(plan))
+    }
+    case EFFECT.saveFile:
+      return saveCopy()
+    case EFFECT.chooseFile:
+      return projectPicker.click()
+    case EFFECT.openFile: {
+      const file = projectFile
+      return enqueue(() => openProjectFile(file))
+    }
     case EFFECT.newProject:
+      opening = null
       audio.dropSamples()
       return store.clear()
     case EFFECT.preferences:
@@ -224,13 +256,17 @@ function readPlan(material = 0) {
   return pull(exports, Float64Array, (ptr, length) => exports.app_plan(handle, material, ptr, length))
 }
 
+/** The project of an app instance as JSON. Empty when the app is already closed. */
+function projectJson(handle) {
+  return pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_save(handle, ptr, length))
+}
+
 function saveNow() {
-  if (!saveTimer) return
+  // While a file is being opened, the old project must not be written over it.
+  if (!saveTimer || opening) return
   clearTimeout(saveTimer)
   saveTimer = 0
-  const { exports, handle } = ui
-  const json = pull(exports, Uint8Array, (ptr, length) => exports.app_save(handle, ptr, length))
-  // Empty when the app is already closed.
+  const json = projectJson(ui.handle)
   if (!json.length) return
   store.saveProject(json).then((ok) => {
     // A newer change is still waiting to be saved.
@@ -238,11 +274,18 @@ function saveNow() {
   })
 }
 
-function onState({ position, playing, peaks }) {
+function onState({ position, playing, peaks, measured }) {
   if (!ui) return
   const { exports, handle } = ui
   exports.app_transport(handle, position, playing)
   lend(exports, [peaks], (ptr, length) => exports.app_meters(handle, ptr, length))
+  if (measured) showMeasured(0, measured)
+  ui.wake()
+}
+
+/** `kind` is 0 for what plays and 1 for the exported file. */
+function showMeasured(kind, values) {
+  lend(ui.exports, [values], (ptr, length) => ui.exports.app_measured(ui.handle, kind, ptr, length))
   ui.wake()
 }
 
@@ -452,16 +495,116 @@ async function ask(url, question, transfer = []) {
   }
 }
 
+function download(blob, name) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+}
+
+/** Runs `use` with a second, hidden instance of the app, to work on a project without touching the open one. */
+function withHiddenApp(use) {
+  const app = ui.exports.open_surface(1, 1, 0)
+  try {
+    return use(app)
+  } finally {
+    ui.exports.close_surface(app)
+  }
+}
+
+function loadInto(handle, json) {
+  return !!lend(ui.exports, [json], (ptr, length) => ui.exports.app_load(handle, ptr, length))
+}
+
+function saveCopy() {
+  const json = projectJson(ui.handle)
+  const saved = ui.exports.app_revision(ui.handle)
+  if (json.length) enqueue(() => saveProjectFile(json, saved))
+}
+
+const files = (count) => `${count} audio ${count === 1 ? 'file' : 'files'}`
+
+async function saveProjectFile(whole, saved) {
+  let done = ''
+  status('Saving a copy…')
+  try {
+    let unused = 0
+    const json = withHiddenApp((app) => {
+      if (!loadInto(app, whole)) throw Error('The project could not be saved to a file.')
+      // The app forgets only audio that no clip uses.
+      for (const id of savedSampleIds(whole)) unused += ui.exports.app_import_cancel(app, id)
+      return projectJson(app)
+    })
+    const ids = [...savedSampleIds(json)]
+    const samples = new Map()
+    for (const [i, id] of ids.entries()) {
+      status(`Reading audio file ${i + 1} of ${ids.length}…`)
+      const sample = await store.sample(id)
+      if (sample) samples.set(id, sample)
+    }
+    status('Writing the project file…')
+    const file = await packProject(json, samples)
+    const title = JSON.parse(new TextDecoder().decode(json)).project.name
+    const name = `${title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')}.bloodline`
+    download(file, name)
+    const missing = ids.length - samples.size
+    if (missing) show(`${files(missing)} missing from storage could not be put into ${name}.`)
+    // Opening another project may skip its question only if this file holds everything.
+    if (!missing && !unused) ui.exports.app_file_saved(ui.handle, saved)
+    done = unused ? `Saved ${name} without ${files(unused)} that no clip uses.` : `Saved ${name}.`
+  } finally {
+    status(done)
+  }
+}
+
+/** Lets the app ask before the file replaces the project. It answers with an effect. */
+function offerProjectFile(file) {
+  projectFile = file
+  ui.exports.app_file_ready(ui.handle)
+  ui.wake()
+}
+
+async function openProjectFile(file) {
+  status(`Reading ${file.name}…`)
+  try {
+    const unpacked = await unpackProject(file).catch((error) => {
+      throw Error(`${file.name} was not opened. ${error.message}`)
+    })
+    const json = withHiddenApp((app) => loadInto(app, unpacked.json) && projectJson(app))
+    if (!json) throw Error(`${file.name} was not opened. It is damaged, or made by a different version of Bloodline.`)
+    const ids = [...savedSampleIds(json)]
+    const samples = new Map(ids.filter((id) => unpacked.samples.has(id)).map((id) => [id, unpacked.samples.get(id)]))
+    saveNow()
+    const mine = (opening = {})
+    const stored = await store.openProject(json, samples, (count, total) => {
+      status(`Storing the audio of ${file.name}: ${count} of ${total}…`)
+    })
+    // The user started a new project in the meantime.
+    if (opening !== mine) return
+    opening = null
+    if (!stored) return saveNow()
+    audio.stop()
+    audio.seek(0)
+    audio.dropSamples()
+    // Without the empty project in between, opening the same arrangement again would look like no change, and the
+    // engine would not get its audio back.
+    loadInto(ui.handle, withHiddenApp(projectJson))
+    loadInto(ui.handle, json)
+    ui.exports.app_file_saved(ui.handle, ui.exports.app_revision(ui.handle))
+    const missing = ids.length - samples.size
+    if (missing) show(`${file.name} lacks ${files(missing)}, so the clips that use them are silent.`)
+  } finally {
+    status('')
+  }
+}
+
 async function exportWav(plan) {
   const progress = 'Exporting the mix…'
   status(progress)
   try {
     const { wav, peak, missing } = await audio.bounce(plan)
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(wav)
-    link.download = 'Bloodline mix.wav'
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+    download(wav, 'Bloodline mix.wav')
     if (peak > 1) {
       const over = (20 * Math.log10(peak)).toFixed(1)
       show(`The mix was ${over} dB too loud, so the exported file was turned down by that much to avoid distortion.`)
@@ -469,6 +612,39 @@ async function exportWav(plan) {
     if (missing) show(`${missing} audio files are missing from storage and are silent in the export.`)
   } finally {
     status('')
+  }
+}
+
+/** Measures the very bytes an export would write. */
+async function measureFile(plan) {
+  let measured = new Float32Array(0)
+  status('Measuring the song…')
+  try {
+    const { wav, missing } = await audio.bounce(plan)
+    const rate = new DataView(await wav.slice(0, WAV_HEADER).arrayBuffer()).getUint32(24, true)
+    const engine = new Engine(await WebAssembly.compile(await loadEngine()), rate)
+    const { x, handle } = engine
+    x.bl_measure(handle, 1)
+    for (let at = WAV_HEADER; at < wav.size; at += READ_BYTES) {
+      const bytes = new DataView(await wav.slice(at, at + READ_BYTES).arrayBuffer())
+      const frames = bytes.byteLength / WAV_FRAME
+      const sides = [new Float32Array(frames), new Float32Array(frames)]
+      for (let i = 0; i < frames; i++) {
+        for (const [side, data] of sides.entries()) {
+          const from = i * WAV_FRAME + side * 3
+          data[i] = (bytes.getUint16(from, true) | (bytes.getInt8(from + 2) << 16)) / 0x800000
+        }
+      }
+      for (let from = 0; from < frames; from += MEASURE_FRAMES) {
+        const parts = sides.map((data) => data.subarray(from, from + MEASURE_FRAMES))
+        if (!lend(x, parts, (...slices) => x.bl_measure_audio(handle, ...slices))) throw Error('The song could not be measured.')
+      }
+    }
+    measured = pull(x, Float32Array, (ptr, length) => x.bl_measured(handle, ptr, length))
+    if (missing) show(`${missing} audio files are missing from storage and are silent in the measurement.`)
+  } finally {
+    status('')
+    showMeasured(1, measured)
   }
 }
 
@@ -483,6 +659,26 @@ setPicker.addEventListener('change', () => {
   setPicker.value = ''
   if (file) enqueue(() => openLiveSet(file))
 })
+
+projectPicker.addEventListener('change', () => {
+  const [file] = projectPicker.files
+  projectPicker.value = ''
+  if (file) offerProjectFile(file)
+})
+
+// Taken here, before the browser's own save and open dialogs, so that they also work while typing.
+addEventListener(
+  'keydown',
+  (event) => {
+    const key = event.key.toLowerCase()
+    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || (key !== 's' && key !== 'o')) return
+    event.preventDefault()
+    if (!ui || event.repeat) return
+    if (key === 's') saveCopy()
+    else projectPicker.click()
+  },
+  { capture: true },
+)
 
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files]
@@ -514,6 +710,8 @@ addEventListener('drop', (event) => {
   const files = [...event.dataTransfer.files]
   const point = surfacePoint(event)
   if (!ui) return
+  const project = files.find((file) => /\.bloodline$/i.test(file.name))
+  if (project) return offerProjectFile(project)
   const set = files.find((file) => /\.als$/i.test(file.name))
   enqueue(() => (set ? openLiveSet(set) : importFiles(files, ...point)))
 })
