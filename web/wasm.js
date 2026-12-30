@@ -8,8 +8,8 @@ const DEVICE_WORDS = 6
 const SEND_WORDS = 4
 const CLIP_WORDS = 9
 const NOTE_WORDS = 4
-const POINT_WORDS = 2
 const LANE_WORDS = 4
+const POINT_WORDS = 2
 const CELL_WORDS = 12
 const HEADER_WORDS = 20
 
@@ -73,7 +73,7 @@ export function* chunks(channels) {
 /** Header fields used by the page and the audio thread. */
 export const planBpm = (plan) => plan[1]
 export const planMaterial = (plan) => plan[13]
-export const wholePlan = (plan) => plan[14] === 1
+export const wholePlan = (plan) => plan[14] > 0
 
 function deviceSamplesAt(plan) {
   return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10]
@@ -83,7 +83,10 @@ function clipsAt(plan) {
   return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
 }
 
-/** Where the cells of the clip launcher begin. They come last. */
+/** Where the changes of the tempo and signature begin, which only a song without cells can have. They end a plan. */
+export const changesAt = (plan) => plan.length - Math.max(0, plan[14] - 1)
+
+/** Where the cells of the clip launcher begin. They end a plan too. */
 const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
 
 /** The ids of the samples that devices, clips and cells use, each once. */
@@ -103,8 +106,8 @@ export function renameClips(plan, name) {
   return words
 }
 
-/** Where the notes of a whole plan begin. */
-const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+/** Where the notes begin. A short plan has none and no counts of them. */
+const notesAt = (plan) => clipsAt(plan) + plan[15] * CLIP_WORDS + (wholePlan(plan) ? plan[8] : 0)
 
 /** The notes of a whole plan, each as start and end in seconds, key and velocity. */
 export function planNotes(plan) {

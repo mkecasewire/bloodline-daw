@@ -13,7 +13,7 @@ function rig(t) {
   names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: globals[i] }))
   const played = []
   const notes = []
-  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [] }
+  const seen = { keys: [], devices: [], problems: [], wheels: [], moves: [], gone: [] }
   // The context's clock is a second behind that of the page.
   const context = { state: 'running', currentTime: 0, getOutputTimestamp: () => ({ contextTime: 1, performanceTime: 2000 }) }
   const live = createLivePlay({
@@ -24,6 +24,7 @@ function rig(t) {
     onWheels: (move) => seen.moves.push(move),
     onKeys: (keys) => seen.keys.push(keys),
     onDevices: (devices) => seen.devices.push(devices),
+    onGone: (names) => seen.gone.push(names),
     report: (text) => seen.problems.push(text),
   })
   t.after(() => {
@@ -156,4 +157,27 @@ test('a note written in the editor sounds for a moment, is not recorded, and giv
   live.setTrack(4)
   assert.deepEqual(take(), ['3 64 1 true', '3 64 0 false'])
   assert.deepEqual(notes, [])
+})
+
+test('a keyboard that goes with keys down leaves none sounding, is named once and plays again when it returns', async (t) => {
+  const { live, access, port, midi, take, seen } = rig(t)
+  live.setTrack(7)
+  await live.useMidi()
+  midi([0xb0, 64, 127])
+  midi([0x90, 60, 100])
+  midi([0x90, 64, 100])
+  midi([0x80, 60, 0])
+  take()
+  port.state = 'disconnected'
+  access.onstatechange({})
+  access.onstatechange({})
+  assert.deepEqual(take().sort(), ['7 60 0 false', '7 64 0 false'])
+  assert.deepEqual(seen.gone, [['Keys']])
+  // It may come back as a new object.
+  const again = { ...port, state: 'connected', onmidimessage: null }
+  access.inputs.set('p', again)
+  access.onstatechange({})
+  assert.deepEqual(seen.gone, [['Keys'], []])
+  again.onmidimessage({ data: [0x90, 60, 127], receivedTime: 2500 })
+  assert.deepEqual(take(), ['7 60 1 true'])
 })

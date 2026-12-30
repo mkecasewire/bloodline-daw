@@ -1,0 +1,153 @@
+/// Tests for tempos and time signatures from other programs. The beats and seconds are worked out by hand.
+namespace app
+
+priv fn line_of(points: [(f64, f64)]) -> Vec<ableton.Point> { [ableton.Point { time: p.0, value: p.1 } for p in points] }
+
+priv fn tempo_list(points: [session.TempoPoint]) -> str { std.text.join(["${short_number(p.beat, 3)}:${short_number(p.bpm, 3)}${if p.ramp { "/" } else { "" }}" for p in points], " ") }
+
+priv fn meters(xs: [session.Signature]) -> Vec<(u32, u32)> { [(x.bar, x.beats) for x in xs] }
+
+test "jumps and slides stay what they are where nothing is stretched" {
+    assert tempo_list(import_tempo(line_of([(0.0, 120.0), (8.0, 120.0), (8.0, 60.0), (16.0, 120.0)]), []).points) == "0:120 8:60 16:120/"
+    // A slide that ends in a jump arrives just before it, and a course may begin late.
+    assert tempo_list(import_tempo(line_of([(0.0, 120.0), (8.0, 60.0), (8.0, 90.0)]), []).points) == "0:120 7.999:60/ 8:90"
+    assert tempo_list(import_tempo(line_of([(4.0, 120.0), (8.0, 60.0)]), []).points) == "0:120 4:120 8:60/"
+}
+
+test "a slide under stretched clips goes in steps that keep the beats" {
+    // From 60 to 120 over 16 beats: beat n is at 16 ln(1 + n / 16) seconds.
+    let made = import_tempo(line_of([(0.0, 60.0), (16.0, 120.0), (24.0, 120.0)]), [(4.0, 8.0)])
+    assert made.stepped && !made.points.view_of().any({ p => p.ramp }) && made.points.len() > 4 && made.points.len() <= 17
+    let .Some(tempo) = session.Tempo.new(made.points.clone()) else { assert false; return }
+    for n in 0..17u64 {
+        let second = 16.0 * std.f64.log1p(n.to_f64() / 16.0)
+        assert (session.beats_to_seconds(n.to_f64(), tempo) - second).abs() <= 0.00501
+    }
+    assert (session.beats_to_seconds(24.0, tempo) - 16.0 * std.f64.log1p(1.0) - 4.0).abs() < 0.000001
+    // A clip somewhere else leaves the slide alone.
+    assert !import_tempo(line_of([(0.0, 60.0), (16.0, 120.0)]), [(16.0, 20.0)]).stepped
+}
+
+test "more tempos than a song can have" {
+    // 3000 beats at 100 and 101 in turn: 1500 of each.
+    let points: Vec<(f64, f64)> = []
+    for i in 0..3000u64 {
+        let bpm: f64 = if i % 2 == 0 { 100.0 } else { 101.0 }
+        points.push((i.to_f64(), bpm))
+        points.push((i.to_f64() + 1.0, bpm))
+    }
+    let made = import_tempo(line_of(points), [])
+    assert made.stepped && made.points.len() <= session.MAX_CHANGES
+    let .Some(tempo) = session.Tempo.new(made.points.clone()) else { assert false; return }
+    let second = 1500.0 * 60.0 / 100.0 + 1500.0 * 60.0 / 101.0
+    assert (session.beats_to_seconds(3000.0, tempo) - second).abs() <= made.off + 0.01
+}
+
+test "signatures from beats" {
+    let (list, off) = import_meter(4, [(8.0, 3u32), (14.0, 4u32)])
+    assert off == 0 && meters(list) == [(0u32, 4u32), (2u32, 3u32), (4u32, 4u32)]
+    // Six beats of 4/4 are a bar of four and one of two.
+    let (cut, none) = import_meter(4, [(6.0, 3u32)])
+    assert none == 0 && meters(cut) == [(0u32, 4u32), (1u32, 2u32), (2u32, 3u32)]
+    // Half a beat cannot be cut, and what comes before that line cannot go back.
+    let (moved, count) = import_meter(4, [(7.5, 3u32), (7.6, 2u32)])
+    assert count == 1 && meters(moved) == [(0u32, 4u32), (2u32, 2u32)]
+    let many: Vec<(f64, u32)> = [((i + 1).to_f64() * 12.0, if i % 2 == 0 { 3u32 } else { 4u32 }) for i in 0..3000u64]
+    let (full, lost) = import_meter(4, many)
+    assert full.len() <= session.MAX_CHANGES && lost > 0
+}
+
+// A second-long loop of 8 seconds at 120, warped or not, on the timeline.
+priv fn tape(start: str, end: str, warped: str) -> str {
+    "<AudioClip>${val("CurrentStart", start)}${val("CurrentEnd", end)}<Loop>${val("LoopStart", "0")}${val("LoopEnd", "0")}${val("StartRelative", "0")}${val("LoopOn", "false")}</Loop>${val("IsWarped", warped)}<WarpMarkers><WarpMarker SecTime=\"0\" BeatTime=\"0\" /><WarpMarker SecTime=\"8\" BeatTime=\"16\" /></WarpMarkers>${val("SampleVolume", "1")}<SampleRef><FileRef>${val("Path", "D:/a.wav")}</FileRef>${val("DefaultDuration", "64000")}${val("DefaultSampleRate", "8000")}</SampleRef></AudioClip>"
+}
+
+priv fn timed_set(tempo: [(str, str)], clips: str, slots: str) -> ableton.Set {
+    let t = live_strip("AudioTrack", 3, -1, "Tape", [], "", clips, "").replace("ClipTimeable>", "Sample>").replace("<MainSequencer>", "<MainSequencer>$slots")
+    let main = "<MasterTrack><AutomationEnvelopes><Envelopes>${curve("50", tempo)}</Envelopes></AutomationEnvelopes><DeviceChain><Mixer><Tempo>${val("Manual", "120")}<AutomationTarget Id=\"50\" /></Tempo></Mixer></DeviceChain></MasterTrack>"
+    ableton.read(std.bytes.of_str("<Ableton><LiveSet><Tracks>$t</Tracks>$main</LiveSet></Ableton>")) catch { ableton.Refused { .. } => ableton.Set {} }
+}
+
+test "warped clips of a Live set stay on the beat across a jump, and others keep their speed" {
+    let set = timed_set([("0", "120"), ("8", "120"), ("8", "60")], "${tape("4", "12", "true")}${tape("20", "28", "false")}", "")
+    let (song, report) = live_song("Song", set, [1], Vst {}, [])
+    assert tempo_list(song.tempos) == "0:120 8:60"
+    // Four beats of the recording on each side. At 60, eight beats last eight seconds.
+    assert [(c.start, c.offset, c.dur, c.tempo) for c in song.clips] == [(4.0, 0.0, 2.0, 120.0), (8.0, 2.0, 2.0, 120.0), (20.0, 0.0, 8.0, 0.0)]
+    assert says(report.came, "The tempo with its changes: 2.") && report.changed.is_empty() && report.left_out.is_empty()
+}
+
+test "a slide of a Live set under a warped clip is played in steps, and the report says so" {
+    let set = timed_set([("0", "120"), ("8", "120"), ("16", "60")], tape("4", "20", "true"), "")
+    let (song, report) = live_song("Song", set, [1], Vst {}, [])
+    assert says(report.changed, "small steps") && says(report.changed, "within 5 ms")
+    let .Some(tempo) = session.Tempo.new(song.tempos.clone()) else { assert false; return }
+    // One piece after another, without a gap in the song or in the recording.
+    let (beat, second) = (4.0f64, 0.0f64)
+    for c in song.clips {
+        assert (c.start - beat).abs() < 0.000001 && (c.offset - second).abs() < 0.000001 && tempo.holds(c.start, c.start + c.dur * 2.0)
+        beat += c.dur * 2.0
+        second += c.dur
+    }
+    assert (beat - 20.0).abs() < 0.000001 && song.clips.len() > 3
+}
+
+priv fn launched(clip: str) -> str { "<ClipSlotList><ClipSlot><ClipSlot><Value>${clip.replace(val("LoopEnd", "0"), val("LoopEnd", "4"))}</Value></ClipSlot></ClipSlot></ClipSlotList>" }
+
+test "changes of tempo and the Session View" {
+    let moves = [("0", "120"), ("8", "120"), ("8", "60")]
+    let (song, report) = live_song("Song", timed_set(moves, tape("0", "4", "true"), launched(tape("0", "4", "true"))), [1], Vst {}, [])
+    assert song.tempos.len() == 2 && song.rows.is_empty() && song.cells.is_empty() && says(report.left_out, "The Session View")
+    // Without an arrangement, the launcher is what the set is about.
+    let (other, told) = live_song("Song", timed_set(moves, "", launched(tape("0", "4", "true"))), [1], Vst {}, [])
+    assert other.tempos.is_empty() && other.cells.len() == 1 && says(told.left_out, "Changes of the tempo")
+}
+
+test "a tempo too far from a recording, and tempos that make no sense" {
+    // 20 is a sixth of 120.
+    let (song, report) = live_song("Song", timed_set([("0", "120"), ("8", "120"), ("8", "20")], tape("4", "12", "true"), ""), [1], Vst {}, [])
+    assert song.clips.len() == 1 && song.clips[0].dur == 2.0 && says(report.left_out, "1 piece of warped clips")
+    for (at, x) in [("nan", "inf"), ("-5", "-1"), ("1e300", "1e300"), ("0", "0"), ("999999", "1")] {
+        let (odd, _) = live_song("Song", timed_set([("0", "120"), (at.clone(), x.clone()), ("4", "60"), ("4", "60"), ("4", "61")], tape("0", "8", "true"), ""), [1], Vst {}, [])
+        let s = session.Session.new()
+        assert s.arrange(move odd)
+    }
+}
+
+test "a MIDI file with three tempos and two signatures, in and out again" {
+    // 4/4 for two bars, then 3/4. The second part begins in the second bar of three, on beat 11.
+    let song = midi.Song {
+        tracks: [part("One", 0, [(0.0, 1.0, 60), (8.0, 1.0, 62)]), part("Two", 1, [(12.0, 1.0, 64)])]
+        tempos: [midi.Tempo { beat: 0.0, bpm: 120.0 }, midi.Tempo { beat: 4.0, bpm: 60.0 }, midi.Tempo { beat: 11.0, bpm: 150.0 }]
+        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 8.0, numerator: 3, denominator: 4 }]
+    }
+    let r = Rig.empty()
+    assert r.m.import_midi("three", file_of(song), -1.0, -1.0)
+    let p = r.m.song.project()
+    assert tempo_list(p.bpm.points()) == "0:120 4:60 11:150" && meters(p.beats_per_bar.signatures()) == [(0u32, 4u32), (2u32, 3u32)]
+    assert clips(r) == "0:0+11 1:11+3" && r.m.notice == "Imported 2 parts from three at 120 BPM."
+    // Four beats at 120, seven at 60.
+    assert session.beats_to_seconds(11.0, r.m.bpm()) == 9.0
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
+    assert got.song.tempos == song.tempos && [(s.beat, s.numerator) for s in got.song.signatures] == [(0.0, 4u8), (8.0, 3u8)]
+    // One undo takes everything away, and a song with clips keeps its own time.
+    assert r.m.song.undo() && r.m.bpm().is_steady() && r.m.bars().is_steady()
+    let other = Rig.new()
+    assert other.m.import_midi("three", file_of(song), at(0.0), 400.0)
+    assert other.m.bpm().is_steady() && other.m.bars().is_steady() && other.m.notice.contains("tempo changes, meter changes")
+}
+
+test "a MIDI file with more changes than fit, and with an odd signature" {
+    let song = midi.Song {
+        tracks: [part("One", 0, [(0.0, 1.0, 60)])]
+        tempos: [midi.Tempo { beat: i.to_f64(), bpm: if i % 2 == 0 { 100.0 } else { 120.0 } } for i in 0..1500u64]
+        signatures: [midi.Signature { beat: 0.0, numerator: 4, denominator: 4 }, midi.Signature { beat: 4.0, numerator: 7, denominator: 8 }]
+    }
+    let r = Rig.empty()
+    assert r.m.import_midi("many", file_of(song), -1.0, -1.0)
+    assert r.m.bpm().points().len() <= session.MAX_CHANGES && r.m.bars().is_steady()
+    assert r.m.notice.contains("some of its 1500 tempo changes") && r.m.notice.contains("its meter of 7/8")
+    // 750 beats at each tempo.
+    assert (session.beats_to_seconds(1500.0, r.m.bpm()) - 825.0).abs() < 1.0
+}

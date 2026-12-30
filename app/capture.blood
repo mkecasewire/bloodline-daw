@@ -49,7 +49,7 @@ priv fn Model.begin_capture(mut m: Model) {
     if m.taking() { m.notice = stop_first("capture a performance"); return }
     if p.loop_on { m.notice = "Turn off the loop (Ctrl+L) to capture a performance."; return }
     if m.launched() { m.notice = "Press All back first, so that the performance starts from the song."; return }
-    m.capture = Capture { on: true, bpm: p.bpm }
+    m.capture = Capture { on: true, bpm: p.bpm.start() }
 }
 
 /// A launch that the engine accepted: the action and id of `bl_launch`, the frame of the switch, the first frame that
@@ -95,7 +95,7 @@ pub fn Model.check_capture(mut m: Model) {
         if !seen.insert(t.track) { continue }
         if t.to is .Cell { clip } && !p.cells.view_of().any({ c => c.clip is .Some(x) && x.id == clip.id }) { lost = true }
     }
-    if p.bpm == m.capture.bpm && !p.loop_on && !lost { return }
+    if p.bpm.start() == m.capture.bpm && !p.loop_on && !lost { return }
     m.end_capture()
     if m.notice.is_empty() { m.notice = "The capture ended, because the tempo, the loop or a cell that played changed." }
 }

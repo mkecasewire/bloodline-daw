@@ -238,7 +238,7 @@ priv fn write_held(mut m: Model, move h: Held) {
     if !h.moved && (!had || h.seen - h.since < (BACK_S * 1000000000.0).to_u64()) { return }
     h.end_run(m)
     let keep = m.moves.fresh.contains(of)
-    let back = session.seconds_to_beats(BACK_S, m.bpm())
+    let back = m.bpm().after(m.playhead(), BACK_S) - m.playhead()
     // In a project that is nearly full of points a rougher curve is better than none.
     let runs = std.mem.replace(mut h.runs, [])
     for coarse in [4.0f64, 16.0, 0.0] {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
 /** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
@@ -108,4 +108,18 @@ test('a part holds only what reaches into it', () => {
   assert.deepEqual(part.runs.map((r) => r.text), ['b'])
   assert.equal(part.strokeCount, 1)
   assert.deepEqual([...part.strokes], [...whole.strokes.slice(STRIDE.stroke)])
+})
+
+test('it says whether what floats above the page changed', () => {
+  const page = (x, menu) => {
+    const whole = frame([[x, 0, 9, 9], [100, 0, menu, 9]])
+    new DataView(whole.quads.buffer).setUint32(STRIDE.quad + QUAD.flags, QUAD_OVERLAY, true)
+    return whole
+  }
+  const changes = createChanges()
+  changes.next(page(0, 9), 'a', 1000, 500, 1)
+  changes.next(page(20, 9), 'a', 1000, 500, 1)
+  assert.equal(changes.overlay, false)
+  changes.next(page(20, 12), 'a', 1000, 500, 1)
+  assert.equal(changes.overlay, true)
 })

@@ -1,18 +1,38 @@
 // Notes played by hand during a take. See "Recording notes" in docs/architecture.md.
 
+// How long a note waits at most until `keep` gets it.
+const KEEP_MS = 250
+
 /**
  * Times the notes of a take from its first beat. `send(seconds, pitch, velocity, on)` gets each one, in seconds from
  * when the player heard that beat; notes of the count-in come before 0. `turn(seconds, bend, modulation)` gets the wheels. `rate()` is the sample rate of the audio clock.
+ * `keep(events, seconds)` gets the same again, soon after, to store it: a list of `[what, seconds, a, b]` with 0 for a key
+ * that goes up, 1 for one that goes down (pitch, velocity) and 2 for the wheels (bend, modulation); `seconds` is how far
+ * the take was.
  */
-export function createLiveTake({ rate, send, turn }) {
+export function createLiveTake({ rate, send, turn, now, keep }) {
   // The take under way: when its first beat is heard, and the notes that came before that was known.
   let take = null
   // Where the wheels are, which a take that begins has to know.
   let wheels = null
 
+  let fresh = []
+  let timer = 0
+
+  function hand() {
+    clearTimeout(timer)
+    timer = 0
+    if (fresh.length) keep(fresh, Math.max(fresh.at(-1)[1], now() - take.from))
+    fresh = []
+  }
+
   function pass(from, { type, pitch, velocity, time, bend, modulation }) {
-    if (type === 'wheels') turn(time - from, bend, modulation)
-    else send(time - from, pitch, velocity, type === 'on')
+    const at = time - from
+    const wheels = type === 'wheels'
+    if (wheels) turn(at, bend, modulation)
+    else send(at, pitch, velocity, type === 'on')
+    fresh.push(wheels ? [2, at, bend, modulation] : [type === 'on' ? 1 : 0, at, pitch, velocity ?? 0])
+    timer ||= setTimeout(hand, KEEP_MS)
   }
 
   function hear(event) {
@@ -44,7 +64,13 @@ export function createLiveTake({ rate, send, turn }) {
       hear(wheels)
     },
 
+    /** Whether a take is under way. */
+    active: () => !!take,
+
     end() {
+      clearTimeout(timer)
+      timer = 0
+      fresh = []
       take = null
     },
   }

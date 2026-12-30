@@ -6,6 +6,9 @@ namespace notefx
 @derive(Copy, Eq, Show)
 pub enum Kind { Arpeggiator, Chord, Scale, Echo, Strength, Length, Range }
 
+/// The effect with a number of `catalog`.
+pub fn kind_of(code: u32) -> Option<Kind> { if code == catalog.NOTE_SCALE { .Some(.Scale) } else { .None } }
+
 /// Every kind, in menu order.
 pub const KINDS: [Kind; 7] = [.Arpeggiator, .Chord, .Scale, .Echo, .Strength, .Length, .Range]
 
@@ -34,13 +37,6 @@ pub const CHORD_FOLLOW: u32 = 6
 pub const CHORD_TONIC: u32 = 7
 /// Position in `SCALE_NAMES`.
 pub const CHORD_SCALE: u32 = 8
-
-/// The scale's first note, C = 0.
-pub const SCALE_TONIC: u32 = 0
-/// Position in `SCALE_NAMES`.
-pub const SCALE_SCALE: u32 = 1
-/// 0 moves other keys to the nearest note of the scale (down when two are as near), 1 drops them.
-pub const SCALE_DROP: u32 = 2
 
 /// Time between repeats, with the choices of `ARP_STEP`.
 pub const ECHO_STEP: u32 = 0
@@ -120,10 +116,7 @@ pub fn Kind.params(kind: Kind) -> Vec<catalog.Param> {
             whole("Follow scale", "", 0.0, 1.0, 0.0), whole("Tonic", "", 0.0, 11.0, 0.0),
             whole("Scale", "", 0.0, 12.0, 0.0),
         ]
-        .Scale => [
-            whole("Tonic", "", 0.0, 11.0, 0.0), whole("Scale", "", 0.0, 12.0, 0.0),
-            whole("Drop other keys", "", 0.0, 1.0, 0.0),
-        ]
+        .Scale => catalog.params(catalog.NOTE_SCALE)
         .Echo => [
             whole("Step", "", 0.0, 5.0, 3.0), whole("Feel", "", 0.0, 2.0, 0.0),
             whole("Repeats", "", 1.0, 8.0, 3.0), knob("Fall", "", 0.0, 1.0, 0.6),
@@ -160,6 +153,14 @@ priv fn snap(pitch: i64, tonic: f64, scale: f64) -> i64 {
         if pitch + away <= 127 && in_scale(pitch + away, tonic, scale) { return pitch + away }
     }
     pitch
+}
+
+/// The keys that a scale plays for the twelve from its tonic up, as the settings from `catalog.SCALE_MAP` on.
+pub fn scale_map(scale: u32) -> [f64; 12] {
+    let made = [0.0f64; 12]
+    if scale.to_u64() >= SCALE_NAMES.len { return made }
+    for i in 0..12i64 { made[i.to_u64()] = (snap(60 + i, 0.0, scale.to_f64()) - 59).to_f64() }
+    made
 }
 
 // Moves by steps of the scale. Outside the keyboard the result is just some pitch outside it.
