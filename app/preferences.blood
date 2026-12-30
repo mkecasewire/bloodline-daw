@@ -1,0 +1,152 @@
+/// The preferences: settings that belong to the person and this browser. The host keeps them; none is in the project.
+namespace app;
+
+/// The pages of the panel.
+@derive(Copy, Eq)
+pub enum Page { Audio, Files }
+
+/// Whether the browser lets the user choose where the sound goes.
+@derive(Copy, Eq)
+pub enum Outputs { Fixed, Hidden, Listed }
+
+/// Whether the browser may clear what is stored.
+@derive(Copy, Eq)
+pub enum Kept { May, Never, Refused, Unknown }
+
+/// What the host last said about devices and storage.
+pub struct Prefs {
+    pub outputs: Outputs = .Fixed
+    /// Names of the devices, and the chosen one counted from 1; 0 is the computer's own choice.
+    pub names: Vec<str> = []
+    pub chosen: u32 = 0
+    /// Bytes. Negative when the browser does not say.
+    pub used: f64 = -1.0
+    pub room: f64 = -1.0
+    pub kept: Kept = .Unknown
+}
+
+priv const W: f64 = 540.0
+priv const H: f64 = 270.0
+priv const PAGES_W: f64 = 130.0
+priv const TEXT_X: f64 = PAGES_W + 18.0
+
+/// Draws what is inside the panel. `preferences_h` is its height.
+pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
+    v.stack("preferences", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        block(mut v, 0.0, 0.0, PAGES_W, preferences_h(m), rgb(PANEL))
+        block(mut v, PAGES_W, 0.0, 1.0, preferences_h(m), rgb(SOFT_RULE))
+        write(mut v, "Preferences", 14.0, 12.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            choice(mut v, "audio", "Audio", PAGES_W, page is .Audio, PANEL, Msg.Preferences { page: .Audio })
+            choice(mut v, "files", "Files", PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
+        }
+        // A container of its own: text is painted before the controls of its container.
+        v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            match page { .Audio => audio_page(mut v, m.prefs), .Files => files_page(mut v, m.prefs) }
+        }
+        placed(mut v, "close", W - 90.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", "Close", .Plain, 74.0, 24.0, false, Msg.Escape) }
+    }
+}
+
+/// The panel grows with the number of devices, so that all of them are in it.
+pub fn preferences_h(m: Model) -> f64 { std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()) }
+
+/// The width of the panel.
+pub fn preferences_w() -> f64 { W }
+
+// One control at a place of its own.
+priv fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad }, body)
+}
+
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, back: u32, move msg: Msg) {
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if on { ON } else { back })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { ROW_PICKED }))
+        color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(14.0, 0.0)
+    })
+    v.button_box(key, label, px(w), px(ITEM_H), style, move msg)
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn heading(mut v: ui.View<Msg>, text: str) {
+    write(mut v, text, TEXT_X, 12.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+}
+
+priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
+    write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+}
+
+priv fn audio_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "Play sound through")
+    match p.outputs {
+        .Fixed => {
+            note(mut v, "This browser does not let a page choose the output.", 38.0)
+            note(mut v, "Sound goes to the device chosen in your computer's sound settings.", 56.0)
+        }
+        .Hidden => {
+            note(mut v, "Sound goes to the device chosen in your computer's sound settings.", 38.0)
+            note(mut v, "To list your devices, the browser asks to use the microphone.", 64.0)
+            note(mut v, "Bloodline does not record: it lets go of the microphone at once.", 82.0)
+            placed(mut v, "allow", TEXT_X, 108.0) { mut v => button(mut v, "press", "Show my devices", .On, 130.0, 26.0, false, Msg.AllowOutputs) }
+        }
+        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0) { mut v =>
+            let w = W - PAGES_W - 20.0
+            choice(mut v, "default", "The computer's default output", w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
+            for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
+                let place = i.to_u32() + 1
+                choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
+            } }
+        }
+    }
+}
+
+priv fn files_page(mut v: ui.View<Msg>, p: Prefs) {
+    heading(mut v, "Storage in this browser")
+    let used = if p.used < 0.0 { "This browser does not say how much is used." }
+        else if p.room <= 0.0 { "${size_text(p.used)} used." }
+        else { "${size_text(p.used)} used of about ${size_text(p.room)} the browser allows." }
+    note(mut v, used, 38.0)
+    match p.kept {
+        .Never => note(mut v, "The browser keeps your song and its audio until you delete them.", 64.0)
+        .Unknown => {
+            note(mut v, "The browser may clear your song and its audio when space runs low.", 64.0)
+        }
+        .May | .Refused => {
+            note(mut v, "The browser may clear your song and its audio when space runs low.", 64.0)
+            if p.kept is .Refused {
+                note(mut v, "It said no this time. Browsers often agree once you use a site more.", 82.0)
+            }
+            placed(mut v, "keep", TEXT_X, 108.0) { mut v => button(mut v, "press", "Ask the browser to keep them", .On, 190.0, 26.0, false, Msg.KeepStorage) }
+        }
+    }
+}
+
+/// A number of bytes in MB or GB.
+pub fn size_text(bytes: f64) -> str {
+    let mb = bytes / 1000000.0
+    if mb < 1000.0 { "${short_number(mb, if mb < 10.0 { 1 } else { 0 })} MB" } else { "${short_number(mb / 1000.0, if mb < 100000.0 { 1 } else { 0 })} GB" }
+}
+
+/// Takes the host's list of devices, one name on each line. False, and no change, if it does not hold together.
+pub fn Model.set_outputs(mut m: Model, state: u32, chosen: u32, text: str) -> bool {
+    let outputs: Outputs = match state { 0 => .Fixed, 1 => .Hidden, 2 => .Listed, _ => return false }
+    let names: Vec<str> = if text.is_empty() { [] } else { [line.clone() for line in text.split("\n")] }
+    if names.len() > 16 || chosen.to_u64() > names.len() { return false }
+    m.prefs.outputs = outputs
+    m.prefs.names = names
+    m.prefs.chosen = chosen
+    m.stale = true
+    true
+}
+
+/// Takes what the host knows about storage. False, and no change, for values that make no sense.
+pub fn Model.set_storage(mut m: Model, used: f64, room: f64, kept: u32) -> bool {
+    if !used.is_finite() || !room.is_finite() { return false }
+    m.prefs.kept = match kept { 0 => .May, 1 => .Never, 2 => .Refused, 3 => .Unknown, _ => return false }
+    m.prefs.used = used
+    m.prefs.room = room
+    m.stale = true
+    true
+}
