@@ -304,10 +304,10 @@ Dry and wet levels change without rebuilding the response. Only these two can be
 `synth/voicing.blood` holds what Synth, FM, Wavetable and Sampler share: the keys of one voice that slides, the copies of a note,
 the LFOs and the pitch envelope. All copies of a note are one voice for `shed`, which lets them go together.
 
-The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
+The catalogue supplies defaults, ranges and the factory presets of each keyboard. The synth maps the
 compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
-and supplies ten factory presets across plucked strings, struck bars and electric piano. Granular (109)
-takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
+and supplies factory presets across plucked strings, struck bars and electric piano. Granular (109)
+takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies
 factory presets. The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.

@@ -44,13 +44,15 @@ silent until you choose an instrument again.
 - **Organ** mixes nine drawbars. Raise the shorter stops for brightness.
   **Rotor depth** adds a rotating speaker. Under **Rotor speed**, **Off**
   means slow and **On** means fast. **Spin time** sets how long the change
-  takes. Try **Soft reed** and **Spinning brass**.
+  takes. Try **Soft reed** and **Spinning brass**, then **Gospel shout**, **Reggae bubble** and **Great church organ**.
 - **Electric piano** responds to how hard you play. Raise **Hammer hardness** for
   a brighter strike or **Pickup colour** for more bite. **Tremolo depth** adds
-  a pulse. Compare **Felt hammers** and **Bell attack**.
+  a pulse. Compare **Felt hammers** and **Bell attack**, or **Round mellow keys** and **Chopped keys**.
 - **Strings** plays plucked strings, struck bars or an electric piano. Choose with **Model**.
+  Its presets range from guitars, basses and a harp to a kalimba, a marimba, a music box and a singing bowl.
 - **Granular** turns a recording into a cloud of short grains. It is silent until you choose
-  an audio file on the left of the panel.
+  an audio file on the left of the panel. Then step through its presets: each makes something else of the same file, such as
+  **Deep frozen hum**, **Stuttering gate** or **Broken radio**.
 
 ## Make a synth wide or let it move
 
