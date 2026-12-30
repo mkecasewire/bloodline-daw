@@ -1,0 +1,187 @@
+namespace fx
+
+priv const LONG: u64 = 48_000
+
+/// The last second of two for a sine of 0.5 through these settings, left and right.
+priv fn shifted(hz: f64, rate: f64, settings: [(u64, f64)]) -> (Vec<f32>, Vec<f32>) {
+    let d = device(SHIFTER, rate.to_f32(), settings)
+    let (l, r) = both(mut d, sine(2 * rate.to_u64(), hz, 0.5, rate))
+    (l[rate.to_u64()..].to_vec(), r[rate.to_u64()..].to_vec())
+}
+
+/// The level of a frequency in one second of sound, in dB below a sine of 0.5.
+priv fn part(xs: [f32], hz: f64, rate: f64) -> f64 { db(spectrum_at(xs, hz, rate) / (0.25 * rate) + 1.0e-12) }
+
+test "a shift moves a tone by its Hertz and leaves nothing on the other side" {
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        let (up, right) = shifted(440.0, rate, [(catalog.SHIFT_BY, 100.0)])
+        assert part(up, 540.0, rate).abs() < 0.05 && part(up, 340.0, rate) < -60.0 && part(up, 440.0, rate) < -60.0
+        assert up == right
+        let (down, _) = shifted(440.0, rate, [(catalog.SHIFT_BY, 100.0), (catalog.SHIFT_WAY, 1.0)])
+        assert part(down, 340.0, rate).abs() < 0.05 && part(down, 540.0, rate) < -60.0
+        let (two, _) = shifted(440.0, rate, [(catalog.SHIFT_BY, 100.0), (catalog.SHIFT_WAY, 2.0)])
+        assert (part(two, 340.0, rate) + 6.02).abs() < 0.05 && (part(two, 540.0, rate) + 6.02).abs() < 0.05
+        // Low and high in the range of hearing too.
+        for hz in [30.0f64, 5000.0, 15_000.0] {
+            let (x, _) = shifted(hz, rate, [(catalog.SHIFT_BY, -7.0), (catalog.SHIFT_FINE, 2.0)])
+            assert part(x, hz - 5.0, rate).abs() < 0.05 && part(x, hz + 5.0, rate) < -60.0
+        }
+    }
+}
+
+test "width turns the right side the other way" {
+    let (l, r) = shifted(440.0, 48_000.0, [(catalog.SHIFT_BY, 100.0), (catalog.SHIFT_WIDTH, 100.0)])
+    assert part(l, 540.0, 48_000.0).abs() < 0.05 && part(l, 340.0, 48_000.0) < -60.0
+    assert part(r, 340.0, 48_000.0).abs() < 0.05 && part(r, 540.0, 48_000.0) < -60.0
+}
+
+test "a ring gives the sum and the difference, and the other waves add their overtones" {
+    let ring: [(u64, f64); 2] = [(catalog.SHIFT_MODE, 1.0), (catalog.SHIFT_RING, 1000.0)]
+    let (x, _) = shifted(300.0, 48_000.0, ring)
+    for hz in [700.0f64, 1300.0] { assert (part(x, hz, 48_000.0) + 6.02).abs() < 0.05 }
+    assert part(x, 300.0, 48_000.0) < -100.0 && part(x, 2700.0, 48_000.0) < -100.0
+    // A triangle has a ninth of the third overtone, a pulse a third, beside 8/pi^2 and 4/pi of the first.
+    for (wave, first, third) in [(1.0f64, 8.0f64 / 9.8696, 1.0f64 / 9.0), (2.0, 4.0 / 3.14159, 1.0 / 3.0)] {
+        let (y, _) = shifted(300.0, 48_000.0, [ring[0], ring[1], (catalog.SHIFT_WAVE, wave)])
+        assert (part(y, 1300.0, 48_000.0) + 6.02 - db(first)).abs() < 0.2
+        assert (part(y, 3300.0, 48_000.0) + 6.02 - db(first * third)).abs() < 0.6
+    }
+    let (z, _) = shifted(100.0, 48_000.0, [ring[0], (catalog.SHIFT_RING, 8000.0)])
+    assert (part(z, 8100.0, 48_000.0) + 6.02).abs() < 0.05
+}
+
+test "a shift that glides through zero neither clicks nor stops the sound" {
+    let d = device(SHIFTER, RATE, [(catalog.SHIFT_BY, -10.0)])
+    let left = sine(3 * LONG, 110.0, 0.5, 48_000.0)
+    let right = left.clone()
+    play(mut d, mut left[0..LONG], mut right[0..LONG], 128)
+    for step in 0..200u64 {
+        assert d.set(catalog.SHIFT_BY.to_u32(), -10.0 + 0.1 * step.to_f64())
+        let at = LONG + step * 256
+        play(mut d, mut left[at..at + 256], mut right[at..at + 256], 128)
+    }
+    // A sine of 120 Hz bends by at most this much from frame to frame.
+    let bend = (0.5 * std.f64.pow(TAU * 125.0 / 48_000.0, 2.0)).to_f32()
+    assert sharpest(left[LONG / 2..LONG + 200 * 256]) < bend
+    for step in 0..100u64 { assert peak(left[LONG + step * 512..LONG + (step + 1) * 512]) > 0.45 }
+}
+
+test "no setting clicks when it jumps while a low tone plays" {
+    // The shift stays small, because a tone that is really moved up is sharper by itself.
+    let base: [(u64, f64); 4] = [(catalog.SHIFT_BY, 0.0), (catalog.SHIFT_RING, 5.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_MIX, 100.0)]
+    let tone = sine(LONG, 110.0, 0.5, 48_000.0)
+    let moves: Vec<(u64, f64, f64)> = [
+        (catalog.SHIFT_MODE, 0.0, 1.0), (catalog.SHIFT_BY, -20.0, 20.0), (catalog.SHIFT_FINE, -10.0, 10.0), (catalog.SHIFT_RING, 1.0, 20.0),
+        (catalog.SHIFT_WAY, 0.0, 1.0), (catalog.SHIFT_WAY, 0.0, 2.0), (catalog.SHIFT_WIDTH, 0.0, 100.0), (catalog.SHIFT_FEEDBACK, 0.0, 95.0),
+        (catalog.SHIFT_DELAY, 1.0, 250.0), (catalog.SHIFT_MIX, 0.0, 100.0), (catalog.SHIFT_MOVE, 0.0, 1.0), (catalog.SHIFT_MOVE, 0.0, 2.0),
+        (catalog.SHIFT_AMOUNT, -100.0, 100.0), (catalog.SHIFT_RATE, 0.01, 20.0), (catalog.SHIFT_TIME, 0.0, 1.0), (catalog.SHIFT_FEEL, 0.0, 2.0),
+    ]
+    for (index, low, high) in moves {
+        for (from, to) in [(low, high), (high, low)] {
+            let d = device(SHIFTER, RATE, base)
+            assert d.set(index.to_u32(), from)
+            let left = tone.clone()
+            let right = tone.clone()
+            play(mut d, mut left[0..24_000], mut right[0..24_000], 128)
+            assert d.set(index.to_u32(), to)
+            play(mut d, mut left[24_000..], mut right[24_000..], 128)
+            for x in [left[23_000..30_000], right[23_000..30_000]] { assert sharpest(x) / std.num.max(peak(x), 0.5) < 0.006 }
+        }
+    }
+    // The waves of a slow ring: neither changing them nor their speed adds more than the wave itself has.
+    for wave in 0..3u64 {
+        let d = device(SHIFTER, RATE, [(catalog.SHIFT_MODE, 1.0), (catalog.SHIFT_RING, 1.0)])
+        let (x, _) = both(mut d, tone[0..6000])
+        assert d.set(catalog.SHIFT_WAVE.to_u32(), wave.to_f64())
+        let (y, _) = both(mut d, tone[6000..12_000])
+        assert sharpest(x[100..]) < 0.006 && sharpest(y) < 0.006
+        assert (x[5999] - y[0]).abs() < 0.02
+    }
+}
+
+/// A tone of 500 Hz from this beat on, moved by up to 200 Hz with an LFO of a dotted quarter. At 120 bpm a beat has 24,000 frames.
+priv fn swung(beat: f64, block: u64, warm: bool) -> Vec<f32> {
+    let d = device(SHIFTER, RATE, [(catalog.SHIFT_BY, 200.0), (catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_AMOUNT, 100.0), (catalog.SHIFT_TIME, 4.0), (catalog.SHIFT_FEEL, 1.0)])
+    // Something else before, as when the song has played.
+    if warm { let _ = both(mut d, silence(12_345)) }
+    let left = sine(LONG, 500.0, 0.5, 48_000.0)
+    let right = left.clone()
+    let at = 0u64
+    while at < LONG {
+        let n = std.num.min(block, LONG - at)
+        d.process_at(mut left[at..at + n], mut right[at..at + n], beat + at.to_f64() / 24_000.0, 120.0)
+        at += n
+    }
+    left
+}
+
+test "the LFO in time starts at the same place wherever the song is played from" {
+    let straight = swung(3.0, 512, false)
+    for block in [7u64, 128, 4096] { assert swung(3.0, block, false) == straight }
+    // A dotted quarter is 1.5 beats, so beat 6 is the same place as beat 3, and beat 3.75 the opposite one.
+    assert swung(6.0, 512, false) == straight
+    assert pitch_of(straight[4000..8000]) > 600.0 && pitch_of(swung(3.75, 512, false)[4000..8000]) < 400.0
+    assert pitch_of(swung(3.0, 512, true)[4000..8000]) > 600.0
+}
+
+/// The frequency of a tone, from the times it crosses zero upwards.
+priv fn pitch_of(xs: [f32]) -> f64 {
+    let (count, first, last) = (0u64, 0u64, 0u64)
+    for i in 1..xs.len() {
+        if xs[i - 1] < 0.0 && xs[i] >= 0.0 {
+            if count == 0 { first = i }
+            last = i
+            count += 1
+        }
+    }
+    if count < 2 { 0.0 } else { (count - 1).to_f64() * 48_000.0 / (last - first).to_f64() }
+}
+
+test "loud sounds move further than quiet ones, or less far with a negative amount" {
+    for (amount, loud, quiet) in [(100.0f64, 700.0f64, 575.0f64), (-100.0, 500.0, 625.0)] {
+        for (level, want) in [(1.0f64, loud), (0.0316, quiet)] {
+            let d = device(SHIFTER, RATE, [(catalog.SHIFT_BY, 200.0), (catalog.SHIFT_MOVE, 2.0), (catalog.SHIFT_AMOUNT, amount)])
+            let (x, _) = both(mut d, sine(LONG, 500.0, level, 48_000.0))
+            assert (pitch_of(x[24_000..]) - want).abs() < 8.0
+        }
+    }
+}
+
+test "feedback at its end rises step by step and stays within its limit" {
+    let d = device(SHIFTER, RATE, [(catalog.SHIFT_BY, 100.0), (catalog.SHIFT_FEEDBACK, 95.0), (catalog.SHIFT_DELAY, 50.0)])
+    let input = sine(LONG, 440.0, 0.5, 48_000.0)
+    std.slice.fill(mut input[2400..], 0.0)
+    let (x, _) = both(mut d, input)
+    // One burst, and 50 ms later the same 100 Hz higher, again and again.
+    for k in 0..6u64 {
+        let at = 2400 * k + 600
+        assert (pitch_of(x[at..at + 1200]) - (540.0 + 100.0 * k.to_f64())).abs() < 12.0
+    }
+    let cases: Vec<[(u64, f64); 2]> = [[(catalog.SHIFT_BY, 0.0), (catalog.SHIFT_DELAY, 1.0)], [(catalog.SHIFT_BY, 0.5), (catalog.SHIFT_DELAY, 250.0)], [(catalog.SHIFT_MODE, 1.0), (catalog.SHIFT_WAVE, 2.0)]]
+    for settings in cases {
+        let e = device(SHIFTER, RATE, settings)
+        assert e.set(catalog.SHIFT_FEEDBACK.to_u32(), 95.0)
+        let ones: Vec<f32> = Vec.filled(4 * LONG, 1.0)
+        let (y, _) = both(mut e, ones)
+        assert peak(y) < 25.0
+        let (z, _) = both(mut e, noise(4 * LONG, 1.0, 8))
+        assert peak(z) < 25.0
+    }
+}
+
+test "ten seconds of full noise at both ends of every setting stay finite and within the limit" {
+    let left = noise(LONG, 1.0, 41)
+    let right = noise(LONG, 1.0, 42)
+    let d = device(SHIFTER, RATE, [])
+    let list = params(SHIFTER)
+    // Every setting at its low or high end, in ten mixtures that have each setting at both.
+    for round in 0..10u64 {
+        for i in 0..list.len() {
+            let up = (round * 7 + i * 3) % 4 < 2
+            assert d.set(i.to_u32(), if up { list[i].max } else { list[i].min })
+        }
+        let (l, r) = (left.clone(), right.clone())
+        play(mut d, mut l, mut r, 4096)
+        assert peak(l) < 40.0 && peak(r) < 40.0
+    }
+}
