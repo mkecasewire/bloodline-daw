@@ -30,7 +30,7 @@ export async function open(url) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const folder = join(profile, 'downloads')
   await mkdir(folder)
-  const driver = spawn('geckodriver', ['--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const driver = spawn('geckodriver', ['--port', '0', '--log', 'trace', '--log-no-truncate'], { stdio: ['ignore', 'pipe', 'pipe'] })
   const exited = once(driver, 'exit').catch(() => {})
   const log = []
   const errors = []
@@ -54,12 +54,19 @@ export async function open(url) {
 
   let session
   async function call(method, path, body) {
-    const answer = await fetch(`http://${base}/session${path}`, {
-      method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60_000),
-    })
-    const { value } = await answer.json()
-    if (!answer.ok) throw Error(`${method} ${path}: ${value.message}`)
-    return value
+    // Not AbortSignal.timeout: Node may forget such a signal before its time has come, and then waits for ever.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(Error(`${method} ${path}: Firefox did not answer.`)), 30_000)
+    try {
+      const answer = await fetch(`http://${base}/session${path}`, {
+        method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      })
+      const { value } = await answer.json()
+      if (!answer.ok) throw Error(`${method} ${path}: ${value.message}`)
+      return value
+    } finally {
+      clearTimeout(timer)
+    }
   }
   const ask = (method, path, body) => call(method, `/${session}${path}`, body)
   async function close() {
