@@ -115,7 +115,7 @@ test('Tab goes round the page and back, and every control has a name', async ({ 
   }
   expect(seen.filter((name) => name.startsWith('no name'))).toEqual([])
   expect(seen.length).toBeGreaterThan(30)
-  expect(seen.length).toBeLessThan(150)
+  expect(seen.length, seen.join(' | ')).toBeLessThan(150)
   // And back the same way.
   await keys(page, 'Tab', 'Tab', 'Shift+Tab')
   const name = await page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.textContent.trim())
