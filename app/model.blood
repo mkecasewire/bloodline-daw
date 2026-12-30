@@ -165,6 +165,8 @@ pub enum Msg {
     ToggleLoop
     LoopSelection
     ToggleMetronome
+    /// Throws anew for the notes that play by chance.
+    NewThrow
     Tap
     View { action: ViewCommand }
     FitSong

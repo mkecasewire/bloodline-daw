@@ -382,10 +382,10 @@ fn Builder.list(mut b: Builder, c: ableton.NoteClip, first: f64, most: f64, devi
             b.muted_notes += 1
             continue
         }
-        if n.chance < 1.0 { b.chances += 1 }
+        if n.chance < 1.0 || n.range != 0.0 { b.chances += 1 }
         list.push(notes.Note {
             start: std.f64.max(0.0, start), length: std.f64.clamp(n.length, notes.MIN_LENGTH, session.MAX_BEATS)
-            pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0
+            pitch: devices.key(std.f64.round(n.key).to_u32()).to_i32(), velocity: n.velocity / 127.0, chance: n.chance, range: n.range / 127.0
         })
     }
     list
@@ -528,7 +528,7 @@ fn Builder.tell(mut b: Builder, tracks: u64, groups: u64, returns: u64) {
     for (text, on) in b.plugins_changed { b.report.changed.push("${some_names(on)}: $text.") }
     if b.drawn_clips > 0 { b.report.came.push("The envelopes inside ${ableton.count(b.drawn_clips, "clip")}, as part of the automation or of the clip.") }
     for (text, on) in b.device_changes { b.report.changed.push("${some_names(on)}: $text") }
-    if b.chances > 0 { b.report.changed.push("${ableton.count(b.chances, "note")} that Live plays only sometimes: now always.") }
+    if b.chances > 0 { b.report.came.push("${ableton.count(b.chances, "note")} with a chance or a range of velocity. Live throws in its own way, so other rounds may play.") }
 
     for (n, what) in [(b.muted_clips, "note clip"), (b.muted_notes, "note")] {
         if n > 0 { b.report.left_out.push("${ableton.count(n, what)} that ${if n == 1 { "is" } else { "are" }} switched off.") }

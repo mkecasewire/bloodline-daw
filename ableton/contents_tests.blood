@@ -40,7 +40,7 @@ priv fn pad(received: str, choke: str) -> str {
 priv fn rack(tag: str, chains: str) -> str { "<$tag>${set_to("On", "true")}<Branches>$chains</Branches></$tag>" }
 
 test "note clips keep every note and where they loop" {
-    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" IsEnabled=\"false\" /><MidiNoteEvent Time=\"1\" Duration=\"0.25\" Velocity=\"400\" /><MidiNoteEvent Time=\"3\" Duration=\"nan\" />"
+    let notes = "<MidiNoteEvent Time=\"2\" Duration=\"0.5\" Velocity=\"90\" OffVelocity=\"30\" Probability=\"0.75\" VelocityDeviation=\"-30\" IsEnabled=\"false\" /><MidiNoteEvent Time=\"1\" Duration=\"0.25\" Velocity=\"400\" /><MidiNoteEvent Time=\"3\" Duration=\"nan\" />"
     let t = set_of(midi(note_clip(notes, ""), "", "")).tracks[0].clone()
     assert t.note_clips.len() == 1 && t.clips.is_empty()
     let c = t.note_clips[0].clone()
@@ -49,7 +49,7 @@ test "note clips keep every note and where they loop" {
     // In order of time; a missing release strength is Live's own 64; a note without a length is dropped.
     assert c.notes.len() == 2
     assert c.notes[0] == NoteEvent { start: 1.0, length: 0.25, key: 64.0, velocity: 127.0, release: 64.0, chance: 1.0, off: false }
-    assert c.notes[1] == NoteEvent { start: 2.0, length: 0.5, key: 64.0, velocity: 90.0, release: 30.0, chance: 0.75, off: true }
+    assert c.notes[1] == NoteEvent { start: 2.0, length: 0.5, key: 64.0, velocity: 90.0, release: 30.0, chance: 0.75, range: -30.0, off: true }
 }
 
 test "track automation starts with the song" {

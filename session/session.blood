@@ -137,6 +137,8 @@ pub struct Project {
     pub cells: Vec<Cell> = []
     /// Where the named parts of the song begin, in order.
     pub markers: Vec<Marker> = []
+    /// How often `new_throw` was used. Notes that play by chance depend on it.
+    pub throws: u32 = 0
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
@@ -354,7 +356,7 @@ priv fn changed(mut s: Session, other: Project) {
     } else { true } && same_chain(p.main_effects, other.main_effects) && p.main_lanes == other.main_lanes
     // One signature is in the head of every plan, several only in a whole one.
     let same_bars = p.beats_per_bar == other.beats_per_bar || (p.beats_per_bar.is_steady() && other.beats_per_bar.is_steady())
-    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells { new_material(mut s) }
+    if !same_tracks || !same_bars || p.bpm != other.bpm || p.clips != other.clips || p.cells != other.cells || p.throws != other.throws { new_material(mut s) }
 }
 
 priv fn new_material(mut s: Session) {

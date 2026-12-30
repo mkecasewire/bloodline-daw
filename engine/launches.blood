@@ -42,6 +42,8 @@ priv struct Deck {
     turned: bool = false
     /// The next frame of a cell of notes, from its beginning.
     at: u64 = 0
+    /// The cycles before this one since the cell was launched.
+    round: u64 = 0
 }
 
 /// The cells of one plan. Everything is allocated outside render.
@@ -261,6 +263,7 @@ priv fn turn(mut d: Deck, move next: Turn, frames: u64, rise: bool) {
     d.rise = rise
     d.turned = true
     d.at = 0
+    d.round = 0
 }
 
 /// The cycle of a cell that began at `begin` on the launcher's clock, which can be before its frame 0.
@@ -290,6 +293,7 @@ fn Engine.switch_decks(mut e: Engine) -> u64 {
             if e.grid.decks[k].now is .Notes(_) {
                 e.grid.decks[k].turned = true
                 e.grid.decks[k].at = 0
+                e.grid.decks[k].round += 1
             }
             e.grid.decks[k].now = move next
         } else if event.before != event.after || next is .Cell(_, _) | .Notes(_) {
@@ -338,13 +342,13 @@ fn Engine.take_turned(mut e: Engine, i: u64) -> bool {
     k != NO_UNIT && std.mem.replace(mut e.grid.decks[k].turned, false)
 }
 
-/// The notes a strip's instrument plays now, and the frame it has reached in them: those of the song or of a cell.
-fn notes_now(m: Mix, g: Grid, i: u64, pos: u64) -> ([Note], u64) {
+/// The notes a strip's instrument plays now, and the frame it has reached in them and the round: those of the song or of a cell.
+fn notes_now(m: Mix, g: Grid, i: u64, pos: u64, round: u64) -> ([Note], u64, u64) {
     let k = m.strips[i].deck
-    if k != NO_UNIT && g.decks[k].now is .Notes(c) { return (g.notes[g.note_rows[c]..g.note_rows[c + 1]], g.decks[k].at) }
+    if k != NO_UNIT && g.decks[k].now is .Notes(c) { return (g.notes[g.note_rows[c]..g.note_rows[c + 1]], g.decks[k].at, g.decks[k].round) }
     let first = m.plan.note_rows[i]
     let last = if k == NO_UNIT || g.decks[k].now is .Song { m.plan.note_rows[i + 1] } else { first }
-    (m.plan.notes[first..last], pos)
+    (m.plan.notes[first..last], pos, round)
 }
 
 /// Adds the cell of a strip to the scratch buffers, which hold its song if that is heard, and fades between them.

@@ -220,6 +220,8 @@ pub struct Engine {
     priv last_wrap: u64 = 0
     /// Where the loop ended when it last went round; 0 if it has not since playback started.
     priv wrapped_at: u64 = 0
+    /// How often the loop went round since playback started. Notes that play by chance are thrown anew in each.
+    priv round: u64 = 0
     priv count_left: u64 = 0
     priv count_pos: u64 = 0
     priv count_period: f64 = 0.0
@@ -647,6 +649,7 @@ fn Engine.land(mut e: Engine, to: Jump) {
     e.since = 0
     e.last_wrap = 0
     e.wrapped_at = 0
+    e.round = 0
     e.click_left = 0
     e.landed = to.play
     e.reset_grid(to)
@@ -828,6 +831,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
                 e.landed = true
                 e.last_wrap = e.pos
                 e.wrapped_at = e.current.plan.loop_end
+                e.round += 1
             }
         }
         if e.jump is .Some(to) {
