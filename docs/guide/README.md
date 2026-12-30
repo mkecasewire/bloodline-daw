@@ -3,6 +3,31 @@
 Make an eight-bar song in ten steps. The melody comes in halfway through.
 You need no recordings or MIDI keyboard. The finished mix lasts about 16 seconds.
 
+## Try one thing
+
+Open a panel with a button below, then use the controls in the song.
+
+- **Make a beat.** On the empty page, choose **Beat** for eight bars of drums and bass. Press **Space**
+  to hear them. For a drum pattern of your own, open [Drum steps](app), click squares and choose **Add to song**.
+- **Add a bass.** Click the ruler where it should start. In [Ideas](app), leave only **Bass** blue.
+  Choose **Notes** and **Add to song**, then **Close**.
+- **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
+  **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
+- **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
+  record on a separate audio track. Each turn of the loop makes another [take](recording.md).
+- **Change a sound.** Select a track with notes and open [Instrument of the track](app).
+  Try **Next** to hear another sound without replacing the notes.
+- **Make a voice clearer.** Select the voice track, open [Effects of the track](app) and click **+ Add**.
+  Try **De-esser** for sharp S sounds or **Compressor** to even out the level. See [Mixing](mixing.md).
+- **Add an ending.** To repeat a last phrase, select its clip and press **Ctrl+D**. For a fade,
+  drag the small square below the top right corner of an audio clip to the left.
+- **Export an MP3?** Bloodline can open MP3 files but cannot export them. For a small download choose **Opus** or **AAC**
+  when available in [Export song or tracks as WAV…](app). Use **WAV** for the widest support.
+- **Come back tomorrow.** Return to the same address in the same browser profile. Find other projects in
+  [Songs…](app). Clearing site data can erase them, so keep a [backup](storage.md) too.
+- **Send it to a friend.** To listen, share the mix from your downloads. To edit together,
+  choose [Save a copy](app) and send the resulting `.bloodline` file. Your friend opens it with **Open file**.
+
 ## 1. Start with an empty project
 
 If you see **Drop audio or MIDI files here to start**, you're ready.
@@ -11,7 +36,7 @@ The old one stays under **Songs…**.
 
 ## 2. Open Ideas
 
-Click **Untitled** at the top left and choose **Play and write › Ideas**.
+Open [Ideas](app), or click **Untitled** at the top left and choose **Play and write › Ideas**.
 Leave the tempo at 120 beats per minute and the time signature at 4/4.
 That gives you four beats in each bar.
 
