@@ -84,6 +84,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Add tracks from a file…", msg: .Tracks { msg: .Choose } },
         Command { name: "Send tracks as a file…", msg: .Tracks { msg: .Send } },
         Command { name: "Open file", keys: "Ctrl+O", msg: .OpenFile },
+        Command { name: "Earlier versions…", msg: .Version { action: .Open } },
         Command { name: "Save a copy", keys: "Ctrl+S", msg: .SaveFile },
         Command { name: "Export WAV", msg: .Export },
         Command { name: "Export MIDI of the song", msg: .ExportMidi { scope: .Song } },
