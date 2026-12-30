@@ -20,7 +20,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `stretch/` | Blood package, builds `stretch.wasm` | tempo and hits of a recording, time and pitch |
 | `fx/`, `glitch/`, `dyneq/`, `amp/`, `multiband/`, `vocoder/` | pure Blood packages | effects, including beat-based processing, dynamic EQ, guitar and bass amps, multiband compression and a vocoder |
 | `multisample/` | pure Blood package | reads SF2 and SFZ instruments into zones, and says which zones a key plays |
-| `synth/`, `organ/` | pure Blood packages | instruments, including drawbar organ and electric piano |
+| `synth/`, `organ/`, `strings/` | pure Blood packages | instruments, including drawbar organ, electric piano and plucked or struck strings |
 | `midi/` | pure Blood package | reading and writing MIDI files |
 | `catalog/` | pure Blood package | the kinds of devices with their settings, ranges and sample slots |
 | `meter/` | pure Blood package | loudness, true peak, correlation and spectrum, in the engine |
@@ -37,9 +37,9 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
-| `granular/` | Blood package, not connected yet | another sound maker |
+| `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor | arpeggios, chords, echoes and other effects on notes |
-| `align/`, `reference/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, plucked instruments, rearranged loops |
+| `align/`, `reference/`, `remix/` | Blood packages, not connected yet | fitting recordings together, matching a reference, rearranged loops |
 | `advice/` | Blood package, builds `advice.wasm` | offline checks of individual tracks and the mix |
 | `play/` | Blood package, builds `play.wasm`, not connected yet | playing an instrument live from keys |
 | `process/` | Blood package, builds `process.wasm` | one effect on a whole recording, piece by piece |
@@ -196,9 +196,14 @@ and need no sample slots, new project fields or plan version.
 | 21 | Vocoder | Bands, attack, release, shift, sibilance, built-in synth, root, chord, hold, mix, output |
 | 106 | Organ | Nine drawbars, percussion, click, drive, rotor depth, speed, spin time, level |
 | 107 | Electric piano | Hardness, pickup, tremolo depth, tremolo rate, level |
+| 108 | Strings | Model, hardness, sharpness, pluck position, brightness, ring, release, pickup position, material, body, level |
+| 109 | Granular | Position, speed, loop, loop start, loop end, reverse, length, grains, edge, position, pitch, time, level and pan spreads, root, tune, attack, decay, sustain, release, cutoff, level, seed |
 
 The catalogue supplies defaults, ranges and four factory presets for each keyboard. The synth maps the
-compact saved indices to the controls of the shared keyboard model. The engine prepares device memory
+compact saved indices to the controls of the shared keyboard model. Strings (108) needs no sample slot
+and supplies ten factory presets across plucked strings, struck bars and electric piano. Granular (109)
+takes one sample slot, like Sampler, stays silent until a recording is assigned, and supplies eight
+factory presets. The engine prepares device memory
 when loading a plan. Each effect chain receives the actual frame of its first sample, including any
 leading silence it skipped, and the song tempo. Glitch uses the session tempo range of 20–400 BPM.
 A seek, a wrap or a stop clears its captured audio. Other devices keep their normal release and tail rules.
@@ -657,13 +662,8 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-<<<<<<< HEAD
 storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `90` open the tuner,
-`138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the own sounds to a file (0) or choose one to add (1). `181` make the audio that `app_render_request` names. `10` is kept for the
-=======
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `168` save the MusicXML file of `app_sheet_file` (arg 0 the song, 1 a track, 2 clips), `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the own sounds to a file (0) or choose one to add (1). `181` make the audio that `app_render_request` names. `10` is kept for the
->>>>>>> refs/p188
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;

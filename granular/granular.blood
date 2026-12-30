@@ -63,6 +63,8 @@ priv struct Voice {
     last: Pair = Pair {}
     carry: Pair = Pair {}
     fade: f32 = 0.0
+    live: bool = false
+    leaving: bool = false
 }
 
 /// A seeded, eight-key instrument. All storage is allocated by new.
@@ -74,6 +76,7 @@ pub struct Instrument {
     priv seed: u64
     priv order: u64 = 0
     priv filter: f32 = 1.0
+    priv live_ratio: f64 = 1.0
 }
 
 /// Prepare for recordings at the output rate, 8000 to 192000 Hz.
@@ -132,6 +135,36 @@ pub fn Instrument.silence(mut i: Instrument) {
     i.seed = i.values.get(SEED).to_u64()
 }
 
+/// How many voices sound and are not on their way out.
+pub fn Instrument.voices(i: Instrument) -> u64 {
+    let count = 0u64
+    for v in i.voices { if v.order != 0 && !v.leaving { count += 1 } }
+    count
+}
+
+/// The quietest of those voices and how loud it is. A held one that still rises counts in full. Of equal ones it is the oldest.
+pub fn Instrument.quietest(i: Instrument) -> Option<(u64, f64)> {
+    let best: Option<(u64, f64)> = .None
+    for k in 0..i.voices.len() {
+        let v = i.voices[k]
+        if v.order == 0 || v.leaving { continue }
+        let envelope = if v.env.falling || v.env.release > 0.0 { v.env.level } else { 1.0 }
+        let level = envelope * v.velocity * i.values.get(LEVEL)
+        if best is .Some((other, least)) {
+            if level > least || (level == least && v.order > i.voices[other].order) { continue }
+        }
+        best = .Some((k, level))
+    }
+    best
+}
+
+/// Fades one voice out in 5 ms.
+pub fn Instrument.fade_voice(mut i: Instrument, voice: u64) {
+    if voice >= i.voices.len() || i.voices[voice].order == 0 || i.voices[voice].leaving { return }
+    i.voices[voice].leaving = true
+    i.voices[voice].env.release = std.num.max(i.voices[voice].env.release, i.voices[voice].env.level / (0.005 * i.rate))
+}
+
 /// Whether a held or releasing voice is sounding.
 pub fn Instrument.active(i: Instrument) -> bool { i.voices.any({ v => v.order != 0 }) }
 
@@ -154,6 +187,11 @@ priv fn Instrument.slot(i: Instrument, pitch: u32) -> u64 {
 
 /// Start a MIDI pitch with velocity in 0..1. A stolen voice fades over 2 ms.
 pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool {
+    i.press(pitch, velocity, false)
+}
+
+/// Start a key with its origin, so written notes stay at their original pitch.
+pub fn Instrument.press(mut i: Instrument, pitch: u32, velocity: f64, live: bool) -> bool {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
     let slot = i.slot(pitch)
     i.order = i.order.wrapping_add(1)
@@ -162,8 +200,21 @@ pub fn Instrument.note_on(mut i: Instrument, pitch: u32, velocity: f64) -> bool 
     let fade = if i.voices[slot].order == 0 { 0.0f32 } else { 1.0f32 }
     let grains = std.mem.take(mut i.voices[slot].grains)
     grains.clear()
-    i.voices[slot] = Voice { pitch, velocity, order: i.order, grains: move grains, carry, fade }
+    i.voices[slot] = Voice { pitch, velocity, order: i.order, grains: move grains, carry, fade, live }
     true
+}
+
+/// Retune sounding hand-played voices by `semitones`.
+pub fn Instrument.tune_live(mut i: Instrument, semitones: f64) {
+    if !(semitones >= -2.5 && semitones <= 2.5) { return }
+    i.live_ratio = std.f64.exp2(semitones / 12.0)
+}
+
+/// Transfer a shared key to its remaining holder without starting another attack.
+pub fn Instrument.hold_as(mut i: Instrument, pitch: u32, live: bool) {
+    for v in mut i.voices {
+        if v.order != 0 && v.env.release == 0.0 && v.pitch == pitch { v.live = live }
+    }
 }
 
 priv fn draw(mut seed: u64) -> f64 { audio.rng_bipolar(mut seed).to_f64() }
@@ -222,7 +273,7 @@ priv fn Source.read(s: Source, g: Grain) -> Pair {
 
 // Average overlapping windows for coherent grains. For scattered grains, recover
 // the loss due to cancellation using the last 30 ms of input and output power.
-priv fn Voice.mix(mut v: Voice, s: Source) -> Pair {
+priv fn Voice.mix(mut v: Voice, s: Source, ratio: f64) -> Pair {
     let l: f32 = 0.0
     let r: f32 = 0.0
     let power: f32 = 0.0
@@ -241,7 +292,7 @@ priv fn Voice.mix(mut v: Voice, s: Source) -> Pair {
         l += w * x.l
         r += w * x.r
         power += w * (x.l * x.l + x.r * x.r)
-        g.pos += g.step
+        g.pos += g.step * ratio
         g.age += 1
         if g.age < g.frames {
             v.grains[keep] = g
@@ -259,7 +310,7 @@ priv fn Voice.mix(mut v: Voice, s: Source) -> Pair {
     Pair { l: l * boost, r: r * boost }
 }
 
-priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32, mut seed: u64) -> Pair {
+priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32, ratio: f64, mut seed: u64) -> Pair {
     let size = s.l.len().to_f64()
     let head = p.get(POSITION) * (size - 1.0) + v.offset
     if v.grains.len() > target {
@@ -284,7 +335,7 @@ priv fn Voice.frame(mut v: Voice, s: Source, p: Values, target: u64, filter: f32
         v.stop()
         return Pair {}
     }
-    let x = v.mix(s)
+    let x = v.mix(s, ratio)
     v.filtered.l += filter * (x.l - v.filtered.l)
     v.filtered.r += filter * (x.r - v.filtered.r)
     v.env.advance(p, s.rate)
@@ -330,7 +381,8 @@ pub fn Instrument.render(mut i: Instrument, mut left: [f32], mut right: [f32], s
         let target = std.num.min(i.values.get(DENSITY).to_u64(), MAX_GRAINS / playing)
         for v in mut i.voices {
             if v.order == 0 { continue }
-            let sample = v.frame(source, i.values, target, i.filter, mut i.seed)
+            let ratio = if v.live { i.live_ratio } else { 1.0 }
+            let sample = v.frame(source, i.values, target, i.filter, ratio, mut i.seed)
             left[k] += sample.l
             right[k] += sample.r
         }

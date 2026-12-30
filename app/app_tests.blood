@@ -3243,6 +3243,49 @@ test "the sampler instrument accepts a root by name or key number" {
     assert parse_setting(p, "H4").is_none()
 }
 
+test "the strings instrument names its three models" {
+    let r = instrument_rig(catalog.STRINGS)
+    let id = edited(r)
+    r.press_button("Model")
+    for name in ["String", "Struck bar", "Electric piano"] { assert r.controls(name).len() == 1 }
+    r.press_button("Struck bar")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 1.0
+    r.press_button("Model")
+    r.press_button("Electric piano")
+    assert r.m.song.device(id) is .Some(d) && d.params[0] == 2.0
+}
+
+priv fn Rig.has_control_value(r: Rig, name: str, value: str) -> bool {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    for n in nodes[0..count] {
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+            let vat = n.value_at.to_u64()
+            if names[vat..vat + n.value_len.to_u64()] == std.bytes.of_str(value) { return true }
+        }
+    }
+    false
+}
+
+test "the granular instrument warns when silent and takes a file by choice or drop" {
+    let r = instrument_rig(catalog.GRANULAR)
+    let id = edited(r)
+    let before = r.m.song.save()
+    assert r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.press_button("Choose file")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.samples == [1u32]
+    assert r.has_control_value("Replace", "loop") && r.controls("Reveal file").len() == 1
+    let assigned = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before && r.has_control_value("Choose file", "Silent without a recording — drop an audio file here.")
+    r.drag(0, (60.0, file(0.0)), (100.0, 560.0))
+    assert r.m.song.save() == assigned && r.has_control_value("Replace", "loop")
+}
+
 test "groups and returns explain why they cannot take an instrument" {
     let r = Rig.new()
     assert r.m.song.add_group("Bus").is_some() && r.m.song.add_return("Room").is_some()
