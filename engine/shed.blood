@@ -22,6 +22,7 @@ priv fn effect_cost(kind: u32) -> u32 {
     match kind {
         catalog.ROOM => 105
         catalog.VOCODER => 93
+        catalog.SPECTRAL => 80
         catalog.AMP => 43
         catalog.SATURATOR => 42
         catalog.PHASER => 24

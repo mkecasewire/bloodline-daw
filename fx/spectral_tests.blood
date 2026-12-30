@@ -1,0 +1,157 @@
+namespace fx
+
+priv const LATE: u64 = SPECTRAL_DELAY
+
+/// What comes out for a tone or any other sound on both channels, without the time by which it is late.
+priv fn through(settings: [(u64, f64)], input: [f32], rate: f32) -> Vec<f32> {
+    let d = device(SPECTRAL, rate, settings)
+    let (l, r) = both(mut d, input)
+    assert peak(difference(l, r)) < 1.0e-4
+    l[LATE..].to_vec()
+}
+
+priv fn difference(a: [f32], b: [f32]) -> Vec<f32> { [a[i] - b[i] for i in 0..a.len()] }
+
+priv fn add(mut to: Vec<f32>, xs: [f32]) { for i in 0..to.len() { to[i] += xs[i] } }
+
+priv fn level(xs: [f32]) -> f64 { std.f64.sqrt(power(xs) / xs.len().to_f64()) }
+
+/// The level of one frequency in a second of sound at 48 kHz, 1 for a sine at full scale.
+priv fn tone_level(xs: [f32], hz: f64) -> f64 {
+    let hann = [xs[i] * (1.0 - std.f64.cos(TAU * i.to_f64() / xs.len().to_f64())).to_f32() for i in 0..xs.len()]
+    2.0 * spectrum_at(hann, hz, 48_000.0) / xs.len().to_f64()
+}
+
+test "with nothing on, the output is the input, late by the reported delay" {
+    let left = noise(40_000, 0.8, 3)
+    let right = noise(40_000, 0.3, 4)
+    for window in 0..4 {
+        for rate in [44_100.0f32, 48_000.0, 96_000.0] {
+            let d = device(SPECTRAL, rate, [(catalog.SPEC_WINDOW, window.to_f64())])
+            let (l, r) = (left.clone(), right.clone())
+            play(mut d, mut l, mut r, 777)
+            assert d.latency().to_u64() == LATE && peak(l[..LATE]) == 0.0
+            assert db(peak(difference(l[LATE..], left[..40_000 - LATE])).to_f64()) < -100.0
+            assert db(peak(difference(r[LATE..], right[..40_000 - LATE])).to_f64()) < -100.0
+        }
+    }
+}
+
+test "without the mix the sound is unchanged to the bit, and a new window leaves no gap" {
+    let input = noise(60_000, 0.8, 5)
+    let dry = through([(catalog.SPEC_MIX, 0.0), (catalog.SPEC_BLUR, 2.0)], input, RATE)
+    assert dry == input[..60_000 - LATE].to_vec()
+    let d = device(SPECTRAL, RATE, [(catalog.SPEC_WINDOW, 0.0)])
+    let (l, r) = (input.clone(), input.clone())
+    for i in 0..6u64 {
+        assert d.set(catalog.SPEC_WINDOW.to_u32(), [0.0f64, 3.0, 1.0, 2.0, 0.0, 3.0][i])
+        play(mut d, mut l[i * 10_000..(i + 1) * 10_000], mut r[i * 10_000..(i + 1) * 10_000], 128)
+    }
+    assert db(peak(difference(l[LATE..], input[..60_000 - LATE])).to_f64()) < -100.0
+}
+
+/// One moment held for a minute with a size of the window, and then let go.
+priv fn held_for_a_minute(window: f64) {
+    let tone = sine(48_000, 440.0, 0.4, 48_000.0)
+    add(mut tone, sine(48_000, 1235.0, 0.2, 48_000.0))
+    let d = device(SPECTRAL, RATE, [(catalog.SPEC_WINDOW, window), (catalog.SPEC_FADE, 0.1)])
+    let _ = both(mut d, tone)
+    assert d.set(catalog.SPEC_FREEZE.to_u32(), 1.0)
+    let _ = both(mut d, tone)
+    for second in 0..60 {
+        let (l, _) = both(mut d, silence(48_000))
+        if second % 20 != 1 && second != 59 { continue }
+        assert std.f64.abs(db(level(l) / 0.3162)) < 0.5
+        assert std.f64.abs(db(tone_level(l, 440.0) / 0.4)) < 0.7 && std.f64.abs(db(tone_level(l, 1235.0) / 0.2)) < 0.7
+    }
+    assert d.set(catalog.SPEC_FREEZE.to_u32(), 0.0)
+    let _ = both(mut d, silence(48_000))
+    let (l, _) = both(mut d, silence(1000))
+    assert peak(l) == 0.0
+}
+
+test "a frozen moment stays as loud and as high for a minute, and goes when it is let go: short window" { held_for_a_minute(0.0) }
+test "a frozen moment stays as loud and as high for a minute, and goes when it is let go: long window" { held_for_a_minute(2.0) }
+test "a frozen moment stays as loud and as high for a minute, and goes when it is let go: longest window" { held_for_a_minute(3.0) }
+
+test "a freeze waits for sound, and a second one goes over to the new moment" {
+    let d = device(SPECTRAL, RATE, [(catalog.SPEC_FREEZE, 1.0), (catalog.SPEC_FADE, 0.2)])
+    let _ = both(mut d, silence(20_000))
+    let _ = both(mut d, sine(48_000, 300.0, 0.5, 48_000.0))
+    let (l, _) = both(mut d, sine(48_000, 900.0, 0.5, 48_000.0))
+    assert tone_level(l, 300.0) > 0.4 && tone_level(l, 900.0) < 0.001
+    assert d.set(catalog.SPEC_FREEZE.to_u32(), 0.0)
+    let _ = both(mut d, sine(3000, 900.0, 0.5, 48_000.0))
+    assert d.set(catalog.SPEC_FREEZE.to_u32(), 1.0)
+    let _ = both(mut d, sine(48_000, 900.0, 0.5, 48_000.0))
+    let (m, _) = both(mut d, silence(48_000))
+    assert tone_level(m, 900.0) > 0.4 && tone_level(m, 300.0) < 0.001
+}
+
+test "blur lets a tone linger as long as it says" {
+    let input = sine(48_000, 500.0, 0.5, 48_000.0)
+    input.append_copy(silence(96_000))
+    let x = through([(catalog.SPEC_BLUR, 0.5)], input, RATE)
+    // Half a second takes it to 37%.
+    let (a, b) = (level(x[60_000..62_400]), level(x[84_000..86_400]))
+    assert std.f64.abs(b / a - 0.3679) < 0.03
+}
+
+test "smear spreads a tone over its neighbours and keeps the level of noise" {
+    let input = sine(96_000, 1000.0, 0.5, 48_000.0)
+    let x = through([(catalog.SPEC_SMEAR, 50.0)], input, RATE)
+    let y = x[30_000..78_000].to_vec()
+    assert tone_level(y, 1000.0) < 0.15 && std.f64.abs(db(level(y) / 0.35355)) < 1.5
+    let hiss = noise(96_000, 0.5, 8)
+    let z = through([(catalog.SPEC_SMEAR, 50.0)], hiss, RATE)
+    assert std.f64.abs(db(level(z[20_000..]) / level(hiss))) < 1.0
+}
+
+test "only the strongest tones stay, or only the others" {
+    let input = sine(96_000, 300.0, 0.4, 48_000.0)
+    add(mut input, sine(96_000, 1000.0, 0.2, 48_000.0))
+    add(mut input, sine(96_000, 3000.0, 0.05, 48_000.0))
+    let kept = through([(catalog.SPEC_KEEP, 1.0), (catalog.SPEC_TONES, 2.0)], input, RATE)[30_000..78_000].to_vec()
+    let rest = through([(catalog.SPEC_KEEP, 2.0), (catalog.SPEC_TONES, 2.0)], input, RATE)[30_000..78_000].to_vec()
+    assert std.f64.abs(tone_level(kept, 300.0) - 0.4) < 0.01 && std.f64.abs(tone_level(kept, 1000.0) - 0.2) < 0.01 && tone_level(kept, 3000.0) < 0.0005
+    assert tone_level(rest, 300.0) < 0.004 && tone_level(rest, 1000.0) < 0.004 && std.f64.abs(tone_level(rest, 3000.0) - 0.05) < 0.002
+}
+
+test "the gate silences what is below it and leaves the rest" {
+    let input = sine(96_000, 300.0, 0.5, 48_000.0)
+    add(mut input, sine(96_000, 3000.0, 0.005, 48_000.0))
+    let x = through([(catalog.SPEC_GATE, -36.0)], input, RATE)[30_000..78_000].to_vec()
+    assert std.f64.abs(tone_level(x, 300.0) - 0.5) < 0.01 && tone_level(x, 3000.0) < 0.0005
+}
+
+test "shift adds hertz and stretch multiplies, at every size of the window" {
+    for window in 0..4 {
+        for (hz, shift, stretch, want) in [(1000.0f64, 137.0f64, 100.0f64, 1137.0f64), (1000.0, -3.0, 100.0, 997.0), (1000.0, 0.0, 150.0, 1500.0), (820.0, 50.0, 75.0, 665.0)] {
+            let x = through([(catalog.SPEC_SHIFT, shift), (catalog.SPEC_STRETCH, stretch), (catalog.SPEC_WINDOW, window.to_f64())], sine(96_000, hz, 0.5, 48_000.0), RATE)[30_000..78_000].to_vec()
+            assert tone_level(x, want) > 0.42
+            assert tone_level(x, hz) < 0.02
+        }
+    }
+}
+
+priv fn ends(from: u64, to: u64) {
+    let hiss = noise(48_000, 1.0, 12)
+    for i in from..to {
+        let .Some(p) = param(SPECTRAL, i.to_u32()) else { assert false; return }
+        for value in [p.min, p.max] {
+            let d = device(SPECTRAL, RATE, lively(SPECTRAL))
+            assert d.set(i.to_u32(), value)
+            for _ in 0..10 {
+                let (l, r) = both(mut d, hiss)
+                assert peak(l) < 8.0 && peak(r) < 8.0
+            }
+        }
+    }
+}
+
+test "ten seconds of noise stay bounded at both ends of freeze, fade and blur" { ends(0, 3) }
+test "ten seconds of noise stay bounded at both ends of smear and tones" { ends(3, 5) }
+test "ten seconds of noise stay bounded at both ends of strongest tones and gate" { ends(5, 7) }
+test "ten seconds of noise stay bounded at both ends of shift, stretch, window and mix" { ends(7, catalog.SPEC_PARAMS) }
+
+test "long random movement stays bounded: spectral" (seed: u64) { wander(SPECTRAL, seed) }

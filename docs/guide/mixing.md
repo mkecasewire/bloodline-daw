@@ -183,6 +183,7 @@ In a narrow window some of the numbers are left out.
 | **Multiband compressor** | Control the bass, middle and treble separately. |
 | **Duck to the beat** | Turn a track down on every beat. |
 | **Vocoder** | Make a synth speak with the voice from another track. |
+| **Freeze and blur** | Hold a moment of the sound, smear it, or keep only its strongest tones. |
 
 **Mix** blends the original and processed sounds. On Chorus, Flanger and Phaser,
 turn on **Sync** to set the sweep in **Beats** instead of using **Rate**.
@@ -214,6 +215,24 @@ it takes to recover.
 - **Low-pass sweep** changes how much treble passes through. **High-pass sweep**
   changes how much bass passes through. Both move between the two cutoff
   frequencies and back over the sweep period.
+
+## Hold and blur a sound
+
+**Freeze and blur** takes the sound apart into its frequencies. Until you change a setting you hear no difference.
+
+- Turn **Freeze** on to hold the moment that you hear, for as long as you like. **Fade** sets how long the way there and
+  back takes. Turn it off and on again to go over to another moment. In silence it waits for the next sound. Automate the
+  switch to catch the same moment each time.
+- **Blur** lets every frequency linger for up to 10 seconds, like a reverb without a room. **Smear** spreads each tone over
+  its neighbours until it is only breath.
+- **Tones to keep** plays only the **Strongest** tones of each moment, or **The rest** without them. **Strongest tones**
+  says how many that are.
+- **Gate** silences each frequency that is quieter than this, such as hiss between the notes.
+- **Shift** moves all frequencies by the same number of hertz, which sounds metallic. **Stretch** multiplies them.
+- A longer **Window** tells tones apart better, and a shorter one keeps hits crisper. A new window lets go of a held moment.
+
+The effect needs a moment to listen ahead: about a fifth of a second. Bloodline makes all other tracks wait, so the song
+stays in time, but you hear changes and what you play by hand that much later. While you record, you can leave such effects out.
 
 ## Make a synth speak
 

@@ -147,3 +147,38 @@ test "time each new device in bl_render at 48 kHz with no allocations" {
         assert bl_close(h)
     }
 }
+
+// Two tracks play the same sound, one of them perhaps through Freeze and blur.
+priv fn beside_spectral(block: u64, effect: bool) -> (Vec<f32>, u64) {
+    let e = open()
+    assert e.begin_sample(1, 1, 8000) && e.write_sample(1, 0, 0, eq_tone(8000))
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0), clip(1.0, 1.0, 0.0, 0.0, 8000.0)])
+    if effect { words = with_devices(words, [(5.0, 0.0, catalog.SPECTRAL)]) }
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let late = e.latency()
+    let (left, _) = render(mut e, 7000 + late, block)
+    (left[late..].to_vec(), late)
+}
+
+test "a track with Freeze and blur stays in time with the others, to the sample" {
+    let (plain, none) = beside_spectral(128, false)
+    for block in [64u64, 128, 4096] {
+        let (x, late) = beside_spectral(block, true)
+        assert none == 0 && late == 10_240
+        for i in 0..plain.len() { assert (x[i] - plain[i]).abs() < 1.0e-5 }
+    }
+}
+
+test "a frozen moment ends after a stop" {
+    let e = open()
+    assert e.begin_sample(1, 1, 8000) && e.write_sample(1, 0, 0, eq_tone(8000))
+    let words = device_plan(catalog.SPECTRAL)
+    words[settings_at(1) + catalog.SPEC_FREEZE] = 1.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    // The sound lasts one second, and what is held goes on after it.
+    let (held, _) = render(mut e, 40_000, 128)
+    assert loudest(held[36_000..]) > 0.4
+    e.stop()
+    let (tail, _) = render(mut e, 30_000, 128)
+    assert silent(tail[26_000..])
+}

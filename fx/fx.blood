@@ -49,8 +49,10 @@ pub const ROOM: u32 = catalog.ROOM
 pub const DUCKER: u32 = catalog.DUCKER
 /// Gives the sound the shape of a voice, its key. Without one the sound passes through.
 pub const VOCODER: u32 = catalog.VOCODER
+/// Freezes, blurs, thins out and moves the spectrum.
+pub const SPECTRAL: u32 = catalog.SPECTRAL
 /// Every kind, in menu order.
-pub const KINDS: [u32; 21] = catalog.EFFECTS
+pub const KINDS: [u32; 22] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -89,6 +91,7 @@ priv enum Unit {
     Multiband(multiband.Device)
     Ducker(Ducker)
     Vocoder(vocoder.Device)
+    Spectral(Spectral)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -143,6 +146,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             let .Some(u) = move vocoder.Device.new(rate) else { return .None }
             .Vocoder(move u)
         }
+        catalog.SPECTRAL => .Spectral(new_spectral(hz))
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -261,6 +265,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             let accepted = u.set(index, value)
             d.unit = .Vocoder(move u)
             return accepted
+        }
+        .Spectral(u) => {
+            spectral_set(mut u, i, value, snap)
+            d.unit = .Spectral(move u)
         }
     }
     true
@@ -398,6 +406,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             d.unit = .Ducker(move u)
         }
         .Vocoder(u) => { d.unit = .Vocoder(move u) }
+        .Spectral(u) => {
+            spectral_process(mut u, mut left, mut right)
+            d.unit = .Spectral(move u)
+        }
     }
 }
 
@@ -516,6 +528,10 @@ pub fn Device.reset(mut d: Device) {
             u.reset()
             d.unit = .Vocoder(move u)
         }
+        .Spectral(u) => {
+            spectral_reset(mut u)
+            d.unit = .Spectral(move u)
+        }
     }
 }
 
@@ -526,6 +542,7 @@ pub fn Device.latency(d: Device) -> u32 {
         .Saturator(u) => saturator_latency(u)
         .Amp(u) => u.latency()
         .Multiband(u) => u.latency()
+        .Spectral(_) => SPECTRAL_DELAY.to_u32()
         _ => 0
     }
 }
