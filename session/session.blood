@@ -627,7 +627,7 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
         params += sent_params(d, whole)
         slots += d.samples.len()
     }
-    let lanes = if whole { lane_rows(p, devices) } else { [] }
+    let lanes = if whole { lane_rows(p, [(d.id, d.kind) for d in devices]) } else { [] }
     let wheels = if whole { wheel_rows(lists, p, take) } else { [] }
     for w in wheels { if renders[w.track].is_none() { lanes.push(([3.0, w.track.to_f64(), w.param.to_f64()], w.points.view_of())) } }
     let turned = if whole { cell_wheel_rows(lists, p, take) } else { [] }

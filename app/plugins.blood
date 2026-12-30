@@ -24,6 +24,7 @@ pub struct Vst {
     /// How far the processing of a device is; see `app_plugin_status`.
     pub status: Map<u32, u32> = Map.new()
     pub lanes: PluginLanes = PluginLanes {}
+    pub stands: Stands = Stands {}
 }
 
 /// What the plugin list asks for.
@@ -38,6 +39,8 @@ pub enum PluginMsg {
     Automate { device: u32 }
     /// Shows the lane of a setting.
     Lead { device: u32, setting: u32 }
+    /// About plugins that are not here.
+    Stand { msg: StandMsg }
 }
 
 /// Whether a plugin is open in the companion.
@@ -111,6 +114,7 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
         .Window { device } => m.ask(PLUGIN_WINDOW, device.to_f64())
         .Automate { device } => m.choose_setting(device, mut cmds)
         .Lead { device, setting } => m.lead_setting(device, setting, mut cmds)
+        .Stand { msg: asked } => m.on_stand(move asked, mut cmds)
     }
 }
 
@@ -170,7 +174,7 @@ priv fn picker_note(m: Model) -> str {
 }
 
 // Whether a device is the instrument of a track.
-priv fn Model.plays(m: Model, device: u32) -> bool {
+fn Model.plays(m: Model, device: u32) -> bool {
     m.song.project().tracks.view_of().any({ t => t.instrument is .Some(d) && d.id == device })
 }
 
@@ -198,6 +202,8 @@ pub fn draw_plugin(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let pad = ui.Insets { left: 12.0, top: 48.0, right: 0.0, bottom: 0.0 }
         v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
             if frozen { return }
+            original_button(mut v, x)
+            if m.is_lost(x) { button(mut v, "replace", "Replace…", if m.vst.known.is_empty() { .Plain } else { .On }, 90.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Choose { device, all: true } } }) }
             if match_found {
                 button(mut v, "resolve", "Use VST3 defaults", .On, 150.0, 26.0, false, Msg.Plugin { msg: .Resolve { device } })
             } else if !unsupported && (unresolved || status == 0 || status == 6) {

@@ -208,6 +208,12 @@ priv fn plugins_page(mut v: ui.View<Msg>, p: Prefs) {
             }
         }
     }
+    placed(mut v, "stands", TEXT_X, 234.0) { mut v =>
+        v.row("row", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+            button(mut v, "lost", "Missing plugins…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .List } })
+            button(mut v, "memory", "Earlier choices…", .Plain, 120.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Remembered } })
+        }
+    }
 }
 
 /// A number of bytes in MB or GB.

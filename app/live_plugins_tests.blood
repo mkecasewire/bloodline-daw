@@ -87,7 +87,7 @@ test "our synth plays for an instrument that this computer does not have, whose 
     let xml = "<Ableton><LiveSet><Tracks>${live_strip("MidiTrack", 3, -1, "Keys", [], "", note, rude_device(true, 1))}</Tracks></LiveSet></Ableton>"
     assert m.open_live("Room", std.bytes.of_str(xml)) && m.build_live([])
     let t = m.song.project().tracks[0].clone()
-    assert t.instrument is .Some(d) && d.kind == catalog.SYNTH && plugin_ids(t.effects) == [RUDE_ID] && !t.effects[0].on
+    assert t.effects.is_empty() && t.instrument is .Some(d) && d.kind == catalog.SYNTH && d.on && d.original is .Some(x) && x.plugin.id == RUDE_ID
 }
 
 test "VST2 settings are per instance and only an accepted conversion is heard" {

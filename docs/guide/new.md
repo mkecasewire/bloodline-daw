@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Replace plugins that you do not have.** One list names every missing plugin of a song once. Choose another plugin or one of our
+  effects for all its places, and go back to the original at any time. [Missing plugins…](app) Read more in
+  [Plugins](plugins.md).
 - **Open Ableton sets that use old plugins.** A VST2 plugin now finds its VST3 version on your computer more often, and sets with
   very large plugin settings open too. Read more in [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before you open one.

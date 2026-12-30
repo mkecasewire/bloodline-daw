@@ -536,6 +536,13 @@ priv fn ripple_lanes(mut p: Project, old: Project, edit: Ripple, from: f64, to: 
             l.points = tidy_points(r, xs)
         }
     }
+    each_original(mut p) { mut x =>
+        for l in mut x.lanes {
+            let xs = ripple_points(edit, l.points, from, to)
+            if xs[xs.len() - 1].beat > MAX_BEATS { fits = false }
+            l.points = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, xs)
+        }
+    }
     fits
 }
 
@@ -565,6 +572,7 @@ priv fn prune_lanes(mut p: Project) {
 priv fn lane_count(p: Project) -> u64 {
     let n = p.main_lanes.len()
     for t in p.tracks { n += t.lanes.len() }
+    for x in originals(p) { n += x.lanes.len() }
     n
 }
 
@@ -573,6 +581,7 @@ priv fn point_count(p: Project) -> u64 {
     let n: u64 = 0
     for l in p.main_lanes { n += l.points.len() }
     for t in p.tracks { for l in t.lanes { n += l.points.len() } }
+    for x in originals(p) { for l in x.lanes { n += l.points.len() } }
     n + line_points(p)
 }
 
@@ -601,9 +610,9 @@ priv fn check_lanes(p: Project, track: u32, lanes: Vec<Lane>) fails { LoadError 
     }
 }
 
-// The rows of the plan's lane table, each with its points. `devices` are the rows of the device table; a device that is
+// The rows of the plan's lane table, each with its points. `devices` are the ids and kinds of the device table; a device that is
 // not there has no automation.
-priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
+priv fn lane_rows(p: Project, devices: [(u32, u32)]) -> Vec<([f64; 3], [Point])> {
     let rows: Vec<([f64; 3], [Point])> = []
     let sends: u64 = 0
     for i in 0..p.tracks.len() + 1 {
@@ -611,12 +620,12 @@ priv fn lane_rows(p: Project, devices: [Device]) -> Vec<([f64; 3], [Point])> {
         let lanes: view Vec<Lane> = if main { p.main_lanes } else { p.tracks[i].lanes }
         for l in lanes {
             let send = if main { Option<u64>.None } else { p.tracks[i].sends.find_index({ x => x.id == l.target }) }
-            let device = devices.find_index({ d => d.id == l.target })
+            let device = devices.find_index({ d => d.0 == l.target })
             let (what, index): (f64, u64) = if l.target == 0 {
                 (0.0, i)
             } else if device is .Some(k) {
                 // The companion moves the settings of a plugin.
-                if devices[k].kind == PLUGIN { continue }
+                if devices[k].1 == PLUGIN { continue }
                 (1.0, k)
             } else if send is .Some(k) {
                 (2.0, sends + k)

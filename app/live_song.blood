@@ -184,7 +184,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
     // The id of each effect, 0 for one that does not fit.
     let named: Vec<u32> = []
     let kind = if s.place == set.main.place { session.RETURN } else { b.song.tracks[b.song.tracks.len() - 1].kind }
-    let (plugins, player_plugin) = b.plugins_of(made, on, kind == session.TRACK)
+    let (plugins, player_plugin, missing) = b.plugins_of(made, on, kind == session.TRACK)
     for d in made.effects {
         for (at, x) in plugins { if at == named.len() { effects.push(x.clone()) } }
         named.push(b.place_device())
@@ -211,7 +211,7 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
         b.song.tracks[t].effects = effects
         b.song.tracks[t].lanes.append_move(move lanes)
         if player_plugin is .Some(d) { b.song.tracks[t].instrument = .Some(d.clone()) }
-        if player != 0 && made.instrument is .Some(d) { b.song.tracks[t].instrument = .Some(session.Device { id: player, ..d.clone() }) }
+        if player != 0 && made.instrument is .Some(d) { b.song.tracks[t].instrument = .Some(session.Device { id: player, original: missing.clone(), ..d.clone() }) }
     }
     for text in made.changed { if player_plugin.is_none() || made.guess != .Some(text.clone()) { tell_of(mut b.device_changes, text, on) } }
     for text in made.left_out { tell_of(mut b.device_losses, text, on) }
@@ -219,10 +219,11 @@ fn Builder.devices(mut b: Builder, set: ableton.Set, s: ableton.Strip, on: str, 
 }
 
 // The plugins of a strip as devices: those among its effects, each with the number of effects before it, and its instrument.
-// Those in racks come last, so that they take no room from the ones that run.
-fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -> (Vec<(u64, session.Device)>, Option<session.Device>) {
+// Last comes the missing plugin that a synth of ours stands in for. Those in racks come last, so that they take no room from the ones that run.
+fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -> (Vec<(u64, session.Device)>, Option<session.Device>, Option<session.Original>) {
     let effects: Vec<(u64, session.Device)> = []
     let player: Option<session.Device> = .None
+    let missing: Option<session.Original> = .None
     let free = plays && (made.instrument.is_none() || made.guess.is_some())
     for rack in [false, true] {
         for x in made.plugins {
@@ -236,21 +237,26 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             let (plugin, how) = b.vst.match_live(p, b.conversions)
             let name = "${short_name(plugin.name)}${if p.vst2 { " (VST2)" } else { "" }}"
             // A synth of ours is better than silence, so a missing instrument only waits for a companion that was not there.
-            let sits = free && !rack && p.instrument && x.on && player.is_none() && !(how is .Missing | .NoVersion)
+            let lost = how is .Missing | .NoVersion
+            let sits = free && !rack && p.instrument && x.on && player.is_none() && missing.is_none() && !(lost && made.instrument.is_none())
             plugin.instrument = p.instrument && !sits
+            plugin.was_off = rack || !x.on
             if !session.valid_plugin(plugin) || (!sits && made.effects.len() + effects.len() >= session.MAX_EFFECTS) {
                 tell_of(mut b.plugins, "The plugin $name, which did not fit", on)
                 continue
             }
-            let id = b.place_device()
-            if id == 0 { continue }
-            b.kept_plugins += 1
+            let away = sits && lost
+            let id = if away { 0u32 } else { b.place_device() }
+            if id == 0 && !away { continue }
+            if !away { b.kept_plugins += 1 }
             let runs = sits || (!rack && x.on && !plugin.active_id().is_empty())
-            let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
-            if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
+            if away { missing = .Some(session.Original { on: !plugin.active_id().is_empty(), plugin: move plugin }) } else {
+                let device = session.Device { id, kind: session.PLUGIN, on: runs, params: [], plugin: .Some(move plugin) }
+                if sits { player = .Some(move device) } else { effects.push((x.at, move device)) }
+            }
             if p.damaged { tell_of(mut b.plugins, "The settings of $name, ${if p.large { "because those of the whole set take more than ${session.MAX_PLUGIN_TEXT / 4 * 3 / 1000000} MB" } else { "which are damaged" }}", on) }
             if rack { tell_of(mut b.plugins, "$name, in a rack. It is kept, switched off", on); continue }
-            if p.instrument && !sits && !(how is .Missing | .NoVersion) { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on); continue }
+            if p.instrument && !sits && !lost { tell_of(mut b.plugins, "$name, a second instrument. It is kept, switched off", on); continue }
             match how {
                 .Ready => tell_of(mut b.plugins_came, "$name${if x.on { "" } else { ", switched off" }}", on)
                 .Waits => tell_of(mut b.plugins_changed, "$name plays once the companion is connected and has it", on)
@@ -261,7 +267,7 @@ fn Builder.plugins_of(mut b: Builder, made: LiveDevices, on: str, plays: bool) -
             }
         }
     }
-    (move effects, move player)
+    (move effects, move player, move missing)
 }
 
 // The id of the track, group or return with this number in the file, or 0.

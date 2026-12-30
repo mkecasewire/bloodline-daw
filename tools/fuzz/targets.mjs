@@ -443,6 +443,8 @@ const CALLS = {
     app_plugin_settings: ['h', 'id', 'json'],
     app_plugin_texts: ['h', 'id', 'id', 'json'],
     app_plugin_moved: ['h', 'id', 'id'],
+    app_stand_ins: ['h', 'out8'],
+    app_use_stand_ins: ['h', 'json'],
     app_render_request: ['h', 'out8'],
     app_render_input: ['h', 'channel', 'out64'],
     app_render_done: ['h', 'ids'],

@@ -128,6 +128,7 @@ const EFFECT = {
   stopCheck: 131,
   guide: 136,
   news: 206,
+  keepStandIns: 220,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -668,6 +669,8 @@ try {
     )
   }
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
+  const standIns = settings.get('standIns')
+  if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
   const notesHeight = settings.get('notesHeight')
   if (Number.isFinite(notesHeight)) opened.exports.app_notes_height(opened.handle, notesHeight)
   // The host gives a control the keyboard only while the page's focus is inside the surface.
@@ -913,6 +916,8 @@ function perform(effect, argument) {
     case EFFECT.news:
       settings.set('news', listNews(guide))
       return argument ? openGuide('new') : undefined
+    case EFFECT.keepStandIns:
+      return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:

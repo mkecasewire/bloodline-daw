@@ -207,8 +207,13 @@ pub fn draw_live_report(mut v: ui.View<Msg>, m: Model, x: LiveImport) {
                 }
                 y += 8.0
             }
-            let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
-            v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => button(mut v, "close", "Close", .On, 80.0, 26.0, false, Msg.Escape) }
+            let lost = m.lost_plugins().len()
+            let room = if lost > 0 { 266.0 } else { 96.0 }
+            let pad = ui.Insets { left: (w - room).to_f32(), top: (h - 38.0).to_f32(), right: 0.0, bottom: 0.0 }
+            v.row("place", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad }) { mut v =>
+                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
+                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
+            }
         }
     }
 }

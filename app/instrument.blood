@@ -289,6 +289,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
         button(mut v, "sound", name, .Field, 154.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Sounds { first: here / 10 * 10 } } })
         let (_, next) = m.sound_at(x, (here + 1) % count)
         button(mut v, "next", "Next", .Plain, 48.0, 23.0, false, move next)
+        original_button(mut v, x)
         button(mut v, "remove", "Remove instrument", .Plain, 132.0, 23.0, false, Msg.Device { msg: .Remove })
         if pages > 1 {
             button(mut v, "earlier", "Earlier", .Plain, 60.0, 23.0, false, Msg.Instrument { msg: .Page { page: (page + pages - 1) % pages } })
@@ -325,6 +326,7 @@ priv fn voice_strip(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             let (_, next) = m.sound_at(x, (here + 1) % count)
             button(mut v, "next", "Next", .Plain, 94.0, 23.0, false, move next)
         }
+        original_button(mut v, x)
         if x.kind == catalog.SAMPLER {
             v.row("pages", ui.Box { h: px(23.0), gap: 4.0 }) { mut v =>
                 button(mut v, "sample", "Sample", if d.page == 0 { .On } else { .Plain }, 70.0, 23.0, false, Msg.Instrument { msg: .Page { page: 0 } })

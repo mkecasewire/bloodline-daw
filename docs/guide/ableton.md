@@ -108,9 +108,11 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 
 - A **VST2** plugin becomes its VST3 version, if you have that. Its settings come along if the VST3 version accepts them;
   the list after the import says whether it did.
-- An instrument that you do not have is played by our Synth.
+- An instrument that you do not have is played by our Synth. It stays in the song behind that.
 - A VST3 effect that you do not have keeps its place and settings. It plays as soon as it is installed: open **Preferences**,
   **Plugins** and click **Look for new plugins**.
+- To replace all plugins that you do not have, click **… missing plugins** below the list after the import. See
+  [Plugins](plugins.md).
 - Plugins in racks play too. In a rack that could not be taken apart, they are kept, but switched off.
 
 ## What stays behind
