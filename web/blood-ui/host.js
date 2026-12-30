@@ -369,7 +369,7 @@ export function shortcutCode(e, shortcuts) {
 // In a field of a menu, Up, Down and the page keys choose a line of its list. The app says which shortcuts work in any field.
 const LIST_KEYS = new Set([63232, 63233, 63276, 63277])
 // Held down, these go on; other shortcuts act once.
-const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 45, 44, 46, 122, 121])
+const REPEATS = new Set([63232, 63233, 63234, 63235, 63276, 63277, 63272, 127, 43, 61, 45, 44, 46, 122, 121])
 export const worksWhileTyping = (code, mods, inMenu, shortcuts) => !!shortcuts.get(`${mods}:${code}`) || (inMenu && mods === 0 && LIST_KEYS.has(code))
 // Bloodline: Blood UI has buttons, switches and fields only. The app puts what else a control is in front of its value,
 // after U+0001 (app/access.blood): `slider`, percent, text and what it does, or `clip`.

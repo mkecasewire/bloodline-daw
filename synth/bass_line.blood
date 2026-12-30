@@ -1,0 +1,186 @@
+/// The voice of the Bass line: a saw or a square into a ladder filter of four poles, one envelope and a drive at the end.
+///
+/// The filter is four one-pole low-pass filters in a row, whose output goes back to their input. Each is a trapezoidal
+/// integrator, and the loop is solved for the current step, so it has no delay and stays in tune at every rate. It would
+/// whistle by itself from a feedback of 4 on; `MOST_FEEDBACK` stays below. What enters the filter is bent, which keeps it
+/// bounded whatever the settings. As in the Synth, the voice runs at twice the engine's rate below 64 kHz.
+namespace synth
+
+/// One plays; the others leave room for notes that fade out.
+priv const ACID_VOICES: u64 = 4
+priv const MOST_FEEDBACK: f64 = 3.96
+priv const ACID_ATTACK_S: f64 = 0.002
+priv const ACID_RELEASE_S: f64 = 0.02
+/// How fast a slid note takes on the accent of the next one.
+priv const ACCENT_S: f64 = 0.005
+
+/// How a key was pressed last.
+@derive(Copy)
+priv struct Pressed { velocity: f64 = 0.0, live: bool = false }
+
+/// The state of one note besides its `Note`.
+@derive(Copy)
+struct AcidTone {
+    phase: u32 = 0
+    speed: u32 = 0
+    /// The memory of the four filters.
+    poles: [f32; 4] = [0.0; 4]
+    /// How far each filter follows its input in one step, and the feedback.
+    follow: f32 = 0.0
+    feedback: f32 = 0.0
+    /// The envelope, 1 at the start of a note.
+    sweep: f64 = 1.0
+    /// How much of an accent this is, 0 to 1.
+    accent: f64 = 0.0
+    /// The gain of the accent.
+    push: Line = Line {}
+    motion: Motion = Motion {}
+}
+
+struct BassLine {
+    tones: [AcidTone; 8] = [AcidTone {}; 8]
+    keys: [Pressed; 128] = [Pressed {}; 128]
+    /// The voices' rate, and that rate over the engine's.
+    rate: f64
+    over: u64
+    down: audio.HalfbandPoly
+    /// Counted in ticks, so that it ends on the same frame whatever the block size.
+    tail: u32 = 0
+    amp: Rates
+    saw: Line = Line {}
+    square: Line = Line {}
+    drive: Line = Line {}
+    /// What is left of the level after it.
+    after: Line = Line {}
+}
+
+fn BassLine.new(rate: f64, mut v: Values) -> BassLine {
+    let cutoff = std.f64.log2(v.target(catalog.ACID_CUTOFF))
+    v.all[catalog.ACID_CUTOFF.to_u64()] = Smooth { now: cutoff, target: cutoff }
+    let over: u64 = if rate < 64_000.0 { 2 } else { 1 }
+    let own = rate * over.to_f64()
+    let b = BassLine { rate: own, over, down: audio.HalfbandPoly.new(), amp: Rates.new(ACID_ATTACK_S, 1.0, ACID_RELEASE_S, own) }
+    b.settle(v)
+    b
+}
+
+/// Moves what the notes share to its target, for when nothing sounds.
+fn BassLine.settle(mut b: BassLine, v: Values) {
+    b.tail = 0
+    b.down = audio.HalfbandPoly.new()
+    b.aim_shared(v, true)
+}
+
+fn BassLine.steps(b: BassLine) -> f32 { (TICK * b.over).to_f32() }
+
+priv fn BassLine.tick_s(b: BassLine) -> f64 { b.steps().to_f64() / b.rate }
+
+priv fn BassLine.aim_shared(mut b: BassLine, v: Values, jump: bool) {
+    let square = v.now(catalog.ACID_SQUARE)
+    b.saw.aim((1.0 - square).to_f32(), b.steps(), jump)
+    b.square.aim(square.to_f32(), b.steps(), jump)
+    // Up to 30 dB.
+    let drive = 5.0 * v.now(catalog.ACID_DRIVE)
+    b.drive.aim(std.f64.exp2(drive).to_f32(), b.steps(), jump)
+    b.after.aim(std.f64.exp2(-0.35 * drive).to_f32(), b.steps(), jump)
+}
+
+fn BassLine.press(mut b: BassLine, pitch: u32, velocity: f64, live: bool) { b.keys[pitch.to_u64()] = Pressed { velocity, live } }
+
+fn BassLine.hold_as(mut b: BassLine, pitch: u32, live: bool) { if pitch < 128 { b.keys[pitch.to_u64()].live = live } }
+
+fn BassLine.start(mut b: BassLine, slot: u64, n: Note, v: Values) {
+    let t = AcidTone { accent: accent_of(n, v) }
+    b.aim(mut t, n, v, true)
+    b.tones[slot] = t
+    b.tail = TAIL
+}
+
+/// Slides a note to the key it has been moved to, whose touch and wheels it takes on. A note that nobody has heard yet, as in
+/// a chord, starts there instead.
+fn BassLine.slide_by(mut b: BassLine, slot: u64, semitones: f64, mut notes: Notes, v: Values) {
+    let n = notes.slots[slot]
+    n.velocity = b.keys[n.pitch.to_u64()].velocity
+    n.live = b.keys[n.pitch.to_u64()].live
+    notes.slots[slot] = n
+    if n.envelope.level == 0.0 { b.start(slot, n, v) } else { b.tones[slot].motion.slide_by(semitones, v.target(catalog.ACID_SLIDE) / b.tick_s()) }
+}
+
+/// Moves pitch, filter and accent on to the tick that begins now.
+fn BassLine.tick(mut b: BassLine, notes: Notes, v: Values) {
+    if notes.active() { b.tail = TAIL } else { b.tail -= 1 }
+    b.aim_shared(v, false)
+    let near = 1.0 - std.f64.exp(-b.tick_s() / ACCENT_S)
+    for i in 0..b.tones.len {
+        let n = notes.slots[i]
+        if !n.used { continue }
+        let t = b.tones[i]
+        t.accent += (accent_of(n, v) - t.accent) * near
+        // An accent is over sooner.
+        t.sweep *= fall(v.now(catalog.ACID_DECAY) * (1.0 - 0.6 * t.accent * v.now(catalog.ACID_ACCENT)) / b.tick_s())
+        t.motion.slide = if t.motion.slide.abs() <= t.motion.slide_step.abs() { 0.0 } else { t.motion.slide - t.motion.slide_step }
+        b.aim(mut t, n, v, false)
+        b.tones[i] = t
+    }
+}
+
+priv fn accent_of(n: Note, v: Values) -> f64 { if n.velocity * 127.0 > v.target(catalog.ACID_ACCENT_OVER) + 0.01 { 1.0 } else { 0.0 } }
+
+fn BassLine.aim(b: BassLine, mut t: AcidTone, n: Note, v: Values, jump: bool) {
+    let accent = t.accent * v.now(catalog.ACID_ACCENT)
+    t.speed = cycle_speed(n.place + n.bend(v) + t.motion.slide + v.now(catalog.ACID_TUNE) / 100.0, b.rate)
+    let octaves = v.now(catalog.ACID_CUTOFF) + t.sweep * (v.now(catalog.ACID_AMOUNT) + 1.5 * accent) + n.brighter(v)
+    let hz = std.f64.min(std.f64.exp2(octaves), std.f64.min(18_000.0, 0.4 * b.rate))
+    let g = std.f64.tan(std.f64.PI * hz / b.rate)
+    t.follow = (g / (1.0 + g)).to_f32()
+    let feedback = 3.9 * v.now(catalog.ACID_RESONANCE)
+    t.feedback = (feedback + 0.5 * accent * (MOST_FEEDBACK - feedback)).to_f32()
+    t.push.aim((1.0 + accent).to_f32(), b.steps(), jump)
+}
+
+/// One step of the filter. The four outputs are straight lines of the input, so the feedback can be worked out first.
+@inline
+fn AcidTone.filter(mut t: AcidTone, x: f32) -> f32 {
+    let a = t.follow
+    let kept = (1.0 - a) * (t.poles[3] + a * (t.poles[2] + a * (t.poles[1] + a * t.poles[0])))
+    // Feedback thins out the bass, so more goes in.
+    let y = (x * (1.0 + 0.5 * t.feedback) - t.feedback * kept) / (1.0 + t.feedback * a * a * a * a)
+    y = 2.0 * audio.tanh7(0.5 * y)
+    for i in 0..4 {
+        let v = (y - t.poles[i]) * a
+        y = v + t.poles[i]
+        t.poles[i] = y + v
+    }
+    y
+}
+
+/// Adds `left.len()` frames, which begin `at` frames into the current tick.
+fn BassLine.render(mut b: BassLine, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
+    // A tick is at most 16 steps.
+    let bus: [f32; 16] = [0.0; 16]
+    let steps = left.len() * b.over
+    let first = at * b.over
+    let fade_step = notes.fade_step / b.over.to_f64()
+    for i in 0..b.tones.len {
+        if !notes.slots[i].used { continue }
+        let t = b.tones[i]
+        let n = notes.slots[i]
+        let x: [f32; 16] = [0.0; 16]
+        if !b.saw.is_silent() { add_wave(0, t.phase, t.speed, b.saw, Line { from: 0.5 }, first, mut x[0..steps]) }
+        if !b.square.is_silent() { add_wave(1, t.phase, t.speed, b.square, Line { from: 0.5 }, first, mut x[0..steps]) }
+        t.phase = t.phase.wrapping_add(t.speed.wrapping_mul(steps.to_u32()))
+        for k in 0..steps {
+            let y = audio.tanh7(0.5 * t.filter(x[k]) * t.push.at(first + k) * b.drive.at(first + k)) * b.after.at(first + k)
+            let g = n.step(b.amp, 1.0, fade_step) * (n.gain + n.gain_step * (first + k).to_f64())
+            bus[k] += y * g.to_f32()
+            if !n.used { break }
+        }
+        b.tones[i] = t
+        notes.slots[i] = n
+    }
+    for i in 0..left.len() {
+        let y = if b.over == 2 { b.down.downsample(bus[2 * i], bus[2 * i + 1]) } else { bus[i] }
+        left[i] += y
+        right[i] += y
+    }
+}
