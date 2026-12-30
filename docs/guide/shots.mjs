@@ -55,11 +55,8 @@ try {
   await page.goto('http://127.0.0.1:4173')
   await button('Load the demo song').waitFor({ state: 'attached' })
   for (const file of [drums, bass]) {
-    // Let the initial layout and any previous import settle before opening the picker.
-    await page.waitForTimeout(1000)
-    const picker = page.waitForEvent('filechooser')
-    await page.mouse.click(1240, 20)
-    await (await picker).setFiles(file)
+    // Feed the same input as Import audio without depending on a native file dialog.
+    await page.locator('#files').setInputFiles(file)
     const track = file.name.slice(0, -4)
     await button(track + ' menu').waitFor({ state: 'attached' })
   }
