@@ -197,6 +197,9 @@ Groups, sends and keys together may not go round in a circle (code 8).
 
 - A track, group, return and the main track (track 0 in calls) each have a chain of `effects`. Only an ordinary track has
   an `instrument`. A new device has the default settings of `catalog/`, and `set_device_param` keeps them in range.
+- `split_drums(track, only, names)` gives the pads of a drum machine tracks of their own, as one undo step. The track keeps its id and
+  becomes a group with its effects, mixer and automation, so what listens to it still does. The kit's notes, cells and automation go to
+  the new tracks. Pads of one choke group stay together, and pads that nothing plays are named in the answer.
 - `add_effect`, `copy_effect`, `reorder_effect`, `set_instrument`, `remove_device` and `set_device_on` are one undo step each.
   A knob drag is one between `begin` and `commit`. Copying a device or its track gives the copies new ids.
 - A sample in a slot of a device cannot be dropped while the project or its undo history uses it.

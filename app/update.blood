@@ -413,6 +413,7 @@ priv fn command(mut m: Model, move msg: Msg) {
                 choose_track(mut m, id)
             } else { m.notice = "The project is full." }
         }
+        .SplitDrums { track, only } => m.split_drums(track, only)
         .Ungroup { id } => { let _ = m.song.ungroup(id) }
         .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }

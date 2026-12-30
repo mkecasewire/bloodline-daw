@@ -27,6 +27,8 @@ project first, so that one folder is enough.
 | Note clips | Note clips |
 | Drum Rack, Simpler, Sampler | Drum machine or sampler with your recordings |
 | Filter, loop, one voice, glide, one-shot and reverse of Simpler | The same in the sampler |
+| A pad of a Drum Rack with effects of its own | A track in a group, with these effects |
+| More than 16 pads that are played | A second kit in the same group |
 | A Simpler that plays slices | Drum machine with a pad for each slice that is played |
 | A warped Simpler | Keeps the tempo of the set. With notes on several keys, the others also play faster or slower |
 | Operator | The Synth when it plays one wave, FM when its operators change each other. Pitch, level, envelopes, filter and glide come along where ours has them |
