@@ -28,9 +28,11 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `lab/`, `listen/`, `edits/`, `granular/`, `vocoder/` | Blood packages, not connected yet | notes turned into audio, analysis of recordings, edits that make a new recording, two more sound makers |
 | `align/`, `beats/`, `reference/`, `notefx/`, `strings/`, `remix/` | Blood packages, not connected yet | fitting recordings together, beats of live playing, matching a reference, live note effects, plucked instruments, rearranged loops |
 | `advice/` | pure Blood package, not connected yet | offline checks of individual tracks and the mix |
+| `play/`, `process/`, `master/`, `glitch/`, `organ/`, `dyneq/`, `reaper/`, `tuning/`, `launch/` | Blood packages, empty for now | live playing, effects on whole recordings, mastering, performance effects, organ and electric piano, a moving equaliser, REAPER files, tunings, clip launcher timing |
 | `app/` | Blood package, builds `app.wasm` | everything on screen, input, waveform peaks |
 | `web/` | JavaScript | page, worklet, file decoding, storage |
 | `tools/` | Node scripts | build and dev server |
+| `companion/` | C++, a separate Windows program | running VST3 plugins for the page, see [the design](design/companion.md) |
 
 ## Rules
 
