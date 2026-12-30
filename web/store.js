@@ -8,6 +8,8 @@ const PROJECT_KEY = 'current'
 const HISTORY_KEY = 'history'
 const SONGS_KEY = 'songs'
 const FIRST = 1
+// The song as the update to several songs found it: its JSON, history and versions. Its audio is kept as well.
+const BACKUP_KEY = 'before-songs'
 const INTERVAL = 10 * 60 * 1000
 // Longer samples are stored in pieces of this many frames. Chromium refuses values over 127 MB.
 const PIECE = 1 << 19
@@ -28,17 +30,40 @@ async function claimSong(id) {
   })
 }
 
+/** Part of the update itself: if this copy cannot be made, the old database stays as it is. */
+function backUp(tx) {
+  const projects = tx.objectStore('project')
+  const versions = tx.objectStore('versions')
+  const json = projects.get(PROJECT_KEY)
+  const history = projects.get(HISTORY_KEY)
+  history.onsuccess = () => {
+    if (!json.result) return
+    const copy = { json: json.result, history: history.result, versions: new Map() }
+    const ids = (copy.history?.versions ?? []).map(({ id }) => id)
+    const next = () => {
+      const id = ids.pop()
+      if (id === undefined) return projects.put(copy, BACKUP_KEY)
+      versions.get(id).onsuccess = ({ target }) => {
+        copy.versions.set(id, target.result)
+        next()
+      }
+    }
+    next()
+  }
+}
+
 function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('bloodline', 3)
     // Version 3 changed no store. It keeps out pages from before there were several songs, which would delete the audio
     // of every song but theirs.
-    request.onupgradeneeded = ({ oldVersion }) => {
+    request.onupgradeneeded = ({ target: { transaction }, oldVersion }) => {
       if (!oldVersion) {
         request.result.createObjectStore('project')
         request.result.createObjectStore('samples')
       }
       if (oldVersion < 2) request.result.createObjectStore('versions')
+      if (oldVersion) backUp(transaction)
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
@@ -114,13 +139,19 @@ function usedKeys(history) {
 /** Deletes every sample that is not in `used` and that none of the songs `others` has. */
 function collect(projects, samples, others, used) {
   let legacy = false
+  projects.get(BACKUP_KEY).onsuccess = ({ target: { result } }) => {
+    if (result?.history) for (const key of usedKeys(result.history)) used.add(key)
+    // From before versions. What it uses is not known without reading it.
+    else if (result) legacy = true
+    next()
+  }
   function next() {
     if (others.length) {
       const song = others.pop()
       projects.get(songKey(HISTORY_KEY, song)).onsuccess = ({ target: { result } }) => {
         if (result) for (const key of usedKeys(result)) used.add(key)
         // From before versions, and never opened since because it cannot be read. What it uses is unknown.
-        else if (song === FIRST) projects.get(PROJECT_KEY).onsuccess = ({ target }) => (legacy = !!target.result)
+        else if (song === FIRST) projects.get(PROJECT_KEY).onsuccess = ({ target }) => (legacy ||= !!target.result)
         next()
       }
       return
@@ -133,7 +164,6 @@ function collect(projects, samples, others, used) {
       }
     }
   }
-  next()
 }
 
 const otherSongs = (list, song) => [...new Set([FIRST, ...list.songs.map(({ id }) => id)])].filter((id) => id !== song)
@@ -389,6 +419,28 @@ export async function openStore(report, now = Date.now, wanted) {
     next.staged.set(id, key)
   }
 
+  /** Lets go of the song from before the update, once what was just saved can be read back with all its audio. */
+  async function dropBackup() {
+    const kept = await transaction(db, 'readonly', (projects) => projects.get(BACKUP_KEY))
+    if (!kept) return
+    let saved, index, keys
+    await transaction(db, 'readonly', (projects, samples) => {
+      projects.get(PROJECT_KEY).onsuccess = ({ target }) => (saved = target.result)
+      projects.get(HISTORY_KEY).onsuccess = ({ target }) => (index = target.result)
+      samples.getAllKeys().onsuccess = ({ target }) => (keys = new Set(target.result))
+    })
+    // Every sample had its audio before, unless it was already lost then.
+    const old = kept.history ?? { links: new Map([...(savedSampleIds(kept.json) ?? [])].map((id) => [id, id])) }
+    const lost = (id) => old.links.has(id) && !keys.has(old.links.get(id))
+    const whole = [...savedSampleIds(saved)].every((id) => keys.has(index.links.get(id)) || lost(id))
+    if (!whole || !sameBytes(saved, current)) return
+    await transaction(db, 'readwrite', (projects, samples) => {
+      projects.delete(BACKUP_KEY)
+      projects.get(SONGS_KEY).onsuccess = ({ target }) =>
+        collect(projects, samples, otherSongs(target.result, FIRST), usedKeys(index))
+    })
+  }
+
   async function save(json) {
     if (!writable) return false
     if (!asked) navigator.storage?.persist?.().catch((error) => console.warn('Storage may be cleared by the browser', error))
@@ -414,6 +466,7 @@ export async function openStore(report, now = Date.now, wanted) {
         }, undefined, json)
         current = json
         unsaved.clear()
+        if (changed && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
       }
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
@@ -591,6 +644,7 @@ export async function openStore(report, now = Date.now, wanted) {
         for (const version of target.result?.versions ?? []) versions.delete(versionKey(version.id, id))
         projects.delete(songKey(PROJECT_KEY, id))
         projects.delete(songKey(HISTORY_KEY, id))
+        if (id === FIRST) projects.delete(BACKUP_KEY)
         list.songs = list.songs.filter((x) => x !== row)
         projects.put(list, SONGS_KEY)
         collect(projects, samples, otherSongs(list, id), new Set())

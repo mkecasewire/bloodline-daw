@@ -14,9 +14,12 @@ function browser(stores = {}) {
     now: 1700000000000, messages: [], owner: true, quota: 0, crash: Infinity,
     open: () => openStore((message) => env.messages.push(message), () => env.now),
     audioCount: () => stores.samples.size,
+    backup: () => stores.project.get('before-songs'),
   }
+  // A database without this has the version before there were several songs.
+  let updated = false
   const db = {
-    createObjectStore(name) { stores[name] = new Map() },
+    createObjectStore() {},
     transaction(names, mode) {
       const queue = []
       function request(work) {
@@ -64,8 +67,13 @@ function browser(stores = {}) {
     open() {
       const req = { result: db }
       queueMicrotask(() => {
-        if (!stores.versions) req.onupgradeneeded({ oldVersion: stores.project ? 1 : 0, target: req })
-        req.onsuccess()
+        if (updated) return req.onsuccess()
+        const oldVersion = stores.versions ? 2 : stores.project ? 1 : 0
+        for (const name of ['project', 'samples', 'versions']) stores[name] ??= new Map()
+        updated = true
+        req.transaction = db.transaction(['project', 'samples', 'versions'], 'readwrite')
+        req.transaction.oncomplete = () => req.onsuccess()
+        req.onupgradeneeded({ oldVersion, target: req })
       })
       return req
     },
@@ -355,6 +363,46 @@ test('songs keep their own versions, names and sizes, and the last one opens by 
   assert.equal(await s.deleteSong(1), false)
   assert.equal((await env.open()).song(), 1)
   assert.deepEqual(env.messages, [])
+})
+
+test('the update keeps the old song untouched until the new version has saved it whole', async () => {
+  const [json, older] = [song('mine', [{ id: 1 }, { id: 2 }]), song('older', [{ id: 3 }])]
+  const history = {
+    revision: 9, staged: new Map(), links: new Map([[1, 'audio:2:1'], [2, 'audio:3:2']]),
+    versions: [{ id: 5, time: 1700000000000, name: 'mix', tracks: 1, clips: 1, seconds: 5, links: new Map([[3, 'audio:4:3']]) }],
+  }
+  const env = browser({
+    project: new Map([['current', json], ['history', history]]),
+    samples: new Map([['audio:2:1', audio(1)], ['audio:3:2', audio(2)], ['audio:4:3', audio(3)]]),
+    versions: new Map([[5, older]]),
+  })
+  let s = await env.open()
+  const copy = { json, history, versions: new Map([[5, older]]) }
+  assert.deepEqual(env.backup(), copy)
+  assert.deepEqual(await s.project(), json)
+  assert.deepEqual([await s.sample(1), await s.sample(2), await s.sample(3, 5)], [audio(1), audio(2), audio(3)])
+  // Neither a deleted version, nor a save that fails, nor another song touches it.
+  for (const { id } of await s.versions()) await s.deleteVersion(id)
+  env.quota = 1
+  assert.equal(await s.saveProject(song('changed', [{ id: 1 }])), false)
+  await s.newSong()
+  await s.saveProject(song('second'))
+  s = await env.open()
+  await s.openSong(1)
+  assert.deepEqual(env.backup(), copy)
+  assert.equal(env.audioCount(), 3)
+  // A save that lists audio which is not there is not whole.
+  await s.saveProject(song('changed', [{ id: 1 }, { id: 7 }]))
+  assert.deepEqual(env.backup(), copy)
+  await s.openSong(2)
+  await s.putSample(1, audio(8))
+  await s.saveProject(song('second', [{ id: 1 }]))
+  await s.openSong(1)
+  await s.saveProject(song('changed', [{ id: 1 }]))
+  assert.equal(env.backup(), undefined)
+  assert.deepEqual(await s.sample(1), audio(1))
+  await s.openSong(2)
+  assert.deepEqual(await s.sample(1), audio(8))
 })
 
 test('without Web Locks, opening a tab leaves imports alone and stale writes fail', async () => {

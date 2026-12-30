@@ -515,6 +515,10 @@ versions. The first song has the keys from before there were several (`current`,
 nothing was moved; the others have their number behind them (`current:2`). `songs` holds the list and which song was
 used last. The database has version 3 only to shut out older pages, which would delete the audio of the other songs.
 
+The update to version 3 first puts a copy of the old song, its history and its versions under `before-songs`. The audio it
+uses is not deleted while it is there. It goes once a changed first song was saved, read back the same and found with all
+its audio. Nothing in the app opens it: it is there for a repair.
+
 - One tab writes a song, by the lock `bloodline-song:<number>`. In a second tab it opens read-only. A tab keeps its song
   over a reload in `sessionStorage`.
 - A sample is deleted only in a transaction that has read the links of all songs. A copy shares its audio.
