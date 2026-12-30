@@ -37,6 +37,7 @@ priv struct Span {
     pitch: u8
     velocity: u8
     release: u8
+    group: u64
 }
 
 priv struct Writer {
@@ -96,7 +97,7 @@ priv fn Writer.channel(mut w: Writer, track: u64, beat: f64, status: u8, a: u8, 
     w.events.push(Scheduled { track, tick: ticks(beat)?, message: .Channel(status, a, b) })
 }
 
-priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
+priv fn Writer.track(mut w: Writer, track: u64, group: u64, t: Track) fails { Error } {
     let ch = t.channel
     if ch > 15 { fail .InvalidSong }
     // Include the track name, channel prefix and end-of-track in the event budget.
@@ -120,7 +121,7 @@ priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
         let end = std.num.max(start + 1, ticks(n.start + n.length)?)
         w.notes.push(Span {
             track, start, end, channel: ch
-            pitch: n.pitch, velocity: n.velocity, release: n.release
+            pitch: n.pitch, velocity: n.velocity, release: n.release, group
         })
     }
 }
@@ -129,14 +130,15 @@ priv fn Writer.track(mut w: Writer, track: u64, t: Track) fails { Error } {
 // find each note's next onset. At identical onsets the one-tick minimum wins.
 // Players merge tracks in order, so a release must come a tick before an onset in an
 // earlier track, or it would end the new note.
-priv fn Writer.schedule_notes(mut w: Writer) {
+// Source tracks with several channels have the keys to themselves: `groups` of them, numbered from 1.
+priv fn Writer.schedule_notes(mut w: Writer, groups: u64) {
     w.notes.sort_by { a, b => a.start.cmp(b.start) }
-    let next: Vec<(u64, u64)> = Vec.filled(16 * 128, (std.u64.MAX, std.u64.MAX))
+    let next: Vec<(u64, u64)> = Vec.filled((1 + groups) * 16 * 128, (std.u64.MAX, std.u64.MAX))
     let i = w.notes.len()
     while i > 0 {
         i -= 1
         let n = w.notes[i]
-        let key = n.channel.to_u64() * 128 + n.pitch.to_u64()
+        let key = (n.group * 16 + n.channel.to_u64()) * 128 + n.pitch.to_u64()
         let (onset, track) = next[key]
         if n.end > onset { w.repairs.push(.Overlap) }
         let limit = if track < n.track { onset - 1 } else { onset }
@@ -183,11 +185,21 @@ priv fn put_message(mut out: std.bytes.Bytes, m: Message, song: Song) {
 
 priv fn encode_song(song: Song) -> Encoded fails { Error } {
     if song.tracks.len() >= MAX_TRACKS { fail .Limit }
-    let count = song.tracks.len() + 1
+    // The channels in each source track; the first one has the timeline.
+    let chunks: Vec<u64> = [0]
+    for i in 0..song.tracks.len() { if i > 0 && song.tracks[i].joined { chunks[chunks.len() - 1] += 1 } else { chunks.push(1) } }
+    let count = chunks.len()
     let w = Writer {}
     w.timeline(song)?
-    for i in 0..song.tracks.len() { w.track(i + 1, song.tracks[i])? }
-    w.schedule_notes()
+    let first: Vec<u64> = [0]
+    let (next, groups) = (0u64, 0u64)
+    for chunk in 1..count {
+        first.push(next)
+        if chunks[chunk] > 1 { groups += 1 }
+        for i in next..next + chunks[chunk] { w.track(chunk, if chunks[chunk] > 1 { groups } else { 0 }, song.tracks[i])? }
+        next += chunks[chunk]
+    }
+    w.schedule_notes(groups)
 
     let out = std.bytes.Bytes.new()
     out.push_str("MThd")
@@ -201,7 +213,7 @@ priv fn encode_song(song: Song) -> Encoded fails { Error } {
         let size = out.len()
         out.push_u32_be(0)
         if track > 0 {
-            let t = song.tracks[track - 1]
+            let t = song.tracks[first[track]]
             out.push_byte(0)
             put_text(mut out, 3, t.name)
             out.push_bytes([0, 0xff, 0x20, 1, t.channel])
