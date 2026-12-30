@@ -169,7 +169,7 @@ priv fn listen_plan(s: OwnSound, samples: [SoundAudio]) -> Vec<f64> {
         let (pitch, velocity) = if device.kind == catalog.SAMPLED {
             // Four zones from all over it.
             let z = device.zones()[place..place + multisample.ZONE_WORDS]
-            (((z[1] + z[2]) / 2.0).to_i32(), std.f64.max(1.0, std.f64.round((z[3] + z[4]) / 2.0)) / 127.0)
+            (((z[1] + z[2]) / 2.0).to_i32(), std.f64.max(1.0, std.f64.clamp(102.0, z[3], z[4])) / 127.0)
         } else if device.kind == catalog.DRUMS { (catalog.DRUM_FIRST.to_i32() + i.to_i32(), 0.8f64) }
         else { ([48i32, 60, 64, 67][i], 0.8f64) }
         phrase.push(notes.Note { start: i.to_f64(), length: if i == 3 { 3.0 } else { 1.0 }, pitch, velocity })
