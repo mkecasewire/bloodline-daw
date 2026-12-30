@@ -149,6 +149,8 @@ app_live_open(h, name: [u8], xml: [u8]) -> bool  reads an unpacked Live set and 
 app_live_needs(h, mut out: [u8]) -> u32          JSON of its files and sources; bytes needed, writes only if `out` is large enough
 app_live_found(h, found: [u8]) -> bool           one number per file, 0 while it is missing
 app_live_build(h, ids: [u32]) -> bool            replaces the project; one sample per source, 0 where there is none
+app_file_ready(h)                                the host has a project file; asks before replacing the project, then effect 26
+app_file_saved(h, revision: u64)                 a project file holds the project as it was at this `app_revision`
 ```
 
 `app_import_end` completes nothing by itself: a sample is ready once every declared frame has been fed. The first audio
@@ -156,7 +158,8 @@ of a project that still has the default tempo sets the tempo, if one was recogni
 
 Effects: `1` play from arg seconds, `2` stop, `3` seek to arg seconds, `4` choose audio files, `5` export WAV,
 `6` load the demo project, `7` start a new project (the host clears stored samples), `11` choose an Ableton Live set, `12`
-choose the folder with its audio, `13` convert that audio and build the project. `8` to `10` are kept for the
+choose the folder with its audio, `13` convert that audio and build the project, `24` save a copy to a project file, `25`
+choose a project file, `26` open the chosen project file. `8` to `10` are kept for the
 [design of recording and stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
 Cursors: `0` plain, `1` move, `2` trim, `3` fade, `4` track height, `5` seek or select time, `6` scroll, `7` change a value
@@ -178,6 +181,17 @@ successful autosave removes unreferenced files from IndexedDB.
 
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
+
+## Project files
+
+`web/bundle.js` reads and writes `.bloodline` files. The host handles Ctrl+S and Ctrl+O itself, so they also work while
+typing. A copy holds only audio that a clip uses. To drop the rest from the JSON, and to check a file before anything
+changes, the host loads the project into a second, hidden surface.
+
+`app_file_ready` answers with effect `26`, at once if the project is empty or `app_file_saved` named its current revision,
+otherwise after the user agrees. `store.openProject` then writes the project and its audio in one transaction, with the old
+project kept as a version. Its audio gets new storage keys, so equal sample ids do not mix. The engine drops all
+samples and loads them again. Autosave waits meanwhile.
 
 ## Importing an Ableton Live set
 

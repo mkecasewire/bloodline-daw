@@ -12,6 +12,9 @@ priv const NEW_PROJECT: u32 = 7
 priv const CHOOSE_LIVE_SET: u32 = 11
 priv const CHOOSE_AUDIO_FOLDER: u32 = 12
 priv const BUILD_LIVE_SET: u32 = 13
+priv const SAVE_FILE: u32 = 24
+priv const CHOOSE_FILE: u32 = 25
+priv const OPEN_FILE: u32 = 26
 
 /// Handles one message.
 pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -178,6 +181,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Demo => replace(mut m, true)
         .ReplaceNow { demo } => replace_now(mut m, demo)
         .OpenLiveSet => m.ask(CHOOSE_LIVE_SET, 0.0)
+        .SaveFile => m.ask(SAVE_FILE, 0.0)
+        .OpenFile => m.ask(CHOOSE_FILE, 0.0)
+        .OpenFileNow => m.ask(OPEN_FILE, 0.0)
         .FindAudio => {
             m.menu = .LiveSet
             m.ask(CHOOSE_AUDIO_FOLDER, 0.0)
@@ -189,6 +195,27 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         _ => ()
     }
+}
+
+/// The host has a project file to open. Asks first unless nothing would be lost.
+@export("app_file_ready")
+pub fn app_file_ready(handle: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.drag.is_some() { s.model.cancel_drag() }
+    s.model.finish_edit()
+    let empty = s.model.song.project().tracks.is_empty() && s.model.song.samples().is_empty()
+    s.model.menu = .None
+    if empty || s.model.filed == .Some(s.model.song.revision()) { s.model.ask(OPEN_FILE, 0.0) } else { s.model.menu = .OpenFile }
+    s.model.stale = true
+}
+
+/// Notes that a project file holds the project as it was at this revision.
+@export("app_file_saved")
+pub fn app_file_saved(handle: u64, revision: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.filed = .Some(revision)
 }
 
 priv fn play(mut m: Model, at: f64) {
