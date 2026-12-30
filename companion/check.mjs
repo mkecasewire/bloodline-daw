@@ -124,7 +124,7 @@ for (const path of [join(musicFolder, '..', inMusic), join(setsFolder, high), jo
   writeFileSync(path, set)
 }
 assert.ok(companion.sets)
-const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what), { stdio: 'inherit' }).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
+const press = (what) => new Promise((resolve) => spawn(...run(join(dirname(exe), 'Answer.exe'), what)).on('exit', (code) => resolve(assert.equal(code, 0, `nothing to press: ${what}`))))
 const refused = /may not look for sets/
 const nobody = () => assert.fail('nothing may be listed')
 let asked = 0

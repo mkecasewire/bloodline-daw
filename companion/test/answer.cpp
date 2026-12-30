@@ -2,7 +2,6 @@
 // Usage: Answer yes | no | tick | cancel | take | <path>     `tick` presses the box in the window, the last three answer the
 // question for a folder with nothing, take all folders back, and choose the one at this path.
 #include <windows.h>
-#include <cstdio>
 
 static const wchar_t* const CHOOSE = L"Choose a folder of sounds that Bloodline may list and play";
 
@@ -13,14 +12,6 @@ static BOOL CALLBACK find_field (HWND child, LPARAM result) {
 	if (wcscmp (kind, L"Edit") || !IsWindowVisible (child)) return TRUE;
 	*reinterpret_cast<HWND*> (result) = child;
 	return GetDlgCtrlID (child) != 1152;
-}
-
-static BOOL CALLBACK tell (HWND child, LPARAM) {
-	wchar_t kind[64] {}, text[200] {};
-	GetClassNameW (child, kind, 64);
-	SendMessageTimeoutW (child, WM_GETTEXT, 200, reinterpret_cast<LPARAM> (text), SMTO_ABORTIFHUNG, 500, nullptr);
-	printf ("    %ls %d %s \"%ls\"\n", kind, GetDlgCtrlID (child), IsWindowVisible (child) ? "seen" : "hidden", text);
-	return TRUE;
 }
 
 int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
@@ -43,8 +34,6 @@ int WINAPI wWinMain (HINSTANCE, HINSTANCE, wchar_t* what, int) {
 				if (!cancel && field) SendMessageW (field, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (again % 2 ? L"" : what));
 				if (cancel || field) PostMessageW (dialog, WM_COMMAND, cancel ? IDCANCEL : IDOK, 0);
 				for (int wait = 0; wait < 10 && IsWindow (dialog); wait++) Sleep (100);
-				printf ("    %ls: %d %s\n", what, again, IsWindow (dialog) ? "still open" : "closed");
-				if (again == 2 && IsWindow (dialog)) EnumChildWindows (dialog, tell, 0);
 			}
 			return IsWindow (dialog) ? 3 : 0;
 		} else if (HWND question = FindWindowW (L"#32770", name)) {
