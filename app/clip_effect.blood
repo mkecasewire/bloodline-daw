@@ -47,12 +47,13 @@ priv fn clip_effect_param(kind: u32, index: u32) -> Option<catalog.Param> {
     .Some(if kind == catalog.ROOM && index == catalog.ROOM_SOURCE { catalog.Param { max: catalog.ROOM_RECORDING.to_f64() - 1.0, ..p.clone() } } else { p.clone() })
 }
 
-// Effects with bands show the settings of one band at a time: how many come before the bands, and how many each has.
+// Effects with bands or resonators show the settings of one at a time: how many come before the bands, and how many each has.
 priv fn effect_pages(e: ClipEffect) -> (u64, u64, u64) {
     match e.kind {
         catalog.EQUALISER => (0, catalog.BAND_PARAMS, catalog.BANDS)
         catalog.DYNAMIC_EQ => (0, catalog.DYNEQ_BAND_PARAMS, catalog.DYNEQ_BANDS)
         catalog.MULTIBAND => (catalog.MULTIBAND_GLOBALS, catalog.MULTIBAND_BAND_PARAMS, e.values[0].to_u64() + 1)
+        catalog.RESONATORS => (catalog.RESON_FIRST, catalog.RESON_EACH, catalog.RESON_COUNT + 1)
         _ => (0, e.values.len(), 1)
     }
 }
@@ -249,8 +250,8 @@ priv fn page_buttons(mut v: ui.View<Msg>, e: ClipEffect, pages: u64) {
     let (head, _, _) = effect_pages(e)
     v.row("pages", ui.Box { h: px(28.0) }) { mut v => group(mut v, "bands") { mut v =>
         for page in 0..pages { v.col_ix(page, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let label = if head > 0 && page == 0 { "All" } else { "Band ${page + if head > 0 { 0 } else { 1 }}" }
-            button(mut v, "page", label, if page == e.page { .On } else { .Plain }, 56.0, 21.0, true, Msg.ClipEffect { msg: .Page { page } })
+            let label = if head > 0 && page == 0 { "All" } else if e.kind == catalog.RESONATORS { "Note $page" } else { "Band ${page + if head > 0 { 0 } else { 1 }}" }
+            button(mut v, "page", label, if page == e.page { .On } else { .Plain }, if pages > 6 { 50.0 } else { 56.0 }, 21.0, true, Msg.ClipEffect { msg: .Page { page } })
             v.describe(if page == e.page { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         } }
     } }

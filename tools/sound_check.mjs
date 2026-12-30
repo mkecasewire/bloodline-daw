@@ -29,6 +29,13 @@ const songs = [
   { name: 'Tempo and signature changes', live: true, project: {
     metronome: true, bpm: [{ beat: 0, bpm: 120 }, { beat: 0.5, bpm: 240 }, { beat: 1.5, bpm: 90, ramp: true }], beats_per_bar: [{ bar: 0, beats: 1 }, { bar: 1, beats: 2 }],
   } },
+  { name: 'Resonators', live: true, project: { next_id: 1000 }, tracks: [{
+    effects: [{
+      id: 900, kind: 27, on: true, samples: [], plugin: null, key: 0, key_before: false, motions: [], original: null,
+      params: [0, 2, 45, 0, 1.2, 45, 20, 60, ...Array.from({ length: 6 }, (_, i) => [48 + i, 0, 100, 20 * i]).flat()],
+    }],
+    lanes: [{ target: 900, param: 2, name: '', points: [{ beat: 0, value: 45, bend: 0 }, { beat: 1, value: 57, bend: 0 }] }],
+  }] },
   { name: 'Seek', live: true, seek: 0.5 },
   { name: 'New plan', live: true, edit: { gain: 0.2 } },
 ]
