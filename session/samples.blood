@@ -146,6 +146,15 @@ priv fn range_of(level: [u8], from: u64, to: u64) -> (i8, i8) {
     (lo, hi)
 }
 
+// Column edge `i` of `n` across `[from, to]`, in seconds, without overflowing wide ranges.
+priv fn col_second(from: f64, to: f64, i: u64, n: u64) -> f64 {
+    if i == 0 { return from }
+    if i == n { return to }
+    let t = i.to_f64() / n.to_f64()
+    let span = to - from
+    if span.is_finite() { from + span * t } else { from * (1.0 - t) + to * t }
+}
+
 /// Fills one peak per column for the source seconds `from` to `to`, split evenly over `out`. Columns outside the
 /// audio, or not fed yet, are 0. The cost depends on the number of columns, not the length of the range.
 /// False (all 0) for an unknown sample or an empty or non-finite range.
@@ -154,8 +163,12 @@ pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if out.is_empty() || !from.is_finite() || !to.is_finite() || from >= to { return false }
     let x: view Sample = s.samples[k]
+    let dur = x.seconds()
+    if to <= 0.0 || from >= dur { return true }
+    let n = out.len().to_f64()
+    let span = to - from
     // Frames per column; pick the coarsest level that still has a peak for each one.
-    let width = (to - from) * x.rate / out.len().to_f64()
+    let width = if span.is_finite() { span / n * x.rate } else { (to / n - from / n) * x.rate }
     let level: u64 = 0
     let size = PEAK_FRAMES.to_f64()
     while level + 1 < x.levels.len() && size * LEVEL_STEP.to_f64() <= width {
@@ -163,16 +176,26 @@ pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -
         size *= LEVEL_STEP.to_f64()
     }
     let peaks = x.levels[level].view_of()
-    let count = (peaks.len() / 2).to_f64()
-    let end = std.f64.min(count, x.frames.to_f64() / size)
+    let count = peaks.len() / 2
+    if count == 0 { return true }
+    let count_f = count.to_f64()
+    let end = std.f64.min(count_f, x.frames.to_f64() / size)
+    let sec_a = from
     for i in 0..out.len() {
-        let a = (from * x.rate + width * i.to_f64()) / size
-        let b = a + width / size
-        if b <= 0.0 || a >= end { continue }
-        let first = std.f64.floor(std.f64.max(a, 0.0)).to_u64()
-        let last = std.f64.ceil(std.f64.min(b, count)).to_u64()
-        let (lo, hi) = range_of(peaks, first, std.num.max(last, first + 1))
-        out[i] = Peak { min: lo.to_f32() / 127.0, max: hi.to_f32() / 127.0 }
+        let sec_b = col_second(from, to, i + 1, out.len())
+        if sec_b > 0.0 && sec_a < dur {
+            let a = std.f64.max(sec_a, 0.0) * x.rate / size
+            let b = std.f64.min(sec_b, dur) * x.rate / size
+            if b > 0.0 && a < end {
+                let first = std.f64.floor(a).to_u64()
+                let last = std.f64.ceil(std.f64.min(b, count_f)).to_u64()
+                if first < count {
+                    let (lo, hi) = range_of(peaks, first, std.num.min(std.num.max(last, first + 1), count))
+                    out[i] = Peak { min: lo.to_f32() / 127.0, max: hi.to_f32() / 127.0 }
+                }
+            }
+        }
+        sec_a = sec_b
     }
     true
 }
