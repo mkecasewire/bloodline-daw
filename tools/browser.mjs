@@ -149,7 +149,7 @@ export async function open(url, switches = []) {
       click: (x, y) => drag(x, y, x, y),
       type: text => send('Input.insertText', { text }),
       async press(key, modifiers = 0) {
-        const codes = { Tab: 9, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
+        const codes = { Tab: 9, F10: 121, Enter: 13, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }
         const windowsVirtualKeyCode = codes[key] ?? key.toUpperCase().charCodeAt(0)
         const params = { key, modifiers, windowsVirtualKeyCode }
         await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...params })

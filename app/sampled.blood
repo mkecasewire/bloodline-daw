@@ -191,6 +191,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
     if words.is_empty() { m.notice = "None of the recordings of ${x.name} were found."; return false }
     m.song.begin()
     let old = sampled_track(m)
+    let plain = if m.song.track(old ?? 0) is .Some(t) { unnamed(t.name) } else { false }
     let track = old ?? m.song.add_track(x.name) ?? 0
     let id = if track == 0 { 0 } else { m.song.set_sampled(track, words, samples) ?? 0 }
     if id == 0 {
@@ -198,6 +199,7 @@ pub fn Model.add_sampled(mut m: Model, ids: [u32], about: [f64]) -> bool {
         m.notice = "There is no room for this instrument in the project."
         return false
     }
+    if old is .Some(t) && plain { name_after(mut m, t, x.name) }
     m.song.commit()
     m.menu = .None
     m.notice = if missing == 0 { "" } else { "$missing ${if missing == 1 { "recording was" } else { "recordings were" }} not found. The keys that need them are silent." }

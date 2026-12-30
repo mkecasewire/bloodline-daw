@@ -1,0 +1,68 @@
+/// What stood in the way while a second whole song was made.
+namespace app;
+
+test "drum steps go to the selected drum machine while it has room, and else to a new track" {
+    let m = Model.new(1440.0, 900.0)
+    let drums = m.song.add_track("Kit") ?? 0
+    assert m.song.set_instrument(drums, catalog.DRUMS).is_some()
+    m.track = .Some(drums)
+    let grid = Vec.filled(128, 0.0f64)
+    grid[0] = 0.8
+    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    m.marker = 4.0
+    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert [c.track for c in m.song.project().clips] == [drums, drums]
+    m.marker = 6.0
+    assert add_steps(mut m, 16, 1, 4, 0.0, grid)
+    assert m.song.project().tracks.len() == 2 && m.song.project().clips[2].track != drums
+}
+
+test "the audio of a frozen track counts as used" {
+    let r = Rig.new()
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Delay")
+    r.click_on(0, "A menu")
+    r.click_on(0, "Freeze")
+    assert make_audio(mut r) == 1
+    let .Some(f) = r.m.song.project().tracks[0].frozen else { assert false; return }
+    assert in_song(r.m, f.sample)
+    r.m.remove_unused()
+    assert r.m.song.sample(f.sample).is_some() && !r.m.notice.contains("Kept 1")
+}
+
+test "opening effects keeps their track in view while a clip far below is selected" {
+    let r = Rig.new()
+    for i in 0..12u64 { let _ = r.m.song.add_track("More $i") }
+    let last = r.m.song.project().tracks[r.m.song.project().tracks.len() - 1].id
+    r.m.marker = 0.0
+    r.m.new_notes(last)
+    r.m.notes = .None
+    r.m.top = 0.0
+    r.m.clamp_view()
+    r.redraw()
+    press_on(mut r, "Effects of B", 0)
+    assert r.m.dock is .Some(d) && d.track == r.m.song.project().tracks[1].id
+    assert r.m.row_y(1) >= 0.0 && r.m.row_y(1) + ROW_H <= r.m.lanes_h()
+}
+
+test "the switch between waveform and frequencies stays out of the launcher" {
+    let r = Rig.new()
+    r.click(0, at(1.0), LANES_Y + 7.0)
+    assert !r.controls("Waveform").is_empty()
+    r.key(0, 103.0)
+    assert r.m.launch.open && r.controls("Waveform").is_empty()
+}
+
+test "a sampled instrument names the track that nobody has named" {
+    let m = Model.new(1440.0, 900.0)
+    let track = m.song.add_track("Instrument 1") ?? 0
+    open_instrument(mut m, track)
+    m.menu = .None
+    for name in ["b", "Mine"] {
+        if name == "Mine" { let _ = m.name_track(track, "Mine") }
+        assert m.open_sampled(1, "Keys", std.bytes.of_str(TWO_KEYS), 0)
+        let ids = [add_tone(mut m, 4000), add_tone(mut m, 4100)]
+        assert m.add_sampled(ids, [0.0, -1.0, -1.0, 0.0, -1.0, -1.0])
+        assert m.song.project().tracks.len() == 1 && m.song.project().tracks[0].name == name
+    }
+}

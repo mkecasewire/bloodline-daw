@@ -160,7 +160,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.sound_written()
     m.sync_autos()
     m.focus_notes(mut cmds)
-    if !m.mixer && m.detail_h() > detail { m.reveal_picked() }
+    // The effects and the instrument have their own track, which they reveal themselves.
+    if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))
         m.edit = .Some(Edit { what: e.what, field: e.field.clone(), focused: true })

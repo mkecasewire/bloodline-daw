@@ -541,7 +541,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
-            line(mut v, "ask", "Choose the track with the voice.", 11.0, 0, TEXT)
+            line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
         if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
         if curve {
