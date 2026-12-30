@@ -227,7 +227,7 @@ pub fn Session.plugin_cells(s: Session) -> str {
         if last_plugin(s.p, c.track).is_none() { continue }
         let sound = if cell_render(s.p, s.renders, c) is .Some(r) { r.sample } else { 0u32 }
         let moves: Vec<MoveRow> = []
-        let notes = Clip { id: x.id, track: c.track, sample: x.sample, name: "", start: 0.0, offset: x.offset, dur: x.dur, gain: 1.0, fade_in: 0.0, fade_out: 0.0, tempo: x.tempo }
+        let notes = as_clip(x)
         if s.track(c.track) is .Some(t) && t.instrument is .Some(d) && runs(d) && list_index(s.lists, x.sample) is .Some(k) {
             for param in 0..2u64 {
                 let turns = placed_turns(if param == 0 { s.lists[k].wheels.bend } else { s.lists[k].wheels.modulation }, notes, s.p.bpm)
@@ -337,7 +337,7 @@ priv fn list_plugins(s: Session, track: u32, chain: Vec<Device>, mut rows: Vec<P
 }
 
 // A wheel's lane for the companion: the curves one after the other, each `length` seconds after the one before.
-priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: f64) -> MoveRow {
+priv fn wheel_moves(param: u64, curves: [Vec<Point>], length: f64, bpm: Tempo) -> MoveRow {
     let points: Vec<f64> = []
     for k in 0..curves.len() {
         for x in curves[k] {

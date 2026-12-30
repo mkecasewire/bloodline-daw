@@ -103,7 +103,5 @@ It has a light, a dark and a high contrast theme, and sizes from 80% to 150%.
 ## What does not work yet
 
 - The browser keeps one current song. Save a copy before you start another.
-- The tempo and time signature stay the same for the whole song.
-- VST3 plugins need the companion app on a Windows computer. The pitch and modulation
-  wheels don't reach VST3 instruments.
-- Recorded pitch bends and modulation can be removed, but not drawn or changed by hand.
+- VST3 plugins need the companion app on a Windows computer. How far a bend goes
+  is set in the plugin itself.

@@ -55,7 +55,6 @@ To share exactly what you hear, [export a WAV](export.md) while the effect is wo
 
 ## What does not work yet
 
-- The pitch and modulation wheels do not reach VST3 instruments. The sustain pedal works.
 - Plugins on groups, returns and Main are left out while you play by hand or a launcher cell plays.
 - VST2 plugins and plugins on a Mac are not supported. An [Ableton set](ableton.md) can use the
   VST3 version of a VST2 plugin.

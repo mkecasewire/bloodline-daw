@@ -64,7 +64,7 @@ Switching tracks or leaving the window resets both wheels. Unplugging a keyboard
 the wheels it controls. When you record, both wheels
 are kept with the notes. A clip that has them shows two thin curves over its notes: bend around
 the middle, vibrato from the bottom up. To take them out, right-click the clip and choose
-**Remove bends and modulation**. They can't be drawn or changed by hand yet.
+**Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 

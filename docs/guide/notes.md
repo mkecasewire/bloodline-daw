@@ -129,8 +129,6 @@ Press **D** to draw freely and **V** to go back to points. **Shift+drag** select
 grid. What you recorded with the wheels of a keyboard shows here too. The curves stay with the clip when you
 move, cut or copy it, and clips in the launcher play theirs as well.
 
-Instruments that run in the VST companion do not follow these curves yet.
-
 ## See the other parts
 
 **Other parts** shows the notes of the other tracks behind yours, in the colours of their tracks. Use
