@@ -1,5 +1,6 @@
 // Turns MIDI devices and the computer keyboard into note and control events on the audio clock.
 // Makes no sound itself. See createNoteInput() for the interface.
+import { outputTimestamp } from './output-time.js'
 
 const MIN_OCTAVE = -1
 const MAX_OCTAVE = 9
@@ -121,7 +122,7 @@ export function toAudioTime(context, eventMs, nowMs = performance.now()) {
   let stamp = null
   if (typeof ctx.getOutputTimestamp === 'function') {
     try {
-      stamp = ctx.getOutputTimestamp()
+      stamp = outputTimestamp(ctx)
     } catch {
       stamp = null
     }

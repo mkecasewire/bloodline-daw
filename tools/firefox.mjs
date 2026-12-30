@@ -30,7 +30,8 @@ export async function open(url) {
   const profile = await mkdtemp(join(tmpdir(), 'bloodline-'))
   const folder = join(profile, 'downloads')
   await mkdir(folder)
-  const driver = spawn('geckodriver', ['--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  // Its own process group, so that close() ends Firefox too when it no longer answers.
+  const driver = spawn('geckodriver', ['--port', '0'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true })
   const exited = once(driver, 'exit').catch(() => {})
   const log = []
   const errors = []
@@ -54,19 +55,28 @@ export async function open(url) {
 
   let session
   async function call(method, path, body) {
-    const answer = await fetch(`http://${base}/session${path}`, {
-      method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60_000),
-    })
-    const { value } = await answer.json()
-    if (!answer.ok) throw Error(`${method} ${path}: ${value.message}`)
-    return value
+    // Not AbortSignal.timeout: with it, Node waited for ever for a Firefox that had frozen.
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(Error(`Firefox did not answer ${method} ${path} for 40 seconds`)), 40_000)
+    try {
+      const answer = await fetch(`http://${base}/session${path}`, {
+        method, body: body && JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      })
+      const { value } = await answer.json()
+      if (!answer.ok) throw Error(`${method} ${path}: ${value.message}`)
+      return value
+    } finally {
+      clearTimeout(timer)
+    }
   }
   const ask = (method, path, body) => call(method, `/${session}${path}`, body)
   async function close() {
     try {
       if (session) await ask('DELETE', '').catch(() => {})
     } finally {
-      driver.kill()
+      try {
+        process.kill(-driver.pid, 'SIGKILL')
+      } catch {}
       await exited
       await rm(profile, { recursive: true, force: true, maxRetries: 3 })
     }
