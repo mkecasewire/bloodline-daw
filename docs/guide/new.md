@@ -7,6 +7,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
+  you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Launch loops while the tempo changes.** Loops in the launcher now follow every change of the song's tempo, and Ableton sets
   with tempo changes keep their Session View. Read more in [Launching loops](launcher.md).
 - **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
@@ -23,8 +25,6 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   Read more in [Launching loops](launcher.md).
 - **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
-- **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
-  you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) Read more in [From Ableton Live](ableton.md).
 - **Move loops across a change of tempo.** One that follows the tempo is cut there, so each piece plays at its own speed.
