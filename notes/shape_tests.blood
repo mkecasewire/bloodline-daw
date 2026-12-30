@@ -1,0 +1,214 @@
+/// Exact edits and random round trips.
+namespace notes
+
+priv fn hit(pitch: i32, start: f64, length: f64, velocity: f64) -> Note {
+    Note { pitch, start, length, velocity }
+}
+
+test "strums follow pitch and alternate at each chord" {
+    let xs = [note(67, 0.0, 1.0), note(60, 0.0, 1.0), note(64, 0.0, 1.0), note(60, 2.0, 1.0), note(64, 2.0, 1.0)]
+    assert strum(xs, span: 0.5, stroke: .Alternate, curve: 2.0, change: -0.5)? == [
+        hit(67, 0.5, 1.0, 0.5), note(60, 0.0, 1.0), hit(64, 0.125, 1.0, 0.75),
+        hit(60, 2.5, 1.0, 0.5), note(64, 2.0, 1.0),
+    ]
+    let early = note(62, 0.0, 1.0)
+    let later = note(60, MIN_LENGTH * 0.5, 1.0)
+    assert strum([early, later], span: 0.25)? == [note(62, 0.25, 1.0), later]
+}
+
+test "repeat cuts a roll and changes pitch and strength" {
+    let xs = [note(60, 2.0, 1.5)]
+    assert repeat(xs, count: 3, pitch: 4, change: -0.5)? == [
+        note(60, 2.0, 0.5), hit(62, 2.5, 0.5, 0.75), hit(64, 3.0, 0.5, 0.5),
+    ]
+    let accelerating = repeat(xs, count: 3, curve: 0.5)?
+    assert accelerating[0].length > accelerating[1].length && accelerating[1].length > accelerating[2].length
+    let slowing = repeat(xs, count: 3, curve: 2.0)?
+    assert slowing[0].length < slowing[1].length && slowing[1].length < slowing[2].length
+    assert repeat([note(127, 0.0, 1.0)], pitch: 2)? == [note(127, 0.0, 0.5)]
+}
+
+test "flams, drags and climbing echoes respect the two boundaries" {
+    let zero = note(35, 0.0, 1.0)
+    let drum = note(38, 1.0, 0.5)
+    assert grace([zero, drum], spacing: 0.125)? == [zero, hit(38, 0.875, 0.125, 0.5), drum]
+    assert grace([drum], count: 2, spacing: 0.25)? == [hit(38, 0.5, 0.25, 0.5), hit(38, 0.75, 0.25, 0.5), drum]
+    assert echo([note(123, 1.0, 0.25)], pitch: 2)? == [
+        note(123, 1.0, 0.25), hit(125, 1.5, 0.25, 0.5), hit(127, 2.0, 0.25, 0.25),
+    ]
+}
+
+test "mirror by semitones or C major steps and wrap starts in either direction" {
+    let xs = [note(60, 0.0, 1.0), note(62, 3.0, 1.0), note(64, 4.0, 1.0)]
+    assert pitches(mirror(xs, 60, .None)?) == [60, 58, 56]
+    assert pitches(mirror(xs, 60, .Some((0, .Major)))?) == [60, 59, 57]
+    assert [n.start for n in rotate(xs, -1, 1.0, 4.0)?] == [3.0, 2.0, 7.0]
+    assert [n.start for n in rotate(xs, 2, 1.0, 4.0)?] == [2.0, 1.0, 6.0]
+}
+
+test "thin and double a selection in input order" {
+    let xs = [hit(60, 0.0, 1.0, 0.5), note(67, 0.0, 1.0), hit(62, 1.0, 1.0, 0.5), note(127, 3.0, 1.0)]
+    assert thin(xs, .Every(2))? == [xs[0], xs[2]]
+    assert thin(xs, .Strongest(0.75))? == [xs[0], xs[1], xs[3]]
+    assert thin(xs, .Random { share: 0.0, seed: 9 })? == []
+    let random = thin(xs, .Random { share: 0.5, seed: 42 })?
+    assert random.len() == 2 && random == thin(xs, .Random { share: 0.5, seed: 42 })?
+    assert pitches(thicken(xs, 7)?) == [60, 67, 67, 74, 62, 69, 127]
+}
+
+test "strength, absolute length, scaled length and distance to the next chord" {
+    let xs = [hit(60, 2.0, 1.0, 0.0), hit(67, 0.0, 0.5, 0.75), note(62, 0.0, 1.0)]
+    let changed = strength(xs, factor: 0.5, floor: 0.375, ceiling: 0.7)?
+    assert [n.velocity for n in changed] == [0.375, 0.625, 0.7]
+    assert [n.length for n in lengths(xs, .Set(2.0))?] == [2.0, 2.0, 2.0]
+    assert [n.length for n in lengths(xs, .Scale(0.5))?] == [0.5, 0.25, 0.5]
+    assert [n.length for n in lengths(xs, .ToNext(0.75))?] == [1.0, 1.5, 1.5]
+}
+
+test "take voices, split at a key and join touching notes" {
+    let xs = [note(64, 0.0, 1.0), note(67, 0.0, 1.0), note(60, 0.0, 1.0), note(64, 1.0, 1.0)]
+    assert take_voice(xs, 1)? == [xs[2], xs[3]]
+    assert take_voice(xs, 2)? == [xs[0]]
+    assert take_voice(xs, -1)? == [xs[1], xs[3]]
+    let (low, high) = split_at_key(xs, 64)?
+    assert low == [xs[2]] && high == [xs[0], xs[1], xs[3]]
+    assert join_touching(xs)? == [note(64, 0.0, 2.0), xs[1], xs[2]]
+    let muted = Note { mute: true, ..xs[3] }
+    assert join_touching([xs[0], muted])? == [xs[0], muted]
+}
+
+test "smooth chord inversions stay in range and follow the closest voices" {
+    let xs = [
+        note(60, 0.0, 1.0), note(64, 0.0, 1.0), note(67, 0.0, 1.0),
+        note(67, 1.0, 1.0), note(71, 1.0, 1.0), note(74, 1.0, 1.0),
+    ]
+    assert pitches(smooth_chords(xs, 48, 84)?) == [60, 64, 67, 67, 59, 62]
+    assert (smooth_chords(xs, 60, 61) ?? []) == []
+}
+
+test "shape settings reject invalid numbers and excessive results without trapping" {
+    let xs = [note(60, 0.0, 1.0)]
+    for bad in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
+        assert (strum(xs, span: bad) ?? []) == []
+        assert (repeat(xs, curve: bad) ?? []) == []
+        assert (grace(xs, spacing: bad) ?? []) == []
+        assert (echo(xs, fade: bad) ?? []) == []
+        assert (rotate(xs, 1, bad, 4.0) ?? []) == []
+        assert (thin(xs, .Strongest(bad)) ?? []) == []
+        assert (strength(xs, factor: bad) ?? []) == []
+        assert (lengths(xs, .Scale(bad)) ?? []) == []
+    }
+    assert (thin(xs, .Every(0)) ?? []) == []
+    assert (echo(xs, count: std.u32.MAX) ?? []) == []
+    assert (repeat(xs, count: std.u32.MAX) ?? []) == []
+    assert (repeat([note(60, 0.0, MIN_LENGTH)], count: 2) ?? []) == []
+    assert (echo([note(60, LIMIT, 1.0)], count: 1) ?? []) == []
+    assert (lengths(xs, .Scale(std.f64.MAX)) ?? []) == []
+    assert take_voice(xs, std.i32.MIN)? == []
+}
+
+priv fn sorted_notes(xs: [Note]) -> Vec<Note> {
+    let out = xs.to_vec()
+    out.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    out
+}
+
+priv fn motion(xs: [Note]) -> u64 {
+    let sorted = sorted_notes(xs)
+    let cost = 0u64
+    for i in 3..sorted.len() {
+        let diff = sorted[i].pitch - sorted[i - 3].pitch
+        cost += if diff < 0 { (-diff).to_u64() } else { diff.to_u64() }
+    }
+    cost
+}
+
+priv fn valid_edit(xs: [Note]) fails { Invalid } {
+    let checked = transpose(xs, 0)?
+    assert checked.len() == xs.len
+    for i in 0..xs.len { assert checked[i] == xs[i] }
+}
+
+@timeout(ms: 180000)
+test "shape edits on 10000 random selections" {
+    let rng = std.rand.seeded(0x73ad4f1)
+    for trial in 0..10000u64 {
+        let xs: Vec<Note> = []
+        if trial % 16 != 0 {
+            for j in 0..2u64 {
+                let root = 40 + rng.below(40).to_i32()
+                let start = if j == 0 { 0.0 } else { 1.0 + rng.unit() }
+                for k in 0..3i32 {
+                    let pitch = root + 4 * k
+                    xs.push(Note { pitch, start, length: 0.25 + rng.unit(), velocity: rng.unit(), mute: k == 1 })
+                }
+            }
+        }
+        valid_edit(strum(xs, span: rng.unit(), stroke: .Down)?)?
+        valid_edit(repeat(xs, count: 2 + rng.below(31).to_u32(), curve: 0.25 + rng.unit(), pitch: 24)?)?
+        valid_edit(grace(xs, count: 2)?)?
+        valid_edit(echo(xs, pitch: -12)?)?
+        valid_edit(mirror(xs, rng.below(128).to_i32(), .Some((5, .Dorian)))?)?
+        valid_edit(rotate(xs, -3, 0.25, 4.0)?)?
+        valid_edit(thin(xs, .Random { share: rng.unit(), seed: rng.next() })?)?
+        valid_edit(thicken(xs, 48)?)?
+        valid_edit(strength(xs, factor: rng.unit() * 3.0)?)?
+        valid_edit(lengths(xs, .ToNext(rng.unit()))?)?
+        valid_edit(join_touching(xs)?)?
+        assert strum(xs, span: 0.0)? == xs
+        assert rotate(xs, 0, 0.25, 4.0)? == xs
+        assert thin(xs, .Every(1))? == xs
+        assert thicken(xs, 0)? == xs
+        assert strength(xs, .{})? == xs
+        assert lengths(xs, .Scale(1.0))? == xs
+        assert echo(xs, count: 0)? == xs
+        let (low, high) = split_at_key(xs, rng.below(128).to_i32())?
+        valid_edit(low)?
+        valid_edit(high)?
+        low.append_copy(high)
+        assert sorted_notes(low) == xs
+        let rebuilt: Vec<Note> = []
+        for rank in 1..=3i32 {
+            let part = take_voice(xs, rank)?
+            valid_edit(part)?
+            rebuilt.append_copy(part)
+        }
+        assert sorted_notes(rebuilt) == xs
+        let smooth = smooth_chords(xs, 36, 96)?
+        valid_edit(smooth)?
+        assert motion(smooth) <= motion(xs)
+        for i in 0..smooth.len() {
+            assert smooth[i].pitch >= 36 && smooth[i].pitch <= 96
+            assert smooth[i].pitch % 12 == xs[i].pitch % 12 && smooth[i].mute == xs[i].mute
+        }
+    }
+}
+
+test "shape edits handle equal notes at the first and last legal beat" {
+    for start in [0.0f64, LIMIT] {
+        let a = hit(60, start, 1.0, 0.25)
+        let b = Note { mute: true, ..a }
+        let xs = [a, b]
+        assert strum(xs, span: 0.0)? == xs
+        assert rotate(xs, 4, 1.0, 4.0)? == xs
+        assert thin(xs, .Strongest(1.0))? == xs
+        assert thin(xs, .Random { share: 1.0, seed: 99 })? == xs
+        assert mirror(xs, 60, .None)? == xs
+        assert take_voice(xs, 1)? == [a] && take_voice(xs, -1)? == [b]
+        assert join_touching(xs)? == xs
+        assert smooth_chords(xs, 0, 127)? == xs
+        assert lengths(xs, .ToNext(1.0))? == xs
+        assert strength(xs, .{})? == xs
+        assert pitches(thicken(xs, 12)?) == [60, 72, 60, 72]
+        let (low, high) = split_at_key(xs, 60)?
+        assert low == [] && high == xs
+        valid_edit(grace(xs, count: 2)?)?
+        if start == LIMIT {
+            assert (strum(xs, span: 0.5) ?? []) == []
+            assert (repeat(xs, count: 2) ?? []) == []
+            assert (echo(xs, count: 1) ?? []) == []
+        }
+    }
+    let many = Vec.filled(31251, note(60, 0.0, 1.0))
+    assert (repeat(many, count: 32) ?? []) == []
+}

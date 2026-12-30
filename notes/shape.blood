@@ -1,0 +1,472 @@
+/// Edits for a piano roll selection. Settings and boundaries are listed in README.md.
+namespace notes
+
+priv const MAX_SHAPE: u64 = 1_000_000
+
+priv fn selection(xs: [Note]) fails { Invalid } {
+    if xs.len > MAX_SHAPE { fail .TooLarge }
+    check_notes(xs)?
+}
+
+// Return indices so a time- or pitch-based edit can preserve input order.
+priv fn onsets(xs: [Note]) -> Vec<u64> {
+    let order = [i for i in 0..xs.len]
+    order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    order
+}
+
+priv fn chord_end(xs: [Note], order: [u64], at: u64) -> u64 {
+    let end = at + 1
+    while end < order.len && xs[order[end]].start - xs[order[at]].start < MIN_LENGTH { end += 1 }
+    end
+}
+
+priv fn voices(xs: [Note], mut order: [u64], down: bool) {
+    std.slice.sort_by(mut order, { a, b =>
+        if down { xs[b].pitch.cmp(xs[a].pitch) } else { xs[a].pitch.cmp(xs[b].pitch) }
+    })
+}
+
+/// A strum can start at either end or alternate direction across chords.
+@derive(Copy, Eq)
+pub enum Stroke { Up, Down, Alternate }
+
+/// Span is in beats. Change adds velocity from the first string to the last.
+@derive(Copy)
+pub struct Strum {
+    pub span: f64 = 0.05
+    pub stroke: Stroke = .Up
+    pub curve: f64 = 1.0
+    pub change: f64 = 0.0
+}
+
+/// Delays each string in turn, leaving a single note alone.
+pub fn strum(xs: [Note], s: Strum) -> Vec<Note> fails { Invalid } {
+    if !between(s.span, 0.0, LIMIT) || !between(s.curve, 0.25, 4.0) || !between(s.change, -1.0, 1.0) {
+        fail .BadSetting
+    }
+    selection(xs)?
+    let out = xs.to_vec()
+    let order = onsets(xs)
+    let at = 0u64
+    let down = s.stroke == .Down
+    while at < order.len() {
+        let end = chord_end(xs, order, at)
+        if end > at + 1 {
+            voices(xs, mut order[at..end], down)
+            for j in at..end {
+                let i = order[j]
+                let t = (j - at).to_f64() / (end - at - 1).to_f64()
+                out[i].start += s.span * std.f64.pow(t, s.curve)
+                if out[i].start > LIMIT { fail .TooLarge }
+                out[i].velocity = std.f64.clamp(xs[i].velocity + t * s.change, 0.0, 1.0)
+            }
+            if s.stroke == .Alternate { down = !down }
+        }
+        at = end
+    }
+    out
+}
+
+/// The final slice changes by `pitch` semitones and `change` velocity. A curve below one accelerates.
+@derive(Copy)
+pub struct Roll {
+    pub count: u32 = 2
+    pub curve: f64 = 1.0
+    pub pitch: i32 = 0
+    pub change: f64 = 0.0
+}
+
+/// Cuts each note into a roll, reserving a tick per slice before applying the curve.
+pub fn repeat(xs: [Note], r: Roll) -> Vec<Note> fails { Invalid } {
+    if r.count < 2 || r.count > 32 || !between(r.curve, 0.25, 4.0) ||
+        r.pitch < -127 || r.pitch > 127 || !between(r.change, -1.0, 1.0) { fail .BadSetting }
+    selection(xs)?
+    let count = r.count.to_u64()
+    let minimum = MIN_LENGTH * count.to_f64()
+    let size = 0u64
+    for n in xs {
+        if n.length < minimum { fail .BadSetting }
+        if n.pitch + r.pitch >= 0 && n.pitch + r.pitch <= 127 {
+            size += count
+        } else {
+            for j in 0..count {
+                let t = j.to_f64() / (count - 1).to_f64()
+                let pitch = n.pitch + std.f64.round(t * r.pitch.to_f64()).to_i32()
+                if pitch >= 0 && pitch <= 127 { size += 1 }
+            }
+        }
+        if size > MAX_SHAPE { fail .TooLarge }
+    }
+    let out = Vec.with_capacity<Note>(size)
+    for n in xs {
+        let offset = 0.0f64
+        for j in 0..count {
+            let t = j.to_f64() / (count - 1).to_f64()
+            let phase = (j + 1).to_f64() / count.to_f64()
+            let end = if r.curve == 1.0 { phase * n.length } else {
+                MIN_LENGTH * (j + 1).to_f64() + (n.length - minimum) * std.f64.pow(phase, r.curve)
+            }
+            let pitch = n.pitch + std.f64.round(t * r.pitch.to_f64()).to_i32()
+            if pitch >= 0 && pitch <= 127 {
+                let start = n.start + offset
+                if start > LIMIT { fail .TooLarge }
+                let length = std.f64.max(MIN_LENGTH, end - offset)
+                let velocity = std.f64.clamp(n.velocity + t * r.change, 0.0, 1.0)
+                out.push(Note { start, length, pitch, velocity, ..n })
+            }
+            offset = end
+        }
+    }
+    out
+}
+
+/// One or two grace notes, spaced in beats and scaled relative to the original velocity.
+@derive(Copy)
+pub struct Grace {
+    pub count: u32 = 1
+    pub spacing: f64 = 0.0625
+    pub strength: f64 = 0.5
+}
+
+/// A flam or drag. Omit grace notes that would fall before beat zero.
+pub fn grace(xs: [Note], g: Grace) -> Vec<Note> fails { Invalid } {
+    if g.count < 1 || g.count > 2 || !between(g.spacing, MIN_LENGTH, LIMIT) ||
+        !between(g.strength, 0.0, 1.0) { fail .BadSetting }
+    selection(xs)?
+    let size = xs.len
+    for n in xs {
+        for j in 1..=g.count { if n.start >= j.to_f64() * g.spacing { size += 1 } }
+    }
+    if size > MAX_SHAPE { fail .TooLarge }
+    let out = Vec.with_capacity<Note>(size)
+    for n in xs {
+        for j in 0..g.count {
+            let start = n.start - (g.count - j).to_f64() * g.spacing
+            if start >= 0.0 {
+                out.push(Note { start, length: std.f64.min(n.length, g.spacing), velocity: n.velocity * g.strength, ..n })
+            }
+        }
+        out.push(n)
+    }
+    out
+}
+
+/// Distance in beats, velocity multiplier and pitch shift in semitones for each successive echo.
+@derive(Copy)
+pub struct Echo {
+    pub count: u32 = 3
+    pub distance: f64 = 0.5
+    pub fade: f64 = 0.5
+    pub pitch: i32 = 0
+}
+
+priv fn echoes(n: Note, e: Echo) -> u64 {
+    let limit = if e.pitch > 0 { (127 - n.pitch) / e.pitch } else if e.pitch < 0 { n.pitch / (-e.pitch) }
+        else { return e.count.to_u64() }
+    std.num.min(e.count.to_u64(), limit.to_u64())
+}
+
+/// Follows each original with echoes up to the MIDI limit.
+pub fn echo(xs: [Note], e: Echo) -> Vec<Note> fails { Invalid } {
+    if !between(e.distance, MIN_LENGTH, LIMIT) || !between(e.fade, 0.0, 1.0) ||
+        e.pitch < -127 || e.pitch > 127 { fail .BadSetting }
+    selection(xs)?
+    let size = xs.len
+    for n in xs {
+        let count = echoes(n, e)
+        size += count
+        if size > MAX_SHAPE || n.start + count.to_f64() * e.distance > LIMIT { fail .TooLarge }
+    }
+    let out = Vec.with_capacity<Note>(size)
+    for n in xs {
+        out.push(n)
+        let velocity = n.velocity
+        for j in 0..echoes(n, e) {
+            velocity *= e.fade
+            let start = n.start + (j + 1).to_f64() * e.distance
+            out.push(Note { start, velocity, pitch: n.pitch + (j + 1).to_i32() * e.pitch, ..n })
+        }
+    }
+    out
+}
+
+/// Reflects around a MIDI key in semitones, or in the nearest degrees of a scale.
+pub fn mirror(xs: [Note], pivot: i32, key: Option<(i32, Scale)>) -> Vec<Note> fails { Invalid } {
+    if pivot < 0 || pivot > 127 { fail .BadSetting }
+    selection(xs)?
+    let out = Vec.with_capacity<Note>(xs.len)
+    if key is .Some(k) {
+        let (tonic, scale) = k
+        if tonic < 0 || tonic > 11 { fail .BadSetting }
+        let tones = scale.intervals()
+        let centre = closest(tones, pivot - tonic)
+        for n in xs {
+            let degree = 2 * centre - closest(tones, n.pitch - tonic)
+            emit(mut out, n, tonic.to_i64() + interval(tones, degree))
+        }
+    } else {
+        for n in xs { emit(mut out, n, (2 * pivot - n.pitch).to_i64()) }
+    }
+    out
+}
+
+/// Wraps starts by signed steps inside successive windows of the given length in beats.
+pub fn rotate(xs: [Note], steps: i32, step: f64, length: f64) -> Vec<Note> fails { Invalid } {
+    if !between(length, MIN_LENGTH, LIMIT) || !between(step, MIN_LENGTH, length) { fail .BadSetting }
+    selection(xs)?
+    let shift = std.f64.rem_euclid(steps.to_f64() * step, length)
+    let out = xs.to_vec()
+    if shift == 0.0 { return out }
+    for n in mut out {
+        let pos = std.f64.rem_euclid(n.start, length)
+        n.start = std.f64.max(0.0, n.start - pos + std.f64.rem_euclid(pos + shift, length))
+        if n.start > LIMIT { fail .TooLarge }
+    }
+    out
+}
+
+/// Keep every nth note, or a share chosen by velocity or by a deterministic shuffle.
+@derive(Copy)
+pub enum Keep { Every(u32), Strongest(f64), Random { share: f64, seed: u64 } }
+
+/// Keeps the selected notes in input order. Equal velocities prefer earlier notes.
+pub fn thin(xs: [Note], keep: Keep) -> Vec<Note> fails { Invalid } {
+    selection(xs)?
+    if keep is .Every(n) {
+        if n == 0 { fail .BadSetting }
+        return [xs[i] for i in 0..xs.len if i % n.to_u64() == 0]
+    }
+    let share = match keep { .Strongest(s) => s, .Random { share, .. } => share, _ => 0.0 }
+    if !between(share, 0.0, 1.0) { fail .BadSetting }
+    let size = std.f64.round(xs.len.to_f64() * share).to_u64()
+    if size == xs.len { return xs.to_vec() }
+    let order = [i for i in 0..xs.len]
+    if keep is .Random { seed, .. } {
+        let rng = std.rand.seeded(seed)
+        rng.shuffle(mut order)
+    } else {
+        order.sort_by { a, b => xs[b].velocity.cmp(xs[a].velocity) }
+    }
+    order.truncate(size)
+    order.sort()
+    [xs[i] for i in order]
+}
+
+/// Doubles each note at an interval in semitones. Zero leaves the selection alone.
+pub fn thicken(xs: [Note], distance: i32) -> Vec<Note> fails { Invalid } {
+    if distance < -127 || distance > 127 { fail .BadSetting }
+    selection(xs)?
+    if distance == 0 { return xs.to_vec() }
+    let size = xs.len
+    for n in xs { if n.pitch + distance >= 0 && n.pitch + distance <= 127 { size += 1 } }
+    if size > MAX_SHAPE { fail .TooLarge }
+    let out = Vec.with_capacity<Note>(size)
+    for n in xs {
+        out.push(n)
+        emit(mut out, n, (n.pitch + distance).to_i64())
+    }
+    out
+}
+
+/// Shift velocities towards (factor below one) or away from the middle.
+@derive(Copy)
+pub struct Strength {
+    pub middle: f64 = 0.5
+    pub factor: f64 = 1.0
+    pub floor: f64 = 0.0
+    pub ceiling: f64 = 1.0
+}
+
+/// Changes velocity contrast and clips to a chosen range.
+pub fn strength(xs: [Note], s: Strength) -> Vec<Note> fails { Invalid } {
+    if !between(s.middle, 0.0, 1.0) || !s.factor.is_finite() || s.factor < 0.0 ||
+        !between(s.floor, 0.0, 1.0) || !between(s.ceiling, s.floor, 1.0) { fail .BadSetting }
+    selection(xs)?
+    let out = xs.to_vec()
+    for n in mut out {
+        let value = if s.factor == 1.0 { n.velocity } else { s.middle + (n.velocity - s.middle) * s.factor }
+        n.velocity = std.f64.clamp(value, s.floor, s.ceiling)
+    }
+    out
+}
+
+/// Set beats, multiply lengths or take a share of the way to the next chord.
+@derive(Copy)
+pub enum Length { Set(f64), Scale(f64), ToNext(f64) }
+
+/// Changes only lengths. With ToNext the final chord retains its durations.
+pub fn lengths(xs: [Note], mode: Length) -> Vec<Note> fails { Invalid } {
+    selection(xs)?
+    let out = xs.to_vec()
+    match mode {
+        .Set(value) => {
+            if !between(value, MIN_LENGTH, LIMIT) { fail .BadSetting }
+            for n in mut out { n.length = value }
+        }
+        .Scale(factor) => {
+            if !factor.is_finite() || factor <= 0.0 { fail .BadSetting }
+            for n in mut out {
+                n.length = std.f64.max(MIN_LENGTH, n.length * factor)
+                if n.length > LIMIT { fail .TooLarge }
+            }
+        }
+        .ToNext(share) => {
+            if !between(share, 0.0, 1.0) { fail .BadSetting }
+            let order = onsets(xs)
+            let at = 0u64
+            while at < order.len() {
+                let end = chord_end(xs, order, at)
+                if end == order.len() { break }
+                for i in at..end {
+                    let gap = xs[order[end]].start - xs[order[i]].start
+                    out[order[i]].length = std.f64.max(MIN_LENGTH, gap * share)
+                }
+                at = end
+            }
+        }
+    }
+    out
+}
+
+/// The nth lowest note in each chord, counting from one. Negative counts from the top.
+pub fn take_voice(xs: [Note], rank: i32) -> Vec<Note> fails { Invalid } {
+    if rank == 0 { fail .BadSetting }
+    selection(xs)?
+    let order = onsets(xs)
+    let keep = Vec.filled(xs.len, false)
+    let at = 0u64
+    let nth = if rank < 0 { (-rank.to_i64()).to_u64() } else { rank.to_u64() }
+    while at < order.len() {
+        let end = chord_end(xs, order, at)
+        if nth <= end - at {
+            voices(xs, mut order[at..end], false)
+            let i = if rank < 0 { end - nth } else { at + nth - 1 }
+            keep[order[i]] = true
+        }
+        at = end
+    }
+    [xs[i] for i in 0..xs.len if keep[i]]
+}
+
+/// Below the split key, then at or above it. Both lists keep input order.
+pub fn split_at_key(xs: [Note], key: i32) -> (Vec<Note>, Vec<Note>) fails { Invalid } {
+    if key < 0 || key > 127 { fail .BadSetting }
+    selection(xs)?
+    ([n for n in xs if n.pitch < key], [n for n in xs if n.pitch >= key])
+}
+
+/// Joins touching or overlapping notes of one pitch and mute state, taking the first velocity.
+pub fn join_touching(xs: [Note]) -> Vec<Note> fails { Invalid } {
+    selection(xs)?
+    let sorted = by_start(xs)?
+    let out = Vec.with_capacity<Note>(xs.len)
+    let last = Vec.filled(256, xs.len)
+    for n in sorted {
+        let key = n.pitch.to_u64() + if n.mute { 128 } else { 0 }
+        let i = last[key]
+        if i < out.len() && n.start <= out[i].start + out[i].length {
+            let length = std.f64.max(out[i].length, (n.start - out[i].start) + n.length)
+            if length > LIMIT { fail .TooLarge }
+            out[i].length = length
+        } else {
+            last[key] = out.len()
+            out.push(n)
+        }
+    }
+    out
+}
+
+// A chord is a slice of the pitch-sorted index list. Rotate its first voices up by
+// enough octaves to clear the last one, then shift the entire chord by octaves.
+@derive(Copy)
+priv struct Placement {
+    first: u64
+    count: u64
+    turn: u64 = 0
+    lift: i32 = 0
+    shift: i32 = 0
+    cost: u64 = 0
+    previous: u64 = 0
+}
+
+priv fn placed(xs: [Note], order: [u64], p: Placement, voice_index: u64) -> i32 {
+    let i = p.turn + voice_index
+    let pitch = xs[order[p.first + i % p.count]].pitch
+    pitch + p.shift + if i >= p.count { p.lift } else { 0 }
+}
+
+priv fn travel(xs: [Note], order: [u64], a: Placement, b: Placement) -> u64 {
+    let distance = 0u64
+    for i in 0..std.num.min(a.count, b.count) {
+        let x = placed(xs, order, a, i)
+        let y = placed(xs, order, b, i)
+        distance += if x > y { (x - y).to_u64() } else { (y - x).to_u64() }
+    }
+    distance
+}
+
+/// Finds a minimum-motion sequence of inversions in the inclusive key range.
+pub fn smooth_chords(xs: [Note], low: i32, high: i32) -> Vec<Note> fails { Invalid } {
+    if low < 0 || high > 127 || high < low { fail .BadSetting }
+    selection(xs)?
+    if xs.len == 0 { return [] }
+    let order = onsets(xs)
+    let paths: Vec<Placement> = []
+    let at = 0u64
+    let prior = 0u64
+    let original = Placement { first: 0, count: 0 }
+    let baseline = 0u64
+    while at < order.len() {
+        let end = chord_end(xs, order, at)
+        voices(xs, mut order[at..end], false)
+        let chord = Placement { first: at, count: end - at }
+        baseline += travel(xs, order, original, chord)
+        original = chord
+        let bottom = xs[order[at]].pitch
+        let top = xs[order[end - 1]].pitch
+        let lift = 12 * (1 + (top - bottom) / 12)
+        let row = paths.len()
+        // Keep the first chord where it is when possible. For later chords retain
+        // the cheapest predecessor of each voicing, so local ties cannot spoil a later move.
+        if at == 0 && bottom >= low && top <= high {
+            paths.push(chord)
+        } else {
+            for k in 0..chord.count {
+                let bass = xs[order[at + k]].pitch
+                if k > 0 && bass == xs[order[at + k - 1]].pitch { continue }
+                let highest = if k == 0 { top } else { xs[order[at + k - 1]].pitch + lift }
+                for octave in -10i32..=10i32 {
+                    let shift = 12 * octave
+                    if bass + shift < low || highest + shift > high { continue }
+                    let p = Placement { turn: k, lift, shift, ..chord }
+                    for j in prior..row {
+                        let cost = paths[j].cost + travel(xs, order, paths[j], p)
+                        if j == prior || cost < p.cost {
+                            p.cost = cost
+                            p.previous = j
+                        }
+                    }
+                    paths.push(p)
+                }
+            }
+        }
+        if paths.len() == row { fail .BadSetting }
+        prior = row
+        at = end
+    }
+    let best = prior
+    for i in prior..paths.len() { if paths[i].cost < paths[best].cost { best = i } }
+    if paths[best].cost > baseline { fail .BadSetting }
+    let out = xs.to_vec()
+    loop {
+        let p = paths[best]
+        for i in 0..p.count {
+            let j = order[p.first + (p.turn + i) % p.count]
+            out[j].pitch = placed(xs, order, p, i)
+        }
+        if p.first == 0 { break }
+        best = p.previous
+    }
+    out
+}
