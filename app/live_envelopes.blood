@@ -219,6 +219,7 @@ priv fn level_line(course: [ableton.Point], start: f64, end: f64, c: session.Cli
 
 // Live numbers a controller two higher than MIDI does, after the pitch wheel and the pressure.
 priv const BEND_WHEEL: str = "controller 0"
+priv const KEY_PRESSURE: str = "controller 1"
 priv const MODULATION_WHEEL: str = "controller 3"
 priv const SUSTAIN_PEDAL: str = "controller 66"
 // Semitones that our wheel bends either way.
@@ -227,10 +228,10 @@ priv const OUR_BEND: f64 = 2.0
 // Whether a clip plays its content only once.
 priv fn is_single(p: ableton.Place) -> bool { !p.loop_on || p.offset + p.length <= p.loop_end + NEAR }
 
-// Whether the envelope moves a wheel or the pedal in a way that the notes of the clip can keep. All rounds of a loop share
+// Whether the envelope moves a wheel, the pressure or the pedal in a way that the notes of the clip can keep. All rounds of a loop share
 // their notes, so a loop of its own fits only in a clip that goes round once.
 priv fn is_wheel(e: ableton.Envelope, p: ableton.Place) -> bool {
-    let (low, high) = if e.target == BEND_WHEEL { (-8192.0f64, 8192.0f64) } else if e.target == MODULATION_WHEEL || e.target == SUSTAIN_PEDAL { (0.0f64, 127.0f64) } else { return false }
+    let (low, high) = if e.target == BEND_WHEEL { (-8192.0f64, 8192.0f64) } else if e.target == MODULATION_WHEEL || e.target == KEY_PRESSURE || e.target == SUSTAIN_PEDAL { (0.0f64, 127.0f64) } else { return false }
     !e.points.is_empty() && !e.points.view_of().any({ x => !(x.value >= low && x.value <= high) }) && (e.own.is_none() || is_single(p))
 }
 
@@ -269,6 +270,7 @@ priv fn wheels_of(c: ableton.NoteClip, first: f64, range: f64) -> session.Wheels
         last = .Some(ableton.Point { time: p.time, value: to })
     }
     for p in wheel_way(c, MODULATION_WHEEL, first) { put_point(mut w.modulation, p.time, p.value / 127.0) }
+    for p in wheel_way(c, KEY_PRESSURE, first) { put_point(mut w.pressure, p.time, p.value / 127.0) }
     w
 }
 

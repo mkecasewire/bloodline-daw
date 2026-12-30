@@ -52,7 +52,7 @@ project first, so that one folder is enough.
 | Envelopes inside clips for volume, pan and sends | Part of the automation of the track |
 | Envelopes inside audio clips for gain | The [level line](arrangement.md) of the clip |
 | Envelopes inside audio clips for a pitch that stays the same | The pitch of the clip |
-| Pitch bend and modulation inside note clips | The same, under the notes |
+| Pitch bend, modulation and pressure inside note clips | The same, under the notes |
 | The sustain pedal inside note clips | Longer notes |
 | The pan of Main | A Stereo tool after the effects of Main |
 | Scenes and clips of the Session View | Rows and cells of the [launcher](launcher.md) |
@@ -137,7 +137,7 @@ your VST3 plugins back on their tracks, groups, returns and Main, with the setti
 - Devices that have no counterpart here, and plugins that your computer does not have. The list after the import names them.
 - The LFO, the envelopes of filter and pitch, and the drive of Simpler and Sampler.
 - Other envelopes inside clips: a pitch that moves, other MIDI controllers, and those of devices and plugins.
-- Bends of more than two semitones stop there. Plugins do not follow bend and modulation yet.
+- Bends of more than two semitones stop there.
 - Automation of VST2 plugins, because the VST3 version numbers its settings in another way.
 - Automation of the chain selector, and of macros that move settings of plugins.
 - Sends from one return to another.
