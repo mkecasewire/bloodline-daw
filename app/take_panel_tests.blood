@@ -103,7 +103,7 @@ test "marks made while recording are on the takes when it ends" {
     let r = Rig.empty()
     let a = r.m.song.add_track("Voice") ?? 0
     assert r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true) && r.m.song.begin_take(a, 0.0)
-    r.m.rec.armed = [Armed { track: a }]
+    r.m.rec.armed = [Armed { track: a, pick: Pick {} }]
     r.m.rec.stage = .Running
     r.m.rec.loops = true
     // Second 5 of the recording: the first bar of the second round.

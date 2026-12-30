@@ -113,7 +113,7 @@ go back to your choice. It changes nothing in your song and is never part of an 
 Neighbouring parts with the same take become one again when you next drag over the lanes. **Undo** takes back one drag at a time.
 A note that crosses an edge ends there, and a note that began before the part is not played.
 
-### Mark the good places
+## Mark the good places
 
 After eight rounds nobody remembers which take had the good second verse. Mark it while you hear it.
 
@@ -127,7 +127,7 @@ Then choose **Takes › Use the best** in the clip's right-click menu. The good 
 the rest stays as it is. Each new cut goes to the quietest place within a beat. One **Undo** takes it all back, and you can still change
 every part by hand.
 
-### Name, sort, hide and delete takes
+## Name, sort, hide and delete takes
 
 Choose **Takes › Names, order and cuts** in the right-click menu.
 
