@@ -554,6 +554,7 @@ app_versions(h, json: [u8]) -> bool              fills the open Earlier versions
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
 app_notice(h, text: [u8])                        a message from the host for the status bar
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
+app_appearance(h, wanted: u32, theme: u32, percent: u32) -> bool   the theme to draw in: 0 light, 1 dark, 2 high contrast; the user's choice (3 is the computer's) and size, for the preferences
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
 app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, instrument, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
@@ -622,7 +623,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `16` stop the running export, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `88` use theme arg (the numbers of `app_appearance`), `89` make the interface arg percent large, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips), `144` put tracks into a file (0) or choose one (1), `145` the plan now holds a friend's tracks (1) or only the song (0), `146` add tracks, `169` turn the computer keys into notes (1) or shortcuts (0), `170` ask for MIDI keyboards, `171` the next take has notes beside audio (1) or only notes (2), `172` the next take goes round the loop, which ends at arg seconds, `175` store the own sounds (0) or bring the recordings of the sound with id arg into the song, `176` save the own sounds to a file (0) or choose one to add (1). `181` make the audio that `app_render_request` names. `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
@@ -1271,6 +1272,22 @@ Settings belong to the person and this browser, not to the project: they are not
 it is missing, the default output is used and the choice is kept. `web/plugins.js` keeps the connection to the
 [companion app](design/companion.md) and its key. It first connects when the Plugins page is opened, because a browser may
 ask the user for permission then. While the companion is not running it looks again every three seconds.
+
+### Themes and size
+
+The app draws in the light colours of `app/theme.blood` and nothing in it asks for the theme. When a frame is read by the
+host, `app/themes.blood` looks every colour up by its light value and puts in that of the dark or high contrast theme; the
+light theme skips this. Areas and text have a table each, because white is paper in one and writing on a strong colour in the
+other. The clip, note and song map colours are mixed from the track colour, so `Repaint.of` mixes them for each theme.
+
+- A new colour goes in `app/theme.blood` with a light value nothing else has, and gets a row in `SHADES`, and in `INKS` if
+  text in it needs another one. `web/appearance.test.mjs` fails for a colour anywhere else in `app/`, or without a row.
+- `web/style.css` holds the few colours the page needs as variables, for each theme. The same test compares them.
+- A colour that is in no table, such as one halfway through a fade, has its lightness turned around.
+
+`web/appearance.js` keeps the choice, follows the computer's theme if that is chosen, and sets `data-theme` and `--size` on
+the page. The size scales `#surface` with CSS: the app sees a smaller or larger window, and the canvases keep one pixel for
+each of the screen's. Coordinates of the mouse on the surface have to be divided by that scale.
 
 ### Tuner
 

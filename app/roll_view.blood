@@ -1,11 +1,6 @@
 /// Draws the note editor.
 namespace app;
 
-priv const PAPER: u32 = 0xE9EAEB
-priv const PAPER_DARK: u32 = 0xC6C7C8
-priv const PAPER_SCALE: u32 = 0xE3E7EF
-priv const LINE_STEP: u32 = 0xD0D2D5
-priv const LINE_BEAT: u32 = 0xAFB1B4
 priv const MENU_ITEM_H: f64 = 20.0
 
 priv fn ask(move msg: RollMsg) -> Msg { Msg.Roll { msg } }
@@ -170,7 +165,7 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         for p in low..high + 1 {
             let y = r.y_of(p)
             let pressed = r.key == .Some(p)
-            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { DARK })) }
+            if pressed || (r.drums.is_empty() && is_black(p)) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(if pressed { ON } else { EBONY })) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
@@ -266,7 +261,7 @@ priv fn spoken(r: Roll) -> str {
 priv fn paint_playhead(mut v: ui.View<Msg>, r: Roll, h: f64) {
     let (from, to) = r.span()
     paint_dashes(mut v, r.x_of(r.marker), r.grid_w(), 0.0, h)
-    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(RED)) }
+    if r.playhead is .Some(at) && at >= from && at < to { block(mut v, std.f64.round(r.x_of(at)) - 1.0, 0.0, 2.0, h, rgb(SIGNAL)) }
 }
 
 // The lines of the grid's steps, beats and bars, none closer than 8 pixels.
@@ -316,7 +311,7 @@ priv fn paint_roll(mut v: ui.View<Msg>, r: Roll) {
     for c in r.clips { if c.id != r.clip { paint_behind(mut v, r, c, 0.4, 1.0) } }
     let hue = track_colour(r.colour)
     let edge = ClipInks.of(hue, false).edge
-    let pale = ui.Color.mix_srgb(hue, rgb(PAPER), 0.7)
+    let pale = TrackInks.of(hue).pale
     // Selected notes come last, over their neighbours.
     for front in [false, true] {
         for i in 0..r.list.len() {
@@ -384,7 +379,7 @@ priv fn draw_velocity(mut v: ui.View<Msg>, r: Roll) {
 priv fn paint_columns(mut v: ui.View<Msg>, r: Roll) {
     paint_lines(mut v, r, VELOCITY_H)
     block(mut v, 0.0, 0.0, r.grid_w(), 1.0, rgb(RULE))
-    let ink = ui.Color.mix_srgb(track_colour(r.colour), rgb(0), 0.3)
+    let ink = TrackInks.of(track_colour(r.colour)).column
     let n = r.grid_w().to_u64() + 1
     for front in [false, true] {
         // Of the columns on one pixel only the tallest shows.

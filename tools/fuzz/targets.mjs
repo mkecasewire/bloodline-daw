@@ -389,6 +389,7 @@ const CALLS = {
     app_notice: ['h', 'text'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
+    app_appearance: ['h', 'channel', 'channel', 'percent'],
     app_companion: ['h', 'channel', 'frames', 'text'],
     app_plugin_names: ['h', 'json'],
     app_sounds: ['h', 'out8'],
@@ -449,7 +450,7 @@ export function uncovered(modules) {
 
 const LENGTHS = [0, 1, 2, 10, 128, 128, 512, 4096, 4097]
 const SANE = {
-  h: ['h'], level: [1, 2, 3, 8, 0, 9], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
+  h: ['h'], level: [1, 2, 3, 8, 0, 9], id: [1, 2, 3, 4, 5, 6, 7], channels: [1, 2], channel: [0, 1, 2], percent: [80, 100, 150], frames: [128, 512, 4096, 4096, 48000], at: [0, 0, 128, 512],
   rate: [8000, 44100, 48000, 192000], bpm: [20, 112, 120, 399.9, 400], time: [0, 0.001, 0.5, 2, 1e5, 1e6], px: [-1, 0, 300, 600, 1400],
   speed: [0.25, 0.8, 1, 1.5, 4], semitones: [-12, 0, 0, 3.5, 12], delta: [0, 40, -40, 500, -500], mods: [0, 0, 1, 2, 4, 8, 10], kind: [0, 1, 3, 4, 5, 6, 7], beats: [1, 4, 8], command: [0, 1, 2, 3, 4, 5, 6, 7, 8],
   corner: [27, 32, 100, 101, 108, 122, 127, 63232, 63234, 1600, 4800, 6016, 9600, 14400],

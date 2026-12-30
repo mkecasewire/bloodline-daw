@@ -123,6 +123,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Play an instrument", msg: .Live { msg: .Toggle } },
         Command { name: "Tuner", msg: .Tuner },
         Command { name: "Preferences: Audio", msg: .Preferences { page: .Audio } },
+        Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
         Command { name: "Preferences: Files", msg: .Preferences { page: .Files } },
         Command { name: "Preferences: Plugins", msg: .Preferences { page: .Plugins } },
         Command { name: "Guide", msg: .Guide },
