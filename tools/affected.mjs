@@ -1,6 +1,6 @@
 // Works out for CI what a pull request can break, from the files it changes and the deps in the package.blood files.
 // Usage: node tools/affected.mjs tests    prints the folders to give `blood test`, and why, on a merge commit
-//        node tools/affected.mjs compare  tells GitHub whether to compare the sound and speed with main
+//        node tools/affected.mjs compare  selects the browser check and comparisons of sound and speed
 // When the answer cannot be worked out, everything is tested and compared.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -84,6 +84,10 @@ export function toTest(root, everything = false) {
  * name, with what those import. To watch anything else, add it to `watched`.
  */
 export function toCompare(root) {
+  return checks(root).compare
+}
+
+function checks(root) {
   try {
     const packages = readPackages(root)
     const built = new Set(['engine', 'app'])
@@ -94,11 +98,17 @@ export function toCompare(root) {
     for (const file of watched) {
       for (const [, name] of read(root, file).matchAll(/['"](?:\.\/|\.\.\/web\/)?([\w-]+\.js)['"]/g)) watched.add(`web/${name}`)
     }
-    for (const file of SHARED) watched.add(file)
-    return changedFiles(root).find((file) => watched.has(file) || folders.includes(file.split('/')[0]) ||
+    const changed = changedFiles(root)
+    const build = changed.find((file) => SHARED.includes(file) || folders.includes(file.split('/')[0]) ||
       (file === 'workspace.blood' && !onlyMembers(root)))
+    return {
+      compare: build || changed.find((file) => watched.has(file)),
+      browser: build || changed.find((file) => file.startsWith('web/') || file.startsWith('tools/page_check/') ||
+        /^tools\/(browser|page_check(\.test)?|serve)\.mjs$/.test(file)),
+    }
   } catch (error) {
-    return `the list could not be worked out (${error.message})`
+    const reason = `the list could not be worked out (${error.message})`
+    return { compare: reason, browser: reason }
   }
 }
 
@@ -111,10 +121,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (!folders.size) console.error('No package tests are needed: nothing here can break them.')
     console.log([...folders.keys()].join(' '))
   } else if (process.argv[2] === 'compare') {
-    const why = toCompare(root)
+    const { compare: why, browser } = checks(root)
     console.log(why ? `Comparing with main: ${why}` : 'Nothing here can alter the comparisons with main.')
     const base = git(root, 'rev-parse', 'HEAD^1').trim()
-    appendFileSync(process.env.GITHUB_OUTPUT, `compare=${Boolean(why)}\nbase=${base}\n`)
+    appendFileSync(process.env.GITHUB_OUTPUT, `compare=${Boolean(why)}\nbrowser=${Boolean(browser)}\nbase=${base}\n`)
   } else {
     console.error('Usage: node tools/affected.mjs tests|compare')
     process.exit(1)
