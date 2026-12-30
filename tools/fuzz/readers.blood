@@ -8,7 +8,7 @@ priv const BAD_OUTPUT: u32 = 1000
 /// 0 decoded, 1 longer than `most`, 2 refused, or `BAD_OUTPUT`.
 @export("read_flac")
 pub fn read_flac(data: [u8], piece: u32, most: u32) -> u32 {
-    let d = flac.Decoder.new()
+    let d = flac_stream.Decoder.new()
     let out: Vec<i32> = []
     let at: u64 = 0
     let count: u64 = 0
@@ -20,7 +20,7 @@ pub fn read_flac(data: [u8], piece: u32, most: u32) -> u32 {
                 let .Some(info) = d.info() else { return BAD_OUTPUT }
                 if out.is_empty() || out.len() % info.channels.to_u64() != 0 { return BAD_OUTPUT }
                 for x in out {
-                    let v = flac.to_float(x, info.bits)
+                    let v = flac_stream.to_float(x, info.bits)
                     if !(v >= -1.0 && v < 1.0) { return BAD_OUTPUT }
                 }
                 count += out.len()

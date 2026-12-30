@@ -17,8 +17,8 @@ export const OUT = join(root, 'out/fuzz')
 export const TARGETS = ['project', 'plan', 'app', 'engine', 'flac', 'midi', 'wave', 'ableton']
 const MODULES = { project: ['app', 'engine'], plan: ['engine', 'app'], app: ['app', 'engine'], engine: ['engine', 'app'], flac: ['readers'], midi: ['readers'], wave: ['readers'], ableton: ['app', 'engine'] }
 
-// The packages behind tools/fuzz/readers.blood.
-const READERS = ['flac', 'midi', 'wave']
+// The packages behind tools/fuzz/readers.blood, by folder.
+const READERS = { flac: 'flac_stream', midi: 'midi', wave: 'wave' }
 const MB = 2 ** 20
 const RATE = 48000
 
@@ -40,7 +40,7 @@ export function buildCopy(name, out, edits = []) {
     writeFileSync(join(folder, 'workspace.blood'), workspace.replace('members: [', 'members: ["readers", '))
     mkdirSync(join(folder, 'readers'))
     cpSync(join(root, 'tools/fuzz/readers.blood'), join(folder, 'readers/readers.blood'))
-    const deps = READERS.map((dep) => `Dep { name: "${dep}", caps: [] }`)
+    const deps = Object.values(READERS).map((dep) => `Dep { name: "${dep}", caps: [] }`)
     writeFileSync(join(folder, 'readers/package.blood'), `Package { name: "readers", caps: [], deps: [${deps}], ffi: Ffi { symbols: ["read_*"] } }`)
     for (const [file, from, to] of edits) {
       const text = readFileSync(join(folder, file), 'utf8')
@@ -62,7 +62,7 @@ export function buildCopy(name, out, edits = []) {
 function moduleFile(name) {
   if (name !== 'readers') return join(root, `dist/${name}.wasm`)
   const hash = createHash('sha256')
-  for (const file of READERS.flatMap((folder) => sources(folder)).concat('tools/fuzz/readers.blood')) hash.update(readFileSync(join(root, file)))
+  for (const file of Object.keys(READERS).flatMap((folder) => sources(folder)).concat('tools/fuzz/readers.blood')) hash.update(readFileSync(join(root, file)))
   const file = join(OUT, `readers-${hash.digest('hex').slice(0, 12)}.wasm`)
   mkdirSync(OUT, { recursive: true })
   if (!existsSync(file)) buildCopy('readers', file)
@@ -334,6 +334,7 @@ const CALLS = {
     app_live_build: ['h', 'ids'],
     app_host_state: ['h', 'channel', 'channel', 'rate'],
     app_notice: ['h', 'text'],
+    app_cursor: ['h'],
     app_wheel: ['h', 'px', 'px', 'delta', 'delta', 'mods'],
     step_surface: ['h', 'kind', 'mods', 'corner', 'corner'],
     edit_surface: ['h', 'command', 'at', 'at', 'text'],
