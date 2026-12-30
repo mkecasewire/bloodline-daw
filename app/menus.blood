@@ -188,16 +188,20 @@ priv fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, mo
 
 priv fn ripple_time(mut m: Model, edit: session.Ripple) {
     let .Some(r) = m.range else { return }
+    let frozen = frozen_count(m)
     if m.song.ripple(edit, r.from, r.to) {
         m.range = .None
+        if frozen_count(m) < frozen { m.notice = "Frozen tracks that this changed play live again. Freeze them again in their menus." }
     } else {
         m.notice = "Cannot edit time while recording or beyond the project limits."
     }
 }
 
+priv fn frozen_count(m: Model) -> u64 { [t.id for t in m.song.project().tracks if t.frozen.is_some()].len() }
+
 priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let selected = m.range.is_some() || !m.picked.is_empty()
-    let count: f64 = if selected { 7.0 } else { 2.0 }
+    let count: f64 = if selected { 8.0 } else { 2.0 }
     if m.picked.len() == 1 || m.picked.len() == 2 { count += 1.0 }
     if m.picked.len() == 1 { count += 1.0 }
     let stretch = tempo_commands(m)
@@ -231,6 +235,7 @@ priv fn lane_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
             if one_recording(m) { item(mut v, "hear", "Turn into notes…", w, false, Msg.Hear { action: .Open }) }
             if !m.picked.is_empty() { item(mut v, "edit-sound", "Edit audio…", w, false, Msg.EditSound { edit: .Choose { x, y } }) }
             if m.picked.len() == 2 { shortcut_item(mut v, "Join", "Ctrl+J", w, Msg.Join) }
+            item(mut v, "bounce", "Bounce in place", w, false, Msg.Render { msg: .Bounce })
             if !m.picked.is_empty() { item(mut v, "to-launcher", "Copy to launcher", w, false, Msg.Launcher { act: .CopyClips }) }
             shortcut_item(mut v, "Loop selection", "Ctrl+L", w, Msg.LoopSelection)
             if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Clips }) }
@@ -309,7 +314,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
     let (x, y) = if m.mixer { (m.strip_x(row), TITLE_END) } else { (m.w - HEADS_W + 32.0, LANES_Y + m.row_y(row) + under) }
     let group = t.kind == session.GROUP
     let sends = t.kind != session.RETURN && m.song.project().tracks.view_of().any({ track => track.kind == session.RETURN })
-    let rows: f64 = 6.0 + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
+    let renders = render_rows(m, id)
+    let rows: f64 = 6.0 + renders.len().to_f64() + if t.kind == session.TRACK { 2.0 } else if group { 1.0 } else { 0.0 } + if sends { 1.0 } else { 0.0 } + if noted { 1.0 } else { 0.0 }
     panel(mut v, m, x, y, w, rows * ITEM_H + 66.0) { mut v =>
         item(mut v, "instrument", "Instrument", w, false, Msg.Instrument { msg: .Open { track: id } })
         shortcut_item(mut v, "Rename", "F2", w, Msg.Edit { what: .Track { id } })
@@ -324,6 +330,7 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
         if sends { item(mut v, "sends", "Send to…", w, false, Msg.Open { menu: .Sends { id } }) }
         if group { item(mut v, "ungroup", "Ungroup", w, false, Msg.Ungroup { id }) }
         if noted { item(mut v, "export-midi", "Export MIDI", w, false, Msg.ExportMidi { scope: .Track { id } }) }
+        for i in 0..renders.len() { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "render", renders[i].0, w, false, Msg.Render { msg: renders[i].1 }) } }
         for half in 0..2 { v.row_ix(half, ui.Box { h: px(if half == 0 { 34.0 } else { 26.0 }), gap: 2.0, pad: ui.Insets { left: 8.0, top: if half == 0 { 8.0 } else { 0.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in 0..6 {
                 let colour = (half * 6 + i).to_u32()

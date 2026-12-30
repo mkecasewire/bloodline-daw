@@ -107,6 +107,7 @@ pub fn Session.add_tracks(mut s: Session, file: [u8], samples: [(u32, u32)]) -> 
         if made.instrument is .Some(d) {
             made.instrument = .Some(Device { samples: [renamed(sources, id) for id in d.samples], ..d.clone() })
         }
+        if made.frozen is .Some(f) { made.frozen = .Some(Frozen { sample: renamed(sources, f.sample), ..f }) }
         for d in mut made.effects {
             d.samples = [renamed(sources, id) for id in d.samples]
             d.key = renamed(rows, d.key)
