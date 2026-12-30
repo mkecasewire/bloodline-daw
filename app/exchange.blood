@@ -26,6 +26,7 @@ pub enum Hear { Nothing, Alone, Together }
 pub enum TracksMsg {
     Send
     Choose
+    SongClips { action: SongClipAction }
     /// Chooses a track, or all in a group, or leaves them out.
     Pick { id: u32 }
     Listen { how: Hear }
@@ -58,6 +59,10 @@ pub struct Offer {
     pub audio: Vec<u32>
     /// The tracks to add. A group with members is not listed; it comes with them.
     pub chosen: Vec<u32>
+    from_song: bool = false
+    picking: bool = false
+    picked: Vec<u32> = []
+    clip_first: u64 = 0
     pub about: session.TrackPreview
     pub first: u64 = 0
     pub hear: Hear = .Nothing
@@ -311,6 +316,7 @@ pub fn Model.plan(m: Model, posted: f64, mut out: [f64]) -> u64 {
 /// Does what a control of the panel or a menu command asks for.
 pub fn Model.on_tracks(mut m: Model, move msg: TracksMsg) {
     match msg {
+        .SongClips { action } => { m.on_choose_song_clips(action); return }
         .Send => { m.send_tracks(); return }
         .Choose => { m.ask(TRACK_FILE, 1.0); return }
         _ => ()
@@ -446,6 +452,7 @@ pub fn Model.add_tracks(mut m: Model, json: [u8], pairs: [u32]) -> bool {
 /// Draws the preview.
 pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
     let .Some(x) = m.swap.open else { return }
+    if x.picking { draw_choose_song_clips(mut v, m, x); return }
     let p = x.file.project()
     let count = p.tracks.len()
     let shown = std.num.min(count, OFFERS)
@@ -514,6 +521,9 @@ pub fn draw_tracks(mut v: ui.View<Msg>, m: Model) {
                     v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if on { "Playing. Press again to stop." } else { "" })
                 }
                 v.space()
+                if x.from_song && !p.clips.is_empty() {
+                    button(mut v, "clips", "Choose clips…", .Plain, 110.0, 26.0, false, choose_song_clips(.Show))
+                }
                 button(mut v, "no", "Cancel", .Plain, 76.0, 26.0, false, Msg.Escape)
                 let fits = !x.chosen.is_empty() && x.about.too_many.is_empty() && (odd == 0 || x.own_speed)
                 button(mut v, "yes", "Add to song", if fits { .On } else { .Off }, 96.0, 26.0, false, tracks(.Add))
@@ -574,6 +584,7 @@ pub fn app_tracks_open(handle: u64, name: [u8], json: [u8], audio: [u32]) -> boo
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    if s.model.menu is .Songs && s.model.songs.taking { return s.model.open_saved_tracks(json, audio) }
     s.model.open_tracks(text, json, audio)
 }
 

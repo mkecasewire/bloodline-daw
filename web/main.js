@@ -213,7 +213,7 @@ const EFFECT = {
   storeSounds: 175,
   soundFile: 176,
 }
-const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
+const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162, take: 269 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
 // The setting that says MIDI keyboards were asked for.
 const MIDI_KEY = 'midiKeyboard'
@@ -3191,7 +3191,6 @@ function sendTracks() {
 
 /** Reads a friend's tracks and has the app show them. */
 async function openTracks(file) {
-  const { exports, handle } = ui
   let tracks
   status(`Reading ${file.name}…`)
   try {
@@ -3201,7 +3200,12 @@ async function openTracks(file) {
   } finally {
     status('')
   }
-  const slices = [new TextEncoder().encode(file.name), tracks.json, Uint32Array.from(tracks.samples.keys())]
+  offerTracks(file.name, tracks)
+}
+
+function offerTracks(name, tracks) {
+  const { exports, handle } = ui
+  const slices = [new TextEncoder().encode(name), tracks.json, Uint32Array.from(tracks.samples.keys())]
   // The app says what is wrong with tracks it refuses.
   if (lend(exports, slices, (...args) => exports.app_tracks_open(handle, ...args))) friend = tracks
   ui.wake()
@@ -3726,6 +3730,11 @@ async function songs(effect, id) {
   const { exports, handle } = ui
   try {
     if (effect === SONGS.open) return await openSong(id)
+    if (effect === SONGS.take) {
+      const tracks = await store.wholeSong(id)
+      if (!tracks) throw Error('That song is no longer here.')
+      return offerTracks('', tracks)
+    }
     if (effect === SONGS.copy) {
       if (id === store.song() && store.writable()) await saveCurrent()
       await store.copySong(id)
@@ -3741,9 +3750,13 @@ async function songs(effect, id) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.songs()).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
-  const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
-  lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
+  const rows = (await store.songs(true)).map((x) => ({ ...x, changed: new Date(x.changed).toLocaleString() }))
+  function list(rows) {
+    const json = new TextEncoder().encode(JSON.stringify({ open: store.song(), rows }))
+    return lend(exports, [json], (ptr, n) => exports.app_songs(handle, ptr, n))
+  }
+  // A very large or damaged index must never block the song list.
+  if (!list(rows) && list(rows.map(({ search, ...song }) => song))) show('Search is limited to song names.')
   ui.wake()
 }
 

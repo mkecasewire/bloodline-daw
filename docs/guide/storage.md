@@ -15,6 +15,21 @@ try things on. **Delete…** asks first, and you can't undo it. The song you use
 **New project**, **Load the demo song**, **Open file** and the imports from Ableton and REAPER
 start a new song. The one you had open stays in the list.
 
+## Find a song or take something from it
+
+In **Songs…**, type words from the song name, tracks, clips, parts, recordings or notepad,
+including imported lyrics. Each word must match. The small picture shows where the tracks play.
+The list gives the opening tempo, key and track count. Try these filters together or on their own.
+
+- `bpm:120` finds songs that start at 120 BPM.
+- `key:Aminor` finds songs in A minor. Use sharps and leave out spaces.
+- `uses:piano` finds a piano even on a renamed track. Try the name of a plugin too.
+
+Choose **Take from this song…** beside another song. Tick the tracks you want, or use
+**Choose clips…** and **Preview clips…** for individual clips. Listen alone or with the open song.
+**Add to song** brings in the tracks and their recordings in one undo step. The other song stays as it was.
+See [Swapping tracks](sharing.md) for the tempo and plugin choices.
+
 ## Back up all songs
 
 Open the project menu and choose **Back up all songs…**, then **Back up**. You get one
