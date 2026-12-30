@@ -3,7 +3,9 @@
 // Elsewhere than on Windows, WINE names the program that runs it. It pairs a page of its own and leaves that pairing behind.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
+import { join } from 'node:path'
 import { connectCompanion } from '../web/companion.js'
 
 const [exe, wanted = 'Rude'] = process.argv.slice(2)
@@ -73,6 +75,29 @@ const elsewhere = await connectCompanion({ Socket: from('http://localhost:9999')
 assert.equal(elsewhere.paired, false)
 elsewhere.end()
 step('pairing gives a key that works for one address only')
+
+// ---- Audio files that a song names. `shown` is the path of `folder` in Windows.
+const [folder, shown] = process.env.WINE ? [join(process.env.WINEPREFIX ?? join(process.env.HOME, '.wine'), 'drive_c', 'bloodline-check'), 'C:/bloodline-check'] : [join(process.env.TEMP, 'bloodline-check'), join(process.env.TEMP, 'bloodline-check')]
+rmSync(folder, { recursive: true, force: true })
+mkdirSync(join(folder, 'Ünï  ᴄʟᴀᴘ'), { recursive: true })
+const wave = Buffer.alloc(700_001, 'abcdefg')
+wave.write('RIFF    WAVE')
+const audioPath = `${shown}/Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`
+for (const [name, data] of [['Ünï  ᴄʟᴀᴘ/{kick} 1.WAV', wave], ['secret.txt', wave], ['secret.wav', Buffer.from('a password, not audio')], ['small.wav', Buffer.from('RIFF')]]) writeFileSync(join(folder, name), data)
+const kick = await companion.file(audioPath)
+assert.deepEqual([kick.name, kick.size], ['{kick} 1.WAV', wave.length])
+assert.ok(wave.equals(Buffer.from(await kick.arrayBuffer())))
+assert.equal((await companion.file(audioPath.replace(/^\w/, 'Q'))).size, wave.length, 'the drive has another letter now')
+const refusals = new Set()
+for (const path of [`${shown}/secret.txt`, `${shown}/secret.wav`, `${shown}/small.wav`, `${shown}/no.wav`, shown, `${shown}/Ünï  ᴄʟᴀᴘ/../Ünï  ᴄʟᴀᴘ/{kick} 1.WAV`,
+  `${audioPath}:x.wav`, `${audioPath}\n`, '//127.0.0.1/c$/x.wav', '\\\\?\\C:\\x.wav', 'C:x.wav', 'C:/CON.wav', '', 'x'.repeat(9000)])
+  await companion.file(path).then(() => assert.fail(`${path} was read`), (error) => refusals.add(error.message))
+assert.deepEqual([...refusals], ['There is no such audio file on this computer'])
+const stranger = await connectCompanion({ Socket: page })
+await assert.rejects(stranger.file(audioPath), /not paired/)
+stranger.end()
+rmSync(folder, { recursive: true })
+step('audio files are read by their path, and nothing else is')
 
 // ---- Plugins
 const list = await until(async () => {
@@ -201,8 +226,20 @@ if (keys) {
   assert.equal((await press([])).left[0], 0)
   for (const wrong of [[{ at: 2000, key: 1, velocity: 1 }], [{ at: 0, key: 128, velocity: 1 }], [{ at: 5, key: 1, velocity: 1 }, { at: 4, key: 1, velocity: 0 }], [{ at: 0, key: 1, velocity: NaN }]])
     await assert.rejects(press(wrong), /not right/)
-  await companion.close(number)
   step('an instrument plays notes on their exact frames')
+  assert.ok(companion.wheels)
+  const [modulation, bend] = [2 ** 31 + 1, 2 ** 31 + 129]
+  const turn = (moves, notes = []) => companion.process(number, { left: silence, right: silence, at: 0, ...place, notes, moves: moves.map(([setting, at, value]) => ({ at, setting, value })) })
+  // The test instrument multiplies by twice the bend and adds the modulation. Controller 7 means nothing to it.
+  const turned = await turn([[modulation, 0, 0], [modulation, 999, 0], [modulation, 1000, 0.25], [bend, 0, 0.5], [bend, 1500, 1], [2 ** 31 + 7, 0, 1]], [{ at: 0, key: 64, velocity: 0.5 }])
+  const heard = (i) => 0.25 * (i < 1500 ? 1 + i / 1500 : 2) + (i < 1000 ? 0 : 0.25)
+  const off = turned.left.findIndex((x, i) => Math.abs(x - heard(i)) > 1e-5)
+  assert.equal(off, -1, `frame ${off}: ${turned.left[off]}, not ${heard(off)}`)
+  // They stay there until the next move.
+  assert.equal((await press([])).left[1999], 0.75)
+  assert.equal((await turn([[bend, 0, 0.5], [modulation, 0, 0]])).left[1999], 0.25)
+  await companion.close(number)
+  step('it follows the bend and modulation wheels exactly')
 }
 
 await companion.close(second.plugin)
