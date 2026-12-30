@@ -2430,6 +2430,8 @@ same stale material triggers just one whole plan. A rejected whole plan is repor
 times a second. While the loudness panel is
 open the reports carry `measured` too; the page sends `{ type: 'measure', action }` with the argument of effect 14. "Measure
 the song" exports to memory and measures those bytes on the main thread. Audio data is copied to the worklet in small chunks so loading a file does not interrupt playback.
+With the first plan the page also starts the engine, while the AudioContext is still suspended, so plan and samples are there before the first Play.
+Only a gesture resumes the context.
 Projects and decoded samples are kept in IndexedDB. Browsers end its writes when a page closes, so changes that are not in it
 yet also go to `localStorage` at that moment (`store.leave`), for each song by itself, and the next page moves them to IndexedDB before it opens the song.
 `web/store.js` always writes raw 32-bit float audio immediately so saving

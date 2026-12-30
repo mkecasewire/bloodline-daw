@@ -180,6 +180,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let streams = 0
   let lead = 0
   let failed = false
+  // Whether the engine was started before any gesture asked for sound.
+  let prepared = false
   let sender = null
   let changed = false
   let seq = 0
@@ -699,7 +701,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Replaces the arrangement and loads the samples it is the first to use. */
     planChanged() {
       changed = true
-      if (port) sender.update()
+      if (port) return sender.update()
+      // The engine, the plan and the samples are there before the first Play. An error is reported by the gesture that tries again.
+      if (!prepared) open().catch(() => {})
+      prepared = true
     },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
