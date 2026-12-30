@@ -116,8 +116,10 @@ pub fn Model.desk_tracks(m: Model) -> Vec<u64> {
     for ix in 0..tracks.len() {
         let t = tracks[ix]
         let inside = t.group != 0 && closed.contains(t.group)
-        if !inside { out.push(ix) }
-        if t.kind == session.GROUP && (inside || m.is_folded(t.id)) { closed.push(t.id) }
+        let hidden = m.hides(t.id) && !m.views.whole_desk
+        if !inside && !hidden { out.push(ix) }
+        // A folded group that does not show folds nothing.
+        if t.kind == session.GROUP && (inside || m.is_folded(t.id) && !hidden) { closed.push(t.id) }
     }
     out
 }
@@ -296,13 +298,17 @@ priv fn draw_tools(mut v: ui.View<Msg>, m: Model, shown: u64) {
         if p.tracks.view_of().any({ t => t.solo }) { button(mut v, "clear", "Clear solo", .Link, 60.0, 23.0, false, Msg.ClearSolo) }
         draw_write(mut v, m, 23.0)
         button(mut v, "mixes", "Mixes", if m.mixing.open { .On } else { .Plain }, 60.0, 23.0, false, Msg.Mixes { msg: .Toggle })
+        if m.hidden_count() > 0 {
+            button(mut v, "views", "All tracks", if m.views.whole_desk { .On } else { .Plain }, 70.0, 23.0, false, Msg.Views { msg: .Desk })
+            v.describe(if m.views.whole_desk { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows the strips of hidden tracks too")
+        }
         v.space()
         let returns = m.returns().len()
         let strips = p.tracks.len() - returns
         let text = "$strips ${if strips == 1 { "strip" } else { "strips" }} / $returns ${if returns == 1 { "return" } else { "returns" }} / Main"
         // Says what the wheel can still bring into view.
         let all = m.desk_tracks().len()
-        if all < p.tracks.len() { text = "${p.tracks.len() - all} in folded groups, ${text}" }
+        if all < p.tracks.len() { text = "${p.tracks.len() - all} ${if m.hidden_count() > 0 && !m.views.whole_desk { "hidden or " } else { "" }}in folded groups, ${text}" }
         if shown < all { text = "Showing ${m.desk_first + 1} to ${m.desk_first + shown}, ${text}" }
         if m.send_rows() < returns && m.looks.shows(.Sends) { text = "Sends ${m.sends_first + 1} to ${m.sends_first + m.send_rows()}. ${text}" }
         let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(DIM_TEXT)) })
@@ -668,7 +674,7 @@ pub fn ask_delete_group(mut v: ui.View<Msg>, m: Model, id: u32) {
     panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
         v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
             line(mut v, "text", "Delete ${t.name} and what is in it?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
+            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()

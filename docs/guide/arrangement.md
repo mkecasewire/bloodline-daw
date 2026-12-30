@@ -17,6 +17,30 @@ to zoom out. Right-click the ruler to show **Bars**, **Time** (minutes and secon
 or **Both**. Press **Z** to see the selection up close, or the loop if nothing
 is selected. **Shift+Z** goes back to the previous view.
 
+## Show only the tracks you need
+
+A song with many tracks is mostly scrolling. Press **Tracks…** above the track names, or press **Ctrl+K** and type "show
+tracks". A line opens above the first track. [Show only some tracks, or all again](app)
+
+- Type part of a name. The name of a group stands for all tracks in it.
+- Or press **Choose** for **Playing now**, **Selected**, **With recordings**, **With notes**, **Armed** or **Muted or solo**. The
+  choice is made once: it does not change while the song plays.
+- The line says how many tracks are hidden. **Show all tracks** brings them back.
+- To keep a choice, press **Choose**, type a name at the bottom and press **Keep**. A song keeps up to eight views. **Alt+1** to
+  **Alt+8** show them, and you can change these keys in the preferences. This browser keeps them with the song, so they are not
+  in a saved file.
+
+A track in a group can show without its group. New tracks always show. The [mixer](mixing.md) has the same tracks; press
+**All tracks** at its top to see all strips there. The clip launcher always has every track.
+
+**Hidden tracks still play, and nothing happens to them unseen:**
+
+- Selecting leaves them out: **Select all clips**, dragging across rows, and Shift+click on tracks. So **Delete**, **Cut** and
+  **Duplicate** leave them alone.
+- What can only be done to all of them asks first: **Insert silence here**, **Remove this time** and **Repeat this time**, and
+  deleting a group with hidden tracks in it.
+- If you paste or move clips onto a hidden track, or go to one with the search, it comes back.
+
 ## Grab the right part
 
 | Grab here | What happens |

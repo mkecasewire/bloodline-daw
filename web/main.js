@@ -58,6 +58,7 @@ import { openRenders } from './render-store.js'
 import { createAppearance, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
+import { openTrackViews } from './track-views.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
@@ -186,6 +187,7 @@ const EFFECT = {
   exportFilm: 225,
   exportPicture: 226,
   keepStandIns: 220,
+  keepViews: 251,
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
@@ -236,6 +238,7 @@ const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
 const settings = openSettings()
+const trackViews = openTrackViews(settings)
 const appearance = createAppearance({ settings, root: document.documentElement, media: (query) => matchMedia(query), onChange: sendAppearance })
 const language = openLanguage(settings)
 document.documentElement.lang = language.tag()
@@ -1020,6 +1023,7 @@ try {
       opened.exports.app_export_load(opened.handle, ptr, length),
     )
   }
+  sendTrackViews()
   if (settings.get('carryLanes') === false) opened.exports.app_carry(opened.handle, 0)
   const standIns = settings.get('standIns')
   if (standIns) lend(opened.exports, [new TextEncoder().encode(JSON.stringify(standIns))], (ptr, length) => opened.exports.app_use_stand_ins(opened.handle, ptr, length))
@@ -1369,6 +1373,8 @@ function perform(effect, argument) {
       return argument ? openGuide('new') : undefined
     case EFFECT.keepStandIns:
       return settings.set('standIns', JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_stand_ins(ui.handle, ptr, length)))))
+    case EFFECT.keepViews:
+      return trackViews.keep(store.song(), JSON.parse(new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_track_views(ui.handle, ptr, length)))))
     case EFFECT.storeSounds: return argument ? mySounds.use(argument) : mySounds.keep()
     case EFFECT.soundFile: return [mySounds.save, mySounds.choose, mySounds.keepChosen, mySounds.hear, mySounds.hush, mySounds.forget][argument]?.()
     case EFFECT.launch:
@@ -3607,6 +3613,7 @@ async function switchSong(enter) {
     return done
   } finally {
     tab.song = store.song()
+    sendTrackViews()
     if (store.writable()) session.open()
     restoring = false
     forceWhole = true
@@ -3622,6 +3629,12 @@ async function switchSong(enter) {
 function replaceSong(json = withHiddenApp(projectJson)) {
   // Without the empty project in between, opening the same arrangement again would look like no change.
   return loadInto(ui.handle, withHiddenApp(projectJson)) && loadInto(ui.handle, json)
+}
+
+/** Gives the app the kept views of the open song. */
+function sendTrackViews() {
+  const views = trackViews.of(store.song())
+  if (views.length) lend(ui.exports, [new TextEncoder().encode(JSON.stringify(views))], (ptr, length) => ui.exports.app_use_track_views(ui.handle, ptr, length))
 }
 
 async function restore(id) {
@@ -3697,7 +3710,9 @@ async function songs(effect, id) {
     if (effect === SONGS.open) return await openSong(id)
     if (effect === SONGS.copy) {
       if (id === store.song() && store.writable()) await saveCurrent()
+      const before = new Set((await store.songs()).map((x) => x.id))
       await store.copySong(id)
+      for (const x of await store.songs()) if (!before.has(x.id)) trackViews.copy(id, x.id)
     }
     const inUse = 'That song is open in another tab. Close it there first.'
     if (effect === SONGS.rename) {
@@ -3705,6 +3720,7 @@ async function songs(effect, id) {
       if (!(await store.renameSong(id, new TextDecoder().decode(name)))) throw Error(inUse)
     }
     if (effect === SONGS.remove && !(await store.deleteSong(id))) throw Error(inUse)
+    if (effect === SONGS.remove) trackViews.keep(id, [])
     // The list shows the last saved name and length.
     if (effect === SONGS.list) await saveNow()
   } catch (error) {

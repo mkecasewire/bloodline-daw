@@ -1463,6 +1463,15 @@ Its keys work only while the grid or the velocity lane has the focus, so the arr
 elsewhere. Quantising, scales, transposing, chord names and cutting overlaps come from `notes/`. With **Scale** on, drawn
 and moved notes land on the scale; notes already there keep their pitch until they are moved up or down.
 
+## Showing only some tracks
+
+`app/track_views.blood` holds which tracks are hidden (`Model.hides`), by id, so a new track always shows. A hidden track keeps its
+place in `track_rows` with a height of 0, as in a folded group, and `desk_tracks` leaves it out. `drop_unseen`, called by `prune`, keeps
+one rule: nothing hidden stays selected, and a hidden track on which an edit put the selected clips shows again. An edit that must
+reach hidden tracks goes through `asks_first`. None of it is in the project. The kept views belong to a song but not to its file:
+request `251` tells the page to take them with `app_track_views`, and `web/track-views.js` keeps them in the settings by the
+number of the song and gives them back through `app_use_track_views` after a song was opened.
+
 ## Automation lanes
 
 `app/automation.blood` holds the lane of one parameter: the curve (`draw_lane`), the controls beside it (`draw_lane_head`)

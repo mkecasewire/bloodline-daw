@@ -401,6 +401,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let row = std.num.clamp(m.row_at(y), 0, tracks.len().to_i64() - 1)
     let at = y - m.lanes_y()
     while row != from {
+        if m.hides(tracks[row.to_u64()].id) { row += if row > from { -1 } else { 1 }; continue }
         let top = m.row_y(row.to_u64())
         let bottom = top + m.height(tracks[row.to_u64()].id) + m.takes_h(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
         if row > from {
@@ -471,7 +472,7 @@ priv fn select_range(mut m: Model, d: Drag, t: Touch) {
     m.picked.clear()
     m.on_track = false
     m.range = if a == b || from >= to { .None } else {
-        .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: [x.id for x in tracks[from..to]] })
+        .Some(Range { from: std.f64.min(a, b), to: std.f64.max(a, b), tracks: [x.id for x in tracks[from..to] if !m.hides(x.id)] })
     }
 }
 

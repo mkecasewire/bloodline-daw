@@ -28,6 +28,7 @@ pub fn Model.choose_more(mut m: Model, id: u32, through: bool) {
     let anchor = m.track
     if through && from is .Some(a) && rows.find_index({ y => y == id }) is .Some(b) {
         all = rows[std.num.min(a, b)..std.num.max(a, b) + 1].to_vec()
+        if !m.launch.open && !(m.mixer && m.views.whole_desk) { all.retain { x => !m.hides(x) } }
     } else if all.contains(id) {
         // One stays selected.
         if all.len() == 1 { return }
