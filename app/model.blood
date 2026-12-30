@@ -113,7 +113,7 @@ pub struct Drag {
 }
 
 @derive(Copy, Eq)
-pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key }
+pub enum Menu { None, Invert, Project, Repeat, Signature, Grid, Keys, RemoveUnused, Inputs, OpenFile, Lane { x: f64, y: f64 }, Track { id: u32 }, Replace { demo: bool }, LiveSet, LeftOut, Preferences { page: Page }, AddEffect, Plugins, Choice { index: u32, x: f64, y: f64 }, Route { id: u32 }, Sends { id: u32 }, Send { track: u32, to: u32 }, DeleteGroup { id: u32 }, Idea { list: IdeaList }, EditSound { x: f64, y: f64 }, Normalise, Follow, Finish, Tracks, Instrument { menu: InstrumentMenu }, Cell, CellDetails, ReplaceCell, Reaper, TempoPitch, Versions, Control { of: session.Control, x: f64, y: f64 }, Key, Find }
 
 @derive(Copy, Eq)
 pub enum Editing { Name, Tempo, Row { id: u32 }, ClipName { id: u32 }, Track { id: u32 }, Clip { id: u32, field: ClipField }, Setting { id: u32, index: u32 }, Level { knob: Knob } }
@@ -284,6 +284,8 @@ pub enum Msg {
     Idea { action: IdeaAction }
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
+    /// For the search; see `on_find`.
+    Find { msg: FindMsg }
 }
 
 /// The host's side: see `app_host_state`.
@@ -387,6 +389,7 @@ pub struct Model {
     pub ideas: Ideas = Ideas {}
     pub finish: Finish = Finish {}
     pub live_play: LivePlay = LivePlay {}
+    pub find: Finder = Finder {}
     /// Something outside a UI message changed the picture.
     pub stale: bool
     pub effects: Vec<(u32, f64)>
@@ -440,6 +443,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.overs.clear()
     m.desk_first = 0
     m.sends_first = 0
+    m.find.used = [x.clone() for x in m.find.used if x is .Command { .. }]
     m.stale = true
 }
 

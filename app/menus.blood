@@ -74,6 +74,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .EditSound { x, y } => sound_menu(mut v, m, x, y)
         .Normalise => normalise_panel(mut v, m)
         .Finish => draw_finish(mut v, m)
+        .Find => draw_find(mut v, m)
         .LiveSet => if m.live is .Some(x) { draw_live_set(mut v, m, x) }
         .Tracks => draw_tracks(mut v, m)
         .LeftOut => if m.live is .Some(x) { draw_left_out(mut v, m, x) }
@@ -149,6 +150,7 @@ pub fn panel(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, body
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
         // While a menu is open only its own shortcuts work.
         v.key(.Escape, ui.Mods {}, Msg.Escape)
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, Msg.Find { msg: .Toggle })
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(Msg.Escape)
         v.decorative()
@@ -333,7 +335,8 @@ priv fn track_menu(mut v: ui.View<Msg>, m: Model, id: u32) {
 }
 
 priv fn keys_help(mut v: ui.View<Msg>, m: Model) {
-    let rows: [(str, str); 37] = [
+    let rows: [(str, str); 38] = [
+        ("Ctrl+K", "Find any command, track, clip or audio file"),
         ("Space", "Play from the start marker, or stop"),
         ("Shift+Space", "Continue from where playback stopped"),
         ("Home", "Move the start marker to the beginning"),

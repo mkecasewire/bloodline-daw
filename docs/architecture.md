@@ -527,6 +527,17 @@ successful autosave removes unreferenced files from IndexedDB.
 On load, samples keep the ids in the saved project, so the host can feed the engine from storage. The host calls
 `app_import_begin` only for new audio; peaks are saved inside the project.
 
+## Commands and the search
+
+`commands` in `app/commands.blood` is the table of commands: name, shortcut and message, one line each. Ctrl+K searches it together
+with the tracks, clips and audio files. The search hands the message to `on`, so a command does the same as from its menu or key.
+
+- **A new command needs one line there.** `needs` names what it works on, so that the search can say what is missing. `lanes`
+  closes the mixer and the launcher first, and `track` brings the chosen track into view.
+- `keys` is the shortcut as people read it. The keys themselves are still bound in `shortcuts` and let through by `shortcutCode` in the
+  host. Tests press each one and compare it with the search, and look up every entry of the project, clip and track menus.
+- What was used last comes first. That order belongs to the window and is not saved.
+
 ## The clip launcher
 
 `app/launcher.blood` connects the grid of `app/grid.blood` to the project and the engine. It takes the place of the
