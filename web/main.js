@@ -1517,6 +1517,7 @@ function saveBeforeLeaving() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
+  settings.set('ruler', exports.app_ruler_mode(handle, 3))
   const view = { zoom: exports.app_view(handle, 0), left: exports.app_view(handle, 1), top: exports.app_view(handle, 2) }
   if (validView(view)) settings.set('arrangement', view)
 }

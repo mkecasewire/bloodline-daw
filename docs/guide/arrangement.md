@@ -13,7 +13,8 @@ The thin strip below the top buttons is a map of the song. Drag the box to move
 around. Pull a side of the box to zoom. Double-click the map to see the whole song.
 
 You can also drag the numbered ruler sideways to scroll, down to zoom in or up
-to zoom out. Press **Z** to see the selection up close, or the loop if nothing
+to zoom out. Right-click the ruler to show **Bars**, **Time** (minutes and seconds)
+or **Both**. Press **Z** to see the selection up close, or the loop if nothing
 is selected. **Shift+Z** goes back to the previous view.
 
 ## Grab the right part

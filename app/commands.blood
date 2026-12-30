@@ -27,7 +27,7 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, NoteClip, Wheels, Notes,
 
 /// What the search finds.
 @derive(Eq)
-pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 } }
+pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str } }
 
 /// A line of the results. `side` is its shortcut, or what it is, and `why` says what it still needs.
 pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str }
@@ -66,6 +66,12 @@ pub fn commands(m: Model) -> Vec<Command> {
     for (clip, take, name) in other_takes(m) { all.push(Command { name: name.clone(), msg: .ChooseTake { clip, take }, lanes: true }) }
     all.append_move(track_commands(m))
     all.append_move(range_commands())
+    for mode in [RulerMode.Bars, .Time, .Both] {
+        all.push(Command { name: "Ruler: ${mode.name()}", msg: .SetRuler { mode }, lanes: true })
+    }
+    if m.ruler.shows_seconds() {
+        all.push(Command { name: "Grid: 1 second", msg: .SetSnapSeconds })
+    }
     all
 }
 
@@ -405,10 +411,17 @@ priv fn run_found(mut m: Model, at: u64, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg
     if !(m.menu is .Find) || at >= m.find.found.len() { return cmds }
     let target = m.find.found[at].target.clone()
     m.menu = .None
-    let used: Vec<Target> = [target.clone()]
-    for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
-    m.find.used = used
+    if !(target is .Jump { .. }) {
+        let used: Vec<Target> = [target.clone()]
+        for x in m.find.used { if x != target && used.len() < USED_KEPT { used.push(x.clone()) } }
+        m.find.used = used
+    }
     match target {
+        .Jump { text } => if parse_jump_query(text, m.bpm(), m.bars()) is .Some(beat) {
+            m.show_lanes()
+            m.jump_to(beat)
+            return cmds
+        }
         .Command { name } => { let (_, after) = run_command(mut m, name, move cmds); return after }
         .Track { id } => if m.song.track(id).is_some() {
             choose_track(mut m, id)
@@ -479,9 +492,13 @@ pub fn Model.show_track(mut m: Model, id: u32) {
 /// Lists what has every typed word in its name or kind: what was used last first, then a name that is the
 /// text, those that begin with it, those where every typed word begins one, and the rest, each in the order of the table and the project.
 pub fn Model.look_up(mut m: Model) {
-    let text = std.text.lower(m.find.field.value.trim())
+    let raw = m.find.field.value.trim()
+    let text = std.text.lower(raw)
     let words = [w.clone() for w in text.split(" ") if !w.is_empty()]
     let ranked: Vec<(u64, Found)> = []
+    let jump_hit: Option<Found> = if parse_jump_query(raw, m.bpm(), m.bars()) is .Some(beat) {
+        .Some(Found { target: .Jump { text: raw.clone() }, name: jump_summary(beat, m.bpm(), m.bars()), side: "Jump", why: "" })
+    } else { .None }
     for f in move findable(m) {
         let name = std.text.lower(f.name)
         let whole = "$name ${std.text.lower(f.side)}"
@@ -495,6 +512,7 @@ pub fn Model.look_up(mut m: Model) {
     }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
     m.find.found.clear()
+    if jump_hit is .Some(hit) { m.find.found.push(move hit) }
     for (_, f) in move ranked { m.find.found.push(move f) }
     m.find.at = 0
     m.find.top = 0

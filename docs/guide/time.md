@@ -78,9 +78,12 @@ For a live take, click **Use this tempo** first and then **Straighten**: that ch
 
 ## Start and stop
 
-The top display shows bar, beat and sixteenth, then minutes and seconds.
-`2.1.1` is the start of bar 2. Click the numbered ruler to set the start marker.
-During playback, the same click jumps there.
+The top display shows bar, beat and sixteenth, then minutes and seconds, with the
+length of the song (and the selected range, when there is one) underneath.
+`2.1.1` is the start of bar 2. Click the numbered ruler to set the start marker,
+or click the display itself and type `2:14`, `134 s`, `bar 33` or `33.2` to jump
+there. The same works in the command search (**Ctrl+K**, e.g. `go to 2:14`).
+During playback, the jump moves there straight away.
 
 - **Play** or **Space** starts at the marker. Press **Space** again to pause.
 - **Shift+Space** continues from where you paused.
@@ -91,7 +94,9 @@ During playback, the same click jumps there.
 
 Click **Grid**. **Adaptive** changes the spacing as you zoom. Choose **1 bar**
 for downbeats. **1/2**, **1/4**, **1/8** and **1/16** give two beats, one beat,
-half a beat and a quarter of a beat. **Off** removes the grid.
+half a beat and a quarter of a beat. While the ruler shows minutes and seconds
+(**Time** or **Both**), **1 second** is also available to snap to whole seconds.
+**Off** removes the grid.
 
 With **Snap** on, the marker and selection follow the grid. A clip can also
 snap to another clip's edge or the marker. Turn **Snap** off to move freely,
