@@ -1,0 +1,123 @@
+/// Settings, choice labels, beat divisions and factory presets for the moving filter.
+namespace catalog
+
+/// Filter response type: 0 low pass, 1 high pass, 2 band pass, 3 notch, 4 morph.
+pub const FLT_TYPE: u64 = 0
+/// Filter slope: 0 for 12 dB/oct, 1 for 24 dB/oct.
+pub const FLT_SLOPE: u64 = 1
+/// Filter cutoff frequency in Hz.
+pub const FLT_CUTOFF: u64 = 2
+/// Filter resonance in percent, up to the edge of self-oscillation.
+pub const FLT_RESONANCE: u64 = 3
+/// Morph position in percent (0 low pass, 33 band pass, 67 high pass, 100 notch) when type is Morph.
+pub const FLT_MORPH: u64 = 4
+/// Input saturation drive in percent.
+pub const FLT_DRIVE: u64 = 5
+/// Bipolar LFO modulation depth in octaves.
+pub const FLT_LFO_AMOUNT: u64 = 6
+/// LFO shape: 0 sine, 1 triangle, 2 saw, 3 square, 4 random steps.
+pub const FLT_LFO_SHAPE: u64 = 7
+/// LFO timing mode: 0 free in Hz, 1 synced to song tempo.
+pub const FLT_LFO_SYNC: u64 = 8
+/// Dry/wet mix in percent. Zero passes the input unchanged.
+pub const FLT_MIX: u64 = 9
+/// Free-running LFO rate in Hz.
+pub const FLT_LFO_RATE: u64 = 10
+/// Tempo-synced LFO division index into `FLT_DIV_BEATS`.
+pub const FLT_LFO_DIV: u64 = 11
+/// Right-channel LFO phase offset in degrees relative to the left channel.
+pub const FLT_STEREO: u64 = 12
+/// Bipolar envelope follower modulation depth in octaves.
+pub const FLT_ENV_AMOUNT: u64 = 13
+/// Envelope follower attack time in milliseconds.
+pub const FLT_ENV_ATTACK: u64 = 14
+/// Envelope follower release time in milliseconds.
+pub const FLT_ENV_RELEASE: u64 = 15
+
+/// Number of parameters in the filter effect.
+pub const FLT_PARAM_COUNT: u32 = 16
+
+/// Low-pass response.
+pub const FLT_LOW_PASS: u32 = 0
+/// High-pass response.
+pub const FLT_HIGH_PASS: u32 = 1
+/// Band-pass response with unity peak gain.
+pub const FLT_BAND_PASS: u32 = 2
+/// Notch (band-reject) response.
+pub const FLT_NOTCH: u32 = 3
+/// Smooth morph from low pass through band pass and high pass to notch.
+pub const FLT_MORPH_MODE: u32 = 4
+
+/// Names of the filter response types.
+pub const FLT_TYPES: [str; 5] = ["Low pass", "High pass", "Band pass", "Notch", "Morph"]
+/// Names of the filter slope choices.
+pub const FLT_SLOPES: [str; 2] = ["12 dB/oct", "24 dB/oct"]
+/// Names of the LFO shapes.
+pub const FLT_SHAPES: [str; 5] = ["Sine", "Triangle", "Saw", "Square", "Random steps"]
+/// Names of the LFO sync modes.
+pub const FLT_SYNCS: [str; 2] = ["Free (Hz)", "Tempo sync"]
+/// Names of the tempo-synced LFO divisions, in ascending length order.
+pub const FLT_DIVS: [str; 20] = [
+    "1/32", "1/16t", "1/32d", "1/16", "1/8t", "1/16d", "1/8", "1/4t", "1/8d", "1/4",
+    "1/2t", "1/4d", "1/2", "1 bar t", "1/2d", "1 bar", "1 bar d", "2 bars", "4 bars", "8 bars",
+]
+/// Lengths of the tempo-synced LFO divisions in beats (4 beats per bar).
+pub const FLT_DIV_BEATS: [f64; 20] = [
+    0.125, 1.0 / 6.0, 0.1875, 0.25, 1.0 / 3.0, 0.375, 0.5, 2.0 / 3.0, 0.75, 1.0,
+    4.0 / 3.0, 1.5, 2.0, 8.0 / 3.0, 3.0, 4.0, 6.0, 8.0, 16.0, 32.0,
+]
+
+priv fn filter_param(index: u32) -> Option<Param> {
+    match index.to_u64() {
+        FLT_TYPE => .Some(choice("Type", 4.0, 0.0))
+        FLT_SLOPE => .Some(choice("Slope", 1.0, 0.0))
+        FLT_CUTOFF => .Some(knob("Cutoff", "Hz", 20.0, 20_000.0, 1000.0))
+        FLT_RESONANCE => .Some(knob("Resonance", "%", 0.0, 100.0, 0.0))
+        FLT_MORPH => .Some(knob("Morph", "%", 0.0, 100.0, 0.0))
+        FLT_DRIVE => .Some(knob("Drive", "%", 0.0, 100.0, 0.0))
+        FLT_LFO_AMOUNT => .Some(knob("LFO amount", "oct", -5.0, 5.0, 0.0))
+        FLT_LFO_SHAPE => .Some(choice("LFO shape", 4.0, 0.0))
+        FLT_LFO_SYNC => .Some(choice("LFO sync", 1.0, 0.0))
+        FLT_MIX => .Some(knob("Mix", "%", 0.0, 100.0, 100.0))
+        FLT_LFO_RATE => .Some(knob("LFO rate", "Hz", 0.05, 20.0, 1.0))
+        FLT_LFO_DIV => .Some(choice("LFO time", 19.0, 9.0))
+        FLT_STEREO => .Some(knob("Stereo phase", "°", 0.0, 180.0, 0.0))
+        FLT_ENV_AMOUNT => .Some(knob("Env amount", "oct", -5.0, 5.0, 0.0))
+        FLT_ENV_ATTACK => .Some(knob("Env attack", "ms", 1.0, 200.0, 10.0))
+        FLT_ENV_RELEASE => .Some(knob("Env release", "ms", 10.0, 1000.0, 150.0))
+        _ => .None
+    }
+}
+
+priv struct FilterPreset {
+    name: str
+    values: [f64; 16]
+}
+
+/// Six starting settings for the moving filter, in parameter index order.
+priv const FILTER_SOUNDS: [FilterPreset; 6] = [
+    FilterPreset { name: "Slow sweep", values: [
+        0.0, 1.0, 600.0, 28.0, 0.0, 0.0, 2.2, 0.0, 1.0, 100.0,
+        0.25, 18.0, 60.0, 0.0, 10.0, 150.0,
+    ] },
+    FilterPreset { name: "Beat wobble", values: [
+        0.0, 1.0, 420.0, 45.0, 0.0, 25.0, 2.5, 1.0, 1.0, 100.0,
+        2.0, 6.0, 0.0, 0.0, 10.0, 150.0,
+    ] },
+    FilterPreset { name: "Auto wah", values: [
+        2.0, 0.0, 500.0, 55.0, 0.0, 10.0, 0.0, 0.0, 0.0, 100.0,
+        1.0, 9.0, 0.0, 3.0, 6.0, 120.0,
+    ] },
+    FilterPreset { name: "Stepped rhythm", values: [
+        0.0, 1.0, 700.0, 38.0, 0.0, 15.0, 2.0, 4.0, 1.0, 100.0,
+        4.0, 3.0, 90.0, 0.0, 10.0, 150.0,
+    ] },
+    FilterPreset { name: "High-pass rise", values: [
+        1.0, 0.0, 350.0, 22.0, 0.0, 0.0, 2.0, 2.0, 1.0, 100.0,
+        0.5, 17.0, 0.0, 0.0, 10.0, 150.0,
+    ] },
+    FilterPreset { name: "Morphing drift", values: [
+        4.0, 0.0, 900.0, 32.0, 50.0, 15.0, 1.8, 0.0, 0.0, 85.0,
+        0.25, 15.0, 120.0, 0.0, 10.0, 150.0,
+    ] },
+]
