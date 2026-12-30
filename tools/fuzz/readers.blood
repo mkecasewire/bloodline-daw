@@ -1,0 +1,83 @@
+/// The file readers as WebAssembly exports, for tools/fuzz.mjs only. It is compiled in a copy of the workspace.
+namespace readers;
+
+// The code for output that no caller could use, such as a time that is not finite. Errors of a reader are lower.
+priv const BAD_OUTPUT: u32 = 1000
+
+/// Decodes a FLAC file that arrives in pieces of `piece` bytes, up to `most` samples.
+/// 0 decoded, 1 longer than `most`, 2 refused, or `BAD_OUTPUT`.
+@export("read_flac")
+pub fn read_flac(data: [u8], piece: u32, most: u32) -> u32 {
+    let d = flac_stream.Decoder.new()
+    let out: Vec<i32> = []
+    let at: u64 = 0
+    let count: u64 = 0
+    let step = std.num.max(piece.to_u64(), 1)
+    loop {
+        let found = d.next(mut out) catch { _ => return if out.is_empty() { 2 } else { BAD_OUTPUT } }
+        match found {
+            .Audio => {
+                let .Some(info) = d.info() else { return BAD_OUTPUT }
+                if out.is_empty() || out.len() % info.channels.to_u64() != 0 { return BAD_OUTPUT }
+                for x in out {
+                    let v = flac_stream.to_float(x, info.bits)
+                    if !(v >= -1.0 && v < 1.0) { return BAD_OUTPUT }
+                }
+                count += out.len()
+                if count > most.to_u64() { return 1 }
+            }
+            .More => {
+                if at == data.len() { d.finish() } else {
+                    let to = std.num.min(at + step, data.len())
+                    d.push(data[at..to])
+                    at = to
+                }
+            }
+            .End => { return 0 }
+        }
+    }
+}
+
+priv fn time(x: f64) -> bool { x >= 0.0 && x.is_finite() }
+
+/// Reads a MIDI file, then writes the song again if the writer accepts it. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_midi")
+pub fn read_midi(data: [u8]) -> u32 {
+    let .Ok(got) = midi.read(data) else { return 2 }
+    let song: view midi.Song = got.song
+    for t in song.tracks {
+        if t.channel > 15 || t.notes.any({ n => !time(n.start) || !time(n.length) || n.length == 0.0 || n.pitch > 127 }) {
+            return BAD_OUTPUT
+        }
+        if t.controls.any({ c => !time(c.beat) }) || t.bends.any({ b => !time(b.beat) || b.value > 16383 }) { return BAD_OUTPUT }
+        if t.changes.any({ p => !time(p.beat) }) || t.pressures.any({ p => !time(p.beat) }) { return BAD_OUTPUT }
+    }
+    if song.tempos.any({ t => !time(t.beat) || !time(t.bpm) || t.bpm == 0.0 }) { return BAD_OUTPUT }
+    if song.markers.any({ t => !time(t.beat) }) || song.lyrics.any({ t => !time(t.beat) }) { return BAD_OUTPUT }
+    let _ = midi.write(song)
+    0
+}
+
+/// Reads a WAV or AIFF file and every channel in blocks of 1000 frames. 0 read, 2 refused, or `BAD_OUTPUT`.
+@export("read_wave")
+pub fn read_wave(data: [u8]) -> u32 {
+    let .Ok(info) = wave.open(data) else { return 2 }
+    if !info.sample_rate.is_finite() || info.sample_rate <= 0.0 || info.channels == 0 { return BAD_OUTPUT }
+    let stride = (info.channels * (info.bits / 8)).to_u64()
+    if stride == 0 || info.offset > data.len() || info.frames > (data.len() - info.offset) / stride { return BAD_OUTPUT }
+    let out: [f32; 1000] = [0.0; 1000]
+    for channel in 0..info.channels {
+        let at: u64 = 0
+        while at < info.frames {
+            let n = wave.read(info, data, channel, at, mut out).to_u64()
+            if n == 0 || n > info.frames - at || out.any({ x => !x.is_finite() }) { return BAD_OUTPUT }
+            at += n
+        }
+    }
+    let m: view wave.Metadata = info.metadata
+    if m.tempo is .Some(tempo) && !(tempo > 0.0 && tempo.is_finite()) { return BAD_OUTPUT }
+    if m.root_key is .Some(key) && key > 127 { return BAD_OUTPUT }
+    if m.cues.any({ c => c.frame > info.frames }) { return BAD_OUTPUT }
+    if m.loops.any({ l => l.start >= l.end || l.end > info.frames }) { return BAD_OUTPUT }
+    0
+}

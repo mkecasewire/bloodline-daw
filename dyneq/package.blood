@@ -1,0 +1,6 @@
+/// An equaliser whose bands move with the sound.
+Package {
+    name: "dyneq"
+    caps: [.Fs]
+    deps: [Dep { name: "audio", source: .Blood, caps: [.Fs] }]
+}

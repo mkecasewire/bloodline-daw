@@ -44,10 +44,32 @@ blood test engine/ session/     # name the packages you changed
 blood check && blood lint engine/ session/
 node tools/build.mjs            # dist/engine.wasm and dist/app.wasm; add "engine" or "app" to build one
 node tools/engine_smoke.mjs     # drives the built engine
-node --test                     # needs dist/engine.wasm
+node --test                     # needs dist/engine.wasm and dist/app.wasm
 ```
 
 Everything must pass before you hand work back. Say in the pull request what you ran and what you could not run.
+
+## Attack the file readers
+
+After a change to a file reader or a wasm export, run `node tools/fuzz.mjs [target] [--seconds n] [--seed n]`. It feeds
+damaged files and hostile numbers to the built code, so run `node tools/build.mjs` first. The targets are `project`,
+`plan`, `app`, `engine`, `flac`, `midi`, `wave` and `ableton`; without one, all run for 10 seconds each.
+
+- A failure is a trap, a call of more than two seconds, too much memory, output that is not finite, or a refused load
+  that changed the project. It is made smaller and saved in `out/fuzz/`, with the command that repeats it.
+- Open an issue for each cause, with the small file and the command, and add it to `KNOWN` in `tools/fuzz.mjs`. Remove
+  that line together with the fix.
+- A new export goes in `CALLS` in `tools/fuzz/targets.mjs`; a new reader goes in `tools/fuzz/readers.blood` and `TARGETS`.
+  A run without a target ends with the exports that nothing calls yet.
+
+## Measure performance
+
+After building, run `node tools/bench.mjs` on a quiet machine. Audio times are percentages of a 128-frame block.
+A worst block over 100% missed its deadline. To compare with another build, run `node tools/bench.mjs --compare other/dist`.
+CI compares with main in five alternating pairs. It reports a median change above both 5% and four times the measured
+noise, with each pair moving at least 3% in the same direction. Noise is the largest median absolute deviation among
+the paired changes and the relative costs within each build. To keep a single pause from failing a pull request,
+CI fails only for a reported increase of at least 25% at the median and at least 15% in every pair.
 
 ## Blood in brief
 
@@ -57,6 +79,16 @@ Everything must pass before you hand work back. Say in the pull request what you
 - One package that does not compile stops every command in the workspace.
 - Arithmetic traps on overflow, and so does converting an out-of-range float to an integer.
 - `pub` on exported items, `priv` on hidden ones, a one-line `///` comment on public items. No `unsafe`.
+
+## Check the sound
+
+After building, run `node tools/sound_check.mjs` for finite samples, repeatability and agreement
+within −120 dBFS across 64, 128 and 4096 frames. Run `node tools/sound_check.mjs --compare ../other`
+with a second built checkout to compare songs. Add `--save folder` for 24-bit WAVs of both mixes and
+their difference. The report gives the first changed frame, peak and average errors in dBFS, and
+the frame count change (current minus other). CI compares with main. Explain intentional changes
+in the pull request. Non-finite values and length changes fail the comparison. Add new cases to
+`songs` in the script using saved project fields.
 
 ## Rules
 

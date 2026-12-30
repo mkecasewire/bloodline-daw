@@ -1,0 +1,198 @@
+namespace multisample
+
+/// One generator: number and amount.
+priv fn gen(mut out: Vec<u8>, id: u16, amount: i64) {
+    out.push_u16_le(id)
+    out.push_u16_le(amount.to_u16())
+}
+
+priv fn put_chunk(mut out: Vec<u8>, id: str, data: [u8]) {
+    for b in std.bytes.of_str(id) { out.push(b) }
+    out.push_u32_le(data.len().to_u32())
+    for b in data { out.push(b) }
+    if data.len() % 2 == 1 { out.push(0) }
+}
+
+priv fn words(list: [i64]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in list { out.push_u16_le(x.to_u16()) }
+    out
+}
+
+/// A name of 20 bytes, then 16-bit words.
+priv fn named(mut out: Vec<u8>, name: str, list: [i64]) {
+    for b in std.bytes.of_str(name) { out.push(b) }
+    for _ in name.len()..20 { out.push(0) }
+    for b in words(list) { out.push(b) }
+}
+
+/// A list of generators as pairs.
+priv fn gens(list: [(u16, i64)]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in list { gen(mut out, x.0, x.1) }
+    out
+}
+
+priv struct Parts { pgen: Vec<u8>, pbag: Vec<u8>, imod: Vec<u8>, igen: Vec<u8>, ibag: Vec<u8> }
+
+/// One preset over one instrument with a stereo pair of eight frames each.
+priv fn file_of(p: Parts, version: i64, fine: bool) -> Vec<u8> {
+    let info = std.bytes.of_str("INFO")
+    put_chunk(mut info, "ifil", words([version, 4]))
+    let sound = std.bytes.of_str("sdta")
+    put_chunk(mut sound, "smpl", words([0, 16384, -16384, -32768, 32767, 1, 2, 3, 100, 101, 102, 103, 104, 105, 106, 107]))
+    if fine { put_chunk(mut sound, "sm24", Vec.filled(16, 128u8)) }
+    let phdr: Vec<u8> = []
+    named(mut phdr, "Piano", [5, 1, 0, 0, 0, 0, 0, 0, 0])
+    named(mut phdr, "EOP", [0, 0, (p.pbag.len() / 4 - 1).to_i64(), 0, 0, 0, 0, 0, 0])
+    let inst: Vec<u8> = []
+    named(mut inst, "Strings", [0])
+    named(mut inst, "EOI", [(p.ibag.len() / 4 - 1).to_i64()])
+    let shdr: Vec<u8> = []
+    // Start, end, loop start, loop end and rate in 32 bits; key and correction; link; kind.
+    named(mut shdr, "Left", [0, 0, 8, 0, 2, 0, 6, 0, 22050, 0, 60 + 256 * 10, 1, 4])
+    named(mut shdr, "Right", [8, 0, 16, 0, 10, 0, 14, 0, 22050, 0, 60, 0, 2])
+    named(mut shdr, "EOS", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    let tables = std.bytes.of_str("pdta")
+    put_chunk(mut tables, "phdr", phdr)
+    put_chunk(mut tables, "pbag", p.pbag)
+    put_chunk(mut tables, "pmod", words([0, 0, 0, 0, 0]))
+    put_chunk(mut tables, "pgen", p.pgen)
+    put_chunk(mut tables, "inst", inst)
+    put_chunk(mut tables, "ibag", p.ibag)
+    put_chunk(mut tables, "imod", p.imod)
+    put_chunk(mut tables, "igen", p.igen)
+    put_chunk(mut tables, "shdr", shdr)
+    let body = std.bytes.of_str("sfbk")
+    put_chunk(mut body, "LIST", info)
+    put_chunk(mut body, "LIST", sound)
+    put_chunk(mut body, "LIST", tables)
+    let out: Vec<u8> = []
+    put_chunk(mut out, "RIFF", body)
+    out
+}
+
+priv fn parts() -> Parts {
+    Parts {
+        // A global zone, then one that names instrument 0.
+        pgen: gens([(48, 60), (51, 1), (43, 40 + 256 * 80), (48, 100), (52, 7), (41, 0), (0, 0)])
+        pbag: words([0, 0, 2, 0, 6, 0])
+        // Velocity to level at half strength, for the second zone.
+        imod: words([0x0502, 48, 480, 0, 0, 0, 0, 0, 0, 0])
+        igen: gens([
+            (48, 40), (34, 1200), (15, 200),
+            (43, 0 + 256 * 60), (17, -500), (54, 1), (36, 0), (37, 200), (8, 6900), (9, 60), (11, 1200), (29, 250), (57, 3), (53, 0),
+            (44, 64 + 256 * 127), (17, 500), (48, 0), (58, 64), (0, 2), (1, -1), (54, 3), (53, 1),
+            (0, 0),
+        ])
+        ibag: words([0, 0, 3, 0, 14, 0, 22, 1])
+    }
+}
+
+priv fn same(a: f64, b: f64) -> bool { (a - b).abs() < 1.0e-6 * std.num.max(1.0, b.abs()) }
+
+test "a preset adds to an instrument, and global zones give what is not written" {
+    let bytes = file_of(parts(), 2, false)
+    let .Ok(file) = open_sf2(bytes) else { assert false; return }
+    assert file.presets.len() == 1
+    assert file.presets[0] == Preset { name: "Piano", bank: 1, program: 5 }
+    let .Ok(l) = read_sf2(bytes, file, 0) else { assert false; return }
+    assert l.instrument.zones.len() == 2
+    let a = l.instrument.zones[0]
+    // Keys 0 to 60 of the instrument inside 40 to 80 of the preset.
+    assert a.key_low == 40 && a.key_high == 60 && a.velocity_low == 0 && a.velocity_high == 127
+    // 40 cB from the instrument's global zone and 100 from the preset, whose own global zone is replaced.
+    assert same(a.gain, std.f64.pow(10.0, -0.7))
+    // One semitone from the global zone, 7 cents from the preset, 10 from the recording.
+    assert a.tune == 117.0 && a.root == 60.0 && a.key_track == 100.0
+    assert a.pan == -1.0 && a.group == 3 && a.stopped_by == 3
+    assert a.start == 0 && a.end == .Some(8)
+    assert a.loop_kind == .Always && a.loop_start == .Some(2) && a.loop_end == .Some(6)
+    assert a.amp.attack == 2.0 && same(a.amp.decay, 0.6) && same(a.amp.sustain, 0.1) && a.amp.release == 0.0
+    assert a.velocity_curve == 2.0
+    let .Some(f) = a.filter else { assert false; return }
+    assert (f.cutoff - 440.0).abs() < 0.01 && f.resonance == 6.0 && f.depth == 1200.0 && f.envelope.sustain == 0.75
+
+    let b = l.instrument.zones[1]
+    assert b.key_low == 40 && b.key_high == 80 && b.velocity_low == 64
+    assert same(b.gain, std.f64.pow(10.0, -0.5)) && b.pan == 1.0 && b.root == 64.0
+    assert b.start == 2 && b.end == .Some(7) && b.loop_kind == .UntilRelease && b.amp.attack == 2.0
+    assert b.velocity_curve == 1.0 && b.filter.is_none()
+    assert l.left_out.len() == 1 && l.left_out[0] == LeftOut { name: "chorus", uses: 1 }
+
+    assert choose(l.instrument, 50, 63, 0, 0.0).count == 1
+    assert choose(l.instrument, 50, 64, 0, 0.0).count == 2
+}
+
+test "recordings come in pieces, as 16 or 24 bits, and know their other side" {
+    for deep in [false, true] {
+        let bytes = file_of(parts(), 2, deep)
+        let .Ok(file) = open_sf2(bytes) else { assert false; return }
+        let .Ok(l) = read_sf2(bytes, file, 0) else { assert false; return }
+        let extra: f32 = if deep { 128.0 / 8388608.0 } else { 0.0 }
+        let .Inside(left) = l.instrument.recordings[0].source else { assert false; return }
+        let .Inside(right) = l.instrument.recordings[1].source else { assert false; return }
+        assert left.pair == .Some(1) && right.pair == .Some(0)
+        assert left.frames == 8 && left.rate == 22050
+        let out: [f32; 3] = [9.0; 3]
+        assert read_samples(bytes, left, 1, mut out) == 3
+        assert out[0] == 0.5 + extra && out[1] == -0.5 + extra && out[2] == -1.0 + extra
+        assert read_samples(bytes, right, 7, mut out) == 1
+        assert out[0] == 107.0 / 32768.0 + extra
+        assert read_samples(bytes, right, 8, mut out) == 0
+        assert read_samples(bytes[0..60], right, 0, mut out) == 0
+    }
+}
+
+test "wrong kinds of file and false sizes are refused" {
+    assert open_sf2(std.bytes.of_str("a text, not a bank")).err() == .Some(Error.NotSf2)
+    assert open_sf2(file_of(parts(), 3, false)).err() == .Some(Error.Compressed)
+    let bytes = file_of(parts(), 2, false)
+    // The recordings claim 4 GB.
+    let at = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("smpl"))
+    for i in 4..8u64 { bytes[at + i] = 255 }
+    assert open_sf2(bytes).err() == .Some(Error.Truncated)
+    // The instrument does not exist.
+    let p = parts()
+    p.pgen[22] = 1
+    let wrong = file_of(p, 2, false)
+    let .Ok(file) = open_sf2(wrong) else { assert false; return }
+    assert read_sf2(wrong, file, 0).err() == .Some(Error.Damaged)
+    assert read_sf2(wrong, file, 1).err() == .Some(Error.NoPreset)
+    assert read_sf2([], file, 0).err() == .Some(Error.Damaged)
+}
+
+/// Returns how many zones sounded.
+priv fn use_all(bytes: [u8]) -> u64 {
+    let sounded: u64 = 0
+    let .Ok(file) = open_sf2(bytes) else { return 0 }
+    let out: [f32; 16] = [0.0; 16]
+    for i in 0..file.presets.len() {
+        let .Ok(l) = read_sf2(bytes, file, i) else { continue }
+        let c = choose(l.instrument, 50, 100, 0, 0.5)
+        for n in 0..c.count {
+            let r = l.instrument.recordings[l.instrument.zones[c.hits[n].zone].recording]
+            if r.source is .Inside(s) { let _ = read_samples(bytes, s, 0, mut out) }
+        }
+        sounded += c.count
+    }
+    sounded
+}
+
+test "shortened and damaged files never trap" {
+    let good = file_of(parts(), 2, true)
+    for n in 0..good.len() {
+        assert open_sf2(good[0..n]).is_err()
+    }
+    let state: u64 = 7
+    let sounded: u64 = 0
+    for _ in 0..10_000u64 {
+        let bad = good.clone()
+        for _ in 0..1 + draw(mut state, 5) {
+            let at = draw(mut state, bad.len())
+            bad[at] = draw(mut state, 256).to_u8()
+        }
+        sounded += use_all(bad)
+    }
+    assert sounded > 1000
+}
