@@ -319,7 +319,7 @@ test "no setting clicks when it jumps while a voice sounds" {
     }
 }
 
-test "ten seconds of full noise at both ends of every setting stay finite and within the limit" {
+test "live tuning: ten seconds of full noise at both ends of every setting stay finite and within the limit" {
     let left = noise(48_000, 1.0, 41)
     let right = noise(48_000, 1.0, 42)
     let voice = sung(1.0, 48_000.0, { t => 45.0 + 30.0 * t })
