@@ -91,6 +91,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Groove { msg: asked } => if m.drag.is_none() { m.on_groove(asked) }
         .Chords { msg: asked } => if m.drag.is_none() { m.on_chords(move asked) }
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
+        .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Click { msg: x } => m.on_click(x)
@@ -539,7 +540,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Route { id, group } => if !m.song.set_track_group(id, group) { m.notice = "Cannot move this track into that group." }
         .Routes { msg: x } => m.on_routes(x)
         .RemoveSend { track, to } => { let _ = m.song.remove_send(track, to) }
-        .DeleteGroup { id } => if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
+        .DeleteGroup { id } => {
+            let layered = m.layered()
+            if !m.song.delete_track(id) && m.taking() { m.notice = stop_first("delete this group") }
+            m.say_lost_notes(layered)
+        }
         .ClearOver { id } => m.overs.retain { x => x != id }
         .Preferences { page } => {
             m.menu = .Preferences { page }
@@ -682,9 +687,11 @@ priv fn delete_track(mut m: Model, id: u32) {
     let tracks = m.song.project().tracks.view_of()
     if tracks.any({ t => t.group == id }) { m.menu = .DeleteGroup { id }; return }
     let from = [t.name.clone() for t in tracks if t.sends.view_of().any({ x => x.to == id })]
+    let layered = m.layered()
     if !m.song.delete_track(id) {
         if m.taking() { m.notice = stop_first("delete this track") }
     } else if !from.is_empty() { m.notice = "Its sends went with it, from ${std.text.join(from, ", ")}." }
+    m.say_lost_notes(layered)
 }
 
 priv fn loop_selection(mut m: Model) {

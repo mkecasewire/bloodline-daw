@@ -294,6 +294,12 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     // These tracks have effects on notes, which count in beats.
     let turned = [changes_notes(t.effects) for t in p.tracks]
     let fixed = [throws_once(t) for t in p.tracks]
+    let links = links_of(p)
+    if links is .Some(x) {
+        // So do sources and layers, and their notes fall the same way in all of them.
+        let once = [i for i in 0..fixed.len() if fixed[i]]
+        for i in 0..fixed.len() { fixed[i] = once.view_of().any({ k => x.root[k] == x.root[i] }); turned[i] = true }
+    }
     for i in clips {
         let c: view Clip = p.clips[i]
         let .Some(k) = list_index(lists, c.sample) else { continue }
@@ -322,11 +328,25 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         let sorted = for i in 1..r.len() { if r[i][0] < r[i - 1][0] { break false } } else { true }
         if !sorted { r.sort_by { a, b => a[0].cmp(b[0]) } }
     }
-    for t in 0..rows.len() {
+    let order = if links is .Some(x) { x.order.clone() } else { [i for i in 0..rows.len()] }
+    // What comes out of the effects of each track, in beats, for its layers.
+    let played: Vec<Vec<[f64; 4]>> = if links.is_some() { [[] for _ in p.tracks] } else { [] }
+    let total: u64 = 0
+    for r in rows { total += r.len() }
+    for t in order {
         if !turned[t] { continue }
+        if links is .Some(x) && x.source[t] != NO_ROW && p.tracks[t].layer is .Some(l) {
+            let more = layer_rows(l, played[x.source[t]], MAX_NOTES - std.num.min(MAX_NOTES, total))
+            total += more.len()
+            let mixed = !rows[t].is_empty()
+            rows[t].append_move(move more)
+            if mixed { rows[t].sort_by { a, b => a[0].cmp(b[0]) } }
+        }
         let end = 0.0
         for r in rows[t] { end = std.f64.max(end, r[1]) }
-        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)]
+        let made = through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)
+        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in made]
+        if links is .Some(x) && x.source.contains(t) { played[t] = made }
     }
     // Effects can add notes, and the engine refuses a plan with too many.
     let room = MAX_NOTES
@@ -343,14 +363,24 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
 priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
     let rows: Vec<Vec<[f64; 4]>> = []
     let room = MAX_NOTES
+    let links = links_of(p)
+    // The place in `rows` of each cell by its row and track.
+    let places: Vec<u64> = if links.is_some() { Vec.filled(p.rows.len() * p.tracks.len(), NO_ROW) } else { [] }
     for c in p.cells {
         if take.covers(c.track) { continue }
         let row: Vec<[f64; 4]> = []
-        if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
+        let (line, column) = if links.is_some() { (row_index(p, c.row) ?? 0, track_index(p, c.track) ?? 0) } else { (0u64, 0u64) }
+        if links.is_some() { places[line * p.tracks.len() + column] = rows.len() }
+        if links is .Some(all) && c.clip is .Some(x) && x.id.to_u64() >= LAYER_CELL {
+            // The cell of its source comes before it.
+            let from = if all.source[column] == NO_ROW { NO_ROW } else { places[line * p.tracks.len() + all.source[column]] }
+            if from != NO_ROW && p.tracks[column].layer is .Some(l) { row = through_effects(p.tracks[column].effects, [], layer_rows(l, rows[from], room), x.dur, false) }
+        } else if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
             let xs: view Vec<notes.Note> = lists[k].notes
             let (from, to) = part(xs, x.offset, x.dur)
             let words = odds_of(p, x.id, xs[from..to])
-            let fixed = track_index(p, c.track) is .Some(i) && throws_once(p.tracks[i])
+            let fixed = if links is .Some(all) { p.tracks.view_of().find_index({ t => throws_once(t) && all.root[track_index(p, t.id) ?? 0] == all.root[column] }).is_some() }
+                else { track_index(p, c.track) is .Some(i) && throws_once(p.tracks[i]) }
             for j in from..to {
                 let n = xs[j]
                 if n.mute { continue }

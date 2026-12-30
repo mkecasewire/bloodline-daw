@@ -520,6 +520,7 @@ const CALLS = {
     app_video_start: ['h', 'text'],
     app_video_sound: ['h', 'id'],
     app_note_effects: ['h', 'out64'],
+    app_layers: ['h', 'out64'],
     app_spoken: ['h', 'out8'],
     app_shortcuts: ['h', 'out8'],
     app_key_changes: ['h', 'out8'],

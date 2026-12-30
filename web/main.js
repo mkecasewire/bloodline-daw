@@ -28,6 +28,7 @@ import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { encodeSampleWavFloat32, findDawproject, isDawprojectFile, matchDawprojectPaths, openDawprojectPreview, packDawprojectStream, streamDawprojectAudio } from './dawproject-import.js'
 import { createIdeas } from './ideas.js'
 import { createChordSound } from './chord-sound.js'
+import { createLayerKeys } from './layers.js'
 import { createLivePlay } from './live-play.js'
 import { convertPluginSettings, findOnComputer, unpackSet } from './live-set.js'
 import { BACKUP_FILE, chooseFile, downloads, isDue, readBackup, readSong, writeBackup } from './backup.js'
@@ -782,12 +783,22 @@ const midiOut = createMidiOut({
   },
   missing: (text) => trouble('hardware', text),
 })
+const layerKeys = createLayerKeys()
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
 const livePlay = createLivePlay({
   context: audio.context,
-  play: (...note) => midiOut.play(...note) || pluginTracks.play(...note) || audio.live(...note),
-  wheels: (...turn) => midiOut.wheels(...turn) || audio.wheels(...turn),
+  play(track, pitch, velocity, on) {
+    const outside = midiOut.play(track, pitch, velocity, on)
+    // The engine plays the layers of what it plays. Hardware synths are not in it.
+    for (const note of layerKeys.key(pitch, velocity, on)) midiOut.play(...note) || (outside && audio.live(...note))
+    outside || pluginTracks.play(track, pitch, velocity, on) || audio.live(track, pitch, velocity, on)
+  },
+  wheels(track, ...turn) {
+    const outside = midiOut.wheels(track, ...turn)
+    for (const layer of layerKeys.tracks()) midiOut.wheels(layer, ...turn) || (outside && audio.wheels(layer, ...turn))
+    outside || audio.wheels(track, ...turn)
+  },
   onNote(note) {
     ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
@@ -1025,6 +1036,7 @@ if (openingError) storageProblem(openingError)
 
 // The effects on notes that the audio engine knows, as text.
 let noteEffects = ''
+let layers = ''
 let notesSeen = ''
 
 /** Runs after every step of the interface. */
@@ -1097,8 +1109,15 @@ function announce() {
   if (text.length) ui.announce(new TextDecoder().decode(text))
 }
 
-/** Tells the audio engine which effects change the notes that are played by hand, if that is new. */
+/** Tells the audio engine which effects change the notes that are played by hand, and which tracks play them too, if that is new. */
 function changeNotes(track) {
+  const others = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_layers(ui.handle, ptr, length))
+  const list = others.length ? `${track}:${others}` : ''
+  if (list !== layers) {
+    layers = list
+    layerKeys.set(others)
+    audio.layers(track, others)
+  }
   const words = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_note_effects(ui.handle, ptr, length))
   const key = words.length ? `${track}:${words}` : ''
   if (key === noteEffects) return

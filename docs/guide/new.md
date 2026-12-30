@@ -25,6 +25,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   [Writing notes](notes.md).
 - **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and have any of them
   back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) Read more in [Mixing](mixing.md).
+- **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound, or split the
+  keyboard between two. [Add a layer](app) Read more in [Choose an instrument](instruments.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
