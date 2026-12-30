@@ -1490,6 +1490,9 @@ the right recordings again, including any whose sample ids were reused.
 - `Roll.changing` is a change of notes that shows but is not applied, from `app/note_tools.blood`: `NoteTool.run` turns one
   list into another with `notes/` or, block by block, with an effect of `notefx/`. `sync_notes` hands the shown list to
   `Session.try_notes`, which puts it in the engine's plan and leaves the project, its file and its undo history alone.
+- `app/note_check.blood` is "Check the notes…". `notes.find_flaws` finds, `notes.repair_flaws` repairs, and `Roll.go_to` shows a
+  note. It looks only at notes inside the window of a clip. The session cuts overlaps on a key as it stores a list, so
+  a double there is a very short note right before a whole one.
 - `Roll.copied` holds the copied notes; `Model.copied_notes` keeps them while the panel is closed.
 - `Roll.scroll_drag` scrolls while a drag is past the edge of the grid. `tick` calls it for every frame.
 - `Roll.sounding` is the note that is held: a piano key, or a note being drawn or dragged. `sound_written` asks the host for

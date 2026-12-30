@@ -29,6 +29,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 - **Cut out pauses.** Select one or more audio clips and choose **Edit audio › Cut out pauses…** to remove or split silent gaps with short fades, or close the gaps for speech. Read more in [The arrangement](arrangement.md).
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done it: make a beat,
   record or drop a sound, write a melody, mix and export. [First steps…](app) Read more in [Your first song](README.md).
+- **Find wrong notes.** Doubles, tiny notes, notes that make no sound, and notes off the beat or outside the key are listed by kind.
+  Click one to see and hear it, or repair the clear ones at once. [Check the notes…](app) Read more in [Writing notes](notes.md).
 - **Sing with yourself.** The new effect **Pitch and harmony** adds an octave, a harmony in the key of the song, or doubles that make
   one voice sound like several. Find it under **Space and voice** in **Effects**. Read more in [Mixing](mixing.md).
 - **Make a synth or a drum speak.** The new effect **Vowels** says "ah" or "yoy", moved by hand, in time with the song or by the

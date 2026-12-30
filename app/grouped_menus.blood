@@ -133,6 +133,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Clip, "Notes", "Edit notes", "Edit notes")
     (.Clip, "Notes", "New note clip", "New note clip")
     (.Clip, "Notes", "Turn into notes…", "Turn into notes…")
+    (.Clip, "Notes", "Check the notes…", "Check the notes…")
     (.Clip, "Notes", "Find the chords", "Find the chords")
     (.Clip, "Notes", "Move notes to the chords…", "Move notes to the chords…")
     (.Clip, "Notes", "Remove bends and modulation", "Remove bends, modulation and pressure")
