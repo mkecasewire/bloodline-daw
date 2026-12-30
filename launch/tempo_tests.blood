@@ -99,5 +99,13 @@ test "in 7/8 bars last three beats and a half, and beats begin again with each" 
         l.seek(84000 + 72001)
         l.start()
         assert schedule(mut l, 3, .Beat, .Go(1))? == 168000
+        // In a loop of two bars the next bar is counted from its start again.
+        l.stop()
+        assert l.set_clock(Clock { beats_per_bar: 3.5, loop_start: 0, loop_end: 168000 })
+        l.seek(100000)
+        l.start()
+        assert schedule(mut l, 4, .Bar, .Go(1))? == 168000
+        let _ = advance(mut l, 70000)
+        assert l.song_frame() == 2000 && schedule(mut l, 5, .Bar, .Back(10))? == 252000
     }
 }

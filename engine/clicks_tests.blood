@@ -112,3 +112,18 @@ test "eighths click with their accents, whatever the block, and a bar of seven b
     e.set_clicks(1.0, CLICK, 1, false)
     assert kinds(render(mut e, 13900, 128).0) == seven
 }
+
+test "the metronome goes round a loop of one bar of 7/8" {
+    let words = plan([], [])
+    words[2] = signed(7, 8, 0b0010101)
+    words[3] = 1.0
+    words[4] = 1.0
+    words[5] = 0.0
+    words[6] = 1.75
+    let e = open()
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let (l, _) = render(mut e, 41900, 128)
+    assert onsets(l) == [2000 * k for k in 0..21u64]
+    let seven: Vec<u32> = [2, 0, 1, 0, 1, 0, 0]
+    assert kinds(l) == [seven[k % 7] for k in 0..21u64]
+}
