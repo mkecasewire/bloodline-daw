@@ -339,7 +339,7 @@ class Player extends AudioWorkletProcessor {
       if (this.count) {
         const { x, handle } = this.engine
         const { at, beats, seq } = this.count
-        const valid = Number.isFinite(at) && Number.isInteger(beats) && beats >= 0 && beats <= 0xffffffff
+        const valid = Number.isFinite(at) && beats >= 0 && beats <= 0xffffffff
         const wait = valid ? x.bl_count_in(handle, at, beats) >>> 0 : 0
         this.answerCount(wait ? currentFrame + wait : -1)
         this.seq = seq

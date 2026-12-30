@@ -83,3 +83,21 @@ test "a tempo at which a cell would be too short is refused" {
     assert !l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 120.0 }, Piece { beat: 8.0, second: 4.0, bpm: 30.0 }], bars)
     assert !l.set_song([], bars) && !l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 500.0 }], bars) && l.bpm() == 120.0
 }
+
+test "in 7/8 bars last three beats and a half, and beats begin again with each" {
+    // A beat is 24000 frames, so a bar is 84000.
+    for changes in [false, true] {
+        let l = stage()?
+        assert l.set_clock(Clock { beats_per_bar: 3.5 })
+        if changes { assert l.set_song([Piece { beat: 0.0, second: 0.0, bpm: 120.0 }], [Bars { beat: 0.0, beats: 3.5 }]) }
+        l.seek(1000)
+        l.start()
+        assert schedule(mut l, 1, .Bar, .Go(1))? == 84000 - 1000
+        assert schedule(mut l, 2, .Beat, .Go(1))? == 24000 - 1000
+        l.stop()
+        // After the third beat of the second bar comes the next bar, half a beat later.
+        l.seek(84000 + 72001)
+        l.start()
+        assert schedule(mut l, 3, .Beat, .Go(1))? - l.frame() == 168000 - 156001
+    }
+}

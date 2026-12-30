@@ -123,3 +123,41 @@ test "a MIDI file has the changes, with a slide in steps of a beat" {
 test "a narrow flag leaves the decimals out" {
     assert [flag_text("122.24", w) for w in [50.0f64, 24.0, 10.0]] == ["122.24", "122", ""] && flag_text("to 95.5  3/4", 30.0) == ""
 }
+
+test "the signature at the top is chosen or typed, with its accents" {
+    let r = Rig.empty()
+    r.press_button("Time signature")
+    r.press_button("6/8")
+    assert r.m.bars().at(0.0) == 3.0 && r.controls("Time signature").len() == 1 && r.m.menu is .None
+    r.press_button("Time signature")
+    r.press_button("Accents 3+3, or another…")
+    assert r.m.menu is .Signature && r.m.edit is .Some(e) && e.field.value == "6/8"
+    enter(mut r, "3+2+2/8")
+    assert r.m.menu is .None && r.m.bars().at(0.0) == 3.5 && r.m.bars().change(0.0).groups() == "3+2+2"
+    // The start marker is in the second bar, and the signature begins there.
+    r.m.marker = 4.0
+    on(mut r.m, .Time { msg: .Open }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Accents 3+2+2, or another…")
+    enter(mut r, "5/8")
+    assert [x.text() for x in r.m.bars().signatures()] == ["7/8", "5/8"] && r.m.bars().beat_of(2.0) == 6.0
+    on(mut r.m, .Open { menu: .Signature }, ui.Cmds.new())
+    on(mut r.m, .Edit { what: .Signature { new_bar: false } }, ui.Cmds.new())
+    enter(mut r, "7/9")
+    assert r.m.notice.contains("such as 7/8") && r.m.bars().signatures().len() == 2
+}
+
+test "MIDI and MusicXML take signatures of eighths out, and MIDI brings them in" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Lead") ?? 0
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    assert r.m.song.put_signature(session.Signature { bar: 0, beats: 6, value: 8 }) && r.m.song.put_signature(session.Signature { bar: 2, beats: 7, value: 8 })
+    assert r.m.song.add_note_clip(track, "Lead", 0.0, 13.0, [notes.Note { start: x, length: 0.5, pitch: 60, velocity: 0.8 } for x in [0.0f64, 3.0, 6.0, 9.5, 12.5]]).is_some()
+    on(mut r.m, .ExportSheet { scope: .Song }, ui.Cmds.new())
+    let xml = r.m.sheet_file
+    assert xml.contains("<beats>6</beats>") && xml.contains("<beats>7</beats>") && xml.contains("<beat-type>8</beat-type>") && !xml.contains("<beat-type>4</beat-type>")
+    on(mut r.m, .ExportMidi { scope: .Song }, ui.Cmds.new())
+    let copy = Rig.empty()
+    assert copy.m.import_midi("song", r.m.midi_file, -1.0, -1.0)
+    assert copy.m.bars() == r.m.bars() && !copy.m.notice.contains("meter")
+}

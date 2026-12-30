@@ -67,7 +67,7 @@ test "a table of changes that makes no sense is refused" {
     // Each row puts one wrong value into the table.
     for (i, value) in [
         (2u64, 0.0f64), (2, std.f64.NAN), (5, 8.0), (3, 0.0), (3, std.f64.INFINITY)
-        (4, 2.0), (8, 1.0e7), (11, 0.0), (11, 8.5), (12, 0.0), (13, 8.0), (14, 65.0)
+        (4, 2.0), (8, 1.0e7), (11, 0.0), (11, 8.6), (12, 0.0), (13, 8.0), (14, 65.0), (14, 256.0 * 3.0 + 4.0), (14, 256.0 * 8.0 + 17.0), (14, 536870912.0)
     ] {
         let bad = good.clone()
         bad[at + i] = value

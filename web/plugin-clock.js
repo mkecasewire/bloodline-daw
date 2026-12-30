@@ -3,6 +3,12 @@ import { changesAt } from './wasm.js'
 
 /** The first of four numbers among the settings of a plugin: tempo, beat, the beat its bar began on, and beats in a bar. */
 export const CLOCK = 2 ** 31 + 2 ** 16
+/** A signature as a plan has it: `count` notes of `value` in a bar, which lasts `beats` quarter notes. See "Render plan". */
+export function signatureOf(word) {
+  const [count, value] = [word % 256, Math.floor(word / 256) % 32 || 4]
+  return { count, value, beats: (count * 4) / value }
+}
+
 // While the tempo glides, plugins hear of it this often.
 const STEP = 512
 
@@ -11,7 +17,7 @@ export function clockOf(plan) {
   const at = changesAt(plan)
   if (at === plan.length) return
   const paces = [{ beat: 0, second: 0, bpm: plan[1], rise: 0 }]
-  const bars = [{ beat: 0, second: 0, beats: plan[2] }]
+  const bars = [{ beat: 0, second: 0, beats: signatureOf(plan[2]).beats }]
   const [tempos, signatures] = plan.subarray(at, at + 2)
   for (let i = 0; i < tempos; i++) {
     const [beat, bpm, ramp] = plan.subarray(at + 2 + i * 3)
@@ -20,8 +26,8 @@ export function clockOf(plan) {
     paces.push({ beat, second: secondOf(last, beat), bpm, rise: 0 })
   }
   for (let i = 0; i < signatures; i++) {
-    const [beat, beats] = plan.subarray(at + 2 + tempos * 3 + i * 2)
-    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats })
+    const [beat, sign] = plan.subarray(at + 2 + tempos * 3 + i * 2)
+    bars.push({ beat, second: secondOf(paces.findLast((pace) => pace.beat <= beat), beat), beats: signatureOf(sign).beats })
   }
   return { paces, bars }
 }

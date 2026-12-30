@@ -155,8 +155,8 @@ priv fn read_changes(words: [f64], bpm: f64, signature: Bars) -> Result<(Vec<Pac
     }
     for i in 0..signatures {
         let row = words[2 + tempos * TEMPO_WORDS + i * BAR_WORDS..]
-        // No bar is shorter than a sixteenth.
-        if !in_range(row[0], bars[i].beat + 0.25, MAX_BEATS) { return .Err(PLAN_HEADER) }
+        // Every bar lasts whole sixteenths.
+        if !in_range(row[0], bars[i].beat + 0.25, MAX_BEATS) || std.f64.floor(row[0] * 4.0) != row[0] * 4.0 { return .Err(PLAN_HEADER) }
         bars.push(read_bars(row[0], row[1]) ?? return .Err(PLAN_HEADER))
     }
     .Ok((paces, bars))

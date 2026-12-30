@@ -3004,7 +3004,7 @@ test "a file becomes tracks with instruments, in one step, and comes out the sam
     assert exported(r.m) == ["Piano 0 $piano", "Bass 1 36:13+3@100", "Kit 9 36:0+0.1@100 38:1+0.1@100 80:2+0.1@100"]
     let .Ok(got) = midi.read(r.m.midi_file) else { assert false; return }
     assert got.song.tempos.len() == 2 && got.song.tempos[1].beat == 8.0 && got.song.tempos[1].bpm == 150.0
-    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 3 && got.song.signatures[0].denominator == 4
+    assert got.song.tempos[0].bpm == 96.0 && got.song.signatures[0].numerator == 6 && got.song.signatures[0].denominator == 8
 
     // A second file joins the song at its tempo, and one undo takes each away.
     assert r.m.import_midi("song", file_of(song), at(0.0), 400.0)
