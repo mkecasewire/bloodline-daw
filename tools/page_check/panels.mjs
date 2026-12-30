@@ -31,6 +31,7 @@ export const PANELS = [
   { name: 'launcher cell colour', open: ['Clip launcher or arrangement', 'Launcher: Add row', 'Launcher: New notes in the cell', 'Launcher: Colour of the cell…'], after: ['Clip launcher or arrangement'] },
   { name: 'launcher controller', open: ['Clip launcher or arrangement', 'Launcher: Assign to a controller…'], after: ['Clip launcher or arrangement'] },
   toggled('loudness', 'Loudness'),
+  toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
   toggled('notepad', 'Notes'),
   toggled('play an instrument', 'Play an instrument'),
@@ -62,11 +63,14 @@ export const PANELS = [
   panel('repeat', audio, 'Repeat the selection…'),
   panel('cut at hits', audio, 'Cut at hits…'),
   panel('new beat', audio, 'New beat from this loop…'),
+  panel('song from a loop', { press: 'a', modifiers: 2 }, 'Make a song from this…'),
   panel('groove', notes, 'Groove…'),
   panel('normalise', audio, 'Edit audio: Normalise…'),
   panel('correct pitch', audio, 'Correct pitch…'),
+  panel('backing voices', audio, 'Add backing voices…'),
   panel('clip effect', audio, 'Effect on the clip…'),
   panel('clean up', audio, 'Clean up the clip…'),
+  panel('remove a sound', audio, 'Remove a sound…'),
   panel('upside down', audio, 'Turn upside down…'),
   panel('split into parts', audio, 'Split into parts…'),
   panel('web effect', audio, 'Web effect…'),
@@ -84,7 +88,7 @@ export const PANELS = [
   ...['Synth', 'Sampler', 'Drum machine', 'FM synth', 'Wavetable', 'Organ', 'Electric piano', 'Strings', 'Granular', 'Hardware synth'].map(instrument),
   { name: 'sfz instrument', open: [notes, { drop: fileURLToPath(new URL('../fuzz/sample.sfz', import.meta.url)) }], after: [] },
   ...['Equaliser', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
-    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan'].map((name) => effect(name)),
+    'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Tremolo and pan', 'Rotating speaker'].map((name) => effect(name)),
 ]
 
 /** Commands with a panel that are left out, and why. */
@@ -101,6 +105,7 @@ export const LEFT_OUT = {
   'Launcher: Details of the cell…': 'the panel of "Start and length of the cell…"',
   'Launcher: What follows the cell…': 'a menu',
   'Launcher: Row: next and tempo…': 'a menu',
+  'Launcher: Make a song from the row…': 'the panel of "Make a song from this…"',
   'Key of the built-in loops…': 'a menu',
   'Add effect: VST3 plugin…': 'needs the companion app',
 }
@@ -378,6 +383,12 @@ export function collectControls() {
   return { controls: out, viewport: { w: innerWidth, h: innerHeight } }
 }
 
+// The resize that `repaint` does must not give a picture inside a panel the size of the window.
+const STRETCHED = `[...document.querySelectorAll('#surface canvas')].filter((c) => {
+  const { width, height } = c.getBoundingClientRect()
+  return width && height && Math.abs(c.width / c.height / (width / height) - 1) > 0.05
+}).map((c) => 'Stretched picture: ' + c.id)`
+
 /** Opens every panel in one theme and size. Gives a list of `[panel, fault]`, and saves the pictures in `folder`. */
 export async function panelFaults(open, { theme, size, folder, readPng, only = PANELS }) {
   const [width, height, percent] = SIZES[size]
@@ -412,6 +423,7 @@ export async function panelFaults(open, { theme, size, folder, readPng, only = P
           const seen = await page.picture()
           await repaint(page, [width, height], true)
           const faults = [
+            ...await page.run(STRETCHED),
             ...textFaults(runs, readPng(await page.picture()), theme === 'contrast' ? 7 : 4.5, FAINT[theme]),
             ...controlFaults(foundControls.controls, foundControls.viewport, name),
           ]

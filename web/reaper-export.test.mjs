@@ -107,7 +107,7 @@ async function save({ app, samples }, { signal, onProgress, ...more } = {}) {
   app.press('Finish and share')
   app.press('REAPER project…')
   app.press('Save')
-  assert.deepEqual(app.asked(232), [0])
+  assert.deepEqual(app.asked(256), [0])
   return saveReaper({
     app: app.save, rate: RATE, sample: async (id) => samples.get(id), load: async (id) => samples.get(id),
     make: async (job) => ({ channels: await renderPart({ ...job, wasm: engine }) }), ...more,
