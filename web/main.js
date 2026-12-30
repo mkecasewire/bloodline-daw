@@ -61,6 +61,7 @@ import { openRenders } from './render-store.js'
 import { createAppearance, SIZES, THEMES } from './appearance.js'
 import { holdsInstrument, loadSampled, openZip, readInstrument } from './sampled.js'
 import { openSettings } from './settings.js'
+import { askToKeep, nearlyFull, total } from './song-space.js'
 import { openLanguage } from './i18n.js'
 import { SOUNDS_FILE } from './sound-file.js'
 import { openStore, savedSampleIds, whyRefused } from './store.js'
@@ -212,6 +213,7 @@ const EFFECT = {
   fingers: 260,
   storeSounds: 175,
   soundFile: 176,
+  space: 254,
 }
 const SONGS = { list: 158, open: 159, copy: 160, rename: 161, remove: 162 }
 const VERSIONS = { list: 50, keep: 51, restore: 52, remove: 53 }
@@ -293,6 +295,17 @@ reload.textContent = 'Reload'
 reload.hidden = true
 reload.onclick = () => perform(EFFECT.reload)
 notice.after(reload)
+// Beside the warning that little space is left.
+const seeSpace = document.createElement('button')
+seeSpace.type = 'button'
+seeSpace.textContent = 'See what takes space'
+seeSpace.hidden = true
+seeSpace.onclick = () => {
+  takeBack(LITTLE_SPACE)
+  runCommand('Space: what the songs take…')
+  surface.focus({ preventScroll: true })
+}
+reload.after(seeSpace)
 
 function canReload() {
   return !songPlaying && !previewPlaying && !take && !storing && !saveTimer && !pendingSaves && saveState === SAVE.saved
@@ -317,6 +330,8 @@ function offerUpdate(update) {
   updateNotice('A new version of Bloodline is ready.')
 }
 
+const LITTLE_SPACE = 'Bloodline soon has no more space in this browser. Make some now, so that your next recording can be saved.'
+let warned = false
 const lines = new Set()
 // The timers of those that go away by themselves.
 const brief = new Map()
@@ -353,6 +368,7 @@ function drawNotice() {
   notice.setAttribute('role', lines.size ? 'alert' : 'status')
   notice.textContent = [...lines, updateText].filter(Boolean).join('\n')
   notice.hidden = !notice.textContent
+  seeSpace.hidden = !lines.has(LITTLE_SPACE)
 }
 /** Shows what the host is busy with in the app's status bar; empty clears it. */
 function status(text) {
@@ -429,7 +445,7 @@ const store = await openStore((text, error) => {
     if (ui) storageProblem(error)
     else openingError = error
   }
-}, Date.now, tab.song, { flac: createFlacStorage(loadEngine) })
+}, Date.now, tab.song, { flac: createFlacStorage(loadEngine), askToKeep: () => askToKeep({ storage: navigator.storage, settings, tell: inform }) })
 tab.song = store.song()
 // Audio that waits in the app for the song it will belong to, which is not the open one.
 const strays = createStrays({
@@ -769,7 +785,8 @@ const mySounds = createMySounds({
   preview: () => audio.preview,
   select: selectPreview,
 })
-const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
+const processed = openRenders()
+const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: processed })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
@@ -1070,6 +1087,8 @@ try {
   settle(syncPanel.resume())
   settle(mySounds.start())
   settle(tellBackup(true))
+  settle(watchSpace())
+  setInterval(() => settle(watchSpace()), 60_000)
   available()
     .then((formats) => {
       if (!ui) return
@@ -1483,6 +1502,8 @@ function perform(effect, argument) {
       return settle(output.allow())
     case EFFECT.useOutput:
       return settle(output.use(argument))
+    case EFFECT.space:
+      return argument ? enqueue(() => makeRoom(argument), 0) : settle(saveNow().then(() => tellSpace()))
     case EFFECT.keepStorage:
       return settle(keepStorage())
     case EFFECT.findCompanion:
@@ -1779,6 +1800,49 @@ async function sendStorage(refused = false) {
   if (appFailed) return
   ui.exports.app_storage(ui.handle, usage, quota, kept)
   ui.wake()
+}
+
+/** Shows in the open panel "Space" what everything takes, the largest song first. `note` may be made from all bytes counted. */
+async function tellSpace(note = '') {
+  await sendStorage()
+  const [found, plugins] = [await store.space(), await processed.size()]
+  const size = (x) => total({ songs: [x], shared: 0, other: 0 })
+  found.songs.sort((a, b) => size(b) - size(a))
+  const bytes = total(found) + plugins
+  const text = typeof note === 'function' ? note(bytes) : note
+  const json = new TextEncoder().encode(JSON.stringify({ ...found, writable: store.writable(), note: text, plugins }))
+  if (appFailed) return
+  lend(ui.exports, [json], (ptr, n) => ui.exports.app_space(ui.handle, ptr, n))
+  ui.wake()
+}
+
+/** Deletes what the panel "Space" asks for: 1 is the sound from plugins, and else a song times 8 with 2, 3 or 4. */
+async function makeRoom(argument) {
+  const [id, what] = [Math.floor(argument / 8), argument % 8]
+  try {
+    const before = total(await store.space()) + (await processed.size())
+    if (what === 1) await processed.clear()
+    else if (what === 2) {
+      if (id !== store.song()) throw Error('Another song is open now. Nothing was removed.')
+      await store.alone(async () => {
+        if (!ui.exports.app_space_unused(ui.handle)) throw Error('Stop recording first. Nothing was removed.')
+        // The recordings go together with the song that does not name them any more.
+        if (!(await saveNow(true))) throw Error('The song could not be saved, so its unused files still take space.')
+      })
+    } else await store.makeRoom(id, what === 3 ? 'versions' : 'stretched')
+    await tellSpace((after) => `Freed ${Math.max(0, (before - after) / 1e6).toFixed(1)} MB. The browser may need a moment to count it.`)
+  } catch (error) {
+    await tellSpace(error?.name === 'QuotaExceededError' ? 'There is no space left even for this. Nothing was deleted. Delete a song, or free space on your disk.' : error.message)
+  }
+  await watchSpace()
+}
+
+/** Warns before the space runs out, once until there is enough again. */
+async function watchSpace() {
+  const little = nearlyFull(await navigator.storage?.estimate?.())
+  if (little && !warned) show(LITTLE_SPACE)
+  if (!little) takeBack(LITTLE_SPACE)
+  warned = little
 }
 
 async function keepStorage() {

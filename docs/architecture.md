@@ -1101,6 +1101,8 @@ app_sheet_file(h, mut out: [u8]) -> u32          the MusicXML file made last; by
 app_host_state(h, save: u32, sound: u32, sample_rate: f32)       save 0 saved, 1 saving, 2 not saved; sound 0 off, 1 on
 app_versions(h, json: [u8]) -> bool              fills the open Earlier versions panel
 app_songs(h, json: [u8]) -> bool                 fills the open Songs panel
+app_space(h, json: [u8]) -> bool                 fills the open panel Space; false if it was closed or the sums are damaged
+app_space_unused(h) -> bool                      removes the unused files of the open song that undo does not need; false while something is recorded or dragged
 app_backup(h, text: [u8])                        when all songs were last backed up, for the empty page
 app_song_name(h, out: [u8]) -> u32               the new name of a song, for effect 161
 app_version_name(h, mut out: [u8]) -> u32        UTF-8 name to keep; bytes needed, writes only if `out` is large enough
@@ -1435,6 +1437,33 @@ its audio. Nothing in the app opens it: it is there for a repair.
   each with the number of the song. The host answers with `app_songs` and `{ open, rows: [{ id, name, changed, seconds,
   bytes }] }`, the last changed first; opening a song closes the panel instead.
 - The app asks before it leaves a project only when the host says it is not saved.
+
+### Space
+
+Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, and a song times 8 plus 2 removes the
+unused files of the open song, plus 3 deletes the versions without a name of any song, and plus 4 its stretched audio. The
+host answers each with `app_space` and `{ open, writable, note, plugins, shared, other, songs: [{ id, name, project, recordings, frozen,
+unused, stretched, versions, shared, unnamed }] }` in bytes, the largest song first.
+
+`store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound
+that several songs use is in the `shared` of the list, once, and for information in that of each song. `project` and `versions`
+have the JSON too, and `other` what no song has: a recording that was cut off and the copy from before several songs.
+
+What is deleted, and what never is:
+
+- Only links are taken away. `collect` then deletes audio in the same transaction, after reading the links of all songs, of
+  their versions and of imports under way. A full disk or a closed page leaves everything as it was.
+- Unused files go through `Session.drop_sample`, which knows undo, redo, launcher cells, frozen tracks, instruments and kept mixes.
+  Only the open song can do that.
+- Versions with a name stay. Stretched audio goes only where all of the recording it was made from is stored with it. The open song
+  keeps the stretched audio it plays; another one makes it again when it is opened.
+- Another tab may still need a song. One that writes it holds `bloodline-song:<number>`. One that only reads it holds
+  `bloodline-reader:<number>`, shared, for as long as it shows the song; clearing or deleting a song first takes that lock
+  alone, and is refused otherwise. Without locks in the browser nothing is cleared.
+- A song with changes in `localStorage` from a page that was cut off has to be opened first.
+- Sound from plugins asks first: it can be made again only with the companion and every one of the plugins.
+
+`web/main.js` compares the browser's estimate each minute and warns once when less than 1 GB, or a tenth, is left.
 
 ## Backups
 

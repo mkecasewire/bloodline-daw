@@ -1,0 +1,118 @@
+// What takes space in this browser: the sums for the panel "Space", and what of it can be made again. The database itself is
+// read and changed by `web/store.js`.
+
+/** How many bytes a stored value has in its audio and text. */
+export function bytesOf(value) {
+  if (typeof value === 'string') return value.length
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return value.byteLength
+  if (Array.isArray(value)) return value.reduce((sum, x) => sum + bytesOf(x), 0)
+  return value && typeof value === 'object' ? Object.values(value).reduce((sum, x) => sum + bytesOf(x), 0) : 0
+}
+
+// Every `sample` and `samples` in a project names audio, wherever it is. What this finds too much only counts as used.
+function named(value, found) {
+  if (Array.isArray(value)) for (const x of value) named(x, found)
+  else if (value && typeof value === 'object') {
+    for (const [name, x] of Object.entries(value)) {
+      if (name === 'sample') found.add(x)
+      else if (name === 'samples' && Array.isArray(x)) for (const id of x) found.add(id)
+      named(x, found)
+    }
+  }
+}
+
+/**
+ * What a saved project says about its audio: `{ bytes, unused, frozen, stretched }`, with the ids of recordings that nothing
+ * uses, those of frozen tracks, and for stretched audio its id and that of the recording it was made from. Null if it cannot be read.
+ */
+export function readAudio(json) {
+  try {
+    const { project, samples, renders = [] } = JSON.parse(new TextDecoder().decode(json))
+    const listed = new Set(samples.map(({ id }) => id))
+    const used = new Set()
+    named(project, used)
+    return {
+      bytes: json.length,
+      unused: new Set([...listed].filter((id) => !used.has(id))),
+      frozen: new Set(project.tracks.map(({ frozen }) => frozen?.sample).filter((id) => id !== undefined)),
+      stretched: new Map(renders.filter(({ id }) => !listed.has(id)).map(({ id, sample }) => [id, sample])),
+    }
+  } catch {
+    return null
+  }
+}
+
+// A sound that is several of these counts as the first of them.
+const KINDS = ['recordings', 'frozen', 'unused', 'stretched', 'versions']
+
+/**
+ * Sums the space of `songs`, each `{ id, name, history, audio, versions }` with `readAudio` of the song and, by number, of its
+ * versions. `sizes` has the bytes of all stored audio by key. What several songs use is counted once, in `shared`, and what
+ * none of them uses is in `other`. `project` is the song without its audio.
+ */
+export function tally(songs, sizes) {
+  const owners = new Map()
+  const rows = songs.map(({ id, name, history, audio, versions }) => {
+    const kinds = new Map()
+    const add = (key, kind) => {
+      if (!sizes.has(key)) return
+      const old = kinds.get(key)
+      if (old === undefined || KINDS.indexOf(kind) < KINDS.indexOf(old)) kinds.set(key, kind)
+    }
+    for (const [sample, key] of history.links) {
+      const kind = audio?.frozen.has(sample) ? 'frozen' : audio?.unused.has(sample) ? 'unused' : audio?.stretched.has(sample) ? 'stretched' : 'recordings'
+      add(key, kind)
+    }
+    for (const key of history.staged.values()) add(key, 'recordings')
+    for (const { id, links } of history.versions) {
+      for (const [sample, key] of links) add(key, versions.get(id)?.stretched.has(sample) ? 'stretched' : 'versions')
+    }
+    for (const key of kinds.keys()) owners.set(key, (owners.get(key) ?? 0) + 1)
+    return { id, name, kinds, project: audio?.bytes ?? 0, text: [...versions.values()].reduce((sum, x) => sum + (x?.bytes ?? 0), 0), unnamed: history.versions.filter((v) => !v.name).length }
+  })
+  const result = { songs: [], shared: 0, other: 0 }
+  for (const { id, name, kinds, project, text, unnamed } of rows) {
+    const row = { id, name, project, recordings: 0, frozen: 0, unused: 0, stretched: 0, versions: text, shared: 0, unnamed }
+    for (const [key, kind] of kinds) row[owners.get(key) > 1 ? 'shared' : kind] += sizes.get(key)
+    result.songs.push(row)
+  }
+  for (const [key, bytes] of sizes) {
+    if (!owners.has(key)) result.other += bytes
+    else if (owners.get(key) > 1) result.shared += bytes
+  }
+  return result
+}
+
+/** All bytes that `tally` found. */
+export const total = ({ songs, shared, other }) =>
+  songs.reduce((sum, x) => sum + x.project + x.recordings + x.frozen + x.unused + x.stretched + x.versions, shared + other)
+
+/** The stretched audio among these links that can be made again, because the recording it was made from is there, `whole`. */
+export function remakeable(links, audio, whole) {
+  return [...(audio?.stretched ?? [])].filter(([id, sample]) => links.has(id) && links.has(sample) && whole(links.get(sample))).map(([id]) => id)
+}
+
+// About 45 minutes of a stereo recording.
+const LITTLE = 1e9
+
+/** Whether the browser soon has no more room: less than 1 GB, or than a tenth of all it gives. */
+export function nearlyFull({ usage = -1, quota = -1 } = {}) {
+  return usage >= 0 && quota > 0 && quota - usage < Math.min(LITTLE, quota / 10)
+}
+
+export const WHY_KEEP = 'Bloodline asks your browser to keep your songs for good. Otherwise it may delete them by itself when the disk gets full.'
+
+/**
+ * Asks the browser once to keep the data for good, and tells why. Firefox puts the question to the person, so it is not repeated
+ * there. Other browsers decide by themselves without a word, and may agree later.
+ */
+export async function askToKeep({ storage, settings, tell, asksPerson = /Firefox/.test(navigator.userAgent) }) {
+  if (!storage?.persist || (await storage.persisted?.())) return
+  const asked = settings.get('askedToKeep')
+  if (asked && asksPerson) return
+  if (!asked) {
+    settings.set('askedToKeep', true)
+    tell(WHY_KEEP)
+  }
+  await storage.persist()
+}

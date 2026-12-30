@@ -46,6 +46,7 @@ export const PANELS = [
   panel('time changes', 'Tempo and time signature changes…'),
   panel('time signature', 'Time signature: another, or its accents…'),
   panel('songs', 'Songs…'),
+  panel('space', 'Space: what the songs take…'),
   panel('backup', 'Back up all songs…'),
   panel('live sets', 'Look through Ableton sets…'),
   panel('earlier versions', 'Earlier versions…'),
