@@ -1,0 +1,103 @@
+/// A plucked string with a dispersive delay loop.
+namespace strings
+
+priv struct Pluck {
+    line: Vec<f64>
+    at: u64 = 0
+    length: u64 = 0
+    step: u64 = 0
+    centre: f64 = 0.0
+    side: f64 = 0.0
+    edge: f64 = 0.0
+    stiffness: f64 = 0.0
+    tuning: f64 = 0.0
+    bend: f64 = 0.0
+    fraction: f64 = 0.0
+}
+
+priv fn new_pluck(rate: f64) -> Pluck {
+    // MIDI key 0 is just over 8 Hz. Leave room for both outer filter taps.
+    Pluck { line: Vec.filled((rate / 7.0).to_u64() + 1, 0.0) }
+}
+
+// (a + z^-1)/(1 + a*z^-1) has phase -w*delay at the fundamental w.
+priv fn allpass(w: f64, delay: f64) -> f64 {
+    let a = std.f64.tan(w * 0.5)
+    let b = std.f64.tan(w * 0.5 * delay)
+    (a - b) / (a + b)
+}
+
+priv fn start_pluck(mut p: Pluck, rate: f64, hz: f64, velocity: f64, v: [f64]) {
+    let period = rate / hz
+    let w = std.f64.TAU / period
+    // A negative allpass coefficient makes higher modes travel faster. At the
+    // top of the range there is room for only the fractional allpass.
+    let stiff = if period >= 7.0 { 1.0 + 0.023 * period } else { 0.0 }
+    let delay = std.f64.floor(period - stiff - if stiff > 0.0 { 0.5 } else { 0.0 })
+    let fine = period - stiff - delay
+    p.stiffness = allpass(w, stiff)
+    p.tuning = allpass(w, fine)
+
+    // Symmetric taps about 'delay' give a gain of 1 - loss*(cos(step*x)-c)^2
+    // at frequency x. It peaks at unity at w, so the envelope sets the ring
+    // time without amplifying DC. Wider tap spacing damps low strings too.
+    p.step = if stiff > 0.0 { std.num.max(1u64, (period / 32.0).to_u64()) } else { 0u64 }
+    let c = std.f64.cos(w * p.step.to_f64())
+    let loss = 0.22 - 0.19 * v[4]
+    p.centre = 1.0 - loss * (0.5 + c * c)
+    p.side = loss * c
+    p.edge = -0.25 * loss
+    p.length = delay.to_u64() + 2 * p.step
+    p.at = 0
+    p.bend = 0.0
+    p.fraction = 0.0
+    for i in 0..p.length { p.line[i] = 0.0 }
+
+    // Seed the delay once. The pick and pickup each cancel modes with a node
+    // at their position. A softer attack loses more of the high harmonics.
+    let force = (0.15 + 0.85 * velocity) * (0.35 + 0.65 * v[1]) * (0.4 + 0.6 * v[4])
+    let roll = 0.68 + 0.31 * v[2]
+    let energy = force
+    for k in 1u64..=16 {
+        let n = k.to_f64()
+        let angle = n * w
+        if angle >= 0.96 * std.f64.PI { break }
+        let shape = std.f64.sin(n * std.f64.PI * v[3]) * std.f64.sin(n * std.f64.PI * v[7])
+        let level = if k == 1 { 0.55 } else { 0.53 * energy * shape / n }
+        energy *= roll
+        // Start the allpasses at the corresponding point in the wave.
+        let mid = level * std.f64.sin(angle * fine)
+        p.bend += mid + p.stiffness * level * std.f64.sin(angle * delay)
+        p.fraction -= p.tuning * mid
+        let a = 2.0 * std.f64.cos(angle)
+        let y = -level * std.f64.sin(angle * p.length.to_f64())
+        let last = -level * std.f64.sin(angle * (p.length + 1).to_f64())
+        for i in 0..p.length {
+            p.line[i] += y
+            let next = a * y - last
+            last = y
+            y = next
+        }
+    }
+}
+
+@inline
+priv fn tap(p: Pluck, offset: u64) -> f64 {
+    let i = p.at + offset
+    p.line[if i < p.length { i } else { i - p.length }]
+}
+
+@inline
+priv fn next_pluck(mut p: Pluck) -> f64 {
+    let s = p.step
+    let x = p.centre * tap(p, 2 * s) + p.side * (tap(p, s) + tap(p, 3 * s))
+        + p.edge * (p.line[p.at] + tap(p, 4 * s))
+    let bent = p.stiffness * x + p.bend
+    p.bend = x - p.stiffness * bent
+    let y = p.tuning * bent + p.fraction
+    p.fraction = bent - p.tuning * y
+    p.line[p.at] = y
+    p.at += 1
+    if p.at == p.length { p.at = 0 }
+    std.f64.clamp(y, -1.0, 1.0)
+}

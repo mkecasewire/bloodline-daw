@@ -1,0 +1,6 @@
+/// Changes notes while they are played, before the instrument.
+Package {
+    name: "notefx"
+    caps: []
+    deps: [Dep { name: "catalog", caps: [] }]
+}

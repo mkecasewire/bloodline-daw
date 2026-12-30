@@ -1,0 +1,95 @@
+/// The encoder: takes audio in pieces of any size, whole numbers or floats, and has `flac` compress it block by block.
+namespace flac_stream
+
+/// Bytes in front of the audio: the `fLaC` mark and the STREAMINFO block.
+pub const HEADER_BYTES: u64 = 42
+// The length field of a file has 36 bits.
+priv const MAX_FRAMES: u64 = 68719476735
+
+/// What is known once all audio has been written.
+@derive(Copy)
+pub struct Finished {
+    /// Belongs in front of everything that was written to `out`.
+    pub header: [u8; 42]
+    /// Length of the audio.
+    pub frames: u64
+    /// Floats that were beyond ±1.0 or not a number, over all channels.
+    pub clipped: u64
+}
+
+/// Encodes one file. The header depends on the audio, so it comes last: leave `HEADER_BYTES` free at the start of the
+/// file and fill them in with what `finish` returns.
+///
+/// ```
+/// let .Some(e) = Encoder.new(48000, 2, 24) else { return }
+/// e.write_float(audio, mut out)         // as often as needed, taking away what is in `out` in between
+/// let end = (move e).finish(mut out)
+/// ```
+pub struct Encoder {
+    priv blocks: flac.Encoder
+    priv channels: u64
+    priv bits: u32
+    // Bytes of a full block.
+    priv full: u64
+    // The start of the next block.
+    priv pcm: Vec<u8>
+    priv packet: Vec<u8>
+    priv clipped: u64 = 0
+}
+
+/// An encoder for 8000 to 192000 Hz, 1 to 8 channels and 16 or 24 bits per sample; `.None` for anything else.
+pub fn Encoder.new(rate: u32, channels: u32, bits: u32) -> Option<Encoder> {
+    if rate < 8000 || rate > 192000 || channels == 0 || channels > 8 || (bits != 16 && bits != 24) { return .None }
+    let format = flac.Format { sample_rate: rate, channels: channels.to_u8(), bits_per_sample: bits.to_u8() }
+    let .Ok(blocks) = try flac.Encoder.new(format) else { return .None }
+    let full = blocks.block_size() * (channels * bits / 8).to_u64()
+    .Some(Encoder { blocks: move blocks, channels: channels.to_u64(), bits, full, pcm: [], packet: [] })
+}
+
+/// Adds whole numbers, interleaved, and appends any finished blocks to `out`. False, changing nothing, if a frame is
+/// not complete, a number needs more bits than the file has, or the file would get longer than the format allows.
+pub fn Encoder.write(mut e: Encoder, samples: [i32], mut out: Vec<u8>) -> bool {
+    let top = 1i32 << (e.bits.to_i32() - 1)
+    if !fits(e, samples.len()) || samples.any({ x => x < -top || x >= top }) { return false }
+    for x in samples { add(mut e, x, mut out) }
+    true
+}
+
+/// Adds floats, interleaved, like `write`. Each is multiplied by 32768 (16 bits) or 8388608 (24 bits) and rounded to
+/// the nearest whole number, halves away from zero. 1.0 itself becomes the highest number there is. Anything beyond
+/// ±1.0 is clipped to that range, and anything that is not a number becomes 0; `finish` returns how many there were.
+pub fn Encoder.write_float(mut e: Encoder, samples: [f32], mut out: Vec<u8>) -> bool {
+    if !fits(e, samples.len()) { return false }
+    let full = (1i32 << (e.bits.to_i32() - 1)).to_f32()
+    for x in samples {
+        let good = x >= -1.0 && x <= 1.0
+        if !good { e.clipped += 1 }
+        let v = if good { x } else if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+        add(mut e, std.f32.min(std.f32.round(v * full), full - 1.0).to_i32(), mut out)
+    }
+    true
+}
+
+/// Appends the last block to `out` and returns the header.
+pub fn Encoder.finish(move e: Encoder, mut out: Vec<u8>) -> Finished {
+    if !e.pcm.is_empty() { write_block(mut e, mut out) }
+    Finished { header: e.blocks.stream_header(), frames: e.blocks.info().samples_per_channel, clipped: e.clipped }
+}
+
+priv fn fits(e: Encoder, count: u64) -> bool {
+    let held = e.blocks.info().samples_per_channel + e.blocks.block_size()
+    count % e.channels == 0 && count / e.channels <= MAX_FRAMES - std.num.min(held, MAX_FRAMES)
+}
+
+@inline
+priv fn add(mut e: Encoder, x: i32, mut out: Vec<u8>) {
+    if e.bits == 16 { e.pcm.push_u16_le(x.to_u16()) } else { e.pcm.push_u24_le(x.to_u32() & 0xff_ffff) }
+    if e.pcm.len() == e.full { write_block(mut e, mut out) }
+}
+
+priv fn write_block(mut e: Encoder, mut out: Vec<u8>) {
+    // Only an incomplete frame or too many of them can fail, and `fits` has ruled out both.
+    let done = try e.blocks.encode_frame_into(e.pcm, mut e.packet)
+    if done.is_ok() { out.append_copy(e.packet) }
+    e.pcm.clear()
+}

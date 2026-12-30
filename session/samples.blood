@@ -7,6 +7,8 @@ pub const MAX_SAMPLES: u64 = 1000
 pub const MAX_FRAMES: u64 = 2147483648
 /// Frames per peak at the finest level.
 pub const PEAK_FRAMES: u64 = 256
+// Most bytes all waveforms may take in a saved file, 27 hours at 48 kHz. The rest of `MAX_FILE` is for everything else.
+priv const MAX_PEAK_TEXT: u64 = 50331648
 // Each coarser level covers this many peaks of the one below.
 priv const LEVEL_STEP: u64 = 4
 
@@ -24,6 +26,8 @@ pub struct Sample {
     pub channels: u32
     pub frames: u64
     pub rate: f64
+    /// The tempo recognised in it, in beats per minute; 0 if none was.
+    pub bpm: f64
     priv fed: u64
     // Range of the peak being built.
     priv lo: f32
@@ -48,19 +52,27 @@ pub fn Session.sample(s: Session, id: u32) -> Option<view Sample> {
     s.samples.get_view(sample_index(s.samples, id) ?? std.u64.MAX)
 }
 
+// Bytes of a sample's waveform in a saved file.
+priv fn peak_text(frames: u64) -> u64 {
+    std.enc.base64_encoded_len((frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2, .Standard)
+}
+
 priv fn valid_format(channels: u32, frames: u64, rate: f64) -> bool {
     (channels == 1 || channels == 2) && within(rate, 8000.0, 192000.0) && frames <= MAX_FRAMES
         && frames.to_f64() / rate >= MIN_CLIP_S
 }
 
 /// Registers new audio and returns its id. Then call `feed_sample` until all `frames` have arrived.
-/// `.None` unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
+/// `.None` when the project is full, or unless it has 1 or 2 channels, a rate of 8000 to 192000 and `MIN_CLIP_S` to `MAX_FRAMES` of audio.
 pub fn Session.begin_sample(mut s: Session, name: str, rate: f64, channels: u32, frames: u64) -> Option<u32> {
     if !valid_format(channels, frames, rate) || s.samples.len() >= MAX_SAMPLES { return .None }
+    let peaks = peak_text(frames)
+    for x in s.samples { peaks += peak_text(x.frames) }
+    if peaks > MAX_PEAK_TEXT { return .None }
     let id = s.next_sample
     s.next_sample += 1
     s.samples.push(Sample {
-        id, name: clean_name(name) ?? "Audio", channels, frames, rate, fed: 0
+        id, name: clean_name(name) ?? "Audio", channels, frames, rate, bpm: 0.0, fed: 0
         lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels: [[]]
     })
     .Some(id)
@@ -87,7 +99,17 @@ pub fn Session.feed_sample(mut s: Session, id: u32, left: [f32], right: [f32]) -
     true
 }
 
-/// Forgets a sample, for a cancelled or failed import. False if a clip, now or in the undo history, uses it.
+/// Notes the tempo recognised in a sample. It belongs to the audio, so undo leaves it alone. False, changing nothing,
+/// for an unknown sample or a tempo no project can have.
+pub fn Session.set_sample_bpm(mut s: Session, id: u32, bpm: f64) -> bool {
+    let .Some(k) = sample_index(s.samples, id) else { return false }
+    if !within(bpm, MIN_BPM, MAX_BPM) { return false }
+    s.samples[k].bpm = bpm
+    if s.samples[k].complete() { s.rev += 1 }
+    true
+}
+
+/// Forgets a sample, for a cancelled or failed import. False if a clip, cell, device or frozen track, now or in the undo history, uses it.
 pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if uses(s.p, id) || s.undos.view_of().any({ p => uses(p, id) }) || s.redos.view_of().any({ p => uses(p, id) }) {
@@ -99,7 +121,14 @@ pub fn Session.drop_sample(mut s: Session, id: u32) -> bool {
     true
 }
 
-priv fn uses(p: Project, sample: u32) -> bool { p.clips.view_of().any { c => c.sample == sample } }
+priv fn uses(p: Project, sample: u32) -> bool {
+    // An empty slot holds 0, which is no sample's id.
+    p.clips.view_of().any({ c => c.sample == sample }) || cells_use(p, sample) || for t in p.tracks {
+        if t.instrument is .Some(d) && has(d.samples, sample) { break true }
+        if t.effects.view_of().any({ d => has(d.samples, sample) }) { break true }
+        if t.frozen is .Some(f) && f.sample == sample { break true }
+    } else { p.main_effects.view_of().any({ d => has(d.samples, sample) }) }
+}
 
 // NaN compares false, so it never reaches a peak.
 priv fn widen(mut x: Sample, v: f32) {
@@ -146,6 +175,15 @@ priv fn range_of(level: [u8], from: u64, to: u64) -> (i8, i8) {
     (lo, hi)
 }
 
+// Column edge `i` of `n` across `[from, to]`, in seconds, without overflowing wide ranges.
+priv fn col_second(from: f64, to: f64, i: u64, n: u64) -> f64 {
+    if i == 0 { return from }
+    if i == n { return to }
+    let t = i.to_f64() / n.to_f64()
+    let span = to - from
+    if span.is_finite() { from + span * t } else { from * (1.0 - t) + to * t }
+}
+
 /// Fills one peak per column for the source seconds `from` to `to`, split evenly over `out`. Columns outside the
 /// audio, or not fed yet, are 0. The cost depends on the number of columns, not the length of the range.
 /// False (all 0) for an unknown sample or an empty or non-finite range.
@@ -154,8 +192,12 @@ pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -
     let .Some(k) = sample_index(s.samples, id) else { return false }
     if out.is_empty() || !from.is_finite() || !to.is_finite() || from >= to { return false }
     let x: view Sample = s.samples[k]
+    let dur = x.seconds()
+    if to <= 0.0 || from >= dur { return true }
+    let n = out.len().to_f64()
+    let span = to - from
     // Frames per column; pick the coarsest level that still has a peak for each one.
-    let width = (to - from) * x.rate / out.len().to_f64()
+    let width = if span.is_finite() { span / n * x.rate } else { (to / n - from / n) * x.rate }
     let level: u64 = 0
     let size = PEAK_FRAMES.to_f64()
     while level + 1 < x.levels.len() && size * LEVEL_STEP.to_f64() <= width {
@@ -163,16 +205,26 @@ pub fn Session.peaks(s: Session, id: u32, from: f64, to: f64, mut out: [Peak]) -
         size *= LEVEL_STEP.to_f64()
     }
     let peaks = x.levels[level].view_of()
-    let count = (peaks.len() / 2).to_f64()
-    let end = std.f64.min(count, x.frames.to_f64() / size)
+    let count = peaks.len() / 2
+    if count == 0 { return true }
+    let count_f = count.to_f64()
+    let end = std.f64.min(count_f, x.frames.to_f64() / size)
+    let sec_a = from
     for i in 0..out.len() {
-        let a = (from * x.rate + width * i.to_f64()) / size
-        let b = a + width / size
-        if b <= 0.0 || a >= end { continue }
-        let first = std.f64.floor(std.f64.max(a, 0.0)).to_u64()
-        let last = std.f64.ceil(std.f64.min(b, count)).to_u64()
-        let (lo, hi) = range_of(peaks, first, std.num.max(last, first + 1))
-        out[i] = Peak { min: lo.to_f32() / 127.0, max: hi.to_f32() / 127.0 }
+        let sec_b = col_second(from, to, i + 1, out.len())
+        if sec_b > 0.0 && sec_a < dur {
+            let a = std.f64.max(sec_a, 0.0) * x.rate / size
+            let b = std.f64.min(sec_b, dur) * x.rate / size
+            if b > 0.0 && a < end {
+                let first = std.f64.floor(a).to_u64()
+                let last = std.f64.ceil(std.f64.min(b, count_f)).to_u64()
+                if first < count {
+                    let (lo, hi) = range_of(peaks, first, std.num.min(std.num.max(last, first + 1), count))
+                    out[i] = Peak { min: lo.to_f32() / 127.0, max: hi.to_f32() / 127.0 }
+                }
+            }
+        }
+        sec_a = sec_b
     }
     true
 }

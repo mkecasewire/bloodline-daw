@@ -1,0 +1,137 @@
+/// What the tests measure with. None of it uses the instruments' own code.
+namespace synth;
+
+priv fn make(kind: u32, rate: f64) -> Instrument { Instrument.new(kind, rate.to_f32()) ?? no_instrument() }
+priv fn no_instrument() -> Instrument {
+    assert false
+    make(SYNTH, 48_000.0)
+}
+
+/// `param` for one that must exist.
+priv fn known(kind: u32, index: u32) -> catalog.Param {
+    let p = param(kind, index)
+    assert p is .Some(_)
+    p ?? catalog.Param { name: "", unit: "", min: 0.0, max: 0.0, default: 0.0 }
+}
+
+/// Sets several parameters, which must all be accepted.
+priv fn set_all(mut i: Instrument, values: [(u32, f64)]) {
+    for v in values {
+        let (param, value) = v
+        assert i.set(param, value)
+    }
+}
+
+/// One steady oscillator at full level through an open filter, with the shortest envelope.
+priv fn plain(wave: f64, rate: f64) -> Instrument {
+    let i = make(SYNTH, rate)
+    set_all(mut i, [
+        (SYNTH_WAVE_1, wave), (SYNTH_MIX, 0.0), (SYNTH_CUTOFF, 20_000.0), (SYNTH_RESONANCE, 0.0), (SYNTH_ATTACK, 0.001),
+        (SYNTH_SUSTAIN, 1.0), (SYNTH_RELEASE, 0.005), (SYNTH_VELOCITY, 0.0), (SYNTH_LEVEL, 1.0),
+    ])
+    i
+}
+
+/// Renders the left channel in blocks of 128. The sampler plays `sample`.
+priv fn play(mut i: Instrument, sample: [f32], frames: u64) -> Vec<f32> {
+    let left: Vec<f32> = Vec.filled(frames, 0.0)
+    let right: Vec<f32> = Vec.filled(frames, 0.0)
+    let at: u64 = 0
+    while at < frames {
+        let to = std.num.min(at + 128, frames)
+        assert i.render(mut left[at..to], mut right[at..to], sample, sample[0..0])
+        at = to
+    }
+    assert left == right
+    left
+}
+
+priv fn hertz(key: f64) -> f64 { 440.0 * std.f64.exp2((key - 69.0) / 12.0) }
+
+/// `frames` of a sine at `hz`.
+priv fn sine(hz: f64, rate: f64, frames: u64, level: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for i in 0..frames { out.push((level * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate)).to_f32()) }
+    out
+}
+
+/// Real and imaginary part of the component at `hz`, scaled to its peak level (Hann window).
+priv fn component(xs: [f32], hz: f64, rate: f64) -> (f64, f64) {
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    let n = xs.len().to_f64()
+    for i in 0..xs.len() {
+        let window = 1.0 - std.f64.cos(std.f64.TAU * (i.to_f64() + 0.5) / n)
+        let a = std.f64.TAU * hz * i.to_f64() / rate
+        re += xs[i].to_f64() * window * std.f64.cos(a)
+        im -= xs[i].to_f64() * window * std.f64.sin(a)
+    }
+    (2.0 * re / n, 2.0 * im / n)
+}
+
+priv fn level_at(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let (re, im) = component(xs, hz, rate)
+    std.f64.sqrt(re * re + im * im)
+}
+
+/// How far a tone is from `hz`, in cents: its phase drift between the two halves of `xs`.
+priv fn cents_off(xs: [f32], hz: f64, rate: f64) -> f64 {
+    let half = xs.len() / 2
+    let (a_re, a_im) = component(xs[0..half], hz, rate)
+    let (b_re, b_im) = component(xs[half..half * 2], hz, rate)
+    // Phase the tone gains over one half if it is exactly at `hz`.
+    let turn = std.f64.TAU * std.f64.fract(hz * half.to_f64() / rate)
+    let drift = std.f64.atan2(b_im, b_re) - std.f64.atan2(a_im, a_re) - turn
+    drift -= std.f64.TAU * std.f64.round(drift / std.f64.TAU)
+    1200.0 * std.f64.log2(1.0 + drift / (std.f64.TAU * hz * half.to_f64() / rate))
+}
+
+priv fn decibels(ratio: f64) -> f64 { 20.0 * std.f64.log10(std.num.max(ratio, 1.0e-12)) }
+
+/// The strongest component below `limit` that is not within a few bins of a multiple of `hz`, in dB
+/// against the strongest that is. 16384 frames under a Blackman-Harris window, whose own floor is -92 dB.
+priv fn worst_stray(xs: [f32], hz: f64, rate: f64, limit: f64) -> f64 {
+    let n: u64 = 16_384
+    assert xs.len() == n
+    let re: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let a = std.f64.TAU * i.to_f64() / n.to_f64()
+        let w = 0.35875 - 0.48829 * std.f64.cos(a) + 0.14128 * std.f64.cos(2.0 * a) - 0.01168 * std.f64.cos(3.0 * a)
+        re.push((xs[i].to_f64() * w).to_f32())
+    }
+    let im: Vec<f32> = Vec.filled(n, 0.0)
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let wanted: f64 = 0.0
+    let stray: f64 = 0.0
+    for bin in 6..n / 2 {
+        let f = bin.to_f64() * rate / n.to_f64()
+        if f > limit { break }
+        let level = std.f64.sqrt((re[bin] * re[bin] + im[bin] * im[bin]).to_f64())
+        let away = (f - hz * std.f64.round(f / hz)).abs()
+        if f > hz * 0.5 && away < 6.0 * rate / n.to_f64() {
+            wanted = std.num.max(wanted, level)
+        } else {
+            stray = std.num.max(stray, level)
+        }
+    }
+    decibels(stray / wanted)
+}
+
+priv fn peak(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for x in xs { most = std.num.max(most, x.abs()) }
+    most
+}
+
+/// The largest step between neighbouring values: a click is a step the sound itself does not have.
+priv fn largest_step(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 1..xs.len() { most = std.num.max(most, (xs[i] - xs[i - 1]).abs()) }
+    most
+}
+
+/// A repeatable number from 0 up to `below`.
+priv fn random(mut state: u64, below: u64) -> u64 {
+    state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+    (state >> 33) % below
+}

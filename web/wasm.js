@@ -4,8 +4,13 @@
 export const CHUNK = 16384
 
 const TRACK_WORDS = 6
+const DEVICE_WORDS = 6
+const SEND_WORDS = 4
 const CLIP_WORDS = 9
-const HEADER_WORDS = 12
+const NOTE_WORDS = 4
+const POINT_WORDS = 2
+const CELL_WORDS = 10
+const HEADER_WORDS = 20
 
 export function alloc(x, bytes) {
   const ptr = x.blood_alloc(bytes, 16) >>> 0
@@ -64,27 +69,61 @@ export function* chunks(channels) {
   }
 }
 
-function clipsAt(plan) {
-  return HEADER_WORDS + plan[8] * TRACK_WORDS
+/** Header fields used by the page and the audio thread. */
+export const planBpm = (plan) => plan[1]
+export const planMaterial = (plan) => plan[13]
+export const wholePlan = (plan) => plan[14] === 1
+
+function deviceSamplesAt(plan) {
+  return HEADER_WORDS + plan[8] * TRACK_WORDS + plan[9] * DEVICE_WORDS + plan[10]
 }
 
-/** The ids of the samples a plan uses, each once. */
+function clipsAt(plan) {
+  return deviceSamplesAt(plan) + plan[11] + plan[12] * SEND_WORDS
+}
+
+/** Where the cells of the clip launcher begin. They come last. */
+const cellsAt = (plan) => plan.length - plan[19] * CELL_WORDS
+
+/** The ids of the samples that devices, clips and cells use, each once. */
 export function planSamples(plan) {
-  const ids = new Set()
-  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) ids.add(plan[i + 1])
+  const at = deviceSamplesAt(plan)
+  const ids = new Set(plan.subarray(at, at + plan[11]))
+  ids.delete(0) // an empty slot
+  for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) ids.add(plan[i + 1])
+  for (let i = cellsAt(plan); i < plan.length; i += CELL_WORDS) if (plan[i + 2]) ids.add(plan[i + 3]) // not a Stop
   return [...ids]
 }
 
-/** Seconds from 0 to the end of the last clip. */
+/** The same plan with other sample ids in its clips. */
+export function renameClips(plan, name) {
+  const words = plan.slice()
+  for (let i = clipsAt(plan) + 1, k = 0; k < plan[15]; k++, i += CLIP_WORDS) words[i] = name(plan[i])
+  return words
+}
+
+/** Seconds from 0 to the end of the last clip or note. */
 export function planSeconds(plan) {
   let end = 0
-  for (let i = clipsAt(plan); i < plan.length; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
+  for (let i = clipsAt(plan), endClip = i + plan[15] * CLIP_WORDS; i < endClip; i += CLIP_WORDS) end = Math.max(end, plan[i + 2] + plan[i + 4])
+  if (wholePlan(plan)) {
+    const notes = clipsAt(plan) + plan[15] * CLIP_WORDS + plan[8]
+    for (let i = notes; i < notes + plan[16] * NOTE_WORDS; i += NOTE_WORDS) end = Math.max(end, plan[i + 1])
+  }
   return end
 }
 
-/** The same arrangement without metronome and loop, for an export. */
+/** Seconds from 0 to the last point of automation. */
+export function planLanesEnd(plan) {
+  let end = 0
+  for (let i = cellsAt(plan) - plan[18] * POINT_WORDS; i < cellsAt(plan); i += POINT_WORDS) end = Math.max(end, plan[i])
+  return end
+}
+
+/** The same arrangement without metronome, loop and clip launcher, for an export. */
 export function mixPlan(plan) {
-  const words = plan.slice()
+  const words = plan.slice(0, cellsAt(plan))
+  words[19] = 0
   words[3] = 0
   words[4] = 0
   return words
@@ -102,7 +141,47 @@ export function breathe() {
   })
 }
 
+/** Plays a sample along a source's map of time and at its pitch, as two channels. See `bl_warp`. */
+export function warp(x, { map, semitones }, { rate, channels }) {
+  const inputs = [Float64Array.from(map), channels[0], channels[1] ?? channels[0]]
+  return lend(x, inputs, (mapPtr, mapLength, left, frames, right) => {
+    const run = (outL, outR, length) =>
+      x.bl_warp(mapPtr, mapLength, semitones, rate, left, frames, right, frames, outL, length, outR, length) >>> 0
+    const need = run(0, 0, 0)
+    if (!need) throw Error('its warping or pitch is beyond what Bloodline can do')
+    const ptrs = [alloc(x, need * 4), alloc(x, need * 4)]
+    run(...ptrs, need)
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
+  })
+}
+
+/** Plays a whole sample `speed` times as fast and `semitones` higher, with as many channels. See `bl_stretch`. */
+export function stretch(x, { speed, semitones }, { rate, channels }) {
+  const mono = channels.length === 1
+  return lend(x, [channels[0], mono ? new Float32Array(0) : channels[1]], (left, frames, right, other) => {
+    const run = (outL, lengthL, outR, lengthR) => x.bl_stretch(rate, speed, semitones, left, frames, right, other, outL, lengthL, outR, lengthR) >>> 0
+    const need = run(0, 0, 0, 0)
+    if (!need) throw Error('its tempo or pitch is beyond what Bloodline can do')
+    const ptrs = channels.map(() => alloc(x, need * 4))
+    if (run(ptrs[0], need, ptrs[1] ?? 0, mono ? 0 : need) !== need) throw Error('it could not be stretched')
+    return ptrs.map((ptr) => {
+      const data = new Float32Array(x.memory.buffer, ptr, need).slice()
+      x.blood_free(ptr, need * 4)
+      return data
+    })
+  })
+}
+
 /** Synthesises one of the demo song's loops, as two channels. Takes up to a second. */
+/** The tempo in beats per minute, or 0 if there is no clear one. */
+export function recogniseTempo(x, channels, rate) {
+  return lend(x, [channels[0], channels[1] ?? channels[0]], (left, n, right, m) => x.bl_tempo(left, n, right, m, rate))
+}
+
 export function demoLoop(x, index, bpm, rate) {
   const frames = x.bl_demo_sample(index, bpm, rate, 0, 0, 0, 0) >>> 0
   if (!frames) throw Error(`There is no demo loop ${index} at ${bpm} bpm and ${rate} Hz`)

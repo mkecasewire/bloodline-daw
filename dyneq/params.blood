@@ -1,0 +1,65 @@
+/// One band occupies nine consecutive parameters, in the same order as the static EQ followed by dynamics.
+namespace dyneq
+
+/// Maximum simultaneous bands.
+pub const BANDS: u64 = catalog.DYNEQ_BANDS
+/// Number of controls per band.
+pub const BAND_PARAMS: u64 = catalog.DYNEQ_BAND_PARAMS
+/// Enable this band.
+pub const ON: u64 = catalog.BAND_ON
+/// Shape of the filter and detector.
+pub const SHAPE: u64 = catalog.BAND_SHAPE
+/// Centre or shelf frequency, in Hz.
+pub const FREQ: u64 = catalog.BAND_FREQ
+/// Signed maximum change in dB.
+pub const GAIN: u64 = catalog.BAND_GAIN
+/// Width as quality factor.
+pub const Q: u64 = catalog.BAND_Q
+/// Detector threshold in dBFS.
+pub const THRESHOLD: u64 = catalog.DYNEQ_THRESHOLD
+/// Compression or expansion ratio.
+pub const RATIO: u64 = catalog.DYNEQ_RATIO
+/// Time to move 63% towards a larger change, in ms.
+pub const ATTACK: u64 = catalog.DYNEQ_ATTACK
+/// Time to return 63% towards rest, in ms.
+pub const RELEASE: u64 = catalog.DYNEQ_RELEASE
+
+/// Act below the frequency.
+pub const LOW_SHELF: u32 = catalog.LOW_SHELF
+/// Act around the frequency.
+pub const BELL: u32 = catalog.BELL
+/// Act above the frequency.
+pub const HIGH_SHELF: u32 = catalog.HIGH_SHELF
+
+/// Describes a control, or returns none for an unknown index.
+pub fn param(index: u32) -> Option<catalog.Param> { catalog.dynamic_eq_param(index) }
+
+/// All 54 controls in index order. Names include the one-based band number.
+pub fn params() -> Vec<catalog.Param> { catalog.params(catalog.DYNAMIC_EQ) }
+
+/// One complete set of controls for Device.set, including the unused bands.
+pub struct Preset {
+    pub name: str
+    pub values: [f64; 54]
+}
+
+/// Number of factory starting points.
+pub fn preset_count() -> u32 { 4 }
+
+/// Returns a named starting point, or none past the last one.
+pub fn preset(index: u32) -> Option<Preset> {
+    let names = ["Voice boom", "Harshness", "Sibilance", "Muddy guitars"]
+    let bands: [[f64; 9]; 4] = [
+        [1.0, 0.0, 145.0, -8.0, 0.71, -23.0, 3.0, 14.0, 160.0],
+        [1.0, 1.0, 3200.0, -5.0, 1.8, -28.0, 2.5, 4.0, 90.0],
+        [1.0, 2.0, 6200.0, -9.0, 0.71, -31.0, 5.0, 0.7, 55.0],
+        [1.0, 1.0, 300.0, -5.0, 1.3, -24.0, 3.0, 18.0, 180.0],
+    ]
+    if index >= preset_count() { return .None }
+    let values: [f64; 54] = [0.0; 54]
+    for i in 0..BAND_PARAMS { values[i] = bands[index.to_u64()][i] }
+    for i in BAND_PARAMS..BANDS * BAND_PARAMS {
+        if param(i.to_u32()) is .Some(p) { values[i] = p.default }
+    }
+    .Some(Preset { name: names[index.to_u64()].clone(), values })
+}

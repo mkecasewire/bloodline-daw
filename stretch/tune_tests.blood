@@ -1,0 +1,171 @@
+namespace stretch
+
+priv const MAJOR: [bool; 12] = [true, false, true, false, true, true, false, true, false, true, false, true]
+/// A major, which holds A, C sharp and E but no C.
+priv const A_MAJOR: Scale = Scale { root: 9, steps: MAJOR }
+
+/// Corrects a mono sound at 48 kHz to A major.
+priv fn tuned(x: [f32], tuning: Tuning) -> Vec<f32> {
+    let v = listen(x, [], 48_000.0)
+    let out: Vec<f32> = Vec.filled(x.len(), 9.0)
+    let none: Vec<f32> = []
+    assert retune(v, A_MAJOR.targets(v.notes()), tuning, x, [], mut out, mut none)
+    out
+}
+
+/// Loudest sudden change, taken over four frames so that the voice itself counts for little.
+priv fn roughness(x: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 4..x.len() {
+        most = std.f32.max(most, (x[i] - 4.0 * x[i - 1] + 6.0 * x[i - 2] - 4.0 * x[i - 3] + x[i - 4]).abs())
+    }
+    most
+}
+
+test "a scale gives the nearest of its notes" {
+    assert A_MAJOR.nearest(60.4) == 61.0
+    assert A_MAJOR.nearest(59.4) == 59.0
+    assert Scale { root: 0, steps: [false; 12] }.nearest(60.4) == 60.4
+}
+
+test "a flat note reaches its target and keeps its formants" {
+    for sung in [44.6f64, 56.6, 68.6] {
+        let x = sing(48_000.0, 1.0, { _ => sung })
+        let target = sung + 0.4
+        let (before, _, _) = pitch_errors(listen(x, [], 48_000.0), 1.0, { _ => target })
+        let y = tuned(x, Tuning {})
+        let (after, _, missing) = pitch_errors(listen(y, [], 48_000.0), 1.0, { _ => target })
+        assert before > 38.0 && after < 3.0 && missing == 0
+        // Independent of the pitch finder: where the phase of the second harmonic gets to.
+        let (cents, _) = tone_error(y, 48_000.0, 2.0 * hz_of(target), 0.1)
+        assert cents < 1.0
+        assert (20.0 * std.f64.log10(rms(y) / rms(x))).abs() < 1.0
+    }
+}
+
+/// Largest error in decibels of the harmonics below 3 kHz against a throat moved by `moved`, their mean set aside.
+priv fn throat_error(x: [f32], hz: f64, moved: f64) -> f64 {
+    let errors: Vec<f64> = []
+    let h: f64 = 1.0
+    while h * hz < 3000.0 {
+        // The sound fed in falls with the number of the harmonic, which is part of what the pieces carry along.
+        let ideal = throat(h * hz, moved) / (h * hz)
+        errors.push(20.0 * std.f64.log10(part(x[12_000..36_000], 48_000.0, h * hz).0 / ideal))
+        h += 1.0
+    }
+    let mean: f64 = 0.0
+    for e in errors { mean += e / errors.len().to_f64() }
+    let most: f64 = 0.0
+    for e in errors { most = std.f64.max(most, (e - mean).abs()) }
+    most
+}
+
+test "formants stay, or move when asked" {
+    let x = sing(48_000.0, 1.0, { _ => 45.0 })
+    let none: Vec<f32> = []
+    let v = listen(x, [], 48_000.0)
+    for case in [(49.0f64, 0.0f64), (42.0, 0.0), (45.0, 4.0), (45.0, -4.0)] {
+        let y: Vec<f32> = Vec.filled(x.len(), 0.0)
+        assert retune(v, [case.0], Tuning { formant: case.1 }, x, [], mut y, mut none)
+        let hz = hz_of(case.0)
+        let right = throat_error(y, hz, std.f64.exp2(case.1 / 12.0))
+        let wrong = throat_error(y, hz, if case.1 == 0.0 { std.f64.exp2((case.0 - 45.0) / 12.0) } else { 1.0 })
+        assert right < 3.0 && wrong > 2.0 * right
+    }
+}
+
+test "a phrase is corrected without jumps, clicks or changes to the breath" {
+    let x = sing(48_000.0, 2.4, { t => phrase(t) })
+    for tuning in [Tuning {}, Tuning { vibrato: 0.0 }, Tuning { glide: 0.1, strength: 0.5 }] {
+        let y = tuned(x, tuning)
+        let v = listen(y, [], 48_000.0)
+        assert v.notes().len() == 3
+        for i in 0..v.readings().len() {
+            let t = i.to_f64() * v.step()
+            if phrase(t) == 0.0 || phrase(t - 0.03) == 0.0 || phrase(t + 0.03) == 0.0 { continue }
+            // An instant change of note may leave a moment without a reading, but nothing else may.
+            let hz = v.readings()[i].hz
+            if hz == 0.0 && (t - 1.33).abs() < 0.04 { continue }
+            assert (midi_of(hz) - phrase(t)).abs() < 1.6
+        }
+        assert roughness(y) < 1.5 * roughness(x)
+        for i in 0..x.len() {
+            let t = i.to_f64() / 48_000.0
+            if t < 0.07 || t > 0.77 && t < 0.87 || t > 2.27 { assert x[i] == y[i] }
+        }
+    }
+}
+
+test "vibrato is kept or flattened, and strength goes part of the way" {
+    let x = sing(48_000.0, 1.5, { t => 56.7 + 0.4 * std.f64.sin(std.f64.TAU * 5.5 * t) })
+    let kept = pitch_errors(listen(tuned(x, Tuning {}), [], 48_000.0), 1.5, { t => 57.0 + 0.4 * std.f64.sin(std.f64.TAU * 5.5 * t) })
+    let flat = pitch_errors(listen(tuned(x, Tuning { vibrato: 0.0 }), [], 48_000.0), 1.5, { _ => 57.0 })
+    let half = pitch_errors(listen(tuned(x, Tuning { strength: 0.5 }), [], 48_000.0), 1.5, { t => 56.85 + 0.4 * std.f64.sin(std.f64.TAU * 5.5 * t) })
+    assert kept.0 < 15.0 && flat.0 < 15.0 && half.0 < 15.0
+}
+
+test "a slow glide starts at the sung pitch and arrives later" {
+    let x = sing(48_000.0, 1.5, { _ => 56.6 })
+    let v = listen(tuned(x, Tuning { glide: 0.2 }), [], 48_000.0)
+    assert (midi_of(v.readings()[8].hz) - 56.6).abs() < 0.15
+    assert (midi_of(v.readings()[48].hz) - 56.86).abs() < 0.08
+    assert (midi_of(v.readings()[280].hz) - 57.0).abs() < 0.03
+}
+
+test "nothing to do returns the input, also in stereo and for chords" {
+    let left = sing(44_100.0, 1.0, { _ => 56.6 })
+    let right = left.map({ s => -0.5 * s + 0.01 })
+    let v = listen(left, right, 44_100.0)
+    let (l, r) = (Vec.filled(left.len(), 0.0f32), Vec.filled(left.len(), 0.0f32))
+    assert v.notes().len() == 1
+    assert retune(v, [60.0], Tuning { strength: 0.0, vibrato: 0.0 }, left, right, mut l, mut r)
+    assert l == left && r == right
+    assert retune(v, [v.notes()[0].pitch], Tuning { strength: 0.0 }, left, right, mut l, mut r)
+    assert l == left && r == right
+
+    let none: Vec<f32> = []
+    let other = sing(44_100.0, 1.0, { _ => 63.6 })
+    let chord: Vec<f32> = Vec.from_fn(left.len()) { i => left[i] + other[i] }
+    let c = listen(chord, [], 44_100.0)
+    assert !c.is_suitable()
+    assert retune(c, [], Tuning { formant: 5.0 }, chord, [], mut l, mut none)
+    assert l == chord
+}
+
+test "pieces of any size give the same result" {
+    let left = sing(48_000.0, 2.4, { t => phrase(t) })
+    let right = left.map({ s => 0.5 * s })
+    let v = listen(left, right, 48_000.0)
+    let targets = A_MAJOR.targets(v.notes())
+    let (l, r) = (Vec.filled(left.len(), 0.0f32), Vec.filled(left.len(), 0.0f32))
+    assert retune(v, targets, Tuning { formant: 2.0 }, left, right, mut l, mut r)
+    let .Some(t) = Tuner.new(v, targets, Tuning { formant: 2.0 }) else { return assert false }
+    let (a, b) = (Vec.filled(left.len(), 0.0f32), Vec.filled(left.len(), 0.0f32))
+    let (fed, got) = (0u64, 0u64)
+    while !t.is_finished() {
+        let to = std.num.min(left.len(), fed + 777)
+        fed += t.feed(left[fed..to], right[fed..to])
+        let end = std.num.min(left.len(), got + 1000)
+        got += t.read(mut a[got..end], mut b[got..end])
+    }
+    assert a == l && b == r
+    for i in 0..l.len() { assert (r[i] - 0.5 * l[i]).abs() < 1.0e-5 }
+}
+
+test "bad settings and odd sounds are refused or survived" {
+    let x = sing(48_000.0, 0.5, { _ => 57.0 })
+    let v = listen(x, [], 48_000.0)
+    assert Tuner.new(v, [], Tuning {}) is .None
+    assert Tuner.new(v, [std.f64.NAN], Tuning {}) is .None
+    assert Tuner.new(v, [80.0], Tuning {}) is .None
+    assert Tuner.new(v, [57.0], Tuning { strength: std.f64.NAN }) is .None
+    assert Listener.new(std.f64.NAN) is .None
+    for i in 0..x.len() {
+        if i % 5000 == 77 { x[i] = std.f32.INFINITY }
+        if i % 7000 == 99 { x[i] = std.f32.NAN }
+    }
+    let y: Vec<f32> = Vec.filled(x.len(), 0.0)
+    let none: Vec<f32> = []
+    assert retune(v, [60.0], Tuning { formant: -12.0 }, x, [], mut y, mut none)
+    for s in y { assert std.f32.is_finite(s) }
+}

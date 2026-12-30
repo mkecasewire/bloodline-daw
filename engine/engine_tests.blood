@@ -9,17 +9,21 @@ priv fn clip(track: f64, sample: f64, start: f64, offset: f64, frames: f64) -> [
 
 /// A plan with one unity track per entry of `ids` and no loop or metronome.
 priv fn plan(ids: [f64], clips: [[f64; 8]]) -> Vec<f64> {
-    let w: Vec<f64> = [1.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, ids.len().to_f64(), clips.len().to_f64(), 0.0, 0.0]
+    let w: Vec<f64> = [
+        2.0, 120.0, 4.0, 0.0, 0.0, 0.0, 0.0, 1.0, ids.len().to_f64(), 0.0, 0.0, 0.0, 0.0,
+        1.0, 1.0, clips.len().to_f64(), 0.0, 0.0, 0.0, 0.0,
+    ]
     for id in ids {
-        for x in [id, 1.0, 0.0, 1.0, 0.0, 0.0] { w.push(x) }
+        for x in [id, 1.0, 0.0, 1.0, 0.0, ids.len().to_f64()] { w.push(x) }
     }
     for c in clips {
         for k in 0..8u64 {
             let seconds = k == 2 || k == 3 || k == 4 || k == 6 || k == 7
             w.push(if seconds { c[k] / RATE } else { c[k] })
         }
-        w.push(0.0)
+        w.push(1.0)
     }
+    for _ in ids { w.push(0.0) }
     w
 }
 
@@ -196,9 +200,9 @@ priv fn busy_run(block: u64) -> (Vec<f32>, Vec<f32>) {
         left.append_copy(l)
         right.append_copy(r)
         if step == 0 {
-            words[13] = 0.4
-            words[14] = -0.5
-            words[26] = 600.0 / RATE
+            words[21] = 0.4
+            words[22] = -0.5
+            words[34] = 600.0 / RATE
             assert e.set_plan(words) == PLAN_OK
         } else if step == 1 {
             assert e.seek(500.0 / RATE)
@@ -304,9 +308,9 @@ test "pan is equal power with a unity centre, and mute is silent" {
         let e = open()
         add_constant(mut e, 1, 400, 1.0)
         let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 400.0)])
-        words[13] = gain
-        words[14] = pan
-        words[15] = audible
+        words[21] = gain
+        words[22] = pan
+        words[23] = audible
         assert e.set_plan(words) == PLAN_OK
         assert e.play(0.0)
         let (l, r) = render(mut e, 300, 128)
@@ -317,19 +321,25 @@ test "pan is equal power with a unity centre, and mute is silent" {
 }
 
 test "broken plans are refused and the old plan stays" {
-    // (word to change, new value, error code); words 12.. are the track, 18.. the clip
+    // (word to change, new value, error code); words 20.. are the track, 26.. the clip
     let cases = [
-        (0u64, 2.0f64, PLAN_VERSION), (0, std.f64.NAN, PLAN_VERSION),
+        (0u64, 1.0f64, PLAN_VERSION), (0, std.f64.NAN, PLAN_VERSION),
         (1, 0.0, PLAN_HEADER), (1, std.f64.NAN, PLAN_HEADER), (1, std.f64.INFINITY, PLAN_HEADER),
         (2, 0.0, PLAN_HEADER), (2, 3.5, PLAN_HEADER), (3, 2.0, PLAN_HEADER), (4, -1.0, PLAN_HEADER),
         (5, std.f64.NAN, PLAN_HEADER), (6, 1.0e300, PLAN_HEADER), (7, -0.1, PLAN_HEADER),
         (8, 0.0, PLAN_LENGTH), (8, 2.0, PLAN_LENGTH), (8, 1.5, PLAN_HEADER), (8, 1.0e18, PLAN_HEADER),
-        (9, 2.0, PLAN_LENGTH), (9, 1.0e18, PLAN_HEADER), (9, -1.0, PLAN_HEADER), (9, std.f64.NAN, PLAN_HEADER),
-        (12, 0.5, PLAN_TRACK), (12, -1.0, PLAN_TRACK), (13, std.f64.NAN, PLAN_TRACK), (13, 1.0e9, PLAN_TRACK),
-        (14, 1.01, PLAN_TRACK), (15, 0.5, PLAN_TRACK),
-        (18, 1.0, PLAN_CLIP), (18, -1.0, PLAN_CLIP), (19, 1.0e10, PLAN_CLIP), (20, -0.1, PLAN_CLIP),
-        (20, std.f64.NAN, PLAN_CLIP), (21, -0.1, PLAN_CLIP), (22, -1.0, PLAN_CLIP), (22, std.f64.INFINITY, PLAN_CLIP),
-        (23, -1.0, PLAN_CLIP), (24, -1.0, PLAN_CLIP), (25, std.f64.NAN, PLAN_CLIP),
+        (15, 2.0, PLAN_LENGTH), (15, 1.0e18, PLAN_HEADER), (15, -1.0, PLAN_HEADER), (15, std.f64.NAN, PLAN_HEADER),
+        (20, 0.5, PLAN_TRACK), (20, -1.0, PLAN_TRACK), (21, std.f64.NAN, PLAN_TRACK), (21, 1.0e9, PLAN_TRACK),
+        (22, 1.01, PLAN_TRACK), (23, 0.5, PLAN_TRACK),
+        (26, 2.0, PLAN_CLIP), (26, -1.0, PLAN_CLIP), (27, 1.0e10, PLAN_CLIP), (28, -0.1, PLAN_CLIP),
+        (28, std.f64.NAN, PLAN_CLIP), (29, -0.1, PLAN_CLIP), (30, -1.0, PLAN_CLIP), (30, std.f64.INFINITY, PLAN_CLIP),
+        (31, -1.0, PLAN_CLIP), (32, -1.0, PLAN_CLIP), (33, std.f64.NAN, PLAN_CLIP),
+        (8, 257.0, PLAN_HEADER), (15, 10001.0, PLAN_HEADER), (13, 0.0, PLAN_HEADER),
+        (13, 0.5, PLAN_HEADER), (14, 0.0, PLAN_HEADER), (14, 2.0, PLAN_HEADER), (19, 1.0, PLAN_LENGTH),
+        (9, 1.0, PLAN_LENGTH), (10, 1.0, PLAN_DEVICE), (11, 1.0, PLAN_DEVICE),
+        (12, 1.0, PLAN_ROUTING), (24, 3.0, PLAN_ROUTING), (25, 0.0, PLAN_ROUTING),
+        (16, 1.0, PLAN_LENGTH), (35, 1.0, PLAN_NOTE), (34, 17.0, PLAN_CLIP), (34, 0.06, PLAN_CLIP), (34, 0.0, PLAN_CLIP), (34, std.f64.NAN, PLAN_CLIP),
+        (17, 1.0, PLAN_AUTOMATION), (18, 1.0, PLAN_AUTOMATION),
     ]
     let e = open()
     add_constant(mut e, 1, 400, 0.5)
@@ -363,7 +373,7 @@ test "a new plan ramps kept tracks by id and holds the position" {
     let (before, _) = render(mut e, 400, 128)
     // Track 2 moves to index 0 and drops to a quarter of its level.
     let words = plan([2.0, 1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
-    words[13] = 0.25
+    words[21] = 0.25
     assert e.set_plan(words) == PLAN_OK
     assert e.position() == 400.0 / RATE
     let (after, _) = render(mut e, 40, 40)
@@ -495,7 +505,7 @@ test "the metronome clicks on every beat and higher on the first of the bar" {
     words[1] = 150.0
     words[2] = 3.0
     words[3] = 1.0
-    words[15] = 0.0
+    words[23] = 0.0
     assert e.set_plan(words) == PLAN_OK
     assert e.play(0.0)
     let (l, r) = render(mut e, 3200 * 7, 333)
@@ -519,8 +529,8 @@ test "meters give post-fader peaks since the last read" {
     add_constant(mut e, 1, 4000, 0.5)
     let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 4000.0)])
     words[7] = 0.5
-    words[13] = 0.8
-    words[14] = -1.0
+    words[21] = 0.8
+    words[22] = -1.0
     assert e.set_plan(words) == PLAN_OK
     assert e.play(0.0)
     let _ = render(mut e, 500, 128)
@@ -637,13 +647,13 @@ test "half frame beat splits stay joined at 44100 Hz" {
         let words = plan([1.0], [part, part])
         let duration = (cut - start) * 60.0 / bpm
         words[1] = bpm
-        words[20] = start * 60.0 / bpm
-        words[22] = duration
-        words[29] = cut * 60.0 / bpm
+        words[28] = start * 60.0 / bpm
         words[30] = duration
-        words[31] = 2.0 - duration
+        words[37] = cut * 60.0 / bpm
+        words[38] = duration
+        words[39] = 2.0 - duration
         assert e.set_plan(words) == PLAN_OK
-        assert e.play(words[29] - 0.01)
+        assert e.play(words[37] - 0.01)
         let (l, _) = render(mut e, 600, 128)
         for x in l[300..] { assert x == 0.5 }
     }
@@ -744,4 +754,61 @@ test "a held swap starts inside a block without allocating or restarting the pla
     assert e.position() == 136.0 / RATE
     let (out, _) = render(mut e, 1, 1)
     assert out[0] == 137.0 / 1024.0
+}
+
+priv fn controls(ids: [f64], material: f64) -> Vec<f64> {
+    let w = plan(ids, [])
+    w[13] = material
+    w[14] = 0.0
+    w.truncate(20 + 6 * ids.len())
+    w
+}
+
+test "a short plan reuses clips only for matching material and track order" {
+    let e = open()
+    let small = controls([1.0, 2.0], 1.0)
+    assert e.set_plan(small) == PLAN_MATERIAL
+    add_constant(mut e, 1, 8000, 0.5)
+    let full = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    assert e.set_plan(full) == PLAN_OK
+    small[21] = 0.5
+    assert e.set_plan(small) == PLAN_OK
+    assert e.set_plan(controls([1.0], 1.0)) == PLAN_MATERIAL
+    assert e.set_plan(controls([2.0, 1.0], 1.0)) == PLAN_MATERIAL
+    assert e.set_plan(controls([1.0, 3.0], 1.0)) == PLAN_MATERIAL
+    assert e.set_plan(controls([1.0, 2.0], 2.0)) == PLAN_MATERIAL
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 100, 100)
+    for x in l { assert x == 0.25 }
+    small[21] = 0.0
+    assert e.set_plan(small) == PLAN_OK
+    let (fade, _) = render(mut e, 100, 100)
+    assert fade[0] > 0.24 && fade[99] == 0.0
+}
+
+test "short plans during a crossfade follow the newest waiting material" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(plan([1.0], [])) == PLAN_OK
+    e.play(0.0)
+    let full = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    full[13] = 2.0
+    assert e.set_plan(full) == PLAN_OK
+    let _ = render(mut e, 8, 8)
+    assert e.set_plan(controls([1.0], 2.0)) == PLAN_OK
+    assert render_without_heap(mut e, 2) == 256
+    let empty = plan([1.0], [])
+    empty[13] = 3.0
+    assert e.set_plan(empty) == PLAN_OK
+    let _ = render(mut e, 8, 8)
+    full[13] = 4.0
+    assert e.set_plan(full) == PLAN_OK
+    assert e.set_plan(controls([1.0], 3.0)) == PLAN_MATERIAL
+    let waiting = controls([1.0], 4.0)
+    waiting[21] = 0.5
+    assert e.set_plan(waiting) == PLAN_OK
+    assert e.set_plan(controls([2.0], 4.0)) == PLAN_MATERIAL
+    assert render_without_heap(mut e, 2) == 256
+    let (l, _) = render(mut e, 10, 10)
+    for x in l { assert x == 0.25 }
 }

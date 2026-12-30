@@ -1,0 +1,218 @@
+/// Turns notes into sheet music, and writes MusicXML.
+///
+/// `build` makes a `Score` from a `midi.Song`, as plain data. `musicxml` writes that data.
+/// Lengths and positions are in ticks, with 24 to a quarter note.
+namespace score
+
+/// Ticks in a quarter note: enough for 1/32 notes and for triplets of 1/32 notes.
+pub const TICKS: u64 = 24
+
+/// The furthest a start may move, in beats, to reach a simpler rhythm: 35 ms at 120 beats per minute.
+pub const TOLERANCE: f64 = 0.07
+
+/// The furthest an end may move, in beats, so that a short gap is not written as a rest.
+pub const END_TOLERANCE: f64 = 0.375
+
+priv const MAX_BARS: u64 = 20_000
+priv const MAX_BEATS: u64 = 200_000
+priv const MAX_SYMBOLS: u64 = 500_000
+
+/// Choices the song does not hold. `sounding` writes every instrument at the pitch that is heard.
+pub struct Options { pub title: str = "", pub sounding: bool = false }
+
+/// A song that cannot be written as a score.
+@derive(Copy, Eq, Show)
+pub enum Error { Empty, InvalidSong, Meter, TooLong, TooMany }
+
+/// Explains the failure in plain words.
+pub fn Error.reason(error: Error) -> str {
+    match error {
+        .Empty => "The song has no notes."
+        .InvalidSong => "A value in the song is outside the range of MIDI."
+        .Meter => "The shortest beat a time signature may count is a 1/32 note."
+        .TooLong => "A score can have at most 20,000 bars and 200,000 beats."
+        .TooMany => "A score can have at most 500,000 notes and rests."
+    }
+}
+
+/// The written value of a note or rest, before dots and triplets.
+@derive(Copy, Eq, Show)
+pub enum Value { Breve, Whole, Half, Quarter, Eighth, Sixteenth, ThirtySecond }
+
+/// How a beam passes a note, one entry for each level. Hooks belong to one note only.
+@derive(Copy, Eq, Show)
+pub enum Beam { Begin, Continue, End, Forward, Backward }
+
+/// Shape of a note head.
+@derive(Copy, Eq, Show)
+pub enum Shape { Normal, Cross, CircleCross, Diamond, Triangle }
+
+/// Clef of a staff. It holds for the whole part.
+@derive(Copy, Eq, Show)
+pub enum Clef { Treble, Alto, Bass, Percussion }
+
+/// Loudness of a phrase.
+@derive(Copy, Eq, Show)
+pub enum Level { Pianissimo, Piano, MezzoPiano, MezzoForte, Forte, Fortissimo }
+
+/// One pitch of a chord. `pitch` is the MIDI note that sounds; the rest is as written, before octave signs.
+/// Step 0 is C and 6 is B. Middle C is octave 4. For drums, step and octave only choose the line.
+@derive(Copy, Eq, Show)
+pub struct Head {
+    pub pitch: u8
+    pub step: u8
+    pub alter: i8
+    pub octave: i8
+    pub accidental: bool = false
+    pub tied_from: bool = false
+    pub tied_to: bool = false
+    pub shape: Shape = .Normal
+}
+
+/// Whether a syllable is a whole word or part of one.
+@derive(Copy, Eq, Show)
+pub enum Syllable { Single, Begin, Middle, End }
+
+/// Text sung on a note.
+@derive(Eq)
+pub struct Lyric { pub text: str, pub syllable: Syllable }
+
+/// A note, a chord, or a rest when there are no heads. `at` counts from the start of the bar.
+@derive(Eq)
+pub struct Event {
+    pub at: u64
+    pub length: u64
+    pub value: Value
+    pub dots: u8 = 0
+    pub triplet: bool = false
+    pub tuplet_start: bool = false
+    pub tuplet_stop: bool = false
+    /// A rest that fills the bar, whatever its length.
+    pub full_bar: bool = false
+    pub heads: Vec<Head> = []
+    pub beams: Vec<Beam> = []
+    pub lyric: Option<Lyric> = .None
+}
+
+/// One bar of one staff. Every voice fills the bar. `octaves` is 1 under an 8va sign, 2 under 15ma, and
+/// negative when the sign is below.
+@derive(Eq)
+pub struct Measure { pub voices: Vec<Vec<Event>> = [], pub octaves: i8 = 0 }
+
+/// Five lines of music.
+@derive(Eq)
+pub struct Staff { pub clef: Clef, pub measures: Vec<Measure> = [] }
+
+/// A loudness mark.
+@derive(Copy, Eq, Show)
+pub struct Dynamic { pub bar: u64, pub at: u64, pub level: Level }
+
+/// Steps from the written to the sounding pitch: semitones, and letters of the scale.
+@derive(Copy, Eq, Show)
+pub struct Transpose { pub chromatic: i8 = 0, pub diatonic: i8 = 0 }
+
+/// The music of one player.
+@derive(Eq)
+pub struct Part {
+    pub name: str
+    pub channel: u8
+    pub program: Option<u8> = .None
+    pub drums: bool = false
+    pub transpose: Transpose = Transpose {}
+    pub staves: Vec<Staff> = []
+    pub dynamics: Vec<Dynamic> = []
+}
+
+/// A beat of a bar. A strong one starts a group.
+@derive(Copy, Eq, Show)
+pub struct Beat { pub at: u64, pub length: u64, pub strong: bool }
+
+/// The bar line, time signature and sounding key that all parts share. Negative sharps count flats.
+@derive(Eq)
+pub struct Bar {
+    pub start: u64
+    pub length: u64
+    pub numerator: u8
+    pub denominator: u32
+    pub sharps: i8
+    pub minor: bool
+    pub beats: Vec<Beat> = []
+}
+
+/// A tempo mark. `value` and `dots` name the beat that is counted.
+@derive(Copy, Eq, Show)
+pub struct Tempo { pub bar: u64, pub at: u64, pub value: Value, pub dots: u8, pub bpm: f64 }
+
+/// A rehearsal mark.
+@derive(Eq)
+pub struct Rehearsal { pub bar: u64, pub at: u64, pub text: str }
+
+/// What the score changed or could not show. Distances are in beats.
+@derive(Eq, Show)
+pub struct Report {
+    pub notes: u64 = 0
+    pub largest_move: f64 = 0.0
+    pub average_move: f64 = 0.0
+    /// Notes whose length changed to fit two voices.
+    pub shortened: u64 = 0
+    /// Repeats of a pitch that fell on the same place.
+    pub merged: u64 = 0
+    /// Notes too low for a part that is also very high.
+    pub out_of_range: u64 = 0
+    pub key_guessed: bool = false
+    /// Time and key signatures that waited for the next bar line.
+    pub late_signatures: u64 = 0
+    pub tempos: u64 = 0
+    pub lyrics: u64 = 0
+    pub markers: u64 = 0
+    pub bends: u64 = 0
+    pub controls: u64 = 0
+    pub pressures: u64 = 0
+    pub programs: u64 = 0
+}
+
+/// Sheet music as plain data.
+@derive(Eq)
+pub struct Score {
+    pub title: str = ""
+    /// Eighths are written straight and played long, short.
+    pub swing: bool = false
+    pub bars: Vec<Bar> = []
+    pub parts: Vec<Part> = []
+    pub tempos: Vec<Tempo> = []
+    pub rehearsals: Vec<Rehearsal> = []
+    pub report: Report = Report {}
+}
+
+priv fn hundredths(x: f64) -> str {
+    let n = std.f64.round(std.num.clamp(x, 0.0, 1.0e12) * 100.0).to_u64()
+    let rest = n % 100
+    if rest == 0 { return "${n / 100}" }
+    if rest % 10 == 0 { return "${n / 100}.${rest / 10}" }
+    if rest < 10 { "${n / 100}.0$rest" } else { "${n / 100}.$rest" }
+}
+
+/// Says in plain sentences what differs from the notes that were played.
+pub fn Report.lines(r: Report) -> Vec<str> {
+    let out: Vec<str> = []
+    if r.largest_move > 0.0 {
+        out.push("Notes moved by up to ${hundredths(r.largest_move)} beats, ${hundredths(r.average_move)} on average.")
+    }
+    if r.key_guessed { out.push("The song has no key signature. The one with the fewest accidentals was chosen.") }
+    for (n, text) in [
+        (r.shortened, "notes changed length to fit two voices")
+        (r.merged, "repeated notes were joined")
+        (r.out_of_range, "notes were too low to write")
+        (r.late_signatures, "time or key signatures moved to the next bar line")
+        (r.tempos, "tempo changes were left out")
+        (r.lyrics, "lyrics had no note and were left out")
+        (r.markers, "markers were left out")
+        (r.bends, "pitch bends were left out")
+        (r.controls, "controller changes, such as the pedal, were left out")
+        (r.pressures, "aftertouch changes were left out")
+        (r.programs, "changes of instrument were left out")
+    ] {
+        if n > 0 { out.push("$n $text.") }
+    }
+    out
+}
