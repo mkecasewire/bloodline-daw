@@ -375,6 +375,7 @@ const CALLS = {
     app_finish: ['h', 'channel', 'out64', 'text'],
     app_inputs: ['h', 'text', 'channel'],
     app_input_level: ['h', 'px'],
+    app_take_note: ['h', 'time', 'id', 'channel', 'channels'],
     app_take: ['h', 'id', 'time', 'time', 'channels'],
     app_cursor: ['h'],
     app_launch: ['h', 'out64'],
