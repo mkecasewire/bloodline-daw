@@ -1,0 +1,118 @@
+namespace fx
+
+/// The amplitude of a biquad `[b0, b1, b2, a0, a1, a2]` at `hz`.
+priv fn biquad_at(c: [f64; 6], hz: f64, rate: f64) -> f64 {
+    let (s1, c1) = std.f64.sin_cos(TAU * hz / rate)
+    let (s2, c2) = std.f64.sin_cos(2.0 * TAU * hz / rate)
+    let top = std.f64.hypot(c[0] + c[1] * c1 + c[2] * c2, c[1] * s1 + c[2] * s2)
+    top / std.f64.hypot(c[3] + c[4] * c1 + c[5] * c2, c[4] * s1 + c[5] * s2)
+}
+
+/// The formulas of Robert Bristow-Johnson's Audio EQ Cookbook, in our order of shapes.
+priv fn cookbook(shape: u32, freq: f64, gain: f64, q: f64, rate: f64) -> [f64; 6] {
+    let (sin, cos) = std.f64.sin_cos(TAU * freq / rate)
+    let alpha = sin / (2.0 * q)
+    let a = std.f64.pow(10.0, gain / 40.0)
+    let root = 2.0 * std.f64.sqrt(a) * alpha
+    let up = a + 1.0
+    let down = a - 1.0
+    match shape {
+        LOW_SHELF => [
+            a * (up - down * cos + root), 2.0 * a * (down - up * cos), a * (up - down * cos - root),
+            up + down * cos + root, -2.0 * (down + up * cos), up + down * cos - root,
+        ]
+        BELL => [1.0 + alpha * a, -2.0 * cos, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * cos, 1.0 - alpha / a]
+        HIGH_SHELF => [
+            a * (up + down * cos + root), -2.0 * a * (down + up * cos), a * (up + down * cos - root),
+            up - down * cos + root, 2.0 * (down - up * cos), up - down * cos - root,
+        ]
+        LOW_CUT => [0.5 * (1.0 + cos), -1.0 - cos, 0.5 * (1.0 + cos), 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
+        _ => [0.5 * (1.0 - cos), 1.0 - cos, 0.5 * (1.0 - cos), 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
+    }
+}
+
+/// Settings of one band; the other bands stay at 0 dB.
+priv fn one_band(band: u64, shape: u32, freq: f64, gain: f64, q: f64) -> Vec<(u64, f64)> {
+    let at = band * BAND_PARAMS
+    [(at + BAND_SHAPE, shape.to_f64()), (at + BAND_FREQ, freq), (at + BAND_GAIN, gain), (at + BAND_Q, q)]
+}
+
+priv const PROBES: [f64; 9] = [30.0, 100.0, 250.0, 700.0, 1000.0, 2500.0, 6000.0, 12_000.0, 19_000.0]
+
+test "every band shape has the textbook response at 44.1, 48 and 96 kHz" {
+    let band: u64 = 0
+    for rate in [44_100.0f64, 48_000.0, 96_000.0] {
+        for shape in [LOW_SHELF, BELL, HIGH_SHELF, LOW_CUT, HIGH_CUT] {
+            for setting in [(120.0f64, 9.0f64, 0.71f64), (1000.0, -15.0, 2.5), (1000.0, 24.0, 0.3), (9000.0, 6.0, 1.0)] {
+                let (freq, gain, q) = setting
+                let d = device(EQUALISER, rate.to_f32(), one_band(band % 4, shape, freq, gain, q))
+                band += 1
+                let (l, r) = both(mut d, impulse(20_000))
+                assert l == r
+                let c = cookbook(shape, freq, gain, q, rate)
+                for hz in PROBES {
+                    let want = biquad_at(c, hz, rate)
+                    let got = spectrum_at(l, hz, rate)
+                    assert (got - want).abs() < 1.0e-5 + 0.0005 * want
+                }
+            }
+        }
+    }
+}
+
+test "a tone comes out at the textbook level" {
+    let d = device(EQUALISER, RATE, one_band(1, BELL, 1000.0, 12.0, 1.0))
+    let (l, _) = both(mut d, sine(48_000, 1000.0, 0.1, 48_000.0))
+    // +12 dB is 3.98 times.
+    assert (peak(l[24_000..]) - 0.39811).abs() < 1.0e-4
+}
+
+test "bands add up, and a band that is off does nothing" {
+    let d = device(EQUALISER, RATE, [])
+    let want: [f64; 9] = [1.0; 9]
+    for b in 0..4u64 {
+        let shape = [LOW_SHELF, BELL, LOW_CUT, HIGH_SHELF][b]
+        let freq = [200.0f64, 900.0, 80.0, 5000.0][b]
+        for s in one_band(b, shape, freq, 8.0, 0.9) { assert d.set(s.0.to_u32(), s.1) }
+        // The bell is off.
+        if b == 1 { continue }
+        let c = cookbook(shape, freq, 8.0, 0.9, 48_000.0)
+        for i in 0..9u64 { want[i] *= biquad_at(c, PROBES[i], 48_000.0) }
+    }
+    assert d.set((BAND_PARAMS + BAND_ON).to_u32(), 0.0)
+    let (l, _) = both(mut d, impulse(20_000))
+    for i in 0..9u64 { assert (spectrum_at(l, PROBES[i], 48_000.0) / want[i] - 1.0).abs() < 0.001 }
+}
+
+test "a frequency above half the rate acts at the top of the range" {
+    let d = device(EQUALISER, 8000.0, one_band(0, HIGH_CUT, 20_000.0, 0.0, 0.71))
+    let (l, _) = both(mut d, impulse(4000))
+    let c = cookbook(HIGH_CUT, 0.49 * 8000.0, 0.0, 0.71, 8000.0)
+    for hz in [100.0f64, 1000.0, 3000.0] {
+        assert (spectrum_at(l, hz, 8000.0) - biquad_at(c, hz, 8000.0)).abs() < 1.0e-4
+    }
+}
+
+test "after a glide the response is that of the new settings" {
+    let d = device(EQUALISER, RATE, one_band(0, HIGH_CUT, 300.0, 0.0, 4.0))
+    let _ = both(mut d, noise(3000, 0.5, 1))
+    for s in one_band(0, BELL, 2000.0, -10.0, 1.5) { assert d.set(s.0.to_u32(), s.1) }
+    // The glide takes 20 ms, and the old sound needs time to ring out.
+    let _ = both(mut d, silence(20_000))
+    let (l, _) = both(mut d, impulse(20_000))
+    let c = cookbook(BELL, 2000.0, -10.0, 1.5, 48_000.0)
+    for hz in PROBES { assert (spectrum_at(l, hz, 48_000.0) - biquad_at(c, hz, 48_000.0)).abs() < 1.0e-4 }
+}
+
+test "the filters come to rest at zero, not at denormal numbers" {
+    let d = device(EQUALISER, RATE, lively(EQUALISER))
+    let _ = both(mut d, noise(5000, 1.0, 6))
+    // Long enough for the slowest band to pass 1e-30, not to reach the denormal range of f64 at 1e-308.
+    let _ = both(mut d, silence(40_000))
+    assert d.unit is .Equaliser(_)
+    let .Equaliser(e) = d.unit else { return }
+    for i in 0..4u64 {
+        assert std.simd.f64x2.to_array(e.bands[i].s1) == [0.0, 0.0]
+        assert std.simd.f64x2.to_array(e.bands[i].s2) == [0.0, 0.0]
+    }
+}

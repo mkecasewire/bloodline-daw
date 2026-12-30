@@ -53,7 +53,8 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
-        v.col("list", ui.Box { h: .Fill }) { mut v =>
+        let clip = v.style(ui.Style { clip_children: true })
+        v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
             let chosen = picked_sample(m)
             let shown = std.f64.ceil(m.files_h() / FILE_H).to_u64()
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
