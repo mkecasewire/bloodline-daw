@@ -515,7 +515,7 @@ priv fn draw_samples(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device
     let bg = fill(mut v, FIELD)
     v.col("chain", ui.Box { w: px(FILES_W), h: .Fill, style: bg }) { mut v =>
         device_header(mut v, m, d)
-        if dev.kind == catalog.DRUMS { draw_pads(mut v, d) } else { sample_wave(mut v, m, dev, dev.samples[0]) }
+        if dev.kind == catalog.DRUMS { draw_pads(mut v, d, m.pad_names(dev)) } else { sample_wave(mut v, m, dev, dev.samples[0]) }
         sample_file(mut v, m, d, dev)
     }
 }
@@ -536,7 +536,25 @@ priv fn sample_file(mut v: ui.View<Msg>, m: Model, d: Dock, dev: session.Device)
     }
 }
 
-priv fn draw_pads(mut v: ui.View<Msg>, d: Dock) {
+/// A short name for each pad of a drum machine: its drum, or its recording. Drums that come again are numbered.
+pub fn Model.pad_names(m: Model, x: session.Device) -> Vec<str> {
+    let drums = ["Kick", "Snare", "Hat", "Clap", "Tom", "Cym"]
+    let out: Vec<str> = []
+    let seen: Vec<str> = []
+    for pad in 0..catalog.DRUM_PADS.to_u64() {
+        let at = pad * catalog.PAD_PARAMS.to_u64()
+        let source = x.params[at].to_u64()
+        let name = if source >= drums.len() {
+            if m.song.sample(x.samples[pad * catalog.PAD_LAYERS.to_u64()]) is .Some(s) { s.name.clone() } else { "Empty" }
+        } else if source == 2 && x.params[at + 4] >= 0.2 { "Open" } else { drums[source].clone() }
+        let before = [0u32 for s in seen if s == name].len()
+        seen.push(name.clone())
+        out.push(if before > 0 && source < drums.len() { "$name ${before + 1}" } else { name })
+    }
+    out
+}
+
+priv fn draw_pads(mut v: ui.View<Msg>, d: Dock, names: Vec<str>) {
     let pad = ui.Insets { left: 8.0, top: PAD_TOP.to_f32(), right: 8.0, bottom: 0.0 }
     v.col("pads", ui.Box { h: .Fill, pad }) { mut v =>
         for row in 0..4u64 {
@@ -544,9 +562,16 @@ priv fn draw_pads(mut v: ui.View<Msg>, d: Dock) {
                 for col in 0..4u32 {
                     let pad = row.to_u32() * 4 + col
                     let selected = d.pad == pad
-                    button(mut v, "pad$pad", "Pad ${pad + 1}", if selected { .On } else { .Plain }, PAD_W - 2.0, PAD_H - 2.0, false,
-                        Msg.Instrument { msg: .Pad { pad } })
-                    v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "MIDI key ${catalog.DRUM_FIRST + pad}")
+                    let name = names[pad.to_u64()]
+                    v.stack("pad$pad", ui.Box { w: px(PAD_W - 2.0), h: px(PAD_H - 2.0) }) { mut v =>
+                        let look: Look = if selected { .On } else { .Plain }
+                        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+                        v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, style, Msg.Instrument { msg: .Pad { pad } })
+                        v.describe(if selected { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, "$name, MIDI key ${catalog.DRUM_FIRST + pad}")
+                        let ink = v.style(ui.Style { color: .Some(rgb(if selected { WHITE } else { TEXT })), font: ui.Font.aligned(10.5, 0, .Center) })
+                        v.text_box("text", name, .Fill, .Fill, ink)
+                        v.decorative()
+                    }
                 }
             }
         }

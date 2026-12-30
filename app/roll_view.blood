@@ -167,11 +167,16 @@ priv fn draw_keys(mut v: ui.View<Msg>, r: Roll) {
         let (low, high) = (r.pitch_at(r.grid_h()), r.pitch_at(0.0))
         for p in low..high + 1 {
             let y = r.y_of(p)
-            if is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(DARK)) }
+            if r.drums.is_empty() && is_black(p) { block(mut v, 0.0, y, KEYS_W - 1.0, PITCH_H - 1.0, rgb(DARK)) }
             block(mut v, 0.0, y + PITCH_H - 1.0, KEYS_W, 1.0, rgb(SOFT_RULE))
         }
         block(mut v, KEYS_W - 1.0, 0.0, 1.0, r.grid_h(), rgb(RULE))
         for p in low..high + 1 {
+            if !r.drums.is_empty() {
+                let key = p - catalog.DRUM_FIRST.to_i32()
+                if key >= 0 && key.to_u64() < r.drums.len() { write(mut v, r.drums[key.to_u64()], 6.0, r.y_of(p) + 1.0, KEYS_W - 8.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
+                continue
+            }
             if is_black(p) { continue }
             let font = ui.Font.aligned(10.5, if p % 12 == 0 { ui.FACE_BOLD } else { 0 }, .Right)
             write(mut v, pitch_text(p), 4.0, r.y_of(p) + 1.0, KEYS_W - 20.0, 13.0, TEXT, font)
