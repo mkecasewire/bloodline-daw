@@ -1,0 +1,154 @@
+/// Tests for effects and instruments.
+namespace session
+
+// The fixture with group 4, return 5, sampler 6 on track 1, and equaliser 7 and delay 8 on it.
+priv fn rack() -> Session {
+    let s = fixture()
+    assert s.add_group("G") == .Some(4) && s.add_return("R") == .Some(5)
+    assert s.set_instrument(1, catalog.SAMPLER) == .Some(6)
+    assert s.add_effect(1, catalog.EQUALISER, 0) == .Some(7) && s.add_effect(1, catalog.DELAY, 99) == .Some(8)
+    s
+}
+
+priv fn chain_ids(s: Session, track: u32) -> Vec<u32> {
+    if s.track(track) is .Some(t) { [d.id for d in t.effects] } else { [d.id for d in s.project().main_effects] }
+}
+
+test "effects are added, moved, copied and removed in order" {
+    let s = rack()
+    assert s.add_effect(1, catalog.REVERB, 1) == .Some(9) && chain_ids(s, 1) == [7, 9, 8]
+    assert s.device(8) is .Some(d) && d.on && d.params == [p.default for p in catalog.params(catalog.DELAY)]
+    assert s.reorder_effect(7, 99) && chain_ids(s, 1) == [9, 8, 7]
+    assert s.reorder_effect(8, 0) && chain_ids(s, 1) == [8, 9, 7]
+    assert s.set_device_param(8, 5, 80.0) && s.copy_effect(8, 0, 0) == .Some(10) && chain_ids(s, 0) == [10]
+    assert s.device(10) is .Some(c) && c.kind == catalog.DELAY && c.params[5] == 80.0
+    assert s.remove_device(9) && chain_ids(s, 1) == [8, 7]
+    assert s.undo() && chain_ids(s, 1) == [8, 9, 7]
+    // Groups and returns have chains too. A new instrument takes the place of the old one.
+    assert s.add_effect(4, catalog.COMPRESSOR, 0).is_some() && s.add_effect(5, catalog.REVERB, 0).is_some()
+    let synth = s.set_instrument(1, catalog.SYNTH) ?? 0
+    assert s.device(6).is_none() && s.remove_device(synth) && s.track(1) is .Some(t) && t.instrument.is_none()
+}
+
+test "edits of devices that make no sense change nothing" {
+    let s = rack()
+    let rev = s.revision()
+    let made = [
+        s.add_effect(99, catalog.DELAY, 0), s.add_effect(1, catalog.SYNTH, 0), s.add_effect(1, 99, 0), s.copy_effect(6, 1, 0),
+        s.copy_effect(7, 99, 0), s.copy_effect(99, 1, 0), s.set_instrument(4, catalog.SYNTH), s.set_instrument(5, catalog.SYNTH),
+        s.set_instrument(0, catalog.SYNTH), s.set_instrument(1, catalog.DELAY),
+    ]
+    for id in made { assert id.is_none() }
+    for ok in [
+        s.reorder_effect(6, 0), s.remove_device(99), s.set_device_on(99, false), s.set_device_param(7, 20, 0.0),
+        s.set_device_param(7, 0, std.f64.NAN), s.set_device_param(99, 0, 0.0), s.set_device_sample(6, 1, 1),
+        s.set_device_sample(6, 0, 99), s.set_device_sample(7, 0, 1),
+    ] { assert !ok }
+    assert s.revision() == rev && s.add_track("next") == .Some(9)
+}
+
+test "settings stay in range and a knob drag is one step" {
+    let s = rack()
+    let before = s.project().to_owned()
+    s.begin()
+    for x in [0.1f64, 0.5, 9.0] { assert s.set_device_param(8, 0, x) }
+    s.commit()
+    assert s.device(8) is .Some(d) && d.params[0] == catalog.DELAY_MAX_S
+    assert s.undo() && s.project() == before
+    // The shape of a band is a choice.
+    assert s.set_device_param(7, 1, 2.6) && s.device(7) is .Some(e) && e.params[1] == 3.0
+}
+
+test "copied tracks have devices of their own" {
+    let s = rack()
+    assert s.set_track_group(1, 4) && s.set_device_param(8, 5, 80.0) && s.set_device_sample(6, 0, 1)
+    assert s.duplicate_track(4).is_some()
+    let all = all_devices(s.project())
+    assert all.len() == 6 && unique([d.id for d in all])
+    for i in 0..3u64 { assert all[i].kind == all[i + 3].kind && all[i].params == all[i + 3].params && all[i].samples == all[i + 3].samples }
+}
+
+test "chains and projects have a limit" {
+    let s = Session.new()
+    for _ in 0..MAX_EFFECTS { assert s.add_effect(0, catalog.LIMITER, 0).is_some() }
+    assert s.add_effect(0, catalog.LIMITER, 0).is_none() && s.copy_effect(1, 0, 0).is_none()
+    let first = s.add_track("T") ?? 0
+    for _ in 0..MAX_EFFECTS { assert s.add_effect(first, catalog.LIMITER, 0).is_some() }
+    // 16 on the main track and on each of 31 tracks make 512.
+    for _ in 0..30u64 { assert s.duplicate_track(first).is_some() }
+    assert s.duplicate_track(first).is_none()
+    let other = s.add_track("U") ?? 0
+    assert s.add_effect(other, catalog.LIMITER, 0).is_none() && s.set_instrument(other, catalog.SYNTH).is_none()
+}
+
+test "a sample in a device cannot be dropped, now or in the undo history" {
+    let s = fixture()
+    let id = s.set_instrument(1, catalog.SAMPLER) ?? 0
+    assert s.set_device_sample(id, 0, 1) && !s.drop_sample(1)
+    assert s.set_device_sample(id, 0, 0) && !s.drop_sample(1)
+    assert s.undo() && s.undo() && s.undo() && !s.drop_sample(1)
+    s.reset([1])
+    assert s.drop_sample(1)
+}
+
+test "the plan holds the devices in use, sorted by track" {
+    let s = rack()
+    let main = s.add_effect(0, catalog.LIMITER, 0) ?? 0
+    let room = s.add_effect(5, catalog.REVERB, 0) ?? 0
+    assert s.set_device_sample(6, 0, 1)
+    let whole = read_words(s, 0.0)
+    // Five tracks end at 50.
+    assert whole[9] == 5.0 && whole[11] == 1.0
+    let rows = [(whole[50 + 6 * i], whole[51 + 6 * i], whole[52 + 6 * i], whole[53 + 6 * i]) for i in 0..5u64]
+    assert rows == [(6.0, 0.0, 1.0, 102.0), (7.0, 0.0, 0.0, 1.0), (8.0, 0.0, 0.0, 3.0), (room.to_f64(), 4.0, 0.0, 4.0), (main.to_f64(), 5.0, 0.0, 5.0)]
+    let values: Vec<f64> = []
+    for d in all_devices(s.project()) { for x in d.params { values.push(x) } }
+    let end = 80 + values.len()
+    assert whole[10] == values.len().to_f64() && whole[80..end] == values.view_of() && whole[end] == 1.0
+    // A setting keeps the material. Switching off, reordering and adding do not.
+    assert s.set_device_param(8, 5, 80.0) && read_words(s, whole[13])[14] == 0.0
+    assert s.set_device_on(7, false)
+    let fewer = read_words(s, whole[13])
+    assert fewer[14] == 1.0 && fewer[9] == 4.0 && fewer[56] == 8.0
+    assert s.set_device_param(7, 3, 6.0) && read_words(s, fewer[13])[14] == 0.0
+    assert s.set_device_on(7, true) && s.set_device_on(7, true)
+    let back = read_words(s, 0.0)
+    assert s.reorder_effect(7, 1) && read_words(s, back[13])[14] == 1.0
+}
+
+test "devices survive saving, and damaged ones are refused" {
+    let s = rack()
+    assert s.set_device_sample(6, 0, 1) && s.add_effect(0, catalog.LIMITER, 0) == .Some(9)
+    let good = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(good))?
+    assert copy.save() == good && copy.project() == s.project()
+    let limiter = "{\"id\":9,\"kind\":5,\"on\":true,\"params\":[-0.3,100.0],\"samples\":[],\"plugin\":null,\"key\":0,\"key_before\":false}"
+    let many = limiter.clone()
+    for id in 10..26u64 { many = "$many,${limiter.replace("\"id\":9", "\"id\":$id")}" }
+    let synth = std.json.encode(make_device(mut s.p, catalog.SYNTH))
+    let later = good.replace("\"next_id\":", "\"next_id\":9")
+    for (from, to, reason) in [
+        ("\"id\":9,\"kind\":5", "\"id\":9,\"kind\":99", "unknown effect"),
+        ("\"id\":9,\"kind\":5", "\"id\":9,\"kind\":101", "unknown effect"),
+        ("\"id\":6,\"kind\":102", "\"id\":6,\"kind\":1", "unknown instrument"),
+        ("\"id\":6,\"kind\":102", "\"id\":6,\"kind\":199", "unknown instrument"),
+        ("[-0.3,100.0]", "[-0.3]", "a device has the wrong number of settings"),
+        ("[-0.3,100.0]", "[-0.3,100.0,1.0]", "a device has the wrong number of settings"),
+        ("[-0.3,100.0]", "[0.3,100.0]", "a device setting is out of range"),
+        ("\"id\":7,\"kind\":1,\"on\":true,\"params\":[1.0", "\"id\":7,\"kind\":1,\"on\":true,\"params\":[0.5", "a device setting is out of range"),
+        ("\"samples\":[1]", "\"samples\":[]", "a device has the wrong number of samples"),
+        ("\"samples\":[1]", "\"samples\":[2]", "a device uses a missing sample"),
+        ("\"id\":9,\"kind\":5", "\"id\":8,\"kind\":5", "two tracks, clips, sends or devices share an id"),
+        ("\"id\":9,\"kind\":5", "\"id\":910,\"kind\":5", "invalid id"),
+        (limiter, many, "too many effects on a track"),
+        ("\"kind\":2,\"group\":0,\"sends\":[],\"instrument\":null", "\"kind\":2,\"group\":0,\"sends\":[],\"instrument\":$synth", "an instrument is on a group or return"),
+    ] {
+        assert later.contains(from)
+        assert load_reason(mut copy, later.replace(from, to)) == reason
+        assert copy.save() == good
+    }
+    // Ids of devices count when a very high `next_id` is brought down.
+    copy.load(std.bytes.of_str(good.replace("\"next_id\":10", "\"next_id\":2147483647")))?
+    assert copy.project().next_id == 10
+}

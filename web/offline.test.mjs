@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
+import { getEventListeners, once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { collectSite } from '../tools/build.mjs'
+import { collectSite, PACKAGES } from '../tools/build.mjs'
 import { serve } from '../tools/serve.mjs'
 import { startOffline } from './offline.js'
 import { asset, cachePrefix, oldCaches, onlyTab } from './sw.js'
@@ -92,7 +92,7 @@ test('copies in different folders are different installed apps', () => {
 
 test('the worker covers only shipped files and changes when any of their contents change', (t) => {
   const root = site(t)
-  const files = ['index.html', 'main.js', 'icons/one #.png', 'engine.wasm', 'app.wasm']
+  const files = ['index.html', 'main.js', 'icons/one #.png', ...PACKAGES.map((name) => name + '.wasm')]
   const path = (file) => join(root, file.endsWith('.wasm') ? 'dist' : 'web', file)
   for (const file of [...files, 'sw.js', 'package.json', 'offline.test.mjs']) writeFileSync(path(file), file)
   writeFileSync(join(root, 'dist', 'obsolete.js'), 'unused')
@@ -102,7 +102,7 @@ test('the worker covers only shipped files and changes when any of their content
     return JSON.parse(source.split('\n')[0].slice('const build = '.length))
   }
   const first = build()
-  assert.deepEqual(Object.keys(first.files), ['app.wasm', 'engine.wasm', 'icons/one%20%23.png', 'index.html', 'main.js'])
+  assert.deepEqual(Object.keys(first.files), files.map((file) => file.split('/').map(encodeURIComponent).join('/')).sort())
   for (const file of files) {
     const url = file.split('/').map(encodeURIComponent).join('/')
     assert.equal(first.files[url], 'sha256-' + createHash('sha256').update(file).digest('base64'))
@@ -172,6 +172,84 @@ test('service workers are optional even when the browser denies access', async (
     await startOffline((update) => offers.push(update), () => {})
     assert.deepEqual(offers, [])
   }
+})
+
+async function updateSite(t) {
+  const registration = new EventTarget()
+  const workers = new EventTarget()
+  workers.register = async () => registration
+  workers.controller = registration.active = {}
+  const offers = [], reports = [], messages = []
+  let reloads = 0
+  const globals = {
+    navigator: { serviceWorker: workers },
+    location: { reload() { reloads++ } },
+    MessageChannel: class {
+      port1 = { close() { this.closed = true } }
+      port2 = { reply: () => this.port1.onmessage('other-tabs'), closed: () => this.port1.closed }
+    },
+  }
+  for (const [key, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key])
+  }
+  await startOffline(update => offers.push(update), message => reports.push(message))
+  assert.equal(offers.length, 0)
+  const next = new EventTarget()
+  next.postMessage = (message, [port]) => {
+    assert.equal(message, 'switch')
+    messages.push(port)
+  }
+  registration.installing = next
+  registration.dispatchEvent(new Event('updatefound'))
+  registration.waiting = next
+  next.dispatchEvent(new Event('statechange'))
+  next.dispatchEvent(new Event('statechange'))
+  assert.equal(offers.length, 1)
+  function activate() {
+    registration.waiting = null
+    workers.controller = registration.active = next
+    workers.dispatchEvent(new Event('controllerchange'))
+  }
+  const listeners = () => getEventListeners(workers, 'controllerchange').length
+  return { update: offers[0], reports, messages, activate, reloads: () => reloads, listeners }
+}
+
+test('if playback or saving starts during activation, reload waits for another click', async t => {
+  const site = await updateSite(t)
+  let idle = true
+  site.update(() => idle)
+  site.update(() => idle)
+  assert.equal(site.messages.length, 1)
+  idle = false
+  site.activate()
+  assert.equal(site.reloads(), 0)
+  assert.equal(site.listeners(), 0)
+  assert.ok(site.messages[0].closed())
+  idle = true
+  site.activate()
+  assert.equal(site.reloads(), 0)
+  site.update(() => idle)
+  site.update(() => idle)
+  assert.equal(site.reloads(), 1)
+  assert.equal(site.messages.length, 1)
+})
+
+test('other tabs block the switch and leave the button ready for a clean retry', async t => {
+  const site = await updateSite(t)
+  site.update()
+  site.messages[0].reply()
+  assert.deepEqual(site.reports, ['Close the other Bloodline tabs before switching versions.'])
+  assert.equal(site.listeners(), 0)
+  assert.ok(site.messages[0].closed())
+  assert.equal(site.reloads(), 0)
+  site.update()
+  assert.equal(site.messages.length, 2)
+  site.activate()
+  assert.equal(site.reloads(), 1)
+  assert.equal(site.listeners(), 0)
+  assert.ok(site.messages[1].closed())
 })
 
 test('the development server serves the manifest and icon, and a worker that removes the real one', async (t) => {

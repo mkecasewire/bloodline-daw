@@ -52,7 +52,23 @@ pub fn bl_play(handle: u64, at_s: f64) -> bool {
     e.play(at_s)
 }
 
-/// Stops after a short fade.
+/// Click before playback and return the number of frames to wait, or zero on failure.
+@export("bl_count_in")
+pub fn bl_count_in(handle: u64, at_s: f64, beats: u32) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.count_in(at_s, beats)
+}
+
+/// Frames from the timeline to the output, which effects such as a limiter need.
+@export("bl_latency")
+pub fn bl_latency(handle: u64) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.latency().to_u32()
+}
+
+/// Stops: clips fade out and effects ring on. A second stop silences those too.
 @export("bl_stop")
 pub fn bl_stop(handle: u64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
@@ -67,6 +83,34 @@ pub fn bl_seek(handle: u64, at_s: f64) -> bool {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.seek(at_s)
+}
+
+/// Launches, stops or returns a track; 0 or a `LAUNCH_*` code. On 0 it writes the frames until the switch and the beat of
+/// the song on which it comes.
+@export("bl_launch")
+pub fn bl_launch(
+    handle: u64, seq: u32, action: u32, id: u32, expected: u32, grid: u32, at_s: f64, mut out: [f64],
+) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return LAUNCH_NO_ENGINE }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.launch(seq, action, id, expected, grid, at_s, mut out)
+}
+
+/// What each track plays and waits for, six values each. Returns the values needed, 0 while all of them follow the song,
+/// and writes only if `out` holds them.
+@export("bl_launches")
+pub fn bl_launches(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_launches(mut out).to_u32()
+}
+
+/// Starts or ends a note played by hand; see `Engine.play_live`.
+@export("bl_live")
+pub fn bl_live(handle: u64, track: u32, key: u32, velocity: f64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.play_live(track, key, velocity, on)
 }
 
 /// Renders the next block; returns the frames written.
@@ -93,6 +137,14 @@ pub fn bl_playing(handle: u64) -> bool {
     e.is_playing()
 }
 
+/// Whether effects still sound after a stop.
+@export("bl_ringing")
+pub fn bl_ringing(handle: u64) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.is_ringing()
+}
+
 /// Peaks since the last call. Returns the values needed; reads and clears only if `out` holds them.
 @export("bl_meters")
 pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
@@ -100,6 +152,31 @@ pub fn bl_meters(handle: u64, mut out: [f32]) -> u32 {
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.read_meters(mut out)
     e.meter_count().to_u32()
+}
+
+/// Starts measuring the main track, from nothing if it already was, or stops.
+@export("bl_measure")
+pub fn bl_measure(handle: u64, on: bool) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.set_measuring(on)
+    true
+}
+
+/// Measures up to 4096 frames that do not come from the timeline.
+@export("bl_measure_audio")
+pub fn bl_measure_audio(handle: u64, left: [f32], right: [f32]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.measure_audio(left, right)
+}
+
+/// Writes the measurements if `out` holds them; returns the values needed, 0 when not measuring.
+@export("bl_measured")
+pub fn bl_measured(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.read_measured(mut out).to_u32()
 }
 
 /// Synthesises a demo loop; returns the frames needed and writes only if both slices hold them.
@@ -110,6 +187,32 @@ pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], m
         render_demo(index, bpm, mut left[0..frames], mut right[0..frames])
     }
     frames.to_u32()
+}
+
+/// Plays a recording along a map of time (`stretch.warp`); returns the frames needed, 0 for a map or pitch it refuses, and
+/// writes only if both outputs hold exactly those.
+@export("bl_warp")
+pub fn bl_warp(
+    map: [f64], semitones: f64, sample_rate: f32, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32],
+) -> u32 {
+    let rate = sample_rate.to_f64()
+    stretch.warp(map, semitones, rate, left, right, mut out_l, mut out_r)
+    stretch.warped_frames(map, semitones, rate).to_u32()
+}
+
+/// Plays a whole recording `speed` times as fast and `semitones` higher; for mono, `right` and `out_r` are empty. Returns the
+/// frames needed, 0 for what it refuses, and writes only if the outputs hold exactly those.
+@export("bl_stretch")
+pub fn bl_stretch(
+    sample_rate: f32, speed: f64, semitones: f64, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32],
+) -> u32 {
+    if !(speed >= 0.25 && speed <= 4.0) || (!right.is_empty() && right.len() != left.len()) { return 0 }
+    let settings = stretch.Settings { rate: sample_rate.to_f64(), frames: left.len(), ratio: 1.0 / speed, semitones }
+    let .Some(s) = stretch.Stretcher.new(settings) else { return 0 }
+    let need = s.out_frames()
+    let sides = if right.is_empty() { out_r.is_empty() } else { out_r.len() == need }
+    if out_l.len() == need && sides && !stretch.render(left, right, settings, mut out_l, mut out_r) { return 0 }
+    if need > std.u32.MAX.to_u64() { 0 } else { need.to_u32() }
 }
 
 // Below this share of certainty a wrong tempo is about as likely as a useful one.

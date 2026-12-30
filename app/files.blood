@@ -4,10 +4,79 @@ namespace app;
 /// The height of one file in the list.
 pub const FILE_H: f64 = 24.0
 priv const FILTER_H: f64 = 34.0
-priv const FOOT_H: f64 = 28.0
+priv const FOOT_H: f64 = 116.0
+
+/// The file player belongs to this window. Zero means no file or clip.
+@derive(Copy)
+pub struct Preview {
+    pub sample: u32 = 0
+    pub clip: u32 = 0
+    pub playing: bool = false
+    pub auto: bool = false
+    pub position: f64 = 0.0
+    pub gain: f64 = 1.0
+}
+
+/// Selects audio from the list or follows a selected clip silently.
+pub fn Model.select_file(mut m: Model, id: u32, direct: bool) {
+    if id != m.preview.sample {
+        m.preview.sample = id
+        m.preview.playing = false
+        m.preview.position = 0.0
+    }
+    if direct && m.preview.auto { m.preview_play(true) }
+}
+
+/// Starts or stops the independent file player.
+pub fn Model.preview_play(mut m: Model, play: bool) {
+    if m.preview.sample == 0 { m.notice = "Select an audio file first."; return }
+    if play { quiet_idea(mut m) }
+    m.preview.playing = play
+    m.preview.position = 0.0
+    m.ask(if play { 20 } else { 21 }, m.preview.sample.to_f64())
+}
+
+/// Keeps keyboard focus on the selected row when scrolling a filtered list.
+pub fn Model.step_file(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
+    if m.files.is_empty() { return }
+    let i = m.files.find_index({ id => id == m.preview.sample })
+    let next = if i is .Some(at) {
+        if down { std.num.min(m.files.len() - 1, at + 1) } else { std.u64.saturating_sub(at, 1) }
+    } else { 0 }
+    let rows = std.num.max(1, std.f64.floor(m.files_h() / FILE_H).to_u64())
+    if next < m.files_top { m.files_top = next }
+    if next >= m.files_top + rows { m.files_top = next + 1 - rows }
+    let id = m.files[next]
+    if m.preview.sample != id { m.select_file(id, true) }
+    let list = ui.Id.root().child("root").child("page").child("middle").child("files").child("list")
+    cmds.focus(list.child("file").index(id.to_u64()).child("press"))
+}
+
+priv fn in_song(m: Model, id: u32) -> bool {
+    m.song.project().clips.view_of().any({ c => c.sample == id }) || in_cells(m, id)
+}
+
+/// Removes complete unused files only. Session also protects both directions of history.
+pub fn Model.remove_unused(mut m: Model) {
+    let unused = [s.id for s in m.song.samples() if s.complete() && !in_song(m, s.id)]
+    let removed: u64 = 0
+    for id in unused {
+        if m.song.drop_sample(id) {
+            if id == m.preview.sample { m.select_file(0, false) }
+            m.ask(23, id.to_f64())
+            removed += 1
+        }
+    }
+    m.notice = "Removed ${removed} ${if removed == 1 { "file" } else { "files" }}. Kept ${unused.len() - removed} for undo or redo."
+}
 
 /// Brings the list up to date with the project and the filter.
 pub fn Model.list_files(mut m: Model) {
+    let clip = if m.picked.is_empty() { 0u32 } else { m.picked[m.picked.len() - 1] }
+    if m.preview.clip != clip {
+        m.preview.clip = clip
+        if m.song.clip(clip) is .Some(c) { m.select_file(if m.song.sample(c.sample).is_some() { c.sample } else { 0 }, false) }
+    }
     let stamp = m.song.revision()
     if m.files_of == .Some(stamp) { return }
     m.files_of = .Some(stamp)
@@ -22,7 +91,9 @@ pub fn Model.list_files(mut m: Model) {
     m.scroll_files(0)
 }
 
-priv fn Model.files_h(m: Model) -> f64 { std.f64.max(0.0, m.lanes_h() + MAIN_H - FILTER_H - FOOT_H) }
+priv fn Model.files_h(m: Model) -> f64 {
+    std.f64.max(0.0, if m.launch.open { m.launcher_h() - RULER_H } else { m.lanes_h() + m.main_autos_h() + MAIN_H } - FILTER_H - FOOT_H)
+}
 
 /// Scrolls the list by whole rows.
 pub fn Model.scroll_files(mut m: Model, rows: i64) {
@@ -55,23 +126,18 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
         }
         let clip = v.style(ui.Style { clip_children: true })
         v.col("list", ui.Box { h: .Fill, style: clip }) { mut v =>
-            let chosen = picked_sample(m)
+            let chosen = m.preview.sample
             let shown = std.f64.ceil(m.files_h() / FILE_H).to_u64()
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
-                if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == .Some(s.id)) }
+                if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, chosen == s.id) }
             }
             if m.files.is_empty() && !m.filter.value.is_empty() {
                 write(mut v, "No file has this in its name.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
         }
+        draw_player(mut v, m)
         draw_total(mut v, m)
     }
-}
-
-// The file of the clip selected last.
-priv fn picked_sample(m: Model) -> Option<u32> {
-    if m.picked.is_empty() { return .None }
-    if m.song.clip(m.picked[m.picked.len() - 1]) is .Some(c) { .Some(c.sample) } else { .None }
 }
 
 priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool) {
@@ -79,6 +145,8 @@ priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool
     let ink = if chosen { WHITE } else { TEXT }
     let bg = fill(mut v, if chosen { DIM_TEXT } else { PANEL })
     v.stack_at("file", sample.to_u64(), ui.Box { h: px(FILE_H), style: bg }) { mut v =>
+        let used = in_song(m, sample)
+        if used { block(mut v, 2.0, 5.0, 3.0, 14.0, rgb(if chosen { WHITE } else { ON })) }
         // Half-heights of the icon's five bars.
         let bars: [f64; 5] = [1.0, 3.0, 5.0, 2.0, 1.0]
         for i in 0..5 { block(mut v, 10.0 + i.to_f64() * 2.5, 12.0 - bars[i], 1.0, bars[i] * 2.0, rgb(ink)) }
@@ -86,13 +154,15 @@ priv fn draw_file(mut v: ui.View<Msg>, m: Model, s: session.Sample, chosen: bool
         write(mut v, clock_text(s.seconds(), 1), FILES_W - 61.0, 5.0, 50.0, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
         let clear = invisible(mut v)
         v.button_box("press", s.name, .Fill, .Fill, clear, Msg.AddFile { sample })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Enter adds it at the start marker.")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if used { "Used in song" } else { "Unused" })
+        v.on_key(.Up, ui.Mods {}, Msg.StepFile { down: false })
+        v.on_key(.Down, ui.Mods {}, Msg.StepFile { down: true })
         v.on_input(|move e| { pointer(m, e, .File { sample }) })
     }
 }
 
 priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
-    v.stack("total", ui.Box { h: px(FOOT_H) }) { mut v =>
+    v.stack("total", ui.Box { h: px(24.0) }) { mut v =>
         block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
         let count: u64 = 0
         let bytes: f64 = 0.0
@@ -106,5 +176,43 @@ priv fn draw_total(mut v: ui.View<Msg>, m: Model) {
             "${count} ${if count == 1 { "file" } else { "files" }}, ${short_number(bytes / 1000000.0, if bytes < 10000000.0 { 1 } else { 0 })} MB in this browser"
         }
         write(mut v, text, 10.0, 7.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+    }
+}
+
+priv fn draw_player(mut v: ui.View<Msg>, m: Model) {
+    let p = m.preview
+    v.col("player", ui.Box { h: px(FOOT_H - 24.0), pad: ui.Insets.all(8.0), gap: 3.0 }) { mut v =>
+        block(mut v, 0.0, 0.0, FILES_W, 1.0, rgb(SOFT_RULE))
+        v.row("listen", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+            icon_button(mut v, "play", if p.playing { "Stop preview" } else { "Play preview" },
+                if p.playing { .Stop } else { .Play }, .Plain, 24.0, 24.0, false, Msg.TogglePreview)
+            v.stack("wave", ui.Box { w: px(160.0), h: px(24.0) }) { mut v =>
+                if m.song.sample(p.sample) is .Some(s) {
+                    let peaks = Vec.filled<session.Peak>(160, session.Peak { min: 0.0, max: 0.0 })
+                    if m.song.peaks(p.sample, 0.0, s.seconds(), mut peaks) {
+                        for i in 0..160u64 {
+                            let top = 11.0 * std.f64.max(0.0, peaks[i].max.to_f64())
+                            let low = 11.0 * std.f64.max(0.0, -peaks[i].min.to_f64())
+                            block(mut v, i.to_f64(), 11.5 - top, 1.0, 1.0 + top + low, rgb(DARK))
+                        }
+                    }
+                    let x = std.f64.min(159.0, p.position / s.seconds() * 160.0)
+                    block(mut v, x, 1.0, 1.0, 22.0, rgb(RED))
+                } else {
+                    write(mut v, "Select a file to preview", 0.0, 5.0, 160.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+        }
+        v.row("controls", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+            button(mut v, "auto", "Auto", if p.auto { .On } else { .Plain }, 40.0, 22.0, false, Msg.ToggleAuto)
+            let text = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.5, ui.FACE_MONO) })
+            v.text_box("position", clock_text(p.position, 1), px(58.0), px(14.0), text)
+            slider(mut v, m, "gain", "Preview volume", .Preview, 80.0)
+        }
+        v.row("clean", ui.Box { h: px(22.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            let text = v.style(ui.Style { color: .Some(rgb(ON)), font: ui.Font.sized(10.5, 0) })
+            v.text("key", "Blue bar = used", text)
+            button(mut v, "remove", "Remove unused", .Link, 98.0, 22.0, false, Msg.Open { menu: .RemoveUnused })
+        }
     }
 }

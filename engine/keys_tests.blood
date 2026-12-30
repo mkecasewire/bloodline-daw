@@ -1,0 +1,145 @@
+namespace engine
+
+/// A bass of 0.5 on track 1 that a compressor with setting `more` turns down, and a kick of 0.5 from frame 1000 on
+/// track 0 that cannot be heard. Limiters before the compressor and on the kick make either of them late.
+priv fn duck_plan(after: bool, bass_late: bool, kick_late: bool) -> Vec<f64> {
+    let words = plan([1.0, 2.0], [clip(1.0, 1.0, 0.0, 0.0, 8000.0), clip(0.0, 1.0, 1000.0, 0.0, 3000.0)])
+    words[23] = 0.0
+    let devices: Vec<(f64, f64, u32)> = []
+    if kick_late { devices.push((11.0, 0.0, catalog.LIMITER)) }
+    if bass_late { devices.push((12.0, 1.0, catalog.LIMITER)) }
+    devices.push((13.0, 1.0, catalog.COMPRESSOR))
+    let out = with_devices(words, devices)
+    out[32 + 6 * (devices.len() - 1) + 2] = if after { 3.0 } else { 2.0 }
+    out
+}
+
+priv fn duck_engine(words: [f64]) -> Engine {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.5)
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    e
+}
+
+test "a muted kick ducks the bass from its first frame, however late either of them is, at every block size" {
+    for after in [false, true] { for bass_late in [false, true] { for kick_late in [false, true] {
+        let words = duck_plan(after, bass_late, kick_late)
+        let e = duck_engine(words)
+        let (l, _) = render(mut e, 6000, 128)
+        let late = if bass_late || kick_late { limiter_delay() } else { 0 }
+        assert e.latency() == late
+        let at = 1000 + late
+        // The threshold is -18 dB, so 0.5 is turned down.
+        for i in late + 40..at { assert near(l[i], 0.5) }
+        assert l[at] < l[at - 1] && l[at + 1500] < 0.2 && l[at + 2999] < l[at + 3400]
+        for block in [7u64, 64, 4096] { assert render(mut duck_engine(words), 6000, block).0 == l }
+    } } }
+}
+
+test "a key reaches the main track, and comes from groups and returns" {
+    // The kick plays into a group, sends to a return, and the compressor is on the main track.
+    for key in 0..3u64 {
+        let e = open()
+        add_constant(mut e, 1, 8000, 0.5)
+        add_constant(mut e, 2, 8000, 0.05)
+        let words = plan([1.0, 2.0, 3.0, 4.0], [clip(3.0, 2.0, 0.0, 0.0, 8000.0), clip(1.0, 1.0, 1000.0, 0.0, 3000.0)])
+        words[24] = 1.0
+        words[31] = 0.0
+        words[36] = 2.0
+        let all = words[0..44].to_vec()
+        all.append_copy([50.0, 1.0, 2.0, 1.0])
+        for x in words[44..] { all.push(x) }
+        all[12] = 1.0
+        // Neither the group nor the return is heard.
+        all[23] = 0.0
+        all[35] = 0.0
+        let full = with_devices(all, [(60.0, 4.0, catalog.COMPRESSOR)])
+        full[46] = 3.0 + 2.0 * key.to_f64()
+        assert e.set_plan(full) == PLAN_OK && e.play(0.0)
+        let (l, _) = render(mut e, 4000, 128)
+        assert near(l[999], 0.05) && l[1000] < l[999] && l[3000] < 0.03
+    }
+}
+
+test "a circle through groups, sends and keys is refused, and so are keys that do not fit" {
+    // A track in a group, a return it sends to, and a track beside them. Each has a compressor.
+    let words = plan([1.0, 2.0, 3.0, 4.0], [])
+    words[24] = 1.0
+    words[31] = 0.0
+    words[36] = 2.0
+    let all = words[0..44].to_vec()
+    all.append_copy([50.0, 1.0, 2.0, 1.0])
+    for x in words[44..] { all.push(x) }
+    all[12] = 1.0
+    let good = with_devices(all, [(60.0, 0.0, catalog.COMPRESSOR), (61.0, 1.0, catalog.COMPRESSOR), (62.0, 2.0, catalog.COMPRESSOR), (63.0, 3.0, catalog.COMPRESSOR)])
+    let e = open()
+    for (keys, code) in [
+        ([0u64, 9, 9, 9], PLAN_ROUTING), ([9, 0, 9, 9], PLAN_ROUTING), ([9, 2, 9, 9], PLAN_ROUTING), // the group and the return that the track feeds
+        ([9, 1, 9, 9], PLAN_ROUTING), ([9, 3, 9, 2], PLAN_ROUTING), ([3, 9, 9, 0], PLAN_ROUTING), ([9, 3, 9, 0], PLAN_ROUTING),
+        ([3, 9, 9, 2], PLAN_OK), ([3, 3, 3, 9], PLAN_OK), ([9, 3, 0, 9], PLAN_OK), ([9, 9, 0, 2], PLAN_OK), ([2, 9, 9, 1], PLAN_OK),
+    ] {
+        let row = good.clone()
+        for i in 0..4 { if keys[i] != 9 { row[44 + 6 * i + 2] = 2.0 + 2.0 * keys[i].to_f64() } }
+        assert e.set_plan(row) == code
+    }
+    for role in [10.0f64, 2.5, -1.0, std.f64.NAN] {
+        let bad = good.clone()
+        bad[46] = role
+        assert e.set_plan(bad) == PLAN_DEVICE
+    }
+    let gate = with_devices(plan([1.0, 2.0], []), [(9.0, 0.0, catalog.GATE)])
+    gate[34] = 4.0
+    assert e.set_plan(gate) == PLAN_DEVICE
+}
+
+test "a key track deleted, brought back and turned into another while playing makes no click" {
+    let keyed = duck_plan(true, false, true)
+    let e = duck_engine(keyed)
+    let heard: Vec<f32> = []
+    hear(mut e, mut heard, 1500)
+    let alone = with_devices(plan([2.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(13.0, 0.0, catalog.COMPRESSOR)])
+    for words in [alone.view_of(), keyed.view_of(), duck_plan(false, false, true).view_of(), keyed.view_of()] {
+        assert e.set_plan(words) == PLAN_OK
+        hear(mut e, mut heard, 400)
+    }
+    for x in heard { assert x.is_finite() }
+    assert largest_step(heard[100..]) < 0.5 / 24.0 + 0.002
+    // A short plan may not change what is followed.
+    let short = keyed[0..20 + 12 + 12 + keyed[10].to_u64()].to_vec()
+    for k in 14..20 { short[k] = 0.0 }
+    assert e.set_plan(short) == PLAN_OK
+    short[40] = 2.0
+    assert e.set_plan(short) == PLAN_MATERIAL
+    let before = std.perf.heap_allocs()
+    let _ = render_without_heap(mut e, 4)
+    assert std.perf.heap_allocs() == before
+}
+
+test "a bass that has rested is ducked as if it had played on" {
+    let words = plan([1.0, 2.0], [clip(1.0, 1.0, 7000.0, 0.0, 1000.0), clip(0.0, 1.0, 0.0, 0.0, 8000.0)])
+    words[23] = 0.0
+    let all = with_devices(words, [(13.0, 1.0, catalog.COMPRESSOR)])
+    all[34] = 3.0
+    let (l, _) = render(mut duck_engine(all), 7100, 128)
+    assert silent(l[0..7000]) && l[7050] < 0.2
+}
+
+priv fn ducked_loop(block: u64) -> Vec<f32> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(9.0, 0.0, catalog.LIMITER), (10.0, 0.0, catalog.DUCKER)])
+    // Beats last 1000 frames. The loop from 500 to 3250 has them on 1000, 2000 and 3000.
+    words[1] = 480.0
+    words[4] = 1.0
+    words[5] = 500.0 / RATE
+    words[6] = 3250.0 / RATE
+    render(mut duck_engine(words), 6000, block).0
+}
+
+test "the ducker keeps to the beat it is heard with, after a late effect and around a loop" {
+    let l = ducked_loop(128)
+    let late = limiter_delay()
+    // Beats of the song on the way, and those after the loop went round at frame 3250.
+    for beat in [1000u64, 2000, 3000, 3750, 4750, 5750] {
+        assert near(l[beat + late - 1], 0.5) && l[beat + late] < 0.49 && near(l[beat + late + 30], 0.1)
+    }
+    for block in [7u64, 64, 4096] { assert ducked_loop(block) == l }
+}

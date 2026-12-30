@@ -1,0 +1,315 @@
+/// Writes notes in a song with pointer, key and wheel input, and checks the project that comes out.
+namespace app;
+
+priv const ENTER: f64 = 13.0
+
+priv fn Rig.pick(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.control(name)
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+// A beat of the song on a row of the lanes; a beat is 24 pixels.
+priv fn lane(beat: f64, row: f64) -> (f64, f64) { (TIMELINE_X + beat * 24.0, LANES_Y + row * ROW_H + 45.0) }
+
+priv fn Rig.twice(mut r: Rig, p: (f64, f64)) {
+    r.press(0, p.0, p.1)
+    r.send(5, 0, p.0, p.1)
+    r.click(0, p.0, p.1)
+}
+
+// A beat of the song and a pitch in the open editor.
+priv fn Rig.spot(r: Rig, beat: f64, pitch: i32) -> (f64, f64) {
+    let .Some(n) = r.m.notes else { assert false; return (0.0, 0.0) }
+    let top = 900.0 - STATUS_H - r.m.notes_h() + 1.0 + TABS_H
+    (GRID_X + n.roll.x_of(beat), top + GRID_Y + n.roll.y_of(pitch) + PITCH_H / 2.0)
+}
+
+// The notes of every note clip as start+length: its notes, from the clip's start.
+priv fn written(r: Rig) -> str {
+    std.text.join(["${short_number(c.start, 2)}+${short_number(c.dur, 2)}: ${listed((r.m.song.clip_notes(c.id) ?? []).to_vec())}" for c in r.m.song.project().clips if r.m.has_notes(c)], "; ")
+}
+
+// An empty clip on track A from beat 4 to 8, open.
+priv fn writing() -> Rig {
+    let r = Rig.new()
+    let (x, y) = lane(4.0, 0.0)
+    r.click(RIGHT_BUTTON, x, y)
+    r.pick("New note clip")
+    assert r.m.notes.is_some() && written(r) == "4+4: "
+    r
+}
+
+test "notes are written, moved, taken back and found again" {
+    let r = writing()
+    let a = r.m.song.project().tracks[0].clone()
+    assert a.instrument is .Some(d) && d.kind == catalog.SYNTH && r.m.lanes_h() >= 2.0 * ROW_H
+    let p = r.spot(4.1, 60)
+    r.click(0, p.0, p.1)
+    r.drag(0, r.spot(5.1, 64), r.spot(5.9, 64))
+    assert written(r) == "4+4: C4:0+0.25 E4:1+1"
+    // The grid has the keys: these act on the drawn note and not on the clip.
+    r.key(0, 63232.0)
+    assert written(r) == "4+4: C4:0+0.25 F4:1+1"
+    r.key(CTRL, 120.0)
+    assert written(r) == "4+4: C4:0+0.25"
+    r.key(CTRL, 122.0)
+    assert written(r) == "4+4: C4:0+0.25 F4:1+1"
+    r.key(CTRL, 122.0)
+    assert written(r) == "4+4: C4:0+0.25 E4:1+1"
+    r.drag(0, r.spot(5.5, 64), r.spot(6.5, 67))
+    assert written(r) == "4+4: C4:0+0.25 G4:2+1"
+    r.key(0, DELETE)
+    assert written(r) == "4+4: C4:0+0.25"
+    r.key(CTRL, 122.0)
+    // Escape closes; Enter and a double click on the clip open it again.
+    r.key(0, 27.0)
+    assert r.m.notes.is_none() && r.m.picked.len() == 1
+    r.key(0, ENTER)
+    assert r.m.notes.is_some()
+    r.pick("Close")
+    assert r.m.notes.is_none()
+    r.twice(lane(6.0, 0.0))
+    assert r.m.notes is .Some(n) && n.roll.list.len() == 2
+    // Three gestures are left after the undone ones; the next step is the clip with its synth.
+    for _ in 0..3 { r.key(CTRL, 122.0) }
+    assert written(r) == "4+4: "
+    r.key(CTRL, 122.0)
+    assert r.m.notes.is_none() && written(r) == "" && r.m.song.project().tracks[0].instrument.is_none()
+}
+
+test "an edit is one undo step and keeps what is selected and in view" {
+    let r = writing()
+    let p = r.spot(5.1, 60)
+    r.click(0, p.0, p.1)
+    r.m.wheel(700.0, 700.0, 0.0, -100.0, CTRL)
+    r.m.wheel(700.0, 700.0, 0.0, 32.0, 0)
+    r.redraw()
+    assert r.m.zoom == 24.0 && r.m.top == 0.0
+    let .Some(before) = r.m.notes else { assert false; return }
+    let (x, y, picked) = (before.roll.x_of(5.0), before.roll.y_of(60), before.roll.chosen().len())
+    r.key(0, 63235.0)
+    // Something else in the project changes.
+    r.m.song.rename_track(r.m.song.project().tracks[0].id, "Keys")
+    r.redraw()
+    assert r.m.notes is .Some(n) && n.roll.x_of(5.0) == x && n.roll.y_of(60) == y && picked == 1 && n.roll.chosen().len() == 1
+}
+
+test "the editor closes with its clip and follows the selection to another" {
+    let r = writing()
+    let b = r.m.song.project().tracks[1].id
+    let .Some(other) = r.m.song.add_note_clip(b, "Other", 12.0, 2.0, [roll_note(0.0, 1.0, 50)]) else { assert false; return }
+    r.redraw()
+    let (x, _) = lane(13.0, 1.0)
+    r.click(0, x, LANES_Y + ROW_H + 7.0)
+    assert r.m.notes is .Some(n) && n.clip == other && n.roll.list.len() == 1
+    // The clip has the keys after a click on it.
+    r.key(0, DELETE)
+    assert r.m.notes.is_none() && r.m.song.clip(other).is_none()
+    // An audio clip has no notes to open.
+    r.twice(lane(1.0, 0.0))
+    assert r.m.notes.is_none()
+}
+
+test "only one panel is open at a time, and the mixer hides the editor" {
+    let r = writing()
+    r.pick("Effects")
+    assert r.m.notes.is_none() && r.m.dock.is_some()
+    r.pick("Notes")
+    assert r.m.notes.is_some() && r.m.dock.is_none()
+    r.key(0, 109.0)
+    assert r.m.mixer && r.m.notes_h() == 0.0
+    r.key(0, 109.0)
+    assert r.m.notes_h() > 0.0
+    r.pick("Clip")
+    assert r.m.notes.is_none() && r.m.detail_clip().is_some()
+    r.pick("Edit notes")
+    assert r.m.notes.is_some()
+}
+
+test "a new clip takes the selected time or the room at the start marker" {
+    let r = Rig.new()
+    r.drag(0, lane(5.0, 0.0), lane(7.0, 0.0))
+    r.click(RIGHT_BUTTON, lane(6.0, 0.0).0, lane(6.0, 0.0).1)
+    r.pick("New note clip")
+    assert written(r) == "5+2: "
+    // The audio beside it stays, and only a clip that is not in the way is cut short.
+    assert r.m.song.project().clips.len() == 4
+    let a = r.m.song.project().tracks[0].id
+    r.m.marker = 7.0
+    on(mut r.m, .NewNotes { track: a }, ui.Cmds.new())
+    assert written(r) == "5+2: ; 7+1: "
+    r.m.marker = 9.0
+    let before = r.m.song.revision()
+    on(mut r.m, .NewNotes { track: a }, ui.Cmds.new())
+    assert r.m.song.revision() == before && r.m.notice.starts_with("There is a clip at the start marker")
+    // Below the tracks it makes one.
+    let (x, y) = lane(2.0, 2.2)
+    r.key(0, 27.0)
+    r.key(0, 27.0)
+    r.click(RIGHT_BUTTON, x, y)
+    r.pick("New note clip")
+    assert r.m.song.project().tracks.len() == 3 && written(r).ends_with("2+4: ")
+    r.key(CTRL, 122.0)
+    assert r.m.song.project().tracks.len() == 2
+}
+
+test "groups and returns take no notes, and an instrument stays" {
+    let r = Rig.new()
+    let group = r.m.song.add_group("G") ?? 0
+    let back = r.m.song.add_return("R") ?? 0
+    let before = r.m.song.revision()
+    for track in [group, back] {
+        on(mut r.m, .NewNotes { track }, ui.Cmds.new())
+        assert r.m.notice.starts_with("Groups and returns hold no clips") && r.m.notes.is_none()
+    }
+    assert r.m.song.revision() == before
+    let b = r.m.song.project().tracks[1].id
+    r.m.song.set_instrument(b, catalog.DRUMS)
+    on(mut r.m, .NewNotes { track: b }, ui.Cmds.new())
+    assert r.m.notes.is_some() && r.m.song.track(b) is .Some(t) && t.instrument is .Some(d) && d.kind == catalog.DRUMS
+}
+
+// Pointer steps with a held button at one place, 16 ms apart.
+priv fn Rig.hold(mut r: Rig, p: (f64, f64), steps: u64) { for _ in 0..steps { r.move_to(0, p.0, p.1) } }
+
+// A clip on track A from beat 4 to 8 with two notes, open, and one on B from beat 12 to 16 that begins at beat 1 of its list.
+priv fn two_clips() -> (Rig, u32, u32) {
+    let r = writing()
+    let first = r.m.picked[0]
+    assert r.m.song.set_clip_notes(first, [roll_note(1.0, 1.0, 60), roll_note(1.5, 1.0, 64)])
+    let b = r.m.song.project().tracks[1].id
+    let second = r.m.song.add_note_clip(b, "Other", 11.0, 5.0, [roll_note(1.0, 1.0, 62), roll_note(4.5, 0.5, 65)]) ?? 0
+    assert r.m.song.trim_start(second, 12.0)
+    // With Select.
+    r.key(0, 118.0)
+    (r, first, second)
+}
+
+test "notes are copied and cut into another clip, and land at the marker or the playhead" {
+    let (r, first, second) = two_clips()
+    let grid = r.spot(4.1, 70)
+    r.click(0, grid.0, grid.1)
+    r.key(CTRL, 118.0)
+    assert r.m.status_note() == "Copy or cut some notes first."
+    r.key(CTRL, 97.0)
+    r.key(CTRL, 99.0)
+    // To the other clip, whose beat 14 is beat 3 of its list.
+    r.click(0, lane(13.0, 1.0).0, LANES_Y + ROW_H + 7.0)
+    assert r.m.notes is .Some(n) && n.clip == second
+    let q = r.spot(12.1, 70)
+    r.click(0, q.0, q.1)
+    // A click in the editor's ruler puts the marker there and leaves the keys to the grid.
+    r.click(0, r.spot(14.05, 70).0, 900.0 - STATUS_H - r.m.notes_h() + 1.0 + TABS_H + ROLL_TOOLS_H + 10.0)
+    assert r.m.marker == 14.0
+    let before = r.m.song.revision()
+    r.key(CTRL, 118.0)
+    assert listed((r.m.song.clip_notes(second) ?? []).to_vec()) == "D4:1+1 C4:3+1 E4:3.5+1 F4:4.5+0.5"
+    // The same again replaces them, and one undo takes them back.
+    r.key(CTRL, 118.0)
+    assert r.m.song.clip_notes(second) is .Some(xs) && xs.len() == 4
+    r.key(CTRL, 122.0)
+    assert r.m.song.clip_notes(second) is .Some(xs) && xs.len() == 2 && r.m.song.revision() != before
+    // With the marker outside the clip they go to the start of the view, and what starts after its end is left out.
+    r.m.marker = 0.0
+    r.redraw()
+    r.key(CTRL, 118.0)
+    assert listed((r.m.song.clip_notes(second) ?? []).to_vec()) == "D4:1+1 C4:1+1 E4:1.5+1 F4:4.5+0.5"
+    r.m.place(session.beats_to_seconds(15.75, r.m.bpm()), true)
+    r.redraw()
+    r.key(CTRL, 118.0)
+    assert listed((r.m.song.clip_notes(second) ?? []).to_vec()) == "D4:1+1 C4:1+1 E4:1.5+1 F4:4.5+0.5 C4:4.75+0.25"
+    assert r.m.status_note().starts_with("1 note would start after the end")
+    // Cutting takes them out as one step.
+    r.key(CTRL, 97.0)
+    r.key(CTRL, 120.0)
+    assert r.m.song.clip_notes(second) is .Some(xs) && xs.len() == 0
+    r.key(CTRL, 122.0)
+    assert r.m.song.clip_notes(second) is .Some(xs) && xs.len() == 5
+    assert r.m.song.clip_notes(first) is .Some(xs) && xs.len() == 2
+}
+
+priv fn Model.status_note(m: Model) -> str { if m.notes is .Some(n) { n.roll.notice.clone() } else { "" } }
+
+priv fn Rig.look(mut r: Rig, left: f64, top: f64) {
+    let held = std.mem.replace(mut r.m.notes, .None)
+    let .Some(n) = move held else { return }
+    n.roll.left = left
+    n.roll.top = top
+    n.roll.settle()
+    r.m.notes = .Some(move n)
+    r.redraw()
+}
+
+priv fn view(r: Rig) -> (f64, f64) { if r.m.notes is .Some(n) { (n.roll.left, n.roll.top) } else { (0.0, 0.0) } }
+
+test "a drag past each edge of the grid scrolls it" {
+    let (r, first, _) = two_clips()
+    // Closer, so that there is something on every side.
+    let mid = r.spot(5.2, 60)
+    r.m.wheel(mid.0, mid.1, 0.0, -200.0, CTRL)
+    r.redraw()
+    for (dx, dy) in [(1.0f64, 0.0f64), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        let from = r.spot(5.2, 60)
+        let old = view(r)
+        let edge = (if dx > 0.0 { 1438.0 } else if dx < 0.0 { GRID_X - 20.0 } else { from.0 }, if dy > 0.0 { 890.0 } else if dy < 0.0 { 500.0 } else { from.1 })
+        r.press(0, from.0, from.1)
+        r.hold(edge, 6)
+        let now = view(r)
+        assert r.m.notes_scroll()
+        assert (now.0 - old.0) * dx > 0.0 || dx == 0.0
+        assert (now.1 - old.1) * dy > 0.0 || dy == 0.0
+        assert if dx == 0.0 { now.0 == old.0 } else { now.1 == old.1 }
+        // The note is still in the grid, under the edge.
+        assert r.m.notes is .Some(n) && n.roll.lead() is .Some(x) && n.roll.x_of(x.start + 4.0) < n.roll.grid_w() && n.roll.y_of(x.pitch) > -PITCH_H && n.roll.y_of(x.pitch) < n.roll.grid_h()
+        r.key(0, 27.0)
+        assert !r.m.notes_scroll()
+        r.lift(0, edge.0, edge.1)
+        assert listed((r.m.song.clip_notes(first) ?? []).to_vec()) == "C4:1+1 E4:1.5+1"
+        r.look(old.0, old.1)
+    }
+}
+
+test "selected note clips show over each other and one is edited" {
+    let (r, first, second) = two_clips()
+    let c = r.m.song.add_note_clip(r.m.song.project().tracks[1].id, "Third", 16.0, 4.0, [roll_note(0.0, 1.0, 72)]) ?? 0
+    r.redraw()
+    for beat in [13.0f64, 17.0] { r.click(SHIFT, lane(beat, 1.0).0, LANES_Y + ROW_H + 7.0) }
+    assert r.m.picked.len() == 3 && r.m.notes is .Some(n) && n.clip == first && n.roll.clips.len() == 3
+    // A note of another clip cannot be taken hold of.
+    r.look(13.0, view(r).1)
+    let before = r.m.song.revision()
+    let behind = r.spot(12.5 + 4.0, 72)
+    r.click(0, behind.0, behind.1)
+    r.key(0, DELETE)
+    assert r.m.song.revision() == before
+    r.pick("Other, bar 4")
+    assert r.m.notes is .Some(n) && n.clip == second && r.m.picked.len() == 3 && n.roll.left == 13.0
+    let p = r.spot(15.7, 65)
+    r.click(0, p.0, p.1)
+    r.key(0, DELETE)
+    assert listed((r.m.song.clip_notes(second) ?? []).to_vec()) == "D4:1+1"
+    assert r.m.song.clip_notes(first) is .Some(xs) && xs.len() == 2 && r.m.song.clip_notes(c) is .Some(ys) && ys.len() == 1
+    // The button makes one at the start marker.
+    r.m.marker = 20.0
+    r.pick("+ New note clip")
+    assert r.m.picked.len() == 1 && r.m.picked[0] != c && r.m.notes is .Some(n) && n.clip == r.m.picked[0] && n.roll.list.is_empty() && n.roll.clips.is_empty()
+}
+
+// Where the first note of a clip that starts at `start` is in the editor, and the zoom.
+priv fn places(r: Rig, start: f64) -> (f64, f64, f64) { if r.m.notes is .Some(n) { (n.roll.x_of(start + 1.0), n.roll.y_of(60), n.roll.zoom) } else { (0.0, 0.0, 0.0) } }
+
+test "moving and trimming the clip keeps the zoom and the place" {
+    let (r, first, _) = two_clips()
+    let mid = r.spot(5.2, 60)
+    r.m.wheel(mid.0, mid.1, 0.0, -200.0, CTRL)
+    r.redraw()
+    let old = places(r, 4.0)
+    assert old.2 > 300.0
+    r.drag(0, (lane(5.0, 0.0).0, LANES_Y + 7.0), (lane(17.0, 0.0).0, LANES_Y + 7.0))
+    assert r.m.song.clip(first) is .Some(c) && c.start == 16.0
+    let now = places(r, 16.0)
+    assert std.f64.abs(now.0 - old.0) < 0.001 && now.1 == old.1 && now.2 == old.2
+    assert r.m.song.trim_end(first, 19.0) && r.m.song.trim_start(first, 16.5)
+    r.redraw()
+    assert std.f64.abs(places(r, 16.0).0 - old.0) < 0.001 && places(r, 16.0).2 == old.2
+}

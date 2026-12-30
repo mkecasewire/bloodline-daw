@@ -1,0 +1,171 @@
+namespace reference
+
+/// Streaming leaves tone alone. The other presets also set the desired balance between the four bands.
+@derive(Copy, Eq)
+pub enum Preset { Streaming, Balanced, Warm, Bright }
+
+/// A tone contour, integrated level, peak limit and peak-to-loudness difference.
+@derive(Eq)
+pub struct Target {
+    pub bands_db: Option<[f64; 4]>
+    pub lufs: f64
+    pub limit_dbtp: f64
+    pub dynamics_db: f64
+    priv usable: bool
+    priv measured: bool
+}
+
+/// -14 LUFS, -1 dBTP, 12 dB of dynamics. Balanced has equal energy per third octave; warm and bright tilt it.
+pub fn preset(kind: Preset) -> Target {
+    let bands: Option<[f64; 4]> = match kind {
+        .Streaming => .None
+        .Balanced => .Some([0.0; 4])
+        .Warm => .Some([2.0, 1.0, -1.0, -2.0])
+        .Bright => .Some([-2.0, -1.0, 1.0, 2.0])
+    }
+    Target { bands_db: bands, lufs: -14.0, limit_dbtp: -1.0, dynamics_db: 12.0, usable: true, measured: false }
+}
+
+/// A measured goal. Matching a silent or unmeasurably short recording leaves the mix untouched.
+pub fn Profile.target(p: Profile) -> Target {
+    Target {
+        bands_db: .Some(p.bands_db), lufs: p.lufs, limit_dbtp: p.peak_dbtp
+        dynamics_db: p.dynamics_db, usable: p.usable, measured: true
+    }
+}
+
+/// Changes from the default equaliser, compressor and limiter, followed by an optional output level cut.
+@derive(Eq)
+pub struct Settings {
+    pub enabled: bool = false
+    pub eq_db: [f64; 4] = [0.0; 4]
+    pub threshold_db: f64 = -18.0
+    pub ratio: f64 = 1.0
+    pub makeup_db: f64 = 0.0
+    pub ceiling_db: f64 = -1.0
+    /// The compressor's makeup gain can only boost. Use a fader after the chain to turn down.
+    pub trim_db: f64 = 0.0
+}
+
+/// A parameter of an existing effect, ready for Device.set.
+pub struct Control {
+    pub kind: u32
+    pub index: u32
+    pub value: f64
+    pub sentence: str
+}
+
+priv fn number(v: f64) -> str { std.text.fmt_f64_fixed(v, 1) }
+
+/// Human-readable explanation of any cut after the limiter.
+pub fn Settings.trim_sentence(s: Settings) -> str {
+    "Turn the output down by ${number(s.trim_db.abs())} dB."
+}
+
+/// The suggested controls, in signal order. Start with fresh devices so the default shapes and frequencies apply.
+pub fn Settings.controls(s: Settings) -> Vec<Control> {
+    let out: Vec<Control> = []
+    if !s.enabled { return out }
+    let names = ["Bass", "Low mids", "High mids", "Treble"]
+    let where = ["below 100 Hz", "around 400 Hz", "around 2500 Hz", "above 8000 Hz"]
+    for i in 0..4u64 {
+        let value = s.eq_db[i]
+        if value == 0.0 { continue }
+        let up = if value > 0.0 { "up" } else { "down" }
+        out.push(Control {
+            kind: fx.EQUALISER, index: (i * catalog.BAND_PARAMS + catalog.BAND_GAIN).to_u32(), value
+            sentence: "${names[i]} ${number(value.abs())} dB $up ${where[i]}."
+        })
+    }
+    out.push(Control {
+        kind: fx.COMPRESSOR, index: catalog.COMP_RATIO.to_u32(), value: s.ratio
+        sentence: "Set compression to ${number(s.ratio)} to 1."
+    })
+    out.push(Control {
+        kind: fx.COMPRESSOR, index: catalog.COMP_THRESHOLD.to_u32(), value: s.threshold_db
+        sentence: "Start compressing around ${number(s.threshold_db)} dB."
+    })
+    out.push(Control {
+        kind: fx.COMPRESSOR, index: catalog.COMP_MAKEUP.to_u32(), value: s.makeup_db
+        sentence: "Raise the compressor output by ${number(s.makeup_db)} dB."
+    })
+    out.push(Control {
+        kind: fx.LIMITER, index: catalog.LIMIT_CEILING.to_u32(), value: s.ceiling_db
+        sentence: "Limit sample peaks to ${number(s.ceiling_db)} dB."
+    })
+    out
+}
+
+priv fn present(bands: [f64; 4], i: u64) -> bool {
+    let strongest = -120.0f64
+    for b in bands { strongest = std.num.max(strongest, b) }
+    bands[i] > -65.0 && bands[i] >= strongest - 30.0
+}
+
+// Compare shape, independently of level. Missing or noise-floor bands cannot steer the mean or get a boost.
+priv fn equalise(source: [f64; 4], goal: [f64; 4], amount: f64) -> [f64; 4] {
+    let sum = 0.0f64
+    let count = 0.0f64
+    let eq = [0.0f64; 4]
+    for i in 0..4u64 {
+        if present(source, i) && present(goal, i) {
+            sum += goal[i] - source[i]
+            count += 1.0
+        }
+    }
+    if count < 2.0 { return eq }
+    for i in 0..4u64 {
+        if !present(source, i) || !present(goal, i) { continue }
+        let difference = goal[i] - source[i] - sum / count
+        if difference.abs() >= 0.05 { eq[i] = amount * std.num.clamp(difference, -3.0, 3.0) }
+    }
+    eq
+}
+
+/// Fits editable settings to the supplied mix. Amount is a percentage. Zero or matching the mix to itself bypasses all processing.
+pub fn suggest(rate: f32, left: [f32], right: [f32], goal: Target, amount: f64) -> Settings fails { Invalid } {
+    if !(amount >= 0.0 && amount <= 100.0) { fail .Amount }
+    if !std.f64.is_finite(goal.lufs) || !std.f64.is_finite(goal.limit_dbtp) || !std.f64.is_finite(goal.dynamics_db) {
+        fail .Setting
+    }
+    if goal.bands_db is .Some(bands) {
+        for b in bands { if !std.f64.is_finite(b) { fail .Setting } }
+    }
+    let mix = measure(rate, left, right)?
+    let s = Settings {}
+    if !mix.usable || !goal.usable || amount == 0.0 || goal == mix.target() { return s }
+    let fraction = amount / 100.0
+    s.enabled = true
+    if goal.bands_db is .Some(bands) { s.eq_db = equalise(mix.bands_db, bands, fraction) }
+    let excess = mix.dynamics_db - goal.dynamics_db
+    if excess > 1.5 {
+        s.ratio += fraction * std.num.min(1.5, excess / 6.0)
+        s.threshold_db = std.num.clamp(mix.lufs + 3.0, -60.0, 0.0)
+    }
+    let wanted = mix.lufs + fraction * (goal.lufs - mix.lufs)
+    // For measured goals interpolate the peak as well as the loudness. A preset's ceiling is a safety limit.
+    let limit = if goal.measured {
+        std.num.min(0.0, mix.peak_dbtp + fraction * (goal.limit_dbtp - mix.peak_dbtp))
+    } else { goal.limit_dbtp }
+    let headroom = 0.0f64
+    let gain = wanted - mix.lufs
+    // The limiter only sees sample peaks. Check the actual oversampled peak after each adjustment.
+    for pass in 0..5u64 {
+        s.makeup_db = std.num.clamp(gain, 0.0, 24.0)
+        s.trim_db = std.num.min(0.0, gain)
+        // The fader follows the limiter. Let it do any level cut before asking the limiter to reduce peaks.
+        s.ceiling_db = std.num.clamp(limit - s.trim_db - headroom, -24.0, 0.0)
+        let result = apply(rate, left, right, s)?
+        let after = measure(rate, result.left, result.right)?
+        let over = after.peak_dbtp - limit
+        let error = wanted - after.lufs
+        if over <= 0.0 && error.abs() < 0.1 { break }
+        if pass == 4 {
+            if over > 0.0 { s.trim_db -= over + 0.01 }
+            break
+        }
+        if over > 0.0 { headroom += over + 0.05 }
+        gain = s.makeup_db + s.trim_db + error
+    }
+    s
+}
