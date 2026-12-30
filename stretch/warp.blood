@@ -1,0 +1,80 @@
+/// Plays a recording along a map of time, with its own pitch or another one.
+namespace stretch
+
+/// Longest result, in frames.
+priv const LONGEST: f64 = 200000000.0
+// Neighbouring stretches of the map overlap this long.
+priv const BLEND: u64 = 480
+// What the phase vocoder can do in one pass.
+priv const MIN_RATIO: f64 = 0.25
+priv const MAX_RATIO: f64 = 4.0
+
+/// Frames `warp` makes at `rate` frames per second, 0 for a map or pitch it refuses. `map` holds pairs of seconds, in the
+/// recording and in the result: from 0, both rising, and evenly between two pairs.
+pub fn warped_frames(map: [f64], semitones: f64, rate: f64) -> u64 {
+    if map.len() < 4 || map.len() % 2 != 0 || !(semitones >= -48.0 && semitones <= 48.0) { return 0 }
+    if !(rate >= 8000.0 && rate <= 192000.0) || map[0] != 0.0 || map[1] != 0.0 { return 0 }
+    let pitch = std.f64.exp2(semitones / 12.0)
+    for i in 1..map.len() / 2 {
+        let from = map[2 * i] - map[2 * i - 2]
+        let to = map[2 * i + 1] - map[2 * i - 1]
+        // Written so that NaN fails.
+        if !(from > 0.0 && to > 0.0 && map[2 * i] * rate <= LONGEST && map[2 * i + 1] * rate <= LONGEST) { return 0 }
+        let ratio = to / from * pitch
+        if !(ratio >= MIN_RATIO && ratio <= MAX_RATIO) { return 0 }
+    }
+    std.f64.round(map[map.len() - 1] * rate).to_u64()
+}
+
+/// Writes the result. False, writing nothing, unless both outputs hold exactly `warped_frames` and both inputs are
+/// equally long. The recording may be shorter than the map says; what is missing is silent.
+pub fn warp(map: [f64], semitones: f64, rate: f64, left: [f32], right: [f32], mut out_l: [f32], mut out_r: [f32]) -> bool {
+    let frames = warped_frames(map, semitones, rate)
+    if frames == 0 || out_l.len() != frames || out_r.len() != frames || left.len() != right.len() { return false }
+    let pitch = std.f64.exp2(semitones / 12.0)
+    for i in 0..frames {
+        out_l[i] = 0.0
+        out_r[i] = 0.0
+    }
+    for i in 1..map.len() / 2 {
+        let from = std.f64.round(map[2 * i - 2] * rate).to_u64()
+        let start = std.f64.round(map[2 * i - 1] * rate).to_u64()
+        let end = std.num.min(frames, std.f64.round(map[2 * i + 1] * rate).to_u64() + BLEND)
+        if from >= left.len() || start >= end { break }
+        let slower = (map[2 * i + 1] - map[2 * i - 1]) / (map[2 * i] - map[2 * i - 2])
+        let need = std.f64.ceil((end - start).to_f64() / slower).to_u64() + 1
+        let to = std.num.min(left.len(), from + need)
+        let piece = stretched(left[from..to], right[from..to], slower * pitch)
+        let count = piece.len() / 2
+        for n in 0..end - start {
+            let at = n.to_f64() * pitch
+            if at >= count.to_f64() { break }
+            let (l, r) = audio.sinc_stereo_bandlimited(piece, count, at, pitch)
+            // The piece before this one has already written its end here.
+            let share = if start > 0 && n < BLEND { n.to_f32() / BLEND.to_f32() } else { 1.0 }
+            out_l[start + n] = out_l[start + n] * (1.0 - share) + l * share
+            out_r[start + n] = out_r[start + n] * (1.0 - share) + r * share
+        }
+    }
+    true
+}
+
+// `ratio` times as long at the same pitch, with left and right interleaved.
+priv fn stretched(left: [f32], right: [f32], ratio: f64) -> Vec<f32> {
+    let both: Vec<f32> = []
+    if (ratio - 1.0).abs() < 0.000001 {
+        for i in 0..left.len() {
+            both.push(left[i])
+            both.push(right[i])
+        }
+        return both
+    }
+    // Middle and side, so that what is in the middle stays there: the vocoder moves the phases of its two runs apart.
+    let mid = audio.phase_vocoder_stretch([(left[i] + right[i]) * 0.5 for i in 0..left.len()], ratio.to_f32())
+    let side = audio.phase_vocoder_stretch([(left[i] - right[i]) * 0.5 for i in 0..left.len()], ratio.to_f32())
+    for i in 0..mid.len() {
+        both.push(mid[i] + side[i])
+        both.push(mid[i] - side[i])
+    }
+    both
+}
