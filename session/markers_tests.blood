@@ -1,0 +1,66 @@
+/// Tests for the named parts of a song.
+namespace session
+
+// The markers as `name@beat`.
+priv fn parts(s: Session) -> str { std.text.join(["${x.name}@${x.beat}" for x in s.project().markers], " ") }
+
+priv fn parted_song() -> Session {
+    let s = Session.new()
+    for (beat, name) in [(16.0f64, "Chorus"), (0.0, " Verse "), (32.0, "Bridge")] { assert s.add_marker(beat, name).is_some() }
+    s
+}
+
+test "markers stay in order, one to a beat, and every edit is one undo step" {
+    let s = parted_song()
+    assert parts(s) == "Verse@0.0 Chorus@16.0 Bridge@32.0"
+    assert [x.colour for x in s.project().markers] == [1, 0, 2]
+    let rev = s.revision()
+    for beat in [16.0f64, 16.0000005, -1.0, MAX_BEATS + 1.0, std.f64.NAN, std.f64.INFINITY] {
+        assert s.add_marker(beat, "X").is_none() && !s.move_marker(2, beat)
+    }
+    assert s.add_marker(4.0, "  ").is_none() && !s.rename_marker(1, " ") && !s.set_marker_colour(1, PALETTE_SIZE)
+    assert !s.move_marker(9, 5.0) && !s.delete_marker(9) && !s.rename_marker(9, "X") && !s.set_marker_colour(9, 1)
+    assert s.revision() == rev
+    assert s.move_marker(1, 40.0) && parts(s) == "Verse@0.0 Bridge@32.0 Chorus@40.0"
+    assert s.undo() && parts(s) == "Verse@0.0 Chorus@16.0 Bridge@32.0"
+    assert s.rename_marker(1, "Drop") && s.set_marker_colour(1, 5) && s.delete_marker(2)
+    assert parts(s) == "Drop@16.0 Bridge@32.0" && s.marker(1) is .Some(x) && x.colour == 5
+    for i in 0..MAX_MARKERS - 2 { assert s.add_marker(100.0 + i.to_f64(), "P").is_some() }
+    assert s.add_marker(50.0, "P").is_none() && s.project().markers.len() == MAX_MARKERS
+}
+
+test "markers move with the bars" {
+    for (edit, from, to, want) in [
+        (Ripple.Insert, 16.0f64, 20.0f64, "Verse@0.0 Chorus@20.0 Bridge@36.0"),
+        (.Remove, 8.0, 16.0, "Verse@0.0 Chorus@8.0 Bridge@24.0"),
+        (.Remove, 16.0, 32.0, "Verse@0.0 Bridge@16.0"),
+        (.Repeat, 16.0, 32.0, "Verse@0.0 Chorus@16.0 Chorus@32.0 Bridge@48.0"),
+    ] {
+        let s = parted_song()
+        assert s.ripple(edit, from, to) && parts(s) == want
+        assert s.undo() && parts(s) == "Verse@0.0 Chorus@16.0 Bridge@32.0"
+    }
+    let s = parted_song()
+    assert s.add_marker(MAX_BEATS, "End").is_some()
+    assert !s.ripple(.Insert, 0.0, 4.0) && s.ripple(.Remove, 0.0, 4.0)
+}
+
+test "a file keeps its markers, older files have none and damaged ones are refused" {
+    let s = parted_song()
+    let text = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(text))?
+    assert copy.project() == s.project()
+    let empty = Session.new().save()
+    copy.load(std.bytes.of_str(empty.replace("\"version\":13", "\"version\":10").replace(",\"markers\":[]", "")))?
+    assert copy.project().markers.is_empty()
+    for (old, bad) in [
+        ("\"beat\":16.0", "\"beat\":32.0"), ("\"beat\":16.0", "\"beat\":-1.0"), ("\"beat\":32.0", "\"beat\":100001.0"), ("\"beat\":0.0", "\"beat\":20.0"),
+        ("\"name\":\"Verse\"", "\"name\":\"\""), ("\"colour\":2", "\"colour\":12"), ("\"id\":2", "\"id\":1"), ("\"id\":2", "\"id\":0"), ("\"id\":2", "\"id\":4"),
+    ] {
+        let broken = text.replace(old, bad)
+        assert broken != text
+        let refused = try { copy.load(std.bytes.of_str(broken))?; false } catch { LoadError { .. } => true }
+        assert refused
+    }
+}

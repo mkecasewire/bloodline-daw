@@ -336,7 +336,7 @@ test "automation survives saving, and damaged automation is refused" {
     }
     // Files from before there was automation.
     let plain = saved_song()
-    let old = plain.replace("\"version\":12", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
+    let old = plain.replace("\"version\":13", "\"version\":6").replace(",\"lanes\":[]", "").replace(",\"main_lanes\":[]", "")
     assert !old.contains("lanes")
     copy.load(std.bytes.of_str(old))?
     assert copy.save() == plain

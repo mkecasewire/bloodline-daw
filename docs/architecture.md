@@ -144,7 +144,7 @@ Groups, sends and keys together may not go round in a circle (code 8).
   of notes, `Takes.pass` apart, so `choose_take` only moves the clip's `offset`; after a split each part chooses for itself.
   A trimmed edge stops where one of the takes would leave the source. Joining needs the same take on both sides, and
   other audio in the clip ends its takes.
-- Saved files have version 12, and versions 1 to 11 still open. The number must rise with every new stored field, because
+- Saved files have version 13, and versions 1 to 12 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 64 MB, and an import whose waveform would not fit is refused.
 
 ## Effects and instruments in `session`
@@ -234,6 +234,15 @@ session edit, so undo and save need no separate preset field.
   `let_go` need a whole plan. Neither is saved or undone. `write_moves` writes what a hand did over a lane, after
   `thin_moves` has left out what nobody would hear. Writes of one `pass` in a row share one undo step.
 - Up to 2,048 lanes and 100,000 points. In the undo history eight points count as one clip.
+
+## Named parts of a song in `session`
+
+- `Project.markers` holds where the parts begin, in order, at most 1,000 and one to a beat. A marker has an id from the
+  sequence of the tracks and clips, a beat, a name and a track colour. A part lasts until the next marker.
+- `add_marker`, `rename_marker`, `move_marker`, `set_marker_colour` and `delete_marker` are one undo step each. `ripple` moves
+  markers with the bars: removed time takes its markers along and repeated time brings copies. Moving clips does not.
+- `app/parts.blood` draws the names on the ruler, where they take the place of the numbers under them, and holds their menus
+  and commands. The interface says "part", because "start marker" already means something else.
 
 ## Stretched clips in `session`
 

@@ -127,7 +127,9 @@ pub struct Project {
     pub rows: Vec<Row> = []
     /// At most one for each row and track, in no particular order.
     pub cells: Vec<Cell> = []
-    // Tracks, clips, sends, devices, rows and the clips of cells share one id sequence.
+    /// Where the named parts of the song begin, in order.
+    pub markers: Vec<Marker> = []
+    // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
 
@@ -343,6 +345,7 @@ priv fn finish(mut s: Session, move before: Project) -> bool {
     if locked || s.p.tracks.len() > MAX_TRACKS || s.p.clips.len() > MAX_CLIPS || send_count(s.p) > MAX_SENDS
         || device_count(s.p) > MAX_DEVICES || plugin_text(s.p) > MAX_PLUGIN_TEXT
         || lane_count(s.p) > MAX_LANES || point_count(s.p) > MAX_POINTS || !notes_fit(s.lists, s.p) || !cells_fit(s.p) || !keys_fit(s.p)
+        || s.p.markers.len() > MAX_MARKERS
         || !speeds_fit(s.lists, s.p) {
         s.p = before
         sweep(mut s)
@@ -378,7 +381,7 @@ priv fn weight(p: Project) -> u64 {
         for d in t.effects { settings += d.params.len() }
     }
     for d in p.main_effects { settings += d.params.len() }
-    p.clips.len() + p.cells.len() + (settings + point_count(p)) / 8 + plugin_text(p) / 128
+    p.clips.len() + p.cells.len() + p.markers.len() + (settings + point_count(p)) / 8 + plugin_text(p) / 128
 }
 
 /// Opens a gesture: every edit until `commit` becomes one undo step. Commits a gesture that is still open.
