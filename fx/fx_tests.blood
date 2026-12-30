@@ -160,8 +160,8 @@ test "the kinds and their parameters keep their numbers" {
         "21 Vocoder: Bands, Attack ms, Release ms, Shift semitones, Sibilance %, Built-in synth, Root key, Chord, Hold, Mix %, Output dB",
         "22 Filter: Type, Slope, Cutoff Hz, Resonance %, Morph %, Drive %, LFO amount oct, LFO shape, LFO sync, Mix %, LFO rate Hz, LFO time, Stereo phase °, Env amount oct, Env attack ms, Env release ms",
         "28 Tremolo and pan: Mode, Depth %, Sync, Rate Hz, Division, Shape, Hardness %, Offset °, Harmonic %, Dynamics %, Mix %",
-        "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
         "31 Bass and air: Bass overtones %, Octave below %, Bass below Hz, Air %, Air above Hz, Edge %, Spare S sounds %, Listen, Mix %",
+        "36 Rotating speaker: Speed, Mix %, Drive %, Balance %, Mic angle °, Mic distance %, Horn slow Hz, Horn fast Hz, Drum slow Hz, Drum fast Hz, Horn time s, Drum time s",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
