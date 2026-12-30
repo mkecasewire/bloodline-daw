@@ -352,6 +352,7 @@ const CALLS = {
     app_hear_mode: ['h'],
     app_hear_progress: ['h', 'time'],
     app_hear_place: ['h', 'map'],
+    app_clip_pitch: ['h', 'id', 'map'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

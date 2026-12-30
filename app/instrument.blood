@@ -454,10 +454,12 @@ priv const PAD_TOP: f64 = 5.0
 priv fn sample_touch(mut m: Model, t: Touch) -> bool {
     if !(t.phase is .Up) { return false }
     let .Some(d) = m.dock else { return false }
+    let .Some(drag) = m.drag else { return false }
+    let dropped = if drag.moved && clip_to_sampler(m, drag, t) { drag.grab.clip() } else { Option<u32>.None }
     if !d.instrument || t.x < 0.0 { return false }
     let y = t.y - (m.h - STATUS_H - m.dock_h() + 1.0 + TABS_H)
-    if y < 0.0 || t.y >= m.h - STATUS_H { return false }
-    let sample = if m.drag is .Some(drag) && drag.grab is .File { sample } { sample } else { return false }
+    if t.y >= m.h - STATUS_H || (y < 0.0 && dropped.is_none()) { return false }
+    let sample = if drag.grab is .File { sample } { sample } else if dropped.is_some() { 0 } else { return false }
     let kind = if m.song.device(d.device) is .Some(dev) { dev.kind } else { return false }
     if kind != catalog.SAMPLER && kind != catalog.DRUMS { return false }
     m.cancel_drag()
@@ -479,7 +481,7 @@ priv fn sample_touch(mut m: Model, t: Touch) -> bool {
         } else { left }
         if !wave && !file { return true }
     }
-    assign_sample(mut m, sample)
+    if dropped is .Some(clip) { drop_clip_sound(mut m, clip) } else { assign_sample(mut m, sample) }
     true
 }
 
@@ -573,7 +575,8 @@ priv fn sample_wave(mut v: ui.View<Msg>, m: Model, dev: session.Device, id: u32)
     let h = if voice_grid(m, dev.kind) { 4.0 * voice_row(m) - 33.0 } else { m.dock_h() - TABS_H - 118.0 }
     v.stack("wave", ui.Box { w: px(w + 16.0), h: px(h + 56.0) }) { mut v =>
         write(mut v, "Sample", 8.0, 8.0, w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, "Loop edits start on the next note.", 8.0, 37.0 + h, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let unsure = m.clip_sound.unsure == dev.id && dev.params[catalog.SAMPLER_ROOT.to_u64()] == PLAIN_KEY
+        write(mut v, if unsure { "No clear pitch: plays as recorded on C4." } else { "Loop edits start on the next note." }, 8.0, 37.0 + h, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         block(mut v, 8.0, 28.0, w, h, rgb(LANE))
         if m.song.sample(id) is .Some(s) {
             write(mut v, clock_text(s.seconds(), 2), 8.0, 8.0, w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))

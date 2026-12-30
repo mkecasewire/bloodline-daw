@@ -1,0 +1,147 @@
+/// Clips that become instruments, driven through the menu, the panel and what the host answers.
+namespace app;
+
+// The second clip on A.
+priv fn second(r: Rig) -> u32 { [c.id for c in r.m.song.project().clips if c.start >= 8.0][0] }
+
+priv fn Rig.from_menu(mut r: Rig, name: str) {
+    r.m.picked = [second(r)]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button(name)
+}
+
+// The host's answer to the request that is waiting.
+priv fn Rig.hears(mut r: Rig, rows: [f64]) {
+    r.m.clip_sound.heard = .Some([x for x in rows])
+    place_clip_sound(mut r.m)
+    r.redraw()
+}
+
+// A rig whose second clip on A uses 0.5 to 1.5 seconds of the two-second recording.
+priv fn trimmed() -> Rig {
+    let r = Rig.new()
+    let id = second(r)
+    assert r.m.song.trim_start(id, 9.0) && r.m.song.trim_end(id, 11.0) && r.m.song.set_clip_gain(id, 0.5)
+    r.redraw()
+    r
+}
+
+priv fn player(r: Rig, row: u64) -> session.Device {
+    let .Some(d) = r.m.song.project().tracks[row].instrument else { assert false; return session.Device { id: 0, kind: 0, on: false, params: [], samples: [] } }
+    d.clone()
+}
+
+priv fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.000001 }
+
+priv fn value(d: session.Device, index: u32) -> f64 { d.params[index.to_u64()] }
+
+test "a clip from the middle of a recording plays in tune on a new track below, as one undo step" {
+    let r = trimmed()
+    let before = r.m.song.save()
+    let clip = second(r)
+    r.from_menu("Play as instrument")
+    assert asked(mut r) == "192:$clip" && r.m.song.save() == before
+    // Twenty cents below A3, with a short slip in the attack.
+    r.hears([0.06, 62.0, 0.0, 0.4, 57.0, -20.0, 0.3, 57.0, -20.0])
+    assert names(r) == "A loop keys B"
+    let d = player(r, 1)
+    assert d.kind == catalog.SAMPLER && d.samples == [1u32]
+    assert value(d, catalog.SAMPLER_ROOT) == 57.0 && close(value(d, catalog.SAMPLER_TUNE), 20.0)
+    assert value(d, catalog.SAMPLER_START) == 0.25 && value(d, catalog.SAMPLER_END) == 0.75
+    assert value(d, catalog.SAMPLER_LOOP_START) == 0.25 && value(d, catalog.SAMPLER_LEVEL) == 0.25
+    // It is selected, its panel is open and the computer keys play it.
+    let track = r.m.song.project().tracks[1].id
+    assert r.m.live_track() == track && r.m.live_play.on && asked(mut r) == "169:1"
+    assert r.m.dock is .Some(x) && x.track == track && x.instrument && r.m.clip_sound.unsure == 0
+    let made = r.m.song.save()
+    let copy = session.Session.new()
+    copy.load(made) catch { _ => assert false }
+    assert copy.save() == made
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "without a clear pitch the plain key plays the clip as recorded, and the panel says so" {
+    let answers: Vec<Vec<f64>> = [[], [0.5, 57.0, 0.0, 0.5, 64.0, 0.0], [0.05, 57.0, 0.0], [1.0, std.f64.NAN, 0.0], [1.0, 57.0], [-1.0, 57.0, 0.0]]
+    for rows in answers {
+        let r = trimmed()
+        let id = second(r)
+        // Transposed clips follow the tempo; the sampler plays the recording at its own speed.
+        assert r.m.song.set_clip_pitch(id, 3.0) && r.m.song.set_clip_tempo(id, 100.0)
+        r.from_menu("Play as instrument")
+        r.hears(rows)
+        let d = player(r, 1)
+        assert value(d, catalog.SAMPLER_ROOT) == 60.0 && value(d, catalog.SAMPLER_TUNE) == 300.0
+        assert value(d, catalog.SAMPLER_START) == 0.25 && value(d, catalog.SAMPLER_END) == 0.75
+        assert r.m.clip_sound.unsure == d.id && r.m.notice.contains("No clear pitch")
+    }
+}
+
+test "an answer is dropped when the clip has changed or gone, and waits for a drag" {
+    for gone in [true, false] {
+        let r = trimmed()
+        let id = second(r)
+        r.from_menu("Play as instrument")
+        if gone { assert r.m.song.delete_clips([id]) } else { assert r.m.song.trim_end(id, 10.0) }
+        let before = r.m.song.save()
+        r.hears([])
+        assert r.m.song.save() == before && r.m.clip_sound.clip == 0
+    }
+    let r = trimmed()
+    r.from_menu("Play as instrument")
+    r.press(0, at(1.0), strip(0.0))
+    r.move_to(0, at(2.0), strip(0.0))
+    r.hears([])
+    assert r.m.song.project().tracks.len() == 2
+    r.lift(0, at(2.0), strip(0.0))
+    assert r.m.song.project().tracks.len() == 3 && clips(r) == "0:1+4 0:9+2 2:4+4"
+}
+
+test "clips go to the next free pad of a chosen drum machine until all are in use" {
+    let r = trimmed()
+    r.from_menu("Put on a drum pad…")
+    r.press_button("New drum machine")
+    assert names(r) == "A Drums B"
+    let track = r.m.song.project().tracks[1].id
+    let d = player(r, 1)
+    assert d.kind == catalog.DRUMS && d.samples[0] == 1 && d.samples[1] == 0
+    assert d.params[0] == catalog.PAD_SAMPLE.to_f64() && d.params[2] == 0.25 && d.params[3] == 0.5 && d.params[4] == 8.0 && close(d.params[6], 0.35)
+    assert r.m.dock is .Some(x) && x.track == track && x.pad == 0
+    // The second pad has a note, so its drum stays.
+    assert r.m.song.add_note_clip(track, "Beat", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 37, velocity: 1.0 }]).is_some()
+    let before = r.m.song.save()
+    r.from_menu("Put on a drum pad…")
+    r.press_button("Drums")
+    let next = player(r, 1)
+    assert next.samples[8] == 0 && next.samples[16] == 1 && r.m.notice.contains("pad 3, key D2")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    for _ in 0..14 { r.m.picked = [second(r)]; r.m.on_clip_sound(.Pad { track }) }
+    let full = r.m.song.save()
+    r.m.picked = [second(r)]
+    r.m.on_clip_sound(.Pad { track })
+    assert r.m.song.save() == full && r.m.notice.contains("All pads")
+}
+
+test "a clip dragged onto a pad or a sampler goes there and stays in the song" {
+    let r = instrument_rig(catalog.DRUMS)
+    let before = clips(r)
+    let id = edited(r)
+    let (x, y, w, h) = r.control("Pad 6")
+    r.drag(0, (at(1.0), strip(0.0)), (x + w / 2.0, y + h / 2.0))
+    assert clips(r) == before && r.m.dock is .Some(dock) && dock.pad == 5
+    assert r.m.song.device(id) is .Some(d) && d.samples[40] == 1 && d.params[65] == catalog.PAD_SAMPLE.to_f64()
+    r.key(CTRL, 122.0)
+    assert r.m.song.device(id) is .Some(d) && d.samples[40] == 0
+
+    let s = instrument_rig(catalog.SAMPLER)
+    let sampler = edited(s)
+    let clip = s.m.song.project().clips[0].id
+    let _ = asked(mut s)
+    s.drag(0, (at(1.0), strip(0.0)), (420.0, 540.0))
+    assert asked(mut s) == "192:$clip" && clips(s) == before
+    s.hears([1.0, 48.0, 0.0])
+    assert s.m.song.project().tracks.len() == 2
+    assert s.m.song.device(sampler) is .Some(d) && d.samples == [1u32] && value(d.to_owned(), catalog.SAMPLER_ROOT) == 48.0
+}
