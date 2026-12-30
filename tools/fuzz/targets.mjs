@@ -455,6 +455,7 @@ const CALLS = {
     app_plugin_state: ['h', 'id', 'out8'],
     app_plugin_keep: ['h', 'id', 'text'],
     app_plugin_sound: ['h', 'id', 'id', 'time'],
+    app_plugin_listens: ['h', 'id', 'channel'],
     app_plugin_status: ['h', 'id', 'channel'],
     app_plugin_cells: ['h', 'out8'],
     app_plugin_cell_input: ['h', 'id', 'id', 'out64'],

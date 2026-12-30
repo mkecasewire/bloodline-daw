@@ -1351,6 +1351,7 @@ function pluginCalls() {
     writes: () => !!ui.exports.app_plugin_writes(ui.handle),
     turned: (device, setting, phase, value) => woken(ui.exports.app_plugin_turned(ui.handle, device, setting, phase, value)),
     moved: (device, setting) => woken(ui.exports.app_plugin_moved(ui.handle, device, setting)),
+    listens: (device, has) => woken(ui.exports.app_plugin_listens(ui.handle, device, has ? 1 : 0)),
     status: (device, status) => woken(ui.exports.app_plugin_status(ui.handle, device, status)),
     cells: () => JSON.parse(text(read('app_plugin_cells', Uint8Array)) || '[]'),
     cellInput: (cell, device) => read('app_plugin_cell_input', Float64Array, cell, device),

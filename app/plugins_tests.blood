@@ -109,3 +109,34 @@ test "a plugin's setting is chosen by name and gets a lane in the plugin's own w
     r.m.vst.lanes.listed.insert(id, [PluginSetting { id: 7, name: "Band 1 Gain", value: 0.25 }])
     assert r.m.setting_name(of) == "Band 1 Frequency (missing)"
 }
+
+test "a plugin with a second input listens to a track, and says what does not reach it" {
+    let r = effects_rig()
+    let b = r.m.song.project().tracks[1].id
+    r.click_on(0, "+ Add")
+    r.click_on(0, "VST3 plugin…")
+    assert r.m.set_companion(4, 3, "") && r.m.set_plugins(std.bytes.of_str(FOUND))
+    r.redraw()
+    r.click_on(0, "Pro-Q 3, FabFilter")
+    let id = edited(r)
+    r.m.vst.status.insert(id, 2)
+    r.redraw()
+    assert r.controls("Track to listen to").is_empty()
+    r.m.vst.listens.insert(id, true)
+    r.redraw()
+    let (x, _, w, _) = r.controls("Track to listen to")[0]
+    press_on(mut r, "Track to listen to", 0)
+    let (left, _, wide, _) = r.controls("B")[r.controls("B").len() - 1]
+    assert (left - x).abs() < 6.0 && (wide - w).abs() < 6.0
+    press_on(mut r, "B", r.controls("B").len() - 1)
+    assert r.m.song.device(id) is .Some(d) && d.key == b && !d.key_before
+    press_on(mut r, "Before its effects", 0)
+    assert r.m.song.device(id) is .Some(d) && d.key_before
+    // Another plugin of that name without a second input still shows the track, to take it off.
+    r.m.vst.listens.insert(id, false)
+    r.redraw()
+    press_on(mut r, "Track to listen to", 0)
+    press_on(mut r, "No track", 0)
+    assert r.m.song.device(id) is .Some(d) && d.key == 0
+    assert r.controls("Track to listen to").is_empty()
+}

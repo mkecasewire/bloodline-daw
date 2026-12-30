@@ -624,7 +624,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
             line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
         }
         if x.kind == catalog.ROOM { room_title(mut v, m, x) }
-        if catalog.takes_key(x.kind) { draw_key(mut v, m, x) }
+        if catalog.takes_key(x.kind) || (!d.instrument && m.plugin_listens(x)) { draw_key(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, x) }
         if curve {
             group(mut v, "bands") { mut v =>
@@ -673,13 +673,13 @@ pub const FOLLOW_W: f64 = 160.0
 priv const FOLLOW_PLACE_W: f64 = 98.0
 
 // What an effect does without a track to follow.
-priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER { "No track" } else { "Its own sound" } }
+priv fn no_key(kind: u32) -> str { if kind == catalog.VOCODER || kind == session.PLUGIN { "No track" } else { "Its own sound" } }
 
 // What the effect follows, and whether it takes that before or after the effects there.
 priv fn draw_key(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { no_key(x.kind) }
-    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else { "Follows" }, 11.0, 0, TEXT)
-    value_button(mut v, "key", "Track to follow", name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
+    line(mut v, "follows", if x.kind == catalog.VOCODER { "Voice" } else if x.kind == session.PLUGIN { "Listens to" } else { "Follows" }, 11.0, 0, TEXT)
+    value_button(mut v, "key", if x.kind == session.PLUGIN { "Track to listen to" } else { "Track to follow" }, name, .Field, FOLLOW_W, 23.0, ui.Font.sized(11.0, 0), Msg.Open { menu: .Key })
     if x.key == 0 { return }
     group(mut v, "place") { mut v =>
         for before in [true, false] {
@@ -699,7 +699,8 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     for id in m.song.key_choices(d.device) { if m.song.track(id) is .Some(t) { names.push((id, t.name.clone())) } }
     let rows = std.num.min(names.len(), std.f64.floor((m.h - 20.0) / ITEM_H).to_u64())
     let columns = rows_of(names.len(), rows)
-    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W }
+    // The button for its own sounds stands to the right of a plugin's track.
+    let left = m.w - 12.0 - FOLLOW_W - if key == 0 { 0.0 } else { 8.0 + 2.0 * FOLLOW_PLACE_W } - if x.kind == session.PLUGIN { 136.0 } else { 0.0 }
     panel(mut v, m, left, m.dock_top() + 1.0 + TABS_H + 30.0, FOLLOW_W * columns.to_f64(), rows.to_f64() * ITEM_H) { mut v =>
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
             for c in 0..columns { v.col_ix(c, ui.Box { w: px(FOLLOW_W) }) { mut v =>
