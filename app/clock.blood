@@ -101,6 +101,10 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
             let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
             if !m.overs.contains(id) { m.overs.push(id) }
         }
+        if x > 0.0 && i / 2 <= tracks.len() {
+            let id = if i < 2 { 0 } else { tracks[i / 2 - 1].id }
+            if x > (m.looks.held.get_cloned(id) ?? 0.0) { m.looks.held.insert(id, x) }
+        }
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     m.stale = true

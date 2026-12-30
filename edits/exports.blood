@@ -53,3 +53,35 @@ pub fn edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32 
 priv fn recording(rate: f32, left: [f32], right: [f32]) -> Recording {
     Recording { rate, left: [x for x in left], right: [x for x in right] }
 }
+
+/// Writes up to three loops between two frames, the best one first: start, end and how badly they fit, from 0 to 1.
+/// The numbers written, 0 if the sound does not repeat.
+@export("edits_loops")
+pub fn edits_loops(rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out: [f64]) -> u32 {
+    if out.len() != 3 * MAX_LOOPS || !(from >= 0.0 && from <= to && to <= left.len().to_f64()) { return 0 }
+    let found = find_loops(recording(rate, left, right), from.to_u64(), to.to_u64()) catch {
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => return 0
+    }
+    for i in 0..found.len() {
+        out[3 * i] = found[i].start.to_f64()
+        out[3 * i + 1] = found[i].end.to_f64()
+        out[3 * i + 2] = found[i].fault
+    }
+    (3 * found.len()).to_u32()
+}
+
+/// One channel with a crossfade of up to `frames` at the end of a loop, in `out`, which is as long. False if refused.
+@export("edits_fade_loop")
+pub fn edits_fade_loop(data: [f32], start: f64, end: f64, frames: f64, mut out: [f32]) -> bool {
+    let n = data.len().to_f64()
+    if !(start >= 0.0 && start < end && end <= n && frames >= 0.0 && frames <= n) || data.any({ x => !x.is_finite() }) { return false }
+    fade_loop(data, start.to_u64(), end.to_u64(), loop_room(start.to_u64(), end.to_u64(), frames.to_u64()), mut out)
+}
+
+/// The level of the loudest quarter of a second, or -1 if refused.
+@export("edits_level")
+pub fn edits_level(rate: f32, left: [f32], right: [f32]) -> f64 {
+    loudest_part(recording(rate, left, right)) catch {
+        Invalid.Empty | Invalid.Rate | Invalid.Channels | Invalid.Sample | Invalid.Range | Invalid.Level | Invalid.NoLoudness | Invalid.TooLong => -1.0
+    }
+}

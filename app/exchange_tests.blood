@@ -203,7 +203,7 @@ test "a song without clips takes over the tempo and the bars, after a question t
     r.m.marker = 4.0
     assert r.m.open_tracks("a", std.bytes.of_str(json), [])
     r.redraw()
-    let (theirs, mine) = ("That of the file: 90 bpm, 3 beats in a bar, 1 change", "Mine: 120 bpm, 4 beats in a bar")
+    let (theirs, mine) = ("That of the file: 90 bpm, 3/4, 1 change", "Mine: 120 bpm, 4/4")
     assert r.controls(theirs).len() == 1 && r.controls(mine).len() == 1 && r.m.swap.open is .Some(x) && x.their_time
     // It is heard at that tempo from the first clip: beat 4 at 90 bpm.
     let _ = effects(mut r)

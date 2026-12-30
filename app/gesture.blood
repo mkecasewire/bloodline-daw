@@ -11,6 +11,8 @@ pub const EDGE_PX: f64 = 5.0
 /// The same in the lower part of a clip, where a drag selects time.
 priv const BODY_EDGE_PX: f64 = 2.0
 priv const CORNER_PX: f64 = 9.0
+/// From this width on a clip has its fade handles.
+pub const FADES_W: f64 = 4.0 * CORNER_PX
 pub const MAGNET_PX: f64 = 8.0
 priv const SLIDES: str = "A clip that follows the tempo cannot lie where the tempo slides. Switch off Follow tempo for it first."
 priv const NO_ROOM: str = "There is no more sound to slide in from that side."
@@ -22,7 +24,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
     // The reduced view edits nothing: a click puts the marker there, and a drag scrolls and zooms.
     if m.reduced() { return .Ruler }
     let .Some(track) = m.track_at(y) else { return .Lane }
-    let below = y - LANES_Y - m.row_y(m.row_at(y).to_u64()) - m.height(track)
+    let below = y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()) - m.height(track)
     if below >= 0.0 && m.shows_takes(track) && below < m.takes_h(track) { return m.grab_take(track, x, below) }
     // The automation lanes below the clips have gestures of their own.
     if below >= 0.0 { return .Lane }
@@ -34,7 +36,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
         if c.track != track || beat < c.start || beat >= c.end(bpm) { continue }
         // Where clips overlap, the later one is heard and lies on top.
         if p.clips.view_of().any({ x => x.track == track && x.start > c.start && x.start <= beat }) { continue }
-        return grab_clip(m, c, x - m.timeline_x(), y - LANES_Y - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
+        return grab_clip(m, c, x - m.timeline_x(), y - m.lanes_y() - m.row_y(m.row_at(y).to_u64()), m.is_folded(track))
     }
     .Lane
 }
@@ -42,7 +44,7 @@ pub fn Model.grab_lane(m: Model, x: f64, y: f64) -> Grab {
 /// What is under a point of a track's header.
 pub fn Model.grab_head(m: Model, id: u32, y: f64) -> Grab {
     let row = m.song.project().tracks.find_index({ t => t.id == id }) ?? 0
-    if y >= LANES_Y + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
+    if y >= m.lanes_y() + m.row_y(row) + m.height(id) - m.reach(EDGE_PX, 12.0) { .HeadEdge { id } } else { .Head { id } }
 }
 
 // `x` counts from the timeline's left edge, `y` from the clip's top. All of a folded clip is its name strip.
@@ -51,8 +53,8 @@ priv fn grab_clip(m: Model, c: session.Clip, x: f64, y: f64, folded: bool) -> Gr
     let to = m.x_of(c.end(m.bpm()))
     let wide = to - from
     // A finger reaches further than the name strip and the handles, which stay as small as they are.
-    let corner = m.reach(CORNER_PX, 20.0)
-    if !folded && !m.has_notes(c) && wide >= 4.0 * corner && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
+    let corner = std.f64.min(m.reach(CORNER_PX, 20.0), wide / 4.0)
+    if !folded && !m.has_notes(c) && wide >= FADES_W && y >= CLIP_HEAD_H && y < CLIP_HEAD_H + m.reach(12.0, 28.0) {
         let blends: Vec<session.Crossfade> = if c.cross_in > 0.0 || c.cross_out > 0.0 { m.song.crossfades() } else { [] }
         let (a, b) = fade_ends(m, c, blends)
         if std.f64.abs(x - (a + HANDLE / 2.0)) <= corner { return .Fade { clip: c.id, right: false } }
@@ -165,13 +167,16 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Knob { knob } => .Knob { knob }
         .Tempo => .Tempo
         .Strip { id } => .Strip { id }
+        .StripEffect { track, id } => .StripEffect { track, id }
         .Fader { knob } => .Fader { knob }
         .Device { id } => .Device { id }
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
         .Steps => .Steps
         .NotesEdge => .NotesEdge
+        .Chords => m.grab_chords(t.x)
     }
+    if !(area is .Chords) { m.chords.picked.clear() }
     if grab is .Head { id } | .Strip { id } && (t.shift || t.cmd) {
         m.choose_more(id, t.shift)
         return
@@ -189,6 +194,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Setting { id, index, strip: _ } { m.start_edit(.Setting { id, index }); return }
         if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
         if grab is .Part { id } { m.start_edit(.Part { id }); return }
+        if area is .Chords { m.open_chord(m.beat_at(t.x), true); return }
         if grab is .Ruler && m.loop_part(m.beat_at(t.x)) { return }
         if area is .Map { m.fit(); return }
         if area is .Steps && m.draws_points() { m.drop_point(t); return }
@@ -223,6 +229,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Slip { clip } => pick_clip(mut m, clip, false, was_picked)
         .Fade { clip, right: _ } => pick_clip(mut m, clip, false, was_picked)
         .Head { id } | .Strip { id } => choose_track(mut m, id)
+        .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }) }
         _ => ()
@@ -373,7 +380,9 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Setting { id, index, strip } => m.drag_setting(id, index, strip, d, t)
         .Band { id, band } => m.drag_band(id, band, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
+        .StripEffect { .. } => { let _ = m.drag_to_track(t) }
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
+        .Chord { .. } | .ChordEdge { .. } => m.drag_chord(d.grab, by, t.alt)
         .Lane => select_range(mut m, d, t)
         .Body { clip: _ } => select_range(mut m, d, t)
         .Tempo => if m.change_bpm(d.bpm.change(m.marker).bpm + std.f64.round((d.y - t.y) / 2.0)) { m.notice = "" }
@@ -387,7 +396,7 @@ priv fn drop_row(m: Model, id: u32, from: i64, y: f64) -> i64 {
     let tracks = m.song.project().tracks.view_of()
     let own = m.height(id)
     let row = std.num.clamp(m.row_at(y), 0, tracks.len().to_i64() - 1)
-    let at = y - LANES_Y
+    let at = y - m.lanes_y()
     while row != from {
         let top = m.row_y(row.to_u64())
         let bottom = top + m.height(tracks[row.to_u64()].id) + m.takes_h(tracks[row.to_u64()].id) + m.autos_h(tracks[row.to_u64()].id)
@@ -414,7 +423,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
     if !d.moved || !d.entered || m.launch.open || clip_to_sampler(m, d, d.at) { return (m.left, m.top) }
     let (sideways, updown) = match d.grab {
         .Header { .. } | .Body { .. } | .Lane | .File { .. } | .Builtin { .. } | .Cell { .. } => (true, true)
-        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
+        .Edge { .. } | .Fade { .. } | .LoopBar | .LoopEnd { .. } | .Part { .. } | .Chord { .. } | .ChordEdge { .. } | .TakeLane { .. } | .Seam { .. } => (true, false)
         .Head { .. } => (false, true)
         _ => (false, false)
     }
@@ -426,7 +435,7 @@ priv fn Model.drag_scrolled(m: Model, s: f64) -> (f64, f64) {
         left = std.f64.clamp(left + by, 0.0, std.f64.max(left, end))
     }
     if updown {
-        let by = pace(d.at.y, LANES_Y, LANES_Y + m.lanes_h()) * s
+        let by = pace(d.at.y, m.lanes_y(), m.lanes_y() + m.lanes_h()) * s
         top = std.f64.clamp(top + by, 0.0, std.f64.max(top, m.lowest()))
     }
     (left, top)
@@ -544,6 +553,7 @@ priv fn release(mut m: Model, t: Touch) {
     let .Some(d) = move held else { return }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
+        if d.grab is .StripEffect { track, id } { m.drop_strip_effect(track, id, t.cmd) }
         m.song.commit()
         m.prune()
         m.clamp_view()
@@ -572,7 +582,8 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .TakeLane { track, take: _ } => pick_piece(mut m, track, d.beat)
         .AddLevel { clip } => if clip_of(d, clip) is .Some(c) { let _ = add_dot(mut m, c, d.beat) }
         .Lane => place_marker(mut m, d, t)
-        .Ruler => seek(mut m, d, t)
+        .Ruler | .ChordLane => seek(mut m, d, t)
+        .Chord { beat } => m.hear_chord_at(beat)
         .Part { id } => m.go_to_part(id)
         .Detail { clip: _ } => seek(mut m, d, t)
         .LoopBar => seek(mut m, d, t)
@@ -581,6 +592,7 @@ priv fn click(mut m: Model, d: Drag, t: Touch) {
         .Head { id } | .Strip { id } => if m.dock is .Some(x) && x.track != id { m.target_effects(id) }
         .Device { .. } if m.dock is .Some(x) && x.instrument => m.access.focus = .Some(handle_id())
         .Device { id } => if d.shift || d.copy { m.choose_effect(id, d.shift) } else { m.pick_device(id) }
+        .StripEffect { track, id } => { m.target_effects(track); m.pick_device(id) }
         .Tempo => m.start_edit(.Tempo)
         _ => ()
     }
@@ -615,6 +627,7 @@ pub fn Model.cancel_drag(mut m: Model) {
     m.song.cancel()
     m.drop_moves()
     m.picked = d.picked
+    if d.grab is .Chord { .. } | .ChordEdge { .. } { m.chords.picked = m.chords.held.clone() }
     m.heights = d.heights
     if d.grab is .NotesEdge && d.moved { m.set_notes_h(d.notes_h) }
     if m.dock is .Some(x) { m.dock = .Some(Dock { gap: .None, ..x }) }
