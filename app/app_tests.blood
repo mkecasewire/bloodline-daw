@@ -2224,6 +2224,8 @@ test "files without a tempo or an end, with several channels in a track, and wit
         assert !r.m.import_midi("bad", bad, -1.0, -1.0) && r.m.notice.starts_with("bad was not imported")
     }
     assert !r.m.import_midi("raw", file, std.f64.NAN, 0.0) && r.m.song.revision() == before
+}
+
 test "Z zooms a tiny clip to the limit and Shift+Z restores the exact view" {
     let r = Rig.new()
     for _ in 0..18 { r.m.song.add_track("more") }

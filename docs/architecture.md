@@ -266,8 +266,7 @@ choose the folder with its audio, `13` convert that audio and build the project,
 `14` measure the main track (arg 1 start or start again, 0 stop), `15` measure the file an export would write, `24` save a copy to a project file, `25`
 choose a project file, `26` open the chosen project file, `40` the preferences were opened, `41` ask to see the output
 devices, `42` play through device arg (0 is the default), `43` ask the browser to keep
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner. `10` is kept for the
-storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins,
+storage, `44` find the companion app, `45` ask it to show a code, `46` pair with the code arg, `47` look for new plugins, `48` show the window of the plugin with device id arg, `90` open the tuner,
 `138` choose MIDI files, `139` save the MIDI file of `app_midi_file` (arg 0 the song, 1 a track, 2 clips). `10` is kept for the
 [design of stretched clips](design/devices-and-notes.md#6-new-exports-and-effects).
 
@@ -377,6 +376,7 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
   makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
 - Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
 - `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
+
 ### Edit audio
 
 `app/sound_edit.blood` holds the "Edit audio" menu of a clip and `web/edits-worker.js` its worker, which calls `edits.wasm`:
@@ -426,6 +426,7 @@ twice, at 23 MB a minute each at 48 kHz.
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is
 changed, it plays without its plugins until the companion runs. This is a cache: it is not in project files, and it is
 cleared when the browser runs out of space.
+
 ## MIDI files
 
 `app/midi.blood` joins `midi/`, which reads and writes the files, to the note clips of `session`.

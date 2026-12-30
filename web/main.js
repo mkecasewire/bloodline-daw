@@ -47,7 +47,6 @@ const EFFECT = {
   findCompanion: 44,
   showCode: 45,
   enterCode: 46,
-  tuner: 90,
   scanPlugins: 47,
   pluginWindow: 48,
   hearIdea: 55,
@@ -56,6 +55,7 @@ const EFFECT = {
   chooseInput: 85,
   countIn: 86,
   measureDelay: 87,
+  tuner: 90,
   trimClip: 100,
   guide: 136,
   chooseMidi: 138,
@@ -130,7 +130,6 @@ document.getElementById('dismiss').addEventListener('click', () => {
 
 const store = await openStore(show)
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
-const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 const ideas = createIdeas({
   ui: () => ui,
   rate: () => audio.sampleRate(),
@@ -142,9 +141,8 @@ const ideas = createIdeas({
   report: show,
 })
 const audioStore = { sample: (id) => ideas.sample(id) ?? clipJobs.audioStore.sample(id) }
-const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
+const audio = createAudio({ store: audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show, processed: (id) => pluginTracks.sample(id) })
 registerEdits(clipJobs)
-const audio = createAudio({ store: clipJobs.audioStore, readPlan, onState, onPreview, onSound: () => sendHostState(), report: show })
 const settings = openSettings()
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, report: show, kept: openRenders() })
 const plugins = createPlugins({ settings, onChange: sendCompanion, onEvent: pluginTracks.onEvent, onReady: useCompanion })
