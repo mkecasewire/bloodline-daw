@@ -940,7 +940,7 @@ app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion ap
 app_live_sets(h, json: [u8]) -> bool             news of the list of Live sets; false and no change if it is damaged
 app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32    JSON of what a Live set holds, without opening it; writes only if `out` holds it
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, bus (a group, a return or main), key (the track it listens to), plugin, instrument, name, stamp, moves, end, sound, frozen (only cells need it, because its track plays a render) }, moves with { setting, points } in seconds and values by turns, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_key_input(h, device: u32, mut out: [f64]) -> u32   the engine plan of the track that a plugin listens to, 0 if there is none
 app_plugin_listens(h, device: u32, has: bool) -> bool       whether a plugin has a second input, for its panel
@@ -2069,8 +2069,12 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
 - A render belongs to a tempo. At another one the track plays live and stays locked, and the render is used again when the
   tempo comes back. The menu offers to freeze it again.
 - `finish` refuses an edit of what is in a render: clips, instrument, devices and their lanes. `take_refusal` tells the app
-  to say so. `ripple` unfreezes the tracks it changes instead. A track with cells of the clip launcher
-  cannot be frozen.
+  to say so. `ripple` unfreezes the tracks it changes instead.
+- Cells of the clip launcher are not in a render: they stay on a frozen track and may be edited. For the engine they need the
+  instrument and effects, so `Session.wake` has the plan treat such a track as if it were not frozen, without a change of the
+  project. The app wakes a track when a launch is asked for, before the engine gets it, and until the engine reports that it plays
+  the song again; after a Stop its effects ring out. When a row that follows another may come by itself, all frozen tracks with
+  cells are awake while anything is launched. `flatten` leaves cells with their devices and puts the audio on a new track below.
 - The tracks that an effect follows, and those they follow in turn, are in the plan too, inside a group at level 0: they
   reach the effect but never the render. `key_song` picks them, with the level only of those on their way into a followed
   group or return. The host cuts the render where the part itself has ended and rung out.

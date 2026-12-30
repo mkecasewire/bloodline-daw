@@ -262,7 +262,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
         }
         check_effects(t.effects, samples, t.kind == TRACK)?
         if t.frozen is .Some(f) {
-            check(t.kind == TRACK && f.bpm.is_valid() && !p.cells.view_of().any({ c => c.track == t.id }), "invalid frozen track")?
+            check(t.kind == TRACK && f.bpm.is_valid(), "invalid frozen track")?
             let .Some(k) = sample_index(samples, f.sample) else { fail LoadError { reason: "a frozen track lacks its audio" } }
             check(within(f.seconds, MIN_CLIP_S, samples[k].seconds() + SLACK_S), "invalid frozen track")?
         }

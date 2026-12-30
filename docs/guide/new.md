@@ -7,6 +7,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Freeze tracks that have launcher clips.** The clips in the song become audio, and those in the launcher still play and can be
+  changed. Good for songs from Ableton's Session View. Right-click a track and choose **Freeze and flatten**. Read more in
+  [Mixing](mixing.md).
 - **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
   you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Launch loops while the tempo changes.** Loops in the launcher now follow every change of the song's tempo, and Ableton sets

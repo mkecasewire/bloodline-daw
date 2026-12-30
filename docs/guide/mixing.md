@@ -304,8 +304,12 @@ After a tempo change a frozen track plays its clips and effects again and stays 
 Choose **Freeze again**, or go back to the old tempo. The same goes for a bass that ducks
 under the kick: once you change the kick, the frozen bass plays live until you freeze it again.
 
+A track with clips in the launcher can be frozen too. Only its clips in the song become audio. You can still launch
+and change the clips in the launcher: the track plays live with its instrument and effects from the launch until you press **Back**.
+
 **Freeze and flatten › Flatten to audio** in the menu of a frozen track replaces its clips and effects with the
-audio for good. To do this with some clips only, select them, open the clip menu and choose
+audio for good. If it has clips in the launcher, these stay there with the instrument and effects, and the audio goes to a new
+track below. Bloodline asks before it does that. To do this with some clips only, select them, open the clip menu and choose
 **Edit › Bounce in place**. **Undo** takes back each of these.
 
 ## Measure the mix

@@ -269,3 +269,89 @@ test "a render is out of date once a followed track sounds different, and until 
         assert copy.move_clips([kick], 1.0, 0) && !plays(copy) && copy.freeze([(1, id)]) && plays(copy)
     }
 }
+
+// A short song whose track 1 has clips, an equaliser and two cells: audio and notes.
+priv fn with_cells() -> (Session, u32) {
+    let s = short_song()
+    s.add_clip(1, 1, 4.0)
+    effect_on(mut s, 1)
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_sample(row, 1, 1).is_some() && s.set_cell_sample(row, 2, 1).is_some()
+    let next = s.add_row("Two") ?? 0
+    assert s.set_cell_notes(next, 1, "Line", 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 }]).is_some()
+    (move s, row)
+}
+
+test "a track with cells is frozen, keeps them, and lets them be edited" {
+    let (s, row) = with_cells()
+    let live = planned(s)
+    let project = s.project().to_owned()
+    let id = tone(mut s, 6.0)
+    assert s.can_freeze(1) == [1] && s.freeze([(1, id)])
+    assert plan_kinds(planned(s)).is_empty() && s.project().cells == project.cells
+    // The cells are not in the render, so it stays right. An effect is in it.
+    let copy = s.project().to_owned()
+    assert s.set_cell_once(row, 1, true) && s.clear_cell(row, 1) && s.set_cell_sample(row, 1, 1).is_some()
+    assert s.sounds_as(copy, 1) && s.outdated() == 0 && s.frozen_tracks(1) == [1] && !s.take_refusal()
+    assert effect_on(mut s, 1) == 0 && s.take_refusal()
+    assert s.undo() && s.undo() && s.undo()
+
+    let json = s.save()
+    let again = Session.new()
+    again.load(std.bytes.of_str(json))?
+    assert again.project() == s.project() && again.save() == json
+    assert s.unfreeze([1]) && s.project() == project && [x for x in planned(s)[14..]] == [x for x in live[14..]]
+    assert s.undo() && s.frozen_tracks(1) == [1] && s.undo() && s.project() == project
+}
+
+test "a frozen track plays live while it is awake, without a change of the project" {
+    let (s, _) = with_cells()
+    let live = planned(s)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)])
+    let frozen = planned(s)
+    let json = s.save()
+    let rev = s.revision()
+    // Tracks without a render or without cells have nothing to wake.
+    s.wake([2, 3, 77])
+    assert s.revision() == rev && !s.is_awake(2)
+    s.wake([1, 2])
+    assert s.is_awake(1) && s.revision() != rev && s.save() == json && planned(s)[14..] == live[14..]
+    s.wake([])
+    assert !s.is_awake(1) && planned(s)[14..] == frozen[14..] && planned(s)[13] != frozen[13]
+    s.wake([1])
+    assert s.undo() && planned(s)[14..] == live[14..] && s.redo() && planned(s)[14..] == live[14..]
+    s.load(std.bytes.of_str(json))?
+    assert !s.is_awake(1)
+}
+
+test "a group with cells freezes, and flattening leaves the cells with their devices" {
+    let (s, _) = with_cells()
+    let group = s.add_group("G") ?? 0
+    assert s.set_track_group(1, group) && s.set_track_group(2, group) && s.add_clip(2, 1, 0.0).is_some()
+    effect_on(mut s, 2)
+    let render = tone(mut s, 6.0)
+    assert s.can_freeze(group) == [1, 2] && s.freeze([(1, render), (2, render)]) && s.frozen_tracks(group) == [1, 2]
+    let before = s.project().to_owned()
+    assert s.flatten(1)
+    let i = track_index(s.project(), 1) ?? 0
+    let kept: view Track = s.project().tracks[i]
+    let below: view Track = s.project().tracks[i + 1]
+    assert kept.effects.len() == 1 && kept.frozen.is_none() && s.project().cells == before.cells
+    assert below.name == "A (audio)" && below.effects.is_empty() && below.group == group && below.gain == kept.gain
+    let clips = [c.clone() for c in s.project().clips if c.sample == render]
+    assert clips.len() == 1 && clips[0].track == below.id && clips[0].start == 4.0 && clips[0].offset == 2.0
+    assert !s.project().clips.view_of().any({ c => c.track == 1 }) && s.undo() && s.project() == before
+}
+
+test "a plugin on a frozen track stays ready for its cells" {
+    let (s, a, _) = plugged()
+    let row = s.add_row("One") ?? 0
+    assert s.set_cell_sample(row, 1, 1).is_some()
+    let id = tone(mut s, 12.0)
+    let live = s.plugin_list()
+    assert live.contains("\"frozen\":false") && s.freeze([(1, id)])
+    assert s.plugin_list().contains("\"device\":$a,") && s.plugin_list() == std.text.replace(live, "\"frozen\":false", "\"frozen\":true")
+    let clip = if s.cell(row, 1) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
+    assert !cell_words(s, clip, a).is_empty()
+}

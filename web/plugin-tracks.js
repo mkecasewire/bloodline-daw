@@ -1179,6 +1179,8 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
           stages.set(row.device, stage)
           if (!companion) setStatus(stage, STATUS.offline)
         }
+        // A frozen track has the plugin in its sound already, so only its launcher cells need it.
+        stage.frozen = row.frozen
         changed ||= track.stages[place] !== stage
         const words = app.input(row.device)
         if (!sameWords(stage.words, words)) {
@@ -1394,6 +1396,6 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     },
 
     /** The names of plugins in use that tracks play without. */
-    unheard: () => [...stages.values()].filter((stage) => stage.status !== STATUS.ready && stage.status !== STATUS.stored).map((stage) => stage.name),
+    unheard: () => [...stages.values()].filter((stage) => !stage.frozen && stage.status !== STATUS.ready && stage.status !== STATUS.stored).map((stage) => stage.name),
   }
 }

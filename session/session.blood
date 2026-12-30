@@ -199,6 +199,8 @@ pub struct Session {
     priv tried: Option<(u32, Vec<notes.Note>)> = .None
     // See `hear_take`. Neither saved nor undone.
     priv heard_take: Option<(u32, u32)> = .None
+    // The frozen tracks that play live, see `wake`.
+    priv awake: Vec<u32> = []
     // Controls held by hand while the song plays; see `hold`. Neither saved nor undone.
     priv held: Vec<(Control, f64)> = []
     // See `name_setting`.
@@ -256,6 +258,7 @@ priv fn replace_project(mut s: Session, move p: Project) {
     s.making.clear()
     s.tried = .None
     s.heard_take = .None
+    s.awake = []
     s.held.clear()
     s.wrote = 0
     s.notepad = ""
@@ -630,8 +633,8 @@ pub fn Session.set_master_gain(mut s: Session, gain: f64) -> bool {
 /// During a take it leaves out the clips and cells of the tracks being recorded.
 pub fn Session.plan(s: Session, posted: f64, mut out: [f64]) -> u64 {
     let whole = posted != s.material.to_f64()
-    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
-    let (p, lists) = with_tried(with_heard(s, with_held(s.p, s.held)), s.lists, s.tried)
+    if s.held.is_empty() && s.tried.is_none() && s.heard_take.is_none() && s.awake.is_empty() { return write_plan(s.p, s.samples, s.lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out) }
+    let (p, lists) = with_tried(with_heard(s, with_awake(s, with_held(s.p, s.held))), s.lists, s.tried)
     write_plan(p, s.samples, lists, s.playable_stretches(), s.renders, s.material.to_f64(), whole, s.take.clone() ?? Take {}, s.pace, true, mut out)
 }
 
@@ -661,7 +664,8 @@ priv fn write_plan(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>, stret
     for c in p.cells {
         if take.covers(c.track) { continue }
         let r = if ready.is_empty() { Option<Render>.None } else { cell_render(p, ready, c) }
-        if r is .Some(x) && track_index(p, c.track) is .Some(i) {
+        // A frozen track that plays its render needs none of its devices.
+        if r is .Some(x) && track_index(p, c.track) is .Some(i) && !p.tracks[i].plays_frozen(p.bpm) {
             trims[i] = render_of(track_devices(p.tracks[i]), [Render { cell: 0, ..x }])
             if whole { grid[heard_cells.len()].clear() }
         }

@@ -52,6 +52,12 @@ through them as it plays, so a song with cells and such plugins starts about 20 
 group and the main track both have plugins. All tracks stay together. If a plugin answers too late, the song goes on without
 it for a moment. Without the companion, these plugins are not heard while a cell plays.
 
+## Frozen tracks
+
+You can launch cells on a [frozen track](mixing.md#freeze-a-track) and edit them. The instrument and effects run from the launch
+until **Back**, and then the track plays its frozen audio again. If a row has a row that follows it, all frozen tracks with
+cells play live while something is launched.
+
 ## Follow the tempo
 
 A loop plays at its own speed until you double-click it and choose **Follow**. It then lasts the same
