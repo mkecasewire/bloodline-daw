@@ -35,7 +35,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `spectro/` | Blood package, builds `spectro.wasm` | frequency analysis for the clip detail |
 | `score/` | pure Blood package | turning notes into sheet music and writing MusicXML |
 | `master/` | Blood package, builds `master.wasm` | tone, width and loudness of a finished mix |
-| `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends |
+| `edits/` | Blood package, builds `edits.wasm` | edits that make a new recording: reverse, normalise, mono, silence at the ends, loops |
 | `beats/` | Blood package, builds `beats.wasm` | beats and bars of live playing, and the map that makes them even |
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords and separated parts |
@@ -1078,6 +1078,14 @@ app_tuning_file(h, name: [u8], scl: [u8], kbm: [u8]) -> bool  tunes the song to 
 app_sampled_needs(h, mut out: [u8]) -> u32       recordings of the sound being loaded as JSON; bytes needed, 0 once cancelled
 app_sampled_twin(h, id, after) -> u32            the next sample above `after` that looks like this one, or 0
 app_sampled_add(h, ids: [u32], about: [f64]) -> bool  makes the instrument; rate and loop of each recording's own file in `about`
+app_recordings_wanted(h) -> bool                 files dropped now are for a new instrument
+app_recordings_open(h, names: [u8]) -> bool      begins one from a JSON list of paths
+app_recordings_unsure(h, mut out: [u32]) -> u32  the places in that list whose pitch the host has to find
+app_recordings_heard(h, index, dur, rows: [f64]) -> bool  its notes as length, key and cents above it; none if nothing was heard
+app_recordings_place(h) -> bool                  asks to load them all, with request 178
+app_zones_job(h, mut out: [u8]) -> u32           work on recordings for the zone panel as JSON; 0 once it is not wanted
+app_zones_done(h, id, rows: [f64]) -> bool       its results, see `Model.zones_done`; false and the host takes back what it made
+app_zones_sfz(h, mut out: [u8]) -> u32           the open instrument as JSON: name, SFZ text, and a path for each recording
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
@@ -1137,6 +1145,10 @@ storage, `44` find the companion app (0), start it (1) or open the page to downl
 
 SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178` to load the recordings of the chosen sound;
 `179` is kept for them. See the [design](design/sampled-instruments.md).
+
+`240` chooses recordings for a new instrument, `243` does the work of `app_zones_job` with the number arg, and `244` saves what
+`app_zones_sfz` says as a ZIP. `Session.set_zones` changes the zones of an instrument, which makes new material: the host then
+reads a whole plan and uploads the recordings.
 
 `188` chooses the Scala file of a tuning, with its keyboard map; `189` is kept for tunings.
 
@@ -1796,6 +1808,9 @@ until a sound is placed.
 ```
 edits_render(kind: u32, target: f64, rate: f32, left: [f32], right: [f32], mut out_left: [f32], mut out_right: [f32]) -> u32
 edits_sound(rate: f32, left: [f32], right: [f32], mut out: [f64]) -> u32    first frame to keep and the one after the last
+edits_level(rate: f32, left: [f32], right: [f32]) -> f64                    RMS of the loudest quarter of a second, -1 if refused
+edits_loops(rate: f32, left: [f32], right: [f32], from: f64, to: f64, mut out: [f64]) -> u32    up to three loops as start, end and fault
+edits_fade_loop(data: [f32], start: f64, end: f64, frames: f64, mut out: [f32]) -> bool         a channel whose loop ends as its beginning sounds
 ```
 
 `edits_render` returns the channels it wrote, 0 if it refuses. An empty right channel means mono. Only the part that the

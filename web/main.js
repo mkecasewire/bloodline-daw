@@ -67,6 +67,8 @@ import { createMidiOut } from './midi-out.js'
 import { breathe, chunks, drainEffects, lend, planBpm, planSamples, pull } from './wasm.js'
 import { pieceName, zipFiles } from './export-zip.js'
 import { runMixJob } from './mixes.js'
+import { melody } from './listen.js'
+import { createZones } from './zones.js'
 import { filmFile, readFilm } from './film-export.js'
 import { exportFilename, loadExportPrefs, saveExportPrefs, tagsOf } from './wav.js'
 
@@ -164,6 +166,9 @@ const EFFECT = {
   clicks: 194,
   soundNote: 193,
   hearChord: 245,
+  chooseRecordings: 240,
+  zoneJob: 243,
+  saveZones: 244,
   tuner: 90,
   video: 80,
   drumSteps: 121,
@@ -430,6 +435,18 @@ const ideas = createIdeas({
   cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
   keep: store.putSample,
   report: show,
+})
+const zones = createZones({
+  ui: () => ui,
+  read: (id) => store.sample(id),
+  add: importSample,
+  cancel: (id) => ui.exports.app_import_cancel(ui.handle, id),
+  keep: store.putSample,
+  decode: (file) => audio.decode(file),
+  melody,
+  zip: zipFiles,
+  download,
+  status,
 })
 const makeBuiltin = createMaker(loadEngine)
 const builtin = createBuiltin({
@@ -1249,6 +1266,12 @@ function perform(effect, argument) {
       return exportDawproject(!!argument)
     case EFFECT.chooseSampled:
       return chooseInstrument(!!argument)
+    case EFFECT.chooseRecordings:
+      return chooseRecordings()
+    case EFFECT.zoneJob:
+      return enqueue(() => zones.work(argument))
+    case EFFECT.saveZones:
+      return enqueue(zones.save)
     case EFFECT.chooseScala:
       return chooseScala()
     case EFFECT.loadSampled:
@@ -2373,6 +2396,18 @@ function chooseInstrument(folder) {
   input.click()
 }
 
+function chooseRecordings() {
+  const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'audio/*' })
+  input.onchange = () => enqueue(() => openRecordings(zones.wanted([...input.files])))
+  input.click()
+}
+
+// The app then asks for the loading, as for a sound of a file.
+async function openRecordings(files) {
+  const source = files.length && await zones.open(files)
+  if (source) instrument = source
+}
+
 // A tuning is a Scala scale, and may have a keyboard map in a file of its own.
 function chooseScala() {
   const input = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: '.scl,.kbm' })
@@ -3428,7 +3463,9 @@ async function openWhole(entries, files) {
   const folders = entries.some((entry) => entry.isDirectory)
   // The import of single files says which of them cannot be read, and takes only the first of very many.
   const selection = await openZip(folders ? await reaperDrop(entries).catch(() => []) : files)
-  if (holdsInstrument(selection)) await openInstrument(selection)
+  const recordings = holdsInstrument(selection) ? [] : zones.wanted(selection)
+  if (recordings.length) await openRecordings(recordings)
+  else if (holdsInstrument(selection)) await openInstrument(selection)
   else if (findDawproject(selection)) await openDawproject(findDawproject(selection))
   else if (selection.some((file) => /\.rpp$/i.test(file.name)) || (!folders && files.some((file) => /\.zip$/i.test(file.name)))) await openReaper(selection)
   else return false

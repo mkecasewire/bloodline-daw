@@ -445,7 +445,7 @@ priv fn same_routes(a: Track, b: Track) -> bool {
     for i in 0..a.sends.len() {
         if a.sends[i].id != b.sends[i].id || a.sends[i].to != b.sends[i].to || a.sends[i].before != b.sends[i].before { return false }
     }
-    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b))
+    a.lanes == b.lanes && a.frozen == b.frozen && same_notes(a.effects, b.effects) && same_chain(track_devices(a), track_devices(b)) && same_zones(a, b)
         && same_macro_lanes(a.lanes, a.macros, b.macros, track_devices(a))
 }
 
@@ -859,7 +859,7 @@ priv fn changes_of(p: Project) -> Vec<f64> {
 
 priv fn flag(on: bool) -> f64 { if on { 1.0 } else { 0.0 } }
 
-// The zones of a sampled instrument never change, so only a whole plan has them.
+// Other zones of a sampled instrument make new material, so only a whole plan has them.
 priv fn sent_params(d: Device, whole: bool) -> u64 { if whole { d.params.len() } else { d.params.len() - d.zones().len() } }
 
 priv fn put_device(mut out: [f64], mut at: u64, d: Device, params: u64, owner: u64, role: f64) {

@@ -27,6 +27,9 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) Read more in [Mixing](mixing.md).
 - **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound, or split the
   keyboard between two. [Add a layer](app) Read more in [Choose an instrument](instruments.md).
+- **Build an instrument from your own recordings.** Drop them all at once and Bloodline puts each on its keys, by its name or its
+  pitch. A map then shows every zone to drag, and finds loops for held notes. It also opens for SF2 and SFZ instruments.
+  [New instrument from recordings…](app) Read more in [SF2 and SFZ instruments](soundfonts.md).
 - **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
   same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
 - **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
