@@ -1,0 +1,195 @@
+namespace glitch
+
+priv fn test_device(rate: f32) -> Device {
+    let .Some(d) = Device.new(rate) else {
+        assert false
+        return test_device(48000.0)
+    }
+    move d
+}
+
+test "invalid settings, clocks and channel lengths leave the stream alone" {
+    for rate in [7999.0f32, 192001.0, std.f32.INFINITY, std.f32.NAN] { assert Device.new(rate) is .None }
+    let d = test_device(48000.0)
+    for k in 0..PARAMS.len() {
+        let p = PARAMS[k]
+        for value in [p.min, p.max, p.default] { assert d.set(k.to_u32(), value) }
+        for bad in [p.min - 0.1, p.max + 0.1, std.f64.NAN, std.f64.NEG_INFINITY, std.f64.INFINITY] {
+            assert !d.set(k.to_u32(), bad)
+        }
+        if p.whole { assert !d.set(k.to_u32(), 0.25) }
+    }
+    assert !d.set(PARAMS.len().to_u32(), 0.0)
+    assert !d.set(std.u32.MAX, 0.0)
+    let left: [f32; 4097] = [0.5; 4097]
+    let right: [f32; 4097] = [-0.25; 4097]
+    assert !d.process(mut left, mut right, 0.0, 120.0)
+    assert !d.process(mut left, mut right[0..64], 0.0, 120.0)
+    for bpm in [19.9f64, 400.1, std.f64.INFINITY, std.f64.NAN] {
+        assert !d.process(mut left[0..1], mut right[0..1], 0.0, bpm)
+    }
+    for beat in [std.f64.NEG_INFINITY, std.f64.MAX, std.f64.NAN] {
+        assert !d.process(mut left[0..1], mut right[0..1], beat, 120.0)
+    }
+    assert d.process(mut left[0..0], mut right[0..0], 0.0, 120.0)
+    assert d.set(MODE, 1.0)
+    assert d.process(mut left[0..4096], mut right[0..4096], 0.0, 120.0)
+    assert left[0] == 0.0 && right[0] == 0.0
+    assert left[4096] == 0.5 && right[4096] == -0.25
+}
+
+@budget(max_heap_allocs: 0)
+priv fn perform(mut d: Device, mut l: [f32], mut r: [f32], block: u64) {
+    d.reset()
+    let beat: f64 = -0.187
+    let at: u64 = 0
+    for mode in [0.0f64, 1.0, 1.0, 2.0, 3.0, 3.0, 4.0, 5.0, 6.0, 0.0] {
+        assert d.set(MODE, mode)
+        assert d.set(SWING, 0.63)
+        assert d.set(TAPE_BEATS, 0.125)
+        assert d.set(STOP, if at == 5 * 14837 { 0.0 } else { 1.0 })
+        let bpm = if at < 2 * 14837 { 167.0 } else { 237.0 }
+        if mode == 4.0 { beat = 123.375 }
+        let end = at + 14837
+        let start = at
+        while at < end {
+            let to = std.num.min(at + block, end)
+            let pos = beat + (at - start).to_f64() * bpm / (60.0 * 44100.0)
+            assert d.process(mut l[at..to], mut r[at..to], pos, bpm)
+            at = to
+        }
+        beat += 14837.0 * bpm / (60.0 * 44100.0)
+    }
+}
+
+test "all modes follow the same clock in blocks of 1, 64 and 4096 with no allocation" {
+    let d = test_device(44100.0)
+    let a: Vec<f32> = Vec.filled(148370, 0.0)
+    let b: Vec<f32> = Vec.filled(148370, 0.0)
+    for i in 0..a.len() {
+        a[i] = std.f64.sin(0.04 * i.to_f64()).to_f32()
+        b[i] = std.f64.cos(0.09 * i.to_f64()).to_f32()
+    }
+    let l = a.clone()
+    let r = b.clone()
+    perform(mut d, mut l, mut r, 1)
+    for block in [64u64, 4096] {
+        let left = a.clone()
+        let right = b.clone()
+        perform(mut d, mut left, mut right, block)
+        assert left == l && right == r
+    }
+}
+
+test "zero mix preserves every dry frame across switches and loop wraps" {
+    let d = test_device(8000.0)
+    assert d.set(MIX, 0.0)
+    assert d.set(DIVISION, 4.0)
+    for mode in 0..7u32 {
+        assert d.set(MODE, mode.to_f64())
+        let l: [f32; 2048] = [0.0; 2048]
+        let r: [f32; 2048] = [0.0; 2048]
+        for k in 0..l.len() { l[k] = k.to_f32(); r[k] = -l[k] }
+        assert d.process(mut l, mut r, mode.to_f64() * 0.512, 120.0)
+        for k in 0..l.len() { assert l[k] == k.to_f32() && r[k] == -l[k] }
+    }
+}
+
+test "a closed gate starts silent and opens on the swung frame" {
+    let d = test_device(8000.0)
+    assert d.set(MODE, 4.0)
+    assert d.set(PATTERN, 2.0)
+    assert d.set(SWING, 0.5)
+    let l: [f32; 2400] = [1.0; 2400]
+    let r: [f32; 2400] = [-0.25; 2400]
+    assert d.process(mut l, mut r, 0.0, 120.0)
+    for k in 0..1250u64 { assert l[k] == 0.0 && r[k] == 0.0 }
+    assert l[1250] > 0.0 && l[1250] < 0.1
+    assert l[1999] == 1.0 && l[2000] < 1.0 && l[2015] == 0.0
+    for k in 0..l.len() { assert r[k] == -0.25 * l[k] }
+}
+
+test "loop seams, engagement and release have no step larger than the input sine" {
+    let rate = 48000.0
+    let angle = 220.0 * std.f64.TAU / rate
+    let bound = (2.0 * std.f64.sin(angle * 0.5)).to_f32()
+    for mode in [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
+        let d = test_device(rate.to_f32())
+        let previous: f32 = 0.0
+        for block in 0..26u64 {
+            if block == 8 { assert d.set(MODE, mode) }
+            if block == 24 { assert d.set(MODE, 0.0) }
+            let l: [f32; 4096] = [0.0; 4096]
+            let r: [f32; 4096] = [0.0; 4096]
+            let start = block * l.len()
+            for k in 0..l.len() { l[k] = std.f64.sin((start + k).to_f64() * angle).to_f32() }
+            assert d.process(mut l, mut r, start.to_f64() * 111.0 / (rate * 60.0), 111.0)
+            for k in 0..l.len() {
+                let edge = (block == 8 || block == 24) && k < 96
+                if mode <= 4.0 || edge { assert (l[k] - previous).abs() <= bound }
+                assert r[k] == 0.0
+                previous = l[k]
+            }
+        }
+    }
+}
+
+test "a repeat across opposite peaks of a bass tone stays within its natural slope" {
+    for hz in [31.0f64, 111.0] {
+        let d = test_device(48000.0)
+        let angle = hz * std.f64.TAU / 48000.0
+        let bound = (2.0 * std.f64.sin(angle * 0.5)).to_f32()
+        let previous: f32 = 1.0
+        assert d.set(DIVISION, 0.0)
+        for block in 0..40u64 {
+            if block == 10 { assert d.set(MODE, 1.0) }
+            if block == 35 { assert d.set(MODE, 0.0) }
+            let l: [f32; 2400] = [0.0; 2400]
+            let r: [f32; 2400] = [0.0; 2400]
+            for k in 0..l.len() { l[k] = std.f64.cos((block * l.len() + k).to_f64() * angle).to_f32() }
+            assert d.process(mut l, mut r, block.to_f64() / 10.0, 120.0)
+            for x in l {
+                assert (x - previous).abs() <= bound
+                previous = x
+            }
+        }
+    }
+}
+
+test "a natural attack on the first frame of the captured slice repeats intact" {
+    let d = test_device(8000.0)
+    assert d.set(DIVISION, 4.0)
+    let l: [f32; 250] = [0.0; 250]
+    let r: [f32; 250] = [0.0; 250]
+    l[0] = 1.0
+    r[0] = -0.75
+    assert d.process(mut l, mut r, 0.0, 120.0)
+    assert d.set(MODE, 1.0)
+    for n in 1..=4u64 {
+        l[0] = 0.0
+        r[0] = 0.0
+        assert d.process(mut l, mut r, n.to_f64() / 16.0, 120.0)
+        assert l[0] == 1.0 && r[0] == -0.75
+        for k in 1..l.len() { assert l[k].abs() < 1.0e-6 && r[k].abs() < 1.0e-6 }
+    }
+}
+
+test "every mode contains nonfinite samples and reset forgets old audio" {
+    for mode in 0..7u32 {
+        let d = test_device(8000.0)
+        assert d.set(MODE, mode.to_f64())
+        let l: [f32; 4096] = [0.5; 4096]
+        let r: [f32; 4096] = [-1.0; 4096]
+        l[0] = std.f32.NAN
+        r[1] = std.f32.INFINITY
+        l[2] = std.f32.NEG_INFINITY
+        r[3] = std.f32.MAX
+        assert d.process(mut l, mut r, -4.0, 400.0)
+        for k in 0..l.len() { assert std.f32.is_finite(l[k]) && std.f32.is_finite(r[k]) }
+        d.reset()
+        std.slice.fill(mut l, 0.0)
+        std.slice.fill(mut r, 0.0)
+        assert d.process(mut l, mut r, 0.0, 20.0)
+        for k in 0..l.len() { assert l[k] == 0.0 && r[k] == 0.0 }
+    }
+}

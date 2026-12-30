@@ -1,0 +1,232 @@
+/// A stereo dynamic equaliser. The six detectors hear the input, the equaliser bands run in series.
+namespace dyneq
+
+/// The largest stereo block accepted by Device.process, in frames.
+pub const MAX_BLOCK: u64 = 4096
+
+/// Linked detector peak in dBFS and signed change currently applied, in dB.
+@derive(Copy)
+pub struct Reading {
+    pub level_db: f64 = -240.0
+    pub gain_db: f64 = 0.0
+}
+
+/// Two integrator states of a trapezoidal state-variable filter.
+@derive(Copy)
+priv struct Filter {
+    one: f64 = 0.0
+    two: f64 = 0.0
+}
+
+@inline
+priv fn flush(x: f64) -> f64 { if x.abs() < 1.0e-30 { 0.0 } else { x } }
+
+/// Simper's trapezoidal SVF, shared by the detector and audio path. Return band-pass and low-pass.
+@inline
+priv fn Filter.run(mut s: Filter, x: f64, g: f64, inv: f64) -> (f64, f64) {
+    let bp = (s.one + g * (x - s.two)) * inv
+    let lp = s.two + g * bp
+    s.one = flush(2.0 * bp - s.one)
+    s.two = flush(2.0 * lp - s.two)
+    (bp, lp)
+}
+
+// Shape uses two weights so a shelf can glide directly to the other shelf. The balance is bell.
+priv const LOW: u64 = SHAPE
+priv const HIGH: u64 = 9
+priv const HOLD: u64 = 10
+
+priv struct Band {
+    now: [f64; 11] = [0.0; 11]
+    target: [f64; 11] = [0.0; 11]
+    left: u64 = 0
+    ratio_g: f64 = 1.0
+    sense_l: Filter = Filter {}
+    sense_r: Filter = Filter {}
+    eq_l: Filter = Filter {}
+    eq_r: Filter = Filter {}
+    peak: f64 = 0.0
+    hold: u64 = 0
+    change: f64 = 0.0
+    reading: Reading = Reading {}
+}
+
+priv fn Band.set(mut b: Band, i: u64, value: f64, rate: f64, fresh: bool) {
+    let before = b.target
+    // Precompute the costly functions once per edit. Positive g and k stay positive through a glide.
+    match i {
+        SHAPE => {
+            b.target[LOW] = if value == LOW_SHELF.to_f64() { 1.0 } else { 0.0 }
+            b.target[HIGH] = if value == HIGH_SHELF.to_f64() { 1.0 } else { 0.0 }
+        }
+        FREQ => {
+            let hz = std.f64.min(value, rate * 0.49)
+            b.target[FREQ] = std.f64.tan(std.f64.PI * hz / rate)
+            b.target[HOLD] = std.f64.ceil(0.5 * rate / hz)
+        }
+        Q => b.target[Q] = 1.0 / value
+        RATIO => b.target[RATIO] = 1.0 - 1.0 / value
+        ATTACK | RELEASE => b.target[i] = std.f64.exp(-1000.0 / (rate * value))
+        _ => b.target[i] = value
+    }
+    if fresh {
+        b.now = b.target
+    } else if before != b.target {
+        b.left = std.f64.round(rate * 0.01).to_u64()
+        b.ratio_g = std.f64.pow(b.target[FREQ] / b.now[FREQ], 1.0 / b.left.to_f64())
+    }
+}
+
+@inline
+priv fn Band.advance(mut b: Band) {
+    if b.left == 0 { return }
+    b.left -= 1
+    if b.left == 0 {
+        b.now = b.target
+        if b.now[ON] == 0.0 { b.clear() }
+        return
+    }
+    let step = 1.0 / (b.left + 1).to_f64()
+    for i in 0..11u64 {
+        if i == FREQ { b.now[i] *= b.ratio_g }
+        else { b.now[i] += step * (b.target[i] - b.now[i]) }
+    }
+}
+
+priv fn Band.clear(mut b: Band) {
+    b = Band { now: b.target, target: b.target }
+}
+
+/// The three detector outputs are unity at DC, the centre and Nyquist respectively.
+@inline
+priv fn sense(mut f: Filter, x: f64, g: f64, k: f64, inv: f64, low: f64, high: f64) -> f64 {
+    let (bp, lp) = f.run(x, g, inv)
+    let band = k * bp
+    let hp = x - lp - band
+    (low * lp + high * hp + (1.0 - low - high) * band).abs()
+}
+
+/// Hold a peak for half a cycle to bridge zero crossings, then smooth the requested dB change.
+@inline
+priv fn Band.detect(mut b: Band, l: f64, r: f64) {
+    let g = b.now[FREQ]
+    let k = b.now[Q]
+    let inv = 1.0 / (1.0 + g * (g + k))
+    let a = sense(mut b.sense_l, l, g, k, inv, b.now[LOW], b.now[HIGH])
+    let c = sense(mut b.sense_r, r, g, k, inv, b.now[LOW], b.now[HIGH])
+    let level = std.f64.max(a, c)
+    if level >= b.peak || b.hold == 0 {
+        b.peak = level
+        b.hold = b.now[HOLD].to_u64()
+        b.reading.level_db = 20.0 * std.f64.log10(std.f64.max(1.0e-12, level))
+    } else { b.hold -= 1 }
+    let above = std.f64.max(0.0, b.reading.level_db - b.now[THRESHOLD])
+    let limit = b.now[GAIN]
+    let amount = std.f64.min(limit.abs(), above * b.now[RATIO])
+    let target = if limit < 0.0 { -amount } else { amount }
+    let decay = if amount > b.change.abs() { b.now[ATTACK] } else { b.now[RELEASE] }
+    b.change = target + decay * (b.change - target)
+    if b.change.abs() < 1.0e-8 { b.change = 0.0 }
+    b.reading.gain_db = b.now[ON] * b.change
+}
+
+/// Mix the SVF outputs as in fx/equaliser.blood. At zero gain the correction vanishes exactly.
+/// Continue running the integrators at rest so an attack never starts from an empty filter.
+@inline
+priv fn Band.apply(mut b: Band, l: f64, r: f64) -> (f64, f64) {
+    let low = b.now[LOW]
+    let high = b.now[HIGH]
+    let bell = 1.0 - low - high
+    let db = b.reading.gain_db
+    let a = if db == 0.0 { 1.0 } else { std.f64.exp(db * 0.05756462732485114) }
+    let root = std.f64.sqrt(a)
+    let g = b.now[FREQ] * (bell + low / root + high * root)
+    let k = b.now[Q] * (low + high + bell / a)
+    let inv = 1.0 / (1.0 + g * (g + k))
+    let (bl, ll) = b.eq_l.run(l, g, inv)
+    let (br, lr) = b.eq_r.run(r, g, inv)
+    if db == 0.0 { return (l, r) }
+    let delta = a * a - 1.0
+    let direct = 1.0 + high * delta
+    let band = b.now[Q] * (bell * delta / a + low * (a - 1.0) + high * (1.0 - a) * a)
+    let bass = (low - high) * delta
+    (direct * l + band * bl + bass * ll, direct * r + band * br + bass * lr)
+}
+
+/// One zero-latency stereo equaliser and its detector and filter history.
+pub struct Device {
+    priv rate: f64
+    priv bands: [Band; 6]
+    priv fresh: bool = true
+}
+
+/// Creates a bypassed equaliser, or none outside 8 to 192 kHz.
+pub fn Device.new(rate: f32) -> Option<Device> {
+    if !(rate >= 8000.0 && rate <= 192000.0) { return .None }
+    let d = Device { rate: rate.to_f64(), bands: [Band {}, Band {}, Band {}, Band {}, Band {}, Band {}] }
+    for i in 0..BANDS * BAND_PARAMS {
+        if param(i.to_u32()) is .Some(p) { d.bands[i / BAND_PARAMS].set(i % BAND_PARAMS, p.default, d.rate, true) }
+    }
+    .Some(move d)
+}
+
+/// Changes one valid control immediately before playback or over 10 ms while running.
+@budget(max_heap_allocs: 0)
+pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
+    let .Some(p) = param(index) else { return false }
+    if !p.accepts(value) { return false }
+    let i = index.to_u64()
+    d.bands[i / BAND_PARAMS].set(i % BAND_PARAMS, value, d.rate, d.fresh)
+    true
+}
+
+/// Clears filter and detector history and finishes all pending glides.
+@budget(max_heap_allocs: 0)
+pub fn Device.reset(mut d: Device) {
+    for band in mut d.bands { band.clear() }
+    d.fresh = true
+}
+
+/// Band display values for indices zero to five.
+pub fn Device.reading(d: Device, index: u32) -> Option<Reading> {
+    if index.to_u64() >= BANDS { return .None }
+    .Some(d.bands[index.to_u64()].reading)
+}
+
+/// Largest active cut, in positive dB as for fx.Device.reduction.
+pub fn Device.reduction(d: Device) -> f32 {
+    let amount: f64 = 0.0
+    for band in d.bands { amount = std.f64.max(amount, -band.reading.gain_db) }
+    amount.to_f32()
+}
+
+/// Frames of latency. This effect needs no lookahead.
+pub fn Device.latency(_d: Device) -> u32 { 0 }
+
+@inline
+priv fn output(x: f64) -> f32 {
+    std.f64.clamp(x, -3.4028234663852886e38, 3.4028234663852886e38).to_f32()
+}
+
+/// Processes equal-length stereo blocks of up to 4096 frames in place. Nonfinite samples count as silence.
+@budget(max_heap_allocs: 0)
+pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
+    if left.len() != right.len() || left.is_empty() || left.len() > MAX_BLOCK { return }
+    d.fresh = false
+    for i in 0..left.len() {
+        let l = if left[i].is_finite() { left[i].to_f64() } else { 0.0 }
+        let r = if right[i].is_finite() { right[i].to_f64() } else { 0.0 }
+        let x = l
+        let y = r
+        for b in mut d.bands {
+            b.advance()
+            if b.now[ON] == 0.0 { continue }
+            b.detect(l, r)
+            let pair = b.apply(x, y)
+            x = pair.0
+            y = pair.1
+        }
+        left[i] = output(x)
+        right[i] = output(y)
+    }
+}

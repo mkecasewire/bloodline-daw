@@ -59,6 +59,16 @@ test('devices and sends do not hide the clips, and the samples of devices count'
   assert.deepEqual([planSamples(sends), planSeconds(sends)], [[9, 7], 3.5])
 })
 
+test('the last note counts for the length, but not in a plan without material', () => {
+  const words = [...plan(clip(7, 2, 1.5)), 1, 9.25, 60, 0.8, 2, 4, 62, 0.8]
+  words[16] = 2
+  words[words.length - 9] = 2
+  assert.equal(planSeconds(Float64Array.from(words)), 9.25)
+  const small = words.slice(0, 26)
+  small[14] = small[15] = small[16] = 0
+  assert.equal(planSeconds(Float64Array.from(small)), 0)
+})
+
 test('effects are drained in order with their arguments', () => {
   const queue = [[3, 1.5], [1, 0], [5, 0]]
   let last
