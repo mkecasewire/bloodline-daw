@@ -332,3 +332,33 @@ test('a key played by hand sounds in the next block of a stopped song and moves 
   p.send({ type: 'live', track: 7, pitch: NaN, velocity: 'x', on: true })
   assert.equal(p.render(1)[0][0], 0)
 })
+
+test('Room keeps the old recording while a replacement loads and passes missing audio through', () => {
+  const p = loaded()
+  const setRoom = (serial, id) => {
+    const words = Float64Array.from([
+      ...PLAN.slice(0, 26), 2, 0, 0, 19, 9, 1,
+      0, 100, 0, 0, 0, 0, 0, 100, 3, id, ...PLAN.slice(26),
+    ])
+    words.set([1, 9, 1], 9)
+    p.send({ type: 'plan', words, serial, waitForRooms: true })
+  }
+  const upload = (serial, id, level) => {
+    p.send({ type: 'begin', id, channels: 1, frames: 1 })
+    p.send({ type: 'write', id, at: 0, parts: [Float32Array.of(level)] })
+    p.send({ type: 'roomsReady', serial })
+  }
+  setRoom(1, 6)
+  upload(1, 6, 0.5)
+  p.send({ type: 'play', at: 0, seq: 1 })
+  const output = () => p.render(16)[0][127]
+  assert.equal(output(), 0.25)
+  setRoom(2, 7)
+  p.send({ type: 'roomsReady', serial: 1 })
+  assert.equal(output(), 0.25)
+  upload(2, 7, -0.25)
+  assert.equal(output(), -0.125)
+  setRoom(3, 8)
+  p.send({ type: 'roomsReady', serial: 3 })
+  assert.equal(output(), 0.5)
+})

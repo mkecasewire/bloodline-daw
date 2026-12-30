@@ -47,7 +47,10 @@ priv fn open_instrument(mut m: Model, track: u32) {
 priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
     if msg is .Open { track } { open_instrument(mut m, track); return }
     let .Some(d) = m.dock else { return }
-    if !d.instrument { return }
+    if !d.instrument {
+        if msg is .Assign { sample } { assign_room(mut m, d.device, sample) }
+        return
+    }
     match msg {
         .Open { .. } => {}
         .Choose { kind } => {

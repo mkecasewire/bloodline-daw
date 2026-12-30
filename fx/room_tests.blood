@@ -1,0 +1,87 @@
+namespace fx
+
+priv fn room_tap(level: f32) -> convolve.Prepared {
+    let .Some(p) = move convolve.prepare(8000.0, [[level]], convolve.Settings {}) else {
+        assert false
+        return room_tap(0.0)
+    }
+    move p
+}
+
+test "Room passes a missing recording through and keeps the staged controls" {
+    let .Some(d) = move Device.new(ROOM, 8000.0) else { assert false; return }
+    assert d.set(catalog.ROOM_SOURCE, catalog.ROOM_RECORDING.to_f64())
+    assert d.set(0, 2.0) && d.set(6, 25.0) && d.set(7, 50.0)
+    let .Some((source, settings)) = d.room_request() else { assert false; return }
+    assert source == catalog.ROOM_RECORDING && settings == convolve.Settings { pre_delay: 2.0 }
+    let x = impulse(32)
+    let (dry, _) = both(mut d, x)
+    assert dry == x
+    d.reset()
+    let .Some(response) = move convolve.prepare(8000.0, [[0.0, 0.5]], settings) else { assert false; return }
+    assert d.install_room(move response)
+    let (l, r) = both(mut d, x)
+    assert l == r && l[0] == 0.25 && l[17] == 0.25
+    d.clear_room()
+    assert d.room_request() == .Some((source, settings))
+    let (again, _) = both(mut d, x)
+    assert again == x
+}
+
+test "Room starts the newest waiting response exactly when the previous fade finishes" {
+    for block in [1u64, 37, 128, 4096] {
+        let d = device(ROOM, 8000.0, [])
+        let _ = both(mut d, [1.0])
+        assert d.install_room(room_tap(-0.5))
+        assert d.install_room(room_tap(0.125))
+        assert d.install_room(room_tap(0.75))
+        assert d.set(6, 50.0) && d.set(7, 50.0)
+        let l = Vec.filled<f32>(400, 1.0)
+        let r = l.clone()
+        let before = std.perf.heap_allocs()
+        play(mut d, mut l, mut r, block)
+        assert std.perf.heap_allocs() == before
+        // At 8 kHz each fade lasts 160 frames. Dry and wet have both reached 50% at the second fade.
+        assert l == r && l[160] == 0.25 && l[240] == 0.5625 && l[320] == 0.875
+        for i in 1..l.len() { assert (l[i] - l[i - 1]).abs() < 0.01 }
+    }
+}
+
+test "Room reset finishes a waiting change but a new request invalidates it" {
+    let d = device(ROOM, 8000.0, [])
+    let _ = both(mut d, [1.0])
+    assert d.install_room(room_tap(-0.5)) && d.install_room(room_tap(0.25))
+    d.reset()
+    let (after, _) = both(mut d, [1.0])
+    assert after[0] == 0.25
+    assert d.install_room(room_tap(-0.5)) && d.install_room(room_tap(0.25))
+    assert d.set(0, 30.0)
+    assert !d.install_room(room_tap(0.75))
+    let (old, _) = both(mut d, Vec.filled<f32>(400, 1.0))
+    assert old[399] == -0.5
+}
+
+test "each calculated Room rings out across blocks and resets to silence" {
+    for source in 0..convolve.PRESET_COUNT {
+        let d = device(ROOM, 8000.0, [(catalog.ROOM_SOURCE.to_u64(), source.to_f64())])
+        let .Some((index, settings)) = d.room_request() else { assert false; return }
+        assert index == source
+        let .Some(ir) = move convolve.preset(index, 8000.0) else { assert false; return }
+        let .Some(response) = move convolve.prepare(8000.0, ir, settings) else { assert false; return }
+        assert d.install_room(move response)
+        let x = impulse(ir[0].len() + 128)
+        let (a, b) = both(mut d, x)
+        assert peak(a[1..]) > 0.0001 && peak(b[1..]) > 0.0001
+        for block in [1u64, 37, 128, 4096] {
+            d.reset()
+            let l = x.clone()
+            let r = x.clone()
+            play(mut d, mut l, mut r, block)
+            assert l == a && r == b
+        }
+        let _ = both(mut d, [1.0])
+        d.reset()
+        let (l, r) = both(mut d, silence(x.len()))
+        assert peak(l) == 0.0 && peak(r) == 0.0
+    }
+}

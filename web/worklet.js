@@ -48,8 +48,12 @@ class Player extends AudioWorkletProcessor {
         const code = this.engine.plan(message.words)
         if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
         else if (code) this.port.postMessage({ type: 'refused', code })
+        else if (message.waitForRooms) this.roomWait = message.serial
         return
       }
+      case 'roomsReady':
+        if (this.roomWait === message.serial) this.roomWait = undefined
+        return
       case 'begin':
       case 'write':
       case 'drop':
@@ -165,7 +169,8 @@ class Player extends AudioWorkletProcessor {
         this.report()
       }
       if (this.launches.length) this.launch()
-      this.engine.render(left.length)
+      if (!this.roomWait && !this.incoming.length) this.engine.x.bl_room_step?.(this.engine.handle)
+      this.engine.render(left.length, true)
       left.set(this.engine.left)
       right.set(this.engine.right)
       if (this.incoming.length) this.takeIn()

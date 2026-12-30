@@ -1,0 +1,78 @@
+namespace engine
+
+priv fn room_plan(index: u32, sample: u32) -> Vec<f64> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8000.0)]), [(2.0, 0.0, catalog.ROOM)])
+    words[settings_at(1) + catalog.ROOM_SOURCE.to_u64()] = index.to_f64()
+    words[settings_at(1) + catalog.param_count(catalog.ROOM).to_u64()] = sample.to_f64()
+    words
+}
+
+priv fn finish_room(mut e: Engine) {
+    let steps = 0u64
+    while e.room_step() {
+        steps += 1
+        assert steps < 10_000
+    }
+}
+
+priv fn room_tail(index: u32, block: u64) -> Vec<f32> {
+    let e = open()
+    let input = Vec.filled(8000, 0.0f32)
+    input[100] = 0.5
+    assert e.begin_sample(1, 1, 8000) && e.write_sample(1, 0, 0, input)
+    assert e.set_plan(room_plan(index, 0)) == PLAN_OK
+    assert e.room_step()
+    finish_room(mut e)
+    assert e.play(0.0)
+    let (l, r) = render(mut e, 5000, block)
+    assert loudest(l[110..]) > 0.0001 && loudest(r[110..]) > 0.0001
+    e.stop()
+    e.stop()
+    let _ = render(mut e, 512, block)
+    assert e.play(0.2)
+    let (a, b) = render(mut e, 500, block)
+    assert silent(a) && silent(b)
+    l.append_copy(r)
+    l
+}
+
+test "room plans have a tail, reset on a second stop and match across blocks" {
+    for i in 0..catalog.ROOM_RECORDING {
+        let want = room_tail(i, 128)
+        for n in [1u64, 7, 64, 4096] { assert room_tail(i, n) == want }
+    }
+}
+
+test "room replacements keep the old response through an upload, then fade to the new recording" {
+    let e = open()
+    add_constant(mut e, 1, 8000, 0.25)
+    let plan = room_plan(catalog.ROOM_RECORDING, 2)
+    assert e.set_plan(plan) == PLAN_OK
+    finish_room(mut e)
+    assert e.play(0.0)
+    let (dry, _) = render(mut e, 256, 128)
+    assert near(dry[255], 0.25)
+    assert e.begin_sample(2, 1, 1) && e.write_sample(2, 0, 0, [0.5])
+    finish_room(mut e)
+    let (first, _) = render(mut e, 256, 128)
+    assert near(first[255], 0.125)
+    assert e.begin_sample(2, 2, 1) && e.write_sample(2, 0, 0, [-1.0])
+    finish_room(mut e)
+    let (old, _) = render(mut e, 256, 128)
+    assert near(old[255], 0.125)
+    assert e.write_sample(2, 1, 0, [1.0])
+    assert e.room_step()
+    let (held, _) = render(mut e, 128, 128)
+    assert near(held[127], 0.125)
+    finish_room(mut e)
+    let (l, r) = render(mut e, 256, 7)
+    assert near(l[255], -0.25) && near(r[255], 0.25) && largest_step(l) < 0.01
+    assert e.set_plan(room_plan(2, 0)) == PLAN_OK && e.room_step()
+    assert render_without_heap(mut e, 3) == 384
+    assert e.set_plan(plan) == PLAN_OK
+    finish_room(mut e)
+    assert e.drop_sample(2)
+    finish_room(mut e)
+    let (missing, _) = render(mut e, 256, 128)
+    assert near(missing[255], 0.25)
+}

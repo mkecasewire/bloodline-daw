@@ -6,6 +6,12 @@ priv const RATE: f32 = 48_000.0
 priv fn device(kind: u32, rate: f32, settings: [(u64, f64)]) -> Device {
     let d = Device.new(kind, rate) ?? panic_device()
     for s in settings { assert d.set(s.0.to_u32(), s.1) }
+    if kind == ROOM {
+        // Give the shared effect tests a real response rather than the missing-file bypass.
+        let .Some((_, request)) = d.room_request() else { return panic_device() }
+        let .Some(ir) = move convolve.prepare(rate, [[0.5]], request) else { return panic_device() }
+        assert d.install_room(move ir)
+    }
     d
 }
 priv fn panic_device() -> Device {
@@ -104,6 +110,7 @@ priv fn lively(kind: u32) -> Vec<(u64, f64)> {
         catalog.STEREO_TOOL => [(ST_WIDTH, 140.0), (ST_BALANCE, -20.0), (ST_MONO_BELOW, 200.0)]
         catalog.GLITCH => [(glitch.MODE.to_u64(), 4.0), (glitch.PATTERN.to_u64(), 43690.0), (glitch.MIX.to_u64(), 0.7)]
         catalog.DYNAMIC_EQ => [(dyneq.ON, 1.0), (dyneq.THRESHOLD, -48.0), (dyneq.ATTACK, 1.0)]
+        catalog.ROOM => [(6, 25.0), (7, 75.0)]
         _ => [(TS_ATTACK, 50.0), (TS_SUSTAIN, -40.0)]
     }
 }
@@ -132,6 +139,7 @@ test "the kinds and their parameters keep their numbers" {
         "14 Transient shaper: Attack %, Sustain %",
         "15 Glitch: Mode, Division, Stop, Tape time beats, Gate pattern, Swing, Sweep period beats, Start cutoff Hz, End cutoff Hz, Mix",
         "16 Dynamic EQ: ${std.text.join(bands, ", ")}",
+        "19 Room: Pre-delay ms, Length %, Fade-out %, Low cut Hz, High cut Hz, Match level, Dry %, Wet %, Response",
     ]
     assert KINDS.len() == want.len()
     for i in 0..KINDS.len() {
@@ -782,7 +790,7 @@ test "catalog effect limits and defaults agree with what the device accepts and 
     let input = noise(24000, 0.8, 17)
     for kind in catalog.EFFECTS {
         assert catalog.is_effect(kind) && !catalog.is_instrument(kind)
-        assert catalog.sample_count(kind) == 0
+        assert catalog.sample_count(kind) == if kind == ROOM { 1 } else { 0 }
         let list = catalog.params(kind)
         assert list.len() == catalog.param_count(kind).to_u64()
         let fresh = device(kind, RATE, [])

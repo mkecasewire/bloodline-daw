@@ -126,6 +126,40 @@ test "a drag of a setting is one undo step, and a value can be typed" {
     assert r.m.notice == "Threshold goes from \u{2212}60 dB to 0 dB."
 }
 
+test "Room offers the calculated responses and a project recording in one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Room")
+    let id = edited(r)
+    for (name, value) in [("Wide Slaps", 1.0f64), ("Velvet Tail", 2.0), ("Paper Baffle", 0.0)] {
+        r.press_button("Response")
+        r.press_button(name)
+        assert r.m.song.device(id) is .Some(x) && x.params[catalog.ROOM_SOURCE.to_u64()] == value
+    }
+    let before = r.m.song.save()
+    r.press_button("Choose recording")
+    press_on(mut r, "loop", r.controls("loop").len() - 1)
+    assert r.m.song.device(id) is .Some(x) && x.samples == [1u32] && x.params[catalog.ROOM_SOURCE.to_u64()] == 3.0
+    let saved = r.m.song.save()
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    assert r.m.load(saved) && r.m.song.save() == saved
+    assert r.m.song.sample(1) is .Some(s) && s.name == "loop"
+}
+
+test "Room warns about too many active effects and refuses an overlong recording" {
+    let r = effects_rig()
+    let _ = sample(mut r.m, "long", 10.5)
+    r.redraw()
+    for _ in 0..catalog.ROOM_LIMIT { add_named(mut r, "Room") }
+    assert r.m.notice.is_empty()
+    add_named(mut r, "Room")
+    assert r.m.notice.contains("dropouts")
+    let before = r.m.song.save()
+    r.press_button("Choose recording")
+    press_on(mut r, "long", r.controls("long").len() - 1)
+    assert r.m.notice.contains("long") && r.m.song.save() == before
+}
+
 test "values show and take their units" {
     let hz = catalog.params(catalog.EQUALISER)[2].clone()
     assert setting_text(hz, 400.0) == "400 Hz" && setting_text(hz, 2500.0) == "2.5 kHz"

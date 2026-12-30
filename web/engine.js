@@ -39,7 +39,9 @@ export class Engine {
   }
 
   /** Renders the next `frames` (up to 4096) into `left` and `right`. */
-  render(frames) {
+  render(frames, realtime = false) {
+    // Exports need the room from the first frame. The worklet schedules its own steps.
+    if (!realtime) while (this.x.bl_room_step?.(this.handle)) {}
     this.x.bl_render(this.handle, this.leftPtr, frames, this.rightPtr, frames)
     const { buffer } = this.x.memory
     if (this.left.buffer !== buffer || this.left.length !== frames) {

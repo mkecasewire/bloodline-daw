@@ -39,8 +39,10 @@ pub const TRANSIENT_SHAPER: u32 = catalog.TRANSIENT_SHAPER
 pub const GLITCH: u32 = catalog.GLITCH
 /// Six bands that boost or cut in response to the signal.
 pub const DYNAMIC_EQ: u32 = catalog.DYNAMIC_EQ
+/// Convolution with a calculated or recorded room response.
+pub const ROOM: u32 = catalog.ROOM
 /// Every kind, in menu order.
-pub const KINDS: [u32; 16] = catalog.EFFECTS
+pub const KINDS: [u32; 17] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -74,6 +76,7 @@ priv enum Unit {
     TransientShaper(TransientShaper)
     Glitch(glitch.Device, f64)
     DynamicEq(dyneq.Device)
+    Room(Room)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -110,6 +113,10 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
         catalog.DYNAMIC_EQ => {
             let .Some(u) = move dyneq.Device.new(rate) else { return .None }
             .DynamicEq(move u)
+        }
+        catalog.ROOM => {
+            let .Some(device) = move convolve.Device.new(rate) else { return .None }
+            .Room(Room { device: move device })
         }
         _ => { return .None }
     }
@@ -202,6 +209,10 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
             let accepted = u.set(index, value)
             d.unit = .DynamicEq(move u)
             return accepted
+        }
+        .Room(u) => {
+            room_set(mut u, index, value)
+            d.unit = .Room(move u)
         }
     }
     true
@@ -316,6 +327,10 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             u.process(mut left, mut right)
             d.unit = .DynamicEq(move u)
         }
+        .Room(u) => {
+            room_process(mut u, mut left, mut right)
+            d.unit = .Room(move u)
+        }
     }
 }
 
@@ -386,6 +401,11 @@ pub fn Device.reset(mut d: Device) {
         .DynamicEq(u) => {
             u.reset()
             d.unit = .DynamicEq(move u)
+        }
+        .Room(u) => {
+            u.device.reset()
+            if u.waiting { use_waiting_room(mut u) }
+            d.unit = .Room(move u)
         }
     }
 }

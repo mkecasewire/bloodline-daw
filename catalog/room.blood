@@ -1,0 +1,35 @@
+/// The room controls shared by the interface and the convolver.
+namespace catalog
+
+/// The response selector follows the eight controls of the convolver.
+pub const ROOM_SOURCE: u32 = 8
+/// The last choice plays through the recording in slot zero.
+pub const ROOM_RECORDING: u32 = 3
+/// Warn about the cost of running more than this many rooms together.
+pub const ROOM_LIMIT: u64 = 1
+
+/// The calculated rooms in saved order, then the user's recording.
+pub fn room_name(index: u32) -> Option<str> {
+    match index {
+        0 => .Some("Paper Baffle")
+        1 => .Some("Wide Slaps")
+        2 => .Some("Velvet Tail")
+        ROOM_RECORDING => .Some("Recording")
+        _ => .None
+    }
+}
+
+priv fn room_param(index: u32) -> Option<Param> {
+    match index {
+        0 => .Some(knob("Pre-delay", "ms", 0.0, 250.0, 0.0))
+        1 => .Some(knob("Length", "%", 0.01, 100.0, 100.0))
+        2 => .Some(knob("Fade-out", "%", 0.0, 100.0, 0.0))
+        3 => .Some(knob("Low cut", "Hz", 0.0, 20_000.0, 0.0))
+        4 => .Some(knob("High cut", "Hz", 0.0, 20_000.0, 0.0))
+        5 => .Some(choice("Match level", 1.0, 0.0))
+        6 => .Some(knob("Dry", "%", 0.0, 100.0, 0.0))
+        7 => .Some(knob("Wet", "%", 0.0, 100.0, 100.0))
+        ROOM_SOURCE => .Some(choice("Response", ROOM_RECORDING.to_f64(), 0.0))
+        _ => .None
+    }
+}

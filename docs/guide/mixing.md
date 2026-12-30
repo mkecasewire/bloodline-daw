@@ -79,6 +79,25 @@ Open the track’s **Effects** panel and click **+ Add**. Both effects start wit
   boosts the band instead, so leave room on the main meter. **Attack** sets how quickly
   the change arrives and **Release** sets how long it takes to fade away.
 
+## Put a track in a room
+
+Open **Effects**, click **+ Add** and choose **Room**. Set **Response** to **Paper Baffle**
+for a filtered sound, **Wide Slaps** for spaced echoes or **Velvet Tail** for a longer stereo decay.
+Start with **Dry** at 100% and **Wet** near 15% to hear the room behind the original sound.
+On a return, leave Dry at zero and Wet at 100%.
+
+**Choose recording** picks a file from the project and switches Response to **Recording**.
+Use a recording of a short, sharp sound and its echoes, up to ten seconds long.
+The name stays in the panel. Without the recording, the original sound passes through.
+
+**Pre-delay** sets the gap before the first reflection. Shorten **Length** and raise **Fade-out**
+to soften the end. **Low cut** and **High cut** filter the echoes. Zero turns a cut off.
+**Match level** adjusts for the energy in the recording. Check the meter after a change.
+
+While you play, the old room continues until the next one is ready. Longer recordings take
+more time. If you see a warning about several rooms, try putting one on a return and sending
+the tracks to it.
+
 ## Two keyboard sounds
 
 **Organ** combines nine drawbars. Start with the 8-foot drawbar and raise the shorter

@@ -16,6 +16,7 @@ priv struct Unit {
     /// Must be reset before it runs again.
     stale: bool = false
     device: fx.Device
+    room: Vec<fx.RoomJob> = []
 }
 
 /// Part of the devices of a plan, run in order, and whether anything in them still sounds.
@@ -25,6 +26,7 @@ priv struct Chain {
     limit: u64 = 0
     /// The same units in the same order as in the plan before.
     same: bool = true
+    room: bool = false
     asleep: bool = true
     /// Frames since the last sound went in or came out.
     quiet: u64 = 0
@@ -87,6 +89,7 @@ priv fn prepare_chains(mut m: Mix, old: Mix, mut units: Vec<Unit>, rate: f32) {
     for i in 0..=m.strips.len() {
         let c = Chain { first: row, limit: row }
         while row < m.slots.len() && m.plan.devices[row].owner == i {
+            if m.plan.devices[row].kind == catalog.ROOM { c.room = true }
             if m.plan.devices[row].instrument { c.first = row + 1 } else if m.slots[row] < known { c.asleep = false }
             row += 1
         }
@@ -148,6 +151,8 @@ priv fn run_chain(
     mut c: Chain, slots: [u64], mut units: Vec<Unit>, rest: u64, clock: EffectClock, mut left: [f32], mut right: [f32],
 ) -> bool {
     if no_effects(c) { return true }
+    // A sparse response may have ten seconds of silence before its last tap.
+    let resting = if c.room { to_frame(10.25, clock.rate) } else { rest }
     let n = left.len()
     let at = 0u64
     let heard = false
@@ -159,7 +164,7 @@ priv fn run_chain(
             c.quiet = 0
         }
         heard = true
-        let to = std.num.min(n, at + (rest - c.quiet))
+        let to = std.num.min(n, at + (resting - c.quiet))
         let last = sound_end(left[at..to], right[at..to], 0.0)
         let beat = (clock.frame + at).to_f64() * clock.bpm / (60.0 * clock.rate)
         for i in c.first..c.limit {
@@ -172,7 +177,7 @@ priv fn run_chain(
         }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))
         c.quiet = if last > 0 { to - at - last } else { c.quiet + (to - at) }
-        c.asleep = c.quiet >= rest
+        c.asleep = c.quiet >= resting
         at = to
     }
     heard
