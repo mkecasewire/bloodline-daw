@@ -50,7 +50,7 @@ test "format 0 separates channels and preserves expression and release velocity"
         notes: [Note { start: 0.0, length: 1.0, pitch: 61, velocity: 85, release: 19 }],
     }
     assert got.song.tracks[1] == Track {
-        channel: 9, name: "Duo",
+        channel: 9, name: "Duo", joined: true,
         notes: [Note { start: 0.125, length: 0.25, pitch: 40, velocity: 64 }],
     }
 }

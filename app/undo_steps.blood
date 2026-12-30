@@ -185,6 +185,6 @@ fn draw_step_place(mut v: ui.View<Msg>, m: Model) {
     if m.mixer || m.launch.open { return }
     let left = std.f64.clamp(m.x_of(from), 0.0, m.timeline_w())
     let right = std.f64.clamp(m.x_of(to), 0.0, m.timeline_w())
-    let bottom = m.h - STATUS_H - m.detail_h()
-    if right > left || (m.x_of(from) >= 0.0 && m.x_of(from) < m.timeline_w()) { block(mut v, TIMELINE_X + left, RULER_Y, std.f64.max(2.0, right - left), bottom - RULER_Y, band) }
+    let bottom = m.h - m.status_h() - m.detail_h()
+    if right > left || (m.x_of(from) >= 0.0 && m.x_of(from) < m.timeline_w()) { block(mut v, m.timeline_x() + left, RULER_Y, std.f64.max(2.0, right - left), bottom - RULER_Y, band) }
 }
