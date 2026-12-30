@@ -92,7 +92,8 @@ priv struct DeviceSpec {
 /// play audio that was stretched for another.
 priv const MAX_SPEED: f64 = 16.0
 
-/// One clip in frames. `offset` counts from the start of the sample.
+/// One clip in frames. `offset` counts from the start of the sample. `track` is the number of tracks for the main track.
+/// On a group, a return or the main track it stands in for all that reaches it.
 @derive(Copy, Eq)
 priv struct Clip {
     track: u64
@@ -289,8 +290,7 @@ priv fn read_plan(words: [f64], rate: f64) -> Result<Plan, u32> {
         let c = words[clips_at + i * CLIP_WORDS..]
         let .Some(track) = whole(c[0], MAX_TRACKS) else { return .Err(PLAN_CLIP) }
         let .Some(sample) = whole(c[1], 4_294_967_295) else { return .Err(PLAN_CLIP) }
-        if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track >= track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
-        if tracks[track].kind != 0 { return .Err(PLAN_ROUTING) }
+        if !in_range(c[8], 1.0 / MAX_SPEED, MAX_SPEED) || track > track_count || !in_range(c[5], 0.0, MAX_GAIN) { return .Err(PLAN_CLIP) }
         for k in [2u64, 3, 4, 6, 7] {
             if !in_range(c[k], 0.0, MAX_SECONDS) { return .Err(PLAN_CLIP) }
         }

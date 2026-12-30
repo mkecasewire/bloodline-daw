@@ -109,7 +109,9 @@ other values are 0. Track, row and cell ids share one id space. A window lasts a
 An export leaves the cells out (`mixPlan`).
 
 Kinds are 0 track, 1 group and 2 return. `out` is the index of an earlier group, or `track_count` for the main track.
-Returns go straight to the main track. Only ordinary tracks have clips. Up to 1,024 post-fader sends connect tracks or
+Returns go straight to the main track. Only ordinary tracks have clips of the song. A clip on a group, a return or the
+main track (`track_index` = `track_count`) stands in for all that reaches it, before its devices; that is how sounds of
+plugins get there. While any cell plays, they give way to the live mix, which has no such plugins. Up to 1,024 post-fader sends connect tracks or
 groups to returns, one per pair. Send ids are positive and unique across tracks and sends.
 
 A device is an effect (`role` 0) or an instrument (1). `owner` is a track index, or `track_count` for the main track.
@@ -385,7 +387,7 @@ app_notice(h, text: [u8])                        a message from the host for the
 app_outputs(h, state: u32, chosen: u32, names: [u8]) -> bool    output devices, one name a line; state 0 fixed by the browser, 1 names hidden, 2 listed; chosen from 1, 0 the default
 app_companion(h, state: u32, plugins: u32, text: [u8]) -> bool  the companion app: 0 looking, 1 not found, 2 not paired, 3 shows a code, 4 ready, 5 scanning; text has failed files, one a line, or in state 3 why a code was refused
 app_plugin_names(h, json: [u8]) -> bool          the companion's plugins, a list of { id, name, vendor, instrument }
-app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track, plugin, name, stamp, end, sound }, track by track in chain order
+app_plugin_list(h, mut out: [u8]) -> u32         JSON of the plugins in use: { device, track (0 main), level, plugin, name, stamp, end, sound }, track by track in chain order; the sound of a track goes only into those of a higher level
 app_plugin_input(h, device: u32, mut out: [f64]) -> u32     the engine plan of what goes into a plugin
 app_plugin_state(h, device: u32, mut out: [u8]) -> u32      its settings in base64, empty while untouched
 app_plugin_keep(h, device: u32, state: [u8]) -> bool        new settings, one undo step; false during a drag
@@ -719,23 +721,29 @@ Fade lengths are read as beats and a Simpler's velocity as linear; both are gues
 
 ## Plugins on tracks
 
-A VST3 effect is a device of kind `session.PLUGIN` in the chain of an ordinary track. The engine never sees it: the page
-processes the track ahead of playback with the [companion app](design/companion.md) and gives the engine the result as a sample.
+A VST3 effect is a device of kind `session.PLUGIN` in the chain of a track, group, return or the main track, all called
+tracks here. The engine never sees it: the page processes the track ahead of playback with the [companion
+app](design/companion.md) and gives the engine the result as a sample.
 
 1. `web/plugin-tracks.js` compares `app_plugin_list` and `app_plugin_input` with what it has after every change. An engine
-   of its own plays what goes into each plugin: the track alone, or the result of the plugin before it as sample
-   `FIRST_RENDER` (2^30).
+   of its own plays what goes into each plugin: the track alone, the members of a group, what is sent to a return, the whole
+   song, or the result of the plugin before it as sample `FIRST_RENDER` (2^30). Sounds of plugins on other tracks are in it.
 2. The first pass goes through the whole track. Then `app_plugin_sound` names the sample, with an id above 2^30, and
-   `session` plans one clip of it in place of the track's clips and its devices up to that plugin. Later devices, level, pan
+   `session` plans one clip of it in place of what reaches the track and its devices up to that plugin. Later devices, level, pan
    and sends stay live. Until then, and without a companion or a stored result, the track plays without its plugins.
 3. After a change it starts again 10 ms after the playhead and writes over the same sample. Then it does the part before
    the playhead, and 10 s more in case an earlier sound rings on.
-4. While the user turns a knob and the song plays, processing goes on without a new start, 30 ms ahead of the playhead, or
-   up to 100 ms if sound arrives too late. So every step of the turn is heard. A second after the last step it runs ahead
-   again. Half a second after the last turn of a knob the plugin's settings go into the project.
+4. A change on one track goes on into the group, return and main track with plugins that it ends in. They are processed
+   together, step by step, each after those that go into it. In the first pass each level waits for the one before.
+5. While the user turns a knob, or moves a fader in front of a plugin, and the song plays, processing goes on without a
+   new start, 30 ms ahead of the playhead, or up to 100 ms if sound arrives too late. So every step of the turn is
+   heard. A second after the last step it runs ahead again. Half a second after the last turn of a knob the plugin's
+   settings go into the project.
 
-A plugin's delay is taken out. What rings on for more than 10 s after the last clip is cut. The result of a track is in memory
-twice, at 23 MB a minute each at 48 kHz.
+The delay of a plugin and of the effects before it is taken out, and a sound that stands in for what reaches a track
+comes as late as that would. What rings on for more than 10 s after the last clip is cut. The result of a track is in
+memory twice, at 23 MB a minute each at 48 kHz. A plugin on the main track also needs a second copy of all audio in the
+song.
 
 `web/render-store.js` keeps results in IndexedDB, up to 1 GB, by a digest of all that went into them: the plans, the audio,
 the plugins and their settings. Without the companion a track plays the stored result that fits. Once such a track is

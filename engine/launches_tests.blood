@@ -317,3 +317,21 @@ test "32 tracks switch and play without allocating" {
     }
     assert std.perf.heap_allocs() == before
 }
+
+test "a stand-in for the main track gives way while a cell plays, which it does not hold" {
+    let words = plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 64000.0), clip(1.0, 2.0, 0.0, 0.0, 64000.0), clip(2.0, 4.0, 0.0, 0.0, 4000.0)])
+    let e = stage_engine(with_cells(words, [cell(0.0, 10.0, 20.0, 3.0, 6000.0)]))
+    assert e.play(0.0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], -0.25)
+    let _ = send(mut e, 1, GO, 20, 0)
+    let (l, _) = render(mut e, 500, 128)
+    // The cell at -0.5 and the song of the other track at 0.25, by chance as loud.
+    assert near(l[499], -0.25)
+    let _ = send(mut e, 2, STOP, 1, 0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], 0.25)
+    let _ = send(mut e, 3, BACK, 1, 0)
+    let (l, _) = render(mut e, 500, 128)
+    assert near(l[499], -0.25)
+}
