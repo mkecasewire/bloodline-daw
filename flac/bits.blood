@@ -1,0 +1,167 @@
+/// Bit fields, coded numbers and frame checksums.
+namespace flac
+
+/// Reads bit fields, most significant bit first.
+@derive(Copy)
+priv struct Reader {
+    data: [u8]
+    // In bits.
+    pos: u64 = 0
+}
+
+priv fn reader(data: [u8]) -> Reader { Reader { data } }
+
+/// The next 57 bits or more at the top of a word, with zeros after the end of the data.
+@inline
+priv fn peek(r: Reader) -> u64 {
+    let at = r.pos / 8
+    let n = r.data.len()
+    let word: u64 = 0
+    if n >= 8 && at <= n - 8 {
+        word = std.bytes.load_u64_be(r.data, at)
+    } else {
+        for i in at..at + 8 { word = (word << 8) | (if i < n { r.data[i].to_u64() } else { 0 }) }
+    }
+    word << (r.pos % 8)
+}
+
+/// Bits left to read.
+@inline
+priv fn bits_left(r: Reader) -> u64 { r.data.len() * 8 - r.pos }
+
+/// An unsigned field of up to 57 bits.
+@inline
+priv fn take(mut r: Reader, width: u64) -> u64 fails { Error } {
+    if width > bits_left(r) { fail .Truncated }
+    if width == 0 { return 0 }
+    let v = peek(r) >> (64 - width)
+    r.pos += width
+    v
+}
+
+/// A two's complement field of 1 to 57 bits.
+@inline
+priv fn take_signed(mut r: Reader, width: u64) -> i64 fails { Error } {
+    if width > bits_left(r) { fail .Truncated }
+    let v = peek(r).to_i64() >> (64 - width).to_i64()
+    r.pos += width
+    v
+}
+
+/// Counts zeros up to the next one, and passes both.
+priv fn take_zeros(mut r: Reader) -> u64 fails { Error } {
+    let from = r.pos
+    loop {
+        let lead = std.u64.leading_zeros(peek(r))
+        if lead < 57 {
+            if lead >= bits_left(r) { fail .Truncated }
+            r.pos += lead + 1
+            return r.pos - 1 - from
+        }
+        if bits_left(r) <= 57 { fail .Truncated }
+        r.pos += 57
+    }
+}
+
+/// A frame or sample number, in the long form of UTF-8 the format uses.
+priv fn take_number(mut r: Reader) -> u64 fails { Error } {
+    let first = take(mut r, 8)?
+    if first < 0x80 { return first }
+    // The leading ones say how many bytes there are.
+    if first < 0xc0 || first == 0xff { fail .Invalid }
+    let more: u64 = if first < 0xe0 { 1 } else if first < 0xf0 { 2 }
+        else if first < 0xf8 { 3 } else if first < 0xfc { 4 } else if first < 0xfe { 5 } else { 6 }
+    let v = first & ((1u64 << (6 - more)) - 1)
+    for _ in 0..more {
+        let next = take(mut r, 8)?
+        if next >> 6 != 0b10 { fail .Invalid }
+        v = (v << 6) | (next & 0x3f)
+    }
+    v
+}
+
+/// Appends bit fields to `bytes`, most significant bit first.
+priv struct Writer {
+    bytes: Vec<u8>
+    // The last `used` bits, fewer than 32 between calls, are not in `bytes` yet.
+    held: u64 = 0
+    used: u64 = 0
+}
+
+priv fn writer(move bytes: Vec<u8>) -> Writer { Writer { bytes } }
+
+/// Writes the low `width` bits, up to 32, of `v`, which has no others set.
+@inline
+priv fn put(mut w: Writer, width: u64, v: u64) {
+    w.held = (w.held << width) | v
+    w.used += width
+    if w.used >= 32 {
+        w.used -= 32
+        w.bytes.push_u32_be((w.held >> w.used).to_u32())
+        w.held &= (1u64 << w.used) - 1
+    }
+}
+
+/// Writes a two's complement field of up to 32 bits.
+priv fn put_signed(mut w: Writer, width: u64, v: i64) { put(mut w, width, v.to_u64() & ((1u64 << width) - 1)) }
+
+/// Writes a folded residual: the part above `k` bits in unary, then the `k` bits.
+@inline
+priv fn put_rice(mut w: Writer, k: u64, v: u64) {
+    let zeros = v >> k
+    let low = (v & ((1u64 << k) - 1)) | (1u64 << k)
+    if zeros + k < 32 { return put(mut w, zeros + k + 1, low) }
+    for _ in 0..zeros / 32 { put(mut w, 32, 0) }
+    put(mut w, zeros % 32, 0)
+    put(mut w, k + 1, low)
+}
+
+/// Writes a frame number of up to 36 bits.
+priv fn put_number(mut w: Writer, v: u64) {
+    if v < 0x80 { return put(mut w, 8, v) }
+    let more: u64 = 1
+    // With `more` following bytes there is room for 6 bits in each and 6 - more in the first.
+    while v >> (5 * more + 6) != 0 { more += 1 }
+    let ones = 0xffu64 << (7 - more) & 0xff
+    put(mut w, 8, ones | v >> (6 * more))
+    for i in 0..more { put(mut w, 8, 0x80 | (v >> (6 * (more - 1 - i))) & 0x3f) }
+}
+
+/// Fills up the last byte with zeros and moves everything to `bytes`.
+priv fn align(mut w: Writer) {
+    put(mut w, (8 - w.used % 8) % 8, 0)
+    while w.used > 0 {
+        w.used -= 8
+        w.bytes.push(((w.held >> w.used) & 0xff).to_u8())
+    }
+    w.held = 0
+}
+
+/// Checksum of a frame header: x^8 + x^2 + x + 1, starting from 0.
+priv fn crc8(data: [u8]) -> u8 {
+    let crc: u8 = 0
+    for b in data {
+        crc ^= b
+        for _ in 0..8 { crc = (crc & 0x7f) << 1 ^ (if crc >= 0x80 { 7 } else { 0 }) }
+    }
+    crc
+}
+
+priv fn crc16_table() -> [u16; 256] {
+    let table: [u16; 256] = [0; 256]
+    for i in 0u64..256 {
+        let crc = i.to_u16() << 8
+        for _ in 0..8 { crc = (crc & 0x7fff) << 1 ^ (if crc >= 0x8000 { 0x8005 } else { 0 }) }
+        table[i] = crc
+    }
+    table
+}
+
+priv const CRC16: [u16; 256] = crc16_table()
+
+/// Checksum of a whole frame: x^16 + x^15 + x^2 + 1, starting from 0.
+priv fn crc16(data: [u8]) -> u16 {
+    let crc: u16 = 0
+    for b in data { crc = (crc & 0xff) << 8 ^ CRC16[((crc >> 8) ^ b.to_u16()).to_u64()] }
+    crc
+}

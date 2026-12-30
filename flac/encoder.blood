@@ -1,0 +1,255 @@
+/// The encoder: cuts audio into blocks, picks the cheapest way to store each channel and writes it.
+namespace flac
+
+/// Bytes in front of the audio: the `fLaC` mark and the STREAMINFO block.
+pub const HEADER_BYTES: u64 = 42
+// Frames in every block but the last. The streamable subset allows up to 4608 at 48 kHz.
+priv const BLOCK: u64 = 4096
+// The length field has 36 bits.
+priv const MAX_FRAMES: u64 = 68719476735
+
+/// How hard to look for a small file. All levels are lossless.
+@derive(Copy, Eq, Show)
+pub enum Level {
+    /// The one to use.
+    Normal,
+    /// Up to four percent smaller, and takes twice as long.
+    Small,
+}
+
+/// What is known once all audio has been written.
+@derive(Copy)
+pub struct Finished {
+    /// Belongs in front of everything that was written to `out`.
+    pub header: [u8; 42]
+    /// Length of the audio.
+    pub frames: u64
+    /// Floats that were beyond ±1.0 or not a number, over all channels.
+    pub clipped: u64
+}
+
+/// Encodes one file. The header depends on the audio, so it comes last: leave `HEADER_BYTES` free at the start of the
+/// file and fill them in with what `finish` returns.
+///
+/// ```
+/// let .Some(e) = Encoder.new(48000, 2, 24, .Normal) else { return }
+/// e.write_float(audio, mut out)         // as often as needed, taking away what is in `out` in between
+/// let end = (move e).finish(mut out)
+/// ```
+pub struct Encoder {
+    priv rate: u32
+    priv bits: u32
+    priv level: Level
+    // The channels of the block being filled, `held` frames so far.
+    priv channels: Vec<Vec<i32>>
+    priv held: u64 = 0
+    // For stereo: the middle and the difference.
+    priv middle: Vec<i32>
+    priv side: Vec<i32>
+    priv plans: Vec<Plan>
+    priv work: Work
+    priv sum: Md5
+    priv bytes: Vec<u8>
+    priv ints: Vec<i32>
+    priv blocks: u64 = 0
+    priv frames: u64 = 0
+    priv clipped: u64 = 0
+    priv smallest: u64 = 0
+    priv largest: u64 = 0
+}
+
+/// An encoder for 8000 to 192000 Hz, 1 to 8 channels and 16 or 24 bits per sample; `.None` for anything else.
+pub fn Encoder.new(rate: u32, channels: u32, bits: u32, level: Level) -> Option<Encoder> {
+    if rate < 8000 || rate > 192000 || channels == 0 || channels > 8 || (bits != 16 && bits != 24) { return .None }
+    let count = channels.to_u64()
+    .Some(Encoder {
+        rate, bits, level
+        channels: [Vec.filled<i32>(BLOCK, 0) for _ in 0..count]
+        middle: [], side: []
+        // Stereo compares left, right, middle and difference.
+        plans: [new_plan() for _ in 0..if count == 2 { 4 } else { count }]
+        work: new_work(), sum: md5_new(), bytes: [], ints: []
+    })
+}
+
+/// Adds whole numbers, interleaved, and appends any finished blocks to `out`. False, changing nothing, if a frame is
+/// not complete, a number needs more bits than the file has, or the file would get longer than the format allows.
+pub fn Encoder.write(mut e: Encoder, samples: [i32], mut out: Vec<u8>) -> bool {
+    let top = 1i32 << (e.bits.to_i32() - 1)
+    if !fits(e, samples.len()) || samples.any({ x => x < -top || x >= top }) { return false }
+    add(mut e, samples, mut out)
+    true
+}
+
+/// Adds floats, interleaved, like `write`. Each is multiplied by 32768 (16 bits) or 8388608 (24 bits) and rounded to
+/// the nearest whole number, halves away from zero. 1.0 itself becomes the highest number there is. Anything beyond
+/// ±1.0 is clipped to that range, and anything that is not a number becomes 0; `finish` returns how many there were.
+pub fn Encoder.write_float(mut e: Encoder, samples: [f32], mut out: Vec<u8>) -> bool {
+    if !fits(e, samples.len()) { return false }
+    let full = (1i32 << (e.bits.to_i32() - 1)).to_f32()
+    let ints = std.mem.take(mut e.ints)
+    // In parts, so that a long piece is not copied whole.
+    let at: u64 = 0
+    while at < samples.len() {
+        let to = std.num.min(at + BLOCK * e.channels.len(), samples.len())
+        ints.clear()
+        for x in samples[at..to] {
+            let good = x >= -1.0 && x <= 1.0
+            if !good { e.clipped += 1 }
+            let v = if good { x } else if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+            ints.push(std.f32.min(std.f32.round(v * full), full - 1.0).to_i32())
+        }
+        add(mut e, ints, mut out)
+        at = to
+    }
+    e.ints = move ints
+    true
+}
+
+/// Appends the last block to `out` and returns the header.
+pub fn Encoder.finish(move e: Encoder, mut out: Vec<u8>) -> Finished {
+    if e.held > 0 { write_block(mut e, mut out) }
+    let w = writer(std.bytes.of_str("fLaC"))
+    // The last metadata block, of type 0 and 34 bytes long.
+    for f in [
+        (32u64, 0x80000022u64), (16, BLOCK), (16, BLOCK), (24, e.smallest), (24, e.largest), (20, e.rate.to_u64())
+        (3, e.channels.len() - 1), (5, e.bits.to_u64() - 1), (4, e.frames >> 32), (32, e.frames & 0xffff_ffff)
+    ] { put(mut w, f.0, f.1) }
+    align(mut w)
+    let header: [u8; 42] = [0; 42]
+    for i in 0u64..26 { header[i] = w.bytes[i] }
+    let md5 = md5_digest(e.sum)
+    for i in 0u64..16 { header[26 + i] = md5[i] }
+    Finished { header, frames: e.frames, clipped: e.clipped }
+}
+
+priv fn fits(e: Encoder, count: u64) -> bool {
+    let channels = e.channels.len()
+    count % channels == 0 && count / channels <= MAX_FRAMES - e.frames - e.held
+}
+
+priv fn add(mut e: Encoder, samples: [i32], mut out: Vec<u8>) {
+    let count = e.channels.len()
+    let at: u64 = 0
+    while at < samples.len() {
+        let n = std.num.min(BLOCK - e.held, (samples.len() - at) / count)
+        md5_samples(mut e.sum, samples[at..at + n * count], e.bits, mut e.bytes)
+        for c in 0..count { for i in 0..n { e.channels[c][e.held + i] = samples[at + i * count + c] } }
+        e.held += n
+        at += n * count
+        if e.held == BLOCK { write_block(mut e, mut out) }
+    }
+}
+
+/// Writes the frames held so far as one block.
+priv fn write_block(mut e: Encoder, mut out: Vec<u8>) {
+    let n = e.held
+    let start = out.len()
+    let w = writer(std.mem.take(mut out))
+    if e.channels.len() == 2 {
+        let layout = plan_stereo(mut e, n)
+        write_header(mut w, start, e.rate, e.bits, n, layout, e.blocks)
+        let one: u64 = if layout == SIDE_RIGHT { 3 } else if layout == MID_SIDE { 2 } else { 0 }
+        let two: u64 = if layout == LEFT_SIDE || layout == MID_SIDE { 3 } else { 1 }
+        write_channel(mut w, e.plans[one])
+        write_channel(mut w, e.plans[two])
+    } else {
+        write_header(mut w, start, e.rate, e.bits, n, e.channels.len() - 1, e.blocks)
+        for c in 0..e.channels.len() {
+            plan_channel(mut e.plans[c], mut e.work, e.channels[c][..n], e.bits.to_u64(), e.bits, e.level)
+            write_channel(mut w, e.plans[c])
+        }
+    }
+    align(mut w)
+    let check = crc16(w.bytes[start..])
+    put(mut w, 16, check.to_u64())
+    align(mut w)
+    let size = w.bytes.len() - start
+    out = move w.bytes
+    e.smallest = if e.blocks == 0 { size } else { std.num.min(e.smallest, size) }
+    e.largest = std.num.max(e.largest, size)
+    e.blocks += 1
+    e.frames += n
+    e.held = 0
+}
+
+/// Plans left, right, middle and difference, and returns the code of the layout with the cheapest two.
+priv fn plan_stereo(mut e: Encoder, n: u64) -> u64 {
+    e.middle.clear()
+    e.side.clear()
+    for i in 0..n {
+        let l = e.channels[0][i]
+        let r = e.channels[1][i]
+        e.middle.push((l + r) >> 1)
+        e.side.push(l - r)
+    }
+    let bits = e.bits.to_u64()
+    plan_channel(mut e.plans[0], mut e.work, e.channels[0][..n], bits, e.bits, e.level)
+    plan_channel(mut e.plans[1], mut e.work, e.channels[1][..n], bits, e.bits, e.level)
+    plan_channel(mut e.plans[2], mut e.work, e.middle, bits, e.bits, e.level)
+    // A difference needs one more bit.
+    plan_channel(mut e.plans[3], mut e.work, e.side, bits + 1, e.bits, e.level)
+    let (left, right, middle, side) = (e.plans[0].cost, e.plans[1].cost, e.plans[2].cost, e.plans[3].cost)
+    let layout: u64 = 1
+    let best = left + right
+    for option in [(LEFT_SIDE, left + side), (SIDE_RIGHT, side + right), (MID_SIDE, middle + side)] {
+        if option.1 < best {
+            layout = option.0
+            best = option.1
+        }
+    }
+    layout
+}
+
+/// Writes a block header (RFC 9639, 9.1); `start` is where the block begins in the output.
+priv fn write_header(mut w: Writer, start: u64, rate: u32, bits: u32, n: u64, layout: u64, number: u64) {
+    let hz = rate.to_u64()
+    // A code from the table, then kHz, Hz and tens of Hz. 0 leaves it to the file header.
+    let rate_code = RATES.find_index({ x => x == hz }) ?? if hz % 1000 == 0 { 12 } else if hz < 65536 { 13 }
+        else if hz % 10 == 0 { 14 } else { 0 }
+    // 4096 has a code; the size of a last block is written out.
+    let size_code: u64 = if n == BLOCK { 12 } else if n <= 256 { 6 } else { 7 }
+    put(mut w, 16, 0xfff8)
+    put(mut w, 4, size_code)
+    put(mut w, 4, rate_code)
+    put(mut w, 4, layout)
+    put(mut w, 4, if bits == 16 { 0b1000 } else { 0b1100 })
+    put_number(mut w, number)
+    if size_code < 12 { put(mut w, 8 * (size_code - 5), n - 1) }
+    if rate_code == 12 { put(mut w, 8, hz / 1000) }
+    if rate_code == 13 { put(mut w, 16, hz) }
+    if rate_code == 14 { put(mut w, 16, hz / 10) }
+    align(mut w)
+    let check = crc8(w.bytes[start..])
+    put(mut w, 8, check.to_u64())
+}
+
+/// Writes one channel of a block (RFC 9639, 9.2).
+priv fn write_channel(mut w: Writer, p: Plan) {
+    let kind: u64 = match p.kind { .Constant => 0, .Plain => 1, .Fixed => 8 + p.order, .Linear => 31 + p.order }
+    // Samples stored as they are.
+    let order: u64 = match p.kind { .Constant => 1, .Plain => p.samples.len(), _ => p.order }
+    put(mut w, 7, kind)
+    // A one and the count less one in unary, or a zero.
+    put(mut w, 1, if p.zeros > 0 { 1 } else { 0 })
+    if p.zeros > 0 { put(mut w, p.zeros, 1) }
+    for x in p.samples[..order] { put_signed(mut w, p.width, x.to_i64()) }
+    if p.kind == .Constant || p.kind == .Plain { return }
+    if p.kind == .Linear {
+        put(mut w, 4, PRECISION - 1)
+        put(mut w, 5, p.shift.to_u64())
+        for i in 0..order { put_signed(mut w, PRECISION, p.weights[order - 1 - i].to_i64()) }
+    }
+    let r: view Residual = p.residual
+    let parts = 1u64 << r.split
+    let wide = r.ks[..parts].any({ k => k > 14 })
+    put(mut w, 2, if wide { 1 } else { 0 })
+    put(mut w, 4, r.split)
+    let size = p.samples.len() >> r.split
+    for part in 0..parts {
+        let k = r.ks[part].to_u64()
+        put(mut w, if wide { 5 } else { 4 }, k)
+        let from = if part == 0 { 0 } else { part * size - order }
+        for v in r.folded[from..(part + 1) * size - order] { put_rice(mut w, k, v.to_u64()) }
+    }
+}

@@ -20,6 +20,8 @@ priv struct SavedSample {
     channels: u32
     frames: u64
     rate: f64
+    // Absent in projects saved before tempos were recognised.
+    bpm: f64 = 0.0
     // Base64 of the finest peak level.
     peaks: str
 }
@@ -34,7 +36,7 @@ priv struct Saved {
 /// The project as JSON, with the peaks of every complete sample. An open gesture is saved as it stands.
 pub fn Session.save(s: Session) -> str {
     let samples = [SavedSample {
-        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate
+        id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm
         peaks: std.enc.base64_str(x.levels[0], .Standard)
     } for x in s.samples if x.complete()]
     std.json.encode(Saved { version: VERSION, project: s.p.clone(), samples })
@@ -93,6 +95,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
     let samples: Vec<Sample> = []
     for x in saved {
         check(valid_item_id(x.id) && valid_name(x.name) && valid_format(x.channels, x.frames, x.rate), "invalid sample")?
+        check(x.bpm == 0.0 || within(x.bpm, MIN_BPM, MAX_BPM), "invalid sample")?
         let bytes = (x.frames + PEAK_FRAMES - 1) / PEAK_FRAMES * 2
         check(x.peaks.len() == std.enc.base64_encoded_len(bytes, .Standard), "invalid waveform")?
         let peaks = std.enc.base64_decode_vec(x.peaks, .Standard) catch {
@@ -105,7 +108,7 @@ priv fn load_samples(saved: Vec<SavedSample>) -> Vec<Sample> fails { LoadError }
         let levels: Vec<Vec<u8>> = [move peaks]
         build_levels(mut levels)
         samples.push(Sample {
-            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, fed: x.frames
+            id: x.id, name: x.name.clone(), channels: x.channels, frames: x.frames, rate: x.rate, bpm: x.bpm, fed: x.frames
             lo: std.f32.INFINITY, hi: std.f32.NEG_INFINITY, levels
         })
     }
