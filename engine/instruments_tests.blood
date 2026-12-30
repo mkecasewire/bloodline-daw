@@ -82,6 +82,7 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         let want_l = Vec.filled(3000, 0.0f32)
         let want_r = Vec.filled(3000, 0.0f32)
         assert i.note_on(key, 0.8f32.to_f64())
+        if kind == catalog.TRANSITIONS { i.transition_span(key, 1003, 1003, 2005) }
         assert i.render(mut want_l[1003..2005], mut want_r[1003..2005], tone, [])
         if !catalog.is_drums(kind) { i.note_off(key) }
         assert i.render(mut want_l[2005..3000], mut want_r[2005..3000], tone, [])
@@ -429,4 +430,23 @@ test "playing, moving and muting notes allocates nothing in render" {
     assert render_without_heap(mut e, 20) == 2560
     e.stop()
     assert render_without_heap(mut e, 200) == 25_600
+}
+
+test "transitions export the same chord in different blocks and stop at a loop cut" {
+    let chord = [note(301, 6401, 52), note(301, 6401, 60), note(301, 6401, 67)]
+    let words = with_devices(with_notes(plan([1.0], []), chord), [(9.0, 0.0, catalog.TRANSITIONS)])
+    let a = open()
+    let b = open()
+    assert a.set_plan(words) == PLAN_OK && b.set_plan(words) == PLAN_OK
+    assert a.play(0.0) && b.play(0.0)
+    let song = render(mut a, 7000, 128)
+    assert song.0[6400] != 0.0 && silent(song.0[6401..])
+    assert song == render(mut b, 7000, 4096)
+    words[4] = 1.0
+    words[5] = 0.0
+    words[6] = 3201.0 / RATE
+    let c = open()
+    assert c.set_plan(words) == PLAN_OK && c.play(0.0)
+    let (l, _) = render(mut c, 4200, 128)
+    assert l[3200] != 0.0 && silent(l[3201..3502]) && loudest(l[3502..]) > 0.01
 }

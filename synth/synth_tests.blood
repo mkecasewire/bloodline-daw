@@ -74,6 +74,11 @@ priv fn pure(kind: u32) -> Instrument {
         return i
     }
     if kind == CHOIR { return one_singer(48_000.0) }
+    if kind == TRANSITIONS {
+        let i = make(kind, 48_000.0)
+        set_all(mut i, [(catalog.TRANSITION_ROUGH, 0.0), (catalog.TRANSITION_SPAN, 0.0), (catalog.TRANSITION_WIDTH, 0.0)])
+        return i
+    }
     if kind == WINDS { return wind(48_000.0, 0, [(catalog.WINDS_NOISE, 0.0), (catalog.WINDS_BRIGHTNESS, 0.0)]) }
     let i = make(SAMPLER, 48_000.0)
     set_all(mut i, [
@@ -95,6 +100,7 @@ priv fn level_of(kind: u32) -> u32 {
     if kind == STRINGS { return 10 }
     if kind == GRANULAR { return 21 }
     if kind == CHOIR { return catalog.VOICES_LEVEL }
+    if kind == TRANSITIONS { return catalog.TRANSITION_LEVEL }
     if kind == WINDS { return catalog.WINDS_LEVEL }
     if kind == ACID { return catalog.ACID_LEVEL }
     if kind == DRUM_SYNTH { return catalog.PAD_LEVEL }

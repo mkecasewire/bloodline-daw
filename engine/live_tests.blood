@@ -141,6 +141,10 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
     } else if kind == catalog.PIANO {
         words[at] = 0.0
         words[at + 1] = 0.0
+    } else if kind == catalog.TRANSITIONS {
+        words[at + catalog.TRANSITION_WIDTH.to_u64()] = 0.0
+        words[at + catalog.TRANSITION_ROUGH.to_u64()] = 0.0
+        words[at + catalog.TRANSITION_SPAN.to_u64()] = 0.0
     } else if kind == catalog.WINDS {
         words[at + catalog.WINDS_BRIGHTNESS.to_u64()] = 0.0
         words[at + catalog.WINDS_NOISE.to_u64()] = 0.0
