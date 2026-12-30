@@ -164,7 +164,7 @@ pub fn Session.render_input(s: Session, part: Part, mut out: [f64]) -> u64 {
         made.clips.append_move(pieces(keys, ids, 0.0, until))
         add_unheard(mut made, FIRST_RENDER, keys.tracks)
     }
-    write_plan(made, s.samples, s.lists, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
+    write_plan(made, s.samples, s.lists, s.curves, s.stretches, renders, 1.0, true, Take {}, 0.0, false, mut out)
 }
 
 // Adds tracks that are only there to be followed: a new group at level 0 keeps them out of the render.

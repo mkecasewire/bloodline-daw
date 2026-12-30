@@ -33,6 +33,9 @@ priv struct SavedList {
     // Only of notes that vary: the place in `notes`, the chance, the range and the group.
     @std.Json(omit_empty)
     odds: Vec<f64> = []
+    // Only of notes that bend on their own; see `save_curves`.
+    @std.Json(omit_empty)
+    curves: Vec<f64> = []
 }
 
 // Lists are in order of id.
@@ -239,7 +242,7 @@ priv fn trim_notes(mut s: Session) {
     while s.undos.len() > 1 {
         let held: u64 = 0
         for x in s.lists { held += x.notes.len() + x.wheels.size() }
-        if held <= MAX_HISTORY_NOTES { return }
+        if held <= MAX_HISTORY_NOTES && !curves_overflow(mut s) { return }
         s.undos.drop_front(1)
         sweep(mut s)
     }
@@ -285,9 +288,9 @@ priv fn odds_of(p: Project, id: u32, xs: [notes.Note]) -> Vec<f64> {
 }
 
 // The plan's note table, track by track: through the effects of the track, placed, cut at the end of their clip, without muted ones and without the tracks
-// being recorded.
-priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> Vec<Vec<[f64; 4]>> {
-    let rows: Vec<Vec<[f64; 4]>> = [[] for _ in p.tracks]
+// being recorded. After the four numbers of the plan come the number of the note's curves, or 0, and the beat it starts on.
+priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> Vec<Vec<[f64; 6]>> {
+    let rows: Vec<Vec<[f64; 6]>> = [[] for _ in p.tracks]
     let bpm = p.bpm.clone()
     let clips = [i for i in 0..p.clips.len() if !take.covers(p.clips[i].track) && list_index(lists, p.clips[i].sample).is_some()]
     clips.sort_by { a, b => p.clips[a].start.cmp(p.clips[b].start) }
@@ -314,7 +317,9 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
                 key = n.pitch.to_f64()
                 velocity = notes.strength_in(word, velocity, 0)
             }
-            rows[t].push(if turned[t] { [start, last, key, velocity] } else { [beats_to_seconds(start, bpm), beats_to_seconds(last, bpm), key, velocity] })
+            rows[t].push(if turned[t] { [start, last, key, velocity, 0.0, 0.0] } else {
+                [beats_to_seconds(start, bpm), beats_to_seconds(last, bpm), key, velocity, if fixed[t] { 0.0 } else { n.curve.to_f64() }, start]
+            })
         }
     }
     // Only clips that overlap, in a file made elsewhere, leave a track out of order.
@@ -326,7 +331,8 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
         if !turned[t] { continue }
         let end = 0.0
         for r in rows[t] { end = std.f64.max(end, r[1]) }
-        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3]] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, rows[t], end, true)]
+        let plain = [[r[0], r[1], r[2], r[3]] for r in rows[t]]
+        rows[t] = [[beats_to_seconds(r[0], bpm), beats_to_seconds(r[1], bpm), r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[t].effects, p.tracks[t].lanes, plain, end, true)]
     }
     // Effects can add notes, and the engine refuses a plan with too many.
     let room = MAX_NOTES
@@ -337,15 +343,15 @@ priv fn note_rows(lists: Vec<NoteList>, p: Project, take: Take, ends: [f64]) -> 
     rows
 }
 
-// The notes of each cell in the plan, through the effects of its track, as `[start, end, pitch, velocity]` in beats from its beginning, cut at its end and
+// The notes of each cell in the plan, through the effects of its track, as `[start, end, pitch, velocity, curves, 0]` in beats from its beginning, cut at its end and
 // without muted ones. None for audio and a Stop. A cell plays at any time, so its effects have their set values and not
 // those of the lanes.
-priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 4]>> {
-    let rows: Vec<Vec<[f64; 4]>> = []
+priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64; 6]>> {
+    let rows: Vec<Vec<[f64; 6]>> = []
     let room = MAX_NOTES
     for c in p.cells {
         if take.covers(c.track) { continue }
-        let row: Vec<[f64; 4]> = []
+        let row: Vec<[f64; 6]> = []
         if c.clip is .Some(x) && list_index(lists, x.sample) is .Some(k) {
             let xs: view Vec<notes.Note> = lists[k].notes
             let (from, to) = part(xs, x.offset, x.dur)
@@ -363,9 +369,11 @@ priv fn cell_rows(lists: Vec<NoteList>, p: Project, take: Take) -> Vec<Vec<[f64;
                     key = n.pitch.to_f64()
                     velocity = notes.strength_in(word, velocity, 0)
                 }
-                row.push([start, end, key, velocity])
+                row.push([start, end, key, velocity, if fixed { 0.0 } else { n.curve.to_f64() }, 0.0])
             }
-            if track_index(p, c.track) is .Some(i) { row = through_effects(p.tracks[i].effects, [], row, x.dur, false) }
+            if track_index(p, c.track) is .Some(i) && changes_notes(p.tracks[i].effects) {
+                row = [[r[0], r[1], r[2], r[3], 0.0, 0.0] for r in through_effects(p.tracks[i].effects, [], [[r[0], r[1], r[2], r[3]] for r in row], x.dur, false)]
+            }
         }
         row.truncate(std.num.min(row.len(), room))
         room -= row.len()
@@ -390,12 +398,12 @@ priv fn save_lists(s: Session, p: Project) -> Vec<SavedList> {
             let n = s.lists[k].notes[i]
             if n.varies() { for x in [i.to_f64(), n.chance, n.range, n.group.to_f64()] { odds.push(x) } }
         }
-        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure) })
+        saved.push(SavedList { id: s.lists[k].id, notes: words, odds, curves: save_curves(s.curves, s.lists[k].notes), bend: words_of(s.lists[k].wheels.bend), modulation: words_of(s.lists[k].wheels.modulation), pressure: words_of(s.lists[k].wheels.pressure) })
     }
     saved
 }
 
-priv fn load_lists(saved: Vec<SavedList>) -> Vec<NoteList> fails { LoadError } {
+priv fn load_lists(saved: Vec<SavedList>, mut curves: Vec<KeptCurves>) -> Vec<NoteList> fails { LoadError } {
     let total: u64 = 0
     for x in saved { total += x.notes.len() }
     check(total <= MAX_NOTES * NOTE_WORDS, "too many notes")?
@@ -416,6 +424,7 @@ priv fn load_lists(saved: Vec<SavedList>) -> Vec<NoteList> fails { LoadError } {
             let k = w[0].to_u64()
             xs[k] = notes.Note { chance: w[1], range: w[2], group: w[3].to_u32(), ..xs[k] }
         }
+        load_curves(x.curves, mut xs, mut curves)?
         // Tidying notes that are in order and do not overlap changes nothing.
         check(if tidy(xs) is .Some(clean) { clean == xs } else { false }, "invalid notes")?
         lists.push(NoteList { id: x.id, notes: xs, wheels: load_wheels(x)? })
