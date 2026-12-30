@@ -1,0 +1,109 @@
+/// Automation follows the timeline's steps, independent of the host buffer size.
+namespace engine
+
+// First point strictly later than the query. At a jump the earlier point ends
+// the incoming line and the later one starts the outgoing line.
+priv fn lane_value(points: [Point], time: f64) -> f64 {
+    let lo = 0u64
+    let hi = points.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if points[mid].at <= time { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return points[0].value }
+    let a = points[lo - 1]
+    if lo == points.len() { return a.value }
+    let b = points[lo]
+    let part = (time - a.at) / (b.at - a.at)
+    std.f64.clamp(a.value + (b.value - a.value) * part,
+                  std.num.min(a.value, b.value), std.num.max(a.value, b.value))
+}
+
+// Replace only the controls owned by lanes. Every new plan supplies all
+// stored settings, so deleting a lane automatically restores its knob.
+priv fn read_lanes(mut p: Plan, time: f64) {
+    let k = 0u64
+    while k < p.lanes.len() {
+        let row = p.lanes[k]
+        let i = row.index
+        let x = lane_value(p.points[row.first..row.first + row.count], time)
+        k += 1
+        if row.what == 1 {
+            p.params[p.devices[i].first + row.param] = if row.whole { std.f64.round(x) } else { x }
+        } else if row.what == 2 {
+            p.sends[i].gain = x.to_f32()
+        } else if i == p.tracks.len() {
+            p.gain = x.to_f32()
+        } else {
+            // Volume and pan are adjacent when both target this strip.
+            let t = p.tracks[i]
+            let gain = t.gain
+            let pan = t.pan
+            if row.param == 0 {
+                gain = x.to_f32()
+                if k < p.lanes.len() && p.lanes[k].what == 0 && p.lanes[k].index == i {
+                    let next = p.lanes[k]
+                    pan = lane_value(p.points[next.first..next.first + next.count], time).to_f32()
+                    k += 1
+                }
+            } else { pan = x.to_f32() }
+            if !t.audible { gain = 0.0 }
+            let (l, r) = if pan == 0.0 { (1.0f32, 1.0f32) } else { audio.equal_power_pan(pan) }
+            p.tracks[i].left = gain * l
+            p.tracks[i].right = gain * r
+        }
+    }
+}
+
+// A lane can take over an unfinished 10 ms manual ramp to the same target.
+priv fn aim_lane(mut r: Ramp, value: f32, frames: u32) {
+    if frames == 0 || r.now == value {
+        r = ramp_at(value)
+    } else {
+        r = Ramp { now: r.now, target: value, step: (value - r.now) / frames.to_f32(), left: frames }
+    }
+}
+
+// Send even a held target once per timeline step. The instrument owns
+// the glide and a repeated set can change its remaining trajectory.
+priv fn automate_device(mut e: Engine, row: Lane) {
+    let d = e.current.plan.devices[row.index]
+    let param = row.param
+    let value = e.current.plan.params[d.first + param]
+    if d.instrument {
+        let slot = e.current.players[d.owner]
+        if slot == NO_UNIT { return }
+        e.players[slot].values[param] = value
+        let _ = e.players[slot].instrument.set(param.to_u32(), value)
+    } else {
+        let slot = e.current.slots[row.index]
+        if slot == NO_UNIT { return }
+        e.units[slot].values[param] = value
+        let _ = e.units[slot].device.set(param.to_u32(), value)
+    }
+}
+
+// Zero frames means a landing. While stopped the playhead stays where it
+// landed even as the tail clock advances.
+priv fn automate(mut e: Engine, frames: u32) {
+    if e.current.plan.lanes.is_empty() { return }
+    let end = if e.playing { e.pos + frames.to_u64() } else { e.pos }
+    read_lanes(mut e.current.plan, end.to_f64() / e.rate)
+    let last_track = NO_UNIT
+    for row in e.current.plan.lanes {
+        let i = row.index
+        if row.what == 1 {
+            automate_device(mut e, row)
+        } else if row.what == 2 {
+            aim_lane(mut e.current.taps[i].gain, e.current.plan.sends[i].gain, frames)
+        } else if i == e.current.strips.len() {
+            aim_lane(mut e.gain, e.current.plan.gain, frames)
+        } else if i != last_track {
+            last_track = i
+            let t = e.current.plan.tracks[i]
+            if !t.audible { continue }
+            aim_lane(mut e.current.strips[i].left, t.left, frames)
+            aim_lane(mut e.current.strips[i].right, t.right, frames)
+        }
+    }
+}
