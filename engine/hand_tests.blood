@@ -111,3 +111,77 @@ test "an arpeggio stays on the beat and in its order when the tempo changes" {
     }
     assert starts == want
 }
+
+test "a held chord goes on when the song starts and jumps, and ends when it stops, also while it stands" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_PASS.to_f64(), catalog.param_count(catalog.NOTE_PASS).to_f64()]
+    for p in catalog.params(catalog.NOTE_PASS) { words.push(p.default) }
+    words.push(0.0)
+    words[2 + catalog.PASS_HOLD.to_u64()] = 1.0
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5] && taken(mut e).is_empty()
+    e.play(0.0)
+    let _ = render(mut e, 128, 128)
+    assert taken(mut e).is_empty() && e.seek(1.0)
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+    e.stop()
+    assert taken(mut e) == [60.0, 0.0]
+    for _ in 0..20u64 { let _ = render(mut e, 128, 128); assert taken(mut e).is_empty() }
+    // Played while the song stands: Stop is how to end it.
+    assert e.give_key(60, 0.5, true) && e.give_key(60, 0.0, false) && taken(mut e) == [60.0, 0.5]
+    e.stop()
+    assert taken(mut e) == [60.0, 0.0] && taken(mut e).is_empty()
+}
+
+test "a chord played by hand is strummed after its keys, never before them" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_HUMAN.to_f64(), catalog.param_count(catalog.NOTE_HUMAN).to_f64()]
+    for p in catalog.params(catalog.NOTE_HUMAN) { words.push(p.default) }
+    words.push(0.0)
+    words[2 + catalog.HUMAN_STRUM.to_u64()] = 150.0
+    words[2 + catalog.HUMAN_LATE.to_u64()] = 0.0
+    words[2 + catalog.HUMAN_STRENGTH.to_u64()] = 0.0
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    for playing in [false, true] {
+        if playing { e.play(0.0) }
+        for key in [67u32, 60, 64] { assert e.give_key(key, 0.5, true) }
+        // The block in which each key begins: at once, after 75 ms and after 150 ms.
+        let starts: Vec<(u64, f64)> = []
+        for block in 0..(0.2 * e.rate / 128.0).to_u64() {
+            let got = taken(mut e)
+            for i in 0..got.len() / 2 { if got[2 * i + 1] > 0.0 { starts.push((block, got[2 * i])) } }
+            let _ = render(mut e, 128, 128)
+        }
+        assert [k for (_, k) in starts] == [60.0, 64.0, 67.0] && starts[0].0 == 0
+        for i in 1..3u64 {
+            let want = i.to_f64() * 0.075 * e.rate / 128.0
+            assert (starts[i].0.to_f64() - want).abs() <= 1.0
+        }
+        for key in [67u32, 60, 64] { assert e.give_key(key, 0.0, false) }
+        for _ in 0..(0.2 * e.rate / 128.0).to_u64() { let _ = taken(mut e); let _ = render(mut e, 128, 128) }
+    }
+}
+
+test "a step pattern played by hand follows the song and ends with the keys" {
+    let e = open()
+    let out = Vec.filled<f64>(HAND_WORDS, 0.0)
+    assert e.set_plan(organ([])) == PLAN_OK
+    let words: Vec<f64> = [catalog.NOTE_PATTERN.to_f64(), catalog.param_count(catalog.NOTE_PATTERN).to_f64()]
+    for p in catalog.params(catalog.NOTE_PATTERN) { words.push(p.default) }
+    words.push(0.0)
+    words[2 + catalog.PATTERN_COUNT.to_u64()] = 2.0
+    words[2 + catalog.PATTERN_STEP.to_u64()] = catalog.PatternStep { note: 2 }.packed()
+    words[3 + catalog.PATTERN_STEP.to_u64()] = catalog.PatternStep { note: catalog.STEP_NEXT, tie: true }.packed()
+    assert e.set_note_effects(words, mut out) == .Some(0)
+    e.play(0.0)
+    // A key that is let go keeps its note until the next step, the last one does not.
+    assert e.give_key(60, 0.5, true) && e.give_key(64, 1.0, true) && taken(mut e) == [64.0, 1.0]
+    let _ = render(mut e, 128, 128)
+    assert e.give_key(64, 0.0, false) && taken(mut e).is_empty()
+    let _ = render(mut e, 128, 128)
+    assert e.give_key(60, 0.0, false) && taken(mut e) == [64.0, 0.0] && taken(mut e).is_empty()
+}
