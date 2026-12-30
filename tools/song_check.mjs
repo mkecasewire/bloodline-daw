@@ -1,14 +1,17 @@
 // Makes a whole song in the built app with the pointer and the keyboard only.
-// node tools/song_check.mjs [folder]     needs Chrome or Chromium, as tools/page_check.mjs does
+// node tools/song_check.mjs [folder]     needs Chrome or Chromium, as tools/page_check.mjs does. With
+// BLOODLINE_BROWSER=firefox it takes Firefox, and needs geckodriver.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { open } from './browser.mjs'
 import { serve } from './serve.mjs'
 
-const output = resolve('out/song-check')
+const firefox = process.env.BLOODLINE_BROWSER === 'firefox'
+const { open } = await import(firefox ? './firefox.mjs' : './browser.mjs')
+
+const output = resolve(firefox ? 'out/song-check-firefox' : 'out/song-check')
 const CTRL = 2
 const SHIFT = 8
 // A window of 1440 by 900 when the song starts: the lanes begin here, and a bar is 48 pixels wide.
@@ -55,18 +58,17 @@ async function click(label) {
 }
 
 async function press(x, y, modifiers = 0, count = 1) {
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers })
+  await page.move(x, y, modifiers)
   await frame()
   for (let clickCount = 1; clickCount <= count; clickCount++) {
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await page.send('Input.dispatchMouseEvent', { type, x, y, modifiers, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount })
-    }
+    await page.down(x, y, modifiers, clickCount)
+    await page.up(x, y, modifiers, clickCount)
   }
   await frame()
 }
 
 async function drag(x, y, endX, endY) {
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await page.move(x, y)
   await frame()
   await page.drag(x, y, endX, endY)
   await frame()
@@ -172,7 +174,8 @@ async function recordTake() {
   await delay(4500)
   await click('Stop recording')
   await stored('the take on its track', p => count(p, 'Track 5') === 1)
-  await click('Dismiss')
+  // Chrome's test microphone beeps, and the app reports the silence between. Firefox's never falls silent.
+  if (await page.run(`!!document.querySelector('#dismiss')?.offsetParent`)) await click('Dismiss')
   await click('Close panel')
 }
 
@@ -235,8 +238,7 @@ async function saveAndOpen() {
   await click('New project')
   await click('New project')
   await stored('an empty song', p => p.tracks.length === 0)
-  const data = { items: [], files: [path], dragOperationsMask: 1 }
-  for (const type of ['dragEnter', 'dragOver', 'drop']) await page.send('Input.dispatchDragEvent', { type, x: 700, y: 300, data })
+  await page.drop(path, 700, 300)
   const after = await stored('the opened song', p => p.tracks.length === before.tracks.length)
   const outline = p => [p.tracks.map(t => [t.name, t.kind, t.gain, t.effects.length]), p.clips.map(c => [c.name, c.start, c.dur])]
   assert.deepEqual(outline(after), outline(before), 'Expected the same song after opening it')
@@ -259,7 +261,7 @@ async function exportMix() {
 /** A reload keeps the song and the settings that nobody has changed. */
 async function reload() {
   await page.run('window.beforeReload = true')
-  await page.send('Page.reload')
+  await page.reload()
   await until('the page after a reload', () => page.run('!window.beforeReload'))
   await box('Drum machine menu')
   assert.equal(await page.run(`JSON.parse(localStorage.getItem('bloodline-settings')).carryLanes`), true, 'Expected automation to go along with clips still')
@@ -277,6 +279,7 @@ try {
   await writeFile(join(output, 'failure.png'), await page.picture())
   await writeFile(join(output, 'failure.log'), page.log.join('\n'))
   console.error(`${step?.name}: ${error.message}. See ${output}`)
+  console.error(page.log.slice(-15).join('\n'))
   process.exitCode = 1
 } finally {
   await page.close()
