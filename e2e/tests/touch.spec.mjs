@@ -1,0 +1,138 @@
+// The whole app with fingers, at the sizes of a tablet both ways round and of a phone.
+import { expect, test } from '@playwright/test'
+
+test.setTimeout(90_000)
+test.skip(({ browserName }) => browserName !== 'chromium', 'Only Chromium lets a test move several fingers')
+test.use({ hasTouch: true, isMobile: true })
+
+const errors = []
+let cdp
+
+/** Puts fingers on the glass, moves them in steps through each list of places, and lifts them. */
+async function fingers(page, ...paths) {
+  const at = (step) => paths.map(([from, to], id) => ({ id, x: from[0] + (to[0] - from[0]) * step, y: from[1] + (to[1] - from[1]) * step }))
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) })
+  for (let i = 1; i <= 8; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / 8) })
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+  }
+  // A finger that rests throws nothing, so the view stands still at once.
+  await page.waitForTimeout(150)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
+const named = (page, name) => page.getByRole('button', { name, exact: true })
+const chords = (page) => page.getByRole('button', { name: /^Chords, audio clip/ })
+
+async function tap(page, control) {
+  const box = await control.boundingBox()
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+test.beforeEach(async ({ page }) => {
+  errors.length = 0
+  page.on('pageerror', (error) => errors.push(error))
+  cdp = await page.context().newCDPSession(page)
+  await page.goto('/')
+  await tap(page, page.getByRole('button', { name: 'Load the demo song' }))
+  await expect(page.getByRole('button', { name: 'Mute Drums' })).toBeAttached({ timeout: 40_000 })
+  // Wait for the song to be fitted into the window.
+  await expect(chords(page)).toHaveCount(6)
+})
+test.afterEach(async ({ page }) => {
+  expect(errors).toEqual([])
+  // Whatever the fingers did, the browser scrolled and zoomed nothing and selected no text.
+  expect(await page.evaluate(() => [scrollX, scrollY, visualViewport.scale, String(getSelection())])).toEqual([0, 0, 1, ''])
+})
+
+/** Scrolls and zooms over the sound of clips, where a finger edits nothing. */
+async function scrollsAndZooms(page) {
+  const names = await chords(page).evaluateAll((all) => all.map((x) => x.ariaLabel))
+  // The clip in the middle, which stays in view.
+  const clip = named(page, 'Chords, audio clip on Chords, bar 5 beat 1 to bar 9 beat 1')
+  const before = await clip.boundingBox()
+  const y = before.y + 45
+  const x = before.x + before.width / 2
+  await fingers(page, [[x - 20, y], [x - 60, y]], [[x + 20, y], [x + 60, y]])
+  await expect.poll(async () => (await clip.boundingBox()).width).toBeGreaterThan(before.width * 1.5)
+  // Its left end may be out of view, where it is cut off.
+  const right = async () => { const box = await clip.boundingBox(); return box.x + box.width }
+  const zoomed = await right()
+  await fingers(page, [[x, y], [x - 30, y]])
+  await expect.poll(right).toBeLessThan(zoomed - 20)
+  // Nothing was moved in the song.
+  expect((await chords(page).evaluateAll((all) => all.map((x) => x.ariaLabel))).every((name) => names.includes(name))).toBe(true)
+}
+
+for (const [width, height] of [[768, 1024], [1024, 768]]) {
+  test.describe(`tablet, ${width} by ${height}`, () => {
+    test.use({ viewport: { width, height } })
+
+    test('scrolls, zooms, moves a clip and mixes, and keeps it', async ({ page }, info) => {
+      const clip = await named(page, 'Lead, audio clip on Lead, bar 9 beat 1 to bar 13 beat 1').boundingBox()
+      await fingers(page, [[clip.x + 40, clip.y + 7], [clip.x + 40 - clip.width, clip.y + 7]])
+      const moved = named(page, 'Lead, audio clip on Lead, bar 5 beat 1 to bar 9 beat 1')
+      await expect(moved).toBeAttached()
+
+      const volume = page.getByRole('slider', { name: 'Bass volume' })
+      const was = await volume.getAttribute('aria-valuetext')
+      const box = await volume.boundingBox()
+      await fingers(page, [[box.x + box.width * 0.7, box.y + 18], [box.x + box.width * 0.3, box.y + 18]])
+      await expect(volume).not.toHaveAttribute('aria-valuetext', was)
+      const now = await volume.getAttribute('aria-valuetext')
+      await tap(page, named(page, 'Mute Drums'))
+      await expect(named(page, 'Mute Drums')).toHaveAttribute('aria-pressed', 'true')
+      await scrollsAndZooms(page)
+      await page.screenshot({ path: info.outputPath(`tablet-${width}.png`) })
+
+      // The system's swipe from the edge can close the page at any time.
+      await page.reload()
+      await expect(moved).toBeAttached({ timeout: 30_000 })
+      await expect(volume).toHaveAttribute('aria-valuetext', now)
+      await expect(named(page, 'Mute Drums')).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    test('holding still opens the menu, and buttons stand in for keys', async ({ page }) => {
+      const clip = await named(page, 'Lead, audio clip on Lead, bar 9 beat 1 to bar 13 beat 1').boundingBox()
+      const at = { id: 0, x: clip.x + 40, y: clip.y + 7 }
+      const cut = page.getByRole('button', { name: /^Cut/ }).or(page.getByRole('menuitem', { name: /^Cut/ }))
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+      await expect(cut).toBeAttached()
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await expect(cut).toBeAttached()
+      await page.touchscreen.tap(clip.x + 40, clip.y + 300)
+      await expect(cut).toHaveCount(0)
+
+      // With Ctrl, dragging a clip leaves one where it was.
+      const lead = page.getByRole('button', { name: /^Lead, audio clip/ })
+      await expect(lead).toHaveCount(3)
+      await tap(page, named(page, 'Ctrl'))
+      await fingers(page, [[clip.x + 40, clip.y + 7], [clip.x + 40 - clip.width, clip.y + 7]])
+      await expect(lead).toHaveCount(4)
+      await tap(page, named(page, 'Search'))
+      await expect(page.locator(':focus')).toHaveAttribute('aria-label', /Find a command/)
+    })
+  })
+}
+
+test.describe('phone, 390 by 844', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('plays, looks around and mixes, and changes no clip', async ({ page }, info) => {
+    await scrollsAndZooms(page)
+    const lead = page.getByRole('button', { name: /^Lead, audio clip/ })
+    const names = await lead.evaluateAll((all) => all.map((x) => x.ariaLabel))
+    const clip = await lead.first().boundingBox()
+    await fingers(page, [[clip.x + 20, clip.y + 7], [clip.x + 20, clip.y - 60]])
+    expect(await lead.evaluateAll((all) => all.map((x) => x.ariaLabel))).toEqual(names)
+    await tap(page, named(page, 'Solo Bass'))
+    await expect(named(page, 'Solo Bass')).toHaveAttribute('aria-pressed', 'true')
+    await tap(page, page.getByRole('button', { name: /^Undo/ }))
+    await expect(named(page, 'Solo Bass')).toHaveAttribute('aria-pressed', 'false')
+    await tap(page, named(page, 'Play (Space)'))
+    await expect(named(page, 'Pause (Space)')).toBeAttached()
+    await page.screenshot({ path: info.outputPath('phone.png') })
+    await tap(page, page.getByRole('button', { name: /^Stop/ }))
+    await expect(named(page, 'Play (Space)')).toBeAttached()
+  })
+})
