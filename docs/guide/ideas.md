@@ -13,6 +13,9 @@ is open without putting anything in your song.
 4. Click **Listen**. Song playback stops and the idea repeats at the project tempo. Click **Stop** to end the preview.
 5. Click **Another** beside a part to try a different version over the same chords. **Another idea** changes the whole pattern.
 
+If your song has [chords](chords.md) at the start marker, the chords, bass and melody follow them. Choose **New ones** beside
+**Chords** for an idea with chords of its own.
+
 ## Keep the parts you like
 
 For a precise start, stop the song and click the ruler where you want the parts.

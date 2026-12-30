@@ -88,7 +88,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                             write(mut v, t.name, 0.0, 4.0, room, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
                             write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
                         }
-                        icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 15.0, 24.0, false, Msg.Open { menu: .Track { id } })
+                        icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 18.0, 24.0, false, Msg.Open { menu: .Track { id } })
                     }
                     if t.kind == session.TRACK {
                         let armed = m.is_armed(id)

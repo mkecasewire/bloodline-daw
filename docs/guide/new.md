@@ -7,6 +7,15 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Give your song chords.** A thin line under the ruler names the chord of each bar. Double-click it for suggestions that suit the
+  key, or let Bloodline find the chords of your notes or of a recording. The note editor marks what suits them, and Ideas
+  can follow them. [Show or hide the chord track](app) Read more in [Chords of the song](chords.md).
+- **Keep twice as many recordings.** Recordings and imported files now take about half the space in the browser and sound exactly the
+  same. Bloodline packs the ones you already have by itself while it is idle. Read more in [Saving and backups](storage.md).
+- **Keep several songs, side by side.** A new project, a template, the demo or an opened file is now a song of its own, and the
+  one before stays in the list. [Songs…](app) Read more in [Saving and backups](storage.md).
+- **Back up all your songs in one file.** Bring them back here or on another computer, with your own sounds.
+  [Back up all songs…](app) Read more in [Saving and backups](storage.md).
 - **Open songs with many plugins sooner.** Several plugins now open at the same time, and each track is heard with its plugins as soon as
   its own are ready. Windows of plugins also keep moving while the song plays, which needs the newest companion. Read more in
   [Plugins](plugins.md).
