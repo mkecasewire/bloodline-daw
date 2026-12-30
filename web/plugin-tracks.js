@@ -32,6 +32,8 @@ const BLEND = 64
 const SILENCE = 1e-5
 // Settings are kept once the user has let go of a knob for this long.
 const KEEP_MS = 500
+// `session.MAX_PLUGIN_TEXT`.
+const MAX_TEXT = 40 * 1024 * 1024
 // What plugins report right after they got settings is not the user's doing.
 const QUIET_MS = 1000
 // A result is stored once nothing has changed for this long.
@@ -1098,7 +1100,7 @@ export function createPluginTracks({ app, audio, newEngine, report, kept, later 
     if (text === app.state(stage.device)) return void (stage.edited = false)
     if (!app.keep(stage.device, text)) {
       // The project is busy with a drag, or this is more than it can hold.
-      if (text.length > 4_000_000) return report(`${stage.name} has more settings than a project can keep.`)
+      if (text.length > MAX_TEXT) return report(`${stage.name} has more settings than a project can keep.`)
       stage.timer = later(() => settle(keep(stage)), KEEP_MS)
       return
     }

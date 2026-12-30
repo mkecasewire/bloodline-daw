@@ -17,9 +17,9 @@ class Recorder extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => this.receive(data)
   }
 
-  receive({ type, id, at }) {
+  receive({ type, id, at, use }) {
     if (type === 'start') {
-      this.take = { id, from: at, to: Infinity, begun: false, parts: null, at: 0, filled: 0 }
+      this.take = { id, use, from: at, to: Infinity, begun: false, parts: null, at: 0, filled: 0 }
     } else if (type === 'stop' && this.take?.id === id) {
       this.take.to = at
       if (at <= this.next) this.finish()
@@ -43,12 +43,12 @@ class Recorder extends AudioWorkletProcessor {
       // After missing frames a new chunk starts, so its number shows the gap.
       if (take.parts && take.at + take.filled !== frame) this.send()
       if (!take.parts) {
-        take.parts = Array.from({ length: this.channels }, () => new Float32Array(CHUNK))
+        take.parts = take.use.map(() => new Float32Array(CHUNK))
         take.at = frame
         take.filled = 0
       }
       const count = Math.min(end - from, CHUNK - take.filled)
-      take.parts.forEach((part, i) => part.set(input[i].subarray(from, from + count), take.filled))
+      take.parts.forEach((part, i) => part.set(input[take.use[i]].subarray(from, from + count), take.filled))
       take.filled += count
       from += count
       if (take.filled === CHUNK) this.send()

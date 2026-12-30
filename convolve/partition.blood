@@ -14,6 +14,7 @@ priv struct Tier {
     filters: Vec<Spectrum>
     history: Vec<Vec<Pair>>
     head: u64 = 0
+    valid: u64 = 0
     pos: u64 = 0
     sum: Vec<Pair>
     ready: Vec<Pair>
@@ -56,55 +57,69 @@ priv fn reverse_bits(value: u64, bits: u64) -> u64 {
     out
 }
 
-priv fn make_tier(ir: [Vec<f32>], hop: u64, limit: u64) -> Tier {
+// Generate a slice of the lookup tables. A large tier has up to 32768 entries.
+priv fn add_roots(mut t: Tier) {
+    let n = t.hop * 2
+    let stop = std.num.min(t.twiddles.len() + 4096, n)
+    let half = 1u64
+    for i in t.twiddles.len()..stop {
+        if i == 0 {
+            t.twiddles.push(Pair {})
+        } else {
+            while 2 * half <= i { half *= 2 }
+            let angle = -3.141592653589793 * (i - half).to_f64() / half.to_f64()
+            t.twiddles.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
+        }
+        let bin = reverse_bits(i, t.stages)
+        t.opposite.push(reverse_bits((n - bin) % n, t.stages))
+    }
+}
+
+// For z = L + iR, a stereo matrix is A*z + B*conj(z). In the
+// spectrum conjugation also reverses bin indices. A mono IR needs only A.
+// Fold the inverse transform's scale into the response once.
+priv fn spectrum(ir: [Vec<f32>], start: u64, hop: u64) -> Spectrum {
     let n = 2 * hop
-    let roots: Vec<Pair> = [Pair {}]
-    let stages: u64 = 0
-    let half: u64 = 1
-    while half < n {
-        for k in 0..half {
-            let angle = -3.141592653589793 * k.to_f64() / half.to_f64()
-            roots.push(Pair { x: std.f64.cos(angle).to_f32(), y: std.f64.sin(angle).to_f32() })
-        }
-        stages += 1
-        half *= 2
-    }
-    let opposite: Vec<u64> = []
-    for i in 0..n {
-        let bin = reverse_bits(i, stages)
-        opposite.push(reverse_bits((n - bin) % n, stages))
-    }
-    // For z = L + iR, a stereo matrix is A*z + B*conj(z). In the
-    // spectrum conjugation also reverses bin indices. A mono IR needs only A.
-    // Fold the inverse transform's scale into the response once.
-    let filters: Vec<Spectrum> = []
-    let start = n
     let scale = 0.5f32 / n.to_f32()
-    while start < limit {
-        let a = Vec.filled(n, Pair {})
-        let b: Vec<Pair> = if ir.len() == 1 { [] } else { Vec.filled(n, Pair {}) }
-        for j in 0..std.num.min(hop, limit - start) {
-            let h = tap(ir, start + j)
-            a[j] = Pair { x: (h.ll + h.rr) * scale, y: (h.lr - h.rl) * scale }
-            if !b.is_empty() { b[j] = Pair { x: (h.ll - h.rr) * scale, y: (h.lr + h.rl) * scale } }
-        }
-        half = hop
-        while half > 0 {
-            butterflies(mut a, roots, half, 0, hop, false)
-            if !b.is_empty() { butterflies(mut b, roots, half, 0, hop, false) }
+    let a = Vec.filled(n, Pair {})
+    let b: Vec<Pair> = if ir.len() == 1 { [] } else { Vec.filled(n, Pair {}) }
+    for j in 0..std.num.min(hop, ir[0].len() - start) {
+        let h = tap(ir, start + j)
+        a[j] = Pair { x: (h.ll + h.rr) * scale, y: (h.lr - h.rl) * scale }
+        if !b.is_empty() { b[j] = Pair { x: (h.ll - h.rr) * scale, y: (h.lr + h.rl) * scale } }
+    }
+    Spectrum { direct: move a, mirror: move b }
+}
+
+// Stop at a stage boundary. Each step visits at most 16384 pairs of butterflies,
+// or creates a partition of at most 16384 taps, regardless of response length.
+priv fn build_tier(mut t: Tier, ir: [Vec<f32>], limit: u64, mut half: u64) -> bool {
+    let n = 2 * t.hop
+    if t.twiddles.len() < n { add_roots(mut t); return false }
+    if t.sum.is_empty() {
+        t.sum = Vec.filled(n, Pair {})
+        t.ready = Vec.filled(n, Pair {})
+        // Two extra slots collect this hop and the first half of the next one.
+        for _ in 0..2 { t.history.push(Vec.filled(n, Pair {})) }
+        return false
+    }
+    for _ in 0..16384 / t.hop {
+        if half == 0 {
+            let start = n + t.filters.len() * t.hop
+            if start >= limit { return true }
+            t.filters.push(spectrum(ir, start, t.hop))
+            t.history.push(Vec.filled(n, Pair {}))
+            half = t.hop
+        } else {
+            let k = t.filters.len() - 1
+            butterflies(mut t.filters[k].direct, t.twiddles, half, 0, t.hop, false)
+            if !t.filters[k].mirror.is_empty() {
+                butterflies(mut t.filters[k].mirror, t.twiddles, half, 0, t.hop, false)
+            }
             half /= 2
         }
-        filters.push(Spectrum { direct: move a, mirror: move b })
-        start += hop
     }
-    // Two extra slots collect this hop and the first half of the next one.
-    let history: Vec<Vec<Pair>> = []
-    for _ in 0..filters.len() + 2 { history.push(Vec.filled(n, Pair {})) }
-    Tier {
-        hop, stages, twiddles: move roots, opposite: move opposite
-        filters: move filters, history: move history
-        sum: Vec.filled(n, Pair {}), ready: Vec.filled(n, Pair {})
-    }
+    false
 }
 
 priv fn accumulate(mut sum: Vec<Pair>, input: [Pair], h: Spectrum, opposite: [u64], first: u64, end: u64, clear: bool) {
@@ -141,7 +156,9 @@ priv fn work(mut t: Tier) {
         } else if stage < units - t.stages {
             let part = (stage - t.stages) / 2
             let from = first + (stage - t.stages) % 2 * t.hop
-            accumulate(mut t.sum, t.history[(current - part) % size], t.filters[part], t.opposite, from, from + count, part == 0)
+            if part < t.valid {
+                accumulate(mut t.sum, t.history[(current - part) % size], t.filters[part], t.opposite, from, from + count, part == 0)
+            }
         } else {
             let half = 1u64 << (stage - (units - t.stages))
             butterflies(mut t.sum, t.twiddles, half, first, first + count, true)
@@ -154,18 +171,23 @@ priv fn advance(mut t: Tier, input: [Pair], mut left: [f32], mut right: [f32]) {
     let next = (t.head + 1) % t.history.len()
     for i in 0..input.len() {
         let at = t.pos + i
+        // After reset the overlap of the first hop is silence. All later overlaps are written below.
+        if t.valid == 0 { t.history[t.head][at] = Pair {} }
         t.history[t.head][t.hop + at] = input[i]
         t.history[next][at] = input[i]
         // The first half is the circular overlap. Only the second is valid.
-        let out = t.ready[t.hop + at]
-        left[i] += out.x
-        right[i] += out.y
+        if t.valid >= 2 {
+            let out = t.ready[t.hop + at]
+            left[i] += out.x
+            right[i] += out.y
+        }
     }
     t.pos += input.len()
-    if t.pos % QUANTUM == 0 { work(mut t) }
+    if t.valid > 0 && t.pos % QUANTUM == 0 { work(mut t) }
     if t.pos == t.hop {
         t.pos = 0
         t.head = next
+        t.valid = std.num.min(t.valid + 1, t.history.len())
         std.mem.swap(mut t.sum, mut t.ready)
     }
 }
