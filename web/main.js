@@ -108,6 +108,7 @@ const EFFECT = {
   launch: 154,
   chooseMidi: 138,
   saveMidi: 139,
+  saveSheet: 168,
   finish: 148,
   listenFinished: 149,
   finishedFile: 150,
@@ -142,6 +143,8 @@ const MAX_MIDI_BYTES = 32_000_000
 const isMidi = (file) => /\.midi?$/i.test(file.name)
 // What `saveMidi` is asked for: everything, one track or the selected clips.
 const MIDI_NAMES = ['Bloodline song.mid', 'Bloodline track.mid', 'Bloodline clips.mid']
+// Fallback names for `saveSheet` when the project has none.
+const SHEET_NAMES = ['Bloodline song', 'Bloodline track', 'Bloodline clips']
 
 const surface = document.getElementById('surface')
 const settings = openSettings()
@@ -668,6 +671,8 @@ function perform(effect, argument) {
       return midiPicker.click()
     case EFFECT.saveMidi:
       return saveMidi(MIDI_NAMES[argument])
+    case EFFECT.saveSheet:
+      return saveSheet(argument)
     case EFFECT.newProject:
       opening = null
       stretches.forget()
@@ -1328,6 +1333,21 @@ function saveMidi(name) {
   const { exports, handle } = ui
   const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_midi_file(handle, ptr, length))
   download(new Blob([bytes], { type: 'audio/midi' }), name)
+}
+
+function saveSheet(kind) {
+  const { exports, handle } = ui
+  const bytes = pull(exports, Uint8Array, (ptr, length) => exports.app_sheet_file(handle, ptr, length))
+  if (!bytes.length) return
+  const fallback = SHEET_NAMES[kind] ?? SHEET_NAMES[0]
+  let base = ''
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(projectJson(handle))).project.name.trim()
+    if (raw && raw !== 'Untitled') base = fileTitle(raw).trim()
+  } catch {}
+  const suffix = kind === 1 ? ' track' : kind === 2 ? ' clips' : ''
+  const name = `${base ? `${base}${suffix}` : fallback}.musicxml`
+  download(new Blob([bytes], { type: 'application/vnd.recordare.musicxml+xml' }), name)
 }
 
 async function loadDemo() {
