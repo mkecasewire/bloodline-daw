@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloodline recording test</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { font: 14px/1.5 system-ui, sans-serif; color: #161616; background: #edeeee }
+  body { max-width: 640px; margin: 24px auto; padding: 0 16px }
+  fieldset { border: 1px solid #8e9092; margin: 0 0 12px }
+  button, select { font: inherit; margin: 2px }
+  meter { width: 100% }
+</style>
+</head>
+<body>
+<!-- For trying web/recorder.js by hand on real hardware and in browsers that cannot be tested automatically. -->
+<h1>Recording test</h1>
+<fieldset>
+  <legend>Input</legend>
+  <select id="inputs" aria-label="Input"><option value="">System default</option></select>
+  <select id="use" aria-label="Channels">
+    <option>mono</option><option>stereo</option>
+    <option value="1">channel 1</option><option value="2">channel 2</option>
+  </select>
+  <button id="open">Open</button>
+  <button id="close">Close</button>
+  <label><input id="monitor" type="checkbox"> Hear the input (use headphones)</label>
+  <meter id="level" max="1" high="0.9" aria-label="Level"></meter>
+</fieldset>
+<fieldset>
+  <legend>Recording</legend>
+  <button id="now">Record now</button>
+  <button id="count">Record after four clicks</button>
+  <button id="stop">Stop</button>
+  <button id="play">Play it over the clicks</button>
+</fieldset>
+<fieldset>
+  <legend>Delay</legend>
+  <button id="estimate">Browser's estimate</button>
+  <button id="measure">Measure with a test sound</button>
+</fieldset>
+<ol id="log" aria-live="polite"></ol>
+<script type="module">
+import { createRecorder } from './recorder.js'
+
+const $ = (id) => document.getElementById(id)
+const context = new AudioContext({ latencyHint: 'interactive' })
+let recording = null
+let clicks = []
+let delay = 0
+
+function say(text) {
+  $('log').append(Object.assign(document.createElement('li'), { textContent: text }))
+}
+
+const recorder = createRecorder({
+  context,
+  onLevel: (peaks) => ($('level').value = Math.max(0, ...peaks)),
+  onProblem(text, ended) {
+    say(text)
+    if (ended) keep()
+  },
+})
+
+function click(at) {
+  const tone = new OscillatorNode(context, { frequency: 1500 })
+  const gain = new GainNode(context, { gain: 0.2 })
+  gain.gain.setTargetAtTime(0, at + 0.01, 0.01)
+  tone.connect(gain).connect(context.destination)
+  tone.start(at)
+  tone.stop(at + 0.2)
+}
+
+async function keep() {
+  recording = await recorder.stop()
+  const { rate, channels, startTime } = recording
+  const length = (channels[0].length / rate).toFixed(3)
+  say(`Kept ${length} s, ${channels.length} channel(s) at ${rate} Hz, from ${startTime} s.`)
+}
+
+/** Every button starts the sound, which browsers allow only after a gesture, and shows what went wrong. */
+function on(id, action) {
+  $(id).addEventListener('click', async () => {
+    try {
+      await context.resume()
+      await action()
+    } catch (error) {
+      say(error.message)
+    }
+  })
+}
+
+on('open', async () => {
+  const { label, channels } = await recorder.open($('inputs').value, $('use').value)
+  say(`Opened ${label}, ${channels} channel(s).`)
+  const chosen = $('inputs').value
+  $('inputs').replaceChildren(...(await recorder.inputs()).map(({ id, label }) => new Option(label, id)))
+  if (chosen) $('inputs').value = chosen
+})
+on('close', recorder.close)
+on('monitor', () => recorder.monitor($('monitor').checked))
+on('now', () => {
+  recorder.start()
+  clicks = []
+  say('Recording.')
+})
+on('count', () => {
+  const first = context.currentTime + 0.2
+  recorder.start(first + 2)
+  // Four clicks before the start and eight after it: clap along to these.
+  clicks = Array.from({ length: 12 }, (_, i) => first + i / 2)
+  clicks.forEach(click)
+  say('Recording starts after four clicks.')
+})
+on('stop', keep)
+on('play', () => {
+  if (!recording?.channels[0].length) throw Error('There is nothing to play yet.')
+  const { rate, channels, startTime } = recording
+  const buffer = new AudioBuffer({ numberOfChannels: channels.length, length: channels[0].length, sampleRate: rate })
+  channels.forEach((data, i) => buffer.copyToChannel(data, i))
+  const source = new AudioBufferSourceNode(context, { buffer })
+  source.connect(context.destination)
+  // The recording moves earlier by the delay, so claps should fall on the clicks.
+  const at = context.currentTime + 0.2
+  source.start(at, delay)
+  for (const time of clicks) if (time >= startTime) click(at + time - startTime)
+  say(`Playing, moved earlier by ${(delay * 1000).toFixed(1)} ms.`)
+})
+on('estimate', () => {
+  const { total, output, input } = recorder.latency()
+  const ms = (value) => (value === null ? 'unknown' : `${(value * 1000).toFixed(1)} ms`)
+  say(`Estimated delay ${ms(total)}: output ${ms(output)}, input ${ms(input)}.`)
+})
+on('measure', async () => {
+  delay = await recorder.measureLatency()
+  say(`Measured delay ${(delay * 1000).toFixed(2)} ms. Recordings are now played earlier by this much.`)
+})
+</script>
+</body>
+</html>
