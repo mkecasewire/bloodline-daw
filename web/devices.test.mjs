@@ -17,6 +17,7 @@ function rig({ active = true } = {}) {
     },
     onSlept: () => r.log.push('slept'),
     onBack: (renewed) => r.log.push(renewed ? 'back anew' : 'back'),
+    onCheck: ({ moves, silent }) => (r.last = { moves, silent }),
     now: () => r.time,
     every: (check) => (r.check = check),
   })
@@ -63,3 +64,14 @@ const cases = [
   }, []],
 ]
 for (const [name, act, want] of cases) test(name, () => assert.deepEqual(act(rig()), want))
+
+test('every check tells whether the clock moves and how long it has not', () => {
+  const r = rig()
+  r.run(1000)
+  assert.deepEqual(r.last, { moves: true, silent: 0 })
+  r.run(1500, 0)
+  assert.deepEqual(r.last, { moves: false, silent: 6 })
+  r.active = false
+  r.run(500, 0)
+  assert.deepEqual(r.last, { moves: false, silent: 0 })
+})

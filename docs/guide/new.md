@@ -7,13 +7,20 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
 
 ## 30 December 2026
 
+- **Know why there is no sound.** Bloodline says whether the page needs a click, the computer has no output, or the tracks are
+  muted, and what to do. Plug in headphones and the sound starts. Read more in [Sound](sound.md).
+- **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.
+  You can type its exact place and value too. [Go to the automation of the track](app) Read more in [Automation](automation.md).
+- **Find your way in shorter menus.** No menu has more than twelve lines. A line with **›** opens the rest beside it, and an entry
+  that is grey says at the bottom left what it needs. Ctrl+K also tells where a command stands.
+  [Find a command, track, clip or audio file](app) Read more in [First song](README.md).
+- **Play a song with many stretched clips almost at once.** Bloodline stretches what plays next first, several clips together, and
+  only the parts you use. The bottom line counts what is left. Read more in [Time and tempo](time.md).
 - **Name launcher loops and choose which part of them plays.** Press **F2** for a name and **Enter** for the picture of the
   recording, then drag across it. A loop that plays changes at its next round. [Launcher: Start and length of the cell…](app)
   Read more in [Launching loops](launcher.md).
 - **Press a key harder for more.** The aftertouch of your keyboard adds vibrato, opens the filter or raises the level, and is recorded
   with the notes. Open a note clip first. [Show pressure under the notes](app) Read more in [Play and record](playing.md).
-- **Draw automation with the keyboard.** Press A on a track or L on an audio clip, then N adds a point and the arrow keys move it.
-  You can type its exact place and value too. [Go to the automation of the track](app) Read more in [Automation](automation.md).
 - **Start a song from a friend's tracks.** A song without clips can take over their tempo and bars, and you see which plugins you lack before
   you add anything. [Add tracks from a file…](app) Read more in [Swap tracks with a friend](sharing.md).
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
@@ -67,6 +74,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   row a next one and a tempo of its own. Read more in [Launching loops](launcher.md).
 - **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come before the
   fader, and a return can feed another return. [Track delay…](app) Read more in [Mixing](mixing.md).
+- **See what Undo will take back.** Rest the pointer on Undo, and the line at the bottom names the step. A list of the last hundred
+  steps takes you to any of them with one click, and forward again. [Undo steps…](app) Read more in [Saving and backups](storage.md).
 - **Keep what you just played, though nothing was recording.** Press Shift+R after a good idea, and the notes become a clip.
   [Keep what I just played](app) Read more in [Record notes and sound](recording.md).
 - **Use your own sample folders.** Add a folder under **Sounds**, search it together with the built-in sounds, hear loops at the

@@ -62,7 +62,7 @@ test "a track is frozen from its menu, says so when an edit has no effect, and i
     assert r.m.notice.starts_with("Frozen tracks play live")
     assert r.controls("Freeze again").is_empty()
     r.click_on(0, "A menu")
-    assert r.controls("Freeze again").len() == 1 && r.controls("Flatten to audio").is_empty()
+    assert r.listed("Freeze again") && !r.listed("Flatten to audio")
     r.click_on(0, "Unfreeze")
     assert r.m.song.frozen_tracks(id).is_empty() && r.m.song.project().clips == clips
 }
@@ -103,7 +103,7 @@ test "a track is not frozen or bounced while its audio is being stretched" {
     r.m.on_render(.Bounce)
     assert r.m.render.is_none() && r.m.notice.contains("still stretching")
     // Audio that cannot be stretched does not hold it up for ever.
-    let id = if r.m.song.next_stretch(0.0) is .Some(x) { x.id } else { 0 }
+    let id = r.m.song.next_stretches(0.0, 1).list[0].what.id
     let _ = r.m.song.end_stretch(id, 0)
     r.m.on_render(.Bounce)
     assert r.m.render.is_some()

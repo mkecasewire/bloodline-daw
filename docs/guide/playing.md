@@ -8,7 +8,7 @@ Your notes go through the selected track's instrument, effects and volume contro
 ## Choose a track
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
-   and choose **Play an instrument**.
+   and choose **Play and write › Play an instrument**.
 2. Click a track name or one of its clips. The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
@@ -65,7 +65,7 @@ Switching tracks or leaving the window resets both wheels. Unplugging a keyboard
 the wheels it controls. When you record, both wheels
 are kept with the notes. A clip that has them shows thin curves over its notes: bend around
 the middle, vibrato and pressure from the bottom up. To take them out, right-click the clip and choose
-**Remove bends, modulation and pressure**. Draw or change them [under the notes](notes.md).
+**Notes › Remove bends and modulation**. Draw or change them [under the notes](notes.md).
 
 The sustain pedal needs no curve: a recorded note is as long as you heard it.
 
@@ -147,4 +147,4 @@ top of the page says what happened and goes away when all is well again.
 - When the Bloodline Companion app stops, tracks with plugins play what is ready. Start the app
   again and Bloodline finds it by itself.
 
-If there is still no sound, click the page once and check the output in the preferences.
+If there is still no sound, a line says what is missing. [Nothing plays](sound.md) explains them all.

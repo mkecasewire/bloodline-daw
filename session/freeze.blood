@@ -104,13 +104,10 @@ pub fn Session.is_whole(s: Session, part: Part) -> bool {
 
 /// Whether audio of a part, or of a track it follows, is still being stretched. A render made now would keep the wrong sound.
 pub fn Session.stretches_first(s: Session, part: Part) -> bool {
-    let missing = s.missing_stretches(0.0)
     let followed = s.followed(part.track())
     let clips = part_clips(s.p, part)
     for c in s.p.clips { if has(followed, c.track) { clips.push(c.clone()) } }
-    clips.view_of().any({ c =>
-        need_of(s.lists, c, s.p.bpm) is .Some(need) && missing.view_of().any({ x => same_sound(x, need) })
-    })
+    clips.view_of().any({ c => s.lacks_stretch(c) })
 }
 
 // A project with some clips on one track of its own at full level, for the engine to play.

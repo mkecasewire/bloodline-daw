@@ -735,53 +735,6 @@ pub fn Model.launcher_hint(m: Model) -> str {
 
 priv fn on_cursor(action: GridAction) -> Msg { Msg.Launcher { act: .Do { action } } }
 
-/// The menu of the cell under the grid's cursor, its row and its track.
-pub fn draw_cell_menu(mut v: ui.View<Msg>, m: Model) {
-    let g = m.launch.grid
-    let w: f64 = 190.0
-    let at = g.cursor
-    let x = FILES_W + GRID_LEFT + (std.u64.saturating_sub(at.col, g.first_col)).to_f64() * GRID_TRACK + 48.0
-    let y = BAR_H + GRID_TOP + (std.u64.saturating_sub(at.row, g.first_row)).to_f64() * g.row_h() + 24.0
-    let place = m.cursor_place()
-    let cell = if place is .Some(p) { m.song.cell(p.row, p.track).is_some() } else { false }
-    let clip = m.clip_at(place).is_some()
-    let noted = if m.clip_at(place) is .Some(id) { m.song.clip_notes(id).is_some() } else { false }
-    let count: f64 = if place.is_none() { 1.0 } else { 15.0 + if noted { 2.0 } else { 0.0 } + if clip { 6.0 } else { 0.0 } + if cell { 2.0 } else { 0.0 } }
-    panel(mut v, m, x, y, w, count * ITEM_H) { mut v =>
-        if place.is_some() {
-            if clip {
-                shortcut_item(mut v, "Launch", "L", w, on_cursor(.Launch))
-                if noted { shortcut_item(mut v, "Edit notes", "Enter", w, on_cursor(.Details)) }
-                if noted { item(mut v, "groove", "Groove…", w, false, Msg.Groove { msg: .OpenCell }) }
-                shortcut_item(mut v, "Details…", if noted { "" } else { "Enter" }, w, Msg.Launcher { act: .Details })
-                shortcut_item(mut v, "Rename", "F2", w, on_cursor(.Rename))
-                item(mut v, "follows", "What follows…", w, false, Msg.Launcher { act: .Follow { act: .Open { row: false } } })
-                item(mut v, "colour", "Colour…", w, false, Msg.Open { menu: .ClipColour { x, y } })
-                item(mut v, "to-song", "Copy to the song", w, false, Msg.Launcher { act: .ToSong })
-            }
-            if cell {
-                shortcut_item(mut v, "Copy", "Ctrl+C", w, on_cursor(.Copy))
-                shortcut_item(mut v, "Clear", "Delete", w, on_cursor(.Clear))
-            }
-            item(mut v, "record", if m.cell_taking() { "Stop recording" } else if noted { "Record more notes" } else { "Record" }, w, false, Msg.Launcher { act: .Record })
-            shortcut_item(mut v, "Paste", "Ctrl+V", w, on_cursor(.Paste))
-            item(mut v, "new-notes", "New notes", w, false, Msg.Launcher { act: .NewNotes })
-            item(mut v, "stop-cell", "Insert stop", w, false, on_cursor(.InsertStop))
-            item(mut v, "mute", "Mute track", w, g.tracks[at.col].mute, on_cursor(.Mute))
-            item(mut v, "solo", "Solo track", w, g.tracks[at.col].solo, on_cursor(.Solo))
-            shortcut_item(mut v, "Launch row", "Shift+L", w, on_cursor(.LaunchRow))
-            item(mut v, "row-follows", "Row: next and tempo…", w, false, Msg.Launcher { act: .Follow { act: .Open { row: true } } })
-            item(mut v, "rename-row", "Rename row", w, false, on_cursor(.RenameRow))
-            item(mut v, "row-up", "Move row up", w, false, Msg.Launcher { act: .MoveRow { down: false } })
-            item(mut v, "row-down", "Move row down", w, false, Msg.Launcher { act: .MoveRow { down: true } })
-            item(mut v, "delete-row", "Delete row", w, false, Msg.Launcher { act: .DeleteRow })
-            item(mut v, "assign", "Assign to a controller…", w, false, Msg.Controllers { msg: .Pads })
-            item(mut v, "stop-all", "Stop grid", w, false, on_cursor(.StopAll))
-        }
-        item(mut v, "add-row", "Add row", w, false, on_cursor(.AddRow))
-    }
-}
-
 /// Asks before a cell is replaced.
 pub fn ask_replace_cell(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>

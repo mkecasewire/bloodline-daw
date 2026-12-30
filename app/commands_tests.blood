@@ -41,7 +41,7 @@ priv fn outcome(r: Rig) -> str {
 test "typing what a menu entry says finds its command" {
     // Each of these needs a line in app/commands.blood.
     let unknown: Vec<str> = []
-    for menu in [Menu.Project, .Lane { x: 400.0, y: 300.0 }, .EditSound { x: 400.0, y: 300.0 }, .Track { id: 0 }, .Track { id: 1 }, .Cell] {
+    for menu in [Menu.Project, .Lane { x: 400.0, y: 300.0 }, .AddEffect, .Track { id: 0 }, .Track { id: 1 }, .Cell] {
         for state in 0..3 {
             let r = Rig.new()
             let track = r.m.song.project().tracks[0].id
@@ -63,9 +63,11 @@ test "typing what a menu entry says finds its command" {
             let before = control_names(r)
             r.m.menu = if menu is .Track { id } { .Track { id: if id == 0 { track } else { other } } } else { menu }
             r.redraw()
-            let entries = [x.clone() for x in control_names(r) if !before.contains(x) && !x.is_empty()]
-            if !(menu is .EditSound { .. }) { assert !entries.is_empty() }
-            for entry in entries {
+            let shown = [x.clone() for x in control_names(r) if !before.contains(x) && !x.is_empty()]
+            let grouped = entries(r.m)
+            let names = if grouped.is_empty() { shown } else { [e.label.clone() for e in grouped if e.why.is_empty()] }
+            assert !names.is_empty()
+            for entry in names {
                 r.find(entry.replace("…", ""))
                 if !r.m.find.found.view_of().any({ f => f.target is .Command { .. } }) { unknown.push(entry.clone()) }
             }
@@ -139,6 +141,14 @@ test "parts of words find commands, and what was used last comes first" {
     assert found(r).is_empty()
     r.key(0, 13.0)
     assert r.m.menu is .Find
+}
+
+test "a name typed in full comes before one used last that has its words too" {
+    let r = Rig.new()
+    r.run("Clip launcher or arrangement")
+    r.run("Launcher: New notes in the cell")
+    r.find("Launcher: Launch the cell")
+    assert found(r)[0] == "Launcher: Launch the cell"
 }
 
 test "the keys of the search choose, run and close, and none of them reach the song" {

@@ -19,10 +19,16 @@ priv fn clip_rows_of(s: Session) -> Vec<str> {
     ["${w[at + 9 * i + 1]} ${w[at + 9 * i + 2]} ${w[at + 9 * i + 3]} ${w[at + 9 * i + 4]} ${w[at + 9 * i + 8]}" for i in 0..w[15].to_u64()]
 }
 
+// The first that the host should be making.
+priv fn next_of(mut s: Session, beat: f64) -> Option<Stretch> {
+    let list = s.next_stretches(beat, 1).list
+    if list.is_empty() { .None } else { .Some(list[0].what) }
+}
+
 // Makes all that is missing, and returns how much it was.
 priv fn make_all(mut s: Session) -> u64 {
     let n: u64 = 0
-    while s.next_stretch(0.0) is .Some(x) {
+    while next_of(mut s, 0.0) is .Some(x) {
         assert s.end_stretch(x.id, (64000.0 / x.speed).to_u64())
         n += 1
     }
@@ -40,7 +46,7 @@ test "a clip that follows keeps its beats, and plays in time before and after it
     assert clip_rows_of(s) == ["1.0 1.0 1.0 2.0 2.0"] && waits(s)
     let w = read_words(s, 0.0)
     assert w[20 + 18 + 6] == 0.25
-    let x = s.next_stretch(0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
+    let x = next_of(mut s, 0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
     assert x == Stretch { id: 3, sample: 1, speed: 2.0, pitch: 0.0, frames: 0 }
     let rev = s.revision()
     let material = w[13]
@@ -84,7 +90,7 @@ test "50 clips through a tempo change and undo" {
         s.restart()
         assert s.set_bpm(bpm)
         // During the drag everything is in time and nothing is made.
-        assert s.missing_stretches(0.0).is_empty() && s.next_stretch(0.0).is_none() && s.stretches() == old.view_of()
+        assert s.missing_stretches(0.0).is_empty() && next_of(mut s, 0.0).is_none() && s.stretches() == old.view_of()
         assert [(c.start, c.end(Tempo.steady(bpm))) for c in s.project().clips] == at
     }
     let rev = s.revision()
@@ -104,17 +110,17 @@ test "50 clips through a tempo change and undo" {
 test "what is being made is replaced only when nobody needs it" {
     let s = following()
     s.set_bpm(90.0)
-    let first = s.next_stretch(0.0) ?? return assert false
-    // The same one again, also while a clip is dragged, and while another comes before it.
+    let first = next_of(mut s, 0.0) ?? return assert false
+    // It keeps its id while a clip is dragged, and when another comes before it.
     s.add_clip(2, 2, 0.0)
     s.set_clip_tempo(8, 60.0)
     s.begin()
     s.move_clips([4], 20.0, 0)
-    assert s.next_stretch(0.0) == .Some(first)
+    assert next_of(mut s, 0.0) == .Some(first)
     s.commit()
-    assert s.next_stretch(0.0) == .Some(first)
+    assert next_of(mut s, 0.0) == .Some(first)
     s.set_bpm(100.0)
-    let second = s.next_stretch(0.0) ?? return assert false
+    let second = next_of(mut s, 0.0) ?? return assert false
     assert second.id != first.id && !s.end_stretch(first.id, 1000) && s.stretches().is_empty()
     // One that cannot be made is not asked for again, until the host drops it. It is not saved.
     assert s.end_stretch(second.id, 0) && s.missing_stretches(0.0).len() == 0 && waits(s)
@@ -213,9 +219,9 @@ test "a cell takes the tempo of a clip, asks for a loop, and gives both back to 
     s.set_bpm(120.0)
     // Four seconds at 60 bpm are four beats, twice as fast until the loop is there.
     assert cell_row(s) == [1.0, 1.0, 4.0, 0.0, 2.0, 1.0] && s.cell_stretches(cell)
-    let need = s.next_stretch(0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
+    let need = next_of(mut s, 0.0) ?? Stretch { id: 0, sample: 0, speed: 0.0, pitch: 0.0, frames: 0 }
     assert need.speed == 2.0 && need.pitch == 2.0 && need.from == 1.0 && need.dur == 4.0
-    assert s.end_stretch(need.id, 16001) && !s.cell_stretches(cell) && s.next_stretch(0.0).is_none()
+    assert s.end_stretch(need.id, 16001) && !s.cell_stretches(cell) && next_of(mut s, 0.0).is_none()
     assert cell_row(s) == [need.id.to_f64(), 0.0, 4.0, 2.0, 1.0, 1.0]
     // What was captured plays that loop too, also where it was cut.
     let x = if s.cell(row, 2) is .Some(c) && c.clip is .Some(y) { y.clone() } else { return }
@@ -242,4 +248,70 @@ test "a cell can follow the tempo, and notes and speeds out of reach are refused
     assert !s.set_cell_tempo(row, 2, 300.0) && !s.set_cell_tempo(row, 2, std.f64.NAN) && !s.set_cell_pitch(row, 2, std.f64.INFINITY)
     assert s.set_cell_tempo(row, 2, 0.0) && s.set_cell_notes(row, 1, "N", 4.0, []).is_some()
     assert !s.set_cell_tempo(row, 1, 100.0) && !s.set_cell_pitch(row, 1, 1.0) && !s.set_cell_tempo(row, 7, 100.0)
+}
+
+// One clip on A, all of a recording of 200 s at 60 bpm in a song at 120.
+priv fn long() -> Session {
+    let s = fixture()
+    add_sample(mut s, 1_600_000)
+    s.set_clip_tempo(s.add_clip(1, 2, 0.0) ?? 0, 60.0)
+    s.set_bpm(120.0)
+    s
+}
+
+priv fn missing_parts(s: Session) -> Vec<str> { ["${x.from}+${x.dur} ${x.part}" for x in s.missing_stretches(0.0)] }
+
+test "of a long recording only the parts that clips play are stretched" {
+    let s = long()
+    let id = s.project().clips[0].id
+    // All of it, for a clip that plays all of it.
+    let all = missing_parts(s)
+    assert all == ["0.0+0.0 false"]
+    // Seconds 50 to 60, with room, and 100 to 104. Parts that meet become one.
+    let tail = s.split(id, 104.0) ?? 0
+    let late = s.split(tail, 108.0) ?? return assert false
+    s.delete_clips([late])
+    let mid = s.split(id, 50.0) ?? return assert false
+    let rest = s.split(mid, 60.0) ?? return assert false
+    s.delete_clips([id, rest])
+    assert missing_parts(s) == ["48.0+16.0 true", "96.0+16.0 true"]
+    let x = next_of(mut s, 0.0) ?? return assert false
+    assert s.end_stretch(x.id, 64000)
+    let rows = clip_rows_of(s)
+    assert rows[1].starts_with("${x.id}.0 25.0 1.0 5.0 1.0") && rows[0].starts_with("2.0 ") && missing_parts(s) == ["96.0+16.0 true"]
+    // A cut and a small move of the edge need nothing new, a large one does.
+    assert s.split(mid, 55.0).is_some() && s.trim_start(mid, 49.0) && missing_parts(s) == ["96.0+16.0 true"]
+    assert s.trim_start(mid, 40.0) && missing_parts(s) == ["32.0+32.0 true", "96.0+16.0 true"]
+    // It is saved, and a loop is not mistaken for it.
+    let copy = Session.new()
+    let saved = s.save()
+    assert load_reason(mut copy, saved) == "" && copy.save() == saved && copy.stretches()[0].part
+    assert load_reason(mut copy, saved.replace("\"from\":48.0,\"dur\":16.0", "\"from\":0.0,\"dur\":0.0")) == "invalid stretched audio"
+}
+
+test "what sounds now comes first, and may be played before it is complete" {
+    let s = long()
+    for (track, pitch) in [(2u32, 1.0f64), (3, 2.0)] {
+        let id = s.add_clip(track, 2, 0.0) ?? 0
+        assert s.set_clip_tempo(id, 60.0) && s.set_clip_pitch(id, pitch)
+    }
+    s.set_track_mute(1, true)
+    let work = s.next_stretches(60.0, 2)
+    assert work.waiting == 3 && work.heard == 2 && work.silent == 1
+    assert ["${w.what.pitch} ${w.at} ${w.covered}" for w in work.list] == ["1.0 60.0 false", "2.0 60.0 false"]
+    let first = work.list[0].what.id
+    // What was begun stays on the list while it is needed, after what is more urgent now.
+    s.set_track_mute(2, true)
+    s.set_track_mute(3, true)
+    s.set_track_mute(1, false)
+    assert [w.what.pitch for w in s.next_stretches(0.0, 1).list] == [0.0, 1.0, 2.0]
+    assert s.start_stretch(first, 800_000) && !s.start_stretch(99, 5) && !s.start_stretch(first, 0)
+    assert clip_rows_of(s)[1].starts_with("$first.0 ") && s.clip_waits(s.project().clips[1]) && s.stretches().is_empty()
+    assert !s.save().contains("\"frames\":800000")
+    let rev = s.revision()
+    assert s.end_stretch(first, 800_000) && s.revision() != rev && !s.clip_waits(s.project().clips[1])
+    // At another tempo it stands in, and nobody needs the others.
+    s.set_bpm(110.0)
+    let next = s.next_stretches(0.0, 8).list
+    assert ["${w.what.pitch} ${w.covered}" for w in next] == ["0.0 false", "1.0 true", "2.0 false"]
 }

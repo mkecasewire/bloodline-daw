@@ -42,11 +42,14 @@ bars when you change the tempo of the song, and its pitch stays the same.
 - **Clip tempo** is the tempo of the recording. Correct it if the clip drifts.
 - **Pitch** moves the clip up or down in semitones.
 - Dashes under the name of a clip mean that Bloodline is still stretching it. Until then you
-  hear it in time with a rougher sound.
+  hear it in time, but higher or lower than it should be. The bottom line counts the clips that are left.
+- Bloodline stretches what plays next from the playhead first, and a long recording sounds right there
+  before the rest of it is done. Of a long recording it stretches only the parts that your clips play.
+- An export waits for the clips you can hear. Stretched sound is kept with the song in this browser.
 - A clip can play from a quarter of its speed to four times as fast. Bloodline refuses a
   song tempo beyond that.
 
-To change a clip just once, right-click it. **Tempo and pitch…** makes a new recording with
+To change a clip just once, right-click it. **Time › Tempo and pitch…** makes a new recording with
 the tempo, length or pitch you type. **Fit to the song** does this in one step if Bloodline
 knows the tempo of the recording. Neither follows later changes.
 
@@ -70,7 +73,7 @@ song. Bloodline tells you when one of them is in the way.
 ## Make a live recording keep time
 
 A recording played without a click speeds up and slows down. Right-click its clip and choose
-**Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
+**Time › Beats…**. After a moment the beats show as lines over the waveform. Red lines begin a bar.
 
 - If the lines are twice too close or too far apart, click **Half as fast** or **Twice as fast**.
 - Drag a line that is off the beat to its place. The lines beside it follow, up to the next one
@@ -110,7 +113,7 @@ or hold **Alt** while moving or trimming a clip.
 
 ## Repeat a passage
 
-Drag across a waveform, right-click the selection and choose **Loop selection**.
+Drag across a waveform, right-click the selection and choose **Edit › Loop selection**.
 For whole clips, select their name strips first. The loop spans the selection
 and switches on. This plays the passage again without making copies.
 

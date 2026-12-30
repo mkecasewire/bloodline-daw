@@ -12,7 +12,7 @@ Each column is a track. Each row is a set of loops that belong together, such as
 
 - Drag a file from **Project audio** onto a cell, or drop one from your computer. Beside the
   cells, it gets a new track or row.
-- In the arrangement, right-click a clip and choose **Copy to launcher**. The copy goes to the
+- In the arrangement, right-click a clip and choose **Edit › Copy to launcher**. The copy goes to the
   first free row of its track.
 - Drag a clip from the arrangement onto the **Launch** button, or press **G** while you drag. The
   launcher opens, and you can drop the clip on a cell. This copies it, and works for audio and notes.
@@ -132,7 +132,7 @@ A pad that launches plays no note on the armed track.
 
 Cells and rows can change by themselves, exactly on the beat.
 
-1. Right-click a cell and choose **What follows…**, or **Row: next and tempo…** for the whole row.
+1. Right-click a cell and choose **What follows…**, or **Row and track › Next and tempo…** for the whole row.
 2. Choose what comes: **Next** or **Previous** down or up the track, **First**, **Last**, **Other** for any other one by
    chance, or **Stop**. From the last, **Next** goes round to the first. An empty cell or a Stop ends the block.
 3. With **−** and **+** choose after how many bars, or click **Rounds** to count how often the loop plays.
