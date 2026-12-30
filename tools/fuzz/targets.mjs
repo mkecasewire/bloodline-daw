@@ -359,6 +359,7 @@ const CALLS = {
     app_builtin_request: ['h', 'id', 'out8'],
     app_builtin_state: ['h', 'time', 'channel'],
     app_builtin_place: ['h', 'id', 'id'],
+    app_clip_pitch: ['h', 'id', 'map'],
     app_save: ['h', 'out8'],
     app_load: ['h', 'json'],
     app_demo: ['h', 'ids'],

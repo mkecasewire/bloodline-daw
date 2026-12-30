@@ -529,6 +529,7 @@ app_job_request(h, mut out: [u8]) -> u32                   JSON bytes needed, 0 
 app_hear_mode(h) -> u32                           1 melody, 2 drums, 0 if inactive or stale
 app_hear_progress(h, value: f64)                 fraction complete, −1 on failure
 app_hear_place(h, data: [f64]) -> bool           rows of start seconds, duration seconds, MIDI pitch and velocity
+app_clip_pitch(h, clip: u32, rows: [f64]) -> bool rows of seconds, MIDI pitch and cents; false if nothing waits for this clip
 app_idea_request(h, mut out: [u8]) -> u32         JSON bytes needed, 0 while the Ideas panel is closed
 app_idea(h, progress: f64)                       0 to 1 while an idea is made, 1 once it is heard, negative when it has stopped
 app_builtin_request(h, wish: u32, mut out: [u8]) -> u32     JSON bytes needed, 0 when nothing is wanted; wish 0 is the sound to be heard
@@ -810,6 +811,14 @@ of the window. The host maps drum classes to kit keys 36, 38, 42, 46 and 45.
 panel. It converts times to beats at the song tempo, optionally snaps starts on the song grid, and bounds
 each note to the clip. A single session gesture inserts the track, instrument and note clip below the
 recording. Cancelling, a stale result or an empty detection leaves the arrangement unchanged.
+
+## Playing a clip as an instrument
+
+Effect `192` asks for the pitch of the clip in its argument. `web/clip-pitch.js` passes the first six seconds of the
+clip to `web/listen.js` and answers with `app_clip_pitch`; on a failure with no rows, which counts as no clear pitch.
+`app/clip_instrument.blood` then sets a sampler to the part of the recording that the clip uses, on a new track or on the one
+the clip was dropped on, as one undo step. An answer waits for the end of a drag, and is dropped if the clip has changed.
+A clear pitch sets the root and tune settings. Without one, key 60 plays the clip as recorded. Drum pads need no pitch and are filled at once.
 
 ## Project files
 

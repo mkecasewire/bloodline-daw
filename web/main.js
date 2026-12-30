@@ -14,6 +14,7 @@ import { available, encode } from './encode.js'
 import { createFreezer } from './freeze.js'
 import { createGuide } from './help.js'
 import { createHearNotes } from './hear-notes.js'
+import { createClipPitch } from './clip-pitch.js'
 import { matchReaper, reaperDrop, reaperProject } from './reaper.js'
 import { createIdeas } from './ideas.js'
 import { createLivePlay } from './live-play.js'
@@ -77,6 +78,7 @@ const EFFECT = {
   pluginWindow: 48,
   hearNotes: 163,
   stopHearing: 164,
+  clipPitch: 192,
   hearIdea: 55,
   stopIdea: 56,
   addIdea: 57,
@@ -248,6 +250,7 @@ const binary = await loading
 const listening = connectListening({ ui: () => ui, store, enqueue, report: show })
 const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = createHearNotes({ ui: () => ui, store, report: show })
+const findPitch = createClipPitch({ ui: () => ui, store })
 const clipJobs = connectClipJobs({ ui: () => ui, store, importSample, enqueue, report: show })
 for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effects/worker.js', import.meta.url))
 const ideas = createIdeas({
@@ -668,6 +671,7 @@ function perform(effect, argument) {
       return settle(launch())
     case EFFECT.hearNotes: return hearNotes.start(argument)
     case EFFECT.stopHearing: return hearNotes.stop()
+    case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.hearIdea: return ideas.hear()
     case EFFECT.stopIdea: return ideas.stop()
     case EFFECT.hearBuiltin: return builtin.hear()
