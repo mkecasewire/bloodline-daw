@@ -52,6 +52,7 @@ priv fn finger_curve(moves: [Point], share: f64) -> Vec<Point> {
         if !out.is_empty() {
             let last = out[out.len() - 1]
             beat = std.f64.max(last.beat, beat)
+            if beat == last.beat && m.value == last.value { continue }
             if beat - last.beat > STEP_BEATS && (m.value - last.value).abs() > share { push_turn(mut out, Point { beat, value: last.value }) }
         }
         push_turn(mut out, Point { beat, value: m.value })

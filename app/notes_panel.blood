@@ -217,6 +217,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
     let out = on_roll(mut n.roll, move msg, move cmds)
     m.copied_notes = std.mem.replace(mut n.roll.copied, [])
     m.hear_written = n.roll.hear
+    n.roll.keep_lines(mut m.song)
     if folding { m.keep_fold(n.roll, n.clip) }
     if tell { m.say(n.roll.spoken_notes()) }
     m.keep_notes(mut n)
@@ -227,7 +228,7 @@ pub fn Model.on_notes(mut m: Model, move msg: RollMsg, move cmds: ui.Cmds<Msg>) 
 // Stores what the last gesture made.
 priv fn Model.keep_notes(mut m: Model, mut n: NotesPanel) {
     if n.roll.take() is .Some(xs) && !m.song.set_clip_notes(n.clip, xs) {
-        n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes."
+        n.roll.notice = "A project holds up to ${session.MAX_NOTES} notes and ${session.MAX_CURVE_POINTS} points in their curves."
         // Shows the stored notes again.
         n.seen = 0
     }
@@ -275,6 +276,8 @@ priv fn Model.follow_clips(mut m: Model) {
         // Showing drops the selection and a drag, so changes elsewhere in the project must not.
         if !n.roll.shows(xs, c.start, c.offset, c.dur) && !n.roll.show(xs, c.start, c.offset, c.dur) { return }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.show_lines(m.song)
+        n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         if picked && m.drag.is_none() { n.roll.show_row() }
         n.roll.refit()
         n.roll.parts_on = m.parts.on
@@ -318,6 +321,8 @@ priv fn Model.sync_cell(m: Model, mut n: NotesPanel) -> bool {
         if n.seen == 0 && !(n.roll.fold is .Off) { n.roll.fresh = true }
         if !n.roll.shows(xs, 0.0, x.offset, x.dur) && !n.roll.show(xs, 0.0, x.offset, x.dur) { return false }
         if m.song.clip_wheels(n.clip) is .Some(w) { n.roll.show_wheels(w) }
+        n.roll.show_lines(m.song)
+        n.roll.bends_each = m.song.track(c.track) is .Some(t) && session.bends_each(t)
         n.roll.refit()
         n.roll.settle()
         n.seen = m.song.revision()
