@@ -45,8 +45,10 @@ pub const AMP: u32 = catalog.AMP
 pub const MULTIBAND: u32 = catalog.MULTIBAND
 /// Turns the sound down on every beat.
 pub const DUCKER: u32 = catalog.DUCKER
+/// Gives the sound the shape of a voice, its key. Without one the sound passes through.
+pub const VOCODER: u32 = catalog.VOCODER
 /// Every kind, in menu order.
-pub const KINDS: [u32; 19] = catalog.EFFECTS
+pub const KINDS: [u32; 20] = catalog.EFFECTS
 
 /// The name of an effect, or `.None` for any other kind.
 pub fn kind_name(kind: u32) -> Option<str> {
@@ -83,6 +85,7 @@ priv enum Unit {
     Amp(amp.Amp)
     Multiband(multiband.Device)
     Ducker(Ducker)
+    Vocoder(vocoder.Device)
 }
 
 /// One effect with its settings and its sound still ringing.
@@ -129,6 +132,10 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
             .Multiband(move u)
         }
         catalog.DUCKER => .Ducker(new_ducker(hz))
+        catalog.VOCODER => {
+            let .Some(u) = move vocoder.Device.new(rate) else { return .None }
+            .Vocoder(move u)
+        }
         _ => { return .None }
     }
     let d = Device { kind, unit: move unit, fresh: true }
@@ -143,7 +150,7 @@ pub fn Device.new(kind: u32, rate: f32) -> Option<Device> {
 }
 
 priv fn standalone(kind: u32) -> bool {
-    kind == GLITCH || kind == DYNAMIC_EQ || kind == AMP || kind == MULTIBAND
+    kind == GLITCH || kind == DYNAMIC_EQ || kind == AMP || kind == MULTIBAND || kind == VOCODER
 }
 
 /// The kind this device was made from.
@@ -238,6 +245,11 @@ pub fn Device.set(mut d: Device, index: u32, value: f64) -> bool {
         .Ducker(u) => {
             ducker_set(mut u, i, value)
             d.unit = .Ducker(move u)
+        }
+        .Vocoder(u) => {
+            let accepted = u.set(index, value)
+            d.unit = .Vocoder(move u)
+            return accepted
         }
     }
     true
@@ -370,15 +382,17 @@ pub fn Device.process_at(mut d: Device, mut left: [f32], mut right: [f32], beat:
             ducker_process(mut u, mut left, mut right, beat, bpm, fresh)
             d.unit = .Ducker(move u)
         }
+        .Vocoder(u) => { d.unit = .Vocoder(move u) }
     }
 }
 
-/// Like `process`, but a compressor follows the key instead of the sound it turns down. Other kinds ignore the key.
+/// Like `process`, but a compressor follows the key instead of the sound it turns down, and a vocoder gives the sound
+/// the shape of the key. Other kinds ignore the key.
 /// Does nothing unless all four lengths are the same.
 pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], key_left: [f32], key_right: [f32]) {
     let n = left.len()
     if key_left.len() != n || key_right.len() != n { return }
-    if d.kind != COMPRESSOR { d.process(mut left, mut right); return }
+    if !catalog.takes_key(d.kind) { d.process(mut left, mut right); return }
     if right.len() != n || n > MAX_BLOCK || n == 0 { return }
     d.fresh = false
     for i in 0..n {
@@ -389,6 +403,10 @@ pub fn Device.process_keyed(mut d: Device, mut left: [f32], mut right: [f32], ke
         .Compressor(u) => {
             compressor_process(mut u, mut left, mut right, .Some((key_left, key_right)))
             d.unit = .Compressor(move u)
+        }
+        .Vocoder(u) => {
+            u.process(mut left, mut right, key_left, key_right)
+            d.unit = .Vocoder(move u)
         }
         other => { d.unit = move other }
     }
@@ -473,6 +491,10 @@ pub fn Device.reset(mut d: Device) {
         .Ducker(u) => {
             u.next = 0.0
             d.unit = .Ducker(move u)
+        }
+        .Vocoder(u) => {
+            u.reset()
+            d.unit = .Vocoder(move u)
         }
     }
 }

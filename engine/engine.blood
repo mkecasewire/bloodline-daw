@@ -179,6 +179,8 @@ pub struct Engine {
     priv swap_left: u64 = 0
     priv dip_left: u64 = 0
     priv units: Vec<Unit> = []
+    /// How much gives way because the computer is too slow; see `Engine.shed`.
+    priv level: u32 = 0
     priv players: Vec<Player> = []
     priv kit: Vec<synth.Instrument>
     /// What the clip launcher plays.
@@ -230,7 +232,7 @@ pub struct Engine {
 /// An engine at `rate` frames per second, or `.None` outside 8000..=192000.
 pub fn Engine.new(rate: f32) -> Option<Engine> {
     if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
-    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], rate.to_f64()) else { return .None }
+    let .Some(grid) = new_grid(Plan { tracks: [], clips: [] }, [], [], rate.to_f64()) else { return .None }
     .Some(Engine {
         rate: rate.to_f64()
         samples: []
@@ -269,10 +271,10 @@ pub fn Engine.set_plan(mut e: Engine, words: [f64]) -> u32 {
         if e.swap_left == 0 || e.swap_left == e.swap_frames() { e.begin_change() }
         return PLAN_OK
     }
-    let table = words[words.len() - words[19].to_u64() * CELL_WORDS..]
-    let .Some(grid) = new_grid(plan, table, e.rate) else { return PLAN_CELL }
+    let cells_at = words.len() - words[19].to_u64() * CELL_WORDS
+    let .Some(grid) = new_grid(plan, words[plan.cell_notes_at..cells_at], words[cells_at..], e.rate) else { return PLAN_CELL }
     e.sweep_units()
-    read_lanes(mut plan, e.pos.to_f64() / e.rate)
+    read_controls(mut plan, e.pos, e.clock(), e.rate)
     // Before the first frame the incoming side can be replaced outright.
     // Once audible, finish this swap before starting another.
     let replace = e.swap_left == e.swap_frames()
@@ -358,6 +360,7 @@ priv fn Engine.activate(mut e: Engine) {
     e.pending = false
     e.automation_left = 0
     let live = e.live()
+    let clock = e.clock()
     let smooth = to_frame(SMOOTH_S, e.rate).to_u32()
     let rise = e.swap_frames().to_u32()
     if !e.next.plan.whole {
@@ -365,7 +368,7 @@ priv fn Engine.activate(mut e: Engine) {
         std.mem.swap(mut e.current.plan, mut e.next.plan)
         swap_material(mut e.current.plan, mut e.next.plan)
         e.current.plan.whole = true
-        read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
+        read_controls(mut e.current.plan, e.pos, clock, e.rate)
         apply_settings(e.current, mut e.units)
         apply_players(e.current, mut e.players, e.samples)
         for i in 0..e.current.strips.len() {
@@ -392,12 +395,13 @@ priv fn Engine.activate(mut e: Engine) {
     std.mem.swap(mut e.current, mut e.next)
     swap_lines(mut e.current, mut e.old)
     if e.current.latency != e.old.latency { e.click_left = 0 }
-    read_lanes(mut e.current.plan, e.pos.to_f64() / e.rate)
+    read_controls(mut e.current.plan, e.pos, clock, e.rate)
     update_sends(mut e.current, e.old, live, smooth)
     apply_settings(e.current, mut e.units)
     apply_players(e.current, mut e.players, e.samples)
     e.moved = true
     e.install_grid()
+    if e.level > 0 { e.choose_effects() }
     follow_chain(mut e.current.main, e.old.main)
     if live {
         e.current.main_dip = e.old.main_dip
@@ -663,6 +667,7 @@ priv fn Engine.settle(mut e: Engine) {
         s.right = ramp_at(s.right.target)
     }
     for p in mut e.players { if p.instrument.active() { p.stale = true } }
+    for u in mut e.units { settle_unit(mut u) }
     e.clear_lines()
 }
 
@@ -764,7 +769,7 @@ pub fn Engine.render(mut e: Engine, mut left: [f32], mut right: [f32]) -> u64 {
         let looping = e.playing && e.pos < e.current.plan.loop_end
         if looping { take = std.num.min(take, e.current.plan.loop_end - e.pos) }
         if e.playing { take = std.num.min(take, e.switch_decks()) }
-        if e.live() && !e.current.plan.lanes.is_empty() {
+        if e.live() && is_moving(e.current.plan) {
             // Choose the endpoint before cutting the run to fit the caller's buffer.
             if e.automation_left != take {
                 automate(mut e, take.to_u32())
@@ -844,8 +849,15 @@ priv fn Engine.render_run(mut e: Engine, mut left: [f32], mut right: [f32]) {
     let rest = to_frame(REST_S, e.rate)
     // A held slice belongs to the passage that captured it. Discard it on jumps, wraps and stop.
     if e.landed || (e.tailing && e.tail == 0) {
-        for u in mut e.units { if u.kind == catalog.GLITCH { u.stale = true } }
+        for u in mut e.units {
+            if u.kind == catalog.GLITCH { u.stale = true }
+            // A held vowel fades after a stop instead of droning on.
+            if u.kind == catalog.VOCODER {
+                let _ = u.device.set(catalog.VOC_HOLD, if e.tailing { 0.0 } else { u.values[catalog.VOC_HOLD.to_u64()] })
+            }
+        }
     }
+    if (if e.playing { e.pos } else { e.tail }) % STEP == 0 { e.limit_voices() }
     let clock = EffectClock { frame: if e.playing { e.pos } else { e.pos + e.tail }, rate: e.rate,
         last_wrap: e.last_wrap, wrapped_at: if e.playing { e.wrapped_at } else { 0 } }
     for bus in mut e.current.buses {

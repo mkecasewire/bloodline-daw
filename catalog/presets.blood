@@ -127,6 +127,7 @@ pub fn preset_count(kind: u32) -> u32 {
     match kind {
         AMP => AMP_SOUNDS.len().to_u32()
         MULTIBAND => MULTIBAND_PRESET_COUNT
+        VOCODER => VOCODER_SOUNDS.len().to_u32()
         SYNTH => PRESETS.len().to_u32()
         FM => FM_PRESETS.len().to_u32()
         WAVETABLE => WT_PRESET_COUNT
@@ -147,6 +148,10 @@ pub fn preset(kind: u32, index: u32) -> Option<Preset> {
     }
     if kind == MULTIBAND {
         let .Some(p) = multiband_preset(index) else { return .None }
+        return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
+    }
+    if kind == VOCODER {
+        let p = VOCODER_SOUNDS[i]
         return .Some(Preset { name: p.name.clone(), values: p.values[0..p.values.len()].to_vec() })
     }
     if kind == FM {

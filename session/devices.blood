@@ -21,6 +21,8 @@ pub struct Device {
     /// The track it follows instead of its own sound, or 0, and whether it takes that before the effects there.
     pub key: u32 = 0
     pub key_before: bool = false
+    /// Settings that move by themselves, sorted by setting, at most one each.
+    pub motions: Vec<Motion> = []
 }
 
 // A new device with the default settings.
@@ -257,6 +259,7 @@ priv fn check_device(d: Device, samples: Vec<Sample>) fails { LoadError } {
     check(sampled || d.samples.len() == catalog.sample_count(d.kind).to_u64(), "a device has the wrong number of samples")?
     check(multisample.valid_zones(d.zones(), if sampled { d.samples.len() } else { 0 }), "a sampled instrument has invalid zones")?
     check(d.key == 0 && !d.key_before || d.key != 0 && catalog.takes_key(d.kind), "an effect has an invalid key")?
+    check_motions(d)?
     for id in d.samples { check(id == 0 || sample_index(samples, id).is_some(), "a device uses a missing sample")? }
 }
 
