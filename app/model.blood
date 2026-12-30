@@ -170,6 +170,7 @@ pub enum Msg {
     ScaleTempo { sample: u32, by: f64 }
     Delete
     AddTrack
+    AddInstrument
     Fold { id: u32 }
     AddFile { sample: u32 }
     StepFile { down: bool }
@@ -245,6 +246,8 @@ pub enum Msg {
     Tracks { msg: TracksMsg }
     /// For the note editor; see `on_roll`.
     Roll { msg: RollMsg }
+    /// For an automation lane; see `on_lane`.
+    Lane { id: u32, msg: LaneMsg }
     ToggleMixer
     /// Opens an effect of a track, or of the main track for 0, in the panel.
     OpenEffect { track: u32, id: u32 }
@@ -309,6 +312,8 @@ pub struct Model {
     pub marker: f64
     /// Local to this project and independent of undo.
     pub clipboard: Option<session.Clipboard> = .None
+    /// The notes copied in the note editor.
+    pub copied_notes: Vec<notes.Note> = []
     pub picked: Vec<u32>
     /// Never together with selected clips.
     pub range: Option<Range>
