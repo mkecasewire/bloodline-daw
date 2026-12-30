@@ -884,6 +884,52 @@ test('while a window is open, playing sound runs past its plugin in step, and th
   assert.equal(seen.length, 0)
 })
 
+test('with an open window a turned knob is processed at the playhead alone until the song stops, and other tracks go on', async () => {
+  const began = Date.now()
+  const playhead = { playing: false, get position() { return this.playing ? 0.3 + (Date.now() - began) / 1000 : 0.3 } }
+  const rows = [{ device: 5 }, { device: 9, plugin: 'B', track: 0 }]
+  const { tracks, log, heard } = rig({ rows, playhead })
+  const companion = fakeCompanion(64)
+  const { process } = companion
+  const seen = []
+  companion.process = function (n, block) {
+    if (n === 1) seen.push(block.at + block.left.length - playhead.position * RATE)
+    return process.call(this, n, block)
+  }
+  tracks.use(companion, list)
+  tracks.sync()
+  await tracks.settled()
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const play = async (ms) => {
+    for (const until = Date.now() + ms; Date.now() < until; await wait(20)) tracks.watch()
+  }
+  tracks.show(5)
+  await wait(20)
+  playhead.playing = true
+  await play(100)
+  seen.length = 0
+  companion.open_.get(1).gain = 2
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 1 })
+  await play(200)
+  companion.open_.get(1).gain = 3
+  tracks.onEvent({ event: 'edit', plugin: 1, count: 2 })
+  // Longer than a turn takes to end.
+  await play(1300)
+  assert.ok(seen.length > 20, `${seen.length} pieces`)
+  assert.ok(seen.every((ahead) => ahead < 0.2 * RATE), `${Math.max(...seen)} frames ahead`)
+  const now = Math.floor(playhead.position * RATE)
+  let i = now - 200
+  while (Math.abs(noise[i]) < 0.2) i++
+  for (const device of [5, 9]) close(heard(device)[i], noise[i] * 3)
+  close(heard(5)[100], noise[100])
+  assert.equal(log.status.get(5), STATUS.ready)
+  playhead.playing = false
+  await wait(300)
+  await tracks.settled()
+  for (const device of [5, 9]) for (const i of [100, 15000]) close(heard(device)[i], noise[i] * 3)
+  assert.deepEqual(log.reports, [])
+})
+
 test('a prepared cell is stored, for its copies too, and plays without the companion', async () => {
   const kept = memory()
   const first = rig({ rows: [{ device: 5, end: 0 }], cells: [{ cell: 20 }], kept })
