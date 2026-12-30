@@ -121,4 +121,4 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 - Safari does not support Web MIDI. Firefox cannot keep added sample folders across restarts without the companion app.
 - Screen reader announcements have not been tested with a real screen reader yet.
 - Ableton Live imports leave out some devices, groove randomisation, and some clip envelopes. See [From Ableton Live](ableton.md).
-- REAPER imports leave out playback rate, pitch changes, effects, MIDI and automation. See [Files and formats](files.md).
+- REAPER imports leave out effects and envelopes of single items, stretch markers, automation items and most of REAPER’s own effects. See [Files and formats](files.md).

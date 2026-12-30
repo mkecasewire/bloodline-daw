@@ -1197,6 +1197,7 @@ app_zones_done(h, id, rows: [f64]) -> bool       its results, see `Model.zones_d
 app_zones_sfz(h, mut out: [u8]) -> u32           the open instrument as JSON: name, SFZ text, and a path for each recording
 app_reaper_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 RPP without changing the song
 app_reaper_needs(h, mut out: [u8]) -> u32        requested path strings as JSON, same size convention as app_live_needs
+app_reaper_backwards(h, mut out: [u8]) -> u32    1 for each path that is played backwards, of which the host stages a turned copy
 app_reaper_found(h, found: [u8]) -> bool         one flag per requested recording
 app_reaper_build(h, ids: [u32]) -> bool          after Import only, one sample id per path, 0 to skip a recording
 app_dawproject_open(h, name: [u8], data: [u8]) -> bool  preview a UTF-8 DAWproject `project.xml` without changing the song
@@ -1268,8 +1269,10 @@ REAPER import uses `151` to pick a project, `152` to add recordings (0 for files
 −1 to release the selection on cancel), and `153` to decode and import. The host matches only supplied
 files, by the longest unique path suffix. ZIP contents stay in memory. Project paths never request
 filesystem or network access. `app/reaper.blood` checks the folder layout and track limits before
-resetting the session, uses `arrange` for the audio, then inserts the groups. A folder with audio gets
-a separate child for its clips. Like Live import, replacement clears the previous project's undo history.
+resetting the session. `app/reaper_song.blood` and `app/reaper_devices.blood` turn the project into an `ableton.Set` with devices that
+are ready, and `song_of` in `app/live_song.blood` makes the song from it, as for a Live set. So both imports share tracks, returns, plug-ins,
+automation, limits and the report. A folder with items gets a separate child for them. Like Live import, replacement clears the
+previous project's undo history. A path that is played both ways is asked for twice; the page reverses the samples of the second.
 
 Recording effects: `8` close the device (0) or open it (1), `9` record from arg
 seconds, `85` use the input at this place in the list, `86` beats of the next count-in (sent before `9`), `87` measure the

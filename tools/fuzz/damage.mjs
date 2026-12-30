@@ -131,6 +131,29 @@ export function damageXml(r, text) {
   return r.chance(0.15) ? damageBytes(r, bytes) : bytes
 }
 
+/** The lines of a REAPER project with hostile numbers, and left out, doubled and moved, sometimes with damaged bytes as well. */
+export function damageLines(r, text) {
+  let lines = text.split('\n')
+  for (let left = 1 + r.below(5); left > 0 && lines.length; left--) {
+    const at = r.below(lines.length)
+    const value = r.pick([...HOSTILE_FLOATS, '', '-', '"', '1e999', '1e11', '1e-11', '4294967296', 'x'.repeat(300), '<', '>'])
+    const words = lines[at].split(' ')
+    const word = r.below(words.length)
+    const damage = [
+      () => (lines[at] = words.with(word, value).join(' ')),
+      () => (lines[at] = words.with(word, value).join(' ')),
+      () => (lines[at] = words.map((w) => (r.chance(0.5) && w !== '' && Number.isFinite(+w) ? w * r.pick([-1, 0.5, 2, 1000]) + r.pick([0, 1, -1]) : w)).join(' ')),
+      () => lines.splice(at, 1 + r.below(3)),
+      () => lines.splice(at, 0, ...lines.slice(at, at + 1 + r.below(30))),
+      () => lines.splice(r.below(lines.length), 0, ...lines.splice(at, 1 + r.below(12))),
+      () => (lines = lines.toSpliced(at, 0, ...Array(r.pick([1, 100, 3000])).fill(lines[at]))),
+    ]
+    r.pick(damage)()
+  }
+  const bytes = new TextEncoder().encode(lines.join('\n'))
+  return r.chance(0.15) ? damageBytes(r, bytes) : bytes
+}
+
 /** A MIDI file built from random events with correct lengths, so that damage reaches the events themselves. */
 export function randomMidi(r) {
   const number = (n) => [n >>> 21, n >>> 14, n >>> 7, n].map((x, i) => (x & 127) | (i < 3 ? 128 : 0))
