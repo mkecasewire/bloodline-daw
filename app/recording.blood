@@ -284,7 +284,7 @@ pub fn refusal(msg: Msg) -> Option<str> {
         .Edit { what: .Tempo } | .Tap | .UseTempo { .. } | .ScaleTempo { .. } => "change the tempo"
         .ToggleLoop | .LoopSelection | .Part { msg: .Loop { .. } } => "change the loop"
         .MarkerHome | .Part { msg: .Step { .. } } => "move the playhead"
-        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
+        .NewProject | .Template { .. } | .Demo | .ReplaceNow { .. } | .OpenLiveSet | .FindAudio | .TakeUnsure | .BuildLiveSet | .OpenFile | .OpenFileNow => "open another project"
         .Export | .ExportAct { act: .Start } | .MeasureFile => "export"
         .LeaveLate => "change which effects are left out"
         .Tracks { msg: .Choose } => "add tracks"

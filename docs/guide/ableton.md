@@ -14,6 +14,12 @@ you have open, and you cannot undo it, so [keep a copy](storage.md) first.
    close or reload the page.
 3. Click **Import**. A list then says what came in, what changed and what was left out.
 
+Every Live project has folders such as `Samples/Imported`, so two songs can both have a `kick.wav` there. Bloodline takes
+such a file only from the folder of the set itself, or if it has the size that the set names. Otherwise it stays missing, and
+the window and the list after the import say where a file of the same name is. If you know that
+those are the right ones, for example in a folder of sounds that you share between songs, click **Use all** in the window. If you renamed the project, choose its own
+folder, with the `.als` file in it.
+
 In Live, the command **Collect All and Save** in the **File** menu puts all recordings into the folder of the
 project first, so that one folder is enough.
 
