@@ -34,6 +34,8 @@ place in the app. Some need a clip or a track first, and the line at the bottom 
   while you record. [Metronome sound and level…](app) Read more in [Time and tempo](time.md).
 - **Record the knobs of a VST3 plugin.** Turn on **Write** and turn a knob in the plugin's own window while the song plays. The
   window then follows its lanes. Read more in [Automation](automation.md).
+- **Set the key of the song once.** The note editor, Ideas, Correct pitch and the built-in loops begin with it. It can be
+  found from your notes, and the notes can move to another key. [Key of the song…](app) Read more in [Write notes](notes.md).
 - **Give clips colours of their own.** Select some clips, or right-click a cell of the launcher, and choose **Colour…**.
   Ableton sets bring theirs. [Colour of the clips…](app) Read more in [The arrangement](arrangement.md).
 - **Use everything from the keyboard, and with a screen reader.** The arrow keys now go from clip to clip. Hold Ctrl to move

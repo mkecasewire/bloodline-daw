@@ -102,6 +102,25 @@ the menu to change the other one. Either choice turns on **Scale**. Notes you
 draw or move up and down follow that scale. Existing notes keep their pitches
 until you move them. Click **Scale** again to turn it off.
 
+## Give the song a key
+
+[Key of the song…](app) sets one key for the whole song, so that you choose it only once. In the note editor, click the
+scale, such as **C major**, and then **Key of the song…**.
+
+1. If the song has notes already, up to three likely keys show at the top. Click one, or choose a root on the left and a
+   scale on the right. Drums do not count for the suggestion.
+2. Press the button **Use**, such as **Use F minor**.
+
+The note editor, [Ideas](ideas.md), **Correct pitch…** and the built-in loops then begin with this key. You can still choose
+another one in each of them. That changes only that place, until the song gets a new key.
+
+No note moves when you change the key. To take the notes along, press **Move the notes too…** before you close the window.
+It says how many notes will change, and moves them by the shortest way. From major to minor, the third, sixth and seventh
+become those of minor. Drums and recordings stay as they are. A track counts as drums if it has the drum machine, or if its
+name or that of its group says so, such as **Kick** or **Percussion**.
+
+**No key** takes the key away. Undo brings back the one before.
+
 With **Draw** on, dragging across the **Velocity** strip draws the columns by hand. If two or more notes are
 selected, only those change.
 

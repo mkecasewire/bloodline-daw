@@ -160,6 +160,9 @@ pub struct Project {
     /// The video that the song is written for.
     @std.Json(omit_empty)
     pub video: Option<Video> = .None
+    /// See `song_key.blood`.
+    @std.Json(omit_empty)
+    pub key: Option<SongKey> = .None
     // Tracks, clips, sends, devices, rows, markers and the clips of cells share one id sequence.
     priv next_id: u32
 }
